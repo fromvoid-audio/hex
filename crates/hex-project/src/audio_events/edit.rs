@@ -285,6 +285,37 @@ impl AudioEvents {
                     return Err(Invalid("audio event no longer exists"));
                 }
             }
+            AudioEventEdit::SetRangeActive { start, end, active } => {
+                if start >= end || end > length {
+                    return Err(Invalid("invalid audio event activation range"));
+                }
+                let first = next.events.partition_point(|event| event.end <= start);
+                let needs_change = next.events[first..]
+                    .iter()
+                    .take_while(|event| event.start < end)
+                    .any(|event| event.active != active);
+                if !needs_change {
+                    return Ok(next);
+                }
+                if next.events.get(first).is_some_and(|event| {
+                    event.start < start && event.end > start && event.active != active
+                }) {
+                    next.split_at(start)?;
+                }
+                let right_index = next.events.partition_point(|event| event.end <= end);
+                if next.events.get(right_index).is_some_and(|event| {
+                    event.start < end && event.end > end && event.active != active
+                }) {
+                    next.split_at(end)?;
+                }
+                let first = next.events.partition_point(|event| event.end <= start);
+                for event in next.events[first..]
+                    .iter_mut()
+                    .take_while(|event| event.start < end)
+                {
+                    event.active = active;
+                }
+            }
             AudioEventEdit::SetFade { event, fade } => {
                 let index = next
                     .events
@@ -537,6 +568,24 @@ impl AudioEvents {
         next.validate(length)?;
         Ok(next)
     }
+    /// Query whether any event intersecting `[start, end)` is active.
+    /// Returns `None` when empty or no events intersect, `Some(true)` if at
+    /// least one intersecting event is active, and `Some(false)` if all are inactive.
+    pub fn range_has_active_events(&self, start: u64, end: u64) -> Option<bool> {
+        if start >= end {
+            return None;
+        }
+        let first = self.events.partition_point(|event| event.end <= start);
+        let mut found = None;
+        for event in self.events[first..]
+            .iter()
+            .take_while(|event| event.start < end)
+        {
+            found = Some(found.unwrap_or(false) || event.active);
+        }
+        found
+    }
+
     pub fn copy_range(&self, start: u64, end: u64) -> Vec<AudioEvent> {
         if start >= end {
             return Vec::new();
