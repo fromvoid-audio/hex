@@ -1315,7 +1315,7 @@ fn assert_musical_outer_pcm(
         duration as usize,
         73,
     );
-    let peak_count = 1_024.min(expected_source.len());
+    let peak_count = crate::audio_transform::MAX_PREPARED_PEAK_BINS.min(expected_source.len());
     let width = expected_source.len() / peak_count;
     let extra = expected_source.len() % peak_count;
     let expected_peaks: Vec<_> = (0..peak_count)
@@ -1424,12 +1424,14 @@ fn musical_outer_fade_failure_keeps_source_and_releases_reservation() {
     assert!(
         tight
             .capture_unbaked_musical_peaks(&resident, 17, &mut budget)
+            .peaks
             .is_empty()
     );
     assert_eq!(budget, duration - 1);
     let mut budget = duration;
     let unbaked = tight.capture_unbaked_musical_peaks(&resident, 17, &mut budget);
-    assert_eq!(unbaked.len(), 17);
+    assert_eq!(unbaked.peaks.len(), 17);
+    assert_eq!(unbaked.mean_squares.len(), 17);
     assert_eq!(budget, 0);
     assert_eq!(tight.retained_pcm_bytes(), 0);
     tight.cancel_after_polls.set(Some(2));
@@ -1448,8 +1450,14 @@ fn musical_outer_fade_failure_keeps_source_and_releases_reservation() {
             })
             .unwrap();
         assert_eq!(peaks.destination.len(), limit);
+        assert_eq!(peaks.destination_mean_squares.len(), limit);
         if limit != 0 {
-            assert_eq!(peaks.destination, unbaked);
+            assert_eq!(peaks.destination, unbaked.peaks);
+            assert_eq!(peaks.destination_mean_squares, unbaked.mean_squares);
+            assert_eq!(
+                peaks.destination_identical_channels,
+                unbaked.identical_channels
+            );
         }
         assert!(peaks.event_source.is_none());
         assert_eq!(tight.retained_pcm_bytes(), bytes);

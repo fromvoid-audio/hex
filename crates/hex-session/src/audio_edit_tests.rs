@@ -1840,3 +1840,75 @@ fn long_frame_events_stay_outside_the_gate_until_trimmed_and_reopen_at_original_
         assert_eq!(read(&silent, destination), [[0.0; 2]; 137]);
     }
 }
+
+#[test]
+fn warped_clip_preview_waveforms_retain_high_resolution_peaks_and_rms() {
+    let (mut session, clip, previous) = fixture();
+    let settings = hex_project::default_audio_warp(
+        session.project().clip(clip).unwrap(),
+        session.project().tempo_map(),
+        hex_project::WarpMode::RePitch,
+    )
+    .unwrap();
+    let (_, _) = session
+        .command_prepared_revision(
+            Command::SetAudioClipWarp {
+                clip,
+                settings: Some(settings),
+            },
+            Some(&previous),
+        )
+        .unwrap();
+    let retained = std::cell::RefCell::new(BTreeMap::new());
+    prepare_with_waveforms(
+        session.project(),
+        &session.media_bank(),
+        session.sine_table(),
+        None,
+        &session.audio_transforms,
+        &retained,
+    )
+    .unwrap();
+    let views = retained.borrow();
+    let view = views.get(&clip).expect("warped clip waveform");
+    let expected_frames = view.waveform.source_frames();
+    assert!(expected_frames > 1_024);
+    assert_eq!(
+        view.waveform.bins().len(),
+        expected_frames.min(hex_media::waveform::MAX_BINS)
+    );
+    assert!(view.waveform.rms_for_frames(0, expected_frames).is_some());
+
+    let event_source = view.event_source.as_ref().expect("warped event source");
+    assert_eq!(
+        event_source.waveform.bins().len(),
+        event_source
+            .waveform
+            .source_frames()
+            .min(hex_media::waveform::MAX_BINS)
+    );
+    assert!(
+        event_source
+            .waveform
+            .rms_for_frames(0, event_source.waveform.source_frames())
+            .is_some()
+    );
+
+    let neutral = view
+        .neutral_musical
+        .as_ref()
+        .expect("neutral musical peaks");
+    assert_eq!(
+        neutral.waveform.bins().len(),
+        neutral
+            .waveform
+            .source_frames()
+            .min(hex_media::waveform::MAX_BINS)
+    );
+    assert!(
+        neutral
+            .waveform
+            .rms_for_frames(0, neutral.waveform.source_frames())
+            .is_some()
+    );
+}

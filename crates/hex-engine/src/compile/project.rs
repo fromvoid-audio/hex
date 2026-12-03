@@ -100,8 +100,9 @@ pub(super) fn compile_project_inner<'a>(
     let project_rate = snapshot.sample_rate();
     let any_offline_assets = snapshot.offline_assets().next().is_some();
     let mut audio_clip_views = Vec::new();
-    // At most 4 MiB of neutral leaf bins per Arrangement revision. Allocate
-    // them evenly among candidates, including clips before their first fade.
+    // At most 262,144 neutral leaf bins (~6 MiB of peak+RMS data) per
+    // Arrangement revision. Allocate them evenly among candidates, including
+    // clips before their first fade.
     // Computed lazily on the first clip with an `audio_edit()` so plain
     // arrangements skip an extra full-project clip scan.
     let musical_peak_candidate = |clip: &hex_project::Clip| {
@@ -301,6 +302,8 @@ pub(super) fn compile_project_inner<'a>(
                             length: compiled.end - compiled.start,
                             sparse: compiled.metadata.as_deref().and_then(|m| m.sparse.clone()),
                             neutral_musical_peaks: Vec::new(),
+                            neutral_musical_mean_squares: Vec::new(),
+                            neutral_musical_identical_channels: false,
                             event_source_peaks: None,
                             event_source_repeat: None,
                             event_source_occurrences: None,
@@ -329,7 +332,8 @@ pub(super) fn compile_project_inner<'a>(
                         .flat_map(|track| track.clips())
                         .filter(|clip| musical_peak_candidate(clip))
                         .count();
-                    (262_144 / candidates.max(1)).min(1_024)
+                    (262_144 / candidates.max(1))
+                        .min(crate::audio_transform::MAX_PREPARED_PEAK_BINS)
                 });
                 let bakes_musical_fade = clip
                     .audio_edit()
@@ -420,13 +424,20 @@ pub(super) fn compile_project_inner<'a>(
                 };
                 let mut materialized = materialized.unwrap_or_default();
                 let mut neutral_musical_peaks = std::mem::take(&mut materialized.destination);
+                let mut neutral_musical_mean_squares =
+                    std::mem::take(&mut materialized.destination_mean_squares);
+                let mut neutral_musical_identical_channels =
+                    materialized.destination_identical_channels;
                 if let Some(compiled) = compiled.as_mut() {
                     if !bakes_musical_fade && musical_peak_candidate(clip) {
-                        neutral_musical_peaks = transforms.capture_unbaked_musical_peaks(
+                        let summary = transforms.capture_unbaked_musical_peaks(
                             compiled,
                             musical_peak_limit,
                             &mut neutral_peak_budget,
                         );
+                        neutral_musical_peaks = summary.peaks;
+                        neutral_musical_mean_squares = summary.mean_squares;
+                        neutral_musical_identical_channels = summary.identical_channels;
                     }
                     compiled.active = clip.active();
                 }
@@ -466,6 +477,8 @@ pub(super) fn compile_project_inner<'a>(
                         length: compiled.end - compiled.start,
                         sparse: compiled.metadata.as_deref().and_then(|m| m.sparse.clone()),
                         neutral_musical_peaks,
+                        neutral_musical_mean_squares,
+                        neutral_musical_identical_channels,
                         event_source_peaks,
                         event_source_repeat,
                         event_source_occurrences,

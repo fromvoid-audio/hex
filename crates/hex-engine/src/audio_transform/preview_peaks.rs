@@ -6,8 +6,11 @@ use std::sync::{Arc, OnceLock};
 mod directed;
 pub use directed::{PreparedDirectedEventRead, PreparedDirectedEventSpan};
 
-const EVENT_SOURCE_BINS: usize = 1_024;
-const EVENT_SOURCE_PEAK_BYTES: usize = 8 * 1024 * 1024;
+/// Maximum bins retained per prepared preview peak summary, matching file-backed waveforms.
+pub const MAX_PREPARED_PEAK_BINS: usize = 65_536;
+const EVENT_SOURCE_BINS: usize = MAX_PREPARED_PEAK_BINS;
+const EVENT_SOURCE_MIN_FALLBACK_BINS: usize = 1_024;
+const EVENT_SOURCE_PEAK_BYTES: usize = 64 * 1024 * 1024;
 
 pub(super) fn event_source_budget() -> &'static Arc<Budget> {
     static BUDGET: OnceLock<Arc<Budget>> = OnceLock::new();
@@ -109,12 +112,15 @@ impl PreparedEventOccurrences {
     }
 }
 
-/// Stereo extrema of the transformed source before event composition, event
-/// gain, and any container envelope. Frames are in the processing root clock.
+/// Stereo extrema and per-bin mean-square energy of the transformed source before
+/// event composition, event gain, and any container envelope. Frames are in the
+/// processing root clock.
 #[derive(Debug)]
 pub struct PreparedEventSourcePeaks {
     frames: usize,
     bins: Vec<PreparedAudioPeak>,
+    mean_squares: Vec<Frame>,
+    identical_channels: bool,
     musical_clock: Option<PreparedMusicalEventSourceClock>,
     _reservation: Reservation,
 }
@@ -219,8 +225,16 @@ impl PreparedEventSourcePeaks {
         if frames == 0 || frames as u64 > hex_project::MAX_AUDIO_DOMAIN_FRAMES || cancelled() {
             return None;
         }
-        let count = EVENT_SOURCE_BINS.min(frames);
-        let reservation = budget.reserve(Self::storage_bytes(count)).ok()?;
+        let mut count = EVENT_SOURCE_BINS.min(frames);
+        let reservation = loop {
+            if let Ok(reservation) = budget.reserve(Self::storage_bytes(count)) {
+                break reservation;
+            }
+            if count <= EVENT_SOURCE_MIN_FALLBACK_BINS {
+                return None;
+            }
+            count = (count / 2).max(EVENT_SOURCE_MIN_FALLBACK_BINS);
+        };
         let mut bins = PeakBins::new(frames, count)?;
         for index in 0..frames {
             if index % 4_096 == 0 && cancelled() {
@@ -228,16 +242,19 @@ impl PreparedEventSourcePeaks {
             }
             bins.observe(index, sample(index)?);
         }
+        let summary = bins.into_summary();
         Some(Arc::new(Self {
             frames,
-            bins: bins.into_peaks(),
+            bins: summary.peaks,
+            mean_squares: summary.mean_squares,
+            identical_channels: summary.identical_channels,
             musical_clock,
             _reservation: reservation,
         }))
     }
 
     fn storage_bytes(count: usize) -> usize {
-        count * std::mem::size_of::<PreparedAudioPeak>()
+        count * (std::mem::size_of::<PreparedAudioPeak>() + std::mem::size_of::<Frame>())
             + std::mem::size_of::<Self>()
             + 2 * std::mem::size_of::<usize>()
     }
@@ -256,18 +273,51 @@ impl PreparedEventSourcePeaks {
     pub fn bins(&self) -> &[PreparedAudioPeak] {
         &self.bins
     }
+
+    /// Per-bin stereo mean-square energy paired with [`Self::bins`].
+    pub fn mean_squares(&self) -> &[Frame] {
+        &self.mean_squares
+    }
+
+    /// True when every observed source frame had bitwise-identical left and right samples.
+    pub fn identical_channels(&self) -> bool {
+        self.identical_channels
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct PeakSummary {
+    pub(crate) peaks: Vec<PreparedAudioPeak>,
+    pub(crate) mean_squares: Vec<Frame>,
+    pub(crate) identical_channels: bool,
 }
 
 pub(super) struct PeakBins {
     peaks: Vec<PreparedAudioPeak>,
+    mean_squares: Vec<Frame>,
+    identical_channels: bool,
     end: usize,
     width: usize,
     extra: usize,
+    bin_sum_sq: [f64; 2],
+    bin_frames: usize,
 }
 
 impl PeakBins {
-    pub(super) fn into_peaks(self) -> Vec<PreparedAudioPeak> {
-        self.peaks
+    pub(super) fn into_summary(mut self) -> PeakSummary {
+        if self.bin_frames > 0 {
+            let len = self.bin_frames as f64;
+            self.mean_squares.push([
+                (self.bin_sum_sq[0] / len) as f32,
+                (self.bin_sum_sq[1] / len) as f32,
+            ]);
+            self.bin_frames = 0;
+        }
+        PeakSummary {
+            peaks: self.peaks,
+            mean_squares: self.mean_squares,
+            identical_channels: self.identical_channels,
+        }
     }
 
     pub(super) fn new(frames: usize, limit: usize) -> Option<Self> {
@@ -277,26 +327,49 @@ impl PeakBins {
         }
         let mut peaks = Vec::new();
         peaks.try_reserve_exact(count).ok()?;
+        let mut mean_squares = Vec::new();
+        mean_squares.try_reserve_exact(count).ok()?;
         Some(Self {
             peaks,
+            mean_squares,
+            identical_channels: true,
             end: 0,
             width: frames / count,
             extra: frames % count,
+            bin_sum_sq: [0.0; 2],
+            bin_frames: 0,
         })
     }
 
     pub(super) fn observe(&mut self, index: usize, sample: Frame) {
+        self.identical_channels &= sample[0].to_bits() == sample[1].to_bits();
+        let sq = [
+            f64::from(sample[0]) * f64::from(sample[0]),
+            f64::from(sample[1]) * f64::from(sample[1]),
+        ];
         if index == self.end {
+            if self.bin_frames > 0 {
+                let len = self.bin_frames as f64;
+                self.mean_squares.push([
+                    (self.bin_sum_sq[0] / len) as f32,
+                    (self.bin_sum_sq[1] / len) as f32,
+                ]);
+            }
             self.peaks.push(PreparedAudioPeak {
                 min: sample,
                 max: sample,
             });
+            self.bin_sum_sq = sq;
+            self.bin_frames = 1;
             self.end += self.width + usize::from(self.peaks.len() <= self.extra);
         } else if let Some(peak) = self.peaks.last_mut() {
             for (channel, value) in sample.into_iter().enumerate() {
                 peak.min[channel] = peak.min[channel].min(value);
                 peak.max[channel] = peak.max[channel].max(value);
             }
+            self.bin_sum_sq[0] += sq[0];
+            self.bin_sum_sq[1] += sq[1];
+            self.bin_frames += 1;
         }
     }
 }
@@ -501,5 +574,64 @@ mod tests {
         assert_eq!(budget.used(), bytes);
         drop(retained);
         assert_eq!(budget.used(), 0);
+    }
+
+    #[test]
+    fn event_source_peaks_scale_to_65536_bins_with_rms_channel_identity_and_budget_step_down() {
+        let frames = 80_000_usize;
+        let full_budget = Arc::new(Budget::new(PreparedEventSourcePeaks::storage_bytes(
+            MAX_PREPARED_PEAK_BINS,
+        )));
+        let mono = PreparedEventSourcePeaks::capture_with(
+            frames,
+            None,
+            &full_budget,
+            |index| {
+                let sample = if index % 2 == 0 { 0.5 } else { -0.5 };
+                Some([sample, sample])
+            },
+            || false,
+        )
+        .expect("full 65536-bin capture");
+        assert_eq!(mono.bins().len(), MAX_PREPARED_PEAK_BINS);
+        assert_eq!(mono.mean_squares().len(), MAX_PREPARED_PEAK_BINS);
+        assert!(mono.identical_channels());
+        assert!((mono.mean_squares()[0][0] - 0.25).abs() < 1e-6);
+        assert!((mono.mean_squares()[0][1] - 0.25).abs() < 1e-6);
+        drop(mono);
+        assert_eq!(full_budget.used(), 0);
+
+        let tight_budget = Arc::new(Budget::new(PreparedEventSourcePeaks::storage_bytes(4_096)));
+        let stereo = PreparedEventSourcePeaks::capture_with(
+            frames,
+            None,
+            &tight_budget,
+            |index| {
+                let left = if index % 2 == 0 { 0.5 } else { -0.5 };
+                Some([left, 0.25])
+            },
+            || false,
+        )
+        .expect("budget-constrained step-down capture");
+        assert_eq!(stereo.bins().len(), 4_096);
+        assert_eq!(stereo.mean_squares().len(), 4_096);
+        assert!(!stereo.identical_channels());
+        assert!((stereo.mean_squares()[0][0] - 0.25).abs() < 1e-6);
+        assert!((stereo.mean_squares()[0][1] - 0.0625).abs() < 1e-6);
+        drop(stereo);
+
+        let too_small = Arc::new(Budget::new(
+            PreparedEventSourcePeaks::storage_bytes(EVENT_SOURCE_MIN_FALLBACK_BINS) - 1,
+        ));
+        assert!(
+            PreparedEventSourcePeaks::capture_with(
+                frames,
+                None,
+                &too_small,
+                |_| Some([0.1, 0.1]),
+                || false,
+            )
+            .is_none()
+        );
     }
 }
