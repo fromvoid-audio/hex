@@ -741,6 +741,16 @@ mod cropped_capacity_regression {
                 .collect(),
         }));
         project.clip_mut(clip).unwrap().edit = Some(Arc::new(root));
+        let full = project
+            .clip(clip)
+            .unwrap()
+            .editable_audio_events_view()
+            .unwrap();
+        assert!(matches!(full, std::borrow::Cow::Borrowed(_)));
+        assert_eq!(
+            full.as_ref(),
+            &project.clip(clip).unwrap().editable_audio_events().unwrap()
+        );
         let mut editor = Editor::new(project, 8).unwrap();
         let Created::Clip(right) = editor
             .execute(Command::SplitClip { clip, frame: 2 })

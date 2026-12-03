@@ -1,5 +1,6 @@
 //! Clip-level audio event queries, edit previews, and project command application.
 use super::*;
+use std::borrow::Cow;
 
 impl Clip {
     pub fn audio_event_root(&self) -> AudioClipEdit {
@@ -10,17 +11,24 @@ impl Clip {
     /// Split only the editable view boundaries, retaining hidden source intervals.
     /// The returned local IDs are materialized by the next actual inner edit.
     pub fn editable_audio_events(&self) -> Result<AudioEvents, Invalid> {
+        Ok(self.editable_audio_events_view()?.into_owned())
+    }
+    /// Borrow an existing complete sequence. Cropped views own their virtual boundary fragments.
+    pub fn editable_audio_events_view(&self) -> Result<Cow<'_, AudioEvents>, Invalid> {
         let root = self.audio_event_root();
+        let events = self.audio_events_view();
         if root.view_start == 0 && root.view_end == root.domain.clock.length() {
-            return Ok(self.audio_events());
+            return Ok(events);
         }
-        self.audio_events().edited_inner(
-            AudioEventEdit::SplitRange {
-                start: root.view_start,
-                end: root.view_end,
-            },
-            root.domain.clock.length(),
-        )
+        events
+            .edited_inner(
+                AudioEventEdit::SplitRange {
+                    start: root.view_start,
+                    end: root.view_end,
+                },
+                root.domain.clock.length(),
+            )
+            .map(Cow::Owned)
     }
     /// Compute the event sequence used by both a local preview and the
     /// canonical clip edit. Media and placement admission remain with Project.
@@ -34,15 +42,16 @@ impl Clip {
     }
     /// The implicit initial event keeps legacy clips allocation-free until edited.
     pub fn audio_events(&self) -> AudioEvents {
-        self.audio_edit()
-            .and_then(|edit| edit.domain.events.as_deref())
-            .cloned()
-            .unwrap_or_else(|| {
-                AudioEvents::identity(
-                    self.audio_edit()
-                        .map_or(self.duration(), |e| e.domain.clock.length()),
-                )
-            })
+        self.audio_events_view().into_owned()
+    }
+    fn audio_events_view(&self) -> Cow<'_, AudioEvents> {
+        let edit = self.audio_edit();
+        match edit.and_then(|edit| edit.domain.events.as_deref()) {
+            Some(events) => Cow::Borrowed(events),
+            None => Cow::Owned(AudioEvents::identity(
+                edit.map_or(self.duration(), |edit| edit.domain.clock.length()),
+            )),
+        }
     }
 }
 
