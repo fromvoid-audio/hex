@@ -1729,6 +1729,18 @@ fn late_browser_audition(quantized: bool, looped: bool) {
     }));
     let (applied, _) = h.applied(initial);
     let track = added.state.project.tracks()[0].id();
+    // Exercise the compensated group route in the wrap case. Each real
+    // callback render below is measured for allocation and deallocation.
+    let applied = if looped {
+        let grouped = h.run(Request::Edit(Command::GroupTracks {
+            tracks: hex_project::TrackSelectionIds::new(&[track]).unwrap(),
+            name: "bus".into(),
+        }));
+        assert!(grouped.error.is_none(), "{:?}", grouped.error);
+        h.applied(applied).0
+    } else {
+        applied
+    };
     let mixed = h.run(Request::Edit(Command::Gain { track, gain: 0.5 }));
     let (applied, metadata) = h.applied(applied);
     let (revision, applied) = if looped {

@@ -268,7 +268,10 @@ impl SessionPlayback {
                         .ok_or(SessionPlaybackError::ArithmeticOverflow)?;
                     continue;
                 }
-                let block_count = span_limit.min(256);
+                let block_count = self
+                    .browser_audition
+                    .voices
+                    .block_span(performance_frame, span_limit.min(256));
                 if self.can_block_compensated_route(block_count) {
                     let chunk_end = output_offset
                         .checked_add(block_count)

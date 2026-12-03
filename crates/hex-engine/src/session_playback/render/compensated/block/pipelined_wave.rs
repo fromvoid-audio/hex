@@ -57,6 +57,11 @@ impl SessionPlayback {
         inputs: RenderBlockInputs<'_>,
         render_scratch: &mut RenderScratch,
     ) -> Result<Option<usize>, SessionPlaybackError> {
+        // Pipelining reads the authored track audio directly. The ordinary
+        // compensated block renderer can substitute a live audition source.
+        if !self.browser_audition.voices.is_empty() {
+            return Ok(None);
+        }
         let try_wide = wave.as_deref().is_some_and(|exec| {
             exec.worker_count() > 0
                 && exec.slot_capacity() > 0

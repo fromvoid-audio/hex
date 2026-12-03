@@ -62,9 +62,6 @@ impl SessionPlayback {
             || self.resident_source_scratch.is_empty()
             || !self.current_sampler_keyboards.is_empty()
             || self.current_sampler_console
-            // The armed grid stays owned by the revision until control reclaims it.
-            // Only voices can still change which Arrangement samples are rendered.
-            || !self.browser_audition.voices.is_empty()
             || !self.suppression_scratch.is_empty()
             || self.analytic_continuations.iter().any(Option::is_some)
         {
