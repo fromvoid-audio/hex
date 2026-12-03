@@ -84,6 +84,24 @@ fn range_move_matches_separate_delete_and_paste_for_overlapping_and_empty_spans(
 }
 
 #[test]
+fn empty_gaps_and_reversed_clipboard_ranges_have_no_events() {
+    let events = AudioEvents::identity(32)
+        .edited(AudioEventEdit::Delete { start: 8, end: 16 }, 32)
+        .unwrap();
+    for (a, b) in [(0, 0), (8, 16), (32, u64::MAX), (19, 18)] {
+        assert!(events.copy_range(a, b).is_empty());
+    }
+    let copied = events.copy_range(7, 17);
+    assert_eq!(
+        copied
+            .iter()
+            .map(|e| (e.start, e.end, e.source_start))
+            .collect::<Vec<_>>(),
+        [(0, 1, 7), (9, 10, 16)]
+    );
+}
+
+#[test]
 fn gain_is_local_atomic_and_survives_split_trim_copy_and_inactivation() {
     let initial = AudioEvents::identity(100);
     let gain = crate::ClipGain::new(-6_000).unwrap();
