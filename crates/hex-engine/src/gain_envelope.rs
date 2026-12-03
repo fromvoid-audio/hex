@@ -20,7 +20,7 @@ pub struct GainPreviewSegment {
     pub start_gain: f32,
     pub end_gain: f32,
 }
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GainEnvelopeKnot {
     frame: u64,
     gain: f64,
@@ -94,7 +94,7 @@ impl GainAutomationPreview {
             .map(|(_, envelope)| envelope.value_at(frame))
     }
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct PreparedGainEnvelope {
     knots: Vec<GainEnvelopeKnot>,
     mix: PreparedTrackMix,

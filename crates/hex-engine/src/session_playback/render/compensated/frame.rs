@@ -541,9 +541,11 @@ impl SessionPlayback {
                         let mix = compensation.fader_mix(track, index, live_gain);
                         if let Some(mix) = mix {
                             let fader = &mut self.track_fader_scratch[index];
-                            let mix = if track.has_gain_automation() || override_gain.is_some() {
+                            let mix = if live_gain.is_some() {
                                 fader.follow(mix.channel_gain());
                                 mix
+                            } else if track.has_gain_automation() || override_gain.is_some() {
+                                mix.with_channel_gain(fader.next_automated(mix.channel_gain()))
                             } else {
                                 mix.with_channel_gain(fader.next())
                             };

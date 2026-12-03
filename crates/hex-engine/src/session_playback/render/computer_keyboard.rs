@@ -418,8 +418,7 @@ impl SessionPlayback {
                     let mix = track.mix_at(self.arrangement_frame);
                     let fader = &mut self.track_fader_scratch[index];
                     let mix = if track.has_gain_automation() {
-                        fader.follow(mix.channel_gain());
-                        mix
+                        mix.with_channel_gain(fader.next_automated(mix.channel_gain()))
                     } else {
                         mix.with_channel_gain(fader.next())
                     };

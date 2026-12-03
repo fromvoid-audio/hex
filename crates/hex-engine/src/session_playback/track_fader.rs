@@ -7,6 +7,9 @@ pub(super) struct TrackFader {
     target: Frame,
     remaining: u32,
     removing: bool,
+    automation_blend_start: Frame,
+    automation_blend_remaining: u32,
+    automation_blend_total: u32,
     mute_current: f32,
     mute_target: f32,
     mute_remaining: u32,
@@ -21,6 +24,9 @@ impl TrackFader {
             target: gain,
             remaining: 0,
             removing: false,
+            automation_blend_start: [0.0; 2],
+            automation_blend_remaining: 0,
+            automation_blend_total: 0,
             mute_current: 1.0,
             mute_target: 1.0,
             mute_remaining: 0,
@@ -30,10 +36,24 @@ impl TrackFader {
     }
 
     pub(super) fn retarget(&mut self, target: Frame, sample_rate: u32) {
+        self.automation_blend_remaining = 0;
+        self.automation_blend_total = 0;
         if self.target != target {
             self.target = target;
             self.remaining = Self::fade_frames(sample_rate);
         }
+    }
+
+    /// Blend smoothly over 5 ms from the predecessor's last applied fader gain
+    /// into an edited or newly enabled automated gain curve. Clears any static
+    /// ramp so the handoff blend is the single transition owner.
+    pub(super) fn begin_automation_handoff(&mut self, sample_rate: u32) {
+        let total = Self::fade_frames(sample_rate);
+        self.automation_blend_start = self.current;
+        self.automation_blend_remaining = total;
+        self.automation_blend_total = total;
+        self.remaining = 0;
+        self.removing = false;
     }
 
     pub(super) fn fade_frames(sample_rate: u32) -> u32 {
@@ -41,7 +61,11 @@ impl TrackFader {
     }
 
     pub(super) fn active(self) -> bool {
-        self.removing || self.remaining != 0 || self.muting || self.mute_remaining != 0
+        self.removing
+            || self.remaining != 0
+            || self.automation_blend_remaining != 0
+            || self.muting
+            || self.mute_remaining != 0
     }
 
     pub(super) fn is_removing(self) -> bool {
@@ -147,6 +171,46 @@ impl TrackFader {
         self.target = gain;
         self.remaining = 0;
         self.removing = false;
+        self.automation_blend_remaining = 0;
+        self.automation_blend_total = 0;
+    }
+
+    /// Apply one frame of an automated track gain curve, smoothly bridging any
+    /// live handoff discontinuity over `fade_frames(sample_rate)` frames and
+    /// applying any active mute fade. Returns `curve_gain` bit-for-bit when no
+    /// handoff blend or mute fade is active.
+    pub(super) fn next_automated(&mut self, curve_gain: Frame) -> Frame {
+        let gain = if self.automation_blend_remaining != 0 && self.automation_blend_total != 0 {
+            let elapsed = self
+                .automation_blend_total
+                .saturating_sub(self.automation_blend_remaining)
+                .saturating_add(1);
+            self.automation_blend_remaining -= 1;
+            if self.automation_blend_remaining == 0 {
+                self.automation_blend_total = 0;
+                curve_gain
+            } else {
+                let t = elapsed as f32 / self.automation_blend_total as f32;
+                [
+                    self.automation_blend_start[0]
+                        + (curve_gain[0] - self.automation_blend_start[0]) * t,
+                    self.automation_blend_start[1]
+                        + (curve_gain[1] - self.automation_blend_start[1]) * t,
+                ]
+            }
+        } else {
+            curve_gain
+        };
+        self.current = gain;
+        self.target = gain;
+        self.remaining = 0;
+        self.removing = false;
+        if self.mute_active() {
+            let scale = self.next_mute_scale();
+            [gain[0] * scale, gain[1] * scale]
+        } else {
+            gain
+        }
     }
 
     pub(super) fn next_mute_scale(&mut self) -> f32 {
@@ -210,5 +274,31 @@ mod tests {
             assert_eq!(fader.next(), [0.0; 2]);
             assert!(!fader.active());
         }
+    }
+
+    #[test]
+    fn automation_handoff_blends_smoothly_and_supports_rapid_mid_ramp_edits() {
+        let mut fader = TrackFader::new([1.0, 0.5]);
+        // Inactive automated path returns curve gain bit-for-bit.
+        assert_eq!(fader.next_automated([0.75, 0.25]), [0.75, 0.25]);
+        assert!(!fader.active());
+
+        // Arm a 5-frame blend (rate = 1000 -> fade_frames = 5) from [0.75, 0.25] to [0.25, 0.75].
+        fader.begin_automation_handoff(1000);
+        assert!(fader.active());
+        let g1 = fader.next_automated([0.25, 0.75]);
+        let g2 = fader.next_automated([0.25, 0.75]);
+        assert!((g1[0] - 0.65).abs() < 1e-6 && (g1[1] - 0.35).abs() < 1e-6);
+        assert!((g2[0] - 0.55).abs() < 1e-6 && (g2[1] - 0.45).abs() < 1e-6);
+
+        // Rapid second edit mid-ramp continues from the exact blended gain [0.55, 0.45].
+        fader.begin_automation_handoff(1000);
+        let g3 = fader.next_automated([1.05, 0.95]);
+        assert!((g3[0] - 0.65).abs() < 1e-6 && (g3[1] - 0.55).abs() < 1e-6);
+        for _ in 0..3 {
+            fader.next_automated([1.05, 0.95]);
+        }
+        assert_eq!(fader.next_automated([1.05, 0.95]), [1.05, 0.95]);
+        assert!(!fader.active());
     }
 }

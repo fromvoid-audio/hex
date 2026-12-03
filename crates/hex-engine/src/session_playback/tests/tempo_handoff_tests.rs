@@ -31,6 +31,160 @@ fn gain_only_handoff_preserves_route_clock_and_active_audio() {
 }
 
 #[test]
+fn live_track_gain_automation_edit_ramps_smoothly_without_step_click() {
+    use hex_project::{
+        BeatTime, GainInterpolation, GainPoint, ReturnTrackSnapshot, SendLevelSnapshot,
+    };
+    use std::collections::BTreeMap;
+
+    let table = Arc::new(hex_devices::SineTable::new());
+    let base = audio_project(0, 32, 4);
+    let sample_rate = base.sample_rate();
+    let asset_id = base.assets().next().unwrap().id();
+    let mut media = BTreeMap::new();
+    media.insert(
+        asset_id,
+        crate::Audio::new(sample_rate, vec![[1.0_f32, 1.0]; 32]).unwrap(),
+    );
+
+    let build_project = |gain_point: Option<f32>, second_track_gain: f32, with_return: bool| {
+        let mut snapshot = base.snapshot();
+        snapshot.session = SessionSnapshot::default();
+        snapshot.master_gain = 1.0;
+        snapshot.next_id = 40;
+        let mut track1 = snapshot.tracks[0].clone();
+        track1.id = 1;
+        track1.gain = 1.0;
+        track1.balance = 0.0;
+        track1.content = TrackContentSnapshot::Hybrid {
+            audio_clips: vec![ClipSnapshot {
+                active: true,
+                name: "dc".into(),
+                flavor: hex_project::ClipFlavor::default(),
+                edit: None,
+                gain: hex_project::ClipGain::UNITY,
+                id: 10,
+                asset: asset_id.value(),
+                start: 0,
+                duration: 4096,
+                source_offset: 0,
+                source_length: 32,
+                looping: true,
+                source_phase: 0,
+                fade: ClipFade::neutral(4096).unwrap(),
+            }],
+            midi_clips: Vec::new(),
+        };
+        track1.gain_envelope = gain_point
+            .map(|gain| {
+                vec![GainPoint {
+                    beat: BeatTime::ZERO,
+                    gain,
+                    incoming_gain: None,
+                    outgoing: GainInterpolation::Linear,
+                }]
+            })
+            .unwrap_or_default();
+        if with_return {
+            snapshot.return_tracks.push(ReturnTrackSnapshot {
+                id: 20,
+                name: "ret".into(),
+                gain: 1.0,
+                muted: true,
+                devices: Vec::new(),
+            });
+            track1.sends = vec![SendLevelSnapshot {
+                return_track: 20,
+                gain: 0.5,
+            }];
+        }
+        let mut track2 = snapshot.tracks[0].clone();
+        track2.id = 2;
+        track2.name = "other".into();
+        track2.gain = second_track_gain;
+        track2.balance = 0.0;
+        track2.gain_envelope.clear();
+        track2.sends.clear();
+        track2.content = TrackContentSnapshot::Hybrid {
+            audio_clips: Vec::new(),
+            midi_clips: Vec::new(),
+        };
+        snapshot.tracks = vec![track1, track2];
+        Project::from_snapshot(snapshot).unwrap()
+    };
+
+    let duration = sample_rate.div_ceil(200) as usize;
+    for with_return in [false, true] {
+        // Start playing with static gain 1.0, then add automation at 0.25 while playing.
+        let p0 = build_project(None, 1.0, with_return);
+        let r0 =
+            Arc::new(PreparedRevision::prepare(&p0, &media, Arc::clone(&table), None).unwrap());
+        let mut pb0 = SessionPlayback::new(r0).unwrap();
+        pb0.apply(SessionPlaybackCommand::Play).unwrap();
+        let mut pre = [[0.0; 2]; 64];
+        pb0.render(&mut pre).unwrap();
+        assert!((pre[63][0] - 1.0).abs() < 1e-5);
+
+        let p1 = build_project(Some(0.25), 1.0, with_return);
+        let r1 =
+            Arc::new(PreparedRevision::prepare(&p1, &media, Arc::clone(&table), None).unwrap());
+        let mut pb1 = SessionPlayback::new(r1).unwrap();
+        pb1.try_inherit_state_from(&mut pb0).unwrap();
+        let mut out1 = [[0.0; 2]; 300];
+        pb1.render(&mut out1).unwrap();
+        // First sample must step only 1/duration of the -0.75 delta, never snapping to 0.25.
+        let max_step = (1.0 - 0.25) / duration as f32 + 1e-4;
+        assert!(
+            (out1[0][0] - 1.0).abs() <= max_step,
+            "with_return={with_return}: step click on first sample: got {}",
+            out1[0][0]
+        );
+        for pair in out1.windows(2) {
+            assert!(
+                (pair[1][0] - pair[0][0]).abs() <= max_step,
+                "with_return={with_return}: click between {} and {}",
+                pair[0][0],
+                pair[1][0]
+            );
+        }
+        assert!((out1[duration - 1][0] - 0.25).abs() < 1e-5);
+
+        // Edit automation again from 0.25 -> 0.85, then do a rapid mid-ramp edit to 0.15.
+        let p2 = build_project(Some(0.85), 1.0, with_return);
+        let r2 =
+            Arc::new(PreparedRevision::prepare(&p2, &media, Arc::clone(&table), None).unwrap());
+        let mut pb2 = SessionPlayback::new(r2).unwrap();
+        pb2.try_inherit_state_from(&mut pb1).unwrap();
+        let mut mid = [[0.0; 2]; 64];
+        pb2.render(&mut mid).unwrap();
+
+        let p3 = build_project(Some(0.15), 1.0, with_return);
+        let r3 =
+            Arc::new(PreparedRevision::prepare(&p3, &media, Arc::clone(&table), None).unwrap());
+        let mut pb3 = SessionPlayback::new(r3).unwrap();
+        pb3.try_inherit_state_from(&mut pb2).unwrap();
+        let mut out3 = [[0.0; 2]; 300];
+        pb3.render(&mut out3).unwrap();
+        let max_step_3 = (mid[63][0] - 0.15).abs() / duration as f32 + 1e-4;
+        assert!(
+            (out3[0][0] - mid[63][0]).abs() <= max_step_3,
+            "with_return={with_return}: mid-ramp discontinuity {} -> {}",
+            mid[63][0],
+            out3[0][0]
+        );
+        assert!((out3[duration - 1][0] - 0.15).abs() < 1e-5);
+
+        // Unrelated edit on other track must NOT arm an automation blend on track 1.
+        let p4 = build_project(Some(0.15), 0.5, with_return);
+        let r4 =
+            Arc::new(PreparedRevision::prepare(&p4, &media, Arc::clone(&table), None).unwrap());
+        let mut pb4 = SessionPlayback::new(r4).unwrap();
+        pb4.try_inherit_state_from(&mut pb3).unwrap();
+        assert!(!pb4.track_faders[0].active());
+    }
+}
+
+#[test]
 fn track_gain_handoff_ramps_midi_before_summing() {
     let registry = hex_devices::native_instrument_registry().unwrap();
     let original = project(0.5, 0, 8 << 32);
