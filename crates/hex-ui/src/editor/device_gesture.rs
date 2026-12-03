@@ -82,6 +82,7 @@ pub(super) fn retire_failed_finalize_barriers(
                 .store(true, std::sync::atomic::Ordering::Release),
             Request::Undo
             | Request::Redo
+            | Request::CompareDevice { .. }
             | Request::SaveDevicePreset { .. }
             | Request::SaveDeviceDefault { .. }
             | Request::SaveDeviceUnitPreset { .. }
@@ -92,6 +93,21 @@ pub(super) fn retire_failed_finalize_barriers(
     }
     *deferred = kept;
     effects
+}
+
+fn reconcile_deferred_comparison_revision(
+    deferred: &mut VecDeque<Request>,
+    project_generation: u64,
+    committed_revision: u64,
+) {
+    for request in deferred.iter_mut() {
+        if let Request::CompareDevice { owner, .. } = request
+            && owner.project_generation == project_generation
+            && owner.revision <= committed_revision
+        {
+            owner.revision = committed_revision;
+        }
+    }
 }
 
 pub(super) fn actor_retired_gesture(
@@ -406,6 +422,15 @@ impl EditorView {
             // A refused publication still owns the audible preview. Keep unrelated intents
             // ordered behind its explicit retry/cancel instead of claiming canonical restoration.
             if !ack.preview_retained {
+                if ack.accepted
+                    && let Some(revision) = self.state.as_ref().map(|state| state.revision)
+                {
+                    reconcile_deferred_comparison_revision(
+                        &mut self.device_panel.gesture_barriers,
+                        self.project_generation,
+                        revision,
+                    );
+                }
                 release_deferred(
                     &mut self.pending_requests,
                     &mut self.device_panel.gesture_barriers,
@@ -587,11 +612,43 @@ mod barrier_unit_tests {
                 owner,
                 root: std::path::PathBuf::from("/tmp/defaults"),
             },
+            Request::CompareDevice {
+                owner,
+                expected: hex_project::DeviceVariant::A,
+                action: hex_project::DeviceComparisonAction::Switch,
+            },
             Request::Open(std::path::PathBuf::from("/tmp/next.hex")),
         ]);
         let _ = retire_failed_finalize_barriers(&mut deferred);
         assert_eq!(deferred.len(), 1);
         assert!(matches!(deferred.front(), Some(Request::Open(_))));
+
+        let mut matching = VecDeque::from([
+            Request::CompareDevice {
+                owner,
+                expected: hex_project::DeviceVariant::A,
+                action: hex_project::DeviceComparisonAction::Switch,
+            },
+            Request::CompareDevice {
+                owner: Owner {
+                    project_generation: 99,
+                    ..owner
+                },
+                expected: hex_project::DeviceVariant::A,
+                action: hex_project::DeviceComparisonAction::Switch,
+            },
+        ]);
+        reconcile_deferred_comparison_revision(&mut matching, 0, 2);
+        match (&matching[0], &matching[1]) {
+            (
+                Request::CompareDevice { owner: first, .. },
+                Request::CompareDevice { owner: second, .. },
+            ) => {
+                assert_eq!(first.revision, 2);
+                assert_eq!(second.revision, 1);
+            }
+            _ => panic!("expected deferred compare requests"),
+        }
     }
 
     #[test]
