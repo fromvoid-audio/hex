@@ -1186,21 +1186,29 @@ impl Project {
         mut self,
         ids: impl IntoIterator<Item = AssetId>,
     ) -> Result<Self, Invalid> {
+        let mut missing = BTreeSet::new();
         for id in ids {
             let asset = self
                 .assets
                 .get(&id)
                 .ok_or(Invalid("offline media refers to an unknown asset"))?;
-            if asset.original_source().is_some() || self.device_uses_asset(id) {
+            if asset.original_source().is_some() {
                 return Err(Invalid("device media cannot be offline"));
             }
-            if self.session.cells.iter().any(
-                |cell| matches!(&cell.content, SessionCellContent::Audio(clip) if clip.asset == id),
-            ) {
-                return Err(Invalid("session clip media cannot be offline yet"));
-            }
-            self.offline_assets.insert(id);
+            missing.insert(id);
         }
+        if missing.is_empty() {
+            return Ok(self);
+        }
+        if self.device_asset_ids().any(|id| missing.contains(&id)) {
+            return Err(Invalid("device media cannot be offline"));
+        }
+        if self.session.cells.iter().any(
+            |cell| matches!(&cell.content, SessionCellContent::Audio(clip) if missing.contains(&clip.asset)),
+        ) {
+            return Err(Invalid("session clip media cannot be offline yet"));
+        }
+        self.offline_assets.append(&mut missing);
         Ok(self)
     }
     pub fn track(&self, id: TrackId) -> Option<&Track> {
