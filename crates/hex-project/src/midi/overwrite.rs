@@ -21,6 +21,23 @@ pub(crate) fn midi_overwrite_frame_bounds(
     Ok((BeatTime::from_raw(left_raw), BeatTime::from_raw(right_raw)))
 }
 
+impl crate::Track {
+    /// MIDI placements that an audio overwrite in this half-open frame range can cut.
+    pub fn midi_clips_in_audio_overwrite(
+        &self,
+        tempo: &crate::TempoMap,
+        start: u64,
+        end: u64,
+    ) -> Result<impl Iterator<Item = &MidiClip>, Invalid> {
+        let (left, right) = midi_overwrite_frame_bounds(tempo, start, end)?;
+        Ok(self.midi_clips().iter().filter(move |clip| {
+            left < right
+                && clip.start() < right
+                && left.raw() < clip.start().raw().saturating_add(clip.length().raw())
+        }))
+    }
+}
+
 pub(crate) fn overwrite_occurrence_count(clip: &MidiClip) -> Result<usize, Invalid> {
     let playback = clip.source_playback()?;
     clip.notes().iter().try_fold(0_usize, |total, note| {
