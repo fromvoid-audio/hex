@@ -173,7 +173,7 @@ fn file_moves_from_results_to_folder_and_place(cx: &mut TestAppContext) {
         view.select_browser_source(BrowserSection::Place(samples.clone()), cx);
         view.browser
             .samples
-            .catalog
+            .catalog_mut()
             .add_tag(&source, "kick")
             .unwrap();
     });

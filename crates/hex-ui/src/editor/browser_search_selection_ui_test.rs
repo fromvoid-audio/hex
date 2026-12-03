@@ -667,6 +667,26 @@ fn catalog_startup_keeps_saved_tags_when_an_edit_arrives_before_load(cx: &mut Te
 }
 
 #[gpui::test]
+fn catalog_snapshot_retains_the_worker_version_across_live_edits(cx: &mut TestAppContext) {
+    let (handle, editor, _directory, samples) = toggle_fixture(cx);
+    let sample = samples.join("loop.wav");
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+    editor.update(&mut visual, |view, cx| {
+        let (held, partial) = view.sample_catalog_snapshot();
+        assert!(!partial);
+        assert!(std::sync::Arc::ptr_eq(
+            &held,
+            &view.sample_catalog_snapshot().0
+        ));
+        assert!(view.add_sample_tag(&sample, "favorite", cx).unwrap());
+        assert!(held.tags_for(&sample).is_none());
+        let (current, _) = view.sample_catalog_snapshot();
+        assert!(current.tags_for(&sample).unwrap().contains("favorite"));
+    });
+}
+
+#[gpui::test]
 fn same_root_scan_cannot_discard_a_tag_edited_while_it_waits_to_save(cx: &mut TestAppContext) {
     use hex_library::catalog::SampleCatalog;
     use std::sync::atomic::Ordering;
