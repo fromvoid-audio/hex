@@ -268,6 +268,10 @@ pub enum UnavailablePackageReason {
         expected: PackageIdentityEnvelope,
         installed_sha256: String,
     },
+    IncompatibleStateVersion {
+        expected: PackageIdentityEnvelope,
+        installed_state_version: u32,
+    },
     IncompatibleAbi {
         expected: PackageIdentityEnvelope,
         installed_abi: u32,

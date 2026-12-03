@@ -454,6 +454,48 @@ fn exact_version_pinning_save_reopen_undo_quarantine_reinstall_and_rebind() {
     )
     .unwrap();
 
+    // The pinned state and its envelope must agree before the host can reuse the payload.
+    let mismatched_outer =
+        NativeDeviceState::new(state_v1.type_id(), 2, state_v1.payload().to_vec()).unwrap();
+    let other_schema = PackageIdentityEnvelope {
+        state_version: 2,
+        ..env_v1.clone()
+    };
+    let not_decodable_by_v1 = NativeDeviceState::new(
+        state_v1.type_id(),
+        2,
+        other_schema.encode_with_raw_state(raw_payload).unwrap(),
+    )
+    .unwrap();
+    let resolved = cat_a.resolve_exact_state(&not_decodable_by_v1).unwrap();
+    let rebound = cat_a.rebind_compatible_state(&mismatched_outer, &rec_v1_1, false);
+    assert_eq!(
+        (
+            matches!(
+                resolved,
+                PackageResolution::Unavailable(
+                    UnavailablePackageReason::IncompatibleStateVersion {
+                        installed_state_version: 1,
+                        ..
+                    }
+                )
+            ),
+            matches!(rebound, Err(PackageInstallError::InvalidManifest(_)))
+        ),
+        (true, true),
+        "incompatible package state was admitted for resolution or rebind"
+    );
+    let mismatched_type = NativeDeviceState::new(
+        DeviceTypeId::new("hex.pkg.other").unwrap(),
+        1,
+        state_v1.payload().to_vec(),
+    )
+    .unwrap();
+    assert!(matches!(
+        cat_a.rebind_compatible_state(&mismatched_type, &rec_v1_1, false),
+        Err(PackageInstallError::InvalidManifest(_))
+    ));
+
     // Insert TWO copied instances into a real Project -> distinct DeviceIds, identical pinned envelope.
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     editor
