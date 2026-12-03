@@ -2,7 +2,10 @@
 //! The view never reads session logs, holds intake tokens, or performs network I/O.
 
 use gpui::{App, Global};
-use hex_report::{ReportKind, RuntimeSnapshot};
+use hex_report::{
+    RedactedPreview, RedactionContext, ReportEnvelope, ReportKind, RuntimeSnapshot,
+    redact_envelope, redact_text,
+};
 use std::{
     path::PathBuf,
     sync::{
@@ -27,7 +30,6 @@ pub struct ReportRequest {
 pub struct ReportPreviewRequest {
     pub id: u64,
     pub kind: ReportKind,
-    pub user_summary: String,
     pub include_diagnostics: bool,
     pub snapshot: RuntimeSnapshot,
     pub active_log: Option<PathBuf>,
@@ -64,7 +66,24 @@ pub enum ReportStatus {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReportPreview {
     pub id: u64,
-    pub text: String,
+    fields: RedactedPreview,
+    redaction: RedactionContext,
+}
+
+impl ReportPreview {
+    /// Prepare frozen diagnostics on the worker, using the same redaction context for future edits.
+    pub fn from_envelope(id: u64, envelope: &ReportEnvelope, redaction: &RedactionContext) -> Self {
+        Self {
+            id,
+            fields: RedactedPreview::from_redacted(&redact_envelope(envelope, redaction)),
+            redaction: redaction.clone(),
+        }
+    }
+
+    pub fn text(&self, kind: ReportKind, summary: &str) -> String {
+        self.fields
+            .format(kind, &redact_text(summary, &self.redaction))
+    }
 }
 
 #[derive(Clone)]
@@ -164,21 +183,18 @@ mod tests {
         worker.publish(ReportStatus::Submitting(1));
         assert_eq!(client.status(), ReportStatus::Submitting(1));
 
-        worker.deliver_preview(ReportPreview {
-            id: 1,
-            text: "first".into(),
-        });
-        worker.deliver_preview(ReportPreview {
-            id: 2,
-            text: "second".into(),
-        });
-        assert_eq!(
-            client.take_preview(),
-            Some(ReportPreview {
-                id: 2,
-                text: "second".into()
-            })
+        let redaction = RedactionContext::default();
+        let envelope = ReportEnvelope::new(
+            2,
+            ReportKind::Bug,
+            String::new(),
+            RuntimeSnapshot::default(),
+            None,
         );
+        worker.deliver_preview(ReportPreview::from_envelope(1, &envelope, &redaction));
+        let second = ReportPreview::from_envelope(2, &envelope, &redaction);
+        worker.deliver_preview(second.clone());
+        assert_eq!(client.take_preview(), Some(second));
         assert!(client.take_preview().is_none());
 
         worker.publish(ReportStatus::Submitted {

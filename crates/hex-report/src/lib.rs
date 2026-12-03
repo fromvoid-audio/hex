@@ -29,5 +29,7 @@ pub use model::{
     ReportEnvelope, ReportKind, RuntimeSnapshot,
 };
 pub use outbox::{FlushReport, MAX_RETRY_ATTEMPTS, OutboxItem, ReportOutbox, default_outbox_dir};
-pub use redact::{RedactionContext, format_redacted_preview, redact_envelope, redact_text};
+pub use redact::{
+    RedactedPreview, RedactionContext, format_redacted_preview, redact_envelope, redact_text,
+};
 pub use transport::{CurlTransport, ReportTransport, TransportError};
