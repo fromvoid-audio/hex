@@ -9,6 +9,7 @@ mod toolbar;
 use super::*;
 use crate::theme;
 use gpui::{Context, Div, MouseButton, div, prelude::*, rgb};
+use std::borrow::Cow;
 
 const EVENT_RULER_HEIGHT: f32 = crate::editor::timeline_strip::RULER_HEIGHT;
 const EVENT_TOP: f32 = EVENT_RULER_HEIGHT + 1.0;
@@ -74,7 +75,7 @@ pub(in crate::editor) fn view(
     let clip = state.project.clip(clip_id)?.clone();
     let gain_preview = view.waveform_clip_gain(&clip);
     let clip_gain = gain_preview.unwrap_or(clip.gain()).linear();
-    let events = match clip.editable_audio_events() {
+    let events = match clip.editable_audio_events_view() {
         Ok(events) => events,
         Err(error) => {
             return Some(
@@ -114,10 +115,13 @@ pub(in crate::editor) fn view(
             .as_ref()
             .and_then(|g| g.placement.as_deref())
     });
-    let edited = pending.map(|p| p.preview.clone()).or_else(|| {
-        placement.map(|p| p.clip().audio_events()).or_else(|| {
-            operation.and_then(|op| events.edited(op.clone(), root.domain.clock.length()).ok())
-        })
+    let edited = pending.map(|p| Cow::Borrowed(&p.preview)).or_else(|| {
+        placement
+            .map(|p| p.clip().audio_events())
+            .or_else(|| {
+                operation.and_then(|op| events.edited(op.clone(), root.domain.clock.length()).ok())
+            })
+            .map(Cow::Owned)
     });
     let intersections = edited
         .as_ref()
@@ -129,7 +133,7 @@ pub(in crate::editor) fn view(
             )
         })
         .unwrap_or_default();
-    let preview = edited.unwrap_or_else(|| events.clone());
+    let preview = edited.as_deref().unwrap_or(&events);
     let canonical_root = root;
     let root = placement.map_or_else(|| canonical_root.clone(), |p| p.clip().audio_event_root());
     let local = view.event_frame_window(&canonical_root);
@@ -159,7 +163,7 @@ pub(in crate::editor) fn view(
         events: &events,
         operation,
         placement,
-        preview: &preview,
+        preview,
         canonical_root: &canonical_root,
         root: &root,
         local,
@@ -210,7 +214,7 @@ pub(in crate::editor) fn view(
         cx,
     )?;
     let body = gestures::attach_pointer_handlers(body, cx);
-    let toolbar = toolbar::toolbar(view, &preview, cx);
+    let toolbar = toolbar::toolbar(view, preview, cx);
     let body = body.children(view.time_selection_cursor_layer());
 
     let root = div()
