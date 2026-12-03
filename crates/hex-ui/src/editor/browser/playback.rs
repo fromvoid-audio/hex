@@ -737,34 +737,35 @@ impl EditorView {
         let Some((_, generation)) = self.browser.playback_output else {
             return false;
         };
-        let mut progress_changed = false;
-        let phase = snapshot.map_or(Phase::Unavailable, |snapshot| {
-            if snapshot.generation == generation {
-                if snapshot.frames > 0
-                    && matches!(
-                        snapshot.phase,
-                        Phase::Preparing | Phase::Playing | Phase::Finished
-                    )
-                {
-                    let fraction =
-                        (snapshot.frame as f64 / snapshot.frames as f64).clamp(0.0, 1.0) as f32;
-                    let width = self
-                        .browser
-                        .waveform_bounds
-                        .get()
-                        .map_or(1.0, |bounds| f32::from(bounds.size.width).max(1.0));
-                    progress_changed = (fraction * width).floor()
-                        != (self.browser.playback_fraction * width).floor();
-                    self.browser.playback_fraction = fraction;
-                }
-                snapshot.phase
-            } else if snapshot.generation == 0 && snapshot.phase == Phase::Idle {
-                Phase::Idle
-            } else {
-                Phase::Unavailable
+        let Some(snapshot) = snapshot else {
+            return self.accept_browser_sample_phase(Phase::Unavailable);
+        };
+        if snapshot.generation != generation {
+            if snapshot.phase == Phase::Unavailable {
+                return self.accept_browser_sample_phase(Phase::Unavailable);
             }
-        });
-        self.accept_browser_sample_phase(phase) || progress_changed
+            self.cancel_browser_sample_playback();
+            self.status = "sample preview stopped".into();
+            return true;
+        }
+        let mut progress_changed = false;
+        if snapshot.frames > 0
+            && matches!(
+                snapshot.phase,
+                Phase::Preparing | Phase::Playing | Phase::Finished
+            )
+        {
+            let fraction = (snapshot.frame as f64 / snapshot.frames as f64).clamp(0.0, 1.0) as f32;
+            let width = self
+                .browser
+                .waveform_bounds
+                .get()
+                .map_or(1.0, |bounds| f32::from(bounds.size.width).max(1.0));
+            progress_changed =
+                (fraction * width).floor() != (self.browser.playback_fraction * width).floor();
+            self.browser.playback_fraction = fraction;
+        }
+        self.accept_browser_sample_phase(snapshot.phase) || progress_changed
     }
 
     pub(super) fn accept_browser_sample_phase(&mut self, phase: Phase) -> bool {
