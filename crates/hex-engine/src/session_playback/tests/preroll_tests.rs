@@ -99,6 +99,41 @@ fn arrangement_seek_history_query_preserves_analytic_fast_path() {
     compare_analytic_seek(Arc::clone(&sine));
     compare_analytic_seek(Arc::clone(&operator));
 
+    for on_main in [false, true] {
+        let mut snapshot = project(1.0, 0, 8 << 32).snapshot();
+        let state = UTILITY_DEFINITION
+            .patch_parameter(
+                &UTILITY_DEFINITION.default_state().unwrap(),
+                parameter::INVERT_LEFT,
+                ParameterValue::Bool(true),
+            )
+            .unwrap();
+        let matrix = DeviceSnapshot {
+            modulation: Default::default(),
+            parent: None,
+            automation: Vec::new(),
+            comparison: None,
+            id: snapshot.next_id,
+            bypassed: false,
+            state,
+        };
+        snapshot.next_id += 1;
+        if on_main {
+            snapshot.main_devices.push(matrix);
+        } else {
+            snapshot.tracks[0].devices.push(matrix);
+        }
+        let matrix_only = revision(
+            &Project::from_legacy_snapshot(snapshot).unwrap(),
+            Arc::clone(&table),
+        );
+        assert!(
+            !matrix_only.arrangement_seek_requires_preroll(),
+            "static Utility matrix on_main={on_main}"
+        );
+        compare_analytic_seek(matrix_only);
+    }
+
     let (mutable, _) = mutable_checkpoint_fixture(8 << 32);
     assert!(mutable.arrangement_seek_requires_preroll());
 

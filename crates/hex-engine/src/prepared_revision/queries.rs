@@ -180,17 +180,24 @@ impl PreparedRevision {
     /// carry history and require preroll. Return processors are checked
     /// conservatively even when no current send reaches them.
     pub fn arrangement_seek_requires_preroll(&self) -> bool {
-        !self.arrangement.main_device_chain.is_empty()
+        let has_history = |devices: &[hex_lattice::PreparedRuntimeInstance]| {
+            devices.iter().any(|device| {
+                device.definition.is_some()
+                    || device.modulation.is_some()
+                    || !device.automation.is_empty()
+            })
+        };
+        has_history(&self.arrangement.main_device_chain)
             || self
                 .arrangement
                 .tracks()
                 .iter()
-                .any(|track| track.has_mutable_instrument() || track.has_device_chain())
-            || self.arrangement.return_buses().iter().any(|bus| {
-                bus.device_chain
-                    .iter()
-                    .any(|device| device.definition.is_some())
-            })
+                .any(|track| track.has_mutable_instrument() || has_history(&track.device_chain))
+            || self
+                .arrangement
+                .return_buses()
+                .iter()
+                .any(|bus| has_history(&bus.device_chain))
     }
 
     /// A linear range render must also restore processors owned by shared
