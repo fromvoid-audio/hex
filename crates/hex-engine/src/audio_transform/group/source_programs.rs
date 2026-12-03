@@ -40,6 +40,7 @@ pub(super) fn source_programs<'a, 'media>(
     programs
         .try_reserve_exact(roots.len())
         .map_err(|_| Invalid("grouped source plan allocation failed"))?;
+    let mut highest_clip_id = None;
     for root in roots {
         let (source, rest) = remaining
             .split_first()
@@ -49,7 +50,16 @@ pub(super) fn source_programs<'a, 'media>(
             .split_at_checked(root.clip.retained_audio_roots().count())
             .ok_or(Invalid("grouped audio dependency tree is incomplete"))?;
         remaining = rest;
-        if let Some(program) = programs.iter_mut().find(|p| p.matches(source, descendants)) {
+        // Newly authored siblings commonly arrive in ID order. A new maximum
+        // cannot share a processing program with any preceding sibling.
+        let id = root.clip.id();
+        let matching = if highest_clip_id.is_none_or(|highest| id > highest) {
+            highest_clip_id = Some(id);
+            None
+        } else {
+            programs.iter_mut().find(|p| p.matches(source, descendants))
+        };
+        if let Some(program) = matching {
             program
                 .ids
                 .try_reserve(1)
