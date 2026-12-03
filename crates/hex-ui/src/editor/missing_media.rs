@@ -275,10 +275,12 @@ impl EditorView {
             .map(|row| row.media.clone())
             .collect();
         let cancel = Arc::clone(&panel.catalog_cancel);
+        let owner = Arc::clone(&cancel);
         let (catalog, partial) = self.sample_catalog_snapshot();
         let lookup = cx.background_executor().spawn(async move {
             let lists = missing
                 .iter()
+                .take_while(|_| !cancel.load(Ordering::Relaxed))
                 .filter_map(|media| {
                     let query = MissingSample::named(&media.expected_path)?;
                     let paths: Vec<_> = catalog
@@ -300,6 +302,7 @@ impl EditorView {
             let outcome = lookup.await;
             let _ = this.update(cx, |view, cx| {
                 if let Some(panel) = view.settings.missing_media.as_mut()
+                    && Arc::ptr_eq(&panel.catalog_cancel, &owner)
                     && outcome.stopped.is_none()
                 {
                     panel.catalog = Some(CatalogOffer { outcome, partial });
@@ -330,14 +333,13 @@ impl EditorView {
     }
 
     fn missing_media_locate(&mut self, index: usize, cx: &mut Context<Self>) {
-        let Some(row) = self
-            .settings
-            .missing_media
-            .as_ref()
-            .and_then(|p| p.rows.get(index))
-        else {
+        let Some(panel) = self.settings.missing_media.as_ref() else {
             return;
         };
+        let Some(row) = panel.rows.get(index) else {
+            return;
+        };
+        let owner = Arc::clone(&panel.catalog_cancel);
         let prompt = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -355,7 +357,11 @@ impl EditorView {
                 return;
             };
             let Ok(Some((media, all, resolved))) = this.update(cx, |view, _| {
-                let panel = view.settings.missing_media.as_ref()?;
+                let panel = view
+                    .settings
+                    .missing_media
+                    .as_ref()
+                    .filter(|p| Arc::ptr_eq(&p.catalog_cancel, &owner))?;
                 let media = panel.rows.get(index)?.media.clone();
                 let all: Vec<_> = panel.rows.iter().map(|row| row.media.clone()).collect();
                 Some((media, all, panel.resolved()))
@@ -375,7 +381,12 @@ impl EditorView {
                 })
                 .await;
             let _ = this.update(cx, |view, cx| {
-                let Some(panel) = view.settings.missing_media.as_mut() else {
+                let Some(panel) = view
+                    .settings
+                    .missing_media
+                    .as_mut()
+                    .filter(|p| Arc::ptr_eq(&p.catalog_cancel, &owner))
+                else {
                     return;
                 };
                 let mapped = apply_locate(&mut panel.rows, index, path, fit, mapped);
@@ -388,14 +399,15 @@ impl EditorView {
     }
 
     fn missing_media_search(&mut self, cx: &mut Context<Self>) {
-        if self
+        let Some(panel) = self
             .settings
             .missing_media
             .as_ref()
-            .is_none_or(|panel| panel.search.is_some())
-        {
+            .filter(|panel| panel.search.is_none())
+        else {
             return;
-        }
+        };
+        let owner = Arc::clone(&panel.catalog_cancel);
         let prompt = cx.prompt_for_paths(PathPromptOptions {
             files: false,
             directories: true,
@@ -409,7 +421,11 @@ impl EditorView {
             let cancel = Arc::new(AtomicBool::new(false));
             let progress = Arc::new(AtomicUsize::new(0));
             let Ok(Some(missing)) = this.update(cx, |view, cx| {
-                let panel = view.settings.missing_media.as_mut()?;
+                let panel = view
+                    .settings
+                    .missing_media
+                    .as_mut()
+                    .filter(|p| Arc::ptr_eq(&p.catalog_cancel, &owner))?;
                 if panel.search.is_some() {
                     return None;
                 }
@@ -460,7 +476,12 @@ impl EditorView {
             let outcome = search.await;
             done.store(true, Ordering::Relaxed);
             let _ = this.update(cx, |view, cx| {
-                let Some(panel) = view.settings.missing_media.as_mut() else {
+                let Some(panel) = view
+                    .settings
+                    .missing_media
+                    .as_mut()
+                    .filter(|p| Arc::ptr_eq(&p.catalog_cancel, &owner))
+                else {
                     return;
                 };
                 panel.search = None;
