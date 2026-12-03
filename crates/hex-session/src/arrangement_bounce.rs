@@ -50,6 +50,10 @@ pub(crate) fn isolated(
     let selected_is_receiver =
         selected_source.is_some_and(|source| source.receiver == Some(selected_track_id));
 
+    let group_bus = matches!(target, BounceTarget::Range(_) | BounceTarget::Track(_))
+        && project
+            .track(item.track)
+            .is_some_and(hex_project::Track::is_group);
     if let BounceTarget::MergedRange(range) = target {
         let range = project
             .merged_bounce_range(range)
@@ -69,11 +73,7 @@ pub(crate) fn isolated(
             track.sends.clear();
             track.soloed = false;
         }
-    } else if matches!(target, BounceTarget::Range(_) | BounceTarget::Track(_))
-        && project
-            .track(item.track)
-            .is_some_and(hex_project::Track::is_group)
-    {
+    } else if group_bus {
         let members = project
             .group_bounce_tracks(item.track)
             .map_err(|e| e.to_string())?;
@@ -356,10 +356,14 @@ pub(crate) fn isolated(
     snapshot.audio_feeds.clear();
     snapshot.midi_routes.clear();
     snapshot.return_feeds.clear();
-    if matches!(target, BounceTarget::MergedRange(_)) {
+    // A group print includes the children's mixers but leaves its own
+    // post-device fader, pan and mute live. Merged ranges print all mixers.
+    if group_bus || matches!(target, BounceTarget::MergedRange(_)) {
         snapshot.mixer_automation.retain_mut(|entry| {
             entry.sends.clear();
-            kept.contains(&entry.track) && (!entry.balance.is_empty() || !entry.mute.is_empty())
+            kept.contains(&entry.track)
+                && (!group_bus || entry.track != selected_track_id)
+                && (!entry.balance.is_empty() || !entry.mute.is_empty())
         });
     } else {
         snapshot.mixer_automation.clear();
