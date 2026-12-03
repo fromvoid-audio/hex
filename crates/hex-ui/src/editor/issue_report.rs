@@ -185,7 +185,6 @@ pub(super) fn bind_keys(cx: &mut App) {
     // Prevent background document-editing shortcuts from firing while the modal is open.
     cx.bind_keys(
         [
-            "cmd-f",
             "cmd-alt-b",
             "cmd-alt-t",
             "cmd-,",

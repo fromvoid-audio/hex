@@ -61,16 +61,19 @@ mod device_add;
 mod device_picker;
 mod source_manager;
 mod source_picker;
+pub(in crate::editor) use device_picker::close as close_picker;
 pub(super) use device_picker::{
     bind_keys as bind_picker_keys, is_open as picker_is_open, overlay as picker_overlay,
 };
 pub(super) use source_manager::Action as SourceManagerAction;
 pub(super) use source_manager::bind_keys as bind_source_manager_keys;
+pub(in crate::editor) use source_manager::cancel_name as cancel_source_name;
 pub(super) use source_manager::focus_from_workspace as focus_source_manager_from_workspace;
 pub(super) use source_manager::{name_overlay as source_name_overlay, naming as source_naming};
 pub(super) use source_picker::Choice as SourcePickerChoice;
 pub(super) use source_picker::bind_keys as bind_source_picker_keys;
 pub(super) use source_picker::focus_from_workspace as focus_source_picker_from_workspace;
+pub(in crate::editor) use state::finalize_or_cancel_controls;
 mod device_meter;
 #[cfg(all(test, feature = "ui-test-support"))]
 pub(super) use device_meter::tick_hovered as tick_hovered_meter;

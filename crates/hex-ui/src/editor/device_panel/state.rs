@@ -599,6 +599,51 @@ pub(super) fn finalize_controls_except(
     }
 }
 
+/// Finalize any valid device/send/track-gain numeric drafts, cancelling any
+/// invalid or unfinished text drafts so global search (`Cmd+F`) never traps focus.
+pub(in crate::editor) fn finalize_or_cancel_controls(
+    view: &mut EditorView,
+    cx: &mut Context<EditorView>,
+) {
+    if finalize_controls(view, cx) {
+        return;
+    }
+    let mut controls: Vec<_> = view
+        .device_panel
+        .controls
+        .values()
+        .filter_map(|control| match control {
+            ParameterControl::Float { entity, .. } => Some(entity.clone()),
+            _ => None,
+        })
+        .chain(
+            view.device_panel
+                .send_controls
+                .values()
+                .map(|control| control.entity.clone()),
+        )
+        .collect();
+    controls.extend(
+        crate::editor::track_gain::controls_for_finalize(view, cx)
+            .into_iter()
+            .map(|(_, entity)| entity),
+    );
+    for entity in controls {
+        if entity.read(cx).is_editing() {
+            entity.update(cx, |control, cx| control.cancel(cx));
+        }
+    }
+    view.device_panel.vst3_parameters.cancel_text_edits(cx);
+    release_active_graph_captures(view, cx, None);
+    if view
+        .error
+        .as_ref()
+        .is_some_and(|error| error.starts_with("finish the device value edit:"))
+    {
+        view.error = None;
+    }
+}
+
 fn release_active_graph_captures(
     view: &mut EditorView,
     cx: &mut Context<EditorView>,

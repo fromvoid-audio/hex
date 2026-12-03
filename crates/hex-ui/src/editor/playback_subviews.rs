@@ -227,6 +227,10 @@ impl EditorWindowRoot {
         }
     }
 
+    pub(super) fn editor_entity(&self) -> Entity<EditorView> {
+        self.editor.clone()
+    }
+
     #[cfg(all(test, feature = "ui-test-support"))]
     pub(super) fn editor(&self) -> Entity<EditorView> {
         self.editor.clone()
@@ -234,7 +238,7 @@ impl EditorWindowRoot {
 }
 
 impl Render for EditorWindowRoot {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.window_controls.begin_frame();
         let use_overlay = self.use_sibling_overlay.get();
         let editor_element: AnyElement = if use_overlay {
@@ -245,7 +249,16 @@ impl Render for EditorWindowRoot {
         } else {
             self.editor.clone().into_any_element()
         };
-        let mut root = div().size_full().relative().children([editor_element]);
+        let mut root = div()
+            .size_full()
+            .relative()
+            .capture_action(cx.listener(|root, _: &super::SearchBrowser, window, cx| {
+                let _scope = crate::diagnostics::action_scope(cx, "hex_editor::SearchBrowser");
+                root.editor
+                    .update(cx, |view, cx| view.search_browser(window, cx));
+                cx.stop_propagation();
+            }))
+            .children([editor_element]);
         if use_overlay {
             let mut overlay_style = div().absolute().inset_0();
             root = root.children([AnyView::from(self.overlay.clone())

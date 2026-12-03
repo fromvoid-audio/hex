@@ -304,6 +304,23 @@ impl State {
                 .any(|panel| panel.has_pending_text_edit(cx))
     }
 
+    pub(super) fn cancel_text_edits(&mut self, cx: &mut App) {
+        self.conversion = None;
+        for panel in self.panels.values() {
+            for knob in panel
+                .knobs
+                .values()
+                .chain(panel.follow_knob.iter().map(|(_, knob)| knob))
+            {
+                if let ParameterControl::Numeric(control) = &knob.control
+                    && control.read(cx).is_editing()
+                {
+                    control.update(cx, |numeric, cx| numeric.cancel(cx));
+                }
+            }
+        }
+    }
+
     pub(super) fn has_active_control(&self, device: DeviceId, cx: &App) -> bool {
         self.conversion
             .as_ref()
