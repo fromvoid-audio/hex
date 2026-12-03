@@ -8,14 +8,12 @@
 //! exact PCM arrives. While loading, painting immediately uses the overview.
 use super::{EditorMode, EditorView, waveform_source};
 use gpui::Context;
-use hex_project::Clip;
 use hex_session::{
     AudioSourceBinding, CachedWaveform, MAX_WAVEFORM_DETAIL_WINDOW_FRAMES, VerifiedAudioFile,
     WaveformDetailIdentity,
 };
 use std::{
     collections::VecDeque,
-    ops::Range,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -325,33 +323,6 @@ pub(in crate::editor) fn needs_detail_window(
     frames_per_device_col < summary_frames_per_bin * 1.5 || frames_per_device_col <= 1.0
 }
 
-/// Compute the bounding source range `[min_start..max_end)` touched by `clip`
-/// inside `visible`, or `None` if empty or wider than the detail window budget.
-pub(in crate::editor) fn visible_clip_source_span(
-    clip: &Clip,
-    timeline_origin: u64,
-    visible: Range<u64>,
-    available_frames: usize,
-) -> Option<(u64, u64)> {
-    let ranges = waveform_source::timeline_source_ranges_at(
-        clip,
-        timeline_origin,
-        visible,
-        available_frames,
-    );
-    let mut min_start = usize::MAX;
-    let mut max_end = 0usize;
-    for src in ranges.as_slice() {
-        min_start = min_start.min(src.start);
-        max_end = max_end.max(src.end);
-    }
-    if min_start >= max_end {
-        return None;
-    }
-    let span = max_end - min_start;
-    (span <= MAX_WAVEFORM_DETAIL_WINDOW_FRAMES).then_some((min_start as u64, max_end as u64))
-}
-
 impl EditorView {
     /// Schedule bounded background PCM detail reads for zoomed file-backed clips
     /// visible in the Arrangement or Clip Source View.
@@ -429,7 +400,7 @@ impl EditorView {
                         else {
                             continue;
                         };
-                        let Some((src_start, src_end)) = visible_clip_source_span(
+                        let Some((src_start, src_end)) = waveform_source::visible_clip_source_span(
                             clip,
                             clip.start(),
                             vis_start..vis_end,

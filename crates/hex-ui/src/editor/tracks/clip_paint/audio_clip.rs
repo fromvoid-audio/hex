@@ -128,7 +128,7 @@ impl EditorView {
                             .as_ref()
                             .and_then(|sources| sources.sources().get(&clip.asset()))
                         && let Some((src_start, src_end)) =
-                            crate::editor::waveform_detail_cache::visible_clip_source_span(
+                            crate::editor::waveform_source::visible_clip_source_span(
                                 clip,
                                 clip.start(),
                                 visible_start..visible_end,
