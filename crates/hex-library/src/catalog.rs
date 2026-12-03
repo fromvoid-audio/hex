@@ -578,6 +578,7 @@ impl SampleCatalog {
         if parsed.impossible {
             return Vec::new();
         }
+        let inline_tag_sets = self.expand_inline_tags(&parsed);
         let mut entries = self.query_parsed(
             &CatalogQuery {
                 text: query,
@@ -585,6 +586,7 @@ impl SampleCatalog {
                 ..CatalogQuery::default()
             },
             &parsed,
+            &inline_tag_sets,
         );
         let mut folded = String::new();
         if let Some(listing) = listing {
@@ -612,10 +614,8 @@ impl SampleCatalog {
                             return false;
                         }
                         let entry_tags = self.tags.get(&entry.path);
-                        for tag in &parsed.inline_tags {
-                            if !entry_tags.is_some_and(|set| set.contains(*tag)) {
-                                return false;
-                            }
+                        if !matches_tag_groups(entry_tags, &inline_tag_sets) {
+                            return false;
                         }
                         let audio = self.records.get(&entry.path).and_then(|r| r.audio);
                         if let Some(codec) = parsed.inline_codec
@@ -706,10 +706,23 @@ impl SampleCatalog {
         if parsed.impossible {
             return Vec::new();
         }
-        self.query_parsed(q, &parsed)
+        self.query_parsed(q, &parsed, &self.expand_inline_tags(&parsed))
     }
 
-    fn query_parsed(&self, q: &CatalogQuery<'_>, parsed: &ParsedQuery<'_>) -> Vec<LibraryEntry> {
+    fn expand_inline_tags(&self, parsed: &ParsedQuery<'_>) -> Vec<BTreeSet<String>> {
+        parsed
+            .inline_tags
+            .iter()
+            .map(|tag| self.tag_descendants(tag))
+            .collect()
+    }
+
+    fn query_parsed(
+        &self,
+        q: &CatalogQuery<'_>,
+        parsed: &ParsedQuery<'_>,
+        inline_tag_sets: &[BTreeSet<String>],
+    ) -> Vec<LibraryEntry> {
         let required_tag_set = match q.tag {
             Some(tag) => match normalize_label(tag) {
                 Ok(normalized) => Some(self.tag_descendants(&normalized)),
@@ -731,11 +744,6 @@ impl SampleCatalog {
             }
             required_groups.push(expanded);
         }
-        let inline_tag_sets: Vec<BTreeSet<String>> = parsed
-            .inline_tags
-            .iter()
-            .map(|tag| self.tag_descendants(tag))
-            .collect();
         let explicit_collection = match q.collection {
             Some(collection) => match normalize_label(collection) {
                 Ok(normalized) => Some(normalized),
@@ -800,14 +808,9 @@ impl SampleCatalog {
                 {
                     continue;
                 }
-                if required_groups.iter().any(|group| {
-                    !entry_tags.is_some_and(|set| set.iter().any(|t| group.contains(t)))
-                }) {
-                    continue;
-                }
-                if inline_tag_sets.iter().any(|allowed| {
-                    !entry_tags.is_some_and(|set| set.iter().any(|t| allowed.contains(t)))
-                }) {
+                if !matches_tag_groups(entry_tags, &required_groups)
+                    || !matches_tag_groups(entry_tags, inline_tag_sets)
+                {
                     continue;
                 }
                 if !parsed.text_terms.is_empty() {
@@ -872,15 +875,9 @@ impl SampleCatalog {
             {
                 continue;
             }
-            if required_groups
-                .iter()
-                .any(|group| !entry_tags.is_some_and(|set| set.iter().any(|t| group.contains(t))))
+            if !matches_tag_groups(entry_tags, &required_groups)
+                || !matches_tag_groups(entry_tags, inline_tag_sets)
             {
-                continue;
-            }
-            if inline_tag_sets.iter().any(|allowed| {
-                !entry_tags.is_some_and(|set| set.iter().any(|t| allowed.contains(t)))
-            }) {
                 continue;
             }
             if !parsed.text_terms.is_empty() {
@@ -928,6 +925,12 @@ impl SampleCatalog {
             .map(|(_, idx)| self.entries[idx].clone())
             .collect()
     }
+}
+
+fn matches_tag_groups(assigned: Option<&BTreeSet<String>>, groups: &[BTreeSet<String>]) -> bool {
+    groups
+        .iter()
+        .all(|allowed| assigned.is_some_and(|tags| tags.iter().any(|tag| allowed.contains(tag))))
 }
 
 fn matches_audio_filters(
