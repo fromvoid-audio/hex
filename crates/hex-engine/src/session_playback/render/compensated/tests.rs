@@ -855,6 +855,87 @@ fn grouped_sidechain_fixture() -> (
 }
 
 #[test]
+fn active_browser_insert_blocks_match_single_frames_through_launch_finish_and_wrap() {
+    use hex_project::{BeatTime, Command, ResolvedInputGrid, TrackSelectionIds};
+
+    for looped in [false, true] {
+        let mut f = crate::signal_graph::tests::fixture_at_rate(&[&[], &[]], 137, 44_100);
+        let track = f.tracks[0];
+        let clip = f.editor.project().track(track).unwrap().clips()[0].id();
+        f.editor
+            .execute(Command::MoveClip {
+                clip,
+                track,
+                start: 247,
+            })
+            .unwrap();
+        f.editor
+            .execute(Command::GroupTracks {
+                tracks: TrackSelectionIds::new(&f.tracks).unwrap(),
+                name: "bus".into(),
+            })
+            .unwrap();
+        if looped {
+            f.editor
+                .execute(Command::SetLoopRegion {
+                    start: 3,
+                    end: 351,
+                    enabled: true,
+                })
+                .unwrap();
+        }
+        let project = f.editor.project();
+        let launch = project.tempo_map().frame_to_beat(51).unwrap();
+        let grid = ResolvedInputGrid::fixed(project.meter_map(), BeatTime::ONE)
+            .unwrap()
+            .with_visible_landmarks(0, 351, vec![launch])
+            .unwrap();
+        let revision = crate::signal_graph::tests::prepare(&f).unwrap();
+        let previous = SessionPlayback::new(Arc::clone(&revision)).unwrap();
+        let mut batched = SessionPlayback::new(Arc::clone(&revision)).unwrap();
+        let mut scalar = SessionPlayback::new(revision).unwrap();
+        for playback in [&mut batched, &mut scalar] {
+            playback.apply(SessionPlaybackCommand::Play).unwrap();
+            playback.render(&mut [[0.0; 2]; 32]).unwrap();
+            playback.arm_browser_audition(
+                track,
+                247,
+                crate::playback::BrowserAuditionTiming {
+                    grid: grid.clone(),
+                    transport_epoch: 1,
+                },
+            );
+            playback.bind_browser_audition_transport(1);
+            playback.inherit_browser_audition(&previous);
+        }
+        assert!(
+            batched.can_block_compensated_route(128),
+            "active audition forced the whole graph onto single frames"
+        );
+        let mut actual = [[0.0; 2]; 640];
+        let mut expected = actual;
+        for block in actual.chunks_mut(128) {
+            batched.render(block).unwrap();
+        }
+        for frame in expected.chunks_mut(1) {
+            scalar.render(frame).unwrap();
+        }
+        // The first impulse is the scheduled audition. The second is the later
+        // authored occurrence after the audition has finished.
+        for frame in [51, 247] {
+            assert_ne!(
+                expected[frame - 32],
+                [0.0; 2],
+                "frame {frame}, looped={looped}"
+            );
+        }
+        assert_eq!(actual, expected);
+        assert_eq!(batched.arrangement_frame, scalar.arrangement_frame);
+        assert_eq!(batched.arrangement_loop_pass, scalar.arrangement_loop_pass);
+    }
+}
+
+#[test]
 fn completed_browser_insert_audition_restores_compensated_blocks() {
     use hex_project::{Command, ResolvedInputGrid, TrackSelectionIds};
 

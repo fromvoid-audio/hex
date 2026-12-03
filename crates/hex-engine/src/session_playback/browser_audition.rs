@@ -165,6 +165,18 @@ impl Voices {
         }
     }
 
+    /// Re-evaluate authored-clip suppression as soon as a voice finishes.
+    /// The caller already ends each block at the next Arrangement loop wrap.
+    pub(super) fn block_span(self, performance: u64, mut frames: usize) -> usize {
+        for voice in [self.active, self.retired].into_iter().flatten() {
+            if voice.finish > performance {
+                let remaining = usize::try_from(voice.finish - performance).unwrap_or(usize::MAX);
+                frames = frames.min(remaining);
+            }
+        }
+        frames
+    }
+
     pub(super) fn for_track(self, track: TrackId) -> Self {
         Self {
             active: self.active.filter(|voice| voice.track == track),
