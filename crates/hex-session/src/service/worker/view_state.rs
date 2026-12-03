@@ -80,7 +80,8 @@ pub(super) fn view_state_bound(
 
 fn gain_preview_inputs_unchanged(canonical: &Project, preview: &Project) -> bool {
     canonical.sample_rate() == preview.sample_rate()
-        && canonical.tempo_map() == preview.tempo_map()
+        && (std::ptr::eq(canonical.tempo_map(), preview.tempo_map())
+            || canonical.tempo_map() == preview.tempo_map())
         && canonical.tracks().len() == preview.tracks().len()
         && canonical
             .tracks()
@@ -89,7 +90,8 @@ fn gain_preview_inputs_unchanged(canonical: &Project, preview: &Project) -> bool
             .all(|(a, b)| {
                 a.id() == b.id()
                     && a.gain().to_bits() == b.gain().to_bits()
-                    && a.gain_lane() == b.gain_lane()
+                    && (std::ptr::eq(a.gain_lane(), b.gain_lane())
+                        || a.gain_lane() == b.gain_lane())
             })
 }
 
@@ -207,6 +209,19 @@ mod tests {
         assert!(Arc::ptr_eq(
             canonical.gain_preview.as_ref().unwrap(),
             same_gain.gain_preview.as_ref().unwrap()
+        ));
+
+        let rebuilt = Project::from_snapshot(editor.project().snapshot()).unwrap();
+        assert!(gain_preview_inputs_unchanged(&canonical.project, &rebuilt));
+        let mut different_tempo = rebuilt.snapshot();
+        different_tempo.tempo_points = vec![hex_project::TempoPoint::new(
+            BeatTime::ZERO,
+            hex_project::Tempo::new(93_000_000).unwrap(),
+        )];
+        let different_tempo = Project::from_snapshot(different_tempo).unwrap();
+        assert!(!gain_preview_inputs_unchanged(
+            &canonical.project,
+            &different_tempo
         ));
 
         // Preview with modified gain lane recomputes gain_preview while still sharing waveform Arcs.
