@@ -250,6 +250,7 @@ impl ResidentFileSet {
             .try_reserve_exact(input.files.len())
             .map_err(|_| SessionError::Invalid("ordinary file source reservation failed"))?;
         files.extend(input.files.iter().map(|(id, file)| (*id, (*file).clone())));
+        files.sort_unstable_by_key(|(id, _)| *id);
         let mut pitches = Vec::new();
         pitches
             .try_reserve_exact(input.pitches.len())
@@ -287,6 +288,15 @@ impl ResidentFileSet {
     }
     pub fn files(&self) -> &[(hex_project::AssetId, crate::VerifiedAudioFile)] {
         &self.inner.files
+    }
+    /// Resolve a captured verified file without scanning other project assets.
+    pub fn file(&self, asset: hex_project::AssetId) -> Option<&crate::VerifiedAudioFile> {
+        let index = self
+            .inner
+            .files
+            .binary_search_by_key(&asset, |(id, _)| *id)
+            .ok()?;
+        Some(&self.inner.files[index].1)
     }
     pub fn metadata(&self) -> &ResidentFileMetadata {
         &self.inner.metadata
