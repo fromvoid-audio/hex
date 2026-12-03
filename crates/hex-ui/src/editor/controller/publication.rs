@@ -299,6 +299,46 @@ pub(super) fn applied_tuning_candidate_source(
         },
     )
 }
+
+/// True when the audio callback actually installed an earlier sequence of the
+/// still-active device or tuning gesture (including while its terminal Commit
+/// or Cancel is still compiling). Promoting it as `audible_playback` keeps live
+/// track, return, and device meters bound to the real callback graph without
+/// treating the older sequence as the latest preview or changing canonical
+/// admission.
+pub(super) fn applied_superseded_preview_is_audible(
+    candidate: &PlaybackCandidate,
+    applied_audio_revision: u64,
+    generation: u64,
+    revision: Option<u64>,
+    active_device_gesture: Option<(GestureKey, u64)>,
+    active_tuning_gesture: Option<(hex_session::tuning_gesture::TuningGestureKey, u64)>,
+) -> bool {
+    if candidate.audio_revision != applied_audio_revision
+        || candidate.project_generation != generation
+        || Some(candidate.state.revision) != revision
+        || candidate.seek_request_id.is_some()
+        || candidate.clip_preview_identity.is_some()
+    {
+        return false;
+    }
+    if let Some(identity) = candidate.device_preview_identity {
+        return candidate.tuning_preview_identity.is_none()
+            && identity.project_generation == generation
+            && Some(identity.canonical_revision) == revision
+            && active_device_gesture.is_some_and(|(key, sequence)| {
+                key == identity.key && identity.sequence <= sequence
+            });
+    }
+    if let Some(identity) = candidate.tuning_preview_identity {
+        return identity.project_generation == generation
+            && Some(identity.canonical_revision) == revision
+            && active_tuning_gesture.is_some_and(|(key, sequence)| {
+                key == identity.key && identity.sequence <= sequence
+            });
+    }
+    false
+}
 pub(super) fn rejected_tuning_preview_candidate(
     candidates: &VecDeque<PlaybackCandidate>,
     audio_revision: u64,

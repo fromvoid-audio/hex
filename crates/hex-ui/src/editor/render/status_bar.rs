@@ -256,7 +256,10 @@ impl EditorView {
         let pending_commands = self
             .worker_requests_pending
             .saturating_add(self.pending_requests.len());
-        let revision_label = if pending_commands == 0 {
+        let hide_live_preview_pending = self.active_preview_gesture()
+            && self.pending_requests.is_empty()
+            && pending_commands <= 1;
+        let revision_label = if pending_commands == 0 || hide_live_preview_pending {
             revision_label
         } else {
             format!("{revision_label} · ctl {pending_commands} pending")

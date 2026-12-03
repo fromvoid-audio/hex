@@ -569,3 +569,107 @@ fn submitted_audio_status_does_not_overwrite_already_applied_revision_and_clears
     assert!(!clear_applied_submitted_audio_status(&mut unrelated, 645));
     assert_eq!(unrelated, "track selected");
 }
+
+#[test]
+fn superseded_active_gesture_preview_stays_audible_for_live_meters_without_admitting_stale_owners()
+{
+    use super::applied_superseded_preview_is_audible;
+
+    let preview = preview_candidate(17, 40, 3);
+    let identity = preview.device_preview_identity.unwrap();
+    // Pointer moved ahead to sequence + 2 while callback applied sequence:
+    // still audible for the same active gesture key and exact applied revision.
+    assert!(applied_superseded_preview_is_audible(
+        &preview,
+        17,
+        3,
+        Some(40),
+        Some((identity.key, identity.sequence + 2)),
+        None,
+    ));
+    // Exact sequence also passes (e.g. while Commit/Cancel terminal is pending).
+    assert!(applied_superseded_preview_is_audible(
+        &preview,
+        17,
+        3,
+        Some(40),
+        Some((identity.key, identity.sequence)),
+        None,
+    ));
+    // Stale audio revision, retired gesture, newer gesture token, advanced
+    // canonical revision, or replaced generation must never promote.
+    assert!(!applied_superseded_preview_is_audible(
+        &preview,
+        18,
+        3,
+        Some(40),
+        Some((identity.key, identity.sequence + 2)),
+        None,
+    ));
+    assert!(!applied_superseded_preview_is_audible(
+        &preview,
+        17,
+        3,
+        Some(40),
+        None,
+        None,
+    ));
+    assert!(!applied_superseded_preview_is_audible(
+        &preview,
+        17,
+        3,
+        Some(40),
+        Some((
+            GestureKey {
+                generation: 3,
+                token: identity.key.token + 1,
+            },
+            identity.sequence + 2,
+        )),
+        None,
+    ));
+    assert!(!applied_superseded_preview_is_audible(
+        &preview,
+        17,
+        3,
+        Some(41),
+        Some((identity.key, identity.sequence + 2)),
+        None,
+    ));
+    assert!(!applied_superseded_preview_is_audible(
+        &preview,
+        17,
+        4,
+        Some(40),
+        Some((identity.key, identity.sequence + 2)),
+        None,
+    ));
+    // Tuning preview follows the same active-key rule.
+    let mut tuning = candidate(22, 40, 3);
+    let tuning_key = hex_session::tuning_gesture::TuningGestureKey {
+        generation: 3,
+        token: 5,
+    };
+    tuning.tuning_preview_identity = Some(hex_session::service::TuningPreviewIdentity {
+        project_generation: 3,
+        canonical_revision: 40,
+        key: tuning_key,
+        sequence: 2,
+    });
+    assert!(applied_superseded_preview_is_audible(
+        &tuning,
+        22,
+        3,
+        Some(40),
+        None,
+        Some((tuning_key, 4)),
+    ));
+    assert!(!applied_superseded_preview_is_audible(
+        &tuning,
+        22,
+        3,
+        Some(40),
+        None,
+        Some((tuning_key, 1)),
+    ));
+}

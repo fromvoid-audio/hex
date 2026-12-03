@@ -1677,3 +1677,164 @@ fn windows_header_drag_does_not_prevent_default_and_retains_control_hitboxes_acr
         "clicking empty Windows top-bar drag space after cached replay must still allow HTCAPTION"
     );
 }
+
+#[gpui::test]
+fn unhovered_device_meters_tick_isolated_and_survive_transient_handoff_without_rerendering_editor(
+    cx: &mut TestAppContext,
+) {
+    use std::sync::atomic::Ordering::Release;
+
+    let _output_fixture_guard =
+        crate::editor::device_panel::tests::eq_ui_tests::graph_layout_tests::status_fixture_guard();
+    cx.update(crate::editor::bind_editor_keys);
+    let mut model = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+    let Created::Track(track) = model
+        .execute(Command::AddTrack {
+            name: "meter track".into(),
+        })
+        .unwrap()
+    else {
+        panic!("track created");
+    };
+    let eq8_state = hex_engine::default_native_device_state(hex_devices::eq8::EQ8_TYPE_ID).unwrap();
+    let Created::Device(device_id) = model
+        .execute(Command::InsertDevice {
+            track,
+            before: None,
+            state: eq8_state,
+        })
+        .unwrap()
+    else {
+        panic!("eq8 device created");
+    };
+    let project = model.project().clone();
+    let prepared = Arc::new(
+        hex_engine::PreparedRevision::prepare(
+            &project,
+            &Default::default(),
+            Arc::new(hex_engine::SineTable::new()),
+            None,
+        )
+        .expect("prepared revision"),
+    );
+    let meter = Arc::clone(
+        prepared
+            .arrangement()
+            .device_meter(device_id.value())
+            .expect("device meter"),
+    );
+    let deadline = crate::test_wait::hang_deadline();
+    let (mut output, _backend) = loop {
+        match hex_audio::worker_fixture::open(48_000) {
+            Ok(output) => break output,
+            Err(error)
+                if error == "audio output is open or still shutting down"
+                    && Instant::now() < deadline =>
+            {
+                std::thread::yield_now();
+            }
+            Err(error) => panic!("{error}"),
+        }
+    };
+    let client = output.take_client().expect("audio client");
+    client
+        .status()
+        .expect("audio status")
+        .playing
+        .store(true, Release);
+
+    let (handle, editor) = open_hosted_editor_window(cx, project);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(1200.0), px(720.0)));
+    visual.run_until_parked();
+
+    editor.update(&mut visual, |view, cx| {
+        let state = Arc::clone(view.state.as_ref().unwrap());
+        view.selected_track = Some(track);
+        view.audio_detail.clip_view_open = true;
+        view.device_panel.active = true;
+        view.audio = Some(crate::EditorAudio {
+            control: client,
+            sample_rate: 48_000,
+            label: "device meter tick fixture".into(),
+            spectrum_error: None,
+            mode: hex_session::DocumentAudioMode::Resident,
+        });
+        view.audio_pub.audible_playback = Some(crate::editor::PlaybackCandidate {
+            clip_preview_identity: None,
+            worker_requires_preroll: None,
+            observation: None,
+            audio_revision: 1,
+            project_generation: view.project_generation,
+            state,
+            prepared_revision: Some(Arc::clone(&prepared)),
+            seek_request_id: None,
+            device_preview_identity: None,
+            tuning_preview_identity: None,
+        });
+        // Leave `hovered_meter` as None to exercise unhovered device meters.
+        crate::editor::device_panel::set_hovered_meter_for_test(view, None);
+        cx.notify();
+    });
+    visual.run_until_parked();
+    for _ in 0..2 {
+        visual.update(|window, cx| {
+            window.draw(cx).clear();
+        });
+        visual.run_until_parked();
+    }
+    assert!(editor.read_with(&visual, |view, _| {
+        crate::editor::device_panel::has_mounted_eq8_and_meter_for_test(view, device_id)
+    }));
+
+    let baseline_renders = editor.read_with(&visual, |view, _| view.render_count);
+    meter.observe_output(&[[0.5, 0.25]]);
+    let needs_root = editor.update(&mut visual, |view, cx| {
+        crate::editor::device_panel::tick_hovered_meter_isolated(view, cx)
+    });
+    assert!(
+        !needs_root,
+        "mounted unhovered device meter must update via isolated entity"
+    );
+    visual.run_until_parked();
+    visual.update(|window, cx| {
+        window.draw(cx).clear();
+    });
+    assert_eq!(
+        editor.read_with(&visual, |view, _| view.render_count),
+        baseline_renders,
+        "ticking unhovered device meter must not re-render root EditorView"
+    );
+    let (levels_after_peak, held_after_peak) = editor.read_with(&visual, |view, _| {
+        crate::editor::device_panel::meter_levels_for_test(view, device_id)
+            .expect("meter state present")
+    });
+    assert!(
+        levels_after_peak[0] >= 0.45 && levels_after_peak[1] >= 0.2,
+        "unhovered device meter should reflect live peaks: {levels_after_peak:?}"
+    );
+    assert_eq!(held_after_peak, [0.5, 0.25]);
+
+    // Simulate a 1-frame same-generation fallback (`observation: None`,
+    // `prepared_revision: None`) while audio is healthy: live levels and held
+    // peaks must decay smoothly rather than flashing instantly to zero.
+    editor.update(&mut visual, |view, cx| {
+        let audible = view.audio_pub.audible_playback.as_mut().unwrap();
+        audible.observation = None;
+        audible.prepared_revision = None;
+        let _ = crate::editor::device_panel::tick_hovered_meter_isolated(view, cx);
+    });
+    let (levels_after_handoff, held_after_handoff) = editor.read_with(&visual, |view, _| {
+        crate::editor::device_panel::meter_levels_for_test(view, device_id)
+            .expect("meter state present")
+    });
+    assert!(
+        levels_after_handoff[0] > 0.3 && levels_after_handoff[1] > 0.15,
+        "transient same-generation handoff must not flash meter levels to zero: {levels_after_handoff:?}"
+    );
+    assert_eq!(
+        held_after_handoff,
+        [0.5, 0.25],
+        "transient same-generation handoff must preserve held peak markers"
+    );
+}
