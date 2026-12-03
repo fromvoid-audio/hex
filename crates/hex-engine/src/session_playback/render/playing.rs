@@ -482,8 +482,13 @@ impl SessionPlayback {
                 resident_source_index = 0;
                 resident_source_end = count;
             }
-            let mut chunk_frames =
-                (output.len() - output_offset).min(if upstream_frame_routing { 1 } else { 256 });
+            let mut chunk_frames = if upstream_frame_routing {
+                1
+            } else {
+                self.browser_audition
+                    .voices
+                    .block_span(performance_frame, (output.len() - output_offset).min(256))
+            };
             if let Some(keyboard) = self.computer_keyboard.as_ref() {
                 chunk_frames = keyboard.source_input_span(chunk_frames);
             }
