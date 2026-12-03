@@ -32,7 +32,7 @@ pub(super) fn add_event_elements(
             source,
             prepared,
             None,
-            Some(frame.preview.clone()),
+            Some(std::borrow::Cow::Borrowed(frame.preview)),
             frame.gain_preview,
         )
     } else {

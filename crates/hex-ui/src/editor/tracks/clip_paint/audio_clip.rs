@@ -184,7 +184,7 @@ impl EditorView {
                 waveform,
                 prepared,
                 fade,
-                events,
+                events.map(std::borrow::Cow::Owned),
                 gain,
             )
         } else {
