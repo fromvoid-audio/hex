@@ -199,6 +199,7 @@ fn row_count_change(old: &[TrackId], new: &[TrackId]) -> Option<(std::ops::Range
 
 impl EditorView {
     /// Arrangement-only A/Shift+A/H/Cmd+H/Q after child input. Text and capture retain ownership.
+    /// `A` and `Shift+A` also work while focusing or dragging parameter controls and device cards.
     pub(super) fn arrangement_view_key(
         &mut self,
         event: &KeyDownEvent,
@@ -219,11 +220,26 @@ impl EditorView {
                     shift: true,
                     ..Modifiers::default()
                 });
-        let plain = matches!(key, "a" | "h" | "q")
+        let toggle_automation =
+            key == "a" && modifiers == Modifiers::default() && !self.computer_keyboard.enabled;
+        let plain_layout = matches!(key, "h" | "q")
             && modifiers == Modifiers::default()
             && !self.computer_keyboard.enabled;
-        if !(toggle_overview || plain || reveal_automation)
-            || event.is_held
+        if event.is_held {
+            return false;
+        }
+        if toggle_automation || reveal_automation {
+            if !self.automation_shortcut_focused(window, cx)
+                || !self.automation_view_change_available(cx)
+            {
+                return false;
+            }
+            if reveal_automation {
+                return self.reveal_arrangement_automation(cx);
+            }
+            return self.toggle_automation_view(cx);
+        }
+        if !(toggle_overview || plain_layout)
             || !(self.focus.is_focused(window)
                 || self.track_header_focused(window)
                 || self.section_focus_toggle_focused(window, cx))
@@ -240,12 +256,6 @@ impl EditorView {
             cx.notify();
             return true;
         }
-        if reveal_automation {
-            return self.reveal_arrangement_automation(cx);
-        }
-        if key == "a" {
-            return self.toggle_automation_view(cx);
-        }
         if key == "q" {
             self.toggle_arrangement_focus();
             cx.notify();
@@ -257,6 +267,77 @@ impl EditorView {
         self.track_scroll.remeasure();
         cx.notify();
         true
+    }
+    fn automation_shortcut_focused(&self, window: &Window, cx: &Context<Self>) -> bool {
+        if self.midi_editor.focus.is_focused(window)
+            || self.audio_detail.focus.is_focused(window)
+            || window.context_stack().iter().any(|context| {
+                context.contains("hex_text_editing")
+                    || context.contains("hex_text_input")
+                    || context.contains("hex_browser_search")
+            })
+        {
+            return false;
+        }
+        self.focus.is_focused(window)
+            || self.track_header_focused(window)
+            || self.section_focus_toggle_focused(window, cx)
+            || window.context_stack().iter().any(|context| {
+                context.contains("hex_numeric_control")
+                    || context.contains("hex_device_selection")
+                    || context.contains("hex_response_graph_remove")
+            })
+    }
+    /// Toggling or revealing Arrangement automation lanes is transient display
+    /// state: permit it during live parameter adjustments while still blocking
+    /// text entry, overlays, recordings, and held Arrangement/lane gestures.
+    pub(super) fn automation_view_change_available(&self, cx: &Context<Self>) -> bool {
+        self.mode == super::EditorMode::Arrangement
+            && self.state.is_some()
+            && !self.track_resize_active()
+            && !self.track_reorder_active()
+            && self.clip_name_edit.is_none()
+            && !self.pending_clip_move_active()
+            && !self.gain_recorder.blocks_edits()
+            && !self.midi_editor.recorder.blocks_edits()
+            && !self.audio_recorder.blocks_edits()
+            && !self.track_name.is_editing()
+            && !self.sections.naming()
+            && !self.sections.held()
+            && !self.section_install_pending()
+            && !self.has_blocking_overlay()
+            && !self.project_tempo_editing(cx)
+            && !self.gain_numeric_editing(cx)
+            && !self.clip_numeric_editing(cx)
+            && !self.device_panel.has_pending_text_edit(cx)
+            && !self.track_gain_controls.has_pending_text_edit(cx)
+            && !self.gain_lane.pointer_is_active()
+            && !self.automation_view.devices.pointer_active()
+            && !self.persistence.opening_project
+            && !self.persistence.close_prompt_open
+            && !self.persistence.project_open.busy()
+            && self.persistence.pending_open_path.is_none()
+            && !self.persistence.export_dialog_open
+            && !self.persistence.save_dialog_open
+            && !self.device_panel.preset_dialog_open
+            && self.interaction.arrangement_pan.is_none()
+            && self.interaction.pointer_down.is_none()
+            && !self.device_panel.project_spectrum.resize_is_active()
+            && !self.audio_detail.detail_resize.is_active()
+            && !self.device_panel.navigation.is_active()
+            && self.interaction.clip_paint_gesture.is_none()
+            && self.interaction.active_clip_drag.is_none()
+            && self.browser.active_audio_drag.is_none()
+            && self.device_panel.active_native_drag.is_none()
+            && self.interaction.active_trim_drag.is_none()
+            && self.midi_editor.active_trim_drag.is_none()
+            && self.interaction.active_fade_drag.is_none()
+            && self.interaction.time_selection_gesture.is_none()
+            && self.interaction.time_range_move_gesture.is_none()
+            && self.interaction.loop_rail_gesture.is_none()
+            && !self.locked_play_start_drag_active()
+            && !self.scrub_active()
+            && !cx.has_active_drag()
     }
     pub(super) fn arrangement_view_change_available(&self, cx: &Context<Self>) -> bool {
         self.mode == super::EditorMode::Arrangement && self.track_view_change_available(cx)

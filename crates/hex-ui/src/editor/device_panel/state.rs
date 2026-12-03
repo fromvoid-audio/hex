@@ -394,6 +394,22 @@ impl DevicePanelState {
             })
         }) || self.vst3_parameters.has_pending_draft(cx)
     }
+
+    /// True only while a device-panel numeric control is in keyboard text entry
+    /// (not during pointer drags or stepped adjustments).
+    pub(in crate::editor) fn has_pending_text_edit(&self, cx: &App) -> bool {
+        self.controls.values().any(|control| match control {
+            ParameterControl::Float { entity, .. } => {
+                entity.read_with(cx, |control, _| control.is_editing())
+            }
+            ParameterControl::Bool { .. } | ParameterControl::Choice { .. } => false,
+        }) || self.send_controls.values().any(|control| {
+            control
+                .entity
+                .read_with(cx, |control, _| control.is_editing())
+        }) || self.vst3_parameters.has_pending_text_edit(cx)
+            || self.sampler_parameter.is_text_editing()
+    }
 }
 
 pub(in crate::editor) fn cache_device_metadata(
