@@ -326,6 +326,14 @@ fn render_arrangement_bounce_partitioned(
     // Reject collisions before expensive preroll or provider work. The
     // create-new writer still arbitrates races at publication.
     preflight_destination(path, &Publication::CreateNew)?;
+    if inputs.pages.is_none()
+        && inputs.foreign.is_none()
+        && revision.arrangement().contains_streamed_sources()
+    {
+        return Err(ExportError::SessionRender(
+            hex_engine::SessionPlaybackError::MediaPagesUnavailable,
+        ));
+    }
     let mut playback = controlled::prepare_bounce_runtime_with_inputs(
         revision,
         resources,
