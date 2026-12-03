@@ -456,6 +456,36 @@ fn real_compile_failure_drops_staged_batch_and_preserves_history() {
 }
 
 #[test]
+fn metadata_heavy_small_wave_reports_the_codec_limit_for_the_failed_member() {
+    let files = Files::new();
+    let path = files.0.join("Metadata.WAV");
+    let mut bytes = header(48_000, 1);
+    bytes.extend_from_slice(&0_i16.to_le_bytes());
+    // Each empty RIFF padding chunk is valid. Together they exceed the
+    // resident parser's metadata bound while the file contains only one frame.
+    for _ in 0..4096 {
+        bytes.extend_from_slice(b"JUNK\0\0\0\0");
+    }
+    let extent = u32::try_from(bytes.len() - 8).unwrap();
+    bytes[4..8].copy_from_slice(&extent.to_le_bytes());
+    fs::write(&path, &bytes).unwrap();
+    let mut s = session();
+    let before = s.project().clone();
+    let error = capture(&s, vec![path.clone()])
+        .run(&mut s, None, context)
+        .err()
+        .unwrap();
+    let message = hex_storage::text::plain(&error.to_string());
+    assert!(message.contains("chunk headers"), "{message}");
+    assert!(message.contains("Metadata.WAV"), "{message}");
+    assert!(
+        matches!(error, AudioBatchError::Member { member: 1, path: failed, .. } if failed == path)
+    );
+    unchanged(&s, &before, 0, 0);
+    assert!(!s.editor.can_undo());
+}
+
+#[test]
 fn sparse_oversized_actual_files_enforce_file_and_source_frame_limits() {
     let files = Files::new();
     let bytes = files.0.join("bytes.wav");
