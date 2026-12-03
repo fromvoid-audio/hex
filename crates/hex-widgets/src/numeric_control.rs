@@ -98,6 +98,10 @@ pub enum NumericControlPresentation {
     CompactDial,
     MicroDial,
     WideMicroDial,
+    /// Compact rotary mixer dial (e.g. Console pan) without a top label row.
+    MixerDial,
+    /// Compact labeled rotary send dial for Console mixer send banks.
+    MixerSendDial,
     HorizontalSlider,
     InlineValue,
     CompactSlider,
@@ -108,21 +112,28 @@ pub enum NumericControlPresentation {
     VerticalSlider,
     /// Input-level well with a ceiling triangle and editable numeric readout.
     MeterFader,
+    /// Resizable Ableton-style vertical mixer fader with top editable readout
+    /// and a dB-aligned triangular thumb.
+    MixerFader,
 }
 impl NumericControlPresentation {
     pub fn kind(self) -> NumericControlKind {
         match self {
-            Self::Knob | Self::CompactDial | Self::MicroDial | Self::WideMicroDial => {
-                NumericControlKind::Knob
-            }
+            Self::Knob
+            | Self::CompactDial
+            | Self::MicroDial
+            | Self::WideMicroDial
+            | Self::MixerDial
+            | Self::MixerSendDial => NumericControlKind::Knob,
             Self::HorizontalSlider
             | Self::InlineValue
             | Self::CompactSlider
             | Self::LabeledSlider
             | Self::FilledSlider => NumericControlKind::HorizontalSlider,
-            Self::VerticalSlider | Self::FilledVerticalSlider | Self::MeterFader => {
-                NumericControlKind::VerticalSlider
-            }
+            Self::VerticalSlider
+            | Self::FilledVerticalSlider
+            | Self::MeterFader
+            | Self::MixerFader => NumericControlKind::VerticalSlider,
         }
     }
     fn appearance(self) -> NumericControlAppearance {
@@ -133,6 +144,8 @@ impl NumericControlPresentation {
             Self::CompactDial => NumericControlAppearance::CompactDial,
             Self::MicroDial => NumericControlAppearance::MicroDial,
             Self::WideMicroDial => NumericControlAppearance::WideMicroDial,
+            Self::MixerDial => NumericControlAppearance::MixerDial,
+            Self::MixerSendDial => NumericControlAppearance::MixerSendDial,
             Self::InlineValue => NumericControlAppearance::InlineValue,
             Self::CompactSlider => NumericControlAppearance::CompactSlider,
             Self::LabeledSlider => NumericControlAppearance::LabeledSlider,
@@ -140,6 +153,7 @@ impl NumericControlPresentation {
                 NumericControlAppearance::FilledSlider
             }
             Self::MeterFader => NumericControlAppearance::MeterFader,
+            Self::MixerFader => NumericControlAppearance::MixerFader,
         }
     }
 }
@@ -161,6 +175,8 @@ enum NumericControlAppearance {
     CompactDial,
     MicroDial,
     WideMicroDial,
+    MixerDial,
+    MixerSendDial,
     /// A compact editable readout with a square frame and recessed background.
     InlineValue,
     /// A compact filled rectangle with an internal editable readout.
@@ -171,6 +187,7 @@ enum NumericControlAppearance {
     /// Bipolar specs fill from the marked center; other scales fill from the left.
     FilledSlider,
     MeterFader,
+    MixerFader,
 }
 
 #[cfg(test)]
@@ -178,10 +195,13 @@ mod compact_slider_tests;
 mod compact_vertical;
 #[cfg(test)]
 mod edit_state_tests;
+mod mixer_fader;
 mod render;
 mod state;
 mod text_edit;
 mod vertical_fader;
+
+pub use mixer_fader::MIXER_FADER_WIDTH;
 
 #[cfg(test)]
 use state::Press;
