@@ -296,6 +296,7 @@ impl AudioEvents {
         let mut ids = std::collections::BTreeSet::new();
         let mut previous_end = 0;
         for event in &self.events {
+            let source_length = self.source_length(event.source, length).unwrap_or(0);
             if event.id == 0
                 || event.id >= self.next_id
                 || (!ordered_ids && !ids.insert(event.id))
@@ -305,18 +306,14 @@ impl AudioEvents {
                 || event
                     .source_start
                     .checked_add(event.length())
-                    .is_none_or(|end| end > self.source_length(event.source, length).unwrap_or(0))
+                    .is_none_or(|end| end > source_length)
             {
                 return Err(Invalid(
                     "audio events must have unique identities and bounded nonoverlapping intervals",
                 ));
             }
             if let Some(fade) = event.fade {
-                fade.validate(
-                    self.source_length(event.source, length).unwrap_or(0),
-                    event.source_start,
-                    event.length(),
-                )?;
+                fade.validate(source_length, event.source_start, event.length())?;
             }
             previous_end = event.end;
         }
