@@ -74,6 +74,17 @@ impl AudioTransformPreparation {
         clip: hex_project::ClipId,
         source: &Audio,
     ) -> Result<Option<AudioPreviewRoot>, Invalid> {
+        self.preview_root_with_window(project, clip, source, 0, false)
+    }
+
+    fn preview_root_with_window(
+        &self,
+        project: &CanonicalProject,
+        clip: hex_project::ClipId,
+        source: &Audio,
+        window_offset: u64,
+        partial_window: bool,
+    ) -> Result<Option<AudioPreviewRoot>, Invalid> {
         let clip = project
             .clip(clip)
             .ok_or(Invalid("audio preview clip is missing"))?;
@@ -91,16 +102,28 @@ impl AudioTransformPreparation {
         let asset = project
             .asset(clip.asset())
             .ok_or(Invalid("audio preview asset is missing"))?;
-        if source.sample_rate() != project.sample_rate()
-            || source.frames().len() as u64 != asset.playback_frames()
-        {
+        let source_frames = source.frames().len() as u64;
+        let valid_extent = if partial_window {
+            window_offset
+                .checked_add(source_frames)
+                .is_some_and(|end| end <= asset.playback_frames())
+        } else {
+            window_offset == 0 && source_frames == asset.playback_frames()
+        };
+        if source.sample_rate() != project.sample_rate() || !valid_extent {
             return Err(Invalid("audio preview source differs from project media"));
         }
         edit.validate(clip, project.tempo_map(), asset.playback_frames())?;
         let projection = AudioViewProjection::new(clip, project.tempo_map())?;
         let origin = projection.root_origin();
         let root = occurrence_edit(edit, origin, self, project.tempo_map())?;
-        let audio = self.prepare_audio_at_tempo(project.tempo_map(), &root, asset, source)?;
+        let audio = self.prepare_audio_at_tempo_with_window(
+            project.tempo_map(),
+            &root,
+            asset,
+            source,
+            window_offset,
+        )?;
         if audio.frames().len() as u64 != root.projected_domain(project.tempo_map())?.1 {
             return Err(Invalid(
                 "audio preview root differs from canonical projection",
@@ -139,9 +162,25 @@ impl AudioTransformPreparation {
             .as_ref()
             .filter(|events| !events.sources.is_empty())
         else {
-            let audio = source(canonical.asset())
-                .ok_or(Invalid("audio preview requires resident source"))?;
-            return self.preview_root(project, clip, audio);
+            let backing = if let Some(audio) = source(canonical.asset()) {
+                ResolvedGroupAudio::Resident(audio)
+            } else if let Some(asset) = project.asset(canonical.asset())
+                && let Some(window) =
+                    self.resolve_clip_source_window(canonical, project.tempo_map(), asset)?
+            {
+                ResolvedGroupAudio::Window(window)
+            } else {
+                return Err(Invalid("audio preview requires resident source"));
+            };
+            let partial_window = matches!(backing, ResolvedGroupAudio::Window(_));
+            let (audio, window_offset) = backing.audio_and_offset();
+            return self.preview_root_with_window(
+                project,
+                clip,
+                audio,
+                window_offset,
+                partial_window,
+            );
         };
         let asset = project
             .asset(canonical.asset())

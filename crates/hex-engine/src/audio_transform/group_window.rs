@@ -194,6 +194,62 @@ pub fn group_clip_uses_bounded_source_windows(
     true
 }
 
+/// True when every arrangement clip referencing `asset` (both grouped roots and
+/// non-grouped processed clips) fits within bounded playback-rate windows
+/// (`<= MAX_AUDIO_DOMAIN_FRAMES` total), allowing a file-backed asset to remain
+/// streamed on recovery/open instead of decoding the entire file into resident RAM.
+pub fn asset_clips_use_bounded_source_windows(
+    project: &CanonicalProject,
+    asset: hex_project::AssetId,
+) -> bool {
+    let Some(media) = project.asset(asset) else {
+        return false;
+    };
+    let mut total_frames = 0u64;
+    let mut charge = |window: Option<(u64, u64)>| -> bool {
+        if let Some((start, end)) = window {
+            let len = end - start;
+            let Some(next) = total_frames
+                .checked_add(len)
+                .filter(|frames| *frames <= hex_project::MAX_AUDIO_DOMAIN_FRAMES)
+            else {
+                return false;
+            };
+            total_frames = next;
+        }
+        true
+    };
+    for clip in project.tracks().iter().flat_map(|track| track.clips()) {
+        if clip.has_retained_audio_roots() {
+            for root in clip.retained_audio_roots() {
+                if root.clip.has_retained_audio_roots() || root.clip.asset() != asset {
+                    continue;
+                }
+                let Ok(window) =
+                    group_leaf_source_window(&root.clip, &root.tempo, media.playback_frames())
+                else {
+                    return false;
+                };
+                if !charge(window) {
+                    return false;
+                }
+            }
+        } else if clip.asset() == asset
+            && AudioTransformPreparation::clip_requires_resident_source(clip)
+        {
+            let Ok(window) =
+                group_leaf_source_window(clip, project.tempo_map(), media.playback_frames())
+            else {
+                return false;
+            };
+            if !charge(window) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
 struct WindowScopeGuard<'a> {
     slot: &'a RefCell<Option<Arc<GroupWindowMap>>>,
     previous: Option<Arc<GroupWindowMap>>,
@@ -257,6 +313,45 @@ impl AudioTransformPreparation {
                 .find(|window| window.covers(start, end, project_rate, asset.playback_frames())),
             None => windows.iter().find(|window| {
                 window.audio.sample_rate() == project_rate
+                    && window.end() <= asset.playback_frames()
+            }),
+        };
+        found
+            .cloned()
+            .map(Some)
+            .ok_or(Invalid("grouped audio source window does not cover clip"))
+    }
+
+    /// Resolve a scoped bounded playback-rate source window for a non-grouped
+    /// file-backed clip that needs resident transform preparation (audio events,
+    /// pitch, warp, source-envelope, fades, placement, or directed content).
+    /// Returns `Ok(None)` when the caller did not scope a window for `asset`.
+    pub(crate) fn resolve_clip_source_window(
+        &self,
+        clip: &hex_project::Clip,
+        tempo: &hex_project::TempoMap,
+        asset: &Asset,
+    ) -> Result<Option<PreparedAudioWindow>, Invalid> {
+        if clip.has_retained_audio_roots() {
+            return Ok(None);
+        }
+        let borrow = self
+            .group_source_windows
+            .try_borrow()
+            .map_err(|_| Invalid("grouped audio source windows are already borrowed"))?;
+        let Some(map) = borrow.as_ref() else {
+            return Ok(None);
+        };
+        let Some(windows) = map.get(&asset.id()) else {
+            return Ok(None);
+        };
+        let needed = group_leaf_source_window(clip, tempo, asset.playback_frames())?;
+        let found = match needed {
+            Some((start, end)) => windows.iter().find(|window| {
+                window.covers(start, end, tempo.sample_rate(), asset.playback_frames())
+            }),
+            None => windows.iter().find(|window| {
+                window.audio.sample_rate() == tempo.sample_rate()
                     && window.end() <= asset.playback_frames()
             }),
         };
