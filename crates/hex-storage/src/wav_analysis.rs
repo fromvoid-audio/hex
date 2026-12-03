@@ -61,11 +61,12 @@ fn receipts<'a>(dir: &'a Path, id: &[u8; 32]) -> impl Iterator<Item = PathBuf> +
 
 fn stored_receipt(path: &Path) -> Option<[u8; 64]> {
     let mut record = [0; 64];
-    regular(path, 64).ok()?.read_exact(&mut record).ok()?;
+    let (mut file, _) = regular(path, record.len()).ok()?;
+    file.read_exact(&mut record).ok()?;
     Some(record)
 }
 
-fn regular(path: &Path, max: usize) -> io::Result<File> {
+fn regular(path: &Path, max: usize) -> io::Result<(File, usize)> {
     if !fs::symlink_metadata(path)?.is_file() {
         return Err(io::ErrorKind::InvalidData.into());
     }
@@ -81,29 +82,36 @@ fn regular(path: &Path, max: usize) -> io::Result<File> {
     if !meta.is_file() || meta.len() > max as u64 {
         return Err(io::ErrorKind::InvalidData.into());
     }
-    Ok(file)
+    Ok((file, meta.len() as usize))
 }
 
 pub fn load(dir: &Path, source: &Path, stamp: &[u8], limit: usize) -> Option<Vec<u8>> {
     let id: [u8; 32] = Sha256::digest(stamp).into();
     let record = receipts(dir, &id).find_map(|p| stored_receipt(&p).filter(|r| r[..32] == id))?;
     let limit = limit.min(MAX_BYTES).checked_add(MAGIC.len())?;
-    let file = regular(&adjacent(source), limit).ok()?;
+    let (mut file, size) = regular(&adjacent(source), limit).ok()?;
+    let payload_len = size.checked_sub(MAGIC.len())?;
+    let mut prefix = [0; MAGIC.len()];
+    file.read_exact(&mut prefix).ok()?;
+    if &prefix != MAGIC {
+        return None;
+    }
+    // Allocate from the bounded size observed on the open file. If it changes
+    // length during the read, reject the cache without growing the buffer.
     let mut bytes = Vec::new();
-    bytes
-        .try_reserve_exact(usize::try_from(file.metadata().ok()?.len()).ok()?)
-        .ok()?;
-    file.take(limit as u64 + 1).read_to_end(&mut bytes).ok()?;
-    if bytes.len() > limit || !bytes.starts_with(MAGIC) {
+    bytes.try_reserve_exact(payload_len).ok()?;
+    bytes.resize(payload_len, 0);
+    file.read_exact(&mut bytes).ok()?;
+    if file.read(&mut [0]).ok()? != 0 {
         return None;
     }
     let mut h = Sha256::new();
     h.update(stamp);
+    h.update(MAGIC);
     h.update(&bytes);
     if h.finalize()[..] != record[32..] {
         return None;
     }
-    bytes.drain(..MAGIC.len());
     Some(bytes)
 }
 
@@ -187,6 +195,34 @@ fn replace_known_analysis(_path: &Path, _bytes: &[u8]) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn exact_payload_limit_excludes_the_signature_and_rejects_trailing_or_missing_bytes() {
+        let temp = tempfile::tempdir().unwrap();
+        let private = temp.path().join("receipts");
+        let source = temp.path().join("source.wav");
+        fs::write(&source, b"original").unwrap();
+        for payload in [&b""[..], &b"sixteen-byte-wav"[..]] {
+            let stamp = payload;
+            publish(&private, &source, stamp, payload).unwrap();
+            assert_eq!(
+                load(&private, &source, stamp, payload.len()).as_deref(),
+                Some(payload)
+            );
+            if !payload.is_empty() {
+                assert!(load(&private, &source, stamp, payload.len() - 1).is_none());
+            }
+            let side = adjacent(&source);
+            let mut packet = fs::read(&side).unwrap();
+            packet.push(0);
+            fs::write(&side, &packet).unwrap();
+            assert!(load(&private, &source, stamp, payload.len() + 1).is_none());
+            packet.truncate(MAGIC.len() - 1);
+            fs::write(&side, &packet).unwrap();
+            assert!(load(&private, &source, stamp, payload.len()).is_none());
+            fs::remove_file(side).unwrap();
+        }
+    }
+
     #[test]
     fn colliding_stems_reopen_together() {
         let d = tempfile::tempdir().unwrap();
