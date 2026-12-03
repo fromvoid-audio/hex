@@ -421,6 +421,106 @@ fn slash_toggles_the_focused_selected_audio_event_and_paints_it_inactive(cx: &mu
 }
 
 #[gpui::test]
+fn slash_mutes_and_unmutes_selected_time_range_and_preserves_selection(cx: &mut TestAppContext) {
+    cx.update(super::super::bind_editor_keys);
+    let (_files, handle, editor) = super::super::clip_drag_ui_test::upper_rail_owned_fixture(cx);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(gpui::size(px(1280.0), px(800.0)));
+    let clip = editor.update(&mut visual, |view, cx| {
+        let track = &view.state.as_ref().unwrap().project.tracks()[0];
+        let clip = track.clips()[0].id();
+        view.selected_track = Some(track.id());
+        view.selected_clip = Some(clip);
+        view.audio_detail.clip_view_open = true;
+        view.device_panel.active = false;
+        cx.notify();
+        clip
+    });
+    visual.run_until_parked();
+    let bounds = visual
+        .debug_bounds("audio-events-waveform")
+        .expect("event canvas");
+    let down = point(
+        bounds.origin.x + bounds.size.width * 0.25,
+        bounds.origin.y + px(10.0),
+    );
+    let up = point(bounds.origin.x + bounds.size.width * 0.75, down.y);
+    visual.simulate_mouse_down(down, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(up, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_up(up, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    let range = editor.read_with(&visual, |view, _| {
+        view.audio_detail.event.range.expect("time selection")
+    });
+    assert!(range.0 < range.1);
+
+    // First `/` mutes the selected time range and keeps the selection intact.
+    visual.simulate_keystrokes("/");
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert!(matches!(
+            &view.test_probes.last_enqueued_edit,
+            Some(Command::EditAudioEvents {
+                clip: id,
+                operation: AudioEventEdit::SetRangeActive {
+                    start,
+                    end,
+                    active: false,
+                },
+            }) if *id == clip && (*start, *end) == range
+        ));
+        assert_eq!(view.audio_detail.event.range, Some(range));
+    });
+    super::workflow_tests::pump(&editor, &mut visual);
+    let muted_id = editor.read_with(&visual, |view, _| {
+        let events = view
+            .state
+            .as_ref()
+            .unwrap()
+            .project
+            .clip(clip)
+            .unwrap()
+            .audio_events();
+        let middle = events
+            .events
+            .iter()
+            .find(|e| (e.start, e.end) == range)
+            .expect("split muted event");
+        assert!(!middle.active);
+        assert_eq!(
+            events.range_has_active_events(range.0, range.1),
+            Some(false)
+        );
+        assert_eq!(view.audio_detail.event.range, Some(range));
+        middle.id
+    });
+    assert_eq!(muted_id, 2);
+    assert!(visual.debug_bounds("audio-event-2-inactive").is_some());
+
+    // Pressing `/` again on the same time selection unmutes it.
+    visual.simulate_keystrokes("/");
+    super::workflow_tests::pump(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        let events = view
+            .state
+            .as_ref()
+            .unwrap()
+            .project
+            .clip(clip)
+            .unwrap()
+            .audio_events();
+        let middle = events
+            .events
+            .iter()
+            .find(|e| (e.start, e.end) == range)
+            .expect("unmuted event");
+        assert!(middle.active);
+        assert_eq!(events.range_has_active_events(range.0, range.1), Some(true));
+    });
+    assert!(visual.debug_bounds("audio-event-2-inactive").is_none());
+}
+
+#[gpui::test]
 fn play_start_marker_follows_clip_phase_and_viewport_without_editing(cx: &mut TestAppContext) {
     use crate::theme;
     struct Restore(hex_preferences::ThemePreferences);

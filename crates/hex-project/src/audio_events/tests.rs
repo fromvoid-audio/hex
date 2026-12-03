@@ -932,4 +932,171 @@ mod cropped_capacity_regression {
         assert!(editor.undo());
         assert_eq!(*editor.project(), before);
     }
+
+    #[test]
+    fn set_range_active_splits_only_changed_boundaries_handles_mixed_and_empty_ranges_and_undoes_atomically()
+     {
+        let root = AudioEvents::identity(100);
+        assert_eq!(root.range_has_active_events(20, 60), Some(true));
+        assert_eq!(root.range_has_active_events(60, 60), None);
+        assert!(
+            root.edited(
+                AudioEventEdit::SetRangeActive {
+                    start: 60,
+                    end: 60,
+                    active: false,
+                },
+                100,
+            )
+            .is_err()
+        );
+        assert!(
+            root.edited(
+                AudioEventEdit::SetRangeActive {
+                    start: 20,
+                    end: 101,
+                    active: false,
+                },
+                100,
+            )
+            .is_err()
+        );
+
+        // Mute middle [20, 60) -> splits into [0,20) active, [20,60) inactive, [60,100) active.
+        let muted = root
+            .edited(
+                AudioEventEdit::SetRangeActive {
+                    start: 20,
+                    end: 60,
+                    active: false,
+                },
+                100,
+            )
+            .unwrap();
+        let spans = |e: &AudioEvents| {
+            e.events
+                .iter()
+                .map(|ev| (ev.start, ev.end, ev.active))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            spans(&muted),
+            vec![(0, 20, true), (20, 60, false), (60, 100, true)]
+        );
+        assert_eq!(muted.range_has_active_events(20, 60), Some(false));
+        assert_eq!(muted.range_has_active_events(10, 40), Some(true));
+
+        // Muting an already-muted subrange must not split it further.
+        assert_eq!(
+            muted
+                .edited(
+                    AudioEventEdit::SetRangeActive {
+                        start: 30,
+                        end: 50,
+                        active: false,
+                    },
+                    100,
+                )
+                .unwrap(),
+            muted
+        );
+
+        // Mixed range [10, 40) muted -> splits only the active left event at 10, leaving [20, 60) intact.
+        let mixed = muted
+            .edited(
+                AudioEventEdit::SetRangeActive {
+                    start: 10,
+                    end: 40,
+                    active: false,
+                },
+                100,
+            )
+            .unwrap();
+        assert_eq!(
+            spans(&mixed),
+            vec![
+                (0, 10, true),
+                (10, 20, false),
+                (20, 60, false),
+                (60, 100, true),
+            ]
+        );
+
+        // Unmuting [10, 40) -> splits [20, 60) at 40 and activates [10, 20) and [20, 40).
+        let unmuted = mixed
+            .edited(
+                AudioEventEdit::SetRangeActive {
+                    start: 10,
+                    end: 40,
+                    active: true,
+                },
+                100,
+            )
+            .unwrap();
+        assert_eq!(
+            spans(&unmuted),
+            vec![
+                (0, 10, true),
+                (10, 20, true),
+                (20, 40, true),
+                (40, 60, false),
+                (60, 100, true),
+            ]
+        );
+
+        // Deleted empty gap returns None from range_has_active_events and SetRangeActive is a no-op.
+        let gapped = root
+            .edited(AudioEventEdit::Delete { start: 30, end: 50 }, 100)
+            .unwrap();
+        assert_eq!(gapped.range_has_active_events(30, 50), None);
+        assert_eq!(
+            gapped
+                .edited(
+                    AudioEventEdit::SetRangeActive {
+                        start: 30,
+                        end: 50,
+                        active: false,
+                    },
+                    100,
+                )
+                .unwrap(),
+            gapped
+        );
+
+        // Atomic Undo/Redo through Editor.
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
+        let Created::Imported { clip, .. } = editor
+            .execute(Command::ImportAudioTrack {
+                name: "range-mute".into(),
+                path: "range-mute.wav".into(),
+                sample_rate: 48_000,
+                frames: 100,
+            })
+            .unwrap()
+        else {
+            panic!("import");
+        };
+        let before = editor.project().clone();
+        editor
+            .execute(Command::EditAudioEvents {
+                clip,
+                operation: AudioEventEdit::SetRangeActive {
+                    start: 25,
+                    end: 75,
+                    active: false,
+                },
+            })
+            .unwrap();
+        assert_eq!(
+            spans(&editor.project().clip(clip).unwrap().audio_events()),
+            vec![(0, 25, true), (25, 75, false), (75, 100, true)]
+        );
+        assert!(editor.undo());
+        assert_eq!(*editor.project(), before);
+        assert!(editor.redo());
+        assert_eq!(
+            spans(&editor.project().clip(clip).unwrap().audio_events()),
+            vec![(0, 25, true), (25, 75, false), (75, 100, true)]
+        );
+    }
 }

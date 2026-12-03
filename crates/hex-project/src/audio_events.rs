@@ -91,6 +91,12 @@ pub enum AudioEventEdit {
         events: Vec<u64>,
         active: bool,
     },
+    /// Split intersecting boundary events when activation changes and set activation for `[start, end)`.
+    SetRangeActive {
+        start: u64,
+        end: u64,
+        active: bool,
+    },
     /// Set activation within one retained source without flattening its processing.
     SetRetainedActive {
         source: u64,
