@@ -602,6 +602,43 @@ fn real_lane_batch_and_duplicate_payload_preserve_existing_placement_contract() 
 }
 
 #[test]
+fn cancel_or_refuse_during_source_open_stops_the_resident_reader() {
+    struct InterruptOnOpen<'a> {
+        path: &'a Path,
+        control: &'a AudioBatchControl,
+        refuse: bool,
+    }
+
+    impl AsRef<Path> for InterruptOnOpen<'_> {
+        fn as_ref(&self) -> &Path {
+            if self.refuse {
+                self.control.refuse();
+            } else {
+                assert_eq!(self.control.request_cancel(), AudioBatchCancel::Requested);
+            }
+            self.path
+        }
+    }
+
+    let files = Files::new();
+    let path = files.wav("source.wav", 48_000, 32, 8192);
+    let s = session();
+    for refuse in [false, true] {
+        let job = capture(&s, vec![path.clone()]);
+        assert_eq!(job.decode_resident_source(&path, 32).unwrap().frames(), 32);
+        let source = InterruptOnOpen {
+            path: &path,
+            control: &job.control,
+            refuse,
+        };
+        assert!(matches!(
+            job.decode_resident_source(source, 32),
+            Err(hex_media::ImportError::Cancelled)
+        ));
+    }
+}
+
+#[test]
 fn interrupted_resampling_stops_between_windows_without_committing_the_batch() {
     let files = Files::new();
     let path = files.wav("long.wav", 24_000, 80_000, 0);
