@@ -286,6 +286,27 @@ fn truncated_media_candidates_are_choices_even_when_one_match_is_visible() {
 }
 
 #[test]
+fn folder_search_finishes_without_io_when_no_names_remain() {
+    let files = Files::new();
+    files.wav("a/kick.wav", 48_000, 10);
+    let absent = files.0.join("missing");
+    let roots = [files.0.clone(), absent];
+    for missing in [Vec::new(), vec![item(1, PathBuf::new(), 10)]] {
+        let outcome = search(&missing, &roots, SearchLimits::default());
+        assert_eq!(
+            (outcome.scanned, outcome.unreadable, outcome.stopped),
+            (0, 0, None),
+            "empty relink request traversed the filesystem"
+        );
+    }
+    let cancel = AtomicBool::new(true);
+    let progress = AtomicUsize::new(0);
+    let stopped = search_folders(&[], &roots, SearchLimits::default(), &cancel, &progress);
+    assert_eq!(stopped.stopped, Some(SearchStop::Cancelled));
+    assert_eq!(progress.load(Ordering::Relaxed), 0);
+}
+
+#[test]
 fn folder_search_is_bounded_and_cancellable() {
     let files = Files::new();
     let missing = vec![item(1, PathBuf::from("/gone/kick.wav"), 10)];
