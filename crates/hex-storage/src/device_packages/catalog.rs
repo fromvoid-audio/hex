@@ -230,14 +230,18 @@ impl DevicePackageCatalog {
         if to_delete.is_empty() {
             return Ok(0);
         }
-        catalog.packages = kept;
-        self.write_catalog_atomic_unlocked(&catalog)?;
+        // Pending generations are already hidden. Keep their catalog records
+        // until removal succeeds so a transient filesystem error can be retried.
         for rec in &to_delete {
             let dir = self.root.join(&rec.generation_rel_dir);
-            if dir.is_dir() {
-                let _ = fs::remove_dir_all(&dir);
+            if let Err(error) = fs::remove_dir_all(dir)
+                && error.kind() != io::ErrorKind::NotFound
+            {
+                return Err(PackageInstallError::Io(error));
             }
         }
+        catalog.packages = kept;
+        self.write_catalog_atomic_unlocked(&catalog)?;
         Ok(to_delete.len())
     }
 
