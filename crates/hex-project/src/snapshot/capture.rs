@@ -37,6 +37,21 @@ impl Project {
 
     /// Copy editable metadata for a control-side storage or interchange adapter.
     pub fn snapshot(&self) -> Snapshot {
+        self.snapshot_with_grid(&self.session)
+    }
+
+    /// Start an isolated Arrangement render without copying Console cells.
+    /// Shared sources remain available for projecting a selected Console clip.
+    /// Call `Snapshot::retain_clip_aliases_after_projection` before restoring.
+    pub fn snapshot_for_bounce(&self) -> Snapshot {
+        let mut snapshot = self.snapshot_with_grid(&crate::SessionGrid::default());
+        for section in &mut snapshot.arrangement_sections {
+            section.linked_scene = None;
+        }
+        snapshot
+    }
+
+    fn snapshot_with_grid(&self, grid: &crate::SessionGrid) -> Snapshot {
         Snapshot {
             aliases: self.aliases.snapshot(),
             native_sources: self
@@ -168,8 +183,7 @@ impl Project {
                 entries
             },
             scene_follow_actions: {
-                let mut entries: Vec<_> = self
-                    .session
+                let mut entries: Vec<_> = grid
                     .scenes
                     .iter()
                     .filter_map(|scene| match scene.follow_action {
@@ -370,8 +384,7 @@ impl Project {
                 })
                 .collect(),
             session: SessionSnapshot {
-                scenes: self
-                    .session
+                scenes: grid
                     .scenes
                     .iter()
                     .map(|scene| SceneSnapshot {
@@ -379,8 +392,7 @@ impl Project {
                         name: scene.name.clone(),
                     })
                     .collect(),
-                cells: self
-                    .session
+                cells: grid
                     .cells
                     .iter()
                     .map(|cell| SessionCellSnapshot {

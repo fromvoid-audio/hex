@@ -174,7 +174,7 @@ fn isolated_source(
         .instrument()
         .filter(|device| !device.bypassed())
         .map_or(1.0, |device| device.state().input_gain_linear().recip());
-    let mut snapshot = project.snapshot();
+    let mut snapshot = project.snapshot_for_bounce();
     let mut source = if let Some(item) = project.session_midi_clip(clip) {
         let source = item.source();
         let end = source.effective_end();
@@ -276,7 +276,6 @@ fn isolated_source(
     snapshot
         .track_midi_processors
         .retain(|entry| entry.track == track_id.value());
-    crate::arrangement_bounce::omit_console(&mut snapshot);
     snapshot.retain_clip_aliases_after_projection();
     snapshot.track_focal_ranges.clear();
     snapshot.retained_source_paths.clear();
