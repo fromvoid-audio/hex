@@ -906,3 +906,200 @@ fn moved_place_shows_missing_and_relocates_with_icon_order_and_samples(cx: &mut 
         "relocation never moves sample files"
     );
 }
+
+#[gpui::test]
+fn sample_permission_recovery_card_opens_settings_retries_and_dismisses_subdir_notice(
+    cx: &mut TestAppContext,
+) {
+    let (handle, editor, _environment, samples) = fixture(cx);
+    let visual = &mut VisualTestContext::from_window(handle, cx);
+    settle(&editor, visual);
+    settle_catalog(&editor, visual);
+
+    // 1. Sample scan passes `home` so `<home>/Music/Music` is skipped silently while
+    //    real user samples under `<home>/Music/Samples` remain indexed.
+    let (home, music) = editor.read_with(visual, |view, _| {
+        (view.browser.home.clone(), view.browser.music.clone())
+    });
+    assert_eq!(music, home.join("Music"));
+    std::fs::create_dir_all(music.join("Music")).unwrap();
+    std::fs::create_dir_all(music.join("Samples")).unwrap();
+    let wav = std::fs::read(samples.join("file.wav")).unwrap();
+    std::fs::write(music.join("Music/apple.wav"), &wav).unwrap();
+    let user_kick = music.join("Samples/kick.wav");
+    std::fs::write(&user_kick, &wav).unwrap();
+    editor.update(visual, |view, cx| {
+        if !view.browser.places.contains(&music) {
+            view.browser.places.push(music.clone());
+        }
+        view.select_browser_source(BrowserSection::Samples, cx);
+        view.refresh_sample_catalog(cx);
+    });
+    settle_catalog(&editor, visual);
+    editor.read_with(visual, |view, _| {
+        assert!(view.browser.samples.status.is_none());
+        assert!(view.browser.samples.permission_denied_roots.is_empty());
+        assert!(view.browser.samples.permission_denied_subdirs.is_empty());
+        assert!(
+            view.browser
+                .samples
+                .catalog
+                .entries()
+                .iter()
+                .any(|entry| entry.path == user_kick)
+        );
+        assert!(
+            view.browser
+                .samples
+                .catalog
+                .entries()
+                .iter()
+                .all(|entry| !entry.path.starts_with(music.join("Music")))
+        );
+    });
+
+    // 2. Root permission denial renders recovery card with open settings + retry.
+    editor.update(visual, |view, cx| {
+        view.browser.samples.permission_denied_roots = vec![samples.clone()];
+        cx.notify();
+    });
+    visual.run_until_parked();
+    assert!(
+        visual
+            .debug_bounds("browser-sample-permission-card")
+            .is_some()
+    );
+
+    #[cfg(target_os = "macos")]
+    {
+        let open_btn = visual
+            .debug_bounds("browser-sample-open-settings")
+            .expect("open settings button")
+            .center();
+        visual.simulate_mouse_down(open_btn, MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_up(open_btn, MouseButton::Left, Modifiers::default());
+        visual.run_until_parked();
+        assert_eq!(
+            visual.opened_url().as_deref(),
+            Some(samples::MACOS_FILES_AND_FOLDERS_SETTINGS_URL)
+        );
+    }
+
+    let retry_btn = visual
+        .debug_bounds("browser-sample-retry-access")
+        .expect("retry button")
+        .center();
+    visual.simulate_mouse_down(retry_btn, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_up(retry_btn, MouseButton::Left, Modifiers::default());
+    settle_catalog(&editor, visual);
+    editor.read_with(visual, |view, _| {
+        assert!(view.browser.samples.permission_denied_roots.is_empty());
+    });
+    assert!(
+        visual
+            .debug_bounds("browser-sample-permission-card")
+            .is_none()
+    );
+
+    // 3. Subfolder permission notice can be dismissed cleanly.
+    editor.update(visual, |view, cx| {
+        view.browser.samples.permission_denied_subdirs = vec![samples.join("locked")];
+        cx.notify();
+    });
+    visual.run_until_parked();
+    assert!(
+        visual
+            .debug_bounds("browser-sample-subdir-permission-notice")
+            .is_some()
+    );
+    let dismiss_btn = visual
+        .debug_bounds("browser-sample-dismiss-subdir-notice")
+        .expect("dismiss button")
+        .center();
+    visual.simulate_mouse_down(dismiss_btn, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_up(dismiss_btn, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    assert!(
+        visual
+            .debug_bounds("browser-sample-subdir-permission-notice")
+            .is_none()
+    );
+}
+
+#[gpui::test]
+fn folder_permission_denied_renders_recovery_card_opens_settings_and_retries(
+    cx: &mut TestAppContext,
+) {
+    let (handle, editor, _environment, samples) = fixture(cx);
+    let visual = &mut VisualTestContext::from_window(handle, cx);
+    settle(&editor, visual);
+    editor.update(visual, |view, cx| {
+        view.select_browser_source(BrowserSection::Place(samples.clone()), cx);
+    });
+    settle(&editor, visual);
+
+    // Deliver a PermissionDenied folder scan error for the current scan generation.
+    editor.update(visual, |view, cx| {
+        let generation = view.browser.scans.generation;
+        view.browser_scan_finished(
+            ScanRequest {
+                generation,
+                directory: samples.clone(),
+            },
+            Err(ScanError::ReadDirectory {
+                path: samples.clone(),
+                source: std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "operation not permitted",
+                ),
+            }),
+            cx,
+        );
+        cx.notify();
+    });
+    visual.run_until_parked();
+    editor.read_with(visual, |view, _| {
+        assert!(view.browser.error_permission_denied);
+        assert!(view.browser.listing.is_none());
+    });
+    assert!(
+        visual
+            .debug_bounds("browser-folder-permission-card")
+            .is_some()
+    );
+
+    #[cfg(target_os = "macos")]
+    {
+        let open_btn = visual
+            .debug_bounds("browser-folder-open-settings")
+            .expect("open settings button")
+            .center();
+        visual.simulate_mouse_down(open_btn, MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_up(open_btn, MouseButton::Left, Modifiers::default());
+        visual.run_until_parked();
+        assert_eq!(
+            visual.opened_url().as_deref(),
+            Some(samples::MACOS_FILES_AND_FOLDERS_SETTINGS_URL)
+        );
+    }
+
+    // Retry re-scans the folder and clears the permission card once readable.
+    let retry_btn = visual
+        .debug_bounds("browser-folder-retry-access")
+        .expect("retry button")
+        .center();
+    visual.simulate_mouse_down(retry_btn, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_up(retry_btn, MouseButton::Left, Modifiers::default());
+    settle(&editor, visual);
+    settle_catalog(&editor, visual);
+    editor.read_with(visual, |view, _| {
+        assert!(!view.browser.error_permission_denied);
+        assert!(view.browser.error.is_none());
+        assert!(view.browser.listing.is_some());
+    });
+    assert!(
+        visual
+            .debug_bounds("browser-folder-permission-card")
+            .is_none()
+    );
+}

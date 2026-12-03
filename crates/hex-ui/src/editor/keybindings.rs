@@ -168,8 +168,18 @@ pub(super) fn bind_editor_keys(cx: &mut App) {
         KeyBinding::new("cmd-alt--", WaveformZoomOut, Some("hex_editor")),
         KeyBinding::new("cmd-alt-0", WaveformZoomReset, Some("hex_editor")),
         KeyBinding::new("cmd-0", FitTimeline, Some("hex_editor")),
-        KeyBinding::new("z", ZoomToFit, Some("hex_editor && !hex_text_editing")),
-        KeyBinding::new("v", ZoomBack, Some("hex_editor && !hex_text_editing && !hex_text_input")),
+        KeyBinding::new(
+            "z",
+            ZoomToFit,
+            Some("hex_editor && !hex_text_editing && !hex_text_input"),
+        ),
+        KeyBinding::new(
+            "v",
+            PasteInPlace,
+            Some(
+                "hex_editor && !hex_text_editing && !hex_text_input && !hex_midi && !hex_audio_events && !hex_device_selection",
+            ),
+        ),
         KeyBinding::new("alt-left", PanTimelineLeft, Some("hex_editor")),
         KeyBinding::new("alt-right", PanTimelineRight, Some("hex_editor")),
         KeyBinding::new("cmd-q", Quit, None),
@@ -201,6 +211,7 @@ pub(super) fn bind_editor_keys(cx: &mut App) {
             "cmd-b",
             "r",
             "g",
+            "v",
         ]
         .map(|key| KeyBinding::new(key, gpui::NoAction, Some("hex_arrangement_automation"))),
     );
@@ -216,6 +227,7 @@ pub(super) fn bind_editor_keys(cx: &mut App) {
             "b",
             "cmd-b",
             "i",
+            "v",
         ]
         .map(|key| KeyBinding::new(key, gpui::NoAction, Some("hex_automation_track_header"))),
     );

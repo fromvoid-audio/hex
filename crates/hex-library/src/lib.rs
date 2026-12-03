@@ -87,6 +87,16 @@ impl std::error::Error for ScanError {
 }
 
 impl ScanError {
+    /// True when the OS denied read access (`ErrorKind::PermissionDenied`, e.g. macOS TCC `EPERM`).
+    pub fn is_permission_denied(&self) -> bool {
+        let source = match self {
+            Self::ReadDirectory { source, .. }
+            | Self::ReadEntry { source, .. }
+            | Self::ReadFileType { source, .. } => source,
+        };
+        source.kind() == io::ErrorKind::PermissionDenied
+    }
+
     /// Short display text that never rewrites or exposes the original path.
     pub fn user_message(&self) -> &'static str {
         let source = match self {
@@ -297,6 +307,14 @@ mod tests {
         let error = scan_directory(&missing).expect_err("missing folder must fail");
         assert!(error.to_string().contains("could not read"));
         assert_eq!(error.user_message(), "folder no longer exists");
+        assert!(!error.is_permission_denied());
+
+        let denied = super::ScanError::ReadDirectory {
+            path: missing.to_path_buf(),
+            source: std::io::Error::new(std::io::ErrorKind::PermissionDenied, "denied"),
+        };
+        assert!(denied.is_permission_denied());
+        assert_eq!(denied.user_message(), "folder access denied");
 
         let fixture = Fixture::new();
         for index in 0..(MAX_RETAINED_ENTRIES + 1) {

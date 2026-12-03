@@ -175,7 +175,7 @@ impl EditorView {
             self.zoom_fit.midi = None;
         }
     }
-    pub(super) fn zoom_fit_key(&mut self, back: bool, window: &Window, cx: &Context<Self>) -> bool {
+    pub(super) fn zoom_fit_toggle_key(&mut self, window: &Window, cx: &Context<Self>) -> bool {
         if self.track_resize_active()
             || self.computer_keyboard.enabled
             || self.track_name.is_editing()
@@ -195,7 +195,7 @@ impl EditorView {
             || window
                 .context_stack()
                 .iter()
-                .any(|c| c.contains("hex_text_editing"))
+                .any(|c| c.contains("hex_text_editing") || c.contains("hex_text_input"))
         {
             return false;
         }
@@ -210,6 +210,8 @@ impl EditorView {
         } else {
             return false;
         };
+        self.reconcile_zoom_fit();
+        let back = self.zoom_back_available(target);
         self.apply_zoom_fit(target, back)
     }
     fn zoom_back_available(&self, target: Target) -> bool {
@@ -433,7 +435,7 @@ impl EditorView {
         super::waveform::button(
             if back { "↶" } else { "⤢" },
             if back {
-                "zoom back · v"
+                "zoom back · z"
             } else if target == Target::Arrange {
                 "fit time and selected tracks · z"
             } else if target == Target::Midi {

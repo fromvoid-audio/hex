@@ -726,3 +726,412 @@ fn cmd_v_with_time_selection_fills_target_while_cursor_pastes_once(cx: &mut Test
         assert_eq!(after_cursor, vec![(cursor_frame, 48_000)]);
     });
 }
+
+#[gpui::test]
+fn v_paste_in_place_jams_audio_clip_quantized_and_unquantized_across_tracks(
+    cx: &mut TestAppContext,
+) {
+    cx.update(super::bind_editor_keys);
+    let files = super::external_audio_drop_ui_test::BatchFiles::new();
+    let path = files.wav("jam.wav", 48_000, 12_000);
+    let service = Service::new(48_000, 32, 8_000_000).unwrap();
+    next(&service);
+    service.submit(Request::Import(path)).unwrap();
+    let imported = next(&service);
+    let source = imported.state.project.tracks()[0].id();
+    let first = imported.state.project.tracks()[0].clips()[0].id();
+    service
+        .submit(Request::Edit(Command::AddTrack {
+            name: "jam target".into(),
+        }))
+        .unwrap();
+    let state = next(&service).state;
+    let target = state.project.tracks()[1].id();
+    let handle = *cx.add_window(|_, _| gpui::Empty);
+    let editor = cx
+        .update_window(handle, |_, window, cx| {
+            let editor = window.replace_root(cx, |window, cx| {
+                EditorView::new(window, cx, service, Err("offline UI test".into()))
+            });
+            editor.update(cx, |view, cx| {
+                view.state = Some(state);
+                view.snap_grid = SnapGrid::Quarter;
+                cx.notify();
+            });
+            editor
+        })
+        .unwrap();
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+
+    click(
+        &mut visual,
+        Box::leak(format!("clip-name-{}", first.value()).into_boxed_str()),
+        Modifiers::default(),
+    );
+    visual.simulate_keystrokes("cmd-c");
+    pump(&editor, &mut visual);
+
+    // Even with a stale time selection present, `v` pastes at the quantized playhead.
+    editor.update(&mut visual, |view, cx| {
+        view.set_input_quantization(hex_project::InputQuantization::Quarter);
+        view.interaction.time_selection = Some(super::time_selection::TimeSelection {
+            anchor_track: Some(source),
+            end_track: Some(source),
+            anchor_frame: 0,
+            end_frame: 12_000,
+        });
+        view.audio_pub.offline_cursor = 25_000;
+        cx.notify();
+    });
+    visual.simulate_keystrokes("v");
+    editor.update(&mut visual, |view, _| {
+        view.audio_pub.offline_cursor = 85_000;
+    });
+    visual.simulate_keystrokes("v");
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        let starts: Vec<u64> = view
+            .state
+            .as_ref()
+            .unwrap()
+            .project
+            .track(source)
+            .unwrap()
+            .clips()
+            .iter()
+            .map(|c| c.start())
+            .collect();
+        assert_eq!(starts, vec![0, 24_000, 96_000]);
+    });
+
+    // Quantization off uses the exact playhead frame.
+    editor.update(&mut visual, |view, cx| {
+        view.set_input_quantization(hex_project::InputQuantization::Off);
+        view.audio_pub.offline_cursor = 150_123;
+        cx.notify();
+    });
+    visual.simulate_keystrokes("v");
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        let starts: Vec<u64> = view
+            .state
+            .as_ref()
+            .unwrap()
+            .project
+            .track(source)
+            .unwrap()
+            .clips()
+            .iter()
+            .map(|c| c.start())
+            .collect();
+        assert_eq!(starts, vec![0, 24_000, 96_000, 150_123]);
+    });
+
+    // Switching tracks via track header focus targets the newly selected track.
+    visual.update(|window, cx| {
+        editor.update(cx, |view, cx| {
+            view.selected_track = Some(target);
+            view.track_header_focus(target, cx).focus(window);
+            view.set_input_quantization(hex_project::InputQuantization::Eighth);
+            view.audio_pub.offline_cursor = 31_000;
+            cx.notify();
+        });
+    });
+    visual.run_until_parked();
+    visual.simulate_keystrokes("v");
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        let starts: Vec<u64> = view
+            .state
+            .as_ref()
+            .unwrap()
+            .project
+            .track(target)
+            .unwrap()
+            .clips()
+            .iter()
+            .map(|c| c.start())
+            .collect();
+        assert_eq!(starts, vec![36_000]);
+    });
+
+    // Each jammed paste is one atomic Undo step.
+    visual.simulate_keystrokes("cmd-z");
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        assert!(
+            view.state
+                .as_ref()
+                .unwrap()
+                .project
+                .track(target)
+                .unwrap()
+                .clips()
+                .is_empty()
+        );
+    });
+    visual.simulate_keystrokes("cmd-shift-z");
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(
+            view.state
+                .as_ref()
+                .unwrap()
+                .project
+                .track(target)
+                .unwrap()
+                .clips()
+                .len(),
+            1
+        );
+    });
+}
+
+#[gpui::test]
+fn v_paste_in_place_works_for_midi_clip_and_time_range_buffer(cx: &mut TestAppContext) {
+    cx.update(super::bind_editor_keys);
+    let service = Service::new(48_000, 32, 8_000_000).unwrap();
+    next(&service);
+    service
+        .submit(Request::Edit(Command::AddMidiTrack {
+            name: "midi".into(),
+        }))
+        .unwrap();
+    let track = next(&service).state.project.tracks()[0].id();
+    service
+        .submit(Request::Edit(Command::PlaceMidiClipWithOverwrite {
+            track,
+            start: hex_project::BeatTime::ZERO,
+            length: hex_project::BeatTime::ONE,
+        }))
+        .unwrap();
+    let state = next(&service).state;
+    let midi_clip = state.project.track(track).unwrap().midi_clips()[0].id();
+    let handle = *cx.add_window(|_, _| gpui::Empty);
+    let editor = cx
+        .update_window(handle, |_, window, cx| {
+            let editor = window.replace_root(cx, |window, cx| {
+                EditorView::new(window, cx, service, Err("offline UI test".into()))
+            });
+            editor.update(cx, |view, cx| {
+                view.state = Some(state);
+                view.selected_track = Some(track);
+                view.set_input_quantization(hex_project::InputQuantization::Quarter);
+                cx.notify();
+            });
+            editor
+        })
+        .unwrap();
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+
+    // Copy MIDI clip and paste-in-place at quantized playhead.
+    editor.update(&mut visual, |view, cx| {
+        assert!(view.enqueue(Request::CopyClips(vec![midi_clip])));
+        view.audio_pub.offline_cursor = 49_000;
+        cx.notify();
+    });
+    pump(&editor, &mut visual);
+    visual.update(|window, cx| editor.read_with(cx, |view, _| view.focus.focus(window)));
+    visual.simulate_keystrokes("v");
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        let starts: Vec<u64> = view
+            .state
+            .as_ref()
+            .unwrap()
+            .project
+            .track(track)
+            .unwrap()
+            .midi_clips()
+            .iter()
+            .map(|c| c.start().raw())
+            .collect();
+        assert_eq!(starts, vec![0, 2 * hex_project::BeatTime::ONE.raw()]);
+    });
+
+    // Copy a time range and paste-in-place at a later quantized playhead even while
+    // the original time selection remains active.
+    editor.update(&mut visual, |view, cx| {
+        view.interaction.time_selection = Some(super::time_selection::TimeSelection {
+            anchor_track: Some(track),
+            end_track: Some(track),
+            anchor_frame: 0,
+            end_frame: 24_000,
+        });
+        cx.notify();
+    });
+    visual.simulate_keystrokes("cmd-c");
+    pump(&editor, &mut visual);
+    editor.update(&mut visual, |view, _| {
+        view.audio_pub.offline_cursor = 97_000;
+    });
+    visual.simulate_keystrokes("v");
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        let starts: Vec<u64> = view
+            .state
+            .as_ref()
+            .unwrap()
+            .project
+            .track(track)
+            .unwrap()
+            .midi_clips()
+            .iter()
+            .map(|c| c.start().raw())
+            .collect();
+        assert_eq!(
+            starts,
+            vec![
+                0,
+                2 * hex_project::BeatTime::ONE.raw(),
+                4 * hex_project::BeatTime::ONE.raw()
+            ]
+        );
+    });
+}
+
+#[gpui::test]
+fn v_paste_in_place_adaptive_grid_refusals_and_input_isolation(cx: &mut TestAppContext) {
+    cx.update(super::bind_editor_keys);
+    let files = super::external_audio_drop_ui_test::BatchFiles::new();
+    let path = files.wav("guard.wav", 48_000, 12_000);
+    let service = Service::new(48_000, 32, 8_000_000).unwrap();
+    next(&service);
+    service.submit(Request::Import(path)).unwrap();
+    let state = next(&service).state;
+    let track = state.project.tracks()[0].id();
+    let clip = state.project.tracks()[0].clips()[0].id();
+    let handle = *cx.add_window(|_, _| gpui::Empty);
+    let editor = cx
+        .update_window(handle, |_, window, cx| {
+            let editor = window.replace_root(cx, |window, cx| {
+                EditorView::new(window, cx, service, Err("offline UI test".into()))
+            });
+            editor.update(cx, |view, cx| {
+                view.state = Some(state);
+                view.selected_track = Some(track);
+                cx.notify();
+            });
+            editor
+        })
+        .unwrap();
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+    editor.update(&mut visual, |view, _| {
+        assert!(view.enqueue(Request::CopyClips(vec![clip])));
+    });
+    pump(&editor, &mut visual);
+    visual.update(|window, cx| editor.read_with(cx, |view, _| view.focus.focus(window)));
+
+    // Adaptive input quantization with grid off refuses visibly without editing.
+    let before = editor.update(&mut visual, |view, cx| {
+        view.set_input_quantization(hex_project::InputQuantization::Adaptive);
+        view.snap_grid = SnapGrid::Off;
+        view.audio_pub.offline_cursor = 25_000;
+        view.error = None;
+        cx.notify();
+        view.state.as_ref().unwrap().project.snapshot()
+    });
+    visual.simulate_keystrokes("v");
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(view.state.as_ref().unwrap().project.snapshot(), before);
+        assert!(
+            view.error
+                .as_deref()
+                .is_some_and(|e| e.contains("enable the arrangement grid"))
+        );
+    });
+
+    // No selected track refuses visibly without editing.
+    editor.update(&mut visual, |view, cx| {
+        view.set_input_quantization(hex_project::InputQuantization::Quarter);
+        view.selected_track = None;
+        view.error = None;
+        cx.notify();
+    });
+    visual.simulate_keystrokes("v");
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(view.state.as_ref().unwrap().project.snapshot(), before);
+        assert!(
+            view.error
+                .as_deref()
+                .is_some_and(|e| e.contains("select an arrangement track"))
+        );
+    });
+
+    // Computer keyboard keeps ownership of `v` (velocity up) and does not paste.
+    let velocity = editor.update(&mut visual, |view, cx| {
+        view.selected_track = Some(track);
+        view.computer_keyboard.enabled = true;
+        view.error = None;
+        cx.notify();
+        view.computer_keyboard.velocity
+    });
+    visual.simulate_keystrokes("v");
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        assert!(view.computer_keyboard.velocity > velocity);
+        assert_eq!(view.state.as_ref().unwrap().project.snapshot(), before);
+    });
+
+    // Automation view blocks `v` from editing background clips.
+    editor.update(&mut visual, |view, cx| {
+        view.computer_keyboard.enabled = false;
+        view.automation_view.enabled = true;
+        cx.notify();
+    });
+    visual.run_until_parked();
+    visual.simulate_keystrokes("v");
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(view.state.as_ref().unwrap().project.snapshot(), before);
+    });
+
+    // Text input keeps `v` as typed text and does not paste.
+    editor.update(&mut visual, |view, cx| {
+        view.automation_view.enabled = false;
+        cx.notify();
+    });
+    visual.update(|window, cx| {
+        editor.read_with(cx, |view, cx| view.browser.search.read(cx).focus(window))
+    });
+    visual.run_until_parked();
+    visual.simulate_keystrokes("v");
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |view, cx| {
+        assert_eq!(view.state.as_ref().unwrap().project.snapshot(), before);
+        assert_eq!(view.browser.search.read(cx).text(), "v");
+    });
+
+    // Adaptive input quantization with active snap grid pastes on the nearest grid line.
+    visual.update(|window, cx| {
+        editor.update(cx, |view, cx| {
+            view.focus.focus(window);
+            view.set_input_quantization(hex_project::InputQuantization::Adaptive);
+            view.snap_grid = SnapGrid::Quarter;
+            view.audio_pub.offline_cursor = 25_000;
+            cx.notify();
+        });
+    });
+    visual.run_until_parked();
+    visual.simulate_keystrokes("v");
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        let starts: Vec<u64> = view
+            .state
+            .as_ref()
+            .unwrap()
+            .project
+            .track(track)
+            .unwrap()
+            .clips()
+            .iter()
+            .map(|c| c.start())
+            .collect();
+        assert_eq!(starts, vec![0, 24_000]);
+    });
+}

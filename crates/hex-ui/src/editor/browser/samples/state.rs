@@ -61,6 +61,12 @@ pub(in crate::editor::browser) struct SampleBrowser {
     pub(in crate::editor::browser) catalog: SampleCatalog,
     /// Configured roots the last completed scan found missing.
     pub(in crate::editor::browser) missing_roots: BTreeSet<PathBuf>,
+    /// Configured root folders denied by OS permissions in the last completed scan.
+    pub(in crate::editor::browser) permission_denied_roots: Vec<PathBuf>,
+    /// Nested subfolders skipped due to OS permission denial in the last completed scan.
+    pub(in crate::editor::browser) permission_denied_subdirs: Vec<PathBuf>,
+    /// Subfolder permission notice snapshot explicitly dismissed by the user.
+    pub(in crate::editor::browser) dismissed_permission_subdirs: Vec<PathBuf>,
     /// Roots and cancel flag of the scan in flight; a root change cancels it.
     pub(super) scanning: Option<(Vec<PathBuf>, Arc<AtomicBool>)>,
     /// Entries inspected by the scan in flight.

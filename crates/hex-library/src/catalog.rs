@@ -128,6 +128,10 @@ pub struct CatalogScan {
     pub cancelled: bool,
     /// Configured roots that no longer exist, in input order.
     pub missing_roots: Vec<PathBuf>,
+    /// Configured root folders denied by OS permissions (`ErrorKind::PermissionDenied`).
+    pub permission_denied_roots: Vec<PathBuf>,
+    /// Nested subfolders skipped due to OS permission denial (bounded by `MAX_ROOTS`).
+    pub permission_denied_subdirs: Vec<PathBuf>,
     /// Files fingerprinted by reading their contents during this scan.
     pub fingerprinted: usize,
     /// Files whose previous record was reused because size and mtime matched.
@@ -145,6 +149,9 @@ pub struct ScanControl<'a> {
     pub cancel: Option<&'a AtomicBool>,
     /// Incremented once per inspected directory entry, for progress display.
     pub progress: Option<&'a AtomicUsize>,
+    /// Optional user home directory used to skip OS-protected app media containers
+    /// (such as `~/Music/Music`) during recursive subfolder traversal.
+    pub home: Option<&'a Path>,
 }
 
 impl SampleCatalog {
@@ -505,21 +512,20 @@ impl SampleCatalog {
             moved = true;
         }
         self.records.extend(moved_records);
-        // Remap persistent user tags and collection memberships under `old`, keeping
-        // merged tag sets bounded by MAX_TAGS_PER_SAMPLE and deterministic.
-        let mut remapped_tags: Vec<(PathBuf, BTreeSet<String>)> = self
-            .tags
-            .drain()
-            .map(|(path, set)| {
-                let next = remap_under_root(&path, old, new).unwrap_or(path);
-                (next, set)
-            })
-            .collect();
-        remapped_tags.sort_by(|a, b| a.0.cmp(&b.0));
-        for (path, set) in remapped_tags {
-            if set.is_empty() {
-                continue;
+        // Keep destination assignments first when two samples become aliases.
+        // Incoming tags fill the remaining slots in their BTreeSet order.
+        let mut moved_tags = Vec::new();
+        self.tags.retain(|path, tags| {
+            if tags.is_empty() {
+                return false;
             }
+            let Some(next) = remap_under_root(path, old, new) else {
+                return true;
+            };
+            moved_tags.push((next, std::mem::take(tags)));
+            false
+        });
+        for (path, set) in moved_tags {
             let target = self.tags.entry(path).or_default();
             for tag in set {
                 if target.len() >= MAX_TAGS_PER_SAMPLE {
@@ -1178,8 +1184,10 @@ pub fn scan_samples(roots: &[PathBuf]) -> CatalogScan {
 /// [`scan_samples`] with incremental reuse, cancellation and progress. Sample
 /// files are opened read-only; nothing under a root is created, moved or changed.
 pub fn scan_samples_with(roots: &[PathBuf], control: ScanControl<'_>) -> CatalogScan {
+    let canonical_home = control.home.and_then(|home| fs::canonicalize(home).ok());
     let mut walk = Walk {
         control,
+        canonical_home,
         visited: BTreeSet::new(),
         inspected: 0,
         path_bytes: 0,
@@ -1199,6 +1207,7 @@ pub fn scan_samples_with(roots: &[PathBuf], control: ScanControl<'_>) -> Catalog
                     std::io::ErrorKind::InvalidInput,
                     "sample folders must be absolute paths",
                 ),
+                0,
             );
             continue;
         }
@@ -1221,6 +1230,7 @@ pub fn scan_samples_with(roots: &[PathBuf], control: ScanControl<'_>) -> Catalog
 
 struct Walk<'a> {
     control: ScanControl<'a>,
+    canonical_home: Option<PathBuf>,
     visited: BTreeSet<PathBuf>,
     inspected: usize,
     path_bytes: usize,
@@ -1248,12 +1258,79 @@ impl Walk<'_> {
         false
     }
 
-    fn report(&mut self, path: &Path, error: std::io::Error) {
+    fn report(&mut self, path: &Path, error: std::io::Error, depth: usize) {
+        if error.kind() == std::io::ErrorKind::PermissionDenied {
+            let bucket = if depth == 0 {
+                &mut self.result.permission_denied_roots
+            } else {
+                &mut self.result.permission_denied_subdirs
+            };
+            if bucket.len() < MAX_ROOTS && !bucket.iter().any(|existing| existing == path) {
+                bucket.push(path.to_path_buf());
+            }
+            return;
+        }
         if self.result.errors.len() < MAX_ROOTS {
             self.result
                 .errors
                 .push(format!("could not scan {}: {error}", path.display()));
         }
+    }
+
+    fn is_protected_subdir(
+        &self,
+        parent: &Path,
+        canonical_parent: &Path,
+        path: &Path,
+        name: &std::ffi::OsStr,
+    ) -> bool {
+        if let Some(ext) = path.extension().and_then(|ext| ext.to_str())
+            && matches!(
+                ext.to_ascii_lowercase().as_str(),
+                "musiclibrary"
+                    | "photoslibrary"
+                    | "tvlibrary"
+                    | "photolibrary"
+                    | "app"
+                    | "framework"
+                    | "bundle"
+                    | "vst"
+                    | "vst3"
+                    | "component"
+                    | "kext"
+                    | "dsym"
+                    | "xcarchive"
+            )
+        {
+            return true;
+        }
+        let Some(name) = name.to_str() else {
+            return false;
+        };
+        let under_subdir = |home: &Path, container: &str| {
+            let expected = home.join(container);
+            parent == expected || canonical_parent == expected
+        };
+        let is_home_container = |container: &str| {
+            self.control
+                .home
+                .is_some_and(|home| under_subdir(home, container))
+                || self
+                    .canonical_home
+                    .as_deref()
+                    .is_some_and(|home| under_subdir(home, container))
+        };
+        if is_home_container("Music")
+            && (name.eq_ignore_ascii_case("Music")
+                || name.eq_ignore_ascii_case("TV")
+                || name.eq_ignore_ascii_case("Podcasts"))
+        {
+            return true;
+        }
+        if is_home_container("Movies") && name.eq_ignore_ascii_case("TV") {
+            return true;
+        }
+        false
     }
 
     fn visit(&mut self, directory: &Path, depth: usize) {
@@ -1263,7 +1340,7 @@ impl Walk<'_> {
         let identity = match fs::canonicalize(directory) {
             Ok(path) => path,
             Err(error) => {
-                self.report(directory, error);
+                self.report(directory, error, depth);
                 return;
             }
         };
@@ -1275,14 +1352,14 @@ impl Walk<'_> {
             self.result.truncated = true;
             return;
         }
-        if !self.visited.insert(identity) {
+        if !self.visited.insert(identity.clone()) {
             return;
         }
         self.path_bytes += identity_bytes;
         let items = match fs::read_dir(directory) {
             Ok(items) => items,
             Err(error) => {
-                self.report(directory, error);
+                self.report(directory, error, depth);
                 return;
             }
         };
@@ -1297,22 +1374,26 @@ impl Walk<'_> {
             let item = match item {
                 Ok(item) => item,
                 Err(error) => {
-                    self.report(directory, error);
+                    self.report(directory, error, depth);
                     continue;
                 }
             };
-            if is_hidden(&item.file_name()) {
+            let file_name = item.file_name();
+            if is_hidden(&file_name) {
                 continue;
             }
             let path = item.path();
             let kind = match item.file_type() {
                 Ok(kind) => kind,
                 Err(error) => {
-                    self.report(&path, error);
+                    self.report(&path, error, depth + 1);
                     continue;
                 }
             };
             if kind.is_dir() {
+                if self.is_protected_subdir(directory, &identity, &path, &file_name) {
+                    continue;
+                }
                 if depth < MAX_SCAN_DEPTH {
                     self.visit(&path, depth + 1);
                 } else {
