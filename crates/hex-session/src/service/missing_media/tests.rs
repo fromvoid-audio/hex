@@ -579,6 +579,101 @@ fn offline_media_report_attributes_assets_inside_nested_grouped_clips() {
 }
 
 #[test]
+fn missing_media_reports_the_owner_of_a_shared_instrument_and_inactive_bindings() {
+    use hex_lattice_contract::{DeviceAssetSlot, DeviceTypeId, NativeDeviceState};
+    use hex_project::{
+        Command, Created, DeviceComparisonAction, DeviceVariant, Editor, InstrumentAssetOwner,
+    };
+    let files = Files::new();
+    let mut editor = Editor::new(Project::new(48000).unwrap(), 16).unwrap();
+    let empty =
+        NativeDeviceState::new(DeviceTypeId::from_static("test.resource"), 1, vec![0]).unwrap();
+    let Created::NativeSource(source) = editor
+        .execute(Command::CreateNativeSource {
+            name: "rack".into(),
+            devices: vec![empty],
+            instrument_index: 0,
+        })
+        .unwrap()
+    else {
+        panic!("source")
+    };
+    let device = editor
+        .project()
+        .native_source(source)
+        .unwrap()
+        .instrument()
+        .id();
+    let bind = |editor: &mut Editor, generation: u8| {
+        let expected = editor.project().device(device).unwrap().state().clone();
+        let state = NativeDeviceState::new(expected.type_id(), 1, vec![generation])
+            .unwrap()
+            .with_host_metadata_from(&expected)
+            .unwrap();
+        let Created::Asset(id) = editor
+            .execute(Command::ImportDeviceAssetReplacingInstrument {
+                owner: InstrumentAssetOwner::Source(source),
+                device,
+                expected_state: expected,
+                path: format!("absent-{generation}.wav").into(),
+                sample_rate: 48000,
+                frames: 4,
+                state,
+                source_slot: DeviceAssetSlot::new(1).unwrap(),
+            })
+            .unwrap()
+        else {
+            panic!("asset")
+        };
+        id
+    };
+    let a = bind(&mut editor, 1);
+    let check = |project: &Project, label: &str, ids: &[AssetId]| {
+        let rows = report_for(project, &files.0).unwrap();
+        for &id in ids {
+            let item = rows.iter().find(|row| row.asset == id).unwrap();
+            assert_eq!(
+                item.usage_count, 1,
+                "missing instrument sample had no unique owner"
+            );
+            assert_eq!(
+                item.usages,
+                [MediaUsage::Device {
+                    track: label.into(),
+                    device: "resource".into()
+                }]
+            );
+        }
+    };
+    check(editor.project(), "rack", &[a]);
+    editor
+        .execute(Command::CompareDevice {
+            device,
+            expected: DeviceVariant::A,
+            action: DeviceComparisonAction::Switch,
+        })
+        .unwrap();
+    check(editor.project(), "rack", &[a]);
+    let b = bind(&mut editor, 2);
+    check(editor.project(), "rack", &[a, b]);
+    for name in ["receiver", "contributor"] {
+        let Created::Track(track) = editor
+            .execute(Command::AddMidiTrack { name: name.into() })
+            .unwrap()
+        else {
+            panic!("track");
+        };
+        editor
+            .execute(Command::BindTrackSource {
+                track,
+                source: Some(source),
+            })
+            .unwrap();
+    }
+    check(editor.project(), "receiver", &[a, b]);
+}
+
+#[test]
 fn offline_media_report_records_frozen_track_usage() {
     let mut editor = hex_project::Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let hex_project::Created::Track(track) = editor
