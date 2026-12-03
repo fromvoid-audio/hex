@@ -88,7 +88,11 @@ pub(in crate::editor) fn view(
                                 incoming_gain: None,
                                 beat,
                                 gain,
-                                outgoing: GainInterpolation::Linear,
+                                outgoing: if view.automation_view.step_mode {
+                                    GainInterpolation::Step
+                                } else {
+                                    GainInterpolation::Linear
+                                },
                             };
                             if view.begin_gain_draft(None, point) {
                                 view.finish_gain_draft();

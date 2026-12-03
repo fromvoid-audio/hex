@@ -7,11 +7,24 @@ use gpui::{Context, Window};
 pub(super) struct AutomationView {
     pub(super) enabled: bool,
     pub(super) locked: bool,
+    pub(super) step_mode: bool,
     pub(super) devices: super::device_automation::Lanes,
     gain_panel_was_open: bool,
     pub(super) gain_preview: Option<hex_project::TrackId>,
 }
 impl EditorView {
+    pub(super) fn toggle_automation_step_mode(&mut self, cx: &mut Context<Self>) -> bool {
+        self.automation_view.step_mode = !self.automation_view.step_mode;
+        self.status = if self.automation_view.step_mode {
+            "automation step mode"
+        } else {
+            "automation curve mode"
+        }
+        .into();
+        cx.notify();
+        true
+    }
+
     pub(super) fn toggle_automation_lock(&mut self, cx: &mut Context<Self>) -> bool {
         self.automation_view.locked = !self.automation_view.locked;
         self.service
