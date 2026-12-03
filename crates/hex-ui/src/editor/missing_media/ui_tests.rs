@@ -91,7 +91,12 @@ fn moved_media_shows_panel_instead_of_failing_and_opens_with_relink(cx: &mut Tes
         let media = panel.rows[0].media.clone();
         let fit = missing_media::check_candidate(&media, &moved);
         apply_locate(&mut panel.rows, 0, moved.clone(), fit, Vec::new());
+        let cancel = Arc::clone(&panel.catalog_lookup.cancel);
         view.missing_media_open(cx);
+        assert!(
+            cancel.load(Ordering::Acquire),
+            "finished relink panel left its catalog lookup running"
+        );
     });
     pump(&editor, &mut visual);
     editor.read_with(&visual, |view, _| {
@@ -375,6 +380,7 @@ fn offline_media_relinks_in_place_from_the_indicator_and_undoes(cx: &mut TestApp
         let media = panel.rows[0].media.clone();
         let fit = missing_media::check_candidate(&media, &moved);
         apply_locate(&mut panel.rows, 0, moved.clone(), fit, Vec::new());
+        let cancel = Arc::clone(&panel.catalog_lookup.cancel);
         view.persistence.close_prompt_open = true;
         view.missing_media_relink(cx);
         assert_eq!(view.worker_requests_pending, 0);
@@ -384,8 +390,16 @@ fn offline_media_relinks_in_place_from_the_indicator_and_undoes(cx: &mut TestApp
                 .as_ref()
                 .is_some_and(|panel| panel.resolved().values().eq([&moved]))
         );
+        assert!(
+            !cancel.load(Ordering::Acquire),
+            "refused relink cancelled a retained panel's lookup"
+        );
         view.persistence.close_prompt_open = false;
         view.missing_media_relink(cx);
+        assert!(
+            cancel.load(Ordering::Acquire),
+            "finished relink panel left its catalog lookup running"
+        );
         assert!(view.settings.missing_media.is_none());
     });
     pump(&editor, &mut visual);
