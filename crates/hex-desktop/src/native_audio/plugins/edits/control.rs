@@ -16,7 +16,7 @@ pub(in crate::native_audio::plugins) fn check_cancel(
 pub(in crate::native_audio::plugins) const NATIVE_CONTROL_BUSY_TIMEOUT: std::time::Duration =
     std::time::Duration::from_secs(5);
 
-fn check_busy_deadline(
+pub(in crate::native_audio::plugins) fn check_busy_deadline(
     deadline: std::time::Instant,
     cancellation: Option<&RequestCancellation>,
     timeout_message: &'static str,

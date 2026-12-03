@@ -44,6 +44,7 @@ pub struct RequestCancellation {
     expected_intent: u64,
     publication_waited: bool,
     bounce: Option<hex_export::ExportControl>,
+    audio_batch: Option<Arc<AudioBatchControl>>,
     preparation_deadline: Option<Instant>,
 }
 impl RequestCancellation {
@@ -58,8 +59,13 @@ impl RequestCancellation {
             expected_intent,
             publication_waited: false,
             bounce: None,
+            audio_batch: None,
             preparation_deadline: None,
         }
+    }
+    pub(super) fn with_audio_batch(mut self, batch: &Arc<AudioBatchControl>) -> Self {
+        self.audio_batch = Some(Arc::clone(batch));
+        self
     }
     pub(super) fn with_bounce(mut self, control: &hex_export::ExportControl) -> Self {
         self.bounce = Some(control.clone());
@@ -98,6 +104,10 @@ impl RequestCancellation {
                 .bounce
                 .as_ref()
                 .is_some_and(hex_export::ExportControl::is_cancelled)
+            || self
+                .audio_batch
+                .as_ref()
+                .is_some_and(|batch| batch.progress().cancellation_requested)
             || self.preparation_expired()
     }
 }
@@ -208,6 +218,24 @@ impl Sender {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn import_cancel_applies_only_to_the_scoped_batch_and_preserves_document_intent() {
+        let intent = Arc::new(AtomicU64::new(7));
+        let request =
+            RequestCancellation::new(Arc::new(AtomicBool::new(false)), Arc::clone(&intent), 7);
+        let first = Arc::new(AudioBatchControl::new(1).unwrap());
+        let second = Arc::new(AudioBatchControl::new(1).unwrap());
+        let first_request = request.clone().with_audio_batch(&first);
+        let second_request = request.clone().with_audio_batch(&second);
+
+        first.request_cancel();
+        assert!(first_request.is_cancelled());
+        assert!(!request.is_cancelled());
+        assert!(!second_request.is_cancelled());
+        intent.store(8, Ordering::Release);
+        assert!(second_request.is_cancelled());
+    }
 
     #[test]
     fn fresh_defaults_capture_configuration_at_submission_without_leaking_to_supplied_state() {

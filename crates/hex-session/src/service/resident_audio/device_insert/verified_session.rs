@@ -374,7 +374,7 @@ impl Session {
         let media = self.media_bank();
         let previous_session = previous.map(|artifact| artifact.session().as_ref());
         let input = ResidentEffectPreparation {
-            import_cancelled: None,
+            import_cancellation: None,
             project,
             context,
             restoring_plugin_state: false,

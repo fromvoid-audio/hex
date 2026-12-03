@@ -6,16 +6,28 @@ use hex_session::import_batch_decode::{AudioBatchCancel, AudioBatchContext, Audi
 #[test]
 #[ignore = "explicit original SDK helper and source fixtures required"]
 fn browser_insert_waits_for_the_installed_effect_definition() {
-    check_browser_insert_contention(false);
+    check_browser_insert_contention(Contention::ReleaseDefinition);
 }
 
 #[test]
 #[ignore = "explicit original SDK helper and source fixtures required"]
 fn browser_insert_cancels_while_the_effect_definition_is_still_held() {
-    check_browser_insert_contention(true);
+    check_browser_insert_contention(Contention::CancelDefinition);
 }
 
-fn check_browser_insert_contention(cancel: bool) {
+#[test]
+#[ignore = "explicit original SDK helper and source fixtures required"]
+fn browser_insert_cancels_while_matching_its_installed_effect() {
+    check_browser_insert_contention(Contention::CancelSourceLookup);
+}
+
+enum Contention {
+    ReleaseDefinition,
+    CancelDefinition,
+    CancelSourceLookup,
+}
+
+fn check_browser_insert_contention(case: Contention) {
     let _native = native_fixture();
     let files = Files::new();
     let mut h = ResidentHarness::with_plugins_at_rate(
@@ -73,19 +85,31 @@ fn check_browser_insert_contention(cancel: bool) {
         Some(timing),
     )
     .unwrap();
-    let (attempt, resume) = h.probe_next_native_definition();
+    let (attempt, resume) = match case {
+        Contention::CancelSourceLookup => h.probe_next_native_source_lookup(),
+        _ => h.probe_next_native_definition(),
+    };
     h.service.submit(tap).unwrap();
     let timeout = Duration::from_secs(2);
     attempt
         .recv_timeout(timeout)
-        .expect("definition projection");
+        .expect("import reached its native preparation stage");
     let (held, observed_hold) = mpsc::sync_channel(1);
     let (release, released) = mpsc::sync_channel(1);
     let holder = h.hold_native_work_on_control(held, released);
     observed_hold.recv_timeout(timeout).unwrap();
     resume.send(()).unwrap();
-    let busy = attempt.recv_timeout(timeout);
-    let cancellation = (cancel && busy.is_ok()).then(|| control.request_cancel());
+    // Definition cases receive a second signal from the genuine failed Root
+    // borrow. For lookup the worker is already inside effect preparation and
+    // cannot select the installed binding until this same Work is released.
+    let definition_busy = if matches!(case, Contention::CancelSourceLookup) {
+        None
+    } else {
+        Some(attempt.recv_timeout(timeout))
+    };
+    let cancel = !matches!(case, Contention::ReleaseDefinition);
+    let cancellation = (cancel && definition_busy.as_ref().is_none_or(Result::is_ok))
+        .then(|| control.request_cancel());
     let mut terminal_while_held = None;
     if cancellation == Some(AudioBatchCancel::Requested) {
         let until = Instant::now() + timeout;
@@ -104,7 +128,9 @@ fn check_browser_insert_contention(cancel: bool) {
     }
     release.send(()).unwrap();
     holder.join().unwrap();
-    busy.expect("observed actual Root definition contention");
+    if let Some(busy) = definition_busy {
+        busy.expect("observed actual Root definition contention");
+    }
     if cancel {
         assert_eq!(cancellation, Some(AudioBatchCancel::Requested));
         let event = terminal_while_held.expect("cancellation completed before releasing Work");

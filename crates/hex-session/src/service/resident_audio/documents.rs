@@ -21,7 +21,7 @@ pub(in crate::service) fn prepare_private_export(
         sink,
     )?;
     let input = ResidentEffectPreparation {
-        import_cancelled: None,
+        import_cancellation: None,
         project: &project,
         context,
         restoring_plugin_state: false,
@@ -125,7 +125,7 @@ pub(in crate::service) fn prepare_document_replacement(
         let project = candidate.project();
         let prepared = sink.prepare_saved_verified_effects(
             ResidentEffectPreparation {
-                import_cancelled: None,
+                import_cancellation: None,
                 project,
                 context,
                 restoring_plugin_state: false,
@@ -325,14 +325,14 @@ pub(in crate::service) enum ImportPlayback<'a> {
             u64,
             hex_engine::playback::BrowserAuditionTiming,
         )>,
-        cancelled: &'a dyn Fn() -> bool,
+        cancellation: &'a RequestCancellation,
     },
 }
 impl<'a> ImportPlayback<'a> {
     pub(in crate::service) fn samples(
         destination: AudioBatchDestination,
         timing: Option<hex_engine::playback::BrowserAuditionTiming>,
-        cancelled: &'a dyn Fn() -> bool,
+        cancellation: &'a RequestCancellation,
     ) -> Self {
         let audition = match destination {
             AudioBatchDestination::Track { track, start } => {
@@ -342,7 +342,7 @@ impl<'a> ImportPlayback<'a> {
         };
         Self::Samples {
             audition,
-            cancelled,
+            cancellation,
         }
     }
 }
@@ -407,8 +407,8 @@ pub(in crate::service) fn prepare_import_playback(
                 waveforms: input.waveforms,
             },
             PrepareOptions {
-                import_cancelled: match mode {
-                    ImportPlayback::Samples { cancelled, .. } => Some(cancelled),
+                import_cancellation: match mode {
+                    ImportPlayback::Samples { cancellation, .. } => Some(cancellation),
                     _ => None,
                 },
                 ..PrepareOptions::default()

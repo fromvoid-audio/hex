@@ -11,7 +11,7 @@ pub struct ResidentEffectPreparation<'a> {
     pub(in crate::service) context: hex_engine::AudioSourceContext,
     pub(in crate::service) restoring_plugin_state: bool,
     pub(in crate::service) preparing_edit: bool,
-    pub(in crate::service) import_cancelled: Option<&'a dyn Fn() -> bool>,
+    pub(in crate::service) import_cancellation: Option<&'a RequestCancellation>,
     pub(in crate::service) reload_plugin_device: Option<u64>,
     pub(in crate::service) power_on: Option<ResidentPowerOn>,
     pub(in crate::service) running_power_off: Option<ResidentRunningPowerOff>,
@@ -347,8 +347,8 @@ impl<'a> ResidentEffectPreparation<'a> {
     }
     /// Read-only cancellation for this sample import's synchronous compiler borrow.
     /// The borrow ends before commit and grants no native source replacement.
-    pub fn import_cancellation(&self) -> Option<&dyn Fn() -> bool> {
-        self.import_cancelled
+    pub fn import_cancellation(&self) -> Option<&RequestCancellation> {
+        self.import_cancellation
     }
     /// Only the canonical Editor's prepared transition enables native source
     /// changes. Preview, seek and document-restoration queries cannot do so.

@@ -412,7 +412,7 @@ impl Inputs<'_> {
         let hosted = sink
             .prepare_resident_effects(
                 ResidentEffectPreparation {
-                    import_cancelled: None,
+                    import_cancellation: None,
                     project,
                     context,
                     restoring_plugin_state: self.restoring_plugin_state,
@@ -729,7 +729,7 @@ impl Inputs<'_> {
         } else {
             sink.prepare_resident_effects(
                 ResidentEffectPreparation {
-                    import_cancelled: options.import_cancelled,
+                    import_cancellation: options.import_cancellation,
                     project,
                     context,
                     restoring_plugin_state: self.restoring_plugin_state,

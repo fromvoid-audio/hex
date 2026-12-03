@@ -352,7 +352,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                             resident_audio::ImportPlayback::samples(
                                 destination,
                                 audition_timing,
-                                &|| cancellation.is_cancelled(),
+                                &cancellation,
                             ),
                             admit,
                         )?;
@@ -464,12 +464,17 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                         let allowance = resident_audio::import_frame_allowance(
                             &ctx.worker.session, sink, admission, ctx.worker.resident_snapshot.as_ref())?;
                         let Some(job) = stage(job.with_pcm_frame_allowance(allowance), &mut ctx.worker.session)? else { return Ok(None); };
+                        let cancellation = RequestCancellation::new(
+                            Arc::clone(&ctx.worker.session.shutdown),
+                            Arc::clone(&ctx.worker.document_intent),
+                            ctx.outcome.request_document_intent,
+                        ).with_audio_batch(&control);
                         return job.run_with_storage_admission_using(
                             &mut ctx.worker.session, ctx.worker.compiled.as_ref().map(|(_, prepared)| prepared.as_ref()), || actual,
                             |session, prepared| admission.check_legacy_stage(session, prepared),
                             |input, admit| {
                                 let snapshot = resident_audio::prepare_import_playback(input,
-                                    hex_engine::AudioSourceContext { project_generation: ctx.worker.project_generation, editor_revision: ctx.worker.revision.saturating_add(1) }, sink, admission, ctx.worker.resident_snapshot.as_ref(), resident_audio::ImportPlayback::samples(destination, timing, &|| control.progress().cancellation_requested), admit)?;
+                                    hex_engine::AudioSourceContext { project_generation: ctx.worker.project_generation, editor_revision: ctx.worker.revision.saturating_add(1) }, sink, admission, ctx.worker.resident_snapshot.as_ref(), resident_audio::ImportPlayback::samples(destination, timing, &cancellation), admit)?;
                                 let prepared = Arc::clone(&snapshot.prepared);
                                 imported_resident = Some(snapshot);
                                 Ok(prepared)

@@ -2419,6 +2419,7 @@ enum ProbeStage {
     ParameterConfirmation,
     ReplayCapture,
     NativeDefinition,
+    NativeSourceLookup,
     SaveCapture,
 }
 struct PublicationProbe {
@@ -2929,6 +2930,15 @@ impl WorkerAudioSink for ResidentSink {
             .take_if(|probe| probe.stage == ProbeStage::NativeDefinition)
         {
             self.inner.plugins.definition_gate = Some((probe.ready, probe.resume));
+        }
+        if let Some(probe) = self
+            .confirmation_probe
+            .lock()
+            .unwrap()
+            .take_if(|probe| probe.stage == ProbeStage::NativeSourceLookup)
+        {
+            probe.ready.send(()).unwrap();
+            probe.resume.recv_timeout(Duration::from_secs(2)).unwrap();
         }
         self.inner.prepare_resident_effects(input, prepare)
     }
@@ -4146,6 +4156,10 @@ impl ResidentHarness {
 
     pub(crate) fn probe_next_replay_capture(&self) -> (mpsc::Receiver<()>, SyncSender<()>) {
         self.probe_next_parameter_stage(ProbeStage::ReplayCapture)
+    }
+
+    pub(crate) fn probe_next_native_source_lookup(&self) -> (mpsc::Receiver<()>, SyncSender<()>) {
+        self.probe_next_parameter_stage(ProbeStage::NativeSourceLookup)
     }
 
     pub(crate) fn probe_next_native_definition(&self) -> (mpsc::Receiver<()>, SyncSender<()>) {
