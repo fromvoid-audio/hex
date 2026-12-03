@@ -787,6 +787,76 @@ fn copied_devices_keep_their_output_buses_and_remap_internal_tracks() {
 }
 
 #[test]
+fn pasting_a_cut_auxiliary_destination_restores_only_vacant_buses() {
+    use crate::{DeviceOutputDestination as Dest, DeviceOutputRoute};
+    let (project, [_, owner, target]) = fixture();
+    let mut editor = Editor::new(project, 24).unwrap();
+    let device = editor
+        .project()
+        .track(owner)
+        .unwrap()
+        .instrument()
+        .unwrap()
+        .id();
+    for bus_index in [1, 2] {
+        editor
+            .execute(Command::SetDeviceOutputRoute {
+                device,
+                bus_index,
+                destination: Some(Dest::Track(target)),
+            })
+            .unwrap();
+    }
+    let selected = TrackSelectionIds::new(&[target]).unwrap();
+    let clipboard = Arc::new(editor.project().capture_tracks(&selected, false).unwrap());
+    let paste = Command::PasteTracks {
+        clipboard,
+        destination: crate::TrackDestination {
+            parent_group: None,
+            before: None,
+        },
+    };
+    editor.execute(paste.clone()).unwrap();
+    assert!(
+        editor
+            .project()
+            .device_output_routes()
+            .iter()
+            .all(|route| route.destination == Dest::Track(target))
+    );
+    assert!(editor.undo());
+    editor.execute(Command::RemoveTrack(target)).unwrap();
+    editor
+        .execute(Command::SetDeviceOutputRoute {
+            device,
+            bus_index: 2,
+            destination: Some(Dest::Main),
+        })
+        .unwrap();
+    let Created::Tracks { first, .. } = editor.execute(paste.clone()).unwrap() else {
+        panic!("paste")
+    };
+    let expected = [
+        DeviceOutputRoute {
+            device,
+            bus_index: 1,
+            destination: Dest::Track(first),
+        },
+        DeviceOutputRoute {
+            device,
+            bus_index: 2,
+            destination: Dest::Main,
+        },
+    ];
+    assert_eq!(editor.project().device_output_routes(), &expected);
+    editor.execute(paste).unwrap();
+    assert_eq!(editor.project().device_output_routes(), &expected);
+    assert!(editor.undo());
+    assert!(editor.undo());
+    assert_eq!(editor.project().device_output_routes(), &expected[1..]);
+}
+
+#[test]
 fn pasting_a_cut_key_track_restores_only_unassigned_external_sidechains() {
     let (project, [key, owner, _]) = fixture();
     let mut editor = Editor::new(project, 8).unwrap();
