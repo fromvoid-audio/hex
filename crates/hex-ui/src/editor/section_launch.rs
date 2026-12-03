@@ -204,12 +204,11 @@ impl EditorView {
         };
         let current = state.project.loop_region();
         if section.matches_loop(current) {
-            // Consume a ready plain launch in this input turn. Installing the
+            // Consume a ready stopped launch in this input turn. Installing the
             // loop receipt itself marks playback as desired, so sample first.
-            let from_stop = !section.region.enabled()
-                && self.audio_status().is_some_and(|status| {
-                    !status.playing.load(std::sync::atomic::Ordering::Acquire)
-                })
+            let from_stop = self
+                .audio_status()
+                .is_some_and(|status| !status.playing.load(std::sync::atomic::Ordering::Acquire))
                 && !self.desired_playing(false);
             self.section_loop_committed(launch);
             if from_stop {
