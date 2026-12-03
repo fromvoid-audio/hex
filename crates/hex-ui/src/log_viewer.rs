@@ -439,7 +439,7 @@ fn make_filtered_copy(path: &Path, request: &ViewerFilter) -> Result<FilteredCop
         .until
         .map_or_else(|| "unbounded".into(), |value| value.to_string());
     let time = format!(
-        "{}; inclusive unix_nanos {since}..{until}\nmatching event records: {}; omitted export entries: {}\nall retained pages; context/loss lines are kept regardless of event filters",
+        "{}; inclusive unix_nanos {since}..{until}\nmatching event records: {}; entries omitted by reader: {}\nall retained pages; context/loss lines are kept regardless of event filters",
         request.window, result.matching_events, result.omitted_lines
     );
     let rows: Vec<_> = (0..result.snapshot.lines.len()).collect();
