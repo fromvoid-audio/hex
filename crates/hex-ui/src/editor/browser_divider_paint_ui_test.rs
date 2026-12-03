@@ -58,12 +58,29 @@ fn with_environment(
 fn browser_divider_paint_is_thin_without_shrinking_capture_bounds(cx: &mut TestAppContext) {
     let (handle, _editor, _directory) = fixture(cx);
     let visual = &mut VisualTestContext::from_window(handle, cx);
-    for (handle, line) in [
-        ("browser-sidebar-resize", "browser-sidebar-resize-line"),
-        ("browser-resize-handle", "browser-resize-line"),
+    let browser_frame = visual.debug_bounds("resize-browser-hit-region").unwrap();
+    let workspace_main = visual.debug_bounds("workspace-main-panel").unwrap();
+    let outer = visual.debug_bounds("browser-resize-handle").unwrap();
+    assert_eq!(
+        outer.left(),
+        browser_frame.right(),
+        "outer browser resize handle must sit flush against the browser card's right edge"
+    );
+    assert_eq!(
+        outer.right(),
+        workspace_main.left(),
+        "outer browser resize handle must sit flush against the workspace panel's left edge"
+    );
+    for (handle, line, expected_width) in [
+        ("browser-sidebar-resize", "browser-sidebar-resize-line", 4.0),
+        (
+            "browser-resize-handle",
+            "browser-resize-line",
+            crate::editor::workspace_view::PANEL_GUTTER,
+        ),
     ] {
         let gutter = visual.debug_bounds(handle).unwrap();
-        assert_eq!(gutter.size.width, px(4.0));
+        assert_eq!(gutter.size.width, px(expected_width));
         let painted = if visual.rendered_background(handle).is_some() {
             gutter
         } else {
@@ -84,9 +101,14 @@ fn browser_divider_paint_is_thin_without_shrinking_capture_bounds(cx: &mut TestA
 fn assert_thin(visual: &mut VisualTestContext, handle: &'static str, line: &'static str) {
     let gutter = visual.debug_bounds(handle).unwrap();
     let paint = visual.debug_bounds(line).unwrap();
-    assert_eq!(gutter.size.width, px(4.0));
+    let (expected_width, expected_offset) = if handle == "browser-resize-handle" {
+        (crate::editor::workspace_view::PANEL_GUTTER, 1.0)
+    } else {
+        (4.0, 0.0)
+    };
+    assert_eq!(gutter.size.width, px(expected_width));
     assert_eq!(paint.size.width, px(1.0));
-    assert_eq!(paint.left(), gutter.left());
+    assert_eq!(paint.left(), gutter.left() + px(expected_offset));
     assert_eq!(paint.top(), gutter.top());
     assert_eq!(paint.bottom(), gutter.bottom());
     assert!(paint.right() < gutter.right());
@@ -122,11 +144,15 @@ fn browser_divider_paint_padding_and_line_both_resize_with_thin_hover_and_drag(
                 visual.debug_bounds("browser-sidebar").unwrap().size.width,
                 px(width)
             );
-            for (handle, line) in [
-                ("browser-sidebar-resize", "browser-sidebar-resize-line"),
-                ("browser-resize-handle", "browser-resize-line"),
+            for (handle, line, xs) in [
+                (
+                    "browser-sidebar-resize",
+                    "browser-sidebar-resize-line",
+                    [0.5, 3.5],
+                ),
+                ("browser-resize-handle", "browser-resize-line", [0.5, 2.5]),
             ] {
-                for x in [0.5, 3.5] {
+                for x in xs {
                     assert_thin(visual, handle, line);
                     let gutter = visual.debug_bounds(handle).unwrap();
                     let point = point(gutter.left() + px(x), gutter.center().y);

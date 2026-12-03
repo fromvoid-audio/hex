@@ -369,7 +369,10 @@ fn browser_picker_resizes_to_icons_and_back_without_changing_browser_width(
         .expect("outer divider");
     assert_eq!(outer, outer_before);
     assert!(compact_preview.size.width > preview_before.size.width);
-    assert_eq!(compact_preview.right(), outer.left());
+    assert_eq!(
+        compact_preview.right() + px(hex_widgets::PANEL_FRAME_INSET),
+        outer.left()
+    );
     assert_eq!(compact_preview.left(), compact_row.left());
     let section = visual
         .debug_bounds("browser-section-projects")

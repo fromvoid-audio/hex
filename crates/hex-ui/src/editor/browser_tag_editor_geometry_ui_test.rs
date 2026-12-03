@@ -126,7 +126,7 @@ fn browser_tag_editor_stationary_rail_and_full_height_outward_column(cx: &mut Te
                 assert!(column.right() > outer.left());
                 assert_eq!(
                     visual.debug_bounds("browser-resize-handle").unwrap().left(),
-                    column.right()
+                    column.right() + px(hex_widgets::PANEL_FRAME_INSET)
                 );
                 // No pointer movement: the original affordance must still be hit and close.
                 visual.simulate_click(pointer, Modifiers::default());

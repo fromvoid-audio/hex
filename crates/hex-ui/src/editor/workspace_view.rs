@@ -77,7 +77,6 @@ impl EditorView {
             .flex_1()
             .min_h_0()
             .flex()
-            .gap(px(PANEL_GUTTER))
             .bg(rgb(theme::workspace_gutter_fill()))
             .child(
                 self.browser_view(window, cx)
@@ -90,6 +89,7 @@ impl EditorView {
                         }
                     })),
             )
+            .child(self.browser_outer_resize_gutter(window, cx))
             .child(workspace_content.flex_1().min_w_0())
     }
 
