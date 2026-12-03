@@ -95,7 +95,7 @@ impl SessionPlayback {
                 };
                 let direct_overwrite = matches!(route.owner, RouteOwner::Arrangement)
                     && route.audio_release.is_none()
-                    && self.browser_audition.voices.for_track(route.id).is_empty()
+                    && self.browser_audition.voices.for_track(&route).is_empty()
                     && !ctx
                         .loop_fade
                         .is_some_and(|fade| fade.intersects(ctx.arrangement_frame, count))
@@ -128,7 +128,7 @@ impl SessionPlayback {
                         ctx.arrangement_frame,
                         audio,
                         pages.as_deref_mut(),
-                        SourceStage::audio(self.browser_audition.voices.for_track(route.id)),
+                        SourceStage::audio(self.browser_audition.voices.for_track(&route)),
                     )?;
                 }
             }

@@ -357,7 +357,7 @@ impl SessionPlayback {
             let output = &mut scratch[..frames];
             output.fill([0.0; 2]);
             if live_track == Some(route.id)
-                || !self.browser_audition.voices.for_track(route.id).is_empty()
+                || !self.browser_audition.voices.for_track(route).is_empty()
             {
                 // The ordinary per-frame route consumes the live clip clock.
                 self.render_work.finish(work_start);

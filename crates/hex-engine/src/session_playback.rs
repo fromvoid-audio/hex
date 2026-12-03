@@ -231,6 +231,8 @@ struct TrackRoute {
     pending: Option<PendingRoute>,
     current_incarnation: u64,
     current_first_frame: bool,
+    /// Authored occurrence already replaced by a browser audition in this pass.
+    retired_browser_start: Option<u64>,
     /// Outgoing Session audio clip still fading; see `audio_release`.
     audio_release: Option<audio_release::AudioRouteRelease>,
 }

@@ -203,7 +203,7 @@ impl SessionPlayback {
                                     &mut audio,
                                     pages.as_deref_mut(),
                                     SourceStage::audio(
-                                        self.browser_audition.voices.for_track(route.id),
+                                        self.browser_audition.voices.for_track(&route),
                                     ),
                                 )?;
                             }

@@ -1889,6 +1889,60 @@ fn late_browser_audition(quantized: bool, looped: bool) {
 }
 
 #[test]
+fn browser_insert_audition_keeps_superseded_tracks_silent_on_the_actual_callback() {
+    use hex_engine::playback::BrowserAuditionTiming;
+    use hex_project::{Command, ResolvedInputGrid};
+    use hex_session::import_batch_decode::AudioBatchContext;
+
+    let _native = native_fixture();
+    let files = Files::new();
+    let mut h = ResidentHarness::with_frame_limit(262_144);
+    let mut state = h.next().state;
+    let (mut applied, metadata) = h.applied(0);
+    let mut tracks = Vec::new();
+    for index in 0..3 {
+        state = h
+            .run(Request::Edit(Command::AddTrack {
+                name: index.to_string(),
+            }))
+            .state;
+        tracks.push(state.project.tracks().last().unwrap().id());
+        applied = h.applied(applied).0;
+    }
+    h.audio
+        .as_mut()
+        .unwrap()
+        .control
+        .command(PlaybackCommand::Play)
+        .unwrap();
+    h.render();
+    for (track, value) in tracks.into_iter().zip([4096, 8192, 16384]) {
+        let path = files.constant_wav(&format!("sample-{value}.wav"), 48_000, 16_384, &[value]);
+        let status = h.audio.as_ref().unwrap().status().unwrap();
+        let start = status.position.load(Acquire);
+        let (request, _) = Request::browser_audio_batch(
+            path,
+            track,
+            start,
+            AudioBatchContext {
+                project_generation: metadata.context.project_generation,
+                revision: state.revision,
+                active_gesture: false,
+            },
+            Some(BrowserAuditionTiming {
+                grid: ResolvedInputGrid::off(),
+                transport_epoch: status.transport_epoch.load(Acquire),
+            }),
+        )
+        .unwrap();
+        state = h.run(request).state;
+        applied = h.applied(applied).0;
+        let level = f32::from(value) / 32768.0 * state.project.track(track).unwrap().gain();
+        assert_eq!(h.render(), [[level; 2]; 64], "new audition on {track:?}");
+    }
+}
+
+#[test]
 fn browser_insert_audition_replaces_the_voice_and_does_not_restart_after_stop() {
     use hex_engine::playback::BrowserAuditionTiming;
     use hex_project::{Command, ResolvedInputGrid};
