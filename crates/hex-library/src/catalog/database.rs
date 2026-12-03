@@ -38,6 +38,8 @@ const RECORD_FINGERPRINTED: u8 = 2;
 const RECORD_FINGERPRINTED_WITH_AUDIO: u8 = 3;
 const TEMPORARY_ATTEMPTS: usize = 32;
 
+type TaggedPath<'a> = (Cow<'a, [u8]>, &'a Path, &'a BTreeSet<String>);
+
 fn magic(base: [u8; 8]) -> [u8; 8] {
     let mut magic = base;
     magic[7] = PLATFORM;
@@ -256,7 +258,7 @@ impl SampleCatalog {
 
     fn encode_catalog<S: CatalogSink>(
         &self,
-        sorted_tags: &[(Cow<'_, [u8]>, &Path, &BTreeSet<String>)],
+        sorted_tags: &[TaggedPath<'_>],
         sink: &mut S,
     ) -> io::Result<()> {
         let has_taxonomy = !self.tag_taxonomy.is_empty();
