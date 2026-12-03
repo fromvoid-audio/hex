@@ -277,20 +277,9 @@ impl crate::PreparedImport {
         if source.analysis_identity != Some(identity) || cancel() {
             return None;
         }
-        let count = self.audio.frames().len().min(MAX_BINS);
-        let mut peaks = hex_media::waveform::PeakBuilder::new(
-            self.audio.frames().len(),
-            self.audio.frames().len(),
-            count,
-        )
-        .ok()?;
-        for chunk in self.audio.frames().chunks(4096) {
-            if cancel() {
-                return None;
-            }
-            peaks.observe(chunk).ok()?;
-        }
-        source.waveform = Some(Arc::new(peaks.finish().ok()?));
+        // The import already summarized this exact project-rate PCM at MAX_BINS.
+        // The receipt writer serializes only its peak, RMS and channel metadata.
+        source.waveform = Some(Arc::clone(&self.waveform));
         source.publish_analysis(dir, cancel)
     }
 }
@@ -409,6 +398,37 @@ mod tests {
         let other_rate =
             VerifiedAudioFile::load_analysis(&cache, path, 48_000, None, limits, || false).unwrap();
         assert!(other_rate.cached_waveform().is_none());
+        let resident_cache = crate::test_temp::TempDir::new("resident-finder-analysis");
+        let resident = crate::PreparedImport::new(
+            hex_media::decode_wav_file(path, hex_media::Limits::new(1 << 20, 100_000)).unwrap(),
+        )
+        .unwrap();
+        assert!(
+            resident
+                .publish_finder_analysis(&resident_cache, 44_100, limits, || true)
+                .is_none()
+        );
+        assert!(
+            VerifiedAudioFile::load_analysis(&resident_cache, path, 44_100, None, limits, || false)
+                .is_none()
+        );
+        resident
+            .publish_finder_analysis(&resident_cache, 44_100, limits, || false)
+            .unwrap();
+        let recovered =
+            VerifiedAudioFile::load_analysis(&resident_cache, path, 44_100, None, limits, || false)
+                .unwrap();
+        let waveform = recovered.cached_waveform().unwrap();
+        assert_eq!(waveform.bins(), resident.waveform().bins());
+        assert_eq!(waveform.rms_bins(), resident.waveform().rms_bins());
+        assert_eq!(
+            waveform.has_identical_channels(),
+            resident.waveform().has_identical_channels()
+        );
+        assert_eq!(
+            waveform.source_frames(),
+            resident.waveform().source_frames()
+        );
         let mut dest = [[0.; 2]; 4];
         let mut reader = VerifiedWavReader::open_verified_with_cancel(
             path,
@@ -423,6 +443,11 @@ mod tests {
         std::fs::write(path, bytes).unwrap();
         assert!(
             VerifiedAudioFile::load_analysis(&cache, path, 44_100, None, limits, || false)
+                .is_none()
+        );
+        assert!(
+            resident
+                .publish_finder_analysis(&resident_cache, 44_100, limits, || false)
                 .is_none()
         );
         let mut side = path.as_os_str().to_os_string();
