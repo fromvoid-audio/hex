@@ -204,16 +204,21 @@ fn with_usages(project: &Project, mut missing: Vec<MissingMedia>) -> Vec<Missing
                 .as_str()
                 .ok()
                 .and_then(|id| id.rsplit('.').next())
-                .unwrap_or("device")
-                .to_owned();
-            for reference in device.state().asset_references() {
-                record(
-                    reference.asset.value(),
-                    MediaUsage::Device {
-                        track: track.to_owned(),
-                        device: name.clone(),
-                    },
-                );
+                .unwrap_or("device");
+            let mut seen = HashSet::new();
+            for state in device.authored_states() {
+                for reference in state.asset_references() {
+                    let asset = reference.asset.value();
+                    if index.contains_key(&asset) && seen.insert(asset) {
+                        record(
+                            asset,
+                            MediaUsage::Device {
+                                track: track.to_owned(),
+                                device: name.to_owned(),
+                            },
+                        );
+                    }
+                }
             }
         };
     for track in project.tracks() {
@@ -243,13 +248,25 @@ fn with_usages(project: &Project, mut missing: Vec<MissingMedia>) -> Vec<Missing
                 }
             }
         }
-        for device in track.instrument().into_iter().chain(track.devices()) {
+        for device in track.midi_processor().into_iter().chain(track.devices()) {
             device_uses(track.name(), device, &mut record);
         }
     }
     for track in project.return_tracks() {
         for device in track.devices() {
             device_uses(track.name(), device, &mut record);
+        }
+    }
+    for device in project.main_devices() {
+        device_uses("Main", device, &mut record);
+    }
+    for source in project.native_sources() {
+        let owner = source
+            .receiver()
+            .and_then(|id| project.track(id))
+            .map_or(source.name(), |track| track.name());
+        for device in source.devices() {
+            device_uses(owner, device, &mut record);
         }
     }
     for cell in project.session_cells() {
