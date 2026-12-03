@@ -207,6 +207,8 @@ editor_components = {
     'tracks/clip_paint/fallback_lane.rs': ('framed_clip)',),
     'tracks/header/controls.rs': ('activator)', 'solo)'),
     'tracks/header/row.rs': ('overlay)', 'marker)'),
+    'browser/samples.rs': ('self.browser_permission_recovery_card(', 'actions)'),
+    'browser/view.rs': ('self.browser_folder_permission_card(',),
     'browser/layout/sidebar.rs': ('browser_vector_icon(', 'toggle)', 'swatch)'),
     'browser/layout/preview.rs': ('resize_handle)', 'chips)'),
     'browser/layout/tags.rs': ('tags)', 'col_section)', 'section)', 'custom)'),
