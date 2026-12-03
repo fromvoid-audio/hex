@@ -163,6 +163,9 @@ impl Preview {
         let Ok(lead) = u64::try_from(self.origin_shift) else {
             return Vec::new();
         };
+        if lead == 0 {
+            return paint::replacement_spans(events, &operation);
+        }
         let mut events = events.clone();
         for item in &mut events.events {
             let (Some(a), Some(b)) = (item.start.checked_add(lead), item.end.checked_add(lead))
