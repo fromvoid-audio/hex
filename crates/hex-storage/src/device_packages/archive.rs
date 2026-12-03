@@ -77,6 +77,11 @@ pub(super) fn decode_sha256_hex(hex: &str) -> Result<[u8; 32], PackageInstallErr
             "invalid sha256 hex length",
         ));
     }
+    if !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err(PackageInstallError::InvalidManifest(
+            "invalid sha256 hex byte",
+        ));
+    }
     let mut out = [0u8; 32];
     for i in 0..32 {
         out[i] = u8::from_str_radix(&hex[2 * i..2 * i + 2], 16)
