@@ -231,6 +231,7 @@ impl WorkerLoop {
         let arrangement_paste = matches!(
             &request,
             Request::PasteTimeRange { .. }
+                | Request::PasteInPlace { .. }
                 | Request::PasteTimeRangeInto(_)
                 | Request::InsertTimeRange { .. }
         );

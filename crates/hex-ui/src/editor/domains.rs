@@ -283,6 +283,8 @@ pub(in crate::editor) struct EditorTestProbes {
     pub(in crate::editor) last_enqueued_device_track_gain: Option<Option<f32>>,
     pub(in crate::editor) last_enqueued_native_device_drop: Option<super::EnqueuedNativeDeviceDrop>,
     pub(in crate::editor) last_time_request: Option<(&'static str, Option<(TrackId, u64)>)>,
+    pub(in crate::editor) last_paste_in_place_audition:
+        Option<Option<hex_engine::playback::BrowserAuditionTiming>>,
     pub(in crate::editor) last_transport_command: Option<hex_engine::playback::PlaybackCommand>,
     pub(in crate::editor) last_trim_release_snap: Option<bool>,
     pub(in crate::editor) last_enqueued_import_to_track: Option<(PathBuf, TrackId, u64, bool)>,

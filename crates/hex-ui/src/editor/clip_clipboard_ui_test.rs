@@ -1135,3 +1135,165 @@ fn v_paste_in_place_adaptive_grid_refusals_and_input_isolation(cx: &mut TestAppC
         assert_eq!(starts, vec![0, 24_000]);
     });
 }
+
+#[gpui::test]
+fn v_paste_in_place_captures_audition_timing_only_when_playing_in_resident_mode(
+    cx: &mut TestAppContext,
+) {
+    use std::sync::{Arc, atomic::Ordering::Acquire};
+    let _guard =
+        crate::editor::device_panel::tests::eq_ui_tests::graph_layout_tests::status_fixture_guard();
+    cx.update(super::bind_editor_keys);
+    let files = super::external_audio_drop_ui_test::BatchFiles::new();
+    let path = files.wav("live_jam.wav", 48_000, 12_000);
+    let service = Service::new(48_000, 32, 8_000_000).unwrap();
+    next(&service);
+    service.submit(Request::Import(path)).unwrap();
+    let imported = next(&service);
+    let state = imported.state;
+    let first = state.project.tracks()[0].clips()[0].id();
+
+    let deadline = crate::test_wait::hang_deadline();
+    let (mut output, mut backend) = loop {
+        match hex_audio::worker_fixture::open(48_000) {
+            Ok(pair) => break pair,
+            Err(error)
+                if error == "audio output is open or still shutting down"
+                    && std::time::Instant::now() < deadline =>
+            {
+                std::thread::yield_now();
+            }
+            Err(error) => panic!("headless output: {error}"),
+        }
+    };
+    let control = output.publication.control().unwrap();
+    control
+        .configure_device_resource_publication_on_control(
+            hex_engine::AudioStorageLedgerReservation {
+                data_rows: 512,
+                handle_rows: 256,
+                root_rows: 128,
+                max_retained_bytes: 32_000_000,
+                max_construction_peak_bytes: 32_000_000,
+            },
+        )
+        .unwrap();
+    let empty_project = hex_project::Project::new(48_000).unwrap();
+    let prepared = Arc::new(
+        hex_engine::PreparedRevision::prepare(
+            &empty_project,
+            &std::collections::BTreeMap::new(),
+            Arc::new(hex_engine::SineTable::new()),
+            None,
+        )
+        .unwrap(),
+    );
+    control
+        .publish_with_admission_and_source_on_control(
+            hex_engine::playback::Playback::try_from_prepared_with_session(prepared).unwrap(),
+            hex_audio::prepared::PublicationPolicy::InheritRuntime,
+            hex_engine::AudioSourceContext {
+                project_generation: 0,
+                editor_revision: state.revision,
+            },
+            |_| Ok::<_, ()>(()),
+        )
+        .unwrap();
+    let client = output.take_client().unwrap();
+    let output_identity = client.output_identity().expect("headless output identity");
+    let mut frames = [[0.0; 2]; 16];
+    let mut host = [0.0; 32];
+    backend.render_direct(&mut frames, &mut host).unwrap();
+
+    let handle = *cx.add_window(|_, _| gpui::Empty);
+    let editor = cx
+        .update_window(handle, |_, window, cx| {
+            let editor = window.replace_root(cx, |window, cx| {
+                EditorView::new(window, cx, service, Err("offline UI test".into()))
+            });
+            editor.update(cx, |view, cx| {
+                view.state = Some(state);
+                view.audio = Some(crate::EditorAudio {
+                    control: client,
+                    sample_rate: 48_000,
+                    label: "headless paste audition".into(),
+                    spectrum_error: None,
+                    mode: hex_session::DocumentAudioMode::Resident,
+                });
+                view.audio_pub.document_audio_mode = hex_session::DocumentAudioMode::Resident;
+                view.set_input_quantization(hex_project::InputQuantization::Quarter);
+                cx.notify();
+            });
+            editor
+        })
+        .unwrap();
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+
+    click(
+        &mut visual,
+        Box::leak(format!("clip-name-{}", first.value()).into_boxed_str()),
+        Modifiers::default(),
+    );
+    visual.simulate_keystrokes("cmd-c");
+    pump(&editor, &mut visual);
+
+    // Stopped: `v` submits PasteInPlace with no audition_timing.
+    visual.simulate_keystrokes("v");
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        assert!(matches!(
+            view.test_probes.last_paste_in_place_audition,
+            Some(None)
+        ));
+    });
+
+    // Playing in Resident mode: `v` captures BrowserAuditionTiming with exact
+    // grid, output_identity, and transport_epoch.
+    editor.update(&mut visual, |view, _| {
+        view.audio
+            .as_mut()
+            .unwrap()
+            .control
+            .command(hex_engine::PlaybackCommand::Play)
+            .unwrap();
+        view.test_probes.last_paste_in_place_audition = None;
+    });
+    backend.render_direct(&mut frames, &mut host).unwrap();
+    let expected_epoch = editor.read_with(&visual, |view, _| {
+        let status = view.audio_status().unwrap();
+        assert!(status.playing.load(Acquire));
+        status.transport_epoch.load(Acquire)
+    });
+    let expected_grid = editor.read_with(&visual, |view, _| view.resolve_input_grid().unwrap());
+    visual.simulate_keystrokes("v");
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        let Some(Some(timing)) = view.test_probes.last_paste_in_place_audition.as_ref() else {
+            panic!("expected captured BrowserAuditionTiming while playing in Resident mode");
+        };
+        assert_eq!(timing.output_identity, output_identity);
+        assert_eq!(timing.transport_epoch, expected_epoch);
+        assert_eq!(timing.grid, expected_grid);
+    });
+
+    // Playing in VerifiedStreaming mode: `v` omits audition_timing.
+    editor.update(&mut visual, |view, _| {
+        view.audio_pub.document_audio_mode = hex_session::DocumentAudioMode::VerifiedStreaming;
+        view.test_probes.last_paste_in_place_audition = None;
+    });
+    visual.simulate_keystrokes("v");
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        assert!(matches!(
+            view.test_probes.last_paste_in_place_audition,
+            Some(None)
+        ));
+    });
+
+    editor.update(&mut visual, |view, _| {
+        view.audio = None;
+    });
+    backend.close();
+    drop(output);
+}

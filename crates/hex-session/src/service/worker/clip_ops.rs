@@ -43,6 +43,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
         | Request::CopyTimeRange(_)
         | Request::CutTimeRange(_)
         | Request::PasteTimeRange { .. }
+        | Request::PasteInPlace { .. }
         | Request::PasteTimeRangeInto(_)
         | Request::InsertTimeRange { .. } => clipboard_ops::handle(ctx, request),
 

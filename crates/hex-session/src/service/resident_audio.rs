@@ -25,7 +25,8 @@ pub(super) use documents::{
     prepare_private_export, relink_files,
 };
 pub(super) use publish::{
-    execute_command, execute_command_timed, execute_command_with_originals, poll_pending,
+    execute_command, execute_command_timed, execute_command_with_originals, execute_paste_command,
+    poll_pending,
 };
 use publish::{
     inherited_runtime, playback_with_loop, runtime_allowance, runtime_allowance_with_loop,
@@ -194,6 +195,12 @@ pub(super) enum PluginParameterCommit {
 
 enum Transition {
     Command(Box<Command>),
+    PasteAuditionCommand {
+        command: Box<Command>,
+        track: hex_project::TrackId,
+        frame: u64,
+        timing: hex_engine::playback::BrowserAuditionTiming,
+    },
     DeviceAutomationTake {
         command: Box<Command>,
         target: super::native_automation_recording::TakePublication,

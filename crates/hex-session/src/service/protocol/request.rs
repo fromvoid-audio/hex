@@ -614,6 +614,15 @@ pub enum Request {
         track: hex_project::TrackId,
         frame: u64,
     },
+    /// Paste the worker clipboard at the live playhead (`'v'`). When playing in
+    /// `DocumentAudioMode::Resident`, `audition_timing` arms live onset audition
+    /// on the newly pasted resident audio clip so worker latency, backward grid
+    /// snapping, and loop wraps do not cut off its onset or tail.
+    PasteInPlace {
+        track: hex_project::TrackId,
+        frame: u64,
+        audition_timing: Option<hex_engine::playback::BrowserAuditionTiming>,
+    },
     /// Fill a target time selection with the worker clipboard (tiling patterns
     /// or extending continuous looped clips while respecting source tracks).
     PasteTimeRangeInto(hex_project::TimeRange),
