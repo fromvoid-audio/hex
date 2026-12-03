@@ -532,6 +532,83 @@ fn cancel_request_is_observed_after_decode_and_conversion_boundaries() {
 mod console;
 
 #[test]
+fn a_full_resident_catalog_accepts_unchanged_placements_and_refuses_new_assets_atomically() {
+    let files = Files::new();
+    let path = files.wav("loop.wav", 48_000, 8, 8192);
+    let fresh = files.wav("new.wav", 48_000, 8, -8192);
+    let mut seed = session();
+    let first = capture(&seed, vec![path.clone()])
+        .run(&mut seed, None, context)
+        .unwrap();
+    let Created::Imported { track, asset, .. } = first.0[0] else {
+        panic!("expected import");
+    };
+    // Loaded projects can contain earlier imports without a saved file identity.
+    let mut snapshot = seed.project().snapshot();
+    let template = snapshot.assets[0].clone();
+    while snapshot.assets.len() < hex_project::MAX_ASSETS {
+        let mut row = template.clone();
+        row.id = snapshot.next_id;
+        snapshot.next_id += 1;
+        snapshot.assets.push(row);
+    }
+    let project = Project::from_snapshot(snapshot).unwrap();
+    let resident = &seed.media[&asset];
+    let members = project
+        .assets()
+        .map(|row| {
+            (
+                row.id(),
+                PreparedImport {
+                    path: row.path().to_owned(),
+                    source_sample_rate: row.source_sample_rate(),
+                    source_frames: row.source_frames(),
+                    conversion_version: row.conversion_version(),
+                    source_audio: resident.source_audio.clone(),
+                    audio: resident.audio.clone(),
+                    waveform: Arc::clone(&resident.waveform),
+                    file_identity: (row.id() == asset)
+                        .then_some(resident.file_identity)
+                        .flatten(),
+                },
+            )
+        })
+        .collect();
+    let mut full = Session::from_prepared(project, 8, 64, members).unwrap();
+    let dest = AudioBatchDestination::Track { track, start: 100 };
+    for count in [1, 2] {
+        let job =
+            AudioBatchImport::capture(vec![path.clone(); count], dest, &full, context()).unwrap();
+        let (created, _) = job.run(&mut full, None, context).unwrap();
+        assert_eq!(created.len(), count);
+        assert!(
+            created.iter().all(
+                |created| matches!(created, Created::Imported {asset: id, ..} if asset == *id)
+            )
+        );
+        let clips = full.project().track(track).unwrap().clips();
+        assert_eq!(clips.len(), count + 1);
+        assert_eq!(clips[1].start(), 100);
+        assert_eq!(full.media.len(), hex_project::MAX_ASSETS);
+        assert!(full.undo());
+    }
+    let before = full.project().clone();
+    let frames = full.resident_frames();
+    assert_eq!(before.track(track).unwrap().clips().len(), 1);
+    let mixed = AudioBatchImport::capture(vec![path.clone(), fresh], dest, &full, context())
+        .and_then(|job| job.run(&mut full, None, context));
+    assert!(mixed.is_err());
+    unchanged(&full, &before, hex_project::MAX_ASSETS, frames);
+    files.wav("loop.wav", 48_000, 9, -8192);
+    let replaced = AudioBatchImport::capture(vec![path], dest, &full, context())
+        .and_then(|job| job.run(&mut full, None, context));
+    assert!(replaced.is_err());
+    unchanged(&full, &before, hex_project::MAX_ASSETS, frames);
+    assert!(full.redo());
+    assert_eq!(full.project().track(track).unwrap().clips().len(), 3);
+}
+
+#[test]
 fn unchanged_single_file_reuses_the_waveform_and_pcm_at_zero_spare_frames() {
     let files = Files::new();
     let path = files.wav("Snare.WAV", 24_000, 32, 8192);

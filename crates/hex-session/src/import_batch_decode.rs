@@ -416,14 +416,7 @@ impl AudioBatchImport {
             return Err(SessionError::Invalid("audio batch control count differs").into());
         }
         control.check_open()?;
-        if count == 0
-            || count > hex_project::MAX_ASSETS
-            || session
-                .media
-                .len()
-                .checked_add(count)
-                .is_none_or(|n| n > hex_project::MAX_ASSETS)
-        {
+        if !session.can_stage_import_paths(&paths) {
             return Err(
                 SessionError::Invalid("audio batch exceeds retained asset capacity").into(),
             );
@@ -637,6 +630,13 @@ impl AudioBatchImport {
                 && (session.audio_mode() == crate::DocumentAudioMode::VerifiedStreaming
                     || self.requires_file_backing(session.source_plan_reservation(), current)?)
         {
+            // The verified backend creates a binding for each member, even when
+            // its path matched a possible resident reuse at capture.
+            if self.paths.len() > hex_project::MAX_ASSETS.saturating_sub(self.resident_assets) {
+                return Err(
+                    SessionError::Invalid("audio batch exceeds retained asset capacity").into(),
+                );
+            }
             if self.options.warp != hex_project::AudioImportWarp::Off {
                 return Err(SessionError::Invalid(
                     "auto-warp import is unavailable for this audio backend",
