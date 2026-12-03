@@ -205,9 +205,15 @@ impl ResolvedInputGrid {
         if candidate < visible.start || frame >= visible.end {
             return Ok(candidate);
         }
-        for &beat in &visible.beats {
+        // Find the earliest beat rounding to the threshold frame, including
+        // earlier landmarks that share that frame with a tempo change.
+        let threshold = tempo.beat_lower_bound_for_frame(frame.max(visible.start))?;
+        let index = visible
+            .beats
+            .partition_point(|beat| u128::from(beat.raw()) < threshold);
+        if let Some(&beat) = visible.beats.get(index) {
             let candidate = tempo.beat_to_frame(beat)?;
-            if (frame.max(visible.start)..visible.end).contains(&candidate) {
+            if candidate < visible.end {
                 return Ok(candidate);
             }
         }
@@ -305,6 +311,63 @@ mod tests {
             .unwrap();
         assert_eq!(adaptive.next_frame(&tempo, 24_001).unwrap(), 54_000);
     }
+    #[test]
+    fn visible_forward_grid_uses_the_first_rounded_frame_inside_its_window() {
+        use crate::{Tempo, TempoPoint};
+
+        let seam = BeatTime::ONE;
+        let nearby = BeatTime::from_raw(seam.raw() + 1);
+        let tempo = TempoMap::new(
+            44_100,
+            vec![
+                TempoPoint::new(BeatTime::ZERO, Tempo::DEFAULT),
+                TempoPoint::new(seam, Tempo::new(100_000_000).unwrap()),
+                TempoPoint::new(nearby, Tempo::new(150_000_000).unwrap()),
+            ],
+        )
+        .unwrap();
+        let base = ResolvedInputGrid::new(vec![
+            MusicalGridSegment::new(BeatTime::ZERO, None, BeatTime::from_ratio(1, 8).unwrap())
+                .unwrap(),
+        ])
+        .unwrap();
+        let frame = |beat| tempo.beat_to_frame(beat).unwrap();
+        let marks = [
+            BeatTime::ZERO,
+            seam,
+            nearby,
+            BeatTime::from_ratio(3, 2).unwrap(),
+            BeatTime::from_quarters(2).unwrap(),
+        ];
+        let rounded = marks.map(frame);
+        assert_eq!(rounded[1], rounded[2]);
+        let start = frame(BeatTime::from_ratio(1, 2).unwrap());
+        let end = rounded[4];
+        let visible = base
+            .clone()
+            .with_visible_landmarks(start, end, marks.to_vec())
+            .unwrap();
+        for boundary in [0, start, rounded[1], rounded[3], end] {
+            for threshold in [boundary.saturating_sub(1), boundary, boundary + 1] {
+                let plain = base.next_frame(&tempo, threshold).unwrap();
+                let expected = if plain < start || threshold >= end {
+                    plain
+                } else {
+                    rounded
+                        .iter()
+                        .copied()
+                        .find(|f| (threshold.max(start)..end).contains(f))
+                        .unwrap_or_else(|| base.next_frame(&tempo, end).unwrap())
+                };
+                assert_eq!(
+                    visible.next_frame(&tempo, threshold).unwrap(),
+                    expected,
+                    "threshold={threshold}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn invalid_partitions_and_overflow_are_explicit() {
         assert!(MusicalGridSegment::new(BeatTime::ZERO, None, BeatTime::ZERO).is_err());
