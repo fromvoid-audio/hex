@@ -479,15 +479,22 @@ pub fn search_folders(
                 outcome.unreadable += 1;
                 continue;
             };
-            let path = entry.path();
-            // Follows symlinks; broken links count as unreadable.
-            let Ok(metadata) = std::fs::metadata(&path) else {
+            // Most directory entries already carry their type. Follow symlinks
+            // explicitly so linked folders and broken links retain their semantics.
+            let kind = entry.file_type().and_then(|kind| {
+                if kind.is_symlink() {
+                    std::fs::metadata(entry.path()).map(|metadata| metadata.file_type())
+                } else {
+                    Ok(kind)
+                }
+            });
+            let Ok(kind) = kind else {
                 outcome.unreadable += 1;
                 continue;
             };
-            if metadata.is_dir() {
+            if kind.is_dir() {
                 if depth < limits.max_depth {
-                    subdirectories.push((path, depth + 1));
+                    subdirectories.push((entry.path(), depth + 1));
                 } else {
                     outcome.depth_skipped += 1;
                 }
@@ -497,6 +504,7 @@ pub fn search_folders(
             let Some(items) = wanted.get(&name) else {
                 continue;
             };
+            let path = entry.path();
             for item in items {
                 let list = outcome.candidates.entry(item.asset).or_default();
                 if list.len() < limits.max_candidates {
