@@ -105,17 +105,12 @@ pub(crate) fn isolated(
         snapshot.frozen_tracks.clear();
         for track in &mut snapshot.tracks {
             let audio = if track.id == item.track.value() {
-                track
-                    .audio_clips_mut()
-                    .map_err(|e| e.to_string())?
-                    .iter()
-                    .filter(|c| selected.contains(&c.id))
-                    .cloned()
-                    .map(|mut c| {
-                        c.active = true;
-                        c
-                    })
-                    .collect()
+                let mut clips = std::mem::take(track.audio_clips_mut().map_err(|e| e.to_string())?);
+                clips.retain_mut(|clip| {
+                    clip.active = true;
+                    selected.contains(&clip.id)
+                });
+                clips
             } else {
                 Vec::new()
             };
@@ -256,7 +251,8 @@ pub(crate) fn isolated(
                 track.gain_touch_spans.clear();
                 track.sends.clear();
                 if !selected_is_receiver && !render_contributor {
-                    let audio_clips = track.audio_clips_mut().map_err(|e| e.to_string())?.clone();
+                    let audio_clips =
+                        std::mem::take(track.audio_clips_mut().map_err(|e| e.to_string())?);
                     track.instrument = None;
                     track.instrument_position = None;
                     track.content = TrackContentSnapshot::Hybrid {
