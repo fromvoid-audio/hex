@@ -508,17 +508,23 @@ impl EditorView {
             .project
             .importable_assets()
             .filter_map(|asset| {
-                let name = asset.path().file_name()?.to_string_lossy().into_owned();
-                name.to_lowercase()
+                let name = asset.path().file_name()?.to_string_lossy();
+                let folded = name.to_lowercase();
+                folded
                     .contains(&query)
-                    .then_some(ProjectSample {
-                        asset: asset.id(),
-                        name,
-                    })
+                    .then_some((folded, asset.id(), name))
             })
             .collect();
-        rows.sort_by_cached_key(|row| (row.name.to_lowercase(), row.asset));
-        let rows = Arc::new(rows);
+        // Equal folded names use the existing asset-id tie break.
+        rows.sort_unstable();
+        let rows = Arc::new(
+            rows.into_iter()
+                .map(|(_, asset, name)| ProjectSample {
+                    asset,
+                    name: name.into_owned(),
+                })
+                .collect(),
+        );
         *cache = Some(ProjectSampleCache {
             generation: self.project_generation,
             revision: state.revision,
