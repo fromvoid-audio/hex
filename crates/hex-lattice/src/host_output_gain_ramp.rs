@@ -205,57 +205,104 @@ pub(super) fn inherit(entry: &mut crate::RuntimeEntry, old: Option<&crate::Runti
     use hex_lattice_contract::DeviceAutomationTarget::HostOutputGain;
     let mut ramp = OutputGainRamp::INACTIVE;
     if let Some(old) = old {
+        let host_auto_changed = !entry.automation.host_output_gain_eq(&old.automation);
         // Most graph publications do not change this stage. Do not
         // recheck payloads or seed new control state for inactive gains.
-        if entry.output_gain == old.output_gain && !old.committed_output_gain_ramp.active() {
+        if entry.output_gain == old.output_gain
+            && !host_auto_changed
+            && !old.committed_output_gain_ramp.active()
+        {
             entry.committed_output_gain_ramp = OutputGainRamp::INACTIVE;
             entry.scratch_output_gain_ramp = OutputGainRamp::INACTIVE;
             return;
         }
         let configuration_present = entry.configuration.is_some() && old.configuration.is_some();
-        // An unchanged host target continues independently of a
-        // simultaneously retargeted device payload/input/matrix. Its
-        // existing trajectory grants no new DSP-history authority.
-        let continuing = entry.output_gain == old.output_gain
-            && (entry.bypassed == old.bypassed
-                || (entry.algorithmic_latency_frames == Some(0)
-                    && old.algorithmic_latency_frames == Some(0)
-                    && entry.supports_smoothed_bypass
-                    && old.supports_smoothed_bypass));
-        let gain_edit = !continuing
-            && !entry.bypassed
-            && !old.bypassed
-            && entry.input_gain == old.input_gain
-            && entry.matrix == old.matrix
-            && entry.automation == old.automation
-            && match (&entry.configuration, &old.configuration) {
-                (Some(a), Some(b)) => {
-                    std::sync::Arc::ptr_eq(a, b) || a.processing_eq_on_callback(b)
-                }
-                _ => false,
-            };
-        let eligible = configuration_present
-            && (gain_edit || continuing)
+        let config_matches = match (&entry.configuration, &old.configuration) {
+            (Some(a), Some(b)) => std::sync::Arc::ptr_eq(a, b) || a.processing_eq_on_callback(b),
+            _ => false,
+        };
+        let stage_eligible = configuration_present
             && !entry.automation_frozen
             && !old.automation_frozen
-            && !entry.automation.has_host_target(HostOutputGain)
-            && !old.automation.has_host_target(HostOutputGain)
             && entry.automation.input_target() != Some(HostOutputGain)
             && old.automation.input_target() != Some(HostOutputGain)
             && !matches!(entry.runtime, RuntimeOwnership::Foreign(_))
             && !matches!(old.runtime, RuntimeOwnership::Foreign(_))
             && entry.runtime.can_inherit_from(&old.runtime);
-        ramp = OutputGainRamp::inherited(
-            old.committed_output_gain_ramp,
-            old.output_gain,
-            old.committed_host_gains[1],
-            entry.output_gain,
-            entry.sample_rate,
-            eligible,
-        );
-        if eligible {
-            entry.committed_host_gains[1] = old.committed_host_gains[1];
-            entry.scratch_host_gains[1] = old.committed_host_gains[1];
+        let new_automated = entry.automation.has_host_target(HostOutputGain);
+        let old_automated = old.automation.has_host_target(HostOutputGain);
+        if new_automated || old_automated {
+            let bypass_compatible = entry.bypassed == old.bypassed
+                || (entry.algorithmic_latency_frames == Some(0)
+                    && old.algorithmic_latency_frames == Some(0)
+                    && entry.supports_smoothed_bypass
+                    && old.supports_smoothed_bypass);
+            let effective = old.committed_host_gains[1];
+            let valid_effective =
+                entry.sample_rate != 0 && effective.is_finite() && effective >= 0.0;
+            if host_auto_changed {
+                let edit_eligible = stage_eligible
+                    && valid_effective
+                    && !entry.bypassed
+                    && !old.bypassed
+                    && entry.input_gain == old.input_gain
+                    && entry.matrix == old.matrix
+                    && config_matches;
+                if edit_eligible {
+                    ramp = if new_automated {
+                        OutputGainRamp::start(effective, entry.sample_rate)
+                    } else {
+                        OutputGainRamp::inherited(
+                            old.committed_output_gain_ramp,
+                            effective,
+                            effective,
+                            entry.output_gain,
+                            entry.sample_rate,
+                            true,
+                        )
+                    };
+                    entry.committed_host_gains[1] = effective;
+                    entry.scratch_host_gains[1] = effective;
+                }
+            } else if stage_eligible
+                && valid_effective
+                && bypass_compatible
+                && old.committed_output_gain_ramp.active()
+            {
+                ramp = old.committed_output_gain_ramp;
+                entry.committed_host_gains[1] = effective;
+                entry.scratch_host_gains[1] = effective;
+            }
+        } else {
+            // An unchanged host target continues independently of a
+            // simultaneously retargeted device payload/input/matrix. Its
+            // existing trajectory grants no new DSP-history authority.
+            let continuing = entry.output_gain == old.output_gain
+                && (entry.bypassed == old.bypassed
+                    || (entry.algorithmic_latency_frames == Some(0)
+                        && old.algorithmic_latency_frames == Some(0)
+                        && entry.supports_smoothed_bypass
+                        && old.supports_smoothed_bypass));
+            let gain_edit = !continuing
+                && !entry.bypassed
+                && !old.bypassed
+                && entry.input_gain == old.input_gain
+                && entry.matrix == old.matrix
+                && entry.automation == old.automation
+                && config_matches;
+            let eligible = stage_eligible && (gain_edit || continuing);
+            ramp = OutputGainRamp::inherited(
+                old.committed_output_gain_ramp,
+                old.output_gain,
+                old.committed_host_gains[1],
+                entry.output_gain,
+                entry.sample_rate,
+                eligible,
+            );
+            if eligible {
+                entry.committed_host_gains[1] = old.committed_host_gains[1];
+                entry.scratch_host_gains[1] = old.committed_host_gains[1];
+            }
         }
     }
     entry.committed_output_gain_ramp = ramp;
