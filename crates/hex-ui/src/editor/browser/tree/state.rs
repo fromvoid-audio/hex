@@ -57,7 +57,7 @@ struct RootCache {
 }
 
 struct Projection<'a> {
-    query: &'a str,
+    terms: Vec<&'a str>,
     files: Files,
     entries: Vec<LibraryEntry>,
     depths: HashMap<PathBuf, usize>,
@@ -388,9 +388,10 @@ impl Tree {
         {
             return previous.entries.clone();
         }
-        if !base
-            .iter()
-            .any(|entry| entry.kind == EntryKind::Directory && self.expanded.contains(&entry.path))
+        if self.expanded.is_empty()
+            || !base.iter().any(|entry| {
+                entry.kind == EntryKind::Directory && self.expanded.contains(&entry.path)
+            })
         {
             let entries = base.clone();
             *cache = Some(Snapshot {
@@ -403,7 +404,7 @@ impl Tree {
             return entries;
         }
         let mut projection = Projection {
-            query,
+            terms: query.split_whitespace().collect(),
             files,
             entries: Vec::new(),
             depths: HashMap::new(),
@@ -444,14 +445,13 @@ impl Tree {
                 {
                     continue;
                 }
-                let path = child.path.to_string_lossy().to_lowercase();
-                if output
-                    .query
-                    .split_whitespace()
-                    .all(|term| path.contains(term))
-                {
-                    self.append(child, depth + 1, output);
+                if !output.terms.is_empty() {
+                    let path = child.path.to_string_lossy().to_lowercase();
+                    if !output.terms.iter().all(|term| path.contains(term)) {
+                        continue;
+                    }
                 }
+                self.append(child, depth + 1, output);
             }
         }
     }
@@ -614,7 +614,12 @@ mod tests {
             &rows,
             &tree.visible(base.clone(), "", Files::All)
         ));
-        assert_eq!(tree.visible(base.clone(), "left kick", Files::All).len(), 3);
+        for query in ["left kick", "kick\u{2003}left"] {
+            let filtered = tree.visible(base.clone(), query, Files::All);
+            assert_eq!(filtered.len(), 3);
+            assert_eq!(filtered[1].path, left.join("kick.wav"));
+        }
+        assert_eq!(tree.visible(base.clone(), " \t", Files::All), rows);
         assert_eq!(
             tree.visible(base.clone(), "", Files::Projects).len(),
             2,
