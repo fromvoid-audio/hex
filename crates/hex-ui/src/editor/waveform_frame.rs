@@ -17,7 +17,7 @@ use hex_session::{
     CachedOverrange, CachedPeak, CachedWaveform,
     service::{AudioClipWaveform, AudioEventSourceWaveforms},
 };
-use std::{ops::Range, sync::Arc};
+use std::{borrow::Cow, ops::Range, sync::Arc};
 
 pub(super) const RANGE_BUDGET: usize = 16_384;
 const ZERO: [CachedPeak; 2] = [CachedPeak { min: 0.0, max: 0.0 }; 2];
@@ -79,9 +79,17 @@ impl Projection {
         original: Option<&Arc<CachedWaveform>>,
         prepared: Option<&AudioClipWaveform>,
         fade: Option<ClipFade>,
-        events: Option<AudioEvents>,
+        events: Option<Cow<'_, AudioEvents>>,
         gain: Option<ClipGain>,
     ) -> Option<(Arc<CachedWaveform>, Arc<Self>)> {
+        // A complete editor view already belongs to this clip. Cropped fragments
+        // and uncommitted edits supply their own sequence to the projection.
+        let canonical = clip
+            .audio_edit()
+            .and_then(|edit| edit.domain.events.as_deref());
+        let events = events
+            .filter(|shown| canonical.is_none_or(|old| !std::ptr::eq(old, shown.as_ref())))
+            .map(Cow::into_owned);
         if clip.has_retained_audio_roots()
             && let Some(view) = prepared
             && let Some(grouped) = &view.event_sources
