@@ -168,10 +168,7 @@ fn capture_outgoing(
     if captures.is_empty() {
         return Ok(None);
     }
-    let projected = super::plugin_state_save::project_with_captures(project.clone(), captures)?
-        .with_offline_assets(project.offline_assets())
-        .map_err(|error| error.to_string())?;
-    Ok(Some(projected))
+    super::plugin_state_save::project_with_captures(project.clone(), captures).map(Some)
 }
 
 struct PreparationError(String);
