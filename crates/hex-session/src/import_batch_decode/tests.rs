@@ -636,6 +636,42 @@ fn single_file_window_progress_stays_monotonic_and_preserves_cancel() {
 }
 
 #[test]
+fn restored_live_waveform_keeps_stereo_extrema_in_every_partial_width_bin() {
+    let count = 2051;
+    let frames: Vec<_> = (0..count)
+        .map(|i| [(i % 17) as f32 / 16.0, -((i % 13) as f32) / 12.0])
+        .collect();
+    let audio = hex_engine::Audio::new(48000, frames.clone()).unwrap();
+    let summary = hex_media::waveform::summarize(&audio, count).unwrap();
+    let control = AudioBatchControl::new(1).unwrap();
+    control.publish_live_waveform_summary(0, &summary);
+    let restored = control.live_waveform().unwrap();
+    assert_eq!(restored.bins.len(), MAX_LIVE_WAVEFORM_BINS);
+    assert!(!restored.identical_channels);
+    for (i, pair) in restored.bins.iter().enumerate() {
+        let span =
+            &frames[i * count / MAX_LIVE_WAVEFORM_BINS..(i + 1) * count / MAX_LIVE_WAVEFORM_BINS];
+        for (channel, peak) in pair.iter().enumerate() {
+            assert_eq!(
+                peak.min,
+                span.iter()
+                    .map(|frame| frame[channel])
+                    .fold(f32::INFINITY, f32::min)
+            );
+            assert_eq!(
+                peak.max,
+                span.iter()
+                    .map(|frame| frame[channel])
+                    .fold(f32::NEG_INFINITY, f32::max)
+            );
+        }
+    }
+    control.publish_live_waveform(0, count, count as u64, &summary.bins()[..count / 2], false);
+    let partial = control.live_waveform().unwrap();
+    assert_eq!(partial.bins.as_ref(), &restored.bins[..partial.bins.len()]);
+}
+
+#[test]
 fn live_waveform_streams_prefix_peaks_for_single_pass_resampled_and_resident_imports() {
     use hex_media::waveform::Peak;
     let files = Files::new();
