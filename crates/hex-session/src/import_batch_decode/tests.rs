@@ -559,6 +559,7 @@ fn unchanged_single_file_reuses_the_waveform_and_pcm_at_zero_spare_frames() {
     let control = job.control();
     let (created, _) = job
         .run_with_storage_admission(&mut s, Some(&first.1), context, |session, staged| {
+            assert_eq!(control.live_waveform().unwrap().total_frames, 64);
             assert_eq!(staged.len(), 1);
             assert!(
                 staged[0]
@@ -572,7 +573,7 @@ fn unchanged_single_file_reuses_the_waveform_and_pcm_at_zero_spare_frames() {
     assert!(matches!(created[0], Created::Imported { asset: reused, .. } if reused == asset));
     assert_eq!(s.resident_frames(), frames);
     assert_eq!(s.project().track(track).unwrap().clips().len(), 2);
-    assert_eq!(control.live_waveform().unwrap().total_frames, 64);
+    assert!(control.live_waveform().is_none());
     assert_eq!(control.progress().phase, AudioBatchPhase::Completed);
     assert!(s.undo());
     assert_eq!(s.project().track(track), original.track(track));
