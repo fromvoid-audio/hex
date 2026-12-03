@@ -341,10 +341,13 @@ impl EditorView {
             );
             return;
         }
-        // Repeated clicks while the same worker is preparing must not restart
-        // preroll. A changed output, transport fence or launch policy needs a new request.
+        // Keep the original preparation or queued launch while its source and transport
+        // fence still match. Once the callback switches graphs the old fence expires.
         if let Some(pending) = &self.audio_pub.prepared_seek
-            && pending.stage == SeekStage::Preparing
+            && matches!(
+                pending.stage,
+                SeekStage::Preparing | SeekStage::Published { .. }
+            )
             && !pending.cancelled
             && self.audio_pub.latched_seek_intent.is_none()
             && pending.kind.section() == Some(section)
@@ -361,7 +364,16 @@ impl EditorView {
                     .is_some_and(|id| pending.native_output_identity == Some(id)),
                 _ => false,
             }
-            && self.capture_seek_admission_fence(&intent, audio_revision) == Some(pending.fence)
+            && self.audio_pub.playback_candidates.iter().all(|candidate| {
+                candidate.seek_request_id == Some(pending.request_id)
+                    && pending.stage
+                        == (SeekStage::Published {
+                            audio_revision: candidate.audio_revision,
+                        })
+            })
+            && !matches!(pending.stage, SeekStage::Published { audio_revision }
+                if self.audio_status().and_then(|status| status.rejected_revision()).is_some_and(|(rejected, _)| rejected == audio_revision))
+            && self.capture_seek_source_fence(&intent, audio_revision) == Some(pending.fence)
         {
             return;
         }
@@ -820,6 +832,17 @@ impl EditorView {
         intent: &super::arrangement_seek::SeekIntent,
         audio_revision: u64,
     ) -> Option<hex_audio::prepared::FreshRuntimeFence> {
+        if !self.audio_pub.playback_candidates.is_empty() {
+            return None;
+        }
+        self.capture_seek_source_fence(intent, audio_revision)
+    }
+
+    fn capture_seek_source_fence(
+        &self,
+        intent: &SeekIntent,
+        audio_revision: u64,
+    ) -> Option<hex_audio::prepared::FreshRuntimeFence> {
         let state = self.state.as_ref()?;
         let audio = self.audio.as_ref()?;
         let audible = self.audio_pub.audible_playback.as_ref()?;
@@ -861,7 +884,6 @@ impl EditorView {
             || !self.audio_pub.pending_audio_commands.is_empty()
             || self.audio_pub.pending_playback.is_some()
             || self.audio_pub.pending_resident_publication.is_some()
-            || !self.audio_pub.playback_candidates.is_empty()
         {
             return None;
         }

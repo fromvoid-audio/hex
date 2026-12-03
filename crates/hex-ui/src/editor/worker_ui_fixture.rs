@@ -522,6 +522,85 @@ mod tests {
         fixture.finish(cx);
     }
 
+    #[gpui::test]
+    fn section_button_repeat_keeps_the_queued_bar(cx: &mut TestAppContext) {
+        let mut fixture = section_fixture(cx);
+        let mut visual = VisualTestContext::from_window(fixture.handle, cx);
+        visual.simulate_keystrokes("space");
+        fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
+        let first = fixture.editor.update(&mut visual, |view, cx| {
+            view.tick(cx);
+            assert!(view.audio_status().unwrap().playing.load(Acquire));
+            view.session_grid.quantization = hex_engine::LaunchQuantization::OneBar;
+            let first = view.state.as_ref().unwrap().project.arrangement_sections()[0].id();
+            view.launch_section(first, false);
+            assert!(view.tick_section_launch());
+            first
+        });
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let (request, revision) = loop {
+            let queued = fixture.editor.update(&mut visual, |view, cx| {
+                view.tick(cx);
+                let pending = view.audio_pub.prepared_seek.as_ref().unwrap();
+                if let SeekStage::Published { audio_revision } = pending.stage {
+                    Some((pending.request_id, audio_revision))
+                } else {
+                    None
+                }
+            });
+            if let Some(queued) = queued {
+                break queued;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "section never reached the quantized queue"
+            );
+            std::thread::yield_now();
+        };
+        fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
+        fixture.editor.update(&mut visual, |view, cx| {
+            view.tick(cx);
+            assert_eq!(view.audio_status().unwrap().position.load(Acquire), 128);
+            let cancel = view
+                .audio_pub
+                .prepared_seek
+                .as_ref()
+                .unwrap()
+                .worker_cancel
+                .clone();
+            view.launch_section(first, false);
+            assert!(view.tick_section_launch());
+            assert!(
+                !cancel.load(Acquire),
+                "second click canceled the queued bar"
+            );
+            let pending = view.audio_pub.prepared_seek.as_ref().unwrap();
+            assert_eq!(pending.request_id, request);
+            assert_eq!(
+                pending.stage,
+                SeekStage::Published {
+                    audio_revision: revision
+                }
+            );
+        });
+        for _ in 0..((96_064 - 128) / 64) {
+            fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
+        }
+        fixture.editor.update(&mut visual, |view, cx| {
+            view.tick(cx);
+            let status = view.audio_status().unwrap();
+            assert_eq!(status.applied_revision.load(Acquire), revision);
+            assert_eq!(status.position.load(Acquire), 48_064);
+            view.launch_section(first, false);
+            assert!(view.tick_section_launch());
+            assert_ne!(
+                view.audio_pub.prepared_seek.as_ref().unwrap().request_id,
+                request
+            );
+        });
+        fixture.finish(cx);
+    }
+
     fn section_button_case(cx: &mut TestAppContext, refuse_loop_handoff: bool) {
         let region = LoopRegion::new(48_000, 72_000, true).unwrap();
         let mut fixture = section_fixture(cx);
