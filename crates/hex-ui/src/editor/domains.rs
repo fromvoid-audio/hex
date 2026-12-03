@@ -152,6 +152,7 @@ impl AudioEventEditorState {
 
 /// Session grid, scene/cell selection, console returns, and routing panel state.
 pub(in crate::editor) struct SessionGridState {
+    pub(in crate::editor) cells: super::session_grid::CellLookup,
     pub(in crate::editor) selected_scene: Option<SceneId>,
     pub(in crate::editor) selected_cell: Option<(TrackId, SceneId)>,
     pub(in crate::editor) copy_source: Option<ClipId>,
@@ -174,6 +175,7 @@ pub(in crate::editor) struct SessionGridState {
 impl Default for SessionGridState {
     fn default() -> Self {
         Self {
+            cells: Default::default(),
             selected_scene: None,
             selected_cell: None,
             copy_source: None,
