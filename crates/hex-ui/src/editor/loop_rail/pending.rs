@@ -131,6 +131,22 @@ impl EditorView {
         }
     }
 
+    /// An accepted edit already targets the requested loop. Launch only after
+    /// its own terminal installs the canonical loop, using the latest gesture.
+    pub(in crate::editor) fn attach_launch_to_pending_loop(
+        &mut self,
+        launch: CapturedSectionLaunch,
+    ) -> bool {
+        if let Some(pending) = self.interaction.pending_loop.as_mut()
+            && pending.generation == self.project_generation
+            && launch.section.matches_loop(Some(pending.region))
+        {
+            pending.launch = Some(launch);
+            return true;
+        }
+        false
+    }
+
     pub(in crate::editor) fn pending_loop_launch(&self) -> bool {
         self.interaction
             .pending_loop

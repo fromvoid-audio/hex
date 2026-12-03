@@ -202,8 +202,12 @@ impl EditorView {
             section,
             note_chase,
         };
-        let current = state.project.loop_region();
+        let current = self.pending_loop_region().or(state.project.loop_region());
+        self.interaction.section_launch_after_loop = None;
         if section.matches_loop(current) {
+            if self.attach_launch_to_pending_loop(launch) {
+                return;
+            }
             // Consume a ready stopped launch in this input turn. Installing the
             // loop receipt itself marks playback as desired, so sample first.
             let from_stop = self
