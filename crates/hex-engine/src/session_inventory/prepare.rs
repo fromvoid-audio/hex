@@ -675,10 +675,13 @@ impl PreparedSessionInventory {
             let content = match cell.content() {
                 SessionCellContent::Stop => PreparedSessionCellContent::Stop,
                 SessionCellContent::Midi(clip) => {
-                    let config = instrument_configs
-                        .iter()
-                        .find(|config| config.track == cell.track())
+                    let index = instrument_track_indices
+                        .get(&cell.track())
+                        .copied()
                         .ok_or(crate::Invalid("Session cell track is missing"))?;
+                    let config = instrument_configs
+                        .get(index)
+                        .ok_or(crate::Invalid("Session cell track index is invalid"))?;
                     let cached = can_reuse
                         .then(|| previous.and_then(|old| old.midi_clip(clip.id())))
                         .flatten();
@@ -692,10 +695,6 @@ impl PreparedSessionInventory {
                         cached,
                     )?;
                     account_template(&prepared, &mut midi_bank_bytes, &mut midi_bank_references)?;
-                    let index = instrument_track_indices
-                        .get(&cell.track())
-                        .copied()
-                        .ok_or(crate::Invalid("Session cell track is missing"))?;
                     let track = tracks
                         .get_mut(index)
                         .ok_or(crate::Invalid("Session cell track index is invalid"))?;

@@ -351,9 +351,12 @@ impl PreparedSessionInventory {
     }
 
     pub fn cell(&self, track: TrackId, scene: SceneId) -> Option<PreparedSessionCellContent> {
-        self.cells
+        let (start, end) = self.scene_cell_range(scene)?;
+        self.scene_cell_indices
+            .get(start..end)?
             .iter()
-            .find(|cell| cell.track == track && cell.scene == scene)
+            .filter_map(|&index| self.cells.get(index))
+            .find(|cell| cell.track == track)
             .map(|cell| cell.content)
     }
 
