@@ -560,7 +560,7 @@ fn slider_row(
                 let Some(state) = view.state.as_ref() else {
                     return;
                 };
-                let multiple = view.selected_clip_ids().len() > 1;
+                let multiple = view.selected_clip_count() > 1;
                 let result = if focused_source {
                     point_command(&state.project, clip_id, slider_key, event.value)
                 } else {

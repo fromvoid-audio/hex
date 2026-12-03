@@ -594,7 +594,7 @@ pub(super) fn number(
             }
             if e.phase == NumericEventPhase::Commit {
                 if !view.edit_pending() && clip_window_is_current(view, window) {
-                    let multiple = view.selected_clip_ids().len() > 1;
+                    let multiple = view.selected_clip_count() > 1;
                     let command = if field == Field::Pitch {
                         if e.value == f64::from(window.pitch_cents) {
                             None

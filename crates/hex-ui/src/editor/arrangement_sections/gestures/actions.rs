@@ -208,7 +208,7 @@ impl EditorView {
             self.computer_keyboard.accepts_key("g"),
             self.sections.selection.len(),
             self.sections.selected.is_some(),
-            self.selected_clip_ids().len(),
+            self.selected_clip_count(),
             self.selected_clip.is_some(),
             self.selected_track.is_some(),
             self.interaction
