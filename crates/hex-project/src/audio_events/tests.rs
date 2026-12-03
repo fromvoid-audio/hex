@@ -49,6 +49,41 @@ fn chronological_events_accept_unordered_ids_but_refuse_a_distant_duplicate() {
 }
 
 #[test]
+fn range_move_matches_separate_delete_and_paste_for_overlapping_and_empty_spans() {
+    let source = AudioEvents::identity(100)
+        .edited(AudioEventEdit::Delete { start: 30, end: 50 }, 100)
+        .unwrap();
+    for (start, end, destination) in [(0, 20, 10), (20, 50, 0), (30, 45, 70), (40, 65, 75)] {
+        let copied = source.copy_range(start, end);
+        let expected = source
+            .edited(AudioEventEdit::Delete { start, end }, 100)
+            .unwrap()
+            .edited(
+                AudioEventEdit::Paste {
+                    at: destination,
+                    length: end - start,
+                    events: copied,
+                },
+                100,
+            )
+            .unwrap();
+        assert_eq!(
+            source
+                .edited(
+                    AudioEventEdit::MoveRange {
+                        start,
+                        end,
+                        destination
+                    },
+                    100
+                )
+                .unwrap(),
+            expected
+        );
+    }
+}
+
+#[test]
 fn gain_is_local_atomic_and_survives_split_trim_copy_and_inactivation() {
     let initial = AudioEvents::identity(100);
     let gain = crate::ClipGain::new(-6_000).unwrap();
