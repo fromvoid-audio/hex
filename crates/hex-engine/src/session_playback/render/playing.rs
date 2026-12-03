@@ -371,6 +371,17 @@ impl SessionPlayback {
                 && live_source_batch_safe;
             if use_resident_sources && resident_source_index == resident_source_end {
                 let mut count = (output.len() - output_offset).min(256);
+                // Recheck block routing as soon as the scalar preroll has
+                // supplied the missing running stamps. Staging past that point
+                // would keep every hosted track effect on one-frame calls.
+                if let Some(runtime) = &self.compensation {
+                    let missing = runtime
+                        .horizon()
+                        .saturating_sub(runtime.delays.running_stamp_streak());
+                    if missing != 0 {
+                        count = count.min(missing as usize);
+                    }
+                }
                 if let Some(next) = next_route.filter(|next| *next > performance_frame) {
                     count =
                         count.min(usize::try_from(next - performance_frame).unwrap_or(usize::MAX));
