@@ -238,6 +238,7 @@ impl EditorView {
                             .children([timeline_grid_layer(
                                 &bands,
                                 &grid,
+                                &self.arrangement_focus_tints(),
                                 empty_viewport,
                                 self.track_header_width(),
                                 window.scale_factor(),
@@ -370,6 +371,7 @@ impl EditorView {
             .children([timeline_grid_layer(
                 &bands,
                 &grid,
+                &self.arrangement_focus_tints(),
                 viewport,
                 self.track_header_width(),
                 window.scale_factor(),

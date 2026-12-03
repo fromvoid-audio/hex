@@ -319,11 +319,14 @@ pub(super) fn loop_guides(
 fn paint_timeline_grid_canvas(
     bands: &[crate::editor::musical_time::GridBand],
     lines: &[crate::editor::musical_time::GridLine],
+    section_tints: &[crate::editor::arrangement_focus::FocusedSectionTint],
     viewport: crate::editor::viewport::Viewport,
     scale: f32,
 ) -> impl IntoElement + use<> {
     let bands: std::rc::Rc<[crate::editor::musical_time::GridBand]> = std::rc::Rc::from(bands);
     let lines: std::rc::Rc<[crate::editor::musical_time::GridLine]> = std::rc::Rc::from(lines);
+    let section_tints: std::rc::Rc<[crate::editor::arrangement_focus::FocusedSectionTint]> =
+        std::rc::Rc::from(section_tints);
     let stroke = 1.0 / scale.max(1.0);
     canvas(
         |_, _, _| (),
@@ -365,6 +368,32 @@ fn paint_timeline_grid_canvas(
                         format!("arrangement-grid-band-{}", band.start_frame),
                         rect,
                     );
+                }
+                for tint in section_tints.iter() {
+                    let start = tint.start_frame.max(viewport.start);
+                    let end = tint.end_frame.min(viewport_end);
+                    if start >= end {
+                        continue;
+                    }
+                    let left_frac = (start - viewport.start) as f64 / viewport.length as f64;
+                    let right_frac = (end - viewport.start) as f64 / viewport.length as f64;
+                    let left_px = snap(lane_left + left_frac * lane_w);
+                    let right_px = snap(lane_left + right_frac * lane_w);
+                    let rect = gpui::Bounds::new(
+                        point(px(left_px), bounds.top()),
+                        gpui::size(px((right_px - left_px).max(0.0)), bounds.size.height),
+                    );
+                    if !rect.is_empty() {
+                        let fill =
+                            gpui::Hsla::from(rgb(theme::section_focus_background_tint(tint.color)))
+                                .alpha(theme::SECTION_FOCUS_BACKGROUND_TINT_OPACITY);
+                        window.paint_quad(gpui::fill(rect, fill));
+                        #[cfg(feature = "ui-test-support")]
+                        window.record_debug_bounds(
+                            format!("arrangement-focus-tint-{}", tint.id.value()),
+                            rect,
+                        );
+                    }
                 }
                 let primary = gpui::Hsla::from(rgb(theme::color(theme::PaletteRole::Primary)));
                 let border = gpui::Hsla::from(rgb(theme::color(theme::PaletteRole::Border)));
@@ -421,6 +450,7 @@ fn paint_timeline_grid_canvas(
 pub(super) fn timeline_grid_layer(
     bands: &[crate::editor::musical_time::GridBand],
     lines: &[crate::editor::musical_time::GridLine],
+    section_tints: &[crate::editor::arrangement_focus::FocusedSectionTint],
     viewport: crate::editor::viewport::Viewport,
     header_width: f32,
     scale: f32,
@@ -432,7 +462,13 @@ pub(super) fn timeline_grid_layer(
         .bottom_0()
         .left_0()
         .right(px(header_width))
-        .child(paint_timeline_grid_canvas(bands, lines, viewport, scale))
+        .child(paint_timeline_grid_canvas(
+            bands,
+            lines,
+            section_tints,
+            viewport,
+            scale,
+        ))
 }
 
 pub(super) fn main_track_grid_layer(
@@ -445,5 +481,11 @@ pub(super) fn main_track_grid_layer(
         .debug_selector(|| "main-track-grid".to_owned())
         .absolute()
         .inset_0()
-        .child(paint_timeline_grid_canvas(bands, lines, viewport, scale))
+        .child(paint_timeline_grid_canvas(
+            bands,
+            lines,
+            &[],
+            viewport,
+            scale,
+        ))
 }

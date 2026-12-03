@@ -44,6 +44,15 @@ struct Stamp {
     tag_revision: u64,
 }
 
+/// One focused Arrangement section interval and its canonical section color.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct FocusedSectionTint {
+    pub(crate) id: SectionId,
+    pub(crate) start_frame: u64,
+    pub(crate) end_frame: u64,
+    pub(crate) color: hex_project::ElementColor,
+}
+
 /// Cached, view-only projection; no widget, scroll or audio ownership.
 #[derive(Default)]
 pub(crate) struct Projection {
@@ -56,31 +65,41 @@ pub(crate) struct Projection {
     folded: BTreeSet<TrackId>,
     fold_revision: u64,
     pub(crate) ranges: Rc<[(u64, u64)]>,
+    pub(crate) tints: Rc<[FocusedSectionTint]>,
     pub(crate) indices: Vec<usize>,
     pub(crate) console_indices: Vec<usize>,
     pub(crate) tracks: BTreeSet<TrackId>,
     pub(crate) clips: BTreeSet<ClipId>,
 }
-fn section_intervals(project: &Project, selected: &[SectionId]) -> Rc<[(u64, u64)]> {
-    let mut intervals = selected
+fn section_tints(project: &Project, selected: &[SectionId]) -> Rc<[FocusedSectionTint]> {
+    let map = project.tempo_map();
+    let mut tints = selected
         .iter()
         .filter_map(|id| {
             let section = project.arrangement_section(*id)?;
-            let map = project.tempo_map();
-            let start = map.beat_to_frame(section.start()).ok()?;
-            let end = map.beat_to_frame(section.end()).ok()?;
-            (start < end).then_some((start, end))
+            let start_frame = map.beat_to_frame(section.start()).ok()?;
+            let end_frame = map.beat_to_frame(section.end()).ok()?;
+            (start_frame < end_frame).then_some(FocusedSectionTint {
+                id: *id,
+                start_frame,
+                end_frame,
+                color: section.color(),
+            })
         })
         .collect::<Vec<_>>();
-    intervals.sort_unstable();
-    let mut union: Vec<(u64, u64)> = Vec::with_capacity(intervals.len());
-    for (start, end) in intervals {
+    tints.sort_unstable_by_key(|t| (t.start_frame, t.end_frame, t.id));
+    tints.dedup_by_key(|t| t.id);
+    tints.into()
+}
+fn section_intervals(tints: &[FocusedSectionTint]) -> Rc<[(u64, u64)]> {
+    let mut union: Vec<(u64, u64)> = Vec::with_capacity(tints.len());
+    for tint in tints {
         if let Some(last) = union.last_mut()
-            && start <= last.1
+            && tint.start_frame <= last.1
         {
-            last.1 = last.1.max(end);
+            last.1 = last.1.max(tint.end_frame);
         } else {
-            union.push((start, end));
+            union.push((tint.start_frame, tint.end_frame));
         }
     }
     union.into()
@@ -187,11 +206,12 @@ impl Projection {
         if self.stamp == Some(stamp) && self.selected == selected {
             return false;
         }
-        let ranges = if self.enabled {
-            section_intervals(project, selected)
+        let tints = if self.enabled {
+            section_tints(project, selected)
         } else {
             Rc::from([])
         };
+        let ranges = section_intervals(&tints);
         // Validate track existence only on an invalidated projection, so an
         // unchanged repaint retains the constant-time stamp path.
         if self.ranges != ranges || self.new_track.is_some_and(|id| project.track(id).is_none()) {
@@ -202,6 +222,7 @@ impl Projection {
             .retain(|id| project.track(*id).is_some_and(Track::is_group));
         self.selected.clear();
         self.selected.extend_from_slice(selected);
+        self.tints = tints;
         self.ranges = ranges;
         self.indices.clear();
         self.console_indices.clear();
