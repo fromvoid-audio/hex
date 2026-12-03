@@ -58,13 +58,21 @@ impl CpuMeter {
         self.last_update = Some(now);
         let previous_label = self.label();
         let previous_sample = self.sample;
-        self.sample = sample;
         let elapsed = sample.elapsed.wrapping_sub(previous_sample.elapsed);
         let budget = sample.budget.wrapping_sub(previous_sample.budget);
-        if sample.frames != 0 && sample.rate != 0 && budget != 0 {
+        self.sample = if sample.frames != 0 && sample.rate != 0 && budget != 0 {
             let value = elapsed as f64 * 100.0 / budget as f64;
             self.average = Some(self.average.map_or(value, |old| old * 0.7 + value * 0.3));
-        }
+            sample
+        } else {
+            // Callback counters are read independently. Keep both baselines
+            // until there is a measured period, while publishing current metadata.
+            CpuSample {
+                elapsed: previous_sample.elapsed,
+                budget: previous_sample.budget,
+                ..sample
+            }
+        };
         source_changed
             || previous_label != self.label()
             || previous_sample.peak != sample.peak
@@ -165,6 +173,34 @@ mod tests {
         assert!(meter.description().contains("0 callbacks over budget"));
         assert!(meter.observe(None, now + INTERVAL + HOLD));
         assert_eq!(meter.label(), "cpu —");
+    }
+
+    #[test]
+    fn incomplete_timing_observations_preserve_callback_work_for_the_next_budget() {
+        let start = Instant::now();
+        let mut meter = CpuMeter::default();
+        meter.observe(Some((1, sample(20, 100, 2000), 0)), start);
+
+        // A poll read the new elapsed count before the matching budget increment.
+        meter.observe(Some((1, sample(100, 100, 8000), 1)), start + INTERVAL);
+        assert_eq!(meter.label(), "cpu 20%");
+        assert!(meter.warning());
+        assert!(meter.description().contains("peak 80.0%"));
+        meter.observe(Some((1, sample(100, 200, 8000), 1)), start + INTERVAL * 2);
+        assert_eq!(meter.label(), "cpu 38%");
+        // A complete period with zero measured work must still lower the average.
+        meter.observe(Some((1, sample(100, 300, 8000), 1)), start + INTERVAL * 3);
+        assert_eq!(meter.label(), "cpu 27%");
+
+        // A fresh output can publish its first budget before its sample rate.
+        let first = sample(80, 100, 8000);
+        meter.observe(
+            Some((2, CpuSample { rate: 0, ..first }, 0)),
+            start + INTERVAL * 4,
+        );
+        assert_eq!(meter.label(), "cpu —");
+        meter.observe(Some((2, first, 0)), start + INTERVAL * 5);
+        assert_eq!(meter.label(), "cpu 80%");
     }
 
     #[test]
