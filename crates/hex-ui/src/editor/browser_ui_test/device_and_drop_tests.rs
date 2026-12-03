@@ -659,6 +659,45 @@ fn queued_hover_waveform_reaches_the_drag_started_from_the_painted_row(cx: &mut 
 }
 
 #[gpui::test]
+fn refreshing_a_replaced_sample_updates_waveform_errors_and_frame_counts(cx: &mut TestAppContext) {
+    let (handle, editor, _, _directory, path) = browser_drag_fixture(cx);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    editor.update(&mut visual, |view, _| view.browser.auto_audition = false);
+    visual.run_until_parked();
+    let row = visual.debug_bounds("browser-entry-0").unwrap();
+    visual.simulate_click(row.center(), Modifiers::default());
+    visual.run_until_parked();
+    let key = super::super::PreviewKey {
+        path: path.clone(),
+        sample_rate: 48_000,
+    };
+    let preview = |visual: &VisualTestContext| {
+        editor.read_with(visual, |view, _| {
+            let slot = &view.browser.preview_cache[&key];
+            (
+                slot.metadata
+                    .borrow()
+                    .as_ref()
+                    .map(|preview| preview.playback_frames),
+                slot.error.borrow().is_some(),
+            )
+        })
+    };
+    assert_eq!(preview(&visual), (Some(4_800), false));
+    for (bytes, result) in [
+        (b"invalid wave file".to_vec(), (None, true)),
+        (mono_pcm_wav(96), (Some(96), false)),
+        (mono_pcm_wav(144), (Some(144), false)),
+    ] {
+        std::fs::write(&path, bytes).unwrap();
+        let refresh = visual.debug_bounds("browser-control-↻").unwrap();
+        visual.simulate_click(refresh.center(), Modifiers::default());
+        visual.run_until_parked();
+        assert_eq!(preview(&visual), result);
+    }
+}
+
+#[gpui::test]
 fn browser_superseded_preview_preparations_are_cancelled(cx: &mut TestAppContext) {
     use std::sync::atomic::{AtomicBool, Ordering};
     let (handle, editor, _, directory, _) = browser_drag_fixture(cx);

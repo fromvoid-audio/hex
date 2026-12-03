@@ -188,6 +188,9 @@ impl EditorView {
     }
 
     pub(super) fn refresh_browser_tree(&mut self, cx: &mut Context<Self>) {
+        // A file can change at the same path. Existing jobs and active drags own
+        // their original result cells; the refreshed rows request fresh ones.
+        self.browser.preview_cache.clear();
         self.browser.tree.refresh();
         if matches!(
             self.browser.section,
