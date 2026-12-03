@@ -147,26 +147,54 @@ impl AudioTransformPreparation {
             .asset(canonical.asset())
             .ok_or(Invalid("audio preview asset is missing"))?;
         edit.validate(canonical, project.tempo_map(), asset.playback_frames())?;
-        let mut sources = Vec::new();
-        sources
+        let mut resolved = Vec::new();
+        resolved
             .try_reserve_exact(events.sources.len())
             .map_err(|_| Invalid("grouped audio preview dependency allocation failed"))?;
         for root in canonical.retained_audio_roots() {
-            sources
+            resolved
                 .try_reserve(1)
                 .map_err(|_| Invalid("grouped audio preview dependency allocation failed"))?;
             let asset = project
                 .asset(root.clip.asset())
                 .ok_or(Invalid("audio preview asset is missing"))?;
-            let audio = source(asset.id()).ok_or(Invalid(
-                "grouped audio preview requires every resident source",
-            ))?;
-            if audio.sample_rate() != project.sample_rate()
-                || audio.frames().len() as u64 != asset.playback_frames()
-            {
-                return Err(Invalid("audio preview source differs from project media"));
-            }
-            sources.push(GroupSource { root, asset, audio });
+            let window = if let Some(audio) = source(asset.id()) {
+                if audio.sample_rate() != project.sample_rate()
+                    || audio.frames().len() as u64 != asset.playback_frames()
+                {
+                    return Err(Invalid("audio preview source differs from project media"));
+                }
+                None
+            } else {
+                let window = self
+                    .resolve_group_source_window(root, asset, project.sample_rate())?
+                    .ok_or(Invalid(
+                        "grouped audio preview requires every resident source",
+                    ))?;
+                Some(window)
+            };
+            resolved.push((root, asset, window));
+        }
+        let mut sources = Vec::new();
+        sources
+            .try_reserve_exact(resolved.len())
+            .map_err(|_| Invalid("grouped audio preview dependency allocation failed"))?;
+        for (root, asset, window) in &resolved {
+            let (audio, window_offset) = match window {
+                Some(window) => (window.audio(), window.offset()),
+                None => (
+                    source(asset.id()).ok_or(Invalid(
+                        "grouped audio preview requires every resident source",
+                    ))?,
+                    0,
+                ),
+            };
+            sources.push(GroupSource {
+                root,
+                asset,
+                audio,
+                window_offset,
+            });
         }
         let audio = self.prepare_group_root(canonical, &sources)?;
         let origin = AudioViewProjection::new(canonical, project.tempo_map())?.root_origin();
@@ -182,6 +210,7 @@ impl AudioTransformPreparation {
         }))
     }
 
+    #[allow(dead_code)]
     pub(super) fn compile_view(
         &self,
         tempo_map: &hex_project::TempoMap,
@@ -190,11 +219,32 @@ impl AudioTransformPreparation {
         asset: &Asset,
         source: PreparedAudioSourceRef<'_>,
     ) -> Result<Clip, Invalid> {
+        self.compile_view_with_window(tempo_map, clip, edit, asset, source, 0)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn compile_view_with_window(
+        &self,
+        tempo_map: &hex_project::TempoMap,
+        clip: &hex_project::Clip,
+        edit: &AudioClipEdit,
+        asset: &Asset,
+        source: PreparedAudioSourceRef<'_>,
+        window_offset: u64,
+    ) -> Result<Clip, Invalid> {
         if self.cancelled() {
             return Err(Invalid("audio preparation cancelled"));
         }
         let projection = AudioViewProjection::new(clip, tempo_map)?;
-        self.compile_view_projection(tempo_map, clip, edit, asset, source, projection)
+        self.compile_view_projection_with_window(
+            tempo_map,
+            clip,
+            edit,
+            asset,
+            source,
+            projection,
+            window_offset,
+        )
     }
 
     // A preview can differ from the canonical edit, so it must never use the
@@ -208,6 +258,22 @@ impl AudioTransformPreparation {
         asset: &Asset,
         source: PreparedAudioSourceRef<'_>,
         projection: AudioViewProjection<'_>,
+    ) -> Result<Clip, Invalid> {
+        self.compile_view_projection_with_window(
+            tempo_map, clip, edit, asset, source, projection, 0,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn compile_view_projection_with_window(
+        &self,
+        tempo_map: &hex_project::TempoMap,
+        clip: &hex_project::Clip,
+        edit: &AudioClipEdit,
+        asset: &Asset,
+        source: PreparedAudioSourceRef<'_>,
+        projection: AudioViewProjection<'_>,
+        window_offset: u64,
     ) -> Result<Clip, Invalid> {
         if self.cancelled() {
             return Err(Invalid("audio preparation cancelled"));
@@ -228,7 +294,7 @@ impl AudioTransformPreparation {
             return Err(Invalid("audio projection differs from its clip"));
         }
         let outer = clip.projected_outer_fade(tempo_map)?;
-        self.compile_view_with_outer_fade(
+        self.compile_view_with_outer_fade_and_window(
             tempo_map,
             clip,
             edit,
@@ -236,12 +302,14 @@ impl AudioTransformPreparation {
             source,
             projection,
             outer.as_ref(),
+            window_offset,
         )
     }
 
     /// Assemble a checked finite placement on control. The instance envelope
     /// follows the source placement. The cached view PCM retains
     /// only its processing-root law, including the repeated event fades.
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     pub(super) fn compile_view_with_outer_fade(
         &self,
@@ -252,6 +320,23 @@ impl AudioTransformPreparation {
         source: PreparedAudioSourceRef<'_>,
         projection: AudioViewProjection<'_>,
         outer: Option<&ProjectedOuterAudioFade<'_>>,
+    ) -> Result<Clip, Invalid> {
+        self.compile_view_with_outer_fade_and_window(
+            tempo_map, clip, edit, asset, source, projection, outer, 0,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn compile_view_with_outer_fade_and_window(
+        &self,
+        tempo_map: &hex_project::TempoMap,
+        clip: &hex_project::Clip,
+        edit: &AudioClipEdit,
+        asset: &Asset,
+        source: PreparedAudioSourceRef<'_>,
+        projection: AudioViewProjection<'_>,
+        outer: Option<&ProjectedOuterAudioFade<'_>>,
+        window_offset: u64,
     ) -> Result<Clip, Invalid> {
         if outer.is_some() != (edit.domain.fade_clock == hex_project::AudioClipFadeClock::Outer) {
             return Err(Invalid(
@@ -281,9 +366,21 @@ impl AudioTransformPreparation {
                 "finite audio placement preparation currently requires resident audio; source changes were not committed",
             ));
         };
-        if source.sample_rate() != tempo_map.sample_rate()
-            || source.frames().len() as u64 != asset.playback_frames()
-        {
+        let source_frames = source.frames().len() as u64;
+        let window_valid = if window_offset == 0 && source_frames == asset.playback_frames() {
+            true
+        } else {
+            let window_end = window_offset
+                .checked_add(source_frames)
+                .filter(|end| *end <= asset.playback_frames());
+            let domain_end = edit
+                .domain
+                .source_offset
+                .checked_add(edit.domain.source_length);
+            matches!((window_end, domain_end), (Some(w_end), Some(d_end))
+                if edit.domain.source_offset >= window_offset && d_end <= w_end)
+        };
+        if source.sample_rate() != tempo_map.sample_rate() || !window_valid {
             return Err(Invalid("audio preview source differs from project media"));
         }
         let tempo = self.shared_tempo(tempo_map)?;
@@ -309,12 +406,25 @@ impl AudioTransformPreparation {
         if let Some(shape) = root_loop(clip, edit, &projection)? {
             let first = projection.occurrence(0)?;
             let root_edit = occurrence_edit(edit, first.root_origin, self, tempo_map)?;
-            let root = self.prepare_audio_at_tempo(tempo_map, &root_edit, asset, source)?;
+            let root = self.prepare_audio_at_tempo_with_window(
+                tempo_map,
+                &root_edit,
+                asset,
+                source,
+                window_offset,
+            )?;
             return looped_clip(root, clip, shape).and_then(attach_fade);
         }
         if matches!(edit.domain.clock, AudioDomainClock::Beats(_))
-            && let Some((root, shape)) =
-                self.shared_musical_root(tempo_map, clip, edit, asset, source, &projection)?
+            && let Some((root, shape)) = self.shared_musical_root(
+                tempo_map,
+                clip,
+                edit,
+                asset,
+                source,
+                window_offset,
+                &projection,
+            )?
         {
             return looped_clip(root, clip, shape).and_then(attach_fade);
         }
@@ -360,7 +470,13 @@ impl AudioTransformPreparation {
                 root
             } else {
                 let root_edit = occurrence_edit(edit, occurrence.root_origin, self, tempo_map)?;
-                let prepared = self.prepare_audio_at_tempo(tempo_map, &root_edit, asset, source)?;
+                let prepared = self.prepare_audio_at_tempo_with_window(
+                    tempo_map,
+                    &root_edit,
+                    asset,
+                    source,
+                    window_offset,
+                )?;
                 frame_root = Some(prepared);
                 frame_root
                     .as_ref()
@@ -504,6 +620,7 @@ impl AudioTransformPreparation {
     /// cached render). Only when all of them are that one PCM can the placement
     /// play it as a loop; otherwise the caller materializes as before, reusing
     /// the roots prepared here through the cache.
+    #[allow(clippy::too_many_arguments)]
     fn shared_musical_root(
         &self,
         tempo_map: &hex_project::TempoMap,
@@ -511,6 +628,7 @@ impl AudioTransformPreparation {
         edit: &AudioClipEdit,
         asset: &Asset,
         source: &Audio,
+        window_offset: u64,
         projection: &AudioViewProjection,
     ) -> Result<Option<(Audio, RootLoop)>, Invalid> {
         let mut shared: Option<Audio> = None;
@@ -520,7 +638,13 @@ impl AudioTransformPreparation {
             }
             let occurrence = projection.occurrence(index)?;
             let root_edit = occurrence_edit(edit, occurrence.root_origin, self, tempo_map)?;
-            let root = self.prepare_audio_at_tempo(tempo_map, &root_edit, asset, source)?;
+            let root = self.prepare_audio_at_tempo_with_window(
+                tempo_map,
+                &root_edit,
+                asset,
+                source,
+                window_offset,
+            )?;
             match &shared {
                 Some(first) if !first.shares_pcm_with(&root) => return Ok(None),
                 Some(_) => {}

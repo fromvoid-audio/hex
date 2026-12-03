@@ -29,8 +29,12 @@ pub use frame_fade_preview::{
 };
 mod granular_requirements;
 mod group;
+mod group_window;
 pub use granular_requirements::{StreamedGranularRequirement, StreamedGranularRequirements};
 pub(crate) use group::{GroupSource, sparse_group_plan};
+pub use group_window::{
+    PreparedAudioWindow, group_clip_uses_bounded_source_windows, group_leaf_source_window,
+};
 mod instance_fade;
 pub(crate) use instance_fade::materializes_musical_outer_fade;
 use instance_fade::{MusicalPeakCapture, OuterPlaybackFade};
@@ -89,6 +93,7 @@ pub struct AudioTransformPreparation {
     musical_peak_capture: RefCell<Option<MusicalPeakCapture>>,
     shutdown: Arc<AtomicBool>,
     preview_cancel: RefCell<Option<Arc<AtomicBool>>>,
+    group_source_windows: RefCell<Option<Arc<group_window::GroupWindowMap>>>,
     budget: Arc<budget::Budget>,
     cache_limit: usize,
     source_limit: usize,
@@ -124,6 +129,7 @@ impl AudioTransformPreparation {
             musical_peak_capture: RefCell::new(None),
             shutdown,
             preview_cancel: RefCell::new(None),
+            group_source_windows: RefCell::new(None),
             budget: budget::production_budget(),
             cache_limit: MAX_CACHED_DERIVED_BYTES,
             source_limit: MAX_CACHED_SOURCE_BYTES,

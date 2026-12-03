@@ -512,14 +512,23 @@ fn with_missing_media_offline(project: Project, base: &Path) -> Result<Project, 
         .map_err(|error| format!("missing media: {error}"))
 }
 
-/// Keep materialized processing dependencies resident, including retained
-/// grouped roots. Complete plain pitch and supported long Re-Pitch/granular roots can
-/// use verified worker pages; other edits retain resident preparation.
+/// Keep materialized processing dependencies resident. Complete plain pitch,
+/// supported long Re-Pitch/granular roots, and grouped clips whose retained
+/// roots use bounded playback-rate windows can stay file-backed; other edits
+/// retain resident preparation.
 pub(super) fn asset_requires_resident_processing(
     project: &Project,
     asset: hex_project::AssetId,
 ) -> bool {
     let requires = |clip: &hex_project::Clip| {
+        if clip.has_retained_audio_roots() {
+            return clip
+                .referenced_assets()
+                .any(|referenced| referenced == asset)
+                && !hex_engine::audio_transform::group_clip_uses_bounded_source_windows(
+                    project, clip, asset,
+                );
+        }
         let streamed_processing = clip.asset() == asset
             && clip
                 .audio_edit()
@@ -536,14 +545,12 @@ pub(super) fn asset_requires_resident_processing(
                             )
                             .is_ok())
                 });
-        (clip.asset() == asset
+        clip.asset() == asset
             && crate::audio_sources::plain_pitch_requirement(project, clip).is_none()
             && !streamed_processing
-            && hex_engine::audio_transform::AudioTransformPreparation::clip_requires_resident_source(clip))
-            || clip
-                .audio_edit()
-                .and_then(|edit| edit.domain.events.as_ref())
-                .is_some_and(|events| events.sources.iter().any(|root| root.clip.asset() == asset))
+            && hex_engine::audio_transform::AudioTransformPreparation::clip_requires_resident_source(
+                clip,
+            )
     };
     // Session audio cells contain only finite source spans and gain; their
     // current compiler supports those directly with verified pages.

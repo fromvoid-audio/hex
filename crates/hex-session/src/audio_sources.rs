@@ -12,6 +12,7 @@ mod analysis;
 mod file_waveform;
 #[cfg(test)]
 pub(crate) mod granular_tests;
+pub(crate) mod group_windows;
 use crate::{AssetId, Audio, SessionError};
 use hex_engine::{PreparedRevision, PreparedSessionInventory, compile::PreparedAudioSource};
 use hex_media::{VerifiedWavReader, VerifiedWavReaderLimits};
@@ -395,6 +396,8 @@ pub(crate) struct MediaBank {
     pub(crate) device_only: std::collections::BTreeSet<AssetId>,
     pub(crate) resident: BTreeMap<AssetId, Audio>,
     pub(crate) verified: BTreeMap<AssetId, VerifiedAudioFile>,
+    pub(crate) group_windows: Arc<std::sync::Mutex<group_windows::GroupWindowCache>>,
+    pub(crate) shutdown: Arc<std::sync::atomic::AtomicBool>,
 }
 pub(crate) fn plain_pitch_requirement(
     project: &Project,
@@ -542,7 +545,7 @@ impl MediaBank {
         table: Arc<hex_engine::SineTable>,
         previous: Option<&PreparedSessionInventory>,
     ) -> Result<PreparedRevision, hex_engine::Invalid> {
-        self.prepare_with_effects(project, table, previous, None)
+        self.prepare_with_effects(project, table, previous, None, None)
     }
 
     pub(crate) fn prepare_with_effects(
@@ -551,10 +554,20 @@ impl MediaBank {
         table: Arc<hex_engine::SineTable>,
         previous: Option<&PreparedSessionInventory>,
         effects: Option<&hex_engine::AudioCandidateEffects<'_, '_>>,
+        transforms: Option<&hex_engine::audio_transform::AudioTransformPreparation>,
     ) -> Result<PreparedRevision, hex_engine::Invalid> {
         self.validate_clip_sources(project)?;
         if self.verified.is_empty() {
-            return PreparedRevision::prepare(project, &self.resident, table, previous);
+            return match transforms {
+                Some(transforms) => PreparedRevision::prepare_with_audio_transforms(
+                    project,
+                    &self.resident,
+                    table,
+                    previous,
+                    transforms,
+                ),
+                None => PreparedRevision::prepare(project, &self.resident, table, previous),
+            };
         }
         let sources = self.prepared_sources()?;
         let mut pitched = BTreeMap::new();
@@ -592,14 +605,22 @@ impl MediaBank {
                 pitched.insert(derived.key(), Arc::new(derived));
             }
         }
-        if let Some(effects) = effects {
-            effects.prepare_semantic_streamed_revision(
+        match (effects, transforms) {
+            (Some(effects), Some(transforms)) => effects
+                .prepare_semantic_streamed_revision_with_audio_transforms(
+                    project, &sources, &pitched, self.epoch, table, previous, transforms,
+                ),
+            (Some(effects), None) => effects.prepare_semantic_streamed_revision(
                 project, &sources, &pitched, self.epoch, table, previous,
-            )
-        } else {
-            PreparedRevision::prepare_with_prepared_pitch_sources(
+            ),
+            (None, Some(transforms)) => {
+                PreparedRevision::prepare_with_prepared_pitch_sources_and_audio_transforms(
+                    project, &sources, &pitched, self.epoch, table, previous, transforms,
+                )
+            }
+            (None, None) => PreparedRevision::prepare_with_prepared_pitch_sources(
                 project, &sources, &pitched, self.epoch, table, previous,
-            )
+            ),
         }
     }
 
@@ -776,7 +797,11 @@ impl MediaBank {
         project: &Project,
     ) -> Vec<(AssetId, &VerifiedAudioFile)> {
         self.verified.iter().filter_map(|(id, file)| {
-            let arrangement = project.tracks().iter().any(|track| track.clips().iter().any(|clip| clip.asset() == *id));
+            let arrangement = project.tracks().iter().any(|track| {
+                track.clips().iter().any(|clip| {
+                    !clip.has_retained_audio_roots() && clip.asset() == *id
+                })
+            });
             let session = project.session_cells().iter().any(|cell| matches!(cell.content(), hex_project::SessionCellContent::Audio(clip) if clip.asset() == *id));
             (arrangement || session).then_some((*id, file))
         }).collect()

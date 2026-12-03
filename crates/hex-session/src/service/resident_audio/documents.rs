@@ -154,6 +154,7 @@ pub(in crate::service) fn prepare_document_replacement(
                                 candidate.sine_table(),
                                 None,
                                 Some(effects),
+                                Some(&candidate.audio_transforms),
                             )
                         }
                     },

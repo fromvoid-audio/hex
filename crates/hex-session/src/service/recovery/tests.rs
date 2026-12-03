@@ -128,6 +128,50 @@ fn ordinary_loading_keeps_complete_long_granular_roots_streamed() {
     }
 }
 
+#[test]
+fn ordinary_recovery_allows_bounded_grouped_clips_to_stay_file_backed() {
+    let mut editor = hex_project::Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+    let hex_project::Created::Imported { clip, asset, .. } = editor
+        .execute(Command::ImportAudioTrack {
+            name: "long-stem".into(),
+            path: "long-stem.wav".into(),
+            sample_rate: 48_000,
+            frames: 20_000_000,
+        })
+        .unwrap()
+    else {
+        panic!("fixture")
+    };
+    let hex_project::Created::Clip(right) = editor
+        .execute(Command::SplitClip {
+            clip,
+            frame: 100_000,
+        })
+        .unwrap()
+    else {
+        panic!("first split")
+    };
+    let hex_project::Created::Clip(tail) = editor
+        .execute(Command::SplitClip {
+            clip: right,
+            frame: 200_000,
+        })
+        .unwrap()
+    else {
+        panic!("second split")
+    };
+    editor
+        .execute(Command::EditClips {
+            clips: vec![tail],
+            edit: hex_project::ClipEdit::Delete,
+        })
+        .unwrap();
+    editor
+        .execute(Command::GroupClips(vec![clip, right]))
+        .unwrap();
+    assert!(!asset_requires_resident_processing(editor.project(), asset));
+}
+
 #[cfg(feature = "recovery-checkpoint-test-support")]
 #[test]
 fn test_checkpoint_gate_releases_registration_and_rejects_unentered_release() {

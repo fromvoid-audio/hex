@@ -56,7 +56,7 @@ pub(super) fn source_charge<'a>(
     for entry in entries {
         add(&entry.source)?;
         if let EntryKey::Group { sources, .. } = &entry.key {
-            for (audio, _, _) in sources {
+            for (audio, _, _, _) in sources {
                 add(audio)?;
             }
         }
@@ -79,7 +79,7 @@ pub(super) enum EntryKey {
         sparse: bool,
         edit: AudioClipEdit,
         duration: u64,
-        sources: Vec<(Audio, u32, u32)>,
+        sources: Vec<(Audio, u64, u32, u32)>,
     },
     View {
         edit: AudioClipEdit,

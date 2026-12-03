@@ -741,10 +741,37 @@ impl PreparedRevision {
             expected_generation,
             sine_table,
             previous_session,
+            None,
             &effects,
         )
     }
 
+    /// Prepare semantic Arrangement derived sources using a caller-owned
+    /// transform cache/window scope.
+    pub fn prepare_with_prepared_pitch_sources_and_audio_transforms(
+        project: &Project,
+        sources: &BTreeMap<AssetId, PreparedAudioSource>,
+        pitched: &BTreeMap<crate::StreamSourceKey, Arc<crate::StreamedSourceMetadata>>,
+        expected_generation: u64,
+        sine_table: Arc<SineTable>,
+        previous_session: Option<&PreparedSessionInventory>,
+        transforms: &crate::audio_transform::AudioTransformPreparation,
+    ) -> Result<Self, Invalid> {
+        let effects = hex_devices::native_registry()
+            .map_err(|_| Invalid("invalid built-in native device registry"))?;
+        Self::prepare_with_prepared_pitch_sources_and_effects(
+            project,
+            sources,
+            pitched,
+            expected_generation,
+            sine_table,
+            previous_session,
+            Some(transforms),
+            &effects,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn prepare_with_prepared_pitch_sources_and_effects(
         project: &Project,
         sources: &BTreeMap<AssetId, PreparedAudioSource>,
@@ -752,6 +779,7 @@ impl PreparedRevision {
         expected_generation: u64,
         sine_table: Arc<SineTable>,
         previous_session: Option<&PreparedSessionInventory>,
+        transforms: Option<&crate::audio_transform::AudioTransformPreparation>,
         effects: &hex_lattice::NativeDeviceRegistry<'_>,
     ) -> Result<Self, Invalid> {
         crate::gain_envelope::validate_project(project)?;
@@ -778,7 +806,7 @@ impl PreparedRevision {
                 expected_generation,
                 Some(Arc::clone(&sine_table)),
                 Some(Arc::clone(&shared_contexts)),
-                None,
+                transforms,
                 effects,
             )?;
         let session =

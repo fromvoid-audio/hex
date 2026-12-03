@@ -1,0 +1,253 @@
+//! Bounded playback-rate source windows for grouped audio roots backed by
+//! streamed/file-backed media.
+//!
+//! `hex-engine` performs no file I/O: the caller (`hex-session`) verifies file
+//! integrity, converts windows to the project sample rate, bounds memory, and
+//! scopes the resulting [`PreparedAudioWindow`] table on
+//! [`AudioTransformPreparation`] for the duration of compilation or preview.
+use super::*;
+use std::collections::BTreeMap;
+
+/// Bounded playback-rate PCM window `[offset .. offset + audio.frames().len())`
+/// extracted from a verified file-backed asset for grouped audio preparation.
+#[derive(Clone, Debug)]
+pub struct PreparedAudioWindow {
+    offset: u64,
+    audio: Audio,
+}
+
+impl PreparedAudioWindow {
+    /// Construct a validated non-empty playback-rate window starting at `offset`.
+    pub fn new(offset: u64, audio: Audio) -> Result<Self, Invalid> {
+        let len = u64::try_from(audio.frames().len())
+            .map_err(|_| Invalid("grouped audio source window length overflow"))?;
+        if len == 0 {
+            return Err(Invalid("grouped audio source window must not be empty"));
+        }
+        offset
+            .checked_add(len)
+            .ok_or(Invalid("grouped audio source window range overflow"))?;
+        Ok(Self { offset, audio })
+    }
+
+    pub const fn offset(&self) -> u64 {
+        self.offset
+    }
+
+    pub fn audio(&self) -> &Audio {
+        &self.audio
+    }
+
+    pub fn end(&self) -> u64 {
+        self.offset + self.audio.frames().len() as u64
+    }
+
+    pub(crate) fn covers(
+        &self,
+        start: u64,
+        end: u64,
+        sample_rate: u32,
+        playback_frames: u64,
+    ) -> bool {
+        self.audio.sample_rate() == sample_rate
+            && self.end() <= playback_frames
+            && self.offset <= start
+            && end <= self.end()
+    }
+}
+
+pub(super) type GroupWindowMap = BTreeMap<hex_project::AssetId, Vec<PreparedAudioWindow>>;
+
+/// Compute the half-open playback-rate frame range `[start, end)` of
+/// `clip.asset()` required to compile a leaf retained audio root inside a
+/// grouped clip.
+///
+/// Returns `Ok(None)` when the leaf clip reads zero source frames (for example,
+/// a non-looping clip cropped past its source extent).
+pub fn group_leaf_source_window(
+    clip: &hex_project::Clip,
+    tempo: &hex_project::TempoMap,
+    playback_frames: u64,
+) -> Result<Option<(u64, u64)>, Invalid> {
+    if clip.has_retained_audio_roots() {
+        return Err(Invalid("nested grouped root is not a leaf source"));
+    }
+    let source_end = clip
+        .source_offset()
+        .checked_add(clip.source_length())
+        .ok_or(Invalid("grouped source extent overflow"))?;
+    if source_end > playback_frames {
+        return Err(Invalid("grouped source extent exceeds media length"));
+    }
+    let Some(edit) = clip
+        .audio_edit()
+        .filter(|edit| !edit.is_long_inactive_warp_root(clip.duration()))
+    else {
+        let start = clip.source_offset();
+        let len = if clip.looping() {
+            clip.source_length()
+        } else {
+            clip.source_length().min(clip.duration())
+        };
+        if len == 0 {
+            return Ok(None);
+        }
+        let end = start
+            .checked_add(len)
+            .ok_or(Invalid("grouped source window overflow"))?;
+        return Ok(Some((start, end)));
+    };
+    edit.validate(clip, tempo, playback_frames)?;
+    if let Some((offset, length)) = edit.plain_reversed_source(clip) {
+        if length == 0 {
+            return Ok(None);
+        }
+        let end = offset
+            .checked_add(length)
+            .ok_or(Invalid("grouped source window overflow"))?;
+        return Ok(Some((offset, end)));
+    }
+    if edit.content_view.is_none()
+        && edit.placement.is_none()
+        && !compile_clip::edit_requires_resident_source(clip, edit)
+    {
+        let (_, _, view_start, _) = edit.projected_domain(tempo)?;
+        if !edit.domain.looping {
+            if view_start >= edit.domain.source_length {
+                return Ok(None);
+            }
+            let start = edit
+                .domain
+                .source_offset
+                .checked_add(view_start)
+                .ok_or(Invalid("grouped source window overflow"))?;
+            let len = (edit.domain.source_length - view_start).min(clip.duration());
+            if len == 0 {
+                return Ok(None);
+            }
+            let end = start
+                .checked_add(len)
+                .ok_or(Invalid("grouped source window overflow"))?;
+            return Ok(Some((start, end)));
+        }
+    }
+    if edit.domain.source_length == 0 {
+        return Ok(None);
+    }
+    let start = edit.domain.source_offset;
+    let end = start
+        .checked_add(edit.domain.source_length)
+        .ok_or(Invalid("grouped source window overflow"))?;
+    Ok(Some((start, end)))
+}
+
+/// True when `clip` is a grouped clip whose retained audio roots referencing
+/// `asset` can all be prepared from bounded playback-rate windows (`<=
+/// MAX_AUDIO_DOMAIN_FRAMES` total), allowing `asset` to stay file-backed on
+/// recovery/open instead of decoding the entire file into resident memory.
+pub fn group_clip_uses_bounded_source_windows(
+    project: &CanonicalProject,
+    clip: &hex_project::Clip,
+    asset: hex_project::AssetId,
+) -> bool {
+    if !clip.has_retained_audio_roots() {
+        return false;
+    }
+    let mut total_frames = 0u64;
+    for root in clip.retained_audio_roots() {
+        if root.clip.has_retained_audio_roots() || root.clip.asset() != asset {
+            continue;
+        }
+        let Some(media) = project.asset(asset) else {
+            return false;
+        };
+        let Ok(window) = group_leaf_source_window(&root.clip, &root.tempo, media.playback_frames())
+        else {
+            return false;
+        };
+        if let Some((start, end)) = window {
+            let len = end - start;
+            let Some(next) = total_frames
+                .checked_add(len)
+                .filter(|frames| *frames <= hex_project::MAX_AUDIO_DOMAIN_FRAMES)
+            else {
+                return false;
+            };
+            total_frames = next;
+        }
+    }
+    true
+}
+
+struct WindowScopeGuard<'a> {
+    slot: &'a RefCell<Option<Arc<GroupWindowMap>>>,
+    previous: Option<Arc<GroupWindowMap>>,
+}
+
+impl Drop for WindowScopeGuard<'_> {
+    fn drop(&mut self) {
+        self.slot.replace(self.previous.take());
+    }
+}
+
+impl AudioTransformPreparation {
+    /// Scope bounded playback-rate source windows for grouped audio roots
+    /// during one synchronous control compilation or preview pass.
+    pub fn with_group_source_windows<T>(
+        &self,
+        windows: Arc<GroupWindowMap>,
+        prepare: impl FnOnce() -> T,
+    ) -> T {
+        let previous = self.group_source_windows.replace(Some(windows));
+        let _guard = WindowScopeGuard {
+            slot: &self.group_source_windows,
+            previous,
+        };
+        prepare()
+    }
+
+    pub(crate) fn resolve_group_source_window(
+        &self,
+        root: &hex_project::RetainedAudioRoot,
+        asset: &Asset,
+        project_rate: u32,
+    ) -> Result<Option<PreparedAudioWindow>, Invalid> {
+        let borrow = self
+            .group_source_windows
+            .try_borrow()
+            .map_err(|_| Invalid("grouped audio source windows are already borrowed"))?;
+        let Some(map) = borrow.as_ref() else {
+            return Ok(None);
+        };
+        let Some(windows) = map.get(&asset.id()) else {
+            return Ok(None);
+        };
+        if root.clip.has_retained_audio_roots() {
+            return windows
+                .iter()
+                .find(|window| {
+                    window.audio.sample_rate() == project_rate
+                        && window.end() <= asset.playback_frames()
+                })
+                .cloned()
+                .map(Some)
+                .ok_or(Invalid(
+                    "grouped audio source window differs from project media",
+                ));
+        }
+        let needed = group_leaf_source_window(&root.clip, &root.tempo, asset.playback_frames())?;
+        let found = match needed {
+            Some((start, end)) => windows
+                .iter()
+                .find(|window| window.covers(start, end, project_rate, asset.playback_frames())),
+            None => windows.iter().find(|window| {
+                window.audio.sample_rate() == project_rate
+                    && window.end() <= asset.playback_frames()
+            }),
+        };
+        found
+            .cloned()
+            .map(Some)
+            .ok_or(Invalid("grouped audio source window does not cover clip"))
+    }
+}

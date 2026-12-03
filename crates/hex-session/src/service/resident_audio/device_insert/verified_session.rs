@@ -405,6 +405,7 @@ impl Session {
                                 self.sine_table(),
                                 previous_session,
                                 Some(effects),
+                                Some(&self.audio_transforms),
                             )
                         }
                     },

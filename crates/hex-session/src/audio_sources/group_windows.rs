@@ -1,0 +1,414 @@
+//! Bounded control-side playback-rate window decoding and caching for grouped
+//! audio clips whose retained roots reference file-backed (`VerifiedAudioFile`)
+//! assets.
+//!
+//! No whole-file resident decode is performed: only the bounded source spans
+//! actually read by grouped roots are decoded through `VerifiedWavReader`
+//! (reopening under the captured page manifest) and `ResamplePlan` when
+//! `source_rate != project_rate`.
+use super::{MediaBank, VerifiedAudioFile};
+use hex_engine::{
+    Audio, Frame, Invalid,
+    audio_transform::{PreparedAudioWindow, group_leaf_source_window},
+};
+use hex_media::{ImportError, ResampleKernel, ResamplePlan, ResampleVersion, VerifiedWavReader};
+use hex_project::{AssetId, MAX_AUDIO_DOMAIN_FRAMES, Project};
+use std::{
+    collections::{BTreeMap, BTreeSet, VecDeque},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+
+const MAX_GROUP_WINDOW_CACHE_BYTES: usize = 64 * 1024 * 1024;
+const MAX_GROUP_WINDOW_CACHE_ENTRIES: usize = 256;
+const COALESCE_GAP_FRAMES: u64 = 4_096;
+
+struct CachedWindow {
+    asset: AssetId,
+    file: VerifiedAudioFile,
+    window: PreparedAudioWindow,
+    bytes: usize,
+}
+
+/// Control-worker bounded cache of verified playback-rate windows decoded for
+/// grouped audio compilation and waveform previews. Never accessed from the
+/// audio callback.
+#[derive(Default)]
+pub(crate) struct GroupWindowCache {
+    entries: VecDeque<CachedWindow>,
+    bytes: usize,
+}
+
+impl GroupWindowCache {
+    #[cfg(test)]
+    pub(crate) fn clear(&mut self) {
+        self.entries.clear();
+        self.bytes = 0;
+    }
+
+    fn find_covering(
+        &self,
+        asset: AssetId,
+        file: &VerifiedAudioFile,
+        start: u64,
+        end: u64,
+    ) -> Option<PreparedAudioWindow> {
+        self.entries
+            .iter()
+            .find(|entry| {
+                entry.asset == asset
+                    && entry.file == *file
+                    && entry.window.offset() <= start
+                    && end <= entry.window.end()
+            })
+            .map(|entry| entry.window.clone())
+    }
+
+    fn insert(&mut self, asset: AssetId, file: VerifiedAudioFile, window: PreparedAudioWindow) {
+        let Some(bytes) = window
+            .audio()
+            .pcm_capacity_frames()
+            .checked_mul(std::mem::size_of::<Frame>())
+        else {
+            return;
+        };
+        if bytes > MAX_GROUP_WINDOW_CACHE_BYTES {
+            return;
+        }
+        while !self.entries.is_empty()
+            && (self
+                .bytes
+                .checked_add(bytes)
+                .is_none_or(|total| total > MAX_GROUP_WINDOW_CACHE_BYTES)
+                || self.entries.len() >= MAX_GROUP_WINDOW_CACHE_ENTRIES)
+        {
+            if let Some(evicted) = self.entries.pop_front() {
+                self.bytes = self.bytes.saturating_sub(evicted.bytes);
+            }
+        }
+        if self.entries.try_reserve(1).is_err() {
+            return;
+        }
+        self.bytes = self.bytes.saturating_add(bytes);
+        self.entries.push_back(CachedWindow {
+            asset,
+            file,
+            window,
+            bytes,
+        });
+    }
+}
+
+pub(crate) type GroupWindowTable = BTreeMap<AssetId, Vec<PreparedAudioWindow>>;
+
+/// Decode (or reuse cached) bounded playback-rate windows for every streamed
+/// retained audio root in `project`. Returns `Ok(None)` when no grouped clips
+/// reference verified file-backed assets.
+pub(crate) fn prepare_group_source_windows(
+    project: &Project,
+    media: &MediaBank,
+    cancel: &AtomicBool,
+) -> Result<Option<Arc<GroupWindowTable>>, Invalid> {
+    if media.verified.is_empty() {
+        return Ok(None);
+    }
+    let mut ranges: BTreeMap<AssetId, Vec<(u64, u64)>> = BTreeMap::new();
+    let mut anchor_assets: BTreeSet<AssetId> = BTreeSet::new();
+
+    for clip in project.tracks().iter().flat_map(|track| track.clips()) {
+        if !clip.has_retained_audio_roots() {
+            continue;
+        }
+        if project.asset_offline(clip.asset())
+            || clip
+                .retained_audio_roots()
+                .any(|root| project.asset_offline(root.clip.asset()))
+        {
+            continue;
+        }
+        for root in clip.retained_audio_roots() {
+            let asset_id = root.clip.asset();
+            if media.resident.contains_key(&asset_id) {
+                continue;
+            }
+            let Some(file) = media.verified.get(&asset_id) else {
+                continue;
+            };
+            let Some(asset) = project.asset(asset_id) else {
+                continue;
+            };
+            if !file.matches_asset(asset, project.sample_rate()) {
+                return Err(Invalid("grouped audio source facts differ from project"));
+            }
+            if root.clip.has_retained_audio_roots() {
+                anchor_assets.insert(asset_id);
+                continue;
+            }
+            match group_leaf_source_window(&root.clip, &root.tempo, asset.playback_frames())? {
+                Some((start, end)) => {
+                    let list = ranges.entry(asset_id).or_default();
+                    list.try_reserve(1)
+                        .map_err(|_| Invalid("grouped audio window plan allocation failed"))?;
+                    list.push((start, end));
+                }
+                None => {
+                    anchor_assets.insert(asset_id);
+                }
+            }
+        }
+    }
+
+    for asset_id in anchor_assets {
+        if ranges.get(&asset_id).is_none_or(Vec::is_empty)
+            && let Some(asset) = project.asset(asset_id)
+            && asset.playback_frames() > 0
+        {
+            ranges.entry(asset_id).or_default().push((0, 1));
+        }
+    }
+
+    if ranges.is_empty() {
+        return Ok(None);
+    }
+
+    let mut total_frames = 0u64;
+    let mut coalesced: BTreeMap<AssetId, Vec<(u64, u64)>> = BTreeMap::new();
+    for (asset_id, mut list) in ranges {
+        list.sort_unstable_by_key(|&(start, end)| (start, end));
+        let mut merged: Vec<(u64, u64)> = Vec::new();
+        merged
+            .try_reserve(list.len())
+            .map_err(|_| Invalid("grouped audio window plan allocation failed"))?;
+        for (start, end) in list {
+            if let Some(last) = merged.last_mut()
+                && start <= last.1.saturating_add(COALESCE_GAP_FRAMES)
+            {
+                last.1 = last.1.max(end);
+            } else {
+                merged.push((start, end));
+            }
+        }
+        for &(start, end) in &merged {
+            let len = end
+                .checked_sub(start)
+                .ok_or(Invalid("grouped audio window range reversed"))?;
+            total_frames = total_frames
+                .checked_add(len)
+                .filter(|frames| *frames <= MAX_AUDIO_DOMAIN_FRAMES)
+                .ok_or(Invalid(
+                    "grouped audio source window exceeds bounded preparation length",
+                ))?;
+        }
+        coalesced.insert(asset_id, merged);
+    }
+
+    let mut prepared_map: BTreeMap<AssetId, Vec<PreparedAudioWindow>> = BTreeMap::new();
+    for (asset_id, list) in coalesced {
+        let file = media
+            .verified
+            .get(&asset_id)
+            .ok_or(Invalid("grouped audio source missing"))?;
+        let mut reader: Option<VerifiedWavReader> = None;
+        let mut asset_windows = Vec::new();
+        asset_windows
+            .try_reserve_exact(list.len())
+            .map_err(|_| Invalid("grouped audio window table allocation failed"))?;
+
+        for (start, end) in list {
+            if cancel.load(Ordering::Acquire) {
+                return Err(Invalid("audio preparation cancelled"));
+            }
+            let cached = {
+                let cache = media
+                    .group_windows
+                    .lock()
+                    .map_err(|_| Invalid("grouped audio window cache unavailable"))?;
+                cache.find_covering(asset_id, file, start, end)
+            };
+            if let Some(window) = cached {
+                asset_windows.push(window);
+                continue;
+            }
+            let active_reader = match reader.as_mut() {
+                Some(existing) => existing,
+                None => {
+                    let opened = open_verified_reader(file, cancel)?;
+                    reader.insert(opened)
+                }
+            };
+            let window = decode_verified_window(active_reader, file, start, end, cancel)?;
+            {
+                let mut cache = media
+                    .group_windows
+                    .lock()
+                    .map_err(|_| Invalid("grouped audio window cache unavailable"))?;
+                cache.insert(asset_id, file.clone(), window.clone());
+            }
+            asset_windows.push(window);
+        }
+        prepared_map.insert(asset_id, asset_windows);
+    }
+
+    Ok(Some(Arc::new(prepared_map)))
+}
+
+fn open_verified_reader(
+    file: &VerifiedAudioFile,
+    cancel: &AtomicBool,
+) -> Result<VerifiedWavReader, Invalid> {
+    let reader = VerifiedWavReader::open_verified_with_cancel(
+        file.path(),
+        file.reader_limits(),
+        file.verified_manifest().clone(),
+        || cancel.load(Ordering::Acquire),
+    )
+    .map_err(map_import_error)?;
+    if reader.sample_rate() != file.source_rate()
+        || reader.source_frames() != file.source_frames()
+        || reader.fingerprint() != file.fingerprint()
+    {
+        return Err(Invalid("grouped audio source file changed"));
+    }
+    Ok(reader)
+}
+
+fn decode_verified_window(
+    reader: &mut VerifiedWavReader,
+    file: &VerifiedAudioFile,
+    start: u64,
+    end: u64,
+    cancel: &AtomicBool,
+) -> Result<PreparedAudioWindow, Invalid> {
+    let count_u64 = end
+        .checked_sub(start)
+        .filter(|&len| len > 0)
+        .ok_or(Invalid("grouped audio window must not be empty"))?;
+    if end > file.playback_frames() {
+        return Err(Invalid("grouped audio window exceeds media length"));
+    }
+    let output_len =
+        usize::try_from(count_u64).map_err(|_| Invalid("grouped audio window size overflow"))?;
+    let mut output = Vec::new();
+    output
+        .try_reserve_exact(output_len)
+        .map_err(|_| Invalid("grouped audio window allocation failed"))?;
+    output.resize(output_len, [0.0; 2]);
+
+    if file.source_rate() == file.project_rate() {
+        let chunk_max = reader.max_window_frames().clamp(1, 65_536);
+        let mut done = 0usize;
+        while done < output_len {
+            if cancel.load(Ordering::Acquire) {
+                return Err(Invalid("audio preparation cancelled"));
+            }
+            let take = (output_len - done).min(chunk_max);
+            let read = reader
+                .read_frames_into_with_cancel(
+                    start + done as u64,
+                    &mut output[done..done + take],
+                    || cancel.load(Ordering::Acquire),
+                )
+                .map_err(map_import_error)?;
+            if read != take {
+                return Err(Invalid("grouped audio source file changed"));
+            }
+            if output[done..done + take]
+                .iter()
+                .any(|frame| !frame[0].is_finite() || !frame[1].is_finite())
+            {
+                return Err(Invalid("grouped audio source contains non-finite samples"));
+            }
+            done += take;
+        }
+    } else {
+        let version =
+            ResampleVersion::for_conversion(file.conversion_version()).map_err(map_import_error)?;
+        let kernel = ResampleKernel::with_version(file.source_rate(), file.project_rate(), version)
+            .map_err(map_import_error)?;
+        let ratio_ceil = u64::from(file.source_rate())
+            .div_ceil(u64::from(file.project_rate()))
+            .max(1);
+        let halo = (kernel.support_radius() as u64)
+            .saturating_mul(2)
+            .saturating_add(4);
+        let reader_window = reader.max_window_frames() as u64;
+        if reader_window <= halo {
+            return Err(Invalid(
+                "grouped audio resample window exceeds reader limit",
+            ));
+        }
+        let max_out_chunk = (((reader_window - halo) / ratio_ceil).clamp(1, 4_096)) as usize;
+        let plan = ResamplePlan::with_kernel(
+            kernel,
+            file.source_frames(),
+            file.reader_limits().reader.max_source_frames,
+            file.playback_frames(),
+            max_out_chunk,
+        )
+        .map_err(map_import_error)?;
+        let mut source_scratch = Vec::new();
+        let mut done = 0usize;
+        while done < output_len {
+            if cancel.load(Ordering::Acquire) {
+                return Err(Invalid("audio preparation cancelled"));
+            }
+            let take = (output_len - done).min(max_out_chunk);
+            let output_start = start + done as u64;
+            let (src_first, src_last) = plan
+                .required_source_range(output_start, take)
+                .map_err(map_import_error)?;
+            let needed = usize::try_from(
+                src_last
+                    .checked_sub(src_first)
+                    .ok_or(Invalid("grouped audio resample range reversed"))?,
+            )
+            .map_err(|_| Invalid("grouped audio resample window overflow"))?;
+            if needed > reader.max_window_frames() {
+                return Err(Invalid(
+                    "grouped audio resample window exceeds reader limit",
+                ));
+            }
+            if source_scratch.len() < needed {
+                source_scratch
+                    .try_reserve_exact(needed - source_scratch.len())
+                    .map_err(|_| Invalid("grouped audio resample scratch allocation failed"))?;
+                source_scratch.resize(needed, [0.0; 2]);
+            }
+            let read = reader
+                .read_frames_into_with_cancel(src_first, &mut source_scratch[..needed], || {
+                    cancel.load(Ordering::Acquire)
+                })
+                .map_err(map_import_error)?;
+            if read != needed {
+                return Err(Invalid("grouped audio source file changed"));
+            }
+            if source_scratch[..needed]
+                .iter()
+                .any(|frame| !frame[0].is_finite() || !frame[1].is_finite())
+            {
+                return Err(Invalid("grouped audio source contains non-finite samples"));
+            }
+            plan.render_window(
+                src_first,
+                &source_scratch[..needed],
+                output_start,
+                &mut output[done..done + take],
+            )
+            .map_err(map_import_error)?;
+            done += take;
+        }
+    }
+
+    let audio = Audio::new(file.project_rate(), output)?;
+    PreparedAudioWindow::new(start, audio)
+}
+
+fn map_import_error(error: ImportError) -> Invalid {
+    match error {
+        ImportError::Cancelled => Invalid("audio preparation cancelled"),
+        ImportError::SourceChanged => Invalid("grouped audio source file changed"),
+        _ => Invalid("grouped audio source file is unavailable"),
+    }
+}

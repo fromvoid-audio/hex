@@ -300,6 +300,7 @@ pub struct Session {
     overview_budget: source_overview::OverviewBudget,
     source_overviews: OriginalSourceOverviews,
     verified_sources: BTreeMap<AssetId, VerifiedAudioFile>,
+    group_window_cache: Arc<std::sync::Mutex<audio_sources::group_windows::GroupWindowCache>>,
     semantic_source_epoch: u64,
     // One detached Finder read or result may hold this document's working allowance.
     finder_read_busy: Arc<std::sync::atomic::AtomicBool>,

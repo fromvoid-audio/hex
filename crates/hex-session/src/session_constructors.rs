@@ -38,6 +38,9 @@ impl Session {
             overview_budget,
             source_overviews: OriginalSourceOverviews::default(),
             verified_sources: BTreeMap::new(),
+            group_window_cache: Arc::new(std::sync::Mutex::new(
+                audio_sources::group_windows::GroupWindowCache::default(),
+            )),
             finder_read_busy: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             semantic_source_epoch: 0,
             audio_mode: DocumentAudioMode::Resident,
@@ -442,6 +445,9 @@ impl Session {
             overview_budget,
             source_overviews,
             verified_sources,
+            group_window_cache: Arc::new(std::sync::Mutex::new(
+                audio_sources::group_windows::GroupWindowCache::default(),
+            )),
             finder_read_busy: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             semantic_source_epoch: if source_reservation.is_some() {
                 audio_sources::fresh_source_epoch()?
