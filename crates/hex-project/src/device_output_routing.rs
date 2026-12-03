@@ -54,13 +54,27 @@ impl Project {
 
     /// Resolve the owning track of a multi-output route source device.
     pub fn device_output_source_owner(&self, device: DeviceId) -> Result<RoutingOwner, Invalid> {
-        let Some(track) = self.tracks().iter().find(|track| {
-            track.instrument().is_some_and(|inst| inst.id() == device)
-                || track.devices().iter().any(|dev| dev.id() == device)
-        }) else {
-            return Err(Invalid("device output route requires a track device"));
-        };
-        Ok(RoutingOwner::Track(track.id()))
+        self.tracks()
+            .iter()
+            .find_map(|track| {
+                if let Some(binding) = track
+                    .instrument
+                    .as_ref()
+                    .filter(|binding| binding.id() == device)
+                {
+                    // All contributors project the same source. Only its receiver
+                    // owns the audio. Keep the existing dormant owner when unassigned.
+                    Some(binding.receiver().unwrap_or(track.id()))
+                } else {
+                    track
+                        .devices()
+                        .iter()
+                        .any(|effect| effect.id() == device)
+                        .then_some(track.id())
+                }
+            })
+            .map(RoutingOwner::Track)
+            .ok_or(Invalid("device output route requires a track device"))
     }
 
     pub(crate) fn set_device_output_route(
@@ -177,6 +191,73 @@ impl Project {
 mod tests {
     use super::*;
     use crate::{Command, Created, Editor, TrackDeviceSlot};
+
+    #[test]
+    fn instrument_output_routes_follow_the_shared_audio_receiver() {
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+        let Created::Track(first) = editor
+            .execute(Command::InsertTrackWithDevice {
+                name: "source".into(),
+                before_track: None,
+                slot: TrackDeviceSlot::Instrument,
+                state: crate::default_instrument_state().unwrap(),
+            })
+            .unwrap()
+        else {
+            panic!("source")
+        };
+        let Created::Track(second) = editor
+            .execute(Command::AddTrack {
+                name: "receiver".into(),
+            })
+            .unwrap()
+        else {
+            panic!("receiver")
+        };
+        let row = editor.project().track(first).unwrap();
+        let device = row.instrument().unwrap().id();
+        let source = row.source_id().unwrap();
+        editor
+            .execute(Command::BindTrackSource {
+                track: second,
+                source: Some(source),
+            })
+            .unwrap();
+        editor
+            .execute(Command::SetDeviceOutputRoute {
+                device,
+                bus_index: 1,
+                destination: Some(DeviceOutputDestination::Track(second)),
+            })
+            .unwrap();
+        let move_receiver = Command::SetNativeSourceReceiver {
+            source,
+            track: Some(second),
+        };
+        let before = editor.project().clone();
+        assert_eq!(
+            editor.execute(move_receiver.clone()).unwrap_err(),
+            Invalid("routing cycles are unsupported")
+        );
+        assert_eq!(editor.project(), &before);
+        editor
+            .execute(Command::SetDeviceOutputRoute {
+                device,
+                bus_index: 1,
+                destination: None,
+            })
+            .unwrap();
+        editor.execute(move_receiver).unwrap();
+        assert_eq!(
+            editor.project().device_output_source_owner(device).unwrap(),
+            RoutingOwner::Track(second)
+        );
+        assert!(editor.undo());
+        assert_eq!(
+            editor.project().device_output_source_owner(device).unwrap(),
+            RoutingOwner::Track(first)
+        );
+    }
 
     #[test]
     fn device_output_routes_support_undo_redo_cycle_refusal_and_pruning() {
