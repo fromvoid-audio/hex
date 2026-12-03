@@ -1,6 +1,7 @@
 //! Owned-path control-side audio batches, with bounded polling and cancellation.
-//! Decode and conversion calls are not internally interruptible. No UI, worker
-//! protocol, callback, source-file mutation or partial project event lives here.
+//! Resident conversion observes cancellation and context at output windows.
+//! No UI, worker protocol, callback, source-file mutation or partial project
+//! event lives here.
 use crate::{PreparedImport, Session, SessionError, import_batch::AudioBatchDestination};
 use hex_media::ResampleLimits;
 use hex_project::{Created, Project};
@@ -9,7 +10,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicU8, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering},
     },
 };
 
@@ -523,9 +524,9 @@ impl AudioBatchImport {
 
     /// Run on the canonical control worker. `current` supplies actual current
     /// generation/revision/gesture state, not an optimistic UI projection.
-    /// Cancellation is checked at member/phase boundaries and atomically
-    /// arbitrated immediately before backend commit. A running decode/resample
-    /// finishes before cancellation can be observed; no latency bound is claimed.
+    /// Cancellation is checked between phases and at each mixed-rate output
+    /// window, then arbitrated immediately before commit. Resident file decode
+    /// and waveform construction finish before the next phase check.
     pub fn run(
         self,
         session: &mut Session,
@@ -765,7 +766,9 @@ impl AudioBatchImport {
             } else {
                 remaining_capacity.saturating_sub(decoded.audio().pcm_capacity_frames())
             };
-            let member = PreparedImport::convert(
+            let cancel = AtomicBool::new(false);
+            let mut interruption = Ok(());
+            let converted = PreparedImport::convert(
                 decoded,
                 self.project.sample_rate(),
                 ResampleLimits {
@@ -773,12 +776,23 @@ impl AudioBatchImport {
                     max_output_frames,
                 },
                 version,
+                &cancel,
                 |done, total| {
-                    self.control
-                        .report_work(AudioBatchPhase::Converting, index, done, total, false)
+                    self.control.report_work(
+                        AudioBatchPhase::Converting,
+                        index,
+                        done,
+                        total,
+                        false,
+                    );
+                    interruption = self.check(current);
+                    if interruption.is_err() {
+                        cancel.store(true, Ordering::Relaxed);
+                    }
                 },
-            )
-            .map_err(|source| AudioBatchError::Member {
+            );
+            interruption?;
+            let member = converted.map_err(|source| AudioBatchError::Member {
                 member: index + 1,
                 path: original.clone(),
                 source,

@@ -217,7 +217,14 @@ impl PreparedImport {
         limits: ResampleLimits,
         conversion_version: u32,
     ) -> Result<Self, SessionError> {
-        Self::convert(decoded, project_rate, limits, conversion_version, |_, _| {})
+        Self::convert(
+            decoded,
+            project_rate,
+            limits,
+            conversion_version,
+            &std::sync::atomic::AtomicBool::new(false),
+            |_, _| {},
+        )
     }
 
     fn convert(
@@ -225,6 +232,7 @@ impl PreparedImport {
         project_rate: u32,
         limits: ResampleLimits,
         conversion_version: u32,
+        cancel: &std::sync::atomic::AtomicBool,
         progress: impl FnMut(usize, usize),
     ) -> Result<Self, SessionError> {
         let source_sample_rate = decoded.sample_rate();
@@ -243,7 +251,7 @@ impl PreparedImport {
             project_rate,
             limits,
             version,
-            &std::sync::atomic::AtomicBool::new(false),
+            cancel,
             progress,
         )?;
         let waveform = Arc::new(waveform::summarize(&audio, waveform::MAX_BINS)?);
