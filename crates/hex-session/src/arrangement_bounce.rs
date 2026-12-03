@@ -13,6 +13,16 @@ pub(crate) mod streamed;
 pub use streamed::{StreamedBounceRequest, StreamedBouncer};
 static NEXT_JOB: AtomicU64 = AtomicU64::new(0);
 
+/// Isolated renders keep the Arrangement and omit the Console grid.
+/// Section ranges survive, but cannot reference the removed scenes.
+pub(crate) fn omit_console(snapshot: &mut hex_project::Snapshot) {
+    snapshot.session = Default::default();
+    snapshot.scene_follow_actions.clear();
+    for section in &mut snapshot.arrangement_sections {
+        section.linked_scene = None;
+    }
+}
+
 pub(crate) fn isolated(
     project: &Project,
     target: &BounceTarget,
@@ -334,8 +344,7 @@ pub(crate) fn isolated(
         .track_midi_processors
         .retain(|entry| kept.contains(&entry.track));
     snapshot.track_focal_ranges.clear();
-    snapshot.scene_follow_actions.clear();
-    snapshot.session = Default::default();
+    omit_console(&mut snapshot);
     snapshot.return_tracks.clear();
     snapshot.main_devices.clear();
     snapshot.audio_feeds.clear();

@@ -293,9 +293,8 @@ fn isolated_source(
     snapshot
         .track_midi_processors
         .retain(|entry| entry.track == track_id.value());
-    snapshot.session = Default::default();
+    crate::arrangement_bounce::omit_console(&mut snapshot);
     snapshot.retain_clip_aliases_after_projection();
-    snapshot.scene_follow_actions.clear();
     snapshot.track_focal_ranges.clear();
     snapshot.retained_source_paths.clear();
     snapshot.frozen_tracks.clear();

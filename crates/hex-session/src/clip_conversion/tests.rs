@@ -576,6 +576,14 @@ fn isolated_conversion_keeps_one_linked_clip_inside_a_group_with_scene_actions()
             action: hex_project::SceneFollowAction::NextScene { after_bars: 2 },
         })
         .unwrap();
+    session
+        .command(Command::PlaceLinkedScene {
+            scene,
+            start: BeatTime::from_quarters(64).unwrap(),
+            end: BeatTime::from_quarters(68).unwrap(),
+            color: hex_project::ElementColor::Cyan,
+        })
+        .unwrap();
     let original = session.project().clone();
     let (isolated, owner, _) = isolated_source(&original, clip).unwrap();
     assert_eq!(owner, track);

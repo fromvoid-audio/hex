@@ -2583,6 +2583,14 @@ fn isolated_bounce_admits_projects_with_automatic_names_on_dropped_tracks() {
             action: hex_project::SceneFollowAction::NextScene { after_bars: 2 },
         })
         .unwrap();
+    session
+        .command(Command::PlaceLinkedScene {
+            scene,
+            start: BeatTime::from_quarters(64).unwrap(),
+            end: BeatTime::from_quarters(68).unwrap(),
+            color: hex_project::ElementColor::Cyan,
+        })
+        .unwrap();
     let original = session.project().clone();
     assert!(original.track(other).unwrap().name_is_automatic());
     for target in [
