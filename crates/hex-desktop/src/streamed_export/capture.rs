@@ -287,6 +287,27 @@ impl VerifiedPages {
                     ));
                 }
             }
+            let key = metadata.key();
+            let index = match files.binary_search_by_key(&key, |(key, _)| *key) {
+                Ok(index) => {
+                    let captured = if key.granular_identity().is_some() {
+                        granulars
+                            .binary_search_by_key(&key, |root| root.metadata().key())
+                            .ok()
+                            .map(|index| granulars[index].metadata())
+                    } else {
+                        definitions
+                            .binary_search_by_key(&key, |definition| definition.key)
+                            .ok()
+                            .map(|index| &definitions[index].metadata)
+                    };
+                    if captured != Some(metadata) || files[index].1 != *file {
+                        return Err(ExportError::Invalid("conflicting compiled export source"));
+                    }
+                    continue;
+                }
+                Err(index) => index,
+            };
             let original = file
                 .source_metadata(metadata.key().asset(), metadata.key().generation())
                 .map_err(ExportError::Render)?;
@@ -311,81 +332,67 @@ impl VerifiedPages {
                     "verified export file facts differ from compiled source",
                 ));
             }
-            match files.binary_search_by_key(&metadata.key(), |(key, _)| *key) {
-                Ok(index) => {
-                    let known = definitions
-                        .iter()
-                        .any(|definition| definition.metadata == *metadata)
-                        || granulars.iter().any(|root| root.metadata() == metadata);
-                    if !known || files[index].1 != *file {
-                        return Err(ExportError::Invalid("conflicting compiled export source"));
-                    }
-                }
-                Err(index) => {
-                    if files.len() == config.max_sources {
-                        return Err(ExportError::Invalid(
-                            "offline export source count exceeds its bound",
-                        ));
-                    }
-                    if is_granular {
-                        let workspace =
-                            hex_engine::audio_transform::native_metadata_workspace_bytes()
-                                .ok_or(ExportError::Invalid("granular workspace overflow"))?;
-                        if root_slots
-                            .checked_add(granular_map_bytes)
-                            .and_then(|bytes| bytes.checked_add(repitch_map_bytes))
-                            .and_then(|bytes| bytes.checked_add(workspace))
-                            .is_none_or(|bytes| bytes > config.max_kernel_table_bytes)
-                        {
-                            return Err(ExportError::Invalid(
-                                "granular metadata reservation exceeded",
-                            ));
-                        }
-                        let root = derived.granular_root(metadata, file, control)?;
-                        granular_map_bytes = granular_map_bytes
-                            .checked_add(
-                                root.backing_bytes()
-                                    .ok_or(ExportError::Invalid("granular map size overflow"))?,
-                            )
-                            .ok_or(ExportError::Invalid("granular map size overflow"))?;
-                        if root_slots
-                            .checked_add(granular_map_bytes)
-                            .and_then(|bytes| bytes.checked_add(repitch_map_bytes))
-                            .is_none_or(|bytes| bytes > config.max_kernel_table_bytes)
-                        {
-                            return Err(ExportError::Invalid(
-                                "granular metadata reservation exceeded",
-                            ));
-                        }
-                        granulars.push(root);
-                    } else {
-                        let definition = if is_repitch {
-                            let available = config
-                                .max_kernel_table_bytes
-                                .checked_sub(root_slots)
-                                .and_then(|left| left.checked_sub(granular_map_bytes))
-                                .and_then(|left| left.checked_sub(repitch_map_bytes))
-                                .ok_or(ExportError::Invalid("repitch map reservation exceeded"))?;
-                            let (definition, bytes) = derived.repitch_definition(
-                                metadata, original, file, repitches, available, control,
-                            )?;
-                            repitch_map_bytes += bytes;
-                            definition
-                        } else {
-                            SourceDefinition::new(
-                                file.path().to_path_buf(),
-                                metadata.clone(),
-                                file.reader_limits(),
-                            )
-                        }
-                        .with_verified_manifest(file.verified_manifest().clone());
-                        let at = definitions
-                            .partition_point(|definition| definition.key < metadata.key());
-                        definitions.insert(at, definition);
-                    }
-                    files.insert(index, (metadata.key(), file.clone()));
-                }
+            if files.len() == config.max_sources {
+                return Err(ExportError::Invalid(
+                    "offline export source count exceeds its bound",
+                ));
             }
+            if is_granular {
+                let workspace = hex_engine::audio_transform::native_metadata_workspace_bytes()
+                    .ok_or(ExportError::Invalid("granular workspace overflow"))?;
+                if root_slots
+                    .checked_add(granular_map_bytes)
+                    .and_then(|bytes| bytes.checked_add(repitch_map_bytes))
+                    .and_then(|bytes| bytes.checked_add(workspace))
+                    .is_none_or(|bytes| bytes > config.max_kernel_table_bytes)
+                {
+                    return Err(ExportError::Invalid(
+                        "granular metadata reservation exceeded",
+                    ));
+                }
+                let root = derived.granular_root(metadata, file, control)?;
+                granular_map_bytes = granular_map_bytes
+                    .checked_add(
+                        root.backing_bytes()
+                            .ok_or(ExportError::Invalid("granular map size overflow"))?,
+                    )
+                    .ok_or(ExportError::Invalid("granular map size overflow"))?;
+                if root_slots
+                    .checked_add(granular_map_bytes)
+                    .and_then(|bytes| bytes.checked_add(repitch_map_bytes))
+                    .is_none_or(|bytes| bytes > config.max_kernel_table_bytes)
+                {
+                    return Err(ExportError::Invalid(
+                        "granular metadata reservation exceeded",
+                    ));
+                }
+                let at = granulars.partition_point(|entry| entry.metadata().key() < key);
+                granulars.insert(at, root);
+            } else {
+                let definition = if is_repitch {
+                    let available = config
+                        .max_kernel_table_bytes
+                        .checked_sub(root_slots)
+                        .and_then(|left| left.checked_sub(granular_map_bytes))
+                        .and_then(|left| left.checked_sub(repitch_map_bytes))
+                        .ok_or(ExportError::Invalid("repitch map reservation exceeded"))?;
+                    let (definition, bytes) = derived.repitch_definition(
+                        metadata, original, file, repitches, available, control,
+                    )?;
+                    repitch_map_bytes += bytes;
+                    definition
+                } else {
+                    SourceDefinition::new(
+                        file.path().to_path_buf(),
+                        metadata.clone(),
+                        file.reader_limits(),
+                    )
+                }
+                .with_verified_manifest(file.verified_manifest().clone());
+                let at = definitions.partition_point(|definition| definition.key < metadata.key());
+                definitions.insert(at, definition);
+            }
+            files.insert(index, (metadata.key(), file.clone()));
         }
         let mut extents = Vec::new();
         let mut keys = Vec::new();
