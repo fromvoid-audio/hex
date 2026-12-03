@@ -5,7 +5,7 @@
 //!
 //! # Dependencies
 //! Uses `hex-diagnostics` for report-bundle inputs plus pinned `serde`,
-//! `serde_json`, `base64`, `flate2`, `uuid`, and the standard library. No GPUI
+//! `serde_json`, `base64`, `flate2`, `uuid`, `tempfile`, and the standard library. No GPUI
 //! or realtime audio dependencies.
 //!
 //! # Does not own
