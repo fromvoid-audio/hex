@@ -605,6 +605,47 @@ fn automatic_package_default_requires_consent_before_selecting_an_older_generati
 }
 
 #[test]
+fn failed_generation_removal_stays_pending_and_can_be_retried() {
+    let dir = TempLib::new("reclaim_retry");
+    let (policy, auth) = test_policy();
+    let catalog = DevicePackageCatalog::open_and_recover(&dir.0).unwrap();
+    let kind = "hex.pkg.utility";
+    let archive = make_valid_archive("hex.factory", kind, (1, 0, 0), 1, &auth);
+    let InstallOutcome::Installed(record) = catalog
+        .install_bytes_with_origin(&archive, PackageOrigin::User, None, &policy, None)
+        .unwrap()
+    else {
+        panic!("install");
+    };
+    let path = dir.0.join(record.generation_rel_dir);
+    let held = dir.0.join("temporarily-moved");
+    assert!(catalog.request_uninstall(kind, (1, 0, 0)).unwrap());
+    let result = catalog.reclaim_pending_removals(|_| {
+        std::fs::rename(&path, &held).unwrap();
+        std::fs::write(&path, b"busy").unwrap();
+        false
+    });
+    assert!(
+        matches!(result, Err(PackageInstallError::Io(_))),
+        "reclaim reported a directory it could not remove as reclaimed"
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), b"busy");
+    std::fs::remove_file(&path).unwrap();
+    std::fs::rename(&held, &path).unwrap();
+    let reopened = DevicePackageCatalog::open_and_recover(&dir.0).unwrap();
+    assert!(
+        reopened
+            .find_exact(kind, (1, 0, 0))
+            .unwrap()
+            .unwrap()
+            .removal_pending
+    );
+    assert_eq!(reopened.reclaim_pending_removals(|_| false).unwrap(), 1);
+    assert!(!path.exists());
+    assert!(reopened.list().unwrap().is_empty());
+}
+
+#[test]
 fn immutable_generation_update_uninstall_quiescence_and_tamper_quarantine() {
     let tmp = TempLib::new("update_uninstall");
     let (policy, auth) = test_policy();
