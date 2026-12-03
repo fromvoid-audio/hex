@@ -65,11 +65,12 @@ pub struct BrowserCollectionPlugin {
     pub cid: [u8; 16],
 }
 
-/// Persisted quick-collection identity, color swatch name, and non-sample members.
+/// Persisted quick-collection identity, color swatch name, visibility flag, and non-sample members.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BrowserCollectionPreference {
     pub name: String,
     pub color: String,
+    pub enabled: bool,
     pub devices: Vec<String>,
     pub plugins: Vec<BrowserCollectionPlugin>,
 }
@@ -480,11 +481,20 @@ fn validate_collections(
         out.push(BrowserCollectionPreference {
             name,
             color,
+            enabled: item.enabled,
             devices,
             plugins,
         });
     }
     Ok(out)
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn is_true(value: &bool) -> bool {
+    *value
 }
 
 fn encode_cid_hex(cid: [u8; 16]) -> String {
@@ -527,6 +537,8 @@ struct StoredCollectionPlugin {
 struct StoredCollectionPreference {
     name: String,
     color: String,
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    enabled: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     devices: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -720,6 +732,7 @@ pub fn load(path: &Path) -> Result<BrowserPlaces, PreferencesError> {
                         Ok(BrowserCollectionPreference {
                             name: item.name,
                             color: item.color,
+                            enabled: item.enabled,
                             devices: item.devices,
                             plugins,
                         })
@@ -794,6 +807,7 @@ pub fn save(path: &Path, places: &BrowserPlaces) -> Result<(), PreferencesError>
                     Ok(StoredCollectionPreference {
                         name: item.name,
                         color: item.color,
+                        enabled: item.enabled,
                         devices: item.devices,
                         plugins,
                     })
@@ -1263,6 +1277,7 @@ mod tests {
                 BrowserCollectionPreference {
                     name: "  Drums ".into(),
                     color: "Amber".into(),
+                    enabled: true,
                     devices: vec![
                         "instrument:hex.synth.basic".into(),
                         "instrument:hex.synth.basic".into(),
@@ -1281,6 +1296,7 @@ mod tests {
                 BrowserCollectionPreference {
                     name: "synths".into(),
                     color: "cyan".into(),
+                    enabled: false,
                     devices: Vec::new(),
                     plugins: Vec::new(),
                 },
@@ -1307,6 +1323,7 @@ mod tests {
                     BrowserCollectionPreference {
                         name: "drums".into(),
                         color: "amber".into(),
+                        enabled: true,
                         devices: vec!["instrument:hex.synth.basic".into()],
                         plugins: vec![BrowserCollectionPlugin {
                             module: vst_path,
@@ -1316,6 +1333,7 @@ mod tests {
                     BrowserCollectionPreference {
                         name: "synths".into(),
                         color: "cyan".into(),
+                        enabled: false,
                         devices: Vec::new(),
                         plugins: Vec::new(),
                     },
@@ -1326,7 +1344,7 @@ mod tests {
         assert_eq!(loaded.sidebar_width(), Some(148));
         assert_eq!(loaded.tags_visible(), Some(false));
 
-        // Older collection entries without `devices`/`plugins` still load cleanly.
+        // Older collection entries without `enabled`/`devices`/`plugins` still load cleanly.
         let legacy = serde_json::json!({
             "version": 1,
             "additional_places": [],
@@ -1341,6 +1359,7 @@ mod tests {
                 [BrowserCollectionPreference {
                     name: "legacy".into(),
                     color: "blue".into(),
+                    enabled: true,
                     devices: Vec::new(),
                     plugins: Vec::new(),
                 }]

@@ -160,6 +160,53 @@ impl EditorView {
     }
 
     fn browser_collections(&self, compact: bool, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
+        let editing = self.browser.layout.collections_editing;
+        let heading = picker_group_heading("collections", compact).when(!compact, |row| {
+            row.child(
+                div()
+                    .id("browser-collections-edit")
+                    .debug_selector(|| "browser-collections-edit".into())
+                    .absolute()
+                    .right_1()
+                    .top_0()
+                    .bottom_0()
+                    .flex()
+                    .items_center()
+                    .px_1()
+                    .cursor_pointer()
+                    .text_size(px(10.0))
+                    .text_color(rgb(theme::color(if editing {
+                        theme::PaletteRole::Primary
+                    } else {
+                        theme::PaletteRole::Muted
+                    })))
+                    .hover(|style| style.text_color(rgb(theme::color(theme::PaletteRole::Text))))
+                    .tooltip(move |_, cx| {
+                        browser_label_tooltip(
+                            if editing {
+                                "finish editing collections"
+                            } else {
+                                "edit collections · enable, disable, or rename up to 8"
+                            },
+                            cx,
+                        )
+                    })
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|view, _, window, cx| {
+                            window.prevent_default();
+                            cx.stop_propagation();
+                            view.browser.layout.collections_editing =
+                                !view.browser.layout.collections_editing;
+                            if !view.browser.layout.collections_editing {
+                                view.browser.layout.collection_rename_input = None;
+                            }
+                            cx.notify();
+                        }),
+                    )
+                    .child(theme::text(if editing { "done" } else { "edit" })),
+            )
+        });
         let mut collections = div()
             .id("browser-collections")
             .debug_selector(|| "browser-collections".into())
@@ -168,8 +215,250 @@ impl EditorView {
             .flex_shrink_0()
             .flex()
             .flex_col()
-            .child(picker_group_heading("collections", compact));
-        for (index, item) in self.browser.layout.collections.iter().enumerate() {
+            .child(heading);
+
+        if editing {
+            for (index, item) in self
+                .browser
+                .layout
+                .collections
+                .iter()
+                .enumerate()
+                .take(MAX_EDITABLE_COLLECTIONS)
+            {
+                let color = item.color;
+                let name = item.name.clone();
+                let enabled = item.enabled;
+                let swatch = div()
+                    .size(px(8.0))
+                    .flex_shrink_0()
+                    .bg(rgb(theme::element_colors(color).accent))
+                    .when(!enabled, |dot| dot.opacity(0.4))
+                    .debug_selector(move || format!("browser-picker-glyph-collection-{index}"));
+                let toggle = div()
+                    .id(("browser-collection-toggle", index))
+                    .debug_selector(move || format!("browser-collection-toggle-{index}"))
+                    .w(px(16.0))
+                    .h(px(PICKER_ROW_HEIGHT))
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .text_xs()
+                    .text_color(rgb(theme::color(if enabled {
+                        theme::PaletteRole::Primary
+                    } else {
+                        theme::PaletteRole::Muted
+                    })))
+                    .tooltip(move |_, cx| {
+                        browser_label_tooltip(
+                            if enabled {
+                                "hide collection from sidebar"
+                            } else {
+                                "show collection in sidebar"
+                            },
+                            cx,
+                        )
+                    })
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |view, _, window, cx| {
+                            window.prevent_default();
+                            cx.stop_propagation();
+                            view.set_browser_collection_enabled(index, !enabled, cx);
+                            cx.notify();
+                        }),
+                    )
+                    .child(theme::text(if enabled { "☑" } else { "☐" }));
+
+                if let Some((renaming_idx, input)) =
+                    self.browser.layout.collection_rename_input.clone()
+                    && renaming_idx == index
+                {
+                    let input_for_keys = input.clone();
+                    collections = collections.child(
+                        picker_row(false, false)
+                            .id(("browser-collection", index))
+                            .debug_selector(move || format!("browser-collection-{index}"))
+                            .px_1()
+                            .child(toggle)
+                            .child(swatch)
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .on_key_down(cx.listener(
+                                        move |view, event: &gpui::KeyDownEvent, window, cx| {
+                                            if event.keystroke.modifiers.modified() {
+                                                return;
+                                            }
+                                            match event.keystroke.key.as_str() {
+                                                "enter" => {
+                                                    let raw =
+                                                        input_for_keys.read(cx).text().to_owned();
+                                                    if let Err(err) = view
+                                                        .rename_browser_collection(index, &raw, cx)
+                                                    {
+                                                        view.browser.places_status =
+                                                            Some(err.into());
+                                                    } else {
+                                                        view.browser.places_status = None;
+                                                        view.browser
+                                                            .layout
+                                                            .collection_rename_input = None;
+                                                        view.browser.results_focus.focus(window);
+                                                    }
+                                                    cx.stop_propagation();
+                                                    cx.notify();
+                                                }
+                                                "escape" => {
+                                                    view.browser.layout.collection_rename_input =
+                                                        None;
+                                                    view.browser.results_focus.focus(window);
+                                                    cx.stop_propagation();
+                                                    cx.notify();
+                                                }
+                                                _ => {}
+                                            }
+                                        },
+                                    ))
+                                    .child(input),
+                            ),
+                    );
+                    continue;
+                }
+
+                collections = collections.child(
+                    picker_row(false, !enabled)
+                        .id(("browser-collection", index))
+                        .debug_selector(move || format!("browser-collection-{index}"))
+                        .px_1()
+                        .on_mouse_down(
+                            MouseButton::Right,
+                            cx.listener(move |view, event: &MouseDownEvent, window, cx| {
+                                view.open_browser_collection_menu(
+                                    index,
+                                    event.position,
+                                    window,
+                                    cx,
+                                );
+                                window.prevent_default();
+                                cx.stop_propagation();
+                            }),
+                        )
+                        .child(toggle)
+                        .child(swatch)
+                        .child(
+                            div()
+                                .id(("browser-collection-rename", index))
+                                .debug_selector(move || {
+                                    format!("browser-collection-rename-{index}")
+                                })
+                                .flex_1()
+                                .min_w_0()
+                                .cursor_pointer()
+                                .tooltip(|_, cx| {
+                                    browser_label_tooltip(
+                                        "click to rename · right-click for color",
+                                        cx,
+                                    )
+                                })
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |view, _, window, cx| {
+                                        window.prevent_default();
+                                        cx.stop_propagation();
+                                        view.perform_browser_collection_action(
+                                            CollectionMenuAction::BeginRename { index },
+                                            window,
+                                            cx,
+                                        );
+                                    }),
+                                )
+                                .child(
+                                    picker_label(name)
+                                        .text_color(rgb(theme::color(if enabled {
+                                            theme::PaletteRole::Text
+                                        } else {
+                                            theme::PaletteRole::Muted
+                                        })))
+                                        .debug_selector(move || {
+                                            format!("browser-picker-label-collection-{index}")
+                                        }),
+                                ),
+                        ),
+                );
+            }
+
+            for (slot_offset, (slot_name, slot_color)) in self
+                .browser
+                .layout
+                .available_preset_collection_slots()
+                .into_iter()
+                .enumerate()
+            {
+                let create_name = slot_name.clone();
+                let tooltip_name = slot_name.clone();
+                collections = collections.child(
+                    picker_row(false, true)
+                        .id(("browser-collection-preset", slot_offset))
+                        .debug_selector(move || format!("browser-collection-preset-{slot_offset}"))
+                        .px_1()
+                        .cursor_pointer()
+                        .tooltip(move |_, cx| {
+                            browser_label_tooltip(format!("enable {tooltip_name} collection"), cx)
+                        })
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |view, _, window, cx| {
+                                window.prevent_default();
+                                cx.stop_propagation();
+                                if let Err(err) =
+                                    view.create_browser_collection(&create_name, slot_color, cx)
+                                {
+                                    view.browser.places_status = Some(err.into());
+                                }
+                                cx.notify();
+                            }),
+                        )
+                        .child(
+                            div()
+                                .w(px(16.0))
+                                .h(px(PICKER_ROW_HEIGHT))
+                                .flex_shrink_0()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_xs()
+                                .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                                .child(theme::text("☐")),
+                        )
+                        .child(
+                            div()
+                                .size(px(8.0))
+                                .flex_shrink_0()
+                                .opacity(0.45)
+                                .bg(rgb(theme::element_colors(slot_color).accent)),
+                        )
+                        .child(
+                            picker_label(slot_name)
+                                .text_color(rgb(theme::color(theme::PaletteRole::Muted))),
+                        ),
+                );
+            }
+            return collections;
+        }
+
+        for (index, item) in self
+            .browser
+            .layout
+            .collections
+            .iter()
+            .enumerate()
+            .filter(|(_, item)| item.enabled)
+            .take(MAX_EDITABLE_COLLECTIONS)
+        {
             let active = self.browser.section == BrowserSection::Collection(index);
             let color = item.color;
             let name = item.name.clone();
