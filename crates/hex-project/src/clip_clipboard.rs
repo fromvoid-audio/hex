@@ -23,6 +23,7 @@ struct Captured {
 #[derive(Clone, Debug)]
 pub struct ClipClipboard {
     clock: ClipboardClock,
+    origin_beat: BeatTime,
     tracks: Vec<TrackId>,
     clips: Vec<Captured>,
     assets: Vec<(AssetId, Asset)>,
@@ -67,6 +68,7 @@ impl Project {
         }
         let mut clipboard = ClipClipboard {
             clock: ClipboardClock::new(self, 0),
+            origin_beat: BeatTime::from_raw(u64::MAX),
             tracks: Vec::new(),
             clips: Vec::new(),
             assets: Vec::new(),
@@ -77,12 +79,13 @@ impl Project {
             .map_err(|_| Invalid("could not reserve clip clipboard"))?;
         let mut origin = u64::MAX;
         let mut seen_assets = std::collections::HashSet::new();
-        let mut origin_beat = BeatTime::from_raw(u64::MAX);
         for track in self.tracks() {
             let before = clipboard.clips.len();
             for clip in track.clips().iter().filter(|c| selected.contains(&c.id())) {
                 origin = origin.min(clip.start());
-                origin_beat = origin_beat.min(self.tempo_map().frame_to_beat(clip.start())?);
+                clipboard.origin_beat = clipboard
+                    .origin_beat
+                    .min(self.tempo_map().frame_to_beat(clip.start())?);
                 self.capture_clip_assets(clip, &mut seen_assets, &mut clipboard.assets)?;
                 clipboard.clips.push(Captured {
                     track: track.id(),
@@ -96,7 +99,7 @@ impl Project {
                 .filter(|c| selected.contains(&c.id()))
             {
                 origin = origin.min(self.tempo_map().beat_to_frame(clip.start())?);
-                origin_beat = origin_beat.min(clip.start());
+                clipboard.origin_beat = clipboard.origin_beat.min(clip.start());
                 clipboard.clips.push(Captured {
                     track: track.id(),
                     offset: clip.start().raw(),
@@ -113,7 +116,7 @@ impl Project {
         for clip in &mut clipboard.clips {
             clip.offset -= match clip.content {
                 Content::Audio(_) => origin,
-                Content::Midi(_) => origin_beat.raw(),
+                Content::Midi(_) => clipboard.origin_beat.raw(),
             };
         }
         Ok(clipboard)
@@ -170,8 +173,13 @@ impl ClipClipboard {
                 return Err(Invalid("copied media no longer matches the project"));
             }
         }
-        // Convert the paste anchor once; each member then offsets in its domain.
-        let anchor_beat = project.tempo_map().frame_to_beat(frame)?;
+        // Multiple beats can round to the same frame. Prefer the authored
+        // anchor when it still projects there under the destination tempo.
+        let anchor_beat = if project.tempo_map().beat_to_frame(self.origin_beat) == Ok(frame) {
+            self.origin_beat
+        } else {
+            project.tempo_map().frame_to_beat(frame)?
+        };
         let mut prepared = Vec::new();
         prepared
             .try_reserve(self.clips.len())
@@ -1033,6 +1041,44 @@ mod tests {
         assert_eq!(destination.clips()[0].start(), frame);
         let pasted = destination.midi_clips().iter().map(|c| c.start()).collect();
         (anchor, pasted)
+    }
+
+    #[test]
+    fn midi_paste_at_the_original_frame_keeps_the_authored_beat() {
+        let (mut editor, _, target, _, midi, _) = fixture();
+        editor
+            .execute(Command::SetTempoPoint {
+                beat: BeatTime::ZERO,
+                tempo: crate::Tempo::new(143_000_000).unwrap(),
+            })
+            .unwrap();
+        let clipboard = Arc::new(editor.project().capture_clips(&[midi]).unwrap());
+        let Content::Midi(original) = &clipboard.clips[0].content else {
+            panic!("MIDI")
+        };
+        let beat = original.start();
+        let frame = editor.project().tempo_map().beat_to_frame(beat).unwrap();
+        assert_ne!(
+            editor.project().tempo_map().frame_to_beat(frame).unwrap(),
+            beat
+        );
+        editor
+            .execute(Command::PasteClips {
+                clipboard,
+                track: target,
+                frame,
+                insert: false,
+            })
+            .unwrap();
+        assert!(
+            editor
+                .project()
+                .track(target)
+                .unwrap()
+                .midi_clips()
+                .iter()
+                .any(|clip| clip.start() == beat)
+        );
     }
 
     #[test]
