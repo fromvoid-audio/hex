@@ -3,6 +3,7 @@ use super::*;
 use hex_library::catalog::{SampleCatalog, ScanControl, scan_samples_with};
 use std::sync::atomic::{AtomicBool, Ordering};
 
+mod persistence;
 mod state;
 pub(super) use state::{ResultsMode, SampleBrowser};
 
@@ -157,8 +158,10 @@ impl EditorView {
                     return;
                 }
             }
-            let Ok(previous) = this.update(cx, |view, _| view.browser.samples.catalog.clone())
-            else {
+            let Ok((previous, write)) = this.update(cx, |view, _| {
+                let samples = &mut view.browser.samples;
+                (samples.catalog.clone(), samples.writes.reserve())
+            }) else {
                 return;
             };
             let scan_roots = roots.clone();
@@ -182,7 +185,7 @@ impl EditorView {
                     let saved = if scan.cancelled || cancel.load(Ordering::Relaxed) {
                         Ok(false)
                     } else if let Some(path) = database.as_deref() {
-                        scan.catalog.save(path)
+                        write.and_then(|write| write.save(&scan.catalog, path, Some(&cancel)))
                     } else {
                         Ok(false)
                     };
@@ -299,6 +302,11 @@ impl EditorView {
     }
 
     pub(super) fn persist_sample_catalog(&mut self, cx: &mut Context<Self>) {
+        // The scan's snapshot predates this edit. Its completion will rescan
+        // using the updated tags and collections instead of installing stale ones.
+        if let Some((_, cancel)) = &self.browser.samples.scanning {
+            cancel.store(true, Ordering::Relaxed);
+        }
         let Some(database) = self
             .browser
             .preferences_path
@@ -308,6 +316,7 @@ impl EditorView {
             return;
         };
         let snapshot = self.browser.samples.catalog.clone();
+        let write = self.browser.samples.writes.reserve();
         #[cfg(test)]
         let test_environment = Arc::clone(&self.test_environment);
         let this = cx.entity().downgrade();
@@ -317,7 +326,7 @@ impl EditorView {
                 .spawn(async move {
                     #[cfg(test)]
                     let _test_environment = test_environment;
-                    snapshot.save(&database)
+                    write.and_then(|write| write.save(&snapshot, &database, None))
                 })
                 .await;
             if let Err(error) = result {
