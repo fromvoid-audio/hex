@@ -9,6 +9,7 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 mod console;
+pub(crate) use console::console_midi_clip;
 pub(crate) mod streamed;
 pub use streamed::{StreamedBounceRequest, StreamedBouncer};
 static NEXT_JOB: AtomicU64 = AtomicU64::new(0);
