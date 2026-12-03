@@ -32,6 +32,21 @@ impl EditorView {
             && !self.has_foreground_overlay()
     }
 
+    /// True when keyboard focus resides in `EditorView` or in a mounted sibling
+    /// device overlay hosted under [`EditorWindowRoot`].
+    pub(in crate::editor) fn contains_focused_surface(
+        &self,
+        window: &Window,
+        cx: &gpui::App,
+    ) -> bool {
+        self.focus.contains_focused(window, cx)
+            || (self.uses_sibling_playback_overlay()
+                && self
+                    .playback_subviews
+                    .device_overlays_focus
+                    .contains_focused(window, cx))
+    }
+
     pub(in crate::editor) fn refresh_sibling_overlay_flag(&self) {
         self.playback_subviews
             .use_sibling_overlay

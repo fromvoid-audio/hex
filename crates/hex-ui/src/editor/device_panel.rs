@@ -335,6 +335,22 @@ pub(in crate::editor) fn has_mounted_eq8_and_meter_for_test(
 }
 
 #[cfg(all(test, feature = "ui-test-support"))]
+pub(in crate::editor) fn eq_graph_for_test(
+    view: &EditorView,
+    device: DeviceId,
+) -> Entity<hex_widgets::ResponseGraph> {
+    eq_panel::graph_for_test(view, device)
+}
+
+#[cfg(all(test, feature = "ui-test-support"))]
+pub(in crate::editor) fn eq8_graph_for_test(
+    view: &EditorView,
+    device: DeviceId,
+) -> Entity<hex_widgets::ResponseGraph> {
+    view.device_panel.eq8_graphs[&device].entity.clone()
+}
+
+#[cfg(all(test, feature = "ui-test-support"))]
 pub(in crate::editor) fn install_spectrum_test_channel(
     view: &mut EditorView,
 ) -> hex_audio::spectrum_target::SpectrumTargetCallback {

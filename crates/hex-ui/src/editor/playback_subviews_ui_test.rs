@@ -1049,6 +1049,490 @@ fn hovered_device_meter_and_eq8_spectrum_do_not_rerender_editor_view(cx: &mut Te
     );
 }
 
+#[gpui::test]
+fn hosted_eq_node_drag_spacebar_holds_position_and_toggles_play(cx: &mut TestAppContext) {
+    use gpui::Focusable;
+    use hex_devices::eq::{EQ_TYPE_ID, EqState, Node, NodeId};
+    use hex_session::service::Request;
+
+    cx.update(crate::editor::bind_editor_keys);
+    let bootstrap = cx.add_window(|_, _| Empty);
+    let handle: AnyWindowHandle = *bootstrap;
+    let editor = cx
+        .update_window(handle, |_, window, cx| {
+            let service = Service::new(48_000, 32, 8_000_000).expect("disposable test service");
+            let root = window.replace_root(cx, |window, cx| {
+                let editor = cx.new(|cx| {
+                    EditorView::new(
+                        window,
+                        cx,
+                        service,
+                        Err("hosted eq drag spacebar test".into()),
+                    )
+                });
+                EditorWindowRoot::new(editor, cx)
+            });
+            root.read(cx).editor()
+        })
+        .expect("hosted root window");
+    let pump_until = |editor: &Entity<EditorView>,
+                      cx: &mut TestAppContext,
+                      ready: &dyn Fn(&EditorView) -> bool| {
+        let deadline = crate::test_wait::hang_deadline();
+        loop {
+            editor.update(cx, |view, cx| view.tick(cx));
+            cx.run_until_parked();
+            if editor.read_with(cx, |view, _| ready(view)) {
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "hosted eq fixture did not settle"
+            );
+            std::thread::yield_now();
+        }
+    };
+    let settled = |view: &EditorView| {
+        !view.settings.playback.loading
+            && view.worker_requests_pending == 0
+            && view.pending_requests.is_empty()
+            && view.device_panel.gesture.snapshot().is_none()
+            && view.device_panel.gesture_barriers.is_empty()
+    };
+    pump_until(&editor, cx, &|view| view.state.is_some() && settled(view));
+    let mut eq_state = EqState::default();
+    let node_id = NodeId::new(1).unwrap();
+    eq_state
+        .add(Node::new(node_id, 1000.0, 0.0, 0).unwrap())
+        .unwrap();
+    let encoded_eq = eq_state.encode().unwrap();
+    editor.update(cx, |view, _| {
+        assert!(view.enqueue(Request::Edit(Command::InsertTrackWithDevice {
+            name: "hosted eq".into(),
+            before_track: None,
+            slot: hex_project::TrackDeviceSlot::Effect,
+            state: encoded_eq.clone(),
+        })));
+    });
+    pump_until(&editor, cx, &|view| {
+        settled(view)
+            && view
+                .state
+                .as_ref()
+                .is_some_and(|state| state.project.tracks().len() == 1)
+    });
+    let (track, device) = editor.read_with(cx, |view, _| {
+        let track = &view.state.as_ref().unwrap().project.tracks()[0];
+        (track.id(), track.devices()[0].id())
+    });
+    editor.update(cx, |view, cx| {
+        view.selected_track = Some(track);
+        view.audio_detail.clip_view_open = true;
+        view.device_panel.active = true;
+        view.mode = EditorMode::Arrangement;
+        cx.notify();
+    });
+
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.update(|window, _| window.activate_window());
+    visual.simulate_resize(size(px(1400.0), px(800.0)));
+    visual.run_until_parked();
+
+    assert!(
+        editor.read_with(&visual, |view, _| view.uses_sibling_playback_overlay()),
+        "EditorWindowRoot must host EQ ResponseGraph in the sibling overlay"
+    );
+    let graph = editor.read_with(&visual, |view, _| {
+        crate::editor::device_panel::eq_graph_for_test(view, device)
+    });
+    let plot_bounds = graph
+        .read_with(&visual, |graph, _| graph.plot_bounds())
+        .expect("mounted EQ plot bounds");
+    let before_pos = graph
+        .read_with(&visual, |graph, _| graph.node_position(node_id.value()))
+        .expect("authored EQ node position");
+    let to_screen = |pos: [f32; 2]| {
+        point(
+            plot_bounds.left() + plot_bounds.size.width * pos[0],
+            plot_bounds.top() + plot_bounds.size.height * (1.0 - pos[1]),
+        )
+    };
+    let start_screen = to_screen(before_pos);
+    let target_pos = [0.72_f32, 0.74_f32];
+    let target_screen = to_screen(target_pos);
+
+    visual.simulate_mouse_down(start_screen, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(target_screen, Some(MouseButton::Left), Modifiers::default());
+    visual.run_until_parked();
+
+    let key = editor.read_with(&visual, |view, _| {
+        assert!(view.test_probes.last_transport_command.is_none());
+        view.device_panel
+            .gesture
+            .snapshot()
+            .expect("active EQ pair drag gesture")
+            .key
+    });
+    assert!(
+        graph.read_with(&visual, |graph, _| graph.is_dragging()),
+        "EQ graph must be dragging before Spacebar"
+    );
+
+    // Press Spacebar while holding the dragged node.
+    visual.simulate_keystrokes("space");
+    // Flush multiple completed frames so any delayed focus blur / cancel runs.
+    for _ in 0..4 {
+        editor.update(&mut visual, |view, cx| view.tick(cx));
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            window.draw(cx).clear();
+        });
+    }
+
+    editor.read_with(&visual, |view, _| {
+        assert!(
+            matches!(
+                view.test_probes.last_transport_command,
+                Some(hex_engine::PlaybackCommand::PlayFrom(_))
+            ),
+            "Spacebar during hosted EQ drag must toggle play: {:?}",
+            view.test_probes.last_transport_command
+        );
+        assert_eq!(
+            view.device_panel.gesture.snapshot().map(|s| s.key),
+            Some(key),
+            "Spacebar must not cancel the active EQ device gesture"
+        );
+    });
+    visual.update(|window, cx| {
+        assert!(
+            graph.read(cx).focus_handle(cx).is_focused(window),
+            "EQ ResponseGraph must retain focus on Spacebar"
+        );
+        assert!(
+            graph.read(cx).is_dragging(),
+            "EQ ResponseGraph must remain dragging after Spacebar"
+        );
+        let held_pos = graph
+            .read(cx)
+            .node_position(node_id.value())
+            .expect("held EQ node position");
+        assert!(
+            (held_pos[0] - target_pos[0]).abs() < 0.01
+                && (held_pos[1] - target_pos[1]).abs() < 0.01,
+            "EQ node jumped back after Spacebar: got {held_pos:?}, expected ~{target_pos:?}"
+        );
+    });
+
+    // Key repeat (`is_held: true`) while the sibling EQ graph is focused must not
+    // re-trigger TogglePlay.
+    editor.update(&mut visual, |view, _| {
+        view.test_probes.last_transport_command = None;
+    });
+    visual.update(|window, cx| {
+        window.dispatch_input(
+            gpui::PlatformInput::KeyDown(gpui::KeyDownEvent {
+                keystroke: gpui::Keystroke::parse("space").unwrap(),
+                is_held: true,
+            }),
+            cx,
+        );
+    });
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert!(
+            view.test_probes.last_transport_command.is_none(),
+            "held Spacebar repeat must not re-toggle playback"
+        );
+    });
+
+    // Releasing the pointer commits the dragged position permanently.
+    visual.simulate_mouse_up(target_screen, MouseButton::Left, Modifiers::default());
+    let deadline = crate::test_wait::hang_deadline();
+    loop {
+        editor.update(&mut visual, |view, cx| view.tick(cx));
+        visual.run_until_parked();
+        if editor.read_with(&visual, |view, _| settled(view)) {
+            break;
+        }
+        assert!(Instant::now() < deadline, "EQ commit did not settle");
+        std::thread::yield_now();
+    }
+    let committed = editor.read_with(&visual, |view, _| {
+        let state = view
+            .state
+            .as_ref()
+            .unwrap()
+            .project
+            .device(device)
+            .unwrap()
+            .state();
+        assert_eq!(state.type_id(), EQ_TYPE_ID);
+        EqState::decode(state).unwrap()
+    });
+    let committed_node = committed.node(node_id).unwrap();
+    assert!(
+        (committed_node.frequency_hz - 1000.0).abs() > 200.0 && committed_node.gain_db > 5.0,
+        "committed EQ node must retain dragged position: {committed_node:?}"
+    );
+
+    // Double-click creating a second node and holding it while pressing
+    // Spacebar must also keep the new node at its dragged position and commit.
+    let create_start = to_screen([0.28, 0.35]);
+    let create_end = to_screen([0.36, 0.25]);
+    visual.simulate_click(create_start, Modifiers::default());
+    visual.simulate_event(gpui::MouseDownEvent {
+        button: MouseButton::Left,
+        position: create_start,
+        modifiers: Modifiers::default(),
+        click_count: 2,
+        first_mouse: false,
+    });
+    visual.simulate_mouse_move(create_end, Some(MouseButton::Left), Modifiers::default());
+    visual.run_until_parked();
+    let creation_key = editor.read_with(&visual, |view, _| {
+        view.device_panel
+            .gesture
+            .snapshot()
+            .expect("active EQ creation gesture")
+            .key
+    });
+    editor.update(&mut visual, |view, _| {
+        view.test_probes.last_transport_command = None;
+    });
+    visual.simulate_keystrokes("space");
+    for _ in 0..4 {
+        editor.update(&mut visual, |view, cx| view.tick(cx));
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            window.draw(cx).clear();
+        });
+    }
+    editor.read_with(&visual, |view, _| {
+        assert!(matches!(
+            view.test_probes.last_transport_command,
+            Some(hex_engine::PlaybackCommand::PlayFrom(_))
+        ));
+        assert_eq!(
+            view.device_panel.gesture.snapshot().map(|s| s.key),
+            Some(creation_key),
+            "Spacebar must not cancel an active EQ creation drag"
+        );
+    });
+    visual.simulate_mouse_up(create_end, MouseButton::Left, Modifiers::default());
+    let deadline = crate::test_wait::hang_deadline();
+    loop {
+        editor.update(&mut visual, |view, cx| view.tick(cx));
+        visual.run_until_parked();
+        if editor.read_with(&visual, |view, _| settled(view)) {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "EQ creation commit did not settle"
+        );
+        std::thread::yield_now();
+    }
+    let after_create = editor.read_with(&visual, |view, _| {
+        let state = view
+            .state
+            .as_ref()
+            .unwrap()
+            .project
+            .device(device)
+            .unwrap()
+            .state();
+        EqState::decode(state).unwrap()
+    });
+    assert_eq!(
+        after_create.nodes.len(),
+        2,
+        "created EQ node must commit after Spacebar during held drag"
+    );
+}
+
+#[gpui::test]
+fn hosted_eq8_drag_and_orphaned_focus_spacebar_behavior(cx: &mut TestAppContext) {
+    use gpui::Focusable;
+    use hex_session::service::Request;
+
+    cx.update(crate::editor::bind_editor_keys);
+    let bootstrap = cx.add_window(|_, _| Empty);
+    let handle: AnyWindowHandle = *bootstrap;
+    let editor = cx
+        .update_window(handle, |_, window, cx| {
+            let service = Service::new(48_000, 32, 8_000_000).expect("disposable test service");
+            let root = window.replace_root(cx, |window, cx| {
+                let editor = cx.new(|cx| {
+                    EditorView::new(
+                        window,
+                        cx,
+                        service,
+                        Err("hosted eq8 drag spacebar test".into()),
+                    )
+                });
+                EditorWindowRoot::new(editor, cx)
+            });
+            root.read(cx).editor()
+        })
+        .expect("hosted root window");
+    let settled = |view: &EditorView| {
+        !view.settings.playback.loading
+            && view.worker_requests_pending == 0
+            && view.pending_requests.is_empty()
+            && view.device_panel.gesture.snapshot().is_none()
+            && view.device_panel.gesture_barriers.is_empty()
+    };
+    let deadline = crate::test_wait::hang_deadline();
+    loop {
+        editor.update(cx, |view, cx| view.tick(cx));
+        cx.run_until_parked();
+        if editor.read_with(cx, |view, _| view.state.is_some() && settled(view)) {
+            break;
+        }
+        assert!(Instant::now() < deadline, "hosted eq8 fixture did not open");
+        std::thread::yield_now();
+    }
+    let eq8_state = hex_engine::default_native_device_state(hex_devices::eq8::EQ8_TYPE_ID).unwrap();
+    editor.update(cx, |view, _| {
+        assert!(view.enqueue(Request::Edit(Command::InsertTrackWithDevice {
+            name: "hosted eq8".into(),
+            before_track: None,
+            slot: hex_project::TrackDeviceSlot::Effect,
+            state: eq8_state,
+        })));
+    });
+    let deadline = crate::test_wait::hang_deadline();
+    loop {
+        editor.update(cx, |view, cx| view.tick(cx));
+        cx.run_until_parked();
+        if editor.read_with(cx, |view, _| {
+            settled(view)
+                && view
+                    .state
+                    .as_ref()
+                    .is_some_and(|state| state.project.tracks().len() == 1)
+        }) {
+            break;
+        }
+        assert!(Instant::now() < deadline, "eq8 track did not insert");
+        std::thread::yield_now();
+    }
+    let (track, device) = editor.read_with(cx, |view, _| {
+        let track = &view.state.as_ref().unwrap().project.tracks()[0];
+        (track.id(), track.devices()[0].id())
+    });
+    editor.update(cx, |view, cx| {
+        view.selected_track = Some(track);
+        view.audio_detail.clip_view_open = true;
+        view.device_panel.active = true;
+        view.mode = EditorMode::Arrangement;
+        cx.notify();
+    });
+
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.update(|window, _| window.activate_window());
+    visual.simulate_resize(size(px(1400.0), px(800.0)));
+    visual.run_until_parked();
+
+    assert!(editor.read_with(&visual, |view, _| view.uses_sibling_playback_overlay()));
+    let graph = editor.read_with(&visual, |view, _| {
+        crate::editor::device_panel::eq8_graph_for_test(view, device)
+    });
+    let plot_bounds = graph
+        .read_with(&visual, |graph, _| graph.plot_bounds())
+        .expect("mounted EQ8 plot bounds");
+    // Band 1 (node id 1) is enabled by default in EQ8.
+    let before_pos = graph
+        .read_with(&visual, |graph, _| graph.node_position(1))
+        .expect("EQ8 band 1 position");
+    let to_screen = |pos: [f32; 2]| {
+        point(
+            plot_bounds.left() + plot_bounds.size.width * pos[0],
+            plot_bounds.top() + plot_bounds.size.height * (1.0 - pos[1]),
+        )
+    };
+    let start_screen = to_screen(before_pos);
+    let target_pos = [
+        (before_pos[0] + 0.14).min(0.85),
+        (before_pos[1] + 0.18).min(0.85),
+    ];
+    let target_screen = to_screen(target_pos);
+
+    visual.simulate_mouse_down(start_screen, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(target_screen, Some(MouseButton::Left), Modifiers::default());
+    visual.run_until_parked();
+
+    let key = editor.read_with(&visual, |view, _| {
+        view.device_panel
+            .gesture
+            .snapshot()
+            .expect("active EQ8 drag gesture")
+            .key
+    });
+    visual.simulate_keystrokes("space");
+    for _ in 0..4 {
+        editor.update(&mut visual, |view, cx| view.tick(cx));
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            window.draw(cx).clear();
+        });
+    }
+    editor.read_with(&visual, |view, _| {
+        assert!(matches!(
+            view.test_probes.last_transport_command,
+            Some(hex_engine::PlaybackCommand::PlayFrom(_))
+        ));
+        assert_eq!(
+            view.device_panel.gesture.snapshot().map(|s| s.key),
+            Some(key),
+            "Spacebar must not cancel the active EQ8 gesture"
+        );
+    });
+    visual.update(|window, cx| {
+        assert!(graph.read(cx).focus_handle(cx).is_focused(window));
+        assert!(graph.read(cx).is_dragging());
+        let held_pos = graph.read(cx).node_position(1).unwrap();
+        assert!(
+            (held_pos[0] - target_pos[0]).abs() < 0.02
+                && (held_pos[1] - target_pos[1]).abs() < 0.02,
+            "EQ8 band jumped back after Spacebar: got {held_pos:?}, expected ~{target_pos:?}"
+        );
+    });
+    visual.simulate_mouse_up(target_screen, MouseButton::Left, Modifiers::default());
+    let deadline = crate::test_wait::hang_deadline();
+    loop {
+        editor.update(&mut visual, |view, cx| view.tick(cx));
+        visual.run_until_parked();
+        if editor.read_with(&visual, |view, _| settled(view)) {
+            break;
+        }
+        assert!(Instant::now() < deadline, "EQ8 commit did not settle");
+        std::thread::yield_now();
+    }
+
+    // When focus is orphaned (no mounted editor or sibling overlay focused),
+    // Spacebar must still restore EditorView focus and toggle playback.
+    let orphaned = visual.update(|_, cx| cx.focus_handle());
+    visual.update(|window, _| orphaned.focus(window));
+    editor.update(&mut visual, |view, _| {
+        view.test_probes.last_transport_command = None;
+    });
+    visual.run_until_parked();
+    visual.simulate_keystrokes("space");
+    visual.run_until_parked();
+    visual.update(|window, cx| {
+        assert!(
+            editor.read(cx).focus.is_focused(window),
+            "orphaned focus must still restore EditorView focus on Spacebar"
+        );
+        assert!(matches!(
+            editor.read(cx).test_probes.last_transport_command,
+            Some(hex_engine::PlaybackCommand::PlayFrom(_))
+        ));
+    });
+}
+
 #[cfg(target_os = "windows")]
 #[gpui::test]
 fn windows_header_drag_does_not_prevent_default_and_retains_control_hitboxes_across_cached_replay(

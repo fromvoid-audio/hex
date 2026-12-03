@@ -396,18 +396,43 @@ impl Render for ArrangementEditCursorView {
 /// and `DeviceMeterView` hover-decay meters) so 60 Hz entity notifications
 /// never mark ancestor `EditorView` dirty in GPUI's view tree.
 pub(in crate::editor) struct DeviceOverlaysView {
+    editor: WeakEntity<EditorView>,
     slots: Rc<RefCell<PlaybackOverlaySlots>>,
+    focus: gpui::FocusHandle,
 }
 
 impl DeviceOverlaysView {
-    pub(super) fn new(slots: Rc<RefCell<PlaybackOverlaySlots>>) -> Self {
-        Self { slots }
+    pub(super) fn new(
+        editor: WeakEntity<EditorView>,
+        slots: Rc<RefCell<PlaybackOverlaySlots>>,
+        focus: gpui::FocusHandle,
+    ) -> Self {
+        Self {
+            editor,
+            slots,
+            focus,
+        }
     }
 }
 
 impl Render for DeviceOverlaysView {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let mut container = div().absolute().inset_0();
+        let editor = self.editor.clone();
+        // Track a non-tab-stop container focus handle so EditorView recognizes
+        // focused sibling ResponseGraphs as mounted editor surfaces and routes
+        // Spacebar transport toggles without blurring an active drag.
+        let mut container = div()
+            .absolute()
+            .inset_0()
+            .track_focus(&self.focus)
+            .capture_key_down(move |event: &gpui::KeyDownEvent, window, cx| {
+                let handled = editor
+                    .update(cx, |view, cx| view.handle_space_key_down(event, window, cx))
+                    .unwrap_or(false);
+                if handled {
+                    cx.stop_propagation();
+                }
+            });
         let Ok(slots) = self.slots.try_borrow() else {
             return container;
         };

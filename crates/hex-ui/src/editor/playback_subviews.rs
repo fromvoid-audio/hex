@@ -271,6 +271,7 @@ pub(super) struct PlaybackSubviews {
     pub(super) audio_detail_playhead: Entity<AudioDetailPlayheadView>,
     pub(super) focal_headers: Entity<FocalHeadersView>,
     pub(super) live_meters: Entity<LiveMetersView>,
+    pub(super) device_overlays_focus: gpui::FocusHandle,
     pub(super) overlay: Entity<PlaybackOverlayView>,
     tick_activity: Cell<bool>,
 }
@@ -281,8 +282,13 @@ impl PlaybackSubviews {
         let use_sibling_overlay = Rc::new(Cell::new(false));
         let position_readout = cx
             .new(|_| TransportReadoutView::new(Rc::clone(&slots), Rc::clone(&use_sibling_overlay)));
-        let cpu_meter = cx
-            .new(|_| CpuMeterView::new(editor, Rc::clone(&slots), Rc::clone(&use_sibling_overlay)));
+        let cpu_meter = cx.new(|_| {
+            CpuMeterView::new(
+                editor.clone(),
+                Rc::clone(&slots),
+                Rc::clone(&use_sibling_overlay),
+            )
+        });
         let output_meter =
             cx.new(|_| OutputMeterView::new(Rc::clone(&slots), Rc::clone(&use_sibling_overlay)));
         let arrangement_edit_cursor = cx.new(|_| ArrangementEditCursorView::new(Rc::clone(&slots)));
@@ -291,7 +297,10 @@ impl PlaybackSubviews {
         let audio_detail_playhead = cx.new(|_| AudioDetailPlayheadView::new(Rc::clone(&slots)));
         let focal_headers = cx.new(|_| FocalHeadersView::new(Rc::clone(&slots)));
         let live_meters = cx.new(|_| LiveMetersView::new(Rc::clone(&slots)));
-        let device_overlays = cx.new(|_| DeviceOverlaysView::new(Rc::clone(&slots)));
+        let device_overlays_focus = cx.focus_handle();
+        let device_overlays = cx.new(|_| {
+            DeviceOverlaysView::new(editor, Rc::clone(&slots), device_overlays_focus.clone())
+        });
         let overlay = cx.new(|_| PlaybackOverlayView {
             position_readout: position_readout.clone(),
             cpu_meter: cpu_meter.clone(),
@@ -318,6 +327,7 @@ impl PlaybackSubviews {
             audio_detail_playhead,
             focal_headers,
             live_meters,
+            device_overlays_focus,
             overlay,
             tick_activity: Cell::new(false),
         }

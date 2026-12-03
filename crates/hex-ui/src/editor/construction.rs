@@ -372,7 +372,7 @@ impl EditorView {
             if event.keystroke.key == "space"
                 && event.keystroke.modifiers == gpui::Modifiers::default()
                 && let Some(entity) = keyboard_entity.upgrade()
-                && !entity.read(cx).focus.contains_focused(window, cx)
+                && !entity.read(cx).contains_focused_surface(window, cx)
                 && !event.context_stack.iter().any(|context| {
                     context.contains("hex_text_editing")
                         || context.contains("hex_text_input")
