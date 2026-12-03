@@ -540,28 +540,25 @@ impl EditorView {
 
     pub(super) fn has_resident_vst3(&self) -> bool {
         self.audio_pub.document_audio_mode == hex_session::DocumentAudioMode::Resident
-            && self.state.as_ref().is_some_and(|state| {
-                state
-                    .project
-                    .automation_devices()
-                    .any(|device| device.state().type_id().as_str() == Ok("hex.vst3"))
-            })
+            && self
+                .state
+                .as_ref()
+                .is_some_and(|state| state.playback_requires_plugin_profile())
     }
 
     /// Whether the project has any VST3 device bound to the ordinary audio
     /// graph (both `Resident` and ordinary-owned `VerifiedStreaming` projects
     /// where `RestoreStoppedPlayback` renews and reactivates VST3 endpoints).
     pub(super) fn has_live_vst3_for_restore(&self) -> bool {
-        self.state.as_ref().is_some_and(|state| {
-            state
-                .project
-                .automation_devices()
-                .any(|device| device.state().type_id().as_str() == Ok("hex.vst3"))
-        }) && self.audio_status().is_some_and(|status| {
-            status.applied_audio_source().is_none()
-                && (self.audio_pub.document_audio_mode == hex_session::DocumentAudioMode::Resident
-                    || status.native_effect_source().is_some())
-        })
+        self.state
+            .as_ref()
+            .is_some_and(|state| state.playback_requires_plugin_profile())
+            && self.audio_status().is_some_and(|status| {
+                status.applied_audio_source().is_none()
+                    && (self.audio_pub.document_audio_mode
+                        == hex_session::DocumentAudioMode::Resident
+                        || status.native_effect_source().is_some())
+            })
     }
 
     pub(super) fn holds_stopped_vst3_requests(&self) -> bool {
