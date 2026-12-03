@@ -197,13 +197,8 @@ struct Clipboard {
 fn retained_events(clip: &hex_project::Clip, path: &[u64]) -> Option<hex_project::AudioEvents> {
     let mut clip = clip.clone();
     for source in path {
-        let events = clip.editable_audio_events().ok()?;
-        clip = events
-            .sources
-            .iter()
-            .find(|root| root.id == *source)?
-            .clip
-            .clone();
+        let events = clip.editable_audio_events_view().ok()?;
+        clip = events.retained_source(*source)?.clip.clone();
     }
     clip.editable_audio_events().ok()
 }
