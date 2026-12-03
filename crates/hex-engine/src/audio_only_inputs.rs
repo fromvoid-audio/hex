@@ -408,25 +408,34 @@ impl OwnedAudioInputs {
         {
             return Err(AudioStorageError::ReservationExceeded);
         }
-        let mut allocation_count = 0_usize;
-        for (index, (_, source)) in sources.iter().enumerate() {
-            if !sources[..index]
-                .iter()
-                .any(|(_, old)| crate::audio_input_storage::same(old, source))
-            {
-                allocation_count = allocation_count
-                    .checked_add(match &source.kind {
-                        SourceKind::Resident(_) => 2,
-                        SourceKind::Streamed(_) => 1,
-                    })
-                    .ok_or(AudioStorageError::Overflow)?;
+        // If every source fits independently, sharing can only reduce the
+        // charge. Only a tighter budget requires comparing allocation owners.
+        let allocation_items = |source: &OwnedAudioSource| match &source.kind {
+            SourceKind::Resident(_) => 2,
+            SourceKind::Streamed(_) => 1,
+        };
+        let independent = sources
+            .iter()
+            .try_fold(reservation.allocation_items, |left, (_, source)| {
+                left.checked_sub(allocation_items(source))
+            });
+        if independent.is_none() {
+            let mut remaining = reservation.allocation_items;
+            for (index, (_, source)) in sources.iter().enumerate() {
+                if !sources[..index]
+                    .iter()
+                    .any(|(_, old)| crate::audio_input_storage::same(old, source))
+                {
+                    remaining = remaining
+                        .checked_sub(allocation_items(source))
+                        .ok_or(AudioStorageError::Capacity)?;
+                }
             }
         }
-        if sources.len() > reservation.handle_obligations
-            || allocation_count > reservation.allocation_items
-        {
-            return Err(AudioStorageError::Capacity);
-        }
+
+        // Raw assets usually arrive in ID order. Only an ID inside the
+        // previously seen range can duplicate an earlier entry.
+        let mut seen: Option<(AssetId, AssetId)> = None;
         for (index, (id, source)) in sources.iter().enumerate() {
             let derived = match &source.kind {
                 SourceKind::Streamed(metadata) if !metadata.key().is_raw() => Some(metadata),
@@ -464,8 +473,16 @@ impl OwnedAudioInputs {
                 if sources[..index].iter().any(|(previous, source)| {
                     previous == id && matches!(&source.kind, SourceKind::Streamed(old) if old.key() == metadata.key())
                 }) { return Err(AudioStorageError::DuplicateAsset); }
-            } else if sources[..index].iter().any(|(previous, _)| previous == id) {
-                return Err(AudioStorageError::DuplicateAsset);
+            } else if let Some((low, high)) = &mut seen {
+                if *id < *low {
+                    *low = *id;
+                } else if *id > *high {
+                    *high = *id;
+                } else if sources[..index].iter().any(|(previous, _)| previous == id) {
+                    return Err(AudioStorageError::DuplicateAsset);
+                }
+            } else {
+                seen = Some((*id, *id));
             }
         }
         // These are only actual BANK container observations, never complete
@@ -1230,6 +1247,34 @@ mod tests {
             "hex audio bank evidence: bank_duplicate_and_bytes; supported-controls=completed"
         );
     }
+    #[test]
+    fn tight_allocation_limit_admits_only_real_sharing() {
+        if !constructor_supported("tight_bank") {
+            return;
+        }
+        let ids = ids();
+        let make = || {
+            OwnedAudioSource::try_resident(48_000, vec![[0.5; 2]; 8])
+                .ok()
+                .unwrap()
+        };
+        let mut limit = reservation();
+        limit.allocation_items = 2;
+        let mut sources = vec![(ids[1], make()), (ids[0], make())];
+        let mut destination = None;
+        assert_eq!(
+            OwnedAudioInputs::try_new_in_place(&mut sources, limit, &mut destination),
+            Err(AudioStorageError::Capacity)
+        );
+        let SourceKind::Resident(first) = &sources[0].1.kind else {
+            panic!("resident fixture")
+        };
+        sources[1].1.kind = SourceKind::Resident(first.clone());
+        OwnedAudioInputs::try_new_in_place(&mut sources, limit, &mut destination).unwrap();
+        assert_eq!(destination.unwrap().owning_handle_count(), 2);
+        eprintln!("hex audio bank evidence: tight_bank; supported-controls=completed");
+    }
+
     #[test]
     fn typed_bank_data_dedups_allocations_never_handles_and_commit_invalidates_old_tokens() {
         if !constructor_supported("typed_bank_data") {
