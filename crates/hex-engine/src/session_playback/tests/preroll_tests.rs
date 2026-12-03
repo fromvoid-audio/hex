@@ -792,6 +792,30 @@ fn section_loop_preroll_starts_canonical_loop_with_empty_device_history() {
 }
 
 #[test]
+fn section_tempo_reuses_only_an_enabled_loop_with_both_matching_endpoints() {
+    let source = project_at_tempo(0.7, 0, 1 << 32, Tempo::new(123_000_000).unwrap());
+    let mut snapshot = source.snapshot();
+    let canonical = LoopRegion::new(0, 23_415, true).unwrap();
+    snapshot.loop_region = Some(canonical);
+    let prepared = revision(
+        &Project::from_legacy_snapshot(snapshot).unwrap(),
+        Arc::new(hex_devices::SineTable::new()),
+    );
+    let inventory = prepared.session();
+    for region in [
+        canonical,
+        LoopRegion::new(1, 23_415, true).unwrap(),
+        LoopRegion::new(0, 23_416, true).unwrap(),
+        LoopRegion::new(0, 23_415, false).unwrap(),
+    ] {
+        assert_eq!(
+            inventory.section_tempo(region),
+            PreparedPeriodicSessionTempo::prepare(inventory.timing(), region)
+        );
+    }
+}
+
+#[test]
 fn section_loop_readmits_rounded_timing_without_rebuilding_note_resources() {
     thread::Builder::new().stack_size(8 * 1024 * 1024).spawn(|| {
         let source = project_at_tempo(0.7, 0, 1 << 32, Tempo::new(123_000_000).unwrap());

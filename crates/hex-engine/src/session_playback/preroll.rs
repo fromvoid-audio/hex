@@ -76,7 +76,9 @@ impl SessionPlayback {
         revision: &PreparedRevision,
         region: hex_project::LoopRegion,
     ) -> Result<usize, SessionPlaybackError> {
-        let periodic = PreparedPeriodicSessionTempo::prepare(revision.session().timing(), region)
+        let periodic = revision
+            .session()
+            .section_tempo(region)
             .map_err(SessionPlaybackError::SessionTempoUnavailable)?;
         let rate = crate::MidiTiming::max_micro_bpm(&periodic.view(revision.session().timing()));
         let (retained, scratch) = revision
