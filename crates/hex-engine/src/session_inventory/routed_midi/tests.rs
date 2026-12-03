@@ -114,6 +114,23 @@ fn routed_session_templates_use_destination_instruments_and_keep_source_occurren
         .unwrap();
     let prepared =
         PreparedSessionInventory::prepare(editor.project(), Arc::clone(&table), None).unwrap();
+    let admitted = prepared
+        .prepare_section_admission(prepared.source_admission_max_micro_bpm + 1, usize::MAX)
+        .unwrap()
+        .unwrap();
+    // The muted origin contributes no voices. Each receiving instrument owns
+    // the work of its actual routed source at the newly admitted rate.
+    assert_eq!(admitted.track_voice_envelope(source), 0);
+    let effective = EffectiveSessionMidi::new(&prepared, Some(&admitted));
+    for track in [a, b] {
+        let voices = effective
+            .midi_clip_for_track(source_clip, track)
+            .unwrap()
+            .work()
+            .active_voices;
+        assert!(voices > 0);
+        assert_eq!(admitted.track_voice_envelope(track), voices);
+    }
     // Canonical inventory retains the hidden local clip for the Session UI.
     assert_eq!(prepared.midi_clips().len(), 2);
     assert_eq!(prepared.midi_clip(hidden_local).unwrap().track, a);
