@@ -1,5 +1,5 @@
 //! Owned-path control-side audio batches, with bounded polling and cancellation.
-//! Resident conversion observes cancellation and context at output windows.
+//! Resident file reads and conversion observe cooperative cancellation.
 //! No UI, worker protocol, callback, source-file mutation or partial project
 //! event lives here.
 use crate::{PreparedImport, Session, SessionError, import_batch::AudioBatchDestination};
@@ -106,6 +106,8 @@ pub struct LoadingWaveformPreview {
 #[derive(Debug)]
 pub struct AudioBatchControl {
     state: AtomicU8,
+    /// Cooperative media work signal. Only the state machine arbitrates commit.
+    stop_media_work: AtomicBool,
     progress: AtomicU64,
     live_waveform_revision: AtomicU64,
     live_waveform: Mutex<Option<LoadingWaveformPreview>>,
@@ -118,6 +120,7 @@ impl AudioBatchControl {
         }
         Ok(Self {
             state: AtomicU8::new(OPEN),
+            stop_media_work: AtomicBool::new(false),
             progress: AtomicU64::new(0),
             live_waveform_revision: AtomicU64::new(0),
             live_waveform: Mutex::new(None),
@@ -135,6 +138,7 @@ impl AudioBatchControl {
             })
             .is_ok()
         {
+            self.stop_media_work.store(true, Ordering::Relaxed);
             self.clear_live_waveform();
         }
     }
@@ -237,7 +241,7 @@ impl AudioBatchControl {
     }
 
     pub fn request_cancel(&self) -> AudioBatchCancel {
-        match self.state.compare_exchange(
+        let outcome = match self.state.compare_exchange(
             OPEN,
             CANCEL_REQUESTED,
             Ordering::AcqRel,
@@ -247,7 +251,14 @@ impl AudioBatchControl {
             Err(CANCEL_REQUESTED) => AudioBatchCancel::AlreadyRequested,
             Err(COMMITTING | COMPLETED) => AudioBatchCancel::TooLate,
             Err(_) => AudioBatchCancel::Finished,
+        };
+        if matches!(
+            outcome,
+            AudioBatchCancel::Requested | AudioBatchCancel::AlreadyRequested
+        ) {
+            self.stop_media_work.store(true, Ordering::Relaxed);
         }
+        outcome
     }
     pub fn progress(&self) -> AudioBatchProgress {
         let state = self.state.load(Ordering::Acquire);
@@ -524,9 +535,10 @@ impl AudioBatchImport {
 
     /// Run on the canonical control worker. `current` supplies actual current
     /// generation/revision/gesture state, not an optimistic UI projection.
-    /// Cancellation is checked between phases and at each mixed-rate output
-    /// window, then arbitrated immediately before commit. Resident file decode
-    /// and waveform construction finish before the next phase check.
+    /// The media reader and resampler poll cancellation during their bounded
+    /// work. Project context is rechecked between phases and at mixed-rate
+    /// output windows. Waveform construction finishes before its phase check.
+    /// The state machine arbitrates cancellation immediately before commit.
     pub fn run(
         self,
         session: &mut Session,
@@ -708,6 +720,18 @@ impl AudioBatchImport {
             Err(error) => Err(admission_error.unwrap_or_else(|| error.into())),
         }
     }
+    fn decode_resident_source(
+        &self,
+        path: impl AsRef<std::path::Path>,
+        max_frames: usize,
+    ) -> Result<hex_media::DecodedAudio, hex_media::ImportError> {
+        crate::resident_import::decode_resident_import_with_frame_limit(
+            path,
+            max_frames,
+            &self.control.stop_media_work,
+        )
+    }
+
     fn read_resident(
         &self,
         current: &mut impl FnMut() -> AudioBatchContext,
@@ -742,17 +766,13 @@ impl AudioBatchImport {
             let remaining_capacity = usize::try_from(remaining).map_err(|_| {
                 SessionError::Invalid("resident frame limit exceeds addressable range")
             })?;
-            let decoded = crate::resident_import::decode_resident_import_with_frame_limit(
-                path,
-                remaining_capacity,
-                &std::sync::atomic::AtomicBool::new(false),
-            )
-            .map_err(|error| AudioBatchError::Member {
+            let decoded = self.decode_resident_source(path, remaining_capacity);
+            self.check(current)?;
+            let decoded = decoded.map_err(|error| AudioBatchError::Member {
                 member: index + 1,
                 path: original.clone(),
                 source: SessionError::Media(error),
             })?;
-            self.check(current)?;
             self.control.publish(2, index + 1, index);
             self.check(current)?;
             let version = hex_project::import_conversion_version(
@@ -766,7 +786,6 @@ impl AudioBatchImport {
             } else {
                 remaining_capacity.saturating_sub(decoded.audio().pcm_capacity_frames())
             };
-            let cancel = AtomicBool::new(false);
             let mut interruption = Ok(());
             let converted = PreparedImport::convert(
                 decoded,
@@ -776,7 +795,7 @@ impl AudioBatchImport {
                     max_output_frames,
                 },
                 version,
-                &cancel,
+                &self.control.stop_media_work,
                 |done, total| {
                     self.control.report_work(
                         AudioBatchPhase::Converting,
@@ -787,17 +806,17 @@ impl AudioBatchImport {
                     );
                     interruption = self.check(current);
                     if interruption.is_err() {
-                        cancel.store(true, Ordering::Relaxed);
+                        self.control.stop_media_work.store(true, Ordering::Relaxed);
                     }
                 },
             );
             interruption?;
+            self.check(current)?;
             let member = converted.map_err(|source| AudioBatchError::Member {
                 member: index + 1,
                 path: original.clone(),
                 source,
             })?;
-            self.check(current)?;
             remaining = remaining
                 .checked_sub(member.retained_pcm_frames()?)
                 .ok_or(SessionError::Invalid("resident audio frame limit reached"))?;
