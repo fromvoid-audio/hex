@@ -149,6 +149,39 @@ pub(super) fn capped_fair_share(
     (low, budget - cost(low))
 }
 
+/// Include the section containing the first visible beat and any neighboring
+/// markers that round onto an edge frame. Several meter changes can share it.
+fn visible_candidate_sections(
+    points: &[hex_project::MeterPoint],
+    tempo: &hex_project::TempoMap,
+    frames: std::ops::Range<u64>,
+    first_beat: BeatTime,
+    last_beat: BeatTime,
+) -> std::ops::Range<usize> {
+    if points.len() <= 1 {
+        return 0..points.len();
+    }
+    let mut first = points
+        .partition_point(|point| point.beat() <= first_beat)
+        .saturating_sub(1);
+    let mut end = points.partition_point(|point| point.beat() <= last_beat);
+    while first > 0
+        && tempo
+            .beat_to_frame(points[first - 1].beat())
+            .is_ok_and(|frame| frame >= frames.start)
+    {
+        first -= 1;
+    }
+    while points.get(end).is_some_and(|point| {
+        tempo
+            .beat_to_frame(point.beat())
+            .is_ok_and(|frame| frame < frames.end)
+    }) {
+        end += 1;
+    }
+    first..end
+}
+
 pub(super) fn ruler_candidates(
     project: &Project,
     viewport: Viewport,
@@ -161,9 +194,21 @@ pub(super) fn ruler_candidates(
     let tempo = project.tempo_map();
     let meters = project.meter_map();
     let points = meters.points();
-    let mut sections = Vec::with_capacity(points.len().min(MAX_METER_MAP_POINTS));
-    let mut ticks = Vec::with_capacity(target_count.saturating_add(points.len()));
-    for (index, point) in points.iter().take(MAX_METER_MAP_POINTS).enumerate() {
+    let visible = visible_candidate_sections(
+        &points[..points.len().min(MAX_METER_MAP_POINTS)],
+        tempo,
+        viewport.start..viewport_end,
+        start_beat,
+        last_beat,
+    );
+    let mut sections = Vec::with_capacity(visible.len());
+    let mut ticks = Vec::with_capacity(target_count.saturating_add(visible.len()));
+    for (index, point) in points
+        .iter()
+        .enumerate()
+        .take(visible.end)
+        .skip(visible.start)
+    {
         let point_raw = point.beat().raw();
         let section_end = points.get(index + 1).map(|next| next.beat().raw());
         if point_raw <= last_beat.raw() && section_end.is_none_or(|end| end > start_beat.raw()) {
@@ -360,7 +405,7 @@ pub(super) fn ruler_candidates(
         #[cfg(test)]
         landmark_attempts,
         #[cfg(test)]
-        marker_attempts: points.len().min(MAX_METER_MAP_POINTS),
+        marker_attempts: visible.len(),
     }
 }
 
