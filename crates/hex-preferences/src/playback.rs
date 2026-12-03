@@ -235,6 +235,31 @@ mod tests {
         assert_eq!(fs::read(&path).unwrap(), bytes);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn playback_preferences_accept_regular_symlinks_and_refuse_special_files() {
+        let dir = TestDirectory::new("hex-playback-file-kind");
+        let regular = dir.0.join("stored.json");
+        let selection = dir.0.join("playback.json");
+        save_playback_preferences(&regular, PlaybackPreferences::default()).unwrap();
+        std::os::unix::fs::symlink(&regular, &selection).unwrap();
+        assert_eq!(
+            load_playback_preferences(&selection).unwrap(),
+            PlaybackPreferences::default()
+        );
+        fs::remove_file(&selection).unwrap();
+        std::os::unix::fs::symlink("/dev/null", &selection).unwrap();
+        assert!(
+            matches!(load_playback_preferences(&selection), Err(PreferencesError::Io(error)) if error.kind()==std::io::ErrorKind::InvalidInput),
+            "special preferences path reached the JSON decoder"
+        );
+        assert!(save_playback_preferences(&selection, PlaybackPreferences::default()).is_err());
+        assert_eq!(
+            fs::read_link(&selection).unwrap(),
+            std::path::Path::new("/dev/null")
+        );
+    }
+
     #[test]
     fn filesystem_failures_are_controlled_and_preserve_existing_files() {
         let dir = TestDirectory::new("hex-playback-prefs");
