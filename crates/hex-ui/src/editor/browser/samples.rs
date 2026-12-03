@@ -629,21 +629,11 @@ impl EditorView {
         } else {
             (0, item.devices.len())
         };
-        let (plugin_avail, plugin_miss) = if item.plugins.is_empty() {
-            (0, 0)
-        } else {
-            let rows = self.browser.plugins.all_rows();
-            let avail = item
-                .plugins
-                .iter()
-                .filter(|saved| {
-                    rows.iter().any(|row| {
-                        row.module == saved.module && row.class.vst3_cid() == Some(saved.cid)
-                    })
-                })
-                .count();
-            (avail, item.plugins.len().saturating_sub(avail))
-        };
+        let plugin_avail = self
+            .browser
+            .plugins
+            .available_collection_plugins(&item.plugins);
+        let plugin_miss = item.plugins.len() - plugin_avail;
         (
             sample_avail + device_avail + plugin_avail,
             sample_miss + device_miss + plugin_miss,

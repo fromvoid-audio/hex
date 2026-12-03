@@ -13,6 +13,8 @@
 use super::*;
 use gpui::AnimationExt;
 use hex_plugin_catalog::{Catalog, PluginRole, Row};
+use hex_preferences::BrowserCollectionPlugin;
+use std::{cell::OnceCell, collections::HashSet};
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 use hex_plugin_catalog::worker::ScanMode;
@@ -30,6 +32,7 @@ enum PluginScan {
 pub(super) struct Plugins {
     catalog: Catalog,
     projection: RefCell<Option<PluginProjection>>,
+    collection_classes: OnceCell<HashSet<BrowserCollectionPlugin>>,
     pub(super) status: String,
     pub(super) loading: bool,
     pub(super) busy: bool,
@@ -154,10 +157,28 @@ impl Plugins {
     fn replace(&mut self, catalog: Catalog) {
         self.catalog = catalog;
         self.projection.borrow_mut().take();
+        self.collection_classes.take();
     }
-    pub(super) fn all_rows(&self) -> Arc<Vec<Row>> {
-        self.rows("", false)
+
+    pub(super) fn available_collection_plugins(&self, saved: &[BrowserCollectionPlugin]) -> usize {
+        if saved.is_empty() {
+            return 0;
+        }
+        let classes = self.collection_classes.get_or_init(|| {
+            self.catalog
+                .rows("")
+                .into_iter()
+                .filter_map(|row| {
+                    Some(BrowserCollectionPlugin {
+                        cid: row.class.vst3_cid()?,
+                        module: row.module,
+                    })
+                })
+                .collect()
+        });
+        saved.iter().filter(|key| classes.contains(*key)).count()
     }
+
     fn rows(&self, query: &str, grouped: bool) -> Arc<Vec<Row>> {
         let mut cached = self.projection.borrow_mut();
         if cached
