@@ -598,58 +598,59 @@ impl SampleCatalog {
                 },
                 None => None,
             };
-            let extra = {
-                let mut seen = entries
-                    .iter()
-                    .map(|entry| entry.path.as_path())
-                    .collect::<BTreeSet<_>>();
-                listing
-                    .entries
-                    .iter()
-                    .take(MAX_RETAINED_ENTRIES)
-                    .filter(|entry| source.is_none_or(|root| entry.path.starts_with(root)))
-                    .filter(|entry| {
-                        if let Some(members) = collection_set
-                            && !members.contains(&entry.path)
-                        {
-                            return false;
-                        }
-                        let entry_tags = self.tags.get(&entry.path);
-                        if !matches_tag_groups(entry_tags, &inline_tag_sets) {
-                            return false;
-                        }
-                        let audio = self.records.get(&entry.path).and_then(|r| r.audio);
-                        if let Some(codec) = parsed.inline_codec
-                            && audio.is_none_or(|m| m.codec != codec)
-                        {
-                            return false;
-                        }
-                        if let Some(rate) = parsed.inline_rate
-                            && audio.is_none_or(|m| m.sample_rate != rate)
-                        {
-                            return false;
-                        }
-                        if let Some(ch) = parsed.inline_channels
-                            && audio.is_none_or(|m| m.channels != ch)
-                        {
-                            return false;
-                        }
-                        if source.is_some() {
-                            matches_path_or_tags(
-                                &entry.path,
-                                entry_tags,
-                                &parsed.text_terms,
-                                &mut folded,
-                            )
-                        } else {
-                            matches_name_terms(&entry.name, &parsed.text_terms, &mut folded)
-                        }
-                    })
-                    .filter(|entry| seen.insert(entry.path.as_path()))
-                    .cloned()
-                    .collect::<Vec<_>>()
-            };
-            entries.extend(extra);
+            let folder_matches = listing
+                .entries
+                .iter()
+                .take(MAX_RETAINED_ENTRIES)
+                .filter(|entry| source.is_none_or(|root| entry.path.starts_with(root)))
+                .filter(|entry| {
+                    if let Some(members) = collection_set
+                        && !members.contains(&entry.path)
+                    {
+                        return false;
+                    }
+                    let entry_tags = self.tags.get(&entry.path);
+                    if !matches_tag_groups(entry_tags, &inline_tag_sets) {
+                        return false;
+                    }
+                    let audio = self.records.get(&entry.path).and_then(|r| r.audio);
+                    if let Some(codec) = parsed.inline_codec
+                        && audio.is_none_or(|m| m.codec != codec)
+                    {
+                        return false;
+                    }
+                    if let Some(rate) = parsed.inline_rate
+                        && audio.is_none_or(|m| m.sample_rate != rate)
+                    {
+                        return false;
+                    }
+                    if let Some(ch) = parsed.inline_channels
+                        && audio.is_none_or(|m| m.channels != ch)
+                    {
+                        return false;
+                    }
+                    if source.is_some() {
+                        matches_path_or_tags(
+                            &entry.path,
+                            entry_tags,
+                            &parsed.text_terms,
+                            &mut folded,
+                        )
+                    } else {
+                        matches_name_terms(&entry.name, &parsed.text_terms, &mut folded)
+                    }
+                });
+            let mut extra = HashMap::new();
+            for entry in folder_matches {
+                extra.entry(entry.path.as_path()).or_insert(entry);
+            }
+            for entry in &entries {
+                if extra.is_empty() {
+                    break;
+                }
+                extra.remove(entry.path.as_path());
+            }
+            entries.extend(extra.into_values().cloned());
         }
         sort_entries(&mut entries, true);
         entries
