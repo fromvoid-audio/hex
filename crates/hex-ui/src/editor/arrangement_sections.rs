@@ -225,6 +225,9 @@ pub(super) struct Sections {
     // wins). It is validated and submitted against the acknowledged revision.
     queued: Option<Queued>,
     name: Option<Name>,
+    // The live ID inventory belongs to one immutable canonical project.
+    live_ids_project: std::sync::Weak<hex_project::Project>,
+    live_ids: Vec<SectionId>,
     launch_focus: std::cell::RefCell<std::collections::BTreeMap<SectionId, gpui::FocusHandle>>,
 }
 struct Queued {
