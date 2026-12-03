@@ -435,6 +435,11 @@ pub fn search_folders(
     cancel: &AtomicBool,
     progress: &AtomicUsize,
 ) -> SearchOutcome {
+    let mut outcome = SearchOutcome::default();
+    if cancel.load(Ordering::Relaxed) {
+        outcome.stopped = Some(SearchStop::Cancelled);
+        return outcome;
+    }
     let mut wanted: HashMap<std::ffi::OsString, Vec<&MissingMedia>> = HashMap::new();
     for item in missing {
         let Some(name) = item.expected_path.file_name() else {
@@ -445,7 +450,9 @@ pub fn search_folders(
             .or_default()
             .push(item);
     }
-    let mut outcome = SearchOutcome::default();
+    if wanted.is_empty() {
+        return outcome;
+    }
     let mut visited = HashSet::new();
     let mut stack: Vec<(PathBuf, usize)> = roots.iter().rev().map(|r| (r.clone(), 0)).collect();
     while let Some((directory, depth)) = stack.pop() {
