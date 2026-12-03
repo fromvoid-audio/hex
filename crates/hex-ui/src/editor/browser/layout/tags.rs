@@ -57,7 +57,7 @@ impl EditorView {
         }
         for (index, (name, values)) in TAG_GROUPS.into_iter().enumerate() {
             let open = self.browser.layout.group_open[index];
-            let selected_in_group = self.browser.samples.active_tag_groups[index].len();
+            let selected_in_group = self.browser.samples.group_tag_count(index);
             let heading = if selected_in_group > 0 {
                 format!(
                     "{name} ({selected_in_group}) {}",

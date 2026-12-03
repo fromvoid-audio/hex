@@ -43,7 +43,6 @@ struct VisibleCache {
     source: Option<PathBuf>,
     directory: Option<PathBuf>,
     tag: Option<String>,
-    tag_groups: Vec<Vec<String>>,
     collection: Option<String>,
     sort: CatalogSort,
     entries: Arc<Vec<LibraryEntry>>,
@@ -82,7 +81,7 @@ pub(in crate::editor::browser) struct SampleBrowser {
     /// Active browser tag/collection filters and sort order (evaluated purely in memory).
     pub(in crate::editor::browser) tag_filter: Option<String>,
     /// Selected tag chips per top tag-selector group (OR within group, AND across groups).
-    pub(in crate::editor::browser) active_tag_groups: [BTreeSet<String>; 6],
+    active_tag_groups: [BTreeSet<String>; 6],
     pub(in crate::editor::browser) collection_filter: Option<String>,
     pub(in crate::editor::browser) sort: CatalogSort,
     /// Current catalog membership and availability, populated on demand.
@@ -146,6 +145,10 @@ impl SampleBrowser {
             + usize::from(self.tag_filter.is_some())
     }
 
+    pub(in crate::editor::browser) fn group_tag_count(&self, group: usize) -> usize {
+        self.active_tag_groups.get(group).map_or(0, BTreeSet::len)
+    }
+
     pub(in crate::editor::browser) fn is_group_tag_active(&self, group: usize, tag: &str) -> bool {
         self.active_tag_groups
             .get(group)
@@ -173,7 +176,7 @@ impl SampleBrowser {
         *self.visible.borrow_mut() = None;
     }
 
-    pub(in crate::editor::browser) fn tag_groups_for_query(&self) -> Vec<Vec<String>> {
+    fn tag_groups_for_query(&self) -> Vec<Vec<String>> {
         self.active_tag_groups
             .iter()
             .filter(|g| !g.is_empty())
@@ -194,14 +197,12 @@ impl SampleBrowser {
         query: &str,
         collection: &str,
     ) -> Arc<Vec<LibraryEntry>> {
-        let tag_groups = self.tag_groups_for_query();
         let mut cache = self.visible.borrow_mut();
         if let Some(previous) = cache.as_ref()
             && previous.query == query
             && previous.source.is_none()
             && previous.directory.is_none()
             && previous.tag == self.tag_filter
-            && previous.tag_groups == tag_groups
             && previous.collection.as_deref() == Some(collection)
             && previous.sort == self.sort
         {
@@ -211,7 +212,7 @@ impl SampleBrowser {
             text: query,
             source: None,
             tag: self.tag_filter.as_deref(),
-            tag_groups: &tag_groups,
+            tag_groups: &self.tag_groups_for_query(),
             collection: Some(collection),
             sort: self.sort,
             ..CatalogQuery::default()
@@ -221,7 +222,6 @@ impl SampleBrowser {
             source: None,
             directory: None,
             tag: self.tag_filter.clone(),
-            tag_groups,
             collection: Some(collection.to_owned()),
             sort: self.sort,
             entries: entries.clone(),
@@ -259,21 +259,18 @@ impl SampleBrowser {
         listing: Option<&DirectoryListing>,
     ) -> Arc<Vec<LibraryEntry>> {
         let directory = listing.map(|listing| listing.directory.as_path());
-        let tag_groups = self.tag_groups_for_query();
         let mut cache = self.visible.borrow_mut();
         if let Some(previous) = cache.as_ref()
             && previous.query == query
             && previous.source.as_deref() == source
             && previous.directory.as_deref() == directory
             && previous.tag == self.tag_filter
-            && previous.tag_groups == tag_groups
             && previous.collection == self.collection_filter
             && previous.sort == self.sort
         {
             return previous.entries.clone();
         }
-        let has_metadata_filters = self.tag_filter.is_some()
-            || !tag_groups.is_empty()
+        let has_metadata_filters = self.has_active_tags()
             || self.collection_filter.is_some()
             || self.sort != CatalogSort::NameAsc;
         let entries = Arc::new(if listing.is_some() && !has_metadata_filters {
@@ -283,7 +280,7 @@ impl SampleBrowser {
                 text: query,
                 source,
                 tag: self.tag_filter.as_deref(),
-                tag_groups: &tag_groups,
+                tag_groups: &self.tag_groups_for_query(),
                 collection: self.collection_filter.as_deref(),
                 sort: self.sort,
                 ..CatalogQuery::default()
@@ -294,7 +291,6 @@ impl SampleBrowser {
             source: source.map(PathBuf::from),
             directory: directory.map(PathBuf::from),
             tag: self.tag_filter.clone(),
-            tag_groups,
             collection: self.collection_filter.clone(),
             sort: self.sort,
             entries: entries.clone(),
