@@ -89,8 +89,8 @@ pub fn redact_text(input: &str, ctx: &RedactionContext) -> String {
     }
 
     // 2. Scrub tokens (`plsr_...`, `Bearer ...`, `Authorization: ...`)
-    text = scrub_plsr_tokens(&text);
-    text = scrub_bearer_tokens(&text);
+    text = scrub_plsr_tokens(text);
+    text = scrub_bearer_tokens(text);
     text = scrub_authorization_headers(&text);
 
     // 3. Scrub hostname occurrences (including `<host>.local`)
@@ -282,58 +282,57 @@ fn is_ident_char(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_'
 }
 
-fn scrub_plsr_tokens(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
-    let bytes = input.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i..].starts_with(b"plsr_") {
-            let mut end = i + 5;
-            while end < bytes.len() && is_token_char(bytes[end]) {
-                end += 1;
-            }
-            out.push_str("[redacted-token]");
-            i = end;
-        } else if let Some(ch) = input[i..].chars().next() {
-            out.push(ch);
-            i += ch.len_utf8();
-        } else {
-            break;
-        }
+fn token_len(bytes: &[u8]) -> usize {
+    bytes
+        .iter()
+        .take_while(|&&byte| is_token_char(byte))
+        .count()
+}
+
+fn scrub_plsr_tokens(input: String) -> String {
+    const PREFIX: &str = "plsr_";
+    if !input.contains(PREFIX) {
+        return input;
     }
+    let mut out = String::with_capacity(input.len());
+    let mut remaining = input.as_str();
+    while let Some((before, after)) = remaining.split_once(PREFIX) {
+        out.push_str(before);
+        out.push_str("[redacted-token]");
+        remaining = &after[token_len(after.as_bytes())..];
+    }
+    out.push_str(remaining);
     out
 }
 
-fn scrub_bearer_tokens(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
+fn scrub_bearer_tokens(input: String) -> String {
     let bytes = input.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        if i + 7 <= bytes.len()
-            && bytes[i..i + 6].eq_ignore_ascii_case(b"bearer")
-            && bytes[i + 6].is_ascii_whitespace()
-            && (i == 0 || !is_ident_char(bytes[i - 1]))
+    let mut out = String::new();
+    let mut copied = 0;
+    for (start, _) in input.match_indices(['b', 'B']) {
+        if start < copied
+            || start + 7 > bytes.len()
+            || !bytes[start..start + 6].eq_ignore_ascii_case(b"bearer")
+            || !bytes[start + 6].is_ascii_whitespace()
+            || (start > 0 && is_ident_char(bytes[start - 1]))
         {
-            let mut j = i + 7;
-            while matches!(bytes.get(j), Some(b' ' | b'\t')) {
-                j += 1;
-            }
-            out.push_str(&input[i..j]);
-            let start_tok = j;
-            while j < bytes.len() && is_token_char(bytes[j]) {
-                j += 1;
-            }
-            if j > start_tok {
-                out.push_str("[redacted-token]");
-            }
-            i = j;
-        } else if let Some(ch) = input[i..].chars().next() {
-            out.push(ch);
-            i += ch.len_utf8();
-        } else {
-            break;
+            continue;
+        }
+        let mut token = start + 7;
+        while matches!(bytes.get(token), Some(b' ' | b'\t')) {
+            token += 1;
+        }
+        let len = token_len(&bytes[token..]);
+        if len != 0 {
+            out.push_str(&input[copied..token]);
+            out.push_str("[redacted-token]");
+            copied = token + len;
         }
     }
+    if copied == 0 {
+        return input;
+    }
+    out.push_str(&input[copied..]);
     out
 }
 
@@ -391,6 +390,16 @@ mod tests {
     use super::*;
     use crate::model::{AudioRuntimeSnapshot, ReportKind, RuntimeSnapshot};
     use hex_diagnostics::report::DiagnosticReportBundle;
+
+    #[test]
+    fn report_token_scrubbing_preserves_literal_runs_between_masks() {
+        let input =
+            "🎛plsr_音plsr_a-plsr_b, xBearer untouched; BEarER\t  one/2==! Bearer 🎹\nBearer plain";
+        assert_eq!(
+            redact_text(input, &RedactionContext::default()),
+            "🎛[redacted-token]音[redacted-token], xBearer untouched; BEarER\t  [redacted-token]! Bearer 🎹\nBearer [redacted-token]"
+        );
+    }
 
     #[test]
     fn bearer_redaction_preserves_separator_bytes_and_scrubs_mixed_spacing() {
