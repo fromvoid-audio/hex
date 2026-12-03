@@ -48,6 +48,12 @@ impl Preview {
             Geometry::Splice(preview) => preview.tempo_map(),
         }
     }
+    pub fn shared_tempo_map(&self) -> std::sync::Arc<TempoMap> {
+        match &self.geometry {
+            Geometry::Move(preview) => preview.shared_tempo_map(),
+            Geometry::Splice(preview) => preview.shared_tempo_map(),
+        }
+    }
 }
 
 /// Strict body hits replace; the existing edge width wins over body placement.

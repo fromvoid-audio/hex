@@ -517,7 +517,7 @@ fn reorder_preview(
         })?;
     project.next_id = next_id;
     project.tracks = tracks;
-    project.tempo_map = new_tempo.into();
+    project.tempo_map = new_tempo;
     project.meter_map = new_meter;
     project.loop_region = loop_region;
     project.arrangement_sections = preview.sections.into();

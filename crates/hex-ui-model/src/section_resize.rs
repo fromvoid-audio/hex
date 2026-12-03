@@ -40,6 +40,9 @@ impl Preview {
     pub fn tempo_map(&self) -> &TempoMap {
         self.geometry.tempo_map()
     }
+    pub fn shared_tempo_map(&self) -> std::sync::Arc<TempoMap> {
+        self.geometry.shared_tempo_map()
+    }
 }
 
 pub fn preview(project: &Project, edit: Edit) -> Result<Preview, Invalid> {
