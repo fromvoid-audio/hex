@@ -318,10 +318,9 @@ impl EditorView {
         };
         // A stopped clock has no quantization delay. Use the same source-fenced
         // interactive start as transport Play when the applied graph supports it.
-        if !section.region.enabled()
-            && self
-                .audio_status()
-                .is_some_and(|status| !status.playing.load(Acquire))
+        if self
+            .audio_status()
+            .is_some_and(|status| !status.playing.load(Acquire))
             && !self.desired_playing(false)
             && self.audio_pub.prepared_seek.is_none()
             && self.audio_pub.latched_seek_intent.is_none()
@@ -333,9 +332,19 @@ impl EditorView {
                 .is_some_and(|candidate| candidate.can_start_stopped_section())
             && let Some(source) = self.normal_start_source()
             && source.audio_revision == audio_revision
-            && self
-                .capture_seek_admission_fence(&intent, audio_revision)
-                .is_some()
+            && let Some(fence) = self.capture_seek_admission_fence(&intent, audio_revision)
+            && (!section.region.enabled()
+                || self
+                    .audio_status()
+                    .and_then(|status| status.transport_observation())
+                    .is_some_and(|clock| {
+                        !clock.playing
+                            && clock.audio_revision == audio_revision
+                            && clock.control_generation == source.context.project_generation
+                            && clock.consumed_command_ticket == fence.admitted_command_ticket()
+                            && clock.loop_state.and_then(|state| state.active_region)
+                                == Some((section.region.start(), section.region.end()))
+                    }))
         {
             self.queue_applied_source_play_with_note_chase(
                 intent.destination_frame,
