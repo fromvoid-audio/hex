@@ -107,6 +107,11 @@ impl EditorView {
             },
         ))
         .on_action(cx.trace(
+            |view, _: &super::super::cpu_profiler::CloseCpuProfiler, window, cx| {
+                view.close_cpu_profiler(window, cx);
+            },
+        ))
+        .on_action(cx.trace(
             |view, _: &super::super::issue_report::OpenIssueReport, window, cx| {
                 view.open_issue_report(window, cx);
             },

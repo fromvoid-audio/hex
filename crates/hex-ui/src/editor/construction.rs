@@ -684,6 +684,7 @@ impl EditorView {
             track_row_builds: 0,
             redraw_gate: RedrawGate::default(),
             cpu_meter: cpu_meter::CpuMeter::default(),
+            cpu_profiler: cpu_profiler::State::new(cx),
             output_meter_frame: None,
             playback_subviews: playback_subviews::PlaybackSubviews::new(
                 cx.entity().downgrade(),

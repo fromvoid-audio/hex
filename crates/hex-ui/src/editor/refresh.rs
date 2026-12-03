@@ -46,10 +46,19 @@ impl super::EditorView {
         now: Instant,
         cx: &mut Context<Self>,
     ) -> bool {
-        let cpu_changed = self.cpu_meter.observe(
+        let audio_status = self.audio.as_ref().and_then(|audio| audio.control.status());
+        let drain_peak = || {
+            audio_status
+                .as_ref()
+                .map_or(0, |status| status.cpu_meter.take_window_peak())
+        };
+        let cpu_changed = self.cpu_meter.observe_with_window_peak(
             frame
                 .filter(|f| !f.shutdown_complete && !f.device_fault)
                 .map(|f| (f.source, f.cpu, f.deadline_misses)),
+            audio_status
+                .is_some()
+                .then_some(&drain_peak as &dyn Fn() -> u32),
             now,
         );
         let main_changed = self.track_meters.observe_main(frame, now);
@@ -58,8 +67,9 @@ impl super::EditorView {
         let overload_changed = self
             .disk_overload
             .observe(frame.map(|frame| (frame.source, frame.stream_starved)), now);
+        let profiler_needs_redraw = self.cpu_profiler.is_open() && cpu_changed;
         let decision = self.redraw_gate.evaluate(
-            visible_change || availability_changed || overload_changed,
+            visible_change || availability_changed || overload_changed || profiler_needs_redraw,
             frame,
             now,
         );

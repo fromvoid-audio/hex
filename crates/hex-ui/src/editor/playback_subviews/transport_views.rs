@@ -176,19 +176,9 @@ impl Render for CpuMeterView {
                 .into()
             })
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(move |_, _, cx| {
+            .on_click(move |_, window, cx| {
                 let _ = editor.update(cx, |view, cx| {
-                    let misses = view.audio_status().map_or(0, |status| {
-                        status.cpu_meter.reset_peak();
-                        status
-                            .deadline_misses
-                            .load(std::sync::atomic::Ordering::Relaxed)
-                    });
-                    view.cpu_meter.reset(misses);
-                    view.sync_cpu_meter_subview(cx, true);
-                    if !view.uses_sibling_playback_overlay() {
-                        cx.notify();
-                    }
+                    view.toggle_cpu_profiler(window, cx);
                 });
             })
             .child(

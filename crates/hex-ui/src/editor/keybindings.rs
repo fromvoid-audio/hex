@@ -10,6 +10,7 @@ const ARRANGEMENT_BOUNCE_KEY_CONTEXT: &str =
 pub(super) fn bind_editor_keys(cx: &mut App) {
     crate::tooltips::bind_keys(cx);
     changelog::bind_keys(cx);
+    cpu_profiler::bind_keys(cx);
     issue_report::bind_keys(cx);
     hex_widgets::bind_response_graph_keys(cx);
     device_panel::bind_operator_keys(cx);
