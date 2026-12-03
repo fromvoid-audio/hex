@@ -42,9 +42,9 @@ use instance_fade::{MusicalPeakCapture, OuterPlaybackFade};
 mod mapping;
 mod preview_peaks;
 pub use preview_peaks::{
-    PreparedDirectedEventRead, PreparedDirectedEventSpan, PreparedEventOccurrence,
-    PreparedEventOccurrences, PreparedEventSourcePeaks, PreparedEventSources,
-    PreparedMusicalEventSourceClock,
+    MAX_PREPARED_PEAK_BINS, PreparedDirectedEventRead, PreparedDirectedEventSpan,
+    PreparedEventOccurrence, PreparedEventOccurrences, PreparedEventSourcePeaks,
+    PreparedEventSources, PreparedMusicalEventSourceClock,
 };
 mod processing_root;
 mod view;

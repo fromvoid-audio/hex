@@ -242,7 +242,7 @@ pub(crate) fn prepare_with_waveforms_using_options(
                     .saturating_add(preview_roots)
                     .saturating_add(repeat_roots)
                     .max(1))
-            .clamp(1, 1_024);
+            .clamp(1, waveform::MAX_BINS);
             // A repeated view plays a shared root as a loop; its summary is still in
             // outer-clip frames, built from the root without materializing PCM.
             type Shape = Option<(waveform::Repeat, usize)>;
@@ -261,8 +261,9 @@ pub(crate) fn prepare_with_waveforms_using_options(
                     )
                 });
                 if let Some(map) = &view.sparse {
+                    let expected_bins = requested_bins.min(map.extent());
                     let waveform = if let Some(existing) = old.get(&view.clip).filter(|entry| {
-                        entry.waveform.bins().len() <= requested_bins
+                        entry.waveform.bins().len() == expected_bins
                             && entry.waveform.shares_sparse_with(&view.audio, map)
                     }) {
                         Arc::clone(&existing.waveform)
@@ -317,8 +318,13 @@ pub(crate) fn prepare_with_waveforms_using_options(
                     Arc::clone(waveform)
                 } else {
                     // Existing summaries retain exact PCM identity for safe cross-revision reuse.
+                    let expected_frames = match shape {
+                        None => view.audio.frames().len(),
+                        Some((_, frames)) => frames,
+                    };
+                    let expected_bins = requested_bins.min(expected_frames);
                     let matches = |entry: &&service::AudioClipWaveform| {
-                        entry.waveform.bins().len() <= requested_bins
+                        entry.waveform.bins().len() == expected_bins
                             && match shape {
                                 None => entry.waveform.shares_audio_with(&view.audio),
                                 Some((repeat, frames)) => {
@@ -371,11 +377,12 @@ pub(crate) fn prepare_with_waveforms_using_options(
                             // A placement-only change can leave a large preview
                             // root byte-for-byte identical even when it differs
                             // from the outer clip waveform. Keep its exact peaks.
+                            let expected_root_bins = requested_bins.min(root.audio.frames().len());
                             let waveform = old
                                 .get(&view.clip)
                                 .and_then(|entry| entry.preview_root.as_ref())
                                 .filter(|previous| {
-                                    previous.waveform.bins().len() <= requested_bins
+                                    previous.waveform.bins().len() == expected_root_bins
                                         && previous.waveform.shares_audio_with(&root.audio)
                                 })
                                 .map(|previous| Arc::clone(&previous.waveform))
@@ -469,8 +476,13 @@ fn musical_waveform(
     }
     let length = usize::try_from(view.length).ok()?;
     let previous = previous.and_then(|entry| entry.neutral_musical.as_ref());
-    let waveform =
-        prepared_peak_waveform(length, peaks, previous.map(|previous| &previous.waveform))?;
+    let waveform = prepared_peak_waveform(
+        length,
+        peaks,
+        &view.neutral_musical_mean_squares,
+        view.neutral_musical_identical_channels,
+        previous.map(|previous| &previous.waveform),
+    )?;
     let tempo = shared_tempo.get_or_insert_with(|| {
         previous
             .filter(|previous| previous.tempo.as_ref() == tempo)
@@ -501,7 +513,13 @@ fn event_source_waveform(
         if let Some((_, waveform)) = roots.iter().find(|(other, _)| Arc::ptr_eq(other, &source)) {
             Arc::clone(waveform)
         } else {
-            let waveform = prepared_peak_waveform(source.source_frames(), source.bins(), previous)?;
+            let waveform = prepared_peak_waveform(
+                source.source_frames(),
+                source.bins(),
+                source.mean_squares(),
+                source.identical_channels(),
+                previous,
+            )?;
             roots.try_reserve(1).ok()?;
             roots.push((source, Arc::clone(&waveform)));
             waveform
@@ -531,6 +549,8 @@ fn event_occurrence_waveforms(
             waveforms.push(prepared_peak_waveform(
                 read.source.source_frames(),
                 read.source.bins(),
+                read.source.mean_squares(),
+                read.source.identical_channels(),
                 previous.and_then(|old| old.waveform(index)),
             )?);
         }
@@ -561,6 +581,8 @@ fn event_source_waveforms(
             waveforms.push(prepared_peak_waveform(
                 source.source_frames(),
                 source.bins(),
+                source.mean_squares(),
+                source.identical_channels(),
                 previous.and_then(|entry| entry.waveform(*id)),
             )?);
         }
@@ -576,6 +598,8 @@ fn event_source_waveforms(
 pub(crate) fn prepared_peak_waveform(
     length: usize,
     peaks: &[hex_engine::PreparedAudioPeak],
+    mean_squares: &[hex_engine::Frame],
+    identical_channels: bool,
     previous: Option<&Arc<Waveform>>,
 ) -> Option<Arc<Waveform>> {
     let as_peaks = |peak: &hex_engine::PreparedAudioPeak| {
@@ -584,8 +608,11 @@ pub(crate) fn prepared_peak_waveform(
             max: peak.max[channel],
         })
     };
+    let has_rms = mean_squares.len() == peaks.len();
     if let Some(previous) = previous.filter(|previous| {
         previous.source_frames() == length
+            && previous.has_identical_channels() == identical_channels
+            && previous.rms_for_frames(0, length).is_some() == has_rms
             && previous
                 .bins()
                 .iter()
@@ -597,7 +624,18 @@ pub(crate) fn prepared_peak_waveform(
     let mut bins = Vec::new();
     bins.try_reserve_exact(peaks.len()).ok()?;
     bins.extend(peaks.iter().map(as_peaks));
-    Waveform::from_peaks(length, bins).ok().map(Arc::new)
+    let mut waveform = if has_rms {
+        let mut rms = Vec::new();
+        rms.try_reserve_exact(mean_squares.len()).ok()?;
+        rms.extend_from_slice(mean_squares);
+        Waveform::from_peaks_and_mean_squares(length, bins, rms).ok()?
+    } else {
+        Waveform::from_peaks(length, bins).ok()?
+    };
+    if identical_channels {
+        waveform = waveform.with_identical_channels().ok()?;
+    }
+    Some(Arc::new(waveform))
 }
 
 pub(crate) fn tuning_prepared_transition(

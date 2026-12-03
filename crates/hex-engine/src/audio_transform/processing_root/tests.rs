@@ -182,10 +182,15 @@ fn warped_event_source_peaks_survive_a_signed_move_across_a_tempo_seam() {
 fn assert_event_source_bins(peaks: &PreparedEventSourcePeaks, pcm: &[crate::Frame]) {
     assert_eq!(peaks.source_frames(), pcm.len());
     let bins = peaks.bins();
-    assert_eq!(bins.len(), 1_024);
+    assert_eq!(
+        bins.len(),
+        pcm.len()
+            .min(crate::audio_transform::MAX_PREPARED_PEAK_BINS)
+    );
+    assert_eq!(peaks.mean_squares().len(), bins.len());
     let width = pcm.len() / bins.len();
     let extra = pcm.len() % bins.len();
-    for (index, peak) in bins.iter().enumerate() {
+    for (index, (peak, mean_square)) in bins.iter().zip(peaks.mean_squares()).enumerate() {
         let start = index * width + index.min(extra);
         let end = start + width + usize::from(index < extra);
         let range = &pcm[start..end];
@@ -204,6 +209,14 @@ fn assert_event_source_bins(peaks: &PreparedEventSourcePeaks, pcm: &[crate::Fram
             }),
         };
         assert_eq!(*peak, expected);
+        let expected_ms: crate::Frame = std::array::from_fn(|channel| {
+            (range
+                .iter()
+                .map(|frame| f64::from(frame[channel]) * f64::from(frame[channel]))
+                .sum::<f64>()
+                / range.len() as f64) as f32
+        });
+        assert_eq!(*mean_square, expected_ms);
     }
 }
 
