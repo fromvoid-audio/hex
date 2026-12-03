@@ -288,6 +288,30 @@ fn name_case_double_click_and_composition_keep_raw_unicode_selection(cx: &mut Te
 }
 
 #[gpui::test]
+fn forward_keys_follow_complete_graphemes_from_ime_positions(cx: &mut TestAppContext) {
+    let source = "e\u{301}🇫🇷🇪🇸👩🏽‍🎤क्‍षZ";
+    let (handle, input) = fixture(cx, source);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+    input.read_with(cx, |input, _| {
+        let boundaries: Vec<_> = source.grapheme_indices(true).map(|(i, _)| i).collect();
+        for offset in 0..=source.len() {
+            let expected = boundaries.iter().copied().find(|&i| i > offset);
+            assert_eq!(
+                input.next_boundary(offset),
+                expected.unwrap_or(source.len())
+            );
+        }
+    });
+    visual.simulate_keystrokes("home right shift-right");
+    input.read_with(cx, |input, _| {
+        assert_eq!(&input.text()[input.selected.clone()], "🇫🇷");
+    });
+    visual.simulate_keystrokes("right delete");
+    input.read_with(cx, |input, _| assert_eq!(input.text(), "e\u{301}🇫🇷👩🏽‍🎤क्‍षZ"));
+}
+
+#[gpui::test]
 fn native_search_edits_keep_committed_and_marked_text_single_line(cx: &mut TestAppContext) {
     let (handle, input, _) = capture_fixture(cx, TextInputKind::Search);
     let mut visual = VisualTestContext::from_window(handle, cx);
