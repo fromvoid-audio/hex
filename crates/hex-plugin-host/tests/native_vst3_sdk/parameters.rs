@@ -2279,3 +2279,104 @@ fn actual_midi_cc_assignment_restart_keeps_active_stream_alive_and_refreshes_com
         );
     }
 }
+
+#[test]
+#[ignore = "explicit source-bound native instance and original SDK fixtures required"]
+fn concurrent_control_channel_edit_polls_do_not_tear_blocks_or_binding() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    };
+    let case = Case::new();
+    let mut instance = Prepared::prepare(
+        &build(),
+        source(),
+        options(),
+        PreparationCancellation::new_on_control().unwrap(),
+        case.setup(0),
+    )
+    .unwrap();
+    let child = instance.child_id_on_control();
+    let mut control = instance
+        .take_control_client_on_control()
+        .expect("live instance exposes dedicated control channel");
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let polls = Arc::new(AtomicU64::new(0));
+    let stop_poller = Arc::clone(&stop);
+    let polls_poller = Arc::clone(&polls);
+    let poller = thread::spawn(move || -> (Box<ControlClient>, Result<()>) {
+        let mut step = 0u64;
+        while !stop_poller.load(Ordering::Acquire) {
+            let result = if step.is_multiple_of(2) {
+                control.poll_parameter_edits_on_control().map(|_| ())
+            } else {
+                control.poll_recovery_edits_on_control().map(|_| ())
+            };
+            if let Err(error) = result {
+                return (control, Err(error));
+            }
+            step += 1;
+            polls_poller.fetch_add(1, Ordering::Relaxed);
+        }
+        (control, Ok(()))
+    });
+
+    for block in 0..2_000u64 {
+        let input = request(instance.configuration(), block);
+        instance.exchange_on_worker(input).unwrap();
+    }
+    stop.store(true, Ordering::Release);
+    let (control, poll_result) = poller.join().unwrap();
+    poll_result.expect("concurrent control-channel edit polling must never tear blocks/frames");
+    assert!(
+        polls.load(Ordering::Relaxed) > 0,
+        "control poller must execute concurrently with PCM"
+    );
+    instance.restore_control_client_on_control(control);
+
+    // Quiesce and resume into a new (graph, epoch) binding, then verify
+    // control-channel polling stays consistent under the new binding too.
+    let paused = instance.quiesce_retained_on_control().unwrap();
+    let mut resumed = paused
+        .resume_retained_on_control(
+            Binding {
+                root: 1,
+                instance: 2,
+                graph: 9,
+                epoch: 10,
+            },
+            Some(options().presentation),
+        )
+        .unwrap();
+    let mut control = resumed
+        .take_control_client_on_control()
+        .expect("resumed instance retains dedicated control channel");
+    let stop2 = Arc::new(AtomicBool::new(false));
+    let stop2_poller = Arc::clone(&stop2);
+    let poller2 = thread::spawn(move || -> (Box<ControlClient>, Result<()>) {
+        while !stop2_poller.load(Ordering::Acquire) {
+            if let Err(error) = control.poll_recovery_edits_on_control() {
+                return (control, Err(error));
+            }
+        }
+        (control, Ok(()))
+    });
+    for block in 2_000..2_500u64 {
+        let input = request(resumed.configuration(), block);
+        resumed.exchange_on_worker(input).unwrap();
+    }
+    stop2.store(true, Ordering::Release);
+    let (control, poll2_result) = poller2.join().unwrap();
+    poll2_result.expect("resumed control-channel edit polling must stay aligned with new binding");
+    resumed.restore_control_client_on_control(control);
+
+    assert_eq!(resumed.child_id_on_control(), child);
+    assert!(
+        resumed
+            .stop_and_reap_on_control()
+            .unwrap()
+            .status
+            .success()
+    );
+}
