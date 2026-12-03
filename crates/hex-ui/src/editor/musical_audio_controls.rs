@@ -27,7 +27,7 @@ pub(super) fn warp_command(
         .state
         .as_ref()
         .ok_or(hex_project::Invalid("project unavailable"))?;
-    if view.selected_clip_ids().len() > 1 {
+    if view.selected_clip_count() > 1 {
         actions::selection_command(&state.project, clip, Action::Warp)
     } else {
         command(&state.project, clip, Action::Warp)
@@ -749,7 +749,7 @@ fn button(
                 cx.notify();
                 return;
             }
-            let intent = if view.selected_clip_ids().len() > 1 {
+            let intent = if view.selected_clip_count() > 1 {
                 actions::selection_command(&state.project, capture.clip, action)
             } else {
                 command(&state.project, capture.clip, action)

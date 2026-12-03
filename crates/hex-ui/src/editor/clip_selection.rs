@@ -218,16 +218,25 @@ impl EditorView {
                     && self.clip_selection.members.contains(&clip)
             })
     }
+    fn selected_group_members(&self) -> Option<&BTreeSet<ClipId>> {
+        let primary = self.selected_clip?;
+        let members = &self.clip_selection.members;
+        members.contains(&primary).then_some(members)
+    }
+
     pub(super) fn selected_clip_ids(&self) -> Vec<ClipId> {
-        let Some(primary) = self.selected_clip else {
-            return Vec::new();
-        };
-        if self.clip_selection.members.contains(&primary) {
-            self.clip_selection.members.iter().copied().collect()
+        if let Some(members) = self.selected_group_members() {
+            members.iter().copied().collect()
         } else {
-            vec![primary]
+            self.selected_clip.into_iter().collect()
         }
     }
+
+    pub(super) fn selected_clip_count(&self) -> usize {
+        self.selected_group_members()
+            .map_or(usize::from(self.selected_clip.is_some()), BTreeSet::len)
+    }
+
     /// Returns whether `track` contains at least one currently selected clip.
     /// Single-clip anchored selections resolve in O(1) so unselected tracks
     /// keep their sub-pixel Arrangement LOD fast path active.
@@ -314,7 +323,7 @@ impl EditorView {
         }
         self.clip_selection = selection;
         self.fit_clip_editor_to_selected_clip();
-        let count = self.selected_clip_ids().len();
+        let count = self.selected_clip_count();
         self.status = if count == 1 {
             "1 clip selected".into()
         } else {
@@ -594,6 +603,16 @@ mod tests {
             let p = &view.state.as_ref().unwrap().project;
             assert!(view.track_has_selected_clip(p.track(clips_track).unwrap()));
             assert!(view.track_has_selected_clip(p.track(other_track).unwrap()));
+        });
+        editor.update(&mut visual, |view, _| {
+            assert_eq!(view.selected_clip_count(), 2);
+            let primary = view.selected_clip;
+            view.selected_clip = Some(clips[1]);
+            assert_eq!(view.selected_clip_ids(), vec![clips[1]]);
+            assert_eq!(view.selected_clip_count(), 1);
+            view.selected_clip = None;
+            assert_eq!(view.selected_clip_count(), 0);
+            view.selected_clip = primary;
         });
         click(&mut visual, clips[0], command);
         editor.read_with(&visual, |view, _| {
