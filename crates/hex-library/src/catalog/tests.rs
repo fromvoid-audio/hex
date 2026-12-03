@@ -1413,6 +1413,44 @@ fn schwartzian_metadata_sorts_preserve_exact_order_missing_placement_and_path_ti
 }
 
 #[test]
+fn retain_roots_discards_removed_records_from_a_sparse_persisted_catalog() {
+    let fixture = Fixture::new();
+    let kept = fixture.0.join("keep");
+    let known = kept.join("known.wav");
+    let unknown = kept.join("unknown.wav");
+    let removed = fixture.0.join("remove/old.wav");
+    let wave = minimal_wav(48_000, 2, 16, 8);
+    for path in [&known, &unknown, &removed] {
+        write(path, &wave);
+    }
+    let mut catalog = scan_samples(std::slice::from_ref(&fixture.0)).catalog;
+    catalog.records.remove(&unknown);
+    catalog.add_tag(&removed, "favorite").unwrap();
+    catalog.add_to_collection("drums", &removed).unwrap();
+    let database = fixture.0.join("samples.db");
+    catalog.save(&database).unwrap();
+    let mut loaded = SampleCatalog::load(&database).unwrap();
+    assert!(loaded.audio_metadata(&removed).is_some());
+    loaded.retain_roots(&[kept]);
+    assert!(loaded.record(&removed).is_none());
+    assert_eq!(
+        loaded.audio_metadata(&known),
+        catalog.audio_metadata(&known)
+    );
+    assert!(loaded.record(&unknown).is_none());
+    assert_eq!(loaded.entries().len(), 2);
+    assert!(loaded.tags_for(&removed).unwrap().contains("favorite"));
+    assert!(
+        loaded
+            .collection_members("drums")
+            .unwrap()
+            .contains(&removed)
+    );
+    loaded.save(&database).unwrap();
+    assert_eq!(SampleCatalog::load(&database).unwrap(), loaded);
+}
+
+#[test]
 fn prefolded_search_index_stays_in_sync_across_load_relocate_and_retain() {
     let fixture = Fixture::new();
     let old_root = fixture.0.join("PackAlpha");
