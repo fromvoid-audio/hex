@@ -452,7 +452,12 @@ pub fn load_fonts(cx: &App) -> Result<(), String> {
 /// then removes the marks. Pass bare paths, project IDs or saved names unmarked
 /// only through `verbatim`, never as plain text.
 pub fn text(value: impl AsRef<str>) -> SharedString {
-    hex_text::plain(&hex_text::lowercase_outside_verbatim(value.as_ref())).into()
+    let value = value.as_ref();
+    // All verbatim span markers are non-ASCII.
+    if value.is_ascii() {
+        return value.to_ascii_lowercase().into();
+    }
+    hex_text::plain(&hex_text::lowercase_outside_verbatim(value)).into()
 }
 
 /// Reusable element palette for tracks, collections and other semantic markers.
@@ -941,7 +946,9 @@ mod tests {
             text(message).as_ref(),
             "project changed outside hex at /Users/Me/My Songs/Live Set.hex"
         );
-        assert_eq!(text("Plain Status").as_ref(), "plain status");
+        let ascii: String = (0..=127).map(char::from).collect();
+        let expected = hex_text::plain(&hex_text::lowercase_outside_verbatim(&ascii));
+        assert_eq!(text(ascii).as_ref(), expected);
         let path = "/Mixed\u{2069}Case/Output.WAV";
         let message = format!("Open {}", hex_text::verbatim(path));
         assert_eq!(text(message).as_ref(), format!("open {path}"));
