@@ -52,6 +52,8 @@ impl Project {
         }
         let cells = if without_clips {
             Vec::new()
+        } else if tracks.len() == self.tracks().len() {
+            self.session_cells().to_vec()
         } else {
             self.session_cells()
                 .iter()
@@ -180,14 +182,14 @@ pub(crate) fn paste(
             return Err(Invalid("copied media no longer matches the project"));
         }
     }
-    for cell in &clipboard.cells {
-        if !project
-            .session
-            .scenes
-            .iter()
-            .any(|scene| scene.id() == cell.scene())
-        {
-            return Err(Invalid("copied session scene no longer exists"));
+    if !clipboard.cells.is_empty() {
+        let scenes: std::collections::BTreeSet<_> =
+            project.scenes().iter().map(|scene| scene.id()).collect();
+        // Scene-major runs need one lookup; arbitrary insertion order is valid too.
+        for cells in clipboard.cells.chunk_by(|a, b| a.scene() == b.scene()) {
+            if !scenes.contains(&cells[0].scene()) {
+                return Err(Invalid("copied session scene no longer exists"));
+            }
         }
     }
     check_capacity(project, clipboard)?;
