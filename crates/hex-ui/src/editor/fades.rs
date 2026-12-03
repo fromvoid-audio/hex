@@ -201,7 +201,8 @@ impl EditorView {
         let Ok(next) = ClipFade::new(duration, 0, fade_in.min(duration), fade_out.min(duration))
             .and_then(|next| {
                 next.with_shape(0, 0, local.in_curve(), local.out_curve())?
-                    .with_curve_positions(local.in_position(), local.out_position())
+                    .with_curve_positions(local.in_position(), local.out_position())?
+                    .with_endpoint_floors(local.in_floor(), local.out_floor())
                     .map(|next| {
                         next.with_curve_laws(local.curve_laws())
                             .with_new_ramp_defaults(local)

@@ -855,7 +855,13 @@ impl EditorView {
     fn event_update_pointer(&mut self, x: f32, modifiers: gpui::Modifiers) {
         let platform = modifiers.platform;
         if let Some(Kind::Fade(fade)) = self.audio_detail.event.gesture.as_ref().map(|g| g.kind) {
-            self.event_update_fade_pointer(x, fade.last_y, platform, false);
+            self.event_update_fade_pointer(
+                x,
+                fade.last_y,
+                platform,
+                modifiers.shift,
+                modifiers.alt,
+            );
             return;
         }
         let recovering_play_start = self
@@ -1210,6 +1216,7 @@ impl EditorView {
                 fade.last_y,
                 modifiers.platform,
                 modifiers.shift,
+                modifiers.alt,
             );
         }
         self.event_update_pointer(pointer, modifiers);

@@ -97,6 +97,7 @@ impl EditorView {
                                 event.position,
                                 event.modifiers.platform,
                                 event.modifiers.shift,
+                                event.modifiers.alt,
                                 window,
                                 cx,
                             );
@@ -116,6 +117,7 @@ impl EditorView {
                                 event.position,
                                 event.modifiers.platform,
                                 event.modifiers.shift,
+                                event.modifiers.alt,
                                 window,
                                 cx,
                             );
