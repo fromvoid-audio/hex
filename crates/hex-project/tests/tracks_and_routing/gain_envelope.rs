@@ -57,18 +57,29 @@ fn edits_history_identity_owner_removal_and_manual_refusal_are_atomic() {
             tracks: vec![track],
             frame: 4,
         },
-        Command::DeleteTimeRange {
-            range: TimeRange::new(vec![track], 0, 4).unwrap(),
-        },
     ] {
         assert!(e.execute(command).is_err());
         assert_eq!(e.project(), &before);
     }
-    assert!(
-        e.project()
-            .capture_time_range(&TimeRange::new(vec![track], 0, 4).unwrap())
-            .is_err()
+    let range = TimeRange::new(vec![track], 0, 4).unwrap();
+    assert_eq!(
+        e.project().capture_time_range(&range).unwrap().duration(),
+        4
     );
+    e.execute(Command::WithLockedAutomation(Box::new(
+        Command::DeleteTimeRange {
+            range: range.clone(),
+        },
+    )))
+    .unwrap();
+    assert_eq!(e.project(), &before);
+    e.execute(Command::DeleteTimeRange { range }).unwrap();
+    assert_ne!(
+        e.project().track(track).unwrap().gain_envelope(),
+        before.track(track).unwrap().gain_envelope()
+    );
+    assert!(e.undo());
+    assert_eq!(e.project(), &before);
     e.execute(Command::MoveTrackGainPoint {
         track,
         from: BeatTime::ZERO,
@@ -151,7 +162,7 @@ fn malformed_points_track_and_global_caps_preserve_history_and_redo() {
     assert_eq!(e.project(), &project);
 }
 #[test]
-fn clip_only_edits_keep_lane_anchors_and_affected_paste_insert_refuse() {
+fn clip_only_edits_keep_lane_anchors_and_paste_insert_follow_or_lock() {
     let (mut e, track) = fixture();
     let Created::Asset(asset) = e
         .execute(Command::AddAsset {
@@ -192,7 +203,6 @@ fn clip_only_edits_keep_lane_anchors_and_affected_paste_insert_refuse() {
     })
     .unwrap();
     assert_eq!(e.project().track(track).unwrap().gain_envelope(), lane);
-    let before = e.project().clone();
     for command in [
         Command::PasteTimeRange {
             clipboard: std::sync::Arc::clone(&clipboard),
@@ -205,7 +215,15 @@ fn clip_only_edits_keep_lane_anchors_and_affected_paste_insert_refuse() {
             frame: 0,
         },
     ] {
-        assert!(e.execute(command).is_err());
-        assert_eq!(e.project(), &before);
+        e.execute(command.clone().with_locked_automation(true))
+            .unwrap();
+        assert_eq!(e.project().track(track).unwrap().gain_envelope(), lane);
+        assert!(e.undo());
+        assert_eq!(e.project().track(track).unwrap().gain_envelope(), lane);
+
+        e.execute(command).unwrap();
+        assert_ne!(e.project().track(track).unwrap().gain_envelope(), lane);
+        assert!(e.undo());
+        assert_eq!(e.project().track(track).unwrap().gain_envelope(), lane);
     }
 }

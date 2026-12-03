@@ -4,16 +4,19 @@ use crate::{
     MidiClip, MidiNote, MidiSource, NoteId, Project, TrackId,
 };
 use std::sync::Arc;
+mod automation;
 mod fill;
 mod insert;
 mod midi_expression;
 mod midi_volume;
+pub(crate) use automation::AutomationPolicy;
 pub(crate) use fill::{
-    match_target_tracks, paste_into, resize_looping_audio_clip, resize_looping_midi_clip,
-    tile_capacity, trim_midi_clip_edge,
+    match_target_tracks, paste_into, paste_into_with_policy, resize_looping_audio_clip,
+    resize_looping_midi_clip, tile_capacity, trim_midi_clip_edge,
 };
-pub(crate) use insert::insert;
-pub(crate) use insert::insert_on_source_tracks;
+pub(crate) use insert::{
+    insert, insert_on_source_tracks, insert_on_source_tracks_with_policy, insert_with_policy,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TimeRange {
@@ -86,6 +89,7 @@ pub struct RangeClipboard {
     assets: Vec<(AssetId, Asset)>,
     audio: Vec<(usize, Clip)>,
     midi: Vec<MidiFragment>,
+    automation: automation::CapturedTrackAutomation,
 }
 impl RangeClipboard {
     pub fn duration(&self) -> u64 {
@@ -229,7 +233,8 @@ impl Project {
     /// Capture selected audible fragments on a control worker, not the UI/audio thread.
     pub fn capture_time_range(&self, range: &TimeRange) -> Result<RangeClipboard, Invalid> {
         let first = range.validate(self)?;
-        self.refuse_automation_transform(range.tracks())?;
+        let automation =
+            automation::capture_range_automation(self, range.tracks(), range.start, range.end)?;
         let mut result = RangeClipboard {
             clock: crate::clip_clipboard::ClipboardClock::new(self, range.start),
             duration: range.duration(),
@@ -238,6 +243,7 @@ impl Project {
             assets: Vec::new(),
             audio: Vec::new(),
             midi: Vec::new(),
+            automation,
         };
         let mut expanded = 0_usize;
         let mut seen_assets = std::collections::HashSet::new();
@@ -409,8 +415,16 @@ impl Project {
 }
 
 pub(crate) fn clear(project: &mut Project, range: &TimeRange) -> Result<Created, Invalid> {
+    clear_with_policy(project, range, AutomationPolicy::Follow)
+}
+
+pub(crate) fn clear_with_policy(
+    project: &mut Project,
+    range: &TimeRange,
+    policy: AutomationPolicy,
+) -> Result<Created, Invalid> {
     range.validate(project)?;
-    clear_rows(project, &range.tracks, range.start, range.end)?;
+    clear_rows(project, &range.tracks, range.start, range.end, policy)?;
     Ok(Created::None)
 }
 
@@ -419,12 +433,15 @@ fn clear_rows(
     rows: &[TrackId],
     start: u64,
     end: u64,
+    policy: AutomationPolicy,
 ) -> Result<(), Invalid> {
-    project.refuse_automation_transform(rows)?;
     let mut cuts = Vec::new();
     reserve(&mut cuts, rows.len())?;
     cuts.extend(rows.iter().map(|track| (*track, start, end)));
     crate::clip_group::place_batch(project, Vec::new(), &cuts)?;
+    if policy == AutomationPolicy::Follow {
+        automation::clear_range_automation(project, rows, start, end)?;
+    }
     Ok(())
 }
 
@@ -434,8 +451,18 @@ pub(crate) fn paste(
     track: TrackId,
     frame: u64,
 ) -> Result<Created, Invalid> {
+    paste_with_policy(project, clipboard, track, frame, AutomationPolicy::Follow)
+}
+
+pub(crate) fn paste_with_policy(
+    project: &mut Project,
+    clipboard: &RangeClipboard,
+    track: TrackId,
+    frame: u64,
+    policy: AutomationPolicy,
+) -> Result<Created, Invalid> {
     let rows = adjacent_rows(project, clipboard, track, "paste")?;
-    paste_rows(project, clipboard, &rows, frame)
+    paste_rows_with_policy(project, clipboard, &rows, frame, policy)
 }
 
 /// Keyboard clipboard paste keeps multi-track rows attached to their source IDs.
@@ -446,8 +473,18 @@ pub(crate) fn paste_on_source_tracks(
     track: TrackId,
     frame: u64,
 ) -> Result<Created, Invalid> {
+    paste_on_source_tracks_with_policy(project, clipboard, track, frame, AutomationPolicy::Follow)
+}
+
+pub(crate) fn paste_on_source_tracks_with_policy(
+    project: &mut Project,
+    clipboard: &RangeClipboard,
+    track: TrackId,
+    frame: u64,
+    policy: AutomationPolicy,
+) -> Result<Created, Invalid> {
     let rows = source_rows_or_single_target(project, clipboard, track, "paste")?;
-    paste_rows(project, clipboard, &rows, frame)
+    paste_rows_with_policy(project, clipboard, &rows, frame, policy)
 }
 
 pub(crate) fn adjacent_rows(
@@ -503,13 +540,14 @@ pub(crate) fn source_rows_or_single_target(
     Ok(clipboard.source_tracks.clone())
 }
 
-pub(crate) fn paste_rows(
+pub(crate) fn paste_rows_with_policy(
     project: &mut Project,
     clipboard: &RangeClipboard,
     rows: &[TrackId],
     frame: u64,
+    policy: AutomationPolicy,
 ) -> Result<Created, Invalid> {
-    paste_rows_with_source(project, clipboard, rows, frame, None)
+    paste_rows_with_source(project, clipboard, rows, frame, None, policy)
 }
 
 fn paste_rows_with_source(
@@ -518,6 +556,7 @@ fn paste_rows_with_source(
     rows: &[TrackId],
     frame: u64,
     source: Option<&TimeRange>,
+    policy: AutomationPolicy,
 ) -> Result<Created, Invalid> {
     if project.sample_rate() != clipboard.clock.sample_rate() {
         return Err(Invalid("time clipboard belongs to another sample rate"));
@@ -534,12 +573,10 @@ fn paste_rows_with_source(
         .checked_add(clipboard.duration)
         .ok_or(Invalid("paste end overflow"))?;
     // Admit the complete rectangle, including empty cells, in one final-row plan.
-    project.refuse_automation_transform(rows)?;
     let mut cuts = Vec::new();
     reserve(&mut cuts, rows.len())?;
     cuts.extend(rows.iter().map(|track| (*track, frame, end)));
     if let Some(source) = source {
-        project.refuse_automation_transform(&source.tracks)?;
         reserve(&mut cuts, source.tracks.len())?;
         cuts.extend(
             source
@@ -589,6 +626,12 @@ fn paste_rows_with_source(
         });
     }
     crate::clip_group::place_batch(project, incoming, &cuts)?;
+    if policy == AutomationPolicy::Follow {
+        if let Some(source) = source {
+            automation::clear_range_automation(project, &source.tracks, source.start, source.end)?;
+        }
+        automation::overwrite_range_automation(project, &clipboard.automation, rows, frame, end)?;
+    }
     // Global note/ID/source validation includes the independent Session inventory.
     crate::clip_group::validate_replacement(project)?;
     Ok(Created::None)
@@ -600,13 +643,23 @@ pub(crate) fn move_range(
     track: TrackId,
     frame: u64,
 ) -> Result<Created, Invalid> {
+    move_range_with_policy(project, range, track, frame, AutomationPolicy::Follow)
+}
+
+pub(crate) fn move_range_with_policy(
+    project: &mut Project,
+    range: &TimeRange,
+    track: TrackId,
+    frame: u64,
+    policy: AutomationPolicy,
+) -> Result<Created, Invalid> {
     range.validate(project)?;
     if range.tracks.first() == Some(&track) && range.start == frame {
         return Ok(Created::None);
     }
     let clipboard = project.capture_time_range(range)?;
     let rows = adjacent_rows(project, &clipboard, track, "paste")?;
-    paste_rows_with_source(project, &clipboard, &rows, frame, Some(range))
+    paste_rows_with_source(project, &clipboard, &rows, frame, Some(range), policy)
 }
 
 pub(crate) fn copy_range(
@@ -615,20 +668,31 @@ pub(crate) fn copy_range(
     track: TrackId,
     frame: u64,
 ) -> Result<Created, Invalid> {
+    copy_range_with_policy(project, range, track, frame, AutomationPolicy::Follow)
+}
+
+pub(crate) fn copy_range_with_policy(
+    project: &mut Project,
+    range: &TimeRange,
+    track: TrackId,
+    frame: u64,
+    policy: AutomationPolicy,
+) -> Result<Created, Invalid> {
     range.validate(project)?;
     if range.tracks.first() == Some(&track) && range.start == frame {
         return Ok(Created::None);
     }
     let clipboard = project.capture_time_range(range)?;
-    paste(project, &clipboard, track, frame)
+    paste_with_policy(project, &clipboard, track, frame, policy)
 }
 
 /// Reuse canonical ripple insertion for a complete clip clipboard's projected span.
-pub(crate) fn insert_empty(
+pub(crate) fn insert_empty_with_policy(
     project: &mut Project,
     tracks: Vec<TrackId>,
     frame: u64,
     duration: u64,
+    policy: AutomationPolicy,
 ) -> Result<Created, Invalid> {
     let first = tracks
         .first()
@@ -642,8 +706,9 @@ pub(crate) fn insert_empty(
         assets: Vec::new(),
         audio: Vec::new(),
         midi: Vec::new(),
+        automation: automation::CapturedTrackAutomation::default(),
     };
-    insert_on_source_tracks(project, &clipboard, first, frame)
+    insert_on_source_tracks_with_policy(project, &clipboard, first, frame, policy)
 }
 
 #[cfg(test)]

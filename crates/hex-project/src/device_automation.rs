@@ -159,7 +159,7 @@ impl DeviceAutomation {
 
 /// The incoming sample at a seam uses the segment ending there. The
 /// right-hand sample uses the final point at that beat and its outgoing mode.
-fn base_sample(
+pub(crate) fn base_sample(
     points: &[AutomationPoint],
     beat: BeatTime,
     incoming: bool,

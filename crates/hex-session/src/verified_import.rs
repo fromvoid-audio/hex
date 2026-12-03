@@ -90,6 +90,9 @@ impl Session {
                         | Command::CreateSessionMidiClip { .. }
                 )
             }),
+            Command::WithLockedAutomation(inner) => {
+                self.uses_ordinary_worker_publication_for_command(inner)
+            }
             Command::InitializeDevice(initialization) => {
                 self.uses_ordinary_worker_publication_for_command(initialization.command())
             }

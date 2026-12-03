@@ -23,6 +23,7 @@ impl Project {
                 commands,
                 session_notes,
             } => self.apply_retrospective_capture(commands, session_notes),
+            Command::WithLockedAutomation(inner) => self.apply_with_locked_automation(*inner),
             source_command @ (Command::CreateNativeSource { .. }
             | Command::BindTrackSource { .. }
             | Command::SetNativeSourceReceiver { .. }
@@ -314,6 +315,64 @@ impl Project {
 impl Project {
     // The editor stages this entire command on a private candidate. Only
     // performance edits belong here; never admit nested batches or resource edits.
+    fn apply_with_locked_automation(&mut self, mut command: Command) -> Result<Created, Invalid> {
+        while let Command::WithLockedAutomation(inner) = command {
+            command = *inner;
+        }
+        let locked = crate::time_range::AutomationPolicy::Locked;
+        match command {
+            Command::DeleteTimeRange { range } => {
+                crate::time_range::clear_with_policy(self, &range, locked)
+            }
+            Command::PasteTimeRange {
+                clipboard,
+                track,
+                frame,
+            } => crate::time_range::paste_with_policy(self, &clipboard, track, frame, locked),
+            Command::PasteTimeRangeOnSourceTracks {
+                clipboard,
+                track,
+                frame,
+            } => crate::time_range::paste_on_source_tracks_with_policy(
+                self, &clipboard, track, frame, locked,
+            ),
+            Command::PasteTimeRangeInto { clipboard, target } => {
+                crate::time_range::paste_into_with_policy(self, &clipboard, &target, locked)
+            }
+            Command::InsertTimeRange {
+                clipboard,
+                track,
+                frame,
+            } => crate::time_range::insert_with_policy(self, &clipboard, track, frame, locked),
+            Command::InsertTimeRangeOnSourceTracks {
+                clipboard,
+                track,
+                frame,
+            } => crate::time_range::insert_on_source_tracks_with_policy(
+                self, &clipboard, track, frame, locked,
+            ),
+            Command::MoveTimeRange {
+                range,
+                track,
+                frame,
+            } => crate::time_range::move_range_with_policy(self, &range, track, frame, locked),
+            Command::CopyTimeRangeTo {
+                range,
+                track,
+                frame,
+            } => crate::time_range::copy_range_with_policy(self, &range, track, frame, locked),
+            Command::PasteClips {
+                clipboard,
+                track,
+                frame,
+                insert,
+            } => crate::clip_clipboard::paste_with_policy(
+                self, &clipboard, track, frame, insert, locked,
+            ),
+            other => self.apply(other),
+        }
+    }
+
     fn apply_retrospective_capture(
         &mut self,
         commands: Vec<Command>,

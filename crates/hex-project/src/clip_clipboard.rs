@@ -234,6 +234,24 @@ pub(crate) fn paste(
     frame: u64,
     insert: bool,
 ) -> Result<Created, Invalid> {
+    paste_with_policy(
+        project,
+        clipboard,
+        target,
+        frame,
+        insert,
+        crate::time_range::AutomationPolicy::Follow,
+    )
+}
+
+pub(crate) fn paste_with_policy(
+    project: &mut Project,
+    clipboard: &ClipClipboard,
+    target: TrackId,
+    frame: u64,
+    insert: bool,
+    policy: crate::time_range::AutomationPolicy,
+) -> Result<Created, Invalid> {
     let prepared = clipboard.prepare(project, target, frame)?;
     // Plan all members together; gaps do not replace destination content.
     let mut incoming = Vec::new();
@@ -286,7 +304,7 @@ pub(crate) fn paste(
         } else {
             clipboard.tracks.clone()
         };
-        crate::time_range::insert_empty(project, tracks, frame, duration)?;
+        crate::time_range::insert_empty_with_policy(project, tracks, frame, duration, policy)?;
     }
     let created = crate::clip_group::place_batch(project, incoming, &[])?;
     crate::clip_group::validate_replacement(project)?;
@@ -338,9 +356,6 @@ pub(crate) fn paste_into(
     if matched_clips.is_empty() {
         return Ok(Created::None);
     }
-
-    let matched_dst: Vec<TrackId> = matched.iter().map(|&(_, dst)| dst).collect();
-    project.refuse_automation_transform(&matched_dst)?;
 
     let mut cuts = Vec::new();
     cuts.try_reserve_exact(matched.len())

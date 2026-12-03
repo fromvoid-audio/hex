@@ -475,6 +475,7 @@ pub(crate) fn apply(
 impl Command {
     pub fn clip_scope(&self) -> ClipCommandScope {
         match self {
+            Self::WithLockedAutomation(inner) => inner.clip_scope(),
             Self::SetClipActive { clip, active } => ClipCommandScope::Property {
                 clip: *clip,
                 edit: ClipEdit::Active { active: *active },

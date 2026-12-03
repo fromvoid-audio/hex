@@ -1,5 +1,8 @@
 //! Bounded frame-based gap insertion on exactly the destination clipboard rows.
-use super::{RangeClipboard, adjacent_rows, paste_rows, source_rows_or_single_target};
+use super::{
+    AutomationPolicy, RangeClipboard, adjacent_rows, paste_rows_with_policy,
+    source_rows_or_single_target,
+};
 use crate::{
     BeatTime, ClipId, Created, Invalid, MAX_NOTES, MidiClip, MidiNote, MidiSource, NoteId, Project,
     TrackId,
@@ -15,8 +18,18 @@ pub(crate) fn insert(
     track: TrackId,
     frame: u64,
 ) -> Result<Created, Invalid> {
+    insert_with_policy(project, clipboard, track, frame, AutomationPolicy::Follow)
+}
+
+pub(crate) fn insert_with_policy(
+    project: &mut Project,
+    clipboard: &RangeClipboard,
+    track: TrackId,
+    frame: u64,
+    policy: AutomationPolicy,
+) -> Result<Created, Invalid> {
     let rows = adjacent_rows(project, clipboard, track, "insert")?;
-    insert_rows(project, clipboard, &rows, frame)
+    insert_rows(project, clipboard, &rows, frame, policy)
 }
 
 pub(crate) fn insert_on_source_tracks(
@@ -25,8 +38,18 @@ pub(crate) fn insert_on_source_tracks(
     track: TrackId,
     frame: u64,
 ) -> Result<Created, Invalid> {
+    insert_on_source_tracks_with_policy(project, clipboard, track, frame, AutomationPolicy::Follow)
+}
+
+pub(crate) fn insert_on_source_tracks_with_policy(
+    project: &mut Project,
+    clipboard: &RangeClipboard,
+    track: TrackId,
+    frame: u64,
+    policy: AutomationPolicy,
+) -> Result<Created, Invalid> {
     let rows = source_rows_or_single_target(project, clipboard, track, "insert")?;
-    insert_rows(project, clipboard, &rows, frame)
+    insert_rows(project, clipboard, &rows, frame, policy)
 }
 
 fn insert_rows(
@@ -34,6 +57,7 @@ fn insert_rows(
     clipboard: &RangeClipboard,
     rows: &[TrackId],
     frame: u64,
+    policy: AutomationPolicy,
 ) -> Result<Created, Invalid> {
     if project.sample_rate() != clipboard.clock.sample_rate() {
         return Err(Invalid("time clipboard belongs to another sample rate"));
@@ -50,12 +74,14 @@ fn insert_rows(
         .checked_add(clipboard.duration)
         .ok_or(Invalid("insert end overflow"))?;
 
-    project.refuse_automation_transform(rows)?;
     for destination in rows {
         open_audio_gap(project, *destination, frame, clipboard.duration)?;
         open_midi_gap(project, *destination, frame, clipboard.duration)?;
     }
-    paste_rows(project, clipboard, rows, frame)?;
+    if policy == AutomationPolicy::Follow {
+        super::automation::insert_gap_automation(project, rows, frame, clipboard.duration)?;
+    }
+    paste_rows_with_policy(project, clipboard, rows, frame, policy)?;
     // `paste` validates the complete candidate snapshot after shifting and copy.
     Ok(Created::None)
 }

@@ -103,9 +103,11 @@ pub(super) fn commit_planned(
         let span = item.end - item.start;
         let (destination, start) = if let Some(placements) = &placements {
             let (track, start) = placements[index];
-            project.apply(Command::DeleteTimeRange {
-                range: TimeRange::new(vec![track], start, start + span)?,
-            })?;
+            project.apply(Command::WithLockedAutomation(Box::new(
+                Command::DeleteTimeRange {
+                    range: TimeRange::new(vec![track], start, start + span)?,
+                },
+            )))?;
             (track, start)
         } else if in_place && original.is_group() {
             (adopt_group_playback_child(project, item.track)?, file.start)
@@ -121,9 +123,11 @@ pub(super) fn commit_planned(
                     }
                 }
                 BounceTarget::Range(_) => {
-                    project.apply(Command::DeleteTimeRange {
-                        range: TimeRange::new(vec![item.track], item.start, item.end)?,
-                    })?;
+                    project.apply(Command::WithLockedAutomation(Box::new(
+                        Command::DeleteTimeRange {
+                            range: TimeRange::new(vec![item.track], item.start, item.end)?,
+                        },
+                    )))?;
                 }
                 BounceTarget::AudioGroup { .. } | BounceTarget::MergedRange(_) => {
                     return Err(Invalid("special bounce cannot be adopted in place"));
