@@ -217,6 +217,13 @@ impl Controls {
             })
     }
 
+    pub(super) fn has_pending_text_edit(&self, cx: &gpui::App) -> bool {
+        self.bindings
+            .values()
+            .chain(self.mixer.values())
+            .any(|binding| binding.entity.read(cx).is_editing())
+    }
+
     /// Scoped per-track draft check for `TrackHeaderCache`: true only when
     /// `track_id`'s own gain or balance control has an active drag/edit draft.
     pub(super) fn has_pending_draft_for(&self, track_id: TrackId, cx: &gpui::App) -> bool {

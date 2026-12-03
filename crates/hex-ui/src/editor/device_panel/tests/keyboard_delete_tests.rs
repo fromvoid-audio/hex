@@ -1453,3 +1453,90 @@ fn device_slash_orders_valid_parameter_draft_before_bypass_with_separate_undo(
         assert_eq!(view.state.as_ref().unwrap().project, original)
     });
 }
+
+#[gpui::test]
+fn automation_key_works_while_adjusting_and_focusing_device_parameter_but_not_typing(
+    cx: &mut TestAppContext,
+) {
+    let browser = BrowserDirectory::new();
+    cx.update(super::super::super::bind_editor_keys);
+    let (service, state, track, effect, _, _) = actor_utility_fixture();
+    let (handle, editor) = browser.window(cx, service, state, track);
+    editor.update(cx, |view, cx| {
+        view.mode = super::super::super::EditorMode::Arrangement;
+        cx.notify();
+    });
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(1600.0), px(700.0)));
+    visual.run_until_parked();
+
+    let knob = visual
+        .debug_bounds(Box::leak(
+            format!("device-{}-parameter-1-knob", effect.value()).into_boxed_str(),
+        ))
+        .expect("utility gain knob");
+    let start = knob.center();
+    let dragged = gpui::point(start.x, start.y - px(24.0));
+
+    // 1. Mid-drag on a device parameter knob: `a` toggles automation view without clicking the arranger.
+    visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(dragged, Some(MouseButton::Left), Modifiers::default());
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, cx| {
+        assert!(!view.automation_view.enabled);
+        assert!(view.device_panel.has_pending_draft(cx));
+    });
+    visual.simulate_keystrokes("a");
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, cx| {
+        assert!(
+            view.automation_view.enabled,
+            "pressing a while adjusting a parameter must reveal automation lanes"
+        );
+        assert!(
+            view.device_panel.has_pending_draft(cx),
+            "toggling automation view must not cancel the active parameter drag"
+        );
+    });
+    visual.simulate_mouse_up(dragged, MouseButton::Left, Modifiers::default());
+    pump_until(&editor, cx, settled);
+
+    // 2. While the parameter knob still holds focus (without clicking the arranger), `a` and `shift-a` work.
+    visual.update(|window, cx| {
+        assert!(
+            !editor.read(cx).focus.is_focused(window),
+            "focus stays on the parameter control rather than the arranger"
+        );
+    });
+    visual.simulate_keystrokes("a");
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert!(!view.automation_view.enabled);
+    });
+    visual.simulate_keystrokes("shift-a");
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert!(view.automation_view.enabled);
+    });
+
+    // 3. Typing inside the parameter's numeric text field still blocks `a`.
+    let field = visual
+        .debug_bounds(Box::leak(
+            format!("device-{}-parameter-1-value", effect.value()).into_boxed_str(),
+        ))
+        .expect("utility gain value field");
+    visual.simulate_click(field.center(), Modifiers::default());
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, cx| {
+        assert!(view.device_panel.has_pending_text_edit(cx));
+    });
+    visual.simulate_keystrokes("a");
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, cx| {
+        assert!(
+            view.automation_view.enabled,
+            "typing in a numeric value field must not toggle automation view"
+        );
+        assert!(view.device_panel.has_pending_text_edit(cx));
+    });
+}

@@ -98,6 +98,12 @@ impl State {
             .values()
             .any(|control| control.edit_state.is_editing() || control.gesture.is_some())
     }
+
+    pub(super) fn is_text_editing(&self) -> bool {
+        self.controls
+            .values()
+            .any(|control| control.edit_state.is_editing())
+    }
 }
 impl Drop for State {
     fn drop(&mut self) {
