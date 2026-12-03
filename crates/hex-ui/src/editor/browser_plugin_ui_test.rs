@@ -1,5 +1,6 @@
 //! Source-level rendered browser metadata/focus/history contract, no app launch.
 use super::*;
+use hex_plugin_catalog::RowClass;
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 fn wait_for_plugin_scan(visual: &mut VisualTestContext, editor: &gpui::Entity<EditorView>) {
@@ -414,7 +415,7 @@ fn vst3_groups_are_visible_without_becoming_keyboard_items(cx: &mut TestAppConte
             view.browser_selected_item(cx),
             Some(BrowserItemKey::Plugin(
                 physical.join("Z-synth.vst3"),
-                Some([1; 16])
+                RowClass::Vst3([1; 16])
             ))
         );
     });
@@ -424,7 +425,7 @@ fn vst3_groups_are_visible_without_becoming_keyboard_items(cx: &mut TestAppConte
             view.browser_selected_item(cx),
             Some(BrowserItemKey::Plugin(
                 physical.join("A-delay.vst3"),
-                Some([1; 16])
+                RowClass::Vst3([1; 16])
             ))
         );
     });
@@ -486,9 +487,9 @@ fn browser_vst3_reload_marks_missing_source_without_rewriting_last_good_or_scann
         let rows = view.browser_visible_plugins(cx);
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[1].module, module);
-        assert_eq!(rows[0].cid, rows[1].cid);
-        assert_eq!(rows[1].cid, Some([1; 16]));
-        assert!(matches!(view.browser_selected_item(cx), Some(crate::editor::browser::BrowserItemKey::Plugin(ref path, Some(id))) if path == &module && id == [1;16]), "reload must preserve selected path, never substitute another duplicate CID");
+        assert_eq!(rows[0].class.vst3_cid(), rows[1].class.vst3_cid());
+        assert_eq!(rows[1].class.vst3_cid(), Some([1; 16]));
+        assert!(matches!(view.browser_selected_item(cx), Some(crate::editor::browser::BrowserItemKey::Plugin(ref path, RowClass::Vst3(id))) if path == &module && id == [1;16]), "reload must preserve selected path, never substitute another duplicate CID");
         assert!(
             rows[1]
                 .status
@@ -691,7 +692,7 @@ fn browser_vst3_restores_searchable_typed_rows_and_enter_refuses_unavailable_inv
     visual.simulate_mouse_down(bounds.center(), MouseButton::Left, Modifiers::default());
     visual.simulate_mouse_up(bounds.center(), MouseButton::Left, Modifiers::default());
     editor.read_with(&visual,|view,cx|{
-        assert!(matches!(view.browser_selected_item(cx),Some(crate::editor::browser::BrowserItemKey::Plugin(ref path,Some(id))) if path==&module && id==[1;16]));
+        assert!(matches!(view.browser_selected_item(cx),Some(crate::editor::browser::BrowserItemKey::Plugin(ref path,RowClass::Vst3(id))) if path==&module && id==[1;16]));
         assert!(view.browser_visible_devices(cx).is_empty());assert_eq!(view.browser_visible_plugins(cx)[0].name,"Original Processor");
     });
     visual.simulate_keystrokes("enter");
@@ -734,7 +735,7 @@ fn browser_vst3_restores_searchable_typed_rows_and_enter_refuses_unavailable_inv
         view.restore_browser_selection(
             Some(crate::editor::browser::BrowserItemKey::Plugin(
                 module.clone(),
-                Some([1; 16]),
+                RowClass::Vst3([1; 16]),
             )),
             cx,
         );
@@ -742,14 +743,14 @@ fn browser_vst3_restores_searchable_typed_rows_and_enter_refuses_unavailable_inv
     visual.run_until_parked();
     editor.read_with(&visual,|view,cx|{
         assert!(view.browser.selected_index>=view.browser_visible_entries(cx).len()+view.browser_visible_devices(cx).len());
-        assert!(matches!(view.browser_selected_item(cx),Some(crate::editor::browser::BrowserItemKey::Plugin(ref path,Some(id))) if path==&module&&id==[1;16]));
+        assert!(matches!(view.browser_selected_item(cx),Some(crate::editor::browser::BrowserItemKey::Plugin(ref path,RowClass::Vst3(id))) if path==&module&&id==[1;16]));
     });
     editor.update(&mut visual,|view,cx|{
         let mut updated=original_plugin_catalog(module.clone());
         updated.entries.extend(original_plugin_catalog(physical.join("AAA.vst3")).entries);
         updated.entries.sort_by(|a,b|a.path.cmp(&b.path));updated.validate().unwrap();
         view.apply_plugin_catalog(updated,cx);
-        assert!(matches!(view.browser_selected_item(cx),Some(crate::editor::browser::BrowserItemKey::Plugin(ref path,Some(id))) if path==&module&&id==[1;16]));
+        assert!(matches!(view.browser_selected_item(cx),Some(crate::editor::browser::BrowserItemKey::Plugin(ref path,RowClass::Vst3(id))) if path==&module&&id==[1;16]));
         view.browser.results_focused=false;view.browser.selected_index=1;
         view.apply_plugin_catalog(original_plugin_catalog(module.clone()),cx);
         assert_eq!(view.browser.selected_index,1,"background metadata must not reset unfocused browser position");
@@ -779,7 +780,7 @@ fn browser_vst3_native_refusal_keeps_actual_report_and_unavailable_scene(cx: &mu
         assert_eq!(rows.len(), 1, "{}", evidence());
         assert_eq!(rows[0].module, module, "{}", evidence());
         assert!(
-            rows[0].cid.is_none(),
+            rows[0].class.vst3_cid().is_none(),
             "refusal has no accepted class: {}",
             evidence()
         );
@@ -855,7 +856,8 @@ fn browser_vst3_selected_native_worker_persists_real_row_and_reload_without_fore
         assert_eq!(rows[0].vendor, "original extended vendor", "{}", evidence());
         assert!(
             rows[0]
-                .cid
+                .class
+                .vst3_cid()
                 .is_some_and(|id| id[..4] == *b"HEXF" && id[15] == 1),
             "{}",
             evidence()
@@ -1013,7 +1015,7 @@ fn browser_vst3_folder_scan(cx: &mut TestAppContext, custom: bool) {
             rows[0].module, rows[1].module,
             "same reported UID in different modules remains visible"
         );
-        assert_eq!(rows[0].cid, rows[1].cid);
+        assert_eq!(rows[0].class.vst3_cid(), rows[1].class.vst3_cid());
     });
     for (modifiers, expected) in [
         (Modifiers::default(), "2 unchanged plug-ins reused"),
@@ -1164,7 +1166,7 @@ fn browser_vst3_sidebar_visibility_selects_real_source_and_preserves_search_hist
     click(&mut visual, "browser-vst3-row-0");
     editor.read_with(&visual, |view, cx| {
         assert_eq!(view.browser.section, BrowserSection::Plugins);
-        assert!(matches!(view.browser_selected_item(cx), Some(crate::editor::browser::BrowserItemKey::Plugin(ref path, Some(id))) if path == &module && id == [1; 16]));
+        assert!(matches!(view.browser_selected_item(cx), Some(crate::editor::browser::BrowserItemKey::Plugin(ref path, RowClass::Vst3(id))) if path == &module && id == [1; 16]));
         assert!(view.browser_visible_devices(cx).is_empty());
         assert!(view.browser.plugins.status.contains("unavailable"), "catalog metadata must retain truthful discovery/hosting status");
     });
@@ -1180,7 +1182,7 @@ fn browser_vst3_sidebar_visibility_selects_real_source_and_preserves_search_hist
         assert_eq!(view.browser.section, BrowserSection::Plugins);
         assert_eq!(view.browser.search.read(cx).text(), "vendor");
         assert_eq!(view.browser_visible_plugins(cx).len(), 1);
-        assert!(matches!(view.browser_selected_item(cx), Some(crate::editor::browser::BrowserItemKey::Plugin(ref path, Some(id))) if path == &module && id == [1; 16]));
+        assert!(matches!(view.browser_selected_item(cx), Some(crate::editor::browser::BrowserItemKey::Plugin(ref path, RowClass::Vst3(id))) if path == &module && id == [1; 16]));
     });
     click(&mut visual, "browser-section-visibility-4");
     assert!(visual.debug_bounds("browser-section-vst3").is_none());
@@ -1376,7 +1378,7 @@ fn all_search_keeps_within_kind_order_and_single_kind_queries(cx: &mut TestAppCo
             let plugins: Vec<_> = view
                 .browser_visible_plugins(cx)
                 .iter()
-                .map(|row| BrowserItemKey::Plugin(row.module.clone(), row.cid))
+                .map(|row| BrowserItemKey::Plugin(row.module.clone(), row.class.clone()))
                 .collect();
             if section == BrowserSection::All {
                 match query {
@@ -2056,4 +2058,62 @@ fn vst3_instrument_browser_drop_on_existing_empty_track_header_lane_and_session(
             assert!(view.error.is_none(), "{:?}", view.error);
         });
     }
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[gpui::test]
+fn clap_browser_click_and_catalog_refresh_follow_descriptor_id(cx: &mut TestAppContext) {
+    cx.update(crate::editor::bind_editor_keys);
+    let (handle, editor, _, directory, _) = browser_drag_fixture(cx);
+    let path = directory.0.canonicalize().unwrap().join("Pair.clap");
+    let descriptor = |id: &str, name: &str| {
+        serde_json::json!({
+            "api": [1, 2, 0], "id": id, "name": name, "vendor": "original fixture",
+            "url": "", "manual_url": "", "support_url": "", "version": "1",
+            "description": "", "features": ["audio-effect"]
+        })
+    };
+    let mut catalog = hex_plugin_catalog::Catalog::default();
+    catalog.clap_entries.push(serde_json::from_value(serde_json::json!({
+        "path": path, "last_good": {
+            "supplied_path": path, "canonical_path": path, "bundle_name": "Pair",
+            "executable_relative_path": "Contents/MacOS/Pair",
+            "executable_sha256": "c".repeat(64), "thin_arm64_module": true
+        },
+        "descriptors": [descriptor("org.hex.first", "first"), descriptor("org.hex.second", "second")],
+        "failure": null
+    })).unwrap());
+    catalog.validate().unwrap();
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    wait_for_plugin_scan(&mut visual, &editor);
+    editor.update(&mut visual, |view, cx| {
+        view.select_browser_source(BrowserSection::Plugins, cx);
+        view.apply_plugin_catalog(catalog.clone(), cx);
+        cx.notify();
+    });
+    visual.run_until_parked();
+    let second = visual.debug_bounds("browser-vst3-row-1").unwrap();
+    visual.simulate_click(second.center(), Modifiers::default());
+    editor.update(&mut visual, |view, cx| {
+        assert_eq!(
+            view.browser.selected_index, 1,
+            "click selected the wrong descriptor"
+        );
+        let selected = view.browser_selected_item(cx).unwrap();
+        let descriptors = &mut catalog.clap_entries[0].descriptors;
+        descriptors[0].name = "duplicate".into();
+        descriptors[1].name = "duplicate".into();
+        descriptors.swap(0, 1);
+        view.apply_plugin_catalog(catalog, cx);
+        assert_eq!(view.browser.selected_index, 0);
+        assert_eq!(view.browser_selected_item(cx), Some(selected));
+    });
+    visual.simulate_keystrokes("enter");
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(
+            view.error.as_ref().map(ToString::to_string).as_deref(),
+            Some("select an available vst3 class")
+        );
+        assert!(view.audio_pub.pending_audio_commands.is_empty());
+    });
 }

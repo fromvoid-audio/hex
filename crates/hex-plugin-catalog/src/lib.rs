@@ -131,7 +131,7 @@ const CATALOG_VERSION_4: u32 = 4;
 
 pub(crate) use model::FailedScan;
 pub use model::{Catalog, ClapEntry, Entry};
-pub use projection::{PluginRole, PluginSelection, Row};
+pub use projection::{PluginRole, PluginSelection, Row, RowClass};
 pub(crate) use validate::{digest, path_valid, sanitize_failure};
 pub use validate::{validate_discovery, validate_report};
 
@@ -473,7 +473,7 @@ mod tests {
             rows.iter().map(|r| &r.module).collect::<Vec<_>>(),
             vec![&first, &second]
         );
-        assert_eq!(rows[0].cid, rows[1].cid);
+        assert_eq!(rows[0].class.vst3_cid(), rows[1].class.vst3_cid());
         assert!(
             rows.iter()
                 .all(|r| !r.status.contains("source unavailable"))
@@ -510,7 +510,7 @@ mod tests {
         assert_eq!(rows.len(), 3, "historical identity stays recoverable");
         assert_eq!(rows[1].module, second);
         assert_eq!(rows[2].module, moved);
-        assert_eq!(rows[1].cid, rows[2].cid);
+        assert_eq!(rows[1].class.vst3_cid(), rows[2].class.vst3_cid());
         assert!(rows[1].status.contains("source unavailable"));
         assert!(!rows[2].status.contains("source unavailable"));
 
@@ -636,7 +636,7 @@ mod tests {
         let loaded = Catalog::load(&fixture.catalog()).expect("reopen");
         let rows = loaded.rows("VENDOR");
         assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].cid, Some([1; 16]));
+        assert_eq!(rows[0].class.vst3_cid(), Some([1; 16]));
         assert_eq!(rows[0].name, "Original Processor");
         assert!(
             loaded.entries[0]
@@ -1015,6 +1015,7 @@ mod tests {
             assert_eq!(backend(PluginFormat::Vst3).rows(&reopened, "").len(), 1);
             let clap_rows = backend(PluginFormat::Clap).rows(&reopened, "");
             assert_eq!(clap_rows.len(), 2);
+            assert!(clap_rows.iter().all(|row| row.class == RowClass::Module));
             assert!(
                 clap_rows.iter().any(
                     |row| row.name == "HexClapLead" && row.status.contains("clap arm64 bundle")

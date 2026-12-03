@@ -215,7 +215,9 @@ impl EditorView {
                 _ => None,
             };
             let target_plugin = match selected_item {
-                Some(BrowserItemKey::Plugin(module, Some(cid))) => Some((module, cid)),
+                Some(BrowserItemKey::Plugin(module, hex_plugin_catalog::RowClass::Vst3(cid))) => {
+                    Some((module, cid))
+                }
                 _ => None,
             };
             let mut col_section = browser_divider().child(browser_heading("collections"));

@@ -637,8 +637,9 @@ impl EditorView {
                 .plugins
                 .iter()
                 .filter(|saved| {
-                    rows.iter()
-                        .any(|row| row.module == saved.module && row.cid == Some(saved.cid))
+                    rows.iter().any(|row| {
+                        row.module == saved.module && row.class.vst3_cid() == Some(saved.cid)
+                    })
                 })
                 .count();
             (avail, item.plugins.len().saturating_sub(avail))
