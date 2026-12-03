@@ -10,6 +10,7 @@ use hex_storage::wav_analysis;
 
 const MAX_BINS: usize = hex_media::waveform::MAX_BINS;
 const HEADER: usize = 32 + 1 + 4 + 4 + 4 + 8 + 1 + 4;
+const RECORDS_PER_CANCEL_CHECK: usize = 4096;
 const PEAK_BIN_BYTES: usize = 16;
 const RMS_BIN_BYTES: usize = 8;
 const PEAK_AND_RMS_BIN_BYTES: usize = PEAK_BIN_BYTES + RMS_BIN_BYTES;
@@ -177,10 +178,13 @@ impl VerifiedAudioFile {
             return None;
         }
         let identity = self.analysis_identity?;
-        if hex_media::SourceFileIdentity::observe(self.path()).ok()? != Some(identity) {
-            return None;
-        }
-        if cancel() {
+        let source_is_current = || {
+            hex_media::SourceFileIdentity::observe(self.path())
+                .ok()
+                .flatten()
+                == Some(identity)
+        };
+        if !source_is_current() || cancel() {
             return None;
         }
         #[cfg(target_os = "macos")]
@@ -188,7 +192,7 @@ impl VerifiedAudioFile {
             let _ = cache.retain_local(&dir.join("prepared-v1"), &mut cancel);
         }
         if self.analysis_restored {
-            return Some(());
+            return (!cancel() && source_is_current()).then_some(());
         }
         let stamp = identity.analysis_stamp()?;
         let manifest = self.verified_manifest();
@@ -215,8 +219,11 @@ impl VerifiedAudioFile {
         out.extend(manifest.fingerprint());
         out.push(u8::from(manifest.has_finite_samples()));
         out.extend(u32::try_from(pages.len()).ok()?.to_le_bytes());
-        for page in pages {
-            out.extend(page);
+        for chunk in pages.chunks(RECORDS_PER_CANCEL_CHECK) {
+            if cancel() {
+                return None;
+            }
+            out.extend_from_slice(chunk.as_flattened());
         }
         out.extend(self.project_rate().to_le_bytes());
         out.extend(self.conversion_version().to_le_bytes());
@@ -227,17 +234,27 @@ impl VerifiedAudioFile {
                 .is_some_and(|w| w.has_identical_channels()),
         ));
         out.extend(u32::try_from(bins.len()).ok()?.to_le_bytes());
-        for bin in bins {
-            for p in bin {
+        for chunk in bins.chunks(RECORDS_PER_CANCEL_CHECK) {
+            if cancel() {
+                return None;
+            }
+            for p in chunk.as_flattened() {
                 out.extend(p.min.to_le_bytes());
                 out.extend(p.max.to_le_bytes());
             }
         }
         if let Some(rms_bins) = rms_bins {
-            for rms in rms_bins {
-                out.extend(rms[0].to_le_bytes());
-                out.extend(rms[1].to_le_bytes());
+            for chunk in rms_bins.chunks(RECORDS_PER_CANCEL_CHECK) {
+                if cancel() {
+                    return None;
+                }
+                for value in chunk.as_flattened() {
+                    out.extend(value.to_le_bytes());
+                }
             }
+        }
+        if cancel() || !source_is_current() {
+            return None;
         }
         wav_analysis::publish(dir, self.path(), &stamp, &out).ok()
     }
@@ -455,31 +472,114 @@ mod tests {
         std::fs::remove_file(side).unwrap();
     }
 
+    fn write_analysis_wav(path: &Path, sample: f32) {
+        hex_export::write_float_wav_new(
+            path,
+            48_000,
+            256,
+            &std::sync::atomic::AtomicBool::new(false),
+            |out| {
+                out.fill([sample; 2]);
+                Ok(())
+            },
+        )
+        .unwrap();
+    }
+
+    fn analysis_limits() -> VerifiedWavReaderLimits {
+        VerifiedWavReaderLimits::new(
+            hex_media::WavReaderLimits::new(1 << 20, 8192, 32, 4096),
+            1 << 16,
+        )
+    }
+
+    #[test]
+    fn cancelled_analysis_publication_leaves_cold_receipts_absent() {
+        let temp = crate::test_temp::TempDir::new("cancel-analysis-publication");
+        let path = temp.join("original.wav");
+        let cache = temp.join("receipts");
+        write_analysis_wav(&path, 0.25);
+        let mut file =
+            VerifiedAudioFile::inspect(path.clone(), 48_000, analysis_limits(), || false).unwrap();
+        file.prepare_waveform_on_control(|| false).unwrap();
+        let mut started = false;
+        let result = file.publish_analysis(&cache, || std::mem::replace(&mut started, true));
+        assert!(
+            result.is_none(),
+            "late cancellation still published analysis"
+        );
+        assert!(!path.with_extension("wav.hex-analysis").exists());
+        assert!(
+            VerifiedAudioFile::load_analysis(
+                &cache,
+                &path,
+                48_000,
+                None,
+                analysis_limits(),
+                || false
+            )
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn superseded_analysis_writer_preserves_the_replacement_receipt() {
+        let temp = crate::test_temp::TempDir::new("replace-analysis-publication");
+        let path = temp.join("original.wav");
+        let replacement = temp.join("replacement.wav");
+        let cache = temp.join("receipts");
+        write_analysis_wav(&path, 0.25);
+        write_analysis_wav(&replacement, -0.5);
+        let limits = analysis_limits();
+        let prepare = || {
+            let mut file =
+                VerifiedAudioFile::inspect(path.clone(), 48_000, limits, || false).unwrap();
+            file.prepare_waveform_on_control(|| false).unwrap();
+            file
+        };
+        let old = prepare();
+        let mut total = 0;
+        old.publish_analysis(&cache, || {
+            total += 1;
+            false
+        })
+        .unwrap();
+        let mut polls = 0;
+        let mut newer = None;
+        let result = old.publish_analysis(&cache, || {
+            polls += 1;
+            if polls == total {
+                std::fs::rename(&replacement, &path).unwrap();
+                let new = prepare();
+                new.publish_analysis(&cache, || false).unwrap();
+                newer = Some(new);
+            }
+            false
+        });
+        assert!(
+            result.is_none(),
+            "superseded analysis overwrote the new receipt"
+        );
+        let restored =
+            VerifiedAudioFile::load_analysis(&cache, &path, 48_000, None, limits, || false)
+                .unwrap();
+        let expected = newer.unwrap();
+        assert_eq!(restored.fingerprint(), expected.fingerprint());
+        assert_eq!(
+            restored.cached_waveform().unwrap().bins(),
+            expected.cached_waveform().unwrap().bins()
+        );
+    }
+
     #[test]
     fn cached_analysis_checks_late_cancellation_and_the_original_path_before_return() {
         let temp = crate::test_temp::TempDir::new("analysis-handoff");
         let path = temp.join("original.wav");
         let replacement = temp.join("replacement.wav");
         let cache = temp.join("receipts");
-        let write_wav = |path: &Path, sample: f32| {
-            hex_export::write_float_wav_new(
-                path,
-                48_000,
-                256,
-                &std::sync::atomic::AtomicBool::new(false),
-                |out| {
-                    out.fill([sample; 2]);
-                    Ok(())
-                },
-            )
-            .unwrap()
-        };
-        write_wav(&path, 0.25);
-        write_wav(&replacement, -0.5);
-        let limits = VerifiedWavReaderLimits::new(
-            hex_media::WavReaderLimits::new(1 << 20, 8192, 32, 4096),
-            1 << 16,
-        );
+        write_analysis_wav(&path, 0.25);
+        write_analysis_wav(&replacement, -0.5);
+        let limits = analysis_limits();
         let mut file = VerifiedAudioFile::inspect(path.clone(), 48_000, limits, || false).unwrap();
         file.prepare_waveform_on_control(|| false).unwrap();
         file.publish_analysis(&cache, || false).unwrap();
