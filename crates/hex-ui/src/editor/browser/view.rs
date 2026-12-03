@@ -267,9 +267,16 @@ impl EditorView {
             .child(folder_dialog)
             .child(control);
         let section = self.browser.section.clone();
-        if matches!(section, BrowserSection::All | BrowserSection::Instruments)
-            && self.browser.device_catalog.is_none()
-        {
+        let needs_device_catalog = matches!(
+            section,
+            BrowserSection::All | BrowserSection::Instruments | BrowserSection::Collection(_)
+        ) || self
+            .browser
+            .layout
+            .collections
+            .iter()
+            .any(|item| !item.devices.is_empty());
+        if needs_device_catalog && self.browser.device_catalog.is_none() {
             let selection = self.browser_selected_item(cx);
             let catalog = (|| {
                 let mut entries = Vec::new();
@@ -296,7 +303,7 @@ impl EditorView {
             }
         }
         let entries = self.browser_visible_entries(cx);
-        let devices = if section == BrowserSection::All {
+        let devices = if matches!(section, BrowserSection::All | BrowserSection::Collection(_)) {
             self.browser_visible_devices(cx)
         } else {
             Vec::new()
@@ -466,7 +473,7 @@ impl EditorView {
                     .layout
                     .collection_name(index)
                     .map(|name| {
-                        let (avail, miss) = self.browser.samples.collection_counts(name);
+                        let (avail, miss) = self.collection_item_counts(index);
                         (name.to_owned(), avail, miss)
                     })
                     .unwrap_or_else(|| ("collection".to_owned(), 0, 0));
@@ -499,7 +506,7 @@ impl EditorView {
                     } else if query_non_empty {
                         format!("no matching items in {col_name}")
                     } else {
-                        format!("no items in {col_name} · assign samples in the tag editor")
+                        format!("no items in {col_name} · drag samples or devices here")
                     };
                     panel = panel.child(
                         div()

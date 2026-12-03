@@ -155,6 +155,9 @@ impl Plugins {
         self.catalog = catalog;
         self.projection.borrow_mut().take();
     }
+    pub(super) fn all_rows(&self) -> Arc<Vec<Row>> {
+        self.rows("", false)
+    }
     fn rows(&self, query: &str, grouped: bool) -> Arc<Vec<Row>> {
         let mut cached = self.projection.borrow_mut();
         if cached
@@ -320,16 +323,38 @@ impl EditorView {
         self.browser.plugins.test_roots = Some(roots);
     }
     pub(super) fn browser_visible_plugins(&self, cx: &App) -> Arc<Vec<Row>> {
-        if !matches!(
-            self.browser.section,
-            BrowserSection::Plugins | BrowserSection::All
-        ) {
-            return Arc::new(Vec::new());
+        match self.browser.section {
+            BrowserSection::Plugins | BrowserSection::All => self.browser.plugins.rows(
+                self.browser.search.read(cx).text(),
+                self.browser.section == BrowserSection::Plugins,
+            ),
+            BrowserSection::Collection(index) => {
+                if self.browser.samples.has_active_tags() {
+                    return Arc::new(Vec::new());
+                }
+                let Some(item) = self.browser.layout.collections.get(index) else {
+                    return Arc::new(Vec::new());
+                };
+                if item.plugins.is_empty() {
+                    return Arc::new(Vec::new());
+                }
+                let rows = self
+                    .browser
+                    .plugins
+                    .rows(self.browser.search.read(cx).text(), false);
+                Arc::new(
+                    rows.iter()
+                        .filter(|row| {
+                            item.plugins.iter().any(|saved| {
+                                saved.module == row.module && row.cid == Some(saved.cid)
+                            })
+                        })
+                        .cloned()
+                        .collect(),
+                )
+            }
+            _ => Arc::new(Vec::new()),
         }
-        self.browser.plugins.rows(
-            self.browser.search.read(cx).text(),
-            self.browser.section == BrowserSection::Plugins,
-        )
     }
 
     pub(super) fn browser_scroll_row(&self, index: usize, cx: &App) -> usize {

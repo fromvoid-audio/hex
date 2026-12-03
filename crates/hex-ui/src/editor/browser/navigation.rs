@@ -551,12 +551,22 @@ impl EditorView {
         hex_engine::NativeDeviceClass,
         hex_engine::NativeDeviceCatalogEntry,
     )> {
-        if !matches!(
-            self.browser.section,
-            BrowserSection::All | BrowserSection::Instruments
-        ) {
-            return Vec::new();
-        }
+        let collection_devices = match self.browser.section {
+            BrowserSection::All | BrowserSection::Instruments => None,
+            BrowserSection::Collection(index) => {
+                if self.browser.samples.has_active_tags() {
+                    return Vec::new();
+                }
+                let Some(item) = self.browser.layout.collections.get(index) else {
+                    return Vec::new();
+                };
+                if item.devices.is_empty() {
+                    return Vec::new();
+                }
+                Some(&item.devices)
+            }
+            _ => return Vec::new(),
+        };
         let query = self.browser.search.read(cx).text().to_lowercase();
         self.browser
             .device_catalog
@@ -564,7 +574,13 @@ impl EditorView {
             .and_then(|catalog| catalog.as_ref().ok())
             .into_iter()
             .flatten()
-            .filter(|(_, entry)| query.is_empty() || entry.name.to_lowercase().contains(&query))
+            .filter(|(class, entry)| {
+                (query.is_empty() || entry.name.to_lowercase().contains(&query))
+                    && collection_devices.is_none_or(|allowed| {
+                        layout::collection_device_key(*class, entry.type_id)
+                            .is_some_and(|key| allowed.contains(&key))
+                    })
+            })
             .cloned()
             .collect()
     }

@@ -173,7 +173,7 @@ impl EditorView {
             let active = self.browser.section == BrowserSection::Collection(index);
             let color = item.color;
             let name = item.name.clone();
-            let (available, missing) = self.browser.samples.collection_counts(&name);
+            let (available, missing) = self.collection_item_counts(index);
             let tooltip = if missing > 0 {
                 format!("{name} · {available} items · {missing} missing")
             } else if available == 0 {
@@ -232,12 +232,100 @@ impl EditorView {
                 );
                 continue;
             }
+            let accent = theme::element_colors(color).accent;
+            let drop_entity = cx.entity();
+            let drop_name_audio = name.clone();
+            let drop_name_device = name.clone();
             collections = collections.child(
                 picker_row(active, false)
                     .id(("browser-collection", index))
                     .debug_selector(move || format!("browser-collection-{index}"))
                     .tooltip(move |_, cx| browser_label_tooltip(&tooltip, cx))
                     .cursor_pointer()
+                    .can_drop(move |payload, _, cx| {
+                        let view = drop_entity.read(cx);
+                        if let Some(audio) = payload.downcast_ref::<drag::BrowserAudioDrag>() {
+                            return audio.project_asset.is_none()
+                                && view
+                                    .browser
+                                    .active_audio_drag
+                                    .as_ref()
+                                    .is_some_and(|active| {
+                                        Rc::ptr_eq(&active.destination, &audio.destination)
+                                    });
+                        }
+                        if let Some(device) = payload.downcast_ref::<drag::NativeDeviceDrag>() {
+                            return matches!(
+                                device.source,
+                                drag::NativeDeviceDragSource::Browser { .. }
+                                    | drag::NativeDeviceDragSource::PluginEffect(_)
+                            ) && view.device_panel.active_native_drag.as_ref().is_some_and(
+                                |active| Rc::ptr_eq(&active.destination, &device.destination),
+                            );
+                        }
+                        false
+                    })
+                    .drag_over::<drag::BrowserAudioDrag>(move |style, _, _, _| {
+                        style
+                            .bg(rgb(theme::color(theme::PaletteRole::Hover)))
+                            .border_1()
+                            .border_color(rgb(accent))
+                    })
+                    .drag_over::<drag::NativeDeviceDrag>(move |style, _, _, _| {
+                        style
+                            .bg(rgb(theme::color(theme::PaletteRole::Hover)))
+                            .border_1()
+                            .border_color(rgb(accent))
+                    })
+                    .on_drop(cx.listener(
+                        move |view, audio: &drag::BrowserAudioDrag, window, cx| {
+                            cx.set_active_drag_cursor_style(gpui::CursorStyle::Arrow, window);
+                            view.clear_browser_audio_drag(audio);
+                            match view.add_sample_to_collection(&audio.path, index, cx) {
+                                Ok(true) => {
+                                    view.status = format!("added to {drop_name_audio}");
+                                }
+                                Ok(false) => {
+                                    view.status = format!("already in {drop_name_audio}");
+                                }
+                                Err(err) => {
+                                    view.browser.places_status = Some(err.into());
+                                }
+                            }
+                            cx.notify();
+                        },
+                    ))
+                    .on_drop(cx.listener(
+                        move |view, device: &drag::NativeDeviceDrag, window, cx| {
+                            cx.set_active_drag_cursor_style(gpui::CursorStyle::Arrow, window);
+                            view.clear_native_device_drag(device);
+                            let result = match &device.source {
+                                drag::NativeDeviceDragSource::Browser { class, type_id } => {
+                                    view.add_device_to_collection(*class, *type_id, index, cx)
+                                }
+                                drag::NativeDeviceDragSource::PluginEffect(selection) => view
+                                    .add_plugin_to_collection(
+                                        selection.module.clone(),
+                                        selection.cid,
+                                        index,
+                                        cx,
+                                    ),
+                                drag::NativeDeviceDragSource::Existing { .. } => return,
+                            };
+                            match result {
+                                Ok(true) => {
+                                    view.status = format!("added to {drop_name_device}");
+                                }
+                                Ok(false) => {
+                                    view.status = format!("already in {drop_name_device}");
+                                }
+                                Err(err) => {
+                                    view.browser.places_status = Some(err.into());
+                                }
+                            }
+                            cx.notify();
+                        },
+                    ))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |view, _, window, cx| {
