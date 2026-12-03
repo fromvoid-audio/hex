@@ -198,7 +198,11 @@ impl AudioBatchControl {
             bins: display_bins,
             identical_channels,
         };
-        if let Ok(mut slot) = self.live_waveform.lock() {
+        // A background prefix can finish after the control worker retires the import.
+        // Check under the same lock as terminal cleanup to keep the slot retired.
+        if let Ok(mut slot) = self.live_waveform.lock()
+            && self.state.load(Ordering::Acquire) == OPEN
+        {
             *slot = Some(preview);
             drop(slot);
             self.live_waveform_revision.fetch_add(1, Ordering::Release);
@@ -570,18 +574,16 @@ impl AudioBatchImport {
         match &result {
             Ok(_) => {
                 self.control.publish(0, self.paths.len(), self.paths.len());
-                self.control.clear_live_waveform();
                 self.control.state.store(COMPLETED, Ordering::Release);
             }
             Err(AudioBatchError::Canceled) => {
-                self.control.clear_live_waveform();
                 self.control.state.store(CANCELED, Ordering::Release);
             }
             Err(_) => {
-                self.control.clear_live_waveform();
                 self.control.state.store(FAILED, Ordering::Release);
             }
         }
+        self.control.clear_live_waveform();
         result
     }
     fn check(

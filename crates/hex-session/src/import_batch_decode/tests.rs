@@ -613,6 +613,33 @@ fn captured_new_track_gain_survives_decode_reuse_and_leaves_existing_tracks_unch
 }
 
 #[test]
+fn refused_import_ignores_late_background_waveform_publication() {
+    let files = Files::new();
+    let path = files.wav("late.wav", 48000, 64, 2048);
+    let s = session();
+    let job = capture(&s, vec![path]);
+    let control = job.control();
+    let pending = BackgroundAudioRead::new(job, &s).unwrap();
+    let bins = [[hex_media::waveform::Peak {
+        min: -0.5,
+        max: 0.5,
+    }; 2]];
+    control.publish_live_waveform(0, 1, 64, &bins, true);
+    assert!(control.live_waveform().is_some());
+    control.refuse();
+    let revision = control.live_waveform_revision();
+    drop(pending.read());
+    // An in-flight prefix can also reach the publisher after terminal cleanup.
+    control.publish_live_waveform(0, 1, 64, &bins, true);
+    assert!(
+        control.live_waveform().is_none(),
+        "retired import republished a waveform"
+    );
+    assert_eq!(control.live_waveform_revision(), revision);
+    assert_eq!(control.progress().phase, AudioBatchPhase::Failed);
+}
+
+#[test]
 fn single_file_window_progress_stays_monotonic_and_preserves_cancel() {
     let control = AudioBatchControl::new(4096).unwrap();
     let mut previous = 0;
