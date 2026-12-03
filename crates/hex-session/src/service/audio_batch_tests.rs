@@ -788,42 +788,71 @@ fn editor_commands_complete_before_a_background_file_is_read_and_survive_install
 fn an_edit_inside_the_pending_finder_destination_is_never_overwritten() {
     use crate::import_batch_decode::AudioBatchWork;
     let files = Files::new();
-    let (service, _) = service();
-    service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "destination".into(),
-        }))
+    // Audio at frame 16, MIDI inside the import, and MIDI exactly at its end.
+    for midi_start in [None, Some(20), Some(48)] {
+        let (service, _) = service();
+        service
+            .submit(Request::Edit(Command::AddTrack {
+                name: "destination".into(),
+            }))
+            .unwrap();
+        let target = event(&service);
+        let track = target.state.project.tracks()[0].id();
+        let (mut plan, _) = Request::audio_batch(
+            vec![files.wav("pending.wav", 48000, &[200; 32])],
+            AudioBatchDestination::Track { track, start: 16 },
+            context(&target.state),
+        )
         .unwrap();
-    let target = event(&service);
-    let track = target.state.project.tracks()[0].id();
-    let during = files.wav("during.wav", 48000, &[400; 32]);
-    let (mut plan, _) = Request::audio_batch(
-        vec![files.wav("pending.wav", 48000, &[200; 32])],
-        AudioBatchDestination::Track { track, start: 16 },
-        context(&target.state),
-    )
-    .unwrap();
-    let (send, receive) = std::sync::mpsc::sync_channel(1);
-    let Request::ImportAudioBatch { work, options, .. } = &mut plan else {
-        panic!("import")
-    };
-    options.history_group = Some(target.state.revision);
-    *work = AudioBatchWork::Plan(send);
-    service.submit(plan).unwrap();
-    assert!(event(&service).error.is_none());
-    let read = receive.try_recv().unwrap();
-    service
-        .submit(Request::ImportToTrack {
-            path: during,
-            track,
-            start: 16,
-        })
-        .unwrap();
-    let edited = event(&service);
-    assert!(edited.error.is_none());
-    service.submit(read.read()).unwrap();
-    let refused = event(&service);
-    assert!(refused.error.is_some());
-    assert_eq!(edited.state.revision, refused.state.revision);
-    assert_eq!(edited.state.project, refused.state.project);
+        let (send, receive) = std::sync::mpsc::sync_channel(1);
+        let Request::ImportAudioBatch { work, options, .. } = &mut plan else {
+            panic!("import")
+        };
+        options.history_group = Some(target.state.revision);
+        *work = AudioBatchWork::Plan(send);
+        service.submit(plan).unwrap();
+        assert!(event(&service).error.is_none());
+        let read = receive.try_recv().unwrap();
+        let request = match midi_start {
+            None => Request::ImportToTrack {
+                path: files.wav("during.wav", 48000, &[400; 32]),
+                track,
+                start: 16,
+            },
+            Some(frame) => Request::Edit(Command::PlaceMidiClip {
+                track,
+                start: target
+                    .state
+                    .project
+                    .tempo_map()
+                    .frame_to_beat(frame)
+                    .unwrap(),
+                length: target.state.project.tempo_map().frame_to_beat(8).unwrap(),
+            }),
+        };
+        service.submit(request).unwrap();
+        let edited = event(&service);
+        assert!(edited.error.is_none());
+        service.submit(read.read()).unwrap();
+        let result = event(&service);
+        if midi_start == Some(48) {
+            assert!(result.error.is_none(), "{:?}", result.error);
+            assert_eq!(result.state.project.tracks()[0].clips().len(), 1);
+            assert_eq!(
+                result.state.project.tracks()[0].midi_clips(),
+                edited.state.project.tracks()[0].midi_clips()
+            );
+        } else {
+            assert!(
+                result
+                    .error
+                    .as_ref()
+                    .is_some_and(|error| error.contains("destination was edited")),
+                "MIDI start {midi_start:?}, import result {:?}",
+                result.error
+            );
+            assert_eq!(edited.state.revision, result.state.revision);
+            assert_eq!(edited.state.project, result.state.project);
+        }
+    }
 }

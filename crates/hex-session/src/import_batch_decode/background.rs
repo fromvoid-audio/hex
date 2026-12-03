@@ -322,12 +322,20 @@ impl PreparedAudioRead {
                 .project()
                 .track(track)
                 .ok_or(AudioBatchError::ContextChanged)?;
-            if !original
+            let audio_unchanged = original
                 .clips()
                 .iter()
                 .filter(overlaps)
-                .eq(current.clips().iter().filter(overlaps))
-            {
+                .eq(current.clips().iter().filter(overlaps));
+            let midi_unchanged = (original.midi_clips().is_empty()
+                && current.midi_clips().is_empty())
+                || original
+                    .midi_clips_in_audio_overwrite(self.origin.tempo_map(), start, end)
+                    .map_err(SessionError::from)?
+                    .eq(current
+                        .midi_clips_in_audio_overwrite(session.project().tempo_map(), start, end)
+                        .map_err(SessionError::from)?);
+            if !audio_unchanged || !midi_unchanged {
                 return Err(SessionError::Invalid(
                     "audio import destination was edited while reading files",
                 )
