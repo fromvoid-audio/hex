@@ -274,9 +274,12 @@ impl<'a> AdaptiveGridResolution<'a> {
         resolution
     }
 
-    pub(super) fn step(&self, beat: BeatTime, meter_beat_length: u64) -> u64 {
+    /// Resolve the meter point at its index in this project's ordered meter map.
+    pub(super) fn step(&self, section: usize, point: hex_project::MeterPoint) -> u64 {
         #[cfg(test)]
         record_grid_work(0);
+        let beat = point.beat();
+        let meter_beat_length = 4 * BeatTime::ONE.raw() / u64::from(point.meter().denominator());
         let Self {
             project,
             viewport,
@@ -302,9 +305,6 @@ impl<'a> AdaptiveGridResolution<'a> {
         );
         if let Some(visible) = &self.visible {
             let points = project.meter_map().points();
-            let section = points
-                .partition_point(|point| point.beat() <= beat)
-                .saturating_sub(1);
             let quota = if visible.sections <= visible.available
                 && (visible.first_section..visible.last_section).contains(&section)
             {
