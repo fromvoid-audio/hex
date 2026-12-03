@@ -80,10 +80,9 @@ impl EditorView {
             return self.sample_recorder_panel(height, cx);
         }
         let style = theme::device_style(theme::DeviceStyleRole::Display);
-        let compact = self.project_spectrum_compact(window);
+        let full_plot = self.project_spectrum_full_plot_visible(window);
         let options = self.device_panel.project_spectrum.options;
-        let show_analyzer_pills =
-            expanded && !compact && self.workspace_body_width(window) >= 480.0;
+        let show_analyzer_pills = full_plot && self.workspace_body_width(window) >= 480.0;
 
         let mut header = div()
             .debug_selector(|| "project-spectrum-controls".into())
@@ -182,7 +181,7 @@ impl EditorView {
             )
             .child(self.sample_recorder_mode_button(cx));
 
-        if compact {
+        if expanded && !full_plot {
             let (layers, _) = self.project_spectrum_layers_and_legend(std::time::Instant::now());
             let plot = layered_spectrum_plot(layers, style);
             header = header.child(
@@ -200,7 +199,7 @@ impl EditorView {
             .flex()
             .flex_col()
             .text_xs();
-        if expanded && !compact {
+        if full_plot {
             let now = std::time::Instant::now();
             let entity = match self.device_panel.project_spectrum.canvas.clone() {
                 Some(existing) => existing,
@@ -232,10 +231,6 @@ impl EditorView {
                         .min_h_0()
                         .child(entity.clone()),
                 )
-                .child(self.project_spectrum_splitter_input(cx).handle(
-                    "project-spectrum-resize".into(),
-                    SplitterHandleConfig::thin(SplitterAxis::Vertical, style.border),
-                ))
                 .child(header);
         } else {
             panel = panel.child(header);

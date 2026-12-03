@@ -548,6 +548,22 @@ impl EditorView {
             })
     }
 
+    /// Whether the project has any VST3 device bound to the ordinary audio
+    /// graph (both `Resident` and ordinary-owned `VerifiedStreaming` projects
+    /// where `RestoreStoppedPlayback` renews and reactivates VST3 endpoints).
+    pub(super) fn has_live_vst3_for_restore(&self) -> bool {
+        self.state.as_ref().is_some_and(|state| {
+            state
+                .project
+                .automation_devices()
+                .any(|device| device.state().type_id().as_str() == Ok("hex.vst3"))
+        }) && self.audio_status().is_some_and(|status| {
+            status.applied_audio_source().is_none()
+                && (self.audio_pub.document_audio_mode == hex_session::DocumentAudioMode::Resident
+                    || status.native_effect_source().is_some())
+        })
+    }
+
     pub(super) fn holds_stopped_vst3_requests(&self) -> bool {
         self.audio_pub
             .stopped_playback_restore
@@ -1298,6 +1314,7 @@ impl EditorView {
     fn clear_audio_accounting(&mut self) {
         self.output_meter_frame = None;
         self.audio_pub.stopped_playback_restore = None;
+        self.audio_pub.vst3_dsp_dirty = false;
         self.audio_pub.paused_republish = None;
         self.audio_pub.deferred_play = None;
         self.service.invalidate_arrangement_seek();

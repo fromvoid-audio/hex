@@ -17,9 +17,8 @@ use hex_audio::spectrum::{
 use hex_audio::spectrum_worker::PublishedProjectSpectrum;
 use hex_widgets::{
     ControlStyle, SpectrumPlotConfig, SpectrumPlotCrosshair, SpectrumPlotLayer, SpectrumPlotLayers,
-    SpectrumPlotLegendItem, SplitterAxis, SplitterEvent, SplitterGesture, SplitterHandleConfig,
-    SplitterInput, format_hz_and_note, layered_spectrum_plot, layered_spectrum_plot_with_config,
-    spectrum_plot_bounds,
+    SpectrumPlotLegendItem, SplitterEvent, SplitterGesture, SplitterInput, format_hz_and_note,
+    layered_spectrum_plot, layered_spectrum_plot_with_config, spectrum_plot_bounds,
 };
 use std::{cell::Cell, rc::Rc, sync::Arc};
 

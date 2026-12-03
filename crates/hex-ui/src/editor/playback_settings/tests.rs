@@ -1104,3 +1104,207 @@ fn automation_record_with_record_settings_toggle_persists_and_reloads(cx: &mut T
         !view.automation_record_with_record_enabled() && !view.start_playback_on_record_enabled()
     }));
 }
+
+fn attach_vst3_device_to_view_state(view: &mut EditorView) {
+    let current = view.state.as_ref().expect("editor state");
+    let mut editor = hex_project::Editor::new((*current.project).clone(), 4).unwrap();
+    editor
+        .execute(hex_project::Command::InsertMainDevice {
+            before: None,
+            state: hex_lattice_contract::NativeDeviceState::new(
+                hex_lattice_contract::DeviceTypeId::from_static("hex.vst3"),
+                1,
+                vec![0],
+            )
+            .unwrap(),
+        })
+        .unwrap();
+    view.state = Some(Arc::new(hex_session::service::ViewState {
+        canonical_audio_source: current.canonical_audio_source.clone(),
+        comparison_audio: current.comparison_audio.clone(),
+        project: Arc::new(editor.project().clone()),
+        waveforms: Arc::clone(&current.waveforms),
+        source_overviews: current.source_overviews.clone(),
+        audio_clip_waveforms: Arc::clone(&current.audio_clip_waveforms),
+        midi_preview: Arc::clone(&current.midi_preview),
+        gain_preview: current.gain_preview.clone(),
+        timeline_frames: current.timeline_frames,
+        can_undo: current.can_undo,
+        can_redo: current.can_redo,
+        revision: current.revision,
+        unsaved: current.unsaved,
+        document_path: current.document_path.clone(),
+    }));
+}
+
+#[gpui::test]
+fn vst3_first_play_starts_immediately_and_restart_after_pause_defers_for_buffer_reset(
+    cx: &mut TestAppContext,
+) {
+    use super::super::audio_admission::StoppedPlaybackRestore;
+    let mut fixture = open_applied_source(cx, Vec::new());
+    let editor = fixture.editor.clone();
+    editor.update(cx, |view, _| {
+        attach_vst3_device_to_view_state(view);
+        assert!(view.has_live_vst3_for_restore());
+        assert!(!view.audio_pub.vst3_dsp_dirty);
+        view.toggle_play();
+        assert!(view.audio_pub.stopped_playback_restore.is_none());
+        assert!(view.audio_pub.deferred_play.is_none());
+        assert!(view.audio_pub.vst3_dsp_dirty);
+        assert_eq!(
+            view.test_probes.last_transport_command,
+            Some(PlaybackCommand::PlayFromWithNoteChase {
+                frame: 0,
+                note_chase: NoteChase::On,
+            })
+        );
+    });
+    for _ in 0..4 {
+        fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
+    }
+    editor.update(cx, |view, _| {
+        assert!(
+            view.audio_status()
+                .unwrap()
+                .playing
+                .load(std::sync::atomic::Ordering::Acquire)
+        );
+        view.toggle_play();
+        assert_eq!(
+            view.test_probes.last_transport_command,
+            Some(PlaybackCommand::Pause)
+        );
+        assert!(view.audio_pub.vst3_dsp_dirty);
+    });
+    for _ in 0..4 {
+        fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
+    }
+    editor.update(cx, |view, _| {
+        assert!(
+            !view
+                .audio_status()
+                .unwrap()
+                .playing
+                .load(std::sync::atomic::Ordering::Acquire)
+        );
+        view.interaction.edit_cursor = Some(super::super::edit_cursor::EditCursor {
+            track: None,
+            frame: 48_000,
+            generation: view.project_generation,
+            pulse_color: 0xffffff,
+            pulse_started: std::time::Instant::now(),
+        });
+        view.test_probes.last_transport_command = None;
+        view.toggle_play();
+        assert_eq!(
+            view.audio_pub.stopped_playback_restore,
+            Some(StoppedPlaybackRestore::Preparing)
+        );
+        assert_eq!(
+            view.audio_pub.deferred_play,
+            Some((
+                PlaybackAction::Transport(PlaybackCommand::PlayFromWithNoteChase {
+                    frame: 48_000,
+                    note_chase: NoteChase::On,
+                }),
+                None,
+                view.project_generation,
+            ))
+        );
+        assert_eq!(
+            view.status,
+            "resetting vst3 buffers · playback starts when ready"
+        );
+        assert_eq!(view.test_probes.last_transport_command, None);
+        // Simulate restore settling cleanly: deferred PlayFromWithNoteChase dispatches.
+        view.audio_pub.stopped_playback_restore = None;
+        view.audio_pub.vst3_dsp_dirty = false;
+        assert!(view.tick_deferred_play());
+        assert!(view.audio_pub.deferred_play.is_none());
+        assert!(view.audio_pub.vst3_dsp_dirty);
+    });
+    for _ in 0..4 {
+        fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
+    }
+    editor.read_with(cx, |view, _| {
+        let status = view.audio_status().unwrap();
+        assert!(status.playing.load(std::sync::atomic::Ordering::Acquire));
+        assert!(status.position.load(std::sync::atomic::Ordering::Acquire) >= 48_000);
+    });
+    fixture.finish(cx);
+}
+
+#[gpui::test]
+fn toggle_play_cancels_pending_vst3_buffer_reset_deferred_play(cx: &mut TestAppContext) {
+    use super::super::audio_admission::StoppedPlaybackRestore;
+    let fixture = open_applied_source(cx, Vec::new());
+    let editor = fixture.editor.clone();
+    editor.update(cx, |view, _| {
+        attach_vst3_device_to_view_state(view);
+        view.audio_pub.vst3_dsp_dirty = true;
+        view.interaction.edit_cursor = Some(super::super::edit_cursor::EditCursor {
+            track: None,
+            frame: 12_000,
+            generation: view.project_generation,
+            pulse_color: 0xffffff,
+            pulse_started: std::time::Instant::now(),
+        });
+        view.toggle_play();
+        assert_eq!(
+            view.audio_pub.stopped_playback_restore,
+            Some(StoppedPlaybackRestore::Preparing)
+        );
+        assert!(view.audio_pub.deferred_play.is_some());
+        // Pressing Space again before restore completes cancels the queued start.
+        view.toggle_play();
+        assert!(view.audio_pub.deferred_play.is_none());
+        assert_eq!(view.status, "playback start cancelled");
+        assert_eq!(
+            view.audio_pub.stopped_playback_restore,
+            Some(StoppedPlaybackRestore::Preparing)
+        );
+    });
+    fixture.finish(cx);
+}
+
+#[gpui::test]
+fn non_vst3_restart_after_pause_never_triggers_stopped_restore(cx: &mut TestAppContext) {
+    let mut fixture = open_applied_source(cx, Vec::new());
+    let editor = fixture.editor.clone();
+    editor.update(cx, |view, _| {
+        assert!(!view.has_live_vst3_for_restore());
+        view.toggle_play();
+        assert!(!view.audio_pub.vst3_dsp_dirty);
+    });
+    for _ in 0..4 {
+        fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
+    }
+    editor.update(cx, |view, _| {
+        view.toggle_play();
+    });
+    for _ in 0..4 {
+        fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
+    }
+    editor.update(cx, |view, _| {
+        view.interaction.edit_cursor = Some(super::super::edit_cursor::EditCursor {
+            track: None,
+            frame: 24_000,
+            generation: view.project_generation,
+            pulse_color: 0xffffff,
+            pulse_started: std::time::Instant::now(),
+        });
+        view.toggle_play();
+        assert!(view.audio_pub.stopped_playback_restore.is_none());
+        assert!(view.audio_pub.deferred_play.is_none());
+        assert!(!view.audio_pub.vst3_dsp_dirty);
+        assert_eq!(
+            view.test_probes.last_transport_command,
+            Some(PlaybackCommand::PlayFromWithNoteChase {
+                frame: 24_000,
+                note_chase: NoteChase::On,
+            })
+        );
+    });
+    fixture.finish(cx);
+}

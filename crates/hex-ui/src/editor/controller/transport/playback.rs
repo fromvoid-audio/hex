@@ -221,6 +221,55 @@ impl EditorView {
         });
     }
 
+    pub(in crate::editor) fn needs_vst3_buffer_reset_before_play(&self) -> bool {
+        self.audio_pub.vst3_dsp_dirty
+            && self.has_live_vst3_for_restore()
+            && self.audio_pub.stopped_playback_restore.is_none()
+            && self.audio_pub.recovery.generation().is_none()
+            && !self.edit_pending_for_stopped_restore()
+            && self.device_panel.gesture.snapshot().is_none()
+            && self.settings.tuning.client.snapshot().is_none()
+            && !self.update_preparing()
+    }
+
+    pub(in crate::editor) fn defer_play_with_vst3_buffer_reset(
+        &mut self,
+        frame: u64,
+        note_chase: hex_engine::NoteChase,
+    ) -> bool {
+        if !self.needs_vst3_buffer_reset_before_play() {
+            return false;
+        }
+        if self.audio.is_none() || !self.enqueue(Request::RestoreStoppedPlayback) {
+            return false;
+        }
+        if let Some(audio) = self.audio.as_ref() {
+            if let Some(trace) = &self.transport_trace {
+                trace.stop(audio);
+            }
+            audio.control.stop();
+        }
+        self.audio_pub.latency_rebuild = None;
+        self.device_panel.sampler_edit_resume = None;
+        self.audio_pub.deferred_toggle_play = None;
+        self.audio_pub.deferred_metadata_seek = None;
+        self.cancel_section_launch_wait();
+        self.invalidate_prepared_seek();
+        self.play_intent.priority_stop();
+        self.audio_pub.stopped_playback_restore =
+            Some(crate::editor::audio_admission::StoppedPlaybackRestore::Preparing);
+        self.audio_pub.deferred_play = Some((
+            PlaybackAction::Transport(PlaybackCommand::PlayFromWithNoteChase { frame, note_chase }),
+            None,
+            self.project_generation,
+        ));
+        crate::editor::device_panel::vst3_parameters::refresh(self);
+        self.status = "resetting vst3 buffers · playback starts when ready".into();
+        clear_stale_playback_unavailable_error(&mut self.error);
+        self.wake_poll();
+        true
+    }
+
     pub(in crate::editor) fn queue_applied_source_play_with_note_chase(
         &mut self,
         frame: u64,
@@ -240,6 +289,9 @@ impl EditorView {
             || self.audio_pub.stopped_playback_restore.is_some()
         {
             self.error = Some("applying edit · wait for audio".into());
+            return;
+        }
+        if self.defer_play_with_vst3_buffer_reset(frame, note_chase) {
             return;
         }
         let token = match crate::editor::play_intent::prepare_admission(
@@ -286,6 +338,9 @@ impl EditorView {
             Some(ticket),
         );
         self.audio_pub.pending_seek_ticket = Some(ticket);
+        if self.has_live_vst3_for_restore() {
+            self.audio_pub.vst3_dsp_dirty = true;
+        }
         clear_stale_playback_unavailable_error(&mut self.error);
         #[cfg(test)]
         {
@@ -428,6 +483,9 @@ impl EditorView {
                         self.audio_pub.pending_metronome_ticket = Some(ticket);
                     }
                     self.admit_play_intent(pending, desired_playing, Some(ticket));
+                    if desired_playing == Some(true) && self.has_live_vst3_for_restore() {
+                        self.audio_pub.vst3_dsp_dirty = true;
+                    }
                     if matches!(
                         action,
                         PlaybackAction::Transport(
@@ -607,6 +665,7 @@ impl EditorView {
                         // Priority Stop ends the transport epochs even when
                         // the same project revision is already audible.
                         || self.has_resident_vst3()
+                        || self.has_live_vst3_for_restore()
                         || self.audio_pub.applied_project_revision != Some(state.revision)
                         || self.audio_pub.audible_playback.as_ref().is_none_or(|audible| {
                             audible.audio_revision
@@ -684,7 +743,7 @@ impl EditorView {
         } else if stop_output
             && self.audio_pub.stopped_playback_restore.is_none()
             && self.audio_pub.recovery.generation().is_none()
-            && self.has_resident_vst3()
+            && (self.has_resident_vst3() || self.has_live_vst3_for_restore())
             && let Some(output) = self
                 .audio
                 .as_ref()

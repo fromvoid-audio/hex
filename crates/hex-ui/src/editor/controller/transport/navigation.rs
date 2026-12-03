@@ -75,6 +75,15 @@ impl EditorView {
             self.error = Some("seek pending · wait for the cursor".into());
             return;
         }
+        let playing = self
+            .audio_status()
+            .is_some_and(|status| status.playing.load(Acquire));
+        if self.desired_playing(playing)
+            && self.audio_pub.pending_audio_commands.is_empty()
+            && self.defer_play_with_vst3_buffer_reset(frame, self.settings.playback.policy())
+        {
+            return;
+        }
         let Some(audio) = self.audio.as_mut() else {
             self.error = Some("audio output is unavailable · cannot seek".into());
             return;
