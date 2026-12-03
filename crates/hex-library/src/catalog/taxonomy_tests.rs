@@ -9,6 +9,25 @@ fn temp_dir(name: &str) -> TestTempDir {
 }
 
 #[test]
+fn all_tags_lists_each_defined_or_assigned_name_in_order() {
+    let dir = temp_dir("distinct-tags");
+    let kick = dir.join("kick.wav");
+    let hat = dir.join("hat.wav");
+    let mut catalog = SampleCatalog::default();
+    catalog.define_tag("unused", None).unwrap();
+    catalog.define_tag("drums", None).unwrap();
+    catalog.add_tag(&kick, "drums").unwrap();
+    catalog.add_tag(&kick, "bright").unwrap();
+    catalog.add_tag(&hat, "bright").unwrap();
+
+    assert_eq!(catalog.all_tags(), ["bright", "drums", "unused"]);
+    catalog.remove_tag(&kick, "bright");
+    assert_eq!(catalog.all_tags(), ["bright", "drums", "unused"]);
+    catalog.remove_tag(&hat, "bright");
+    assert_eq!(catalog.all_tags(), ["drums", "unused"]);
+}
+
+#[test]
 fn hexsmp4_persists_hierarchy_migrates_v3_and_evaluates_group_and_descendant_filters() {
     let dir = temp_dir("hierarchy");
     let kick = dir.join("kick.wav");
