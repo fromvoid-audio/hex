@@ -746,6 +746,23 @@ fn group_bounce_and_mute_replaces_only_the_half_open_output_with_exact_pcm() {
             gain: 0.25,
         })
         .unwrap();
+    for (target, value) in [
+        (hex_project::MixerLaneTarget::Balance, 0.3),
+        (hex_project::MixerLaneTarget::Send(bus), 0.6),
+        (hex_project::MixerLaneTarget::Mute, 0.0),
+    ] {
+        session
+            .command(Command::SetTrackMixerAutomation {
+                track: group,
+                target,
+                points: vec![hex_project::MixerAutomationPoint {
+                    beat: BeatTime::ZERO,
+                    value,
+                    outgoing: hex_project::AutomationInterpolation::Step,
+                }],
+            })
+            .unwrap();
+    }
     let unrelated = audio_track(&mut session, &folder, "unrelated", [0.16, 0.32]);
     let start = 4_055;
     let end = 4_133;
@@ -803,6 +820,12 @@ fn group_bounce_and_mute_replaces_only_the_half_open_output_with_exact_pcm() {
         }
     }
     let adopted = project.snapshot();
+    let printed = project
+        .tracks()
+        .iter()
+        .find(|row| row.clips().iter().any(|clip| clip.id() == first))
+        .unwrap();
+    assert_eq!(printed.mute_lane(), group_track.mute_lane());
     let group_before = &original.tracks[0];
     let mut restored_group = adopted.tracks[0].clone();
     restored_group.group_output_mutes.clear();

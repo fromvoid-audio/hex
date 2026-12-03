@@ -189,6 +189,9 @@ pub(super) fn commit_planned(
             owner.gain = original.gain;
             owner.balance = original.balance;
             owner.gain_lane = original.gain_lane.clone();
+            owner.balance_lane = original.balance_lane.clone();
+            owner.mute_lane = original.mute_lane.clone();
+            owner.send_lanes = original.send_lanes.clone();
             owner.sends = original.sends.clone();
             owner.muted = original.muted;
             owner.soloed = original.soloed;
@@ -284,6 +287,9 @@ pub(super) fn commit_planned(
             owner.instrument = None;
             owner.instrument_position = None;
         }
+    }
+    if project.mixer_automation_point_count()? > crate::MAX_MIXER_AUTOMATION_POINTS {
+        return Err(Invalid("project mixer automation point limit reached"));
     }
     match (first, last) {
         (Some(first), Some(last)) => Ok(Created::Clips { first, last }),
