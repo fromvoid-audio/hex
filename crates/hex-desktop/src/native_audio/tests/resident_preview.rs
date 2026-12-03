@@ -1789,6 +1789,7 @@ fn late_browser_audition(quantized: bool, looped: bool) {
             active_gesture: false,
         },
         Some(BrowserAuditionTiming {
+            output_identity: h.audio.as_ref().unwrap().control.output_identity().unwrap(),
             grid,
             transport_epoch: h
                 .audio
@@ -1930,6 +1931,7 @@ fn browser_insert_audition_keeps_superseded_tracks_silent_on_the_actual_callback
                 active_gesture: false,
             },
             Some(BrowserAuditionTiming {
+                output_identity: h.audio.as_ref().unwrap().control.output_identity().unwrap(),
                 grid: ResolvedInputGrid::off(),
                 transport_epoch: status.transport_epoch.load(Acquire),
             }),
@@ -1939,6 +1941,86 @@ fn browser_insert_audition_keeps_superseded_tracks_silent_on_the_actual_callback
         applied = h.applied(applied).0;
         let level = f32::from(value) / 32768.0 * state.project.track(track).unwrap().gain();
         assert_eq!(h.render(), [[level; 2]; 64], "new audition on {track:?}");
+    }
+}
+
+#[test]
+fn browser_insert_audition_does_not_follow_a_restarted_output_with_the_same_epoch() {
+    use hex_engine::playback::BrowserAuditionTiming;
+    use hex_project::{Command, ResolvedInputGrid};
+    use hex_session::import_batch_decode::AudioBatchContext;
+
+    let _native = native_fixture();
+    let files = Files::new();
+    let mut h = ResidentHarness::with_frame_limit(16_384);
+    assert!(h.next().error.is_none());
+    let (initial, _) = h.applied(0);
+    let added = h.run(Request::Edit(Command::AddTrack {
+        name: "target".into(),
+    }));
+    let (_, metadata) = h.applied(initial);
+    let track = added.state.project.tracks()[0].id();
+
+    let start_playing = |h: &mut ResidentHarness| {
+        h.audio
+            .as_mut()
+            .unwrap()
+            .control
+            .command(PlaybackCommand::Play)
+            .unwrap();
+        h.render();
+        let audio = h.audio.as_ref().unwrap();
+        let status = audio.status().unwrap();
+        assert!(status.playing.load(Acquire));
+        (
+            audio.control.output_identity().unwrap(),
+            status.transport_epoch.load(Acquire),
+        )
+    };
+    let (original, epoch) = start_playing(&mut h);
+    let (queued, _) = Request::browser_audio_batch(
+        files.wav(48_000, 512),
+        track,
+        0,
+        AudioBatchContext {
+            project_generation: metadata.context.project_generation,
+            revision: added.state.revision,
+            active_gesture: false,
+        },
+        Some(BrowserAuditionTiming {
+            output_identity: original,
+            grid: ResolvedInputGrid::off(),
+            transport_epoch: epoch,
+        }),
+    )
+    .unwrap();
+    h.run(Request::RestartAudio {
+        project_generation: metadata.context.project_generation,
+        request_id: 1,
+    });
+    h.release_relinquished_output();
+    h.wait_fresh_output(original);
+    let (applied, _) = h.applied(0);
+    let (replacement, new_epoch) = start_playing(&mut h);
+    assert_ne!(replacement, original);
+    assert_eq!(new_epoch, epoch);
+    for _ in 0..10 {
+        assert_eq!(h.render(), [[0.0; 2]; 64]);
+    }
+    let accepted = h.run(queued);
+    let clip = &accepted.state.project.track(track).unwrap().clips()[0];
+    assert_eq!((clip.start(), clip.duration()), (0, 512));
+    let status = h.audio.as_ref().unwrap().status().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while status.applied_revision.load(Acquire) <= applied {
+        assert_eq!(h.render(), [[0.0; 2]; 64]);
+        assert!(
+            Instant::now() < deadline,
+            "placement did not reach the output"
+        );
+    }
+    for _ in 0..8 {
+        assert_eq!(h.render(), [[0.0; 2]; 64], "retired output audition");
     }
 }
 
@@ -1981,6 +2063,7 @@ fn browser_insert_audition_replaces_the_voice_and_does_not_restart_after_stop() 
                 active_gesture: false,
             },
             Some(BrowserAuditionTiming {
+                output_identity: h.audio.as_ref().unwrap().control.output_identity().unwrap(),
                 grid: ResolvedInputGrid::off(),
                 transport_epoch: epoch,
             }),

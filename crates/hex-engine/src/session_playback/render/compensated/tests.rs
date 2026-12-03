@@ -906,11 +906,12 @@ fn active_browser_insert_blocks_match_single_frames_through_launch_finish_and_wr
                 track,
                 247,
                 crate::playback::BrowserAuditionTiming {
+                    output_identity: 7,
                     grid: grid.clone(),
                     transport_epoch: 1,
                 },
             );
-            playback.bind_browser_audition_transport(1);
+            playback.bind_browser_audition_transport(7, 1);
             playback.inherit_browser_audition(&previous);
         }
         if grouped {
@@ -970,11 +971,12 @@ fn completed_browser_insert_audition_restores_compensated_blocks() {
         f.tracks[0],
         0,
         crate::playback::BrowserAuditionTiming {
+            output_identity: 7,
             grid: ResolvedInputGrid::off(),
             transport_epoch: 1,
         },
     );
-    playback.bind_browser_audition_transport(1);
+    playback.bind_browser_audition_transport(7, 1);
     playback.inherit_browser_audition(&previous);
     // The authored clip already ended. Only its late audition can sound here.
     playback.render(&mut block).unwrap();
@@ -986,23 +988,34 @@ fn completed_browser_insert_audition_restores_compensated_blocks() {
         "finished audition left the graph in per-frame rendering"
     );
 
-    playback.arm_browser_audition(
-        f.tracks[0],
-        0,
-        crate::playback::BrowserAuditionTiming {
-            grid: ResolvedInputGrid::fixed(
-                f.editor.project().meter_map(),
-                hex_project::BeatTime::ONE,
-            )
-            .unwrap(),
-            transport_epoch: 1,
-        },
-    );
-    playback.bind_browser_audition_transport(2);
-    playback.inherit_browser_audition(&previous);
-    playback.render(&mut block).unwrap();
-    assert!(block.iter().all(|frame| *frame == [0.0; 2]));
-    assert!(playback.can_block_compensated_route(block.len()));
+    for (output, epoch) in [(7, 2), (8, 1)] {
+        let grid = ResolvedInputGrid::fixed(
+            f.editor.project().meter_map(),
+            hex_project::BeatTime::from_ratio(1, 256).unwrap(),
+        )
+        .unwrap();
+        // A leaked audition would start within this very buffer.
+        let frame = playback.arrangement_frame();
+        assert!(
+            grid.next_frame(f.editor.project().tempo_map(), frame)
+                .unwrap()
+                < frame + block.len() as u64
+        );
+        playback.arm_browser_audition(
+            f.tracks[0],
+            0,
+            crate::playback::BrowserAuditionTiming {
+                grid,
+                output_identity: 7,
+                transport_epoch: 1,
+            },
+        );
+        playback.bind_browser_audition_transport(output, epoch);
+        playback.inherit_browser_audition(&previous);
+        playback.render(&mut block).unwrap();
+        assert!(block.iter().all(|frame| *frame == [0.0; 2]));
+        assert!(playback.can_block_compensated_route(block.len()));
+    }
 }
 
 #[test]

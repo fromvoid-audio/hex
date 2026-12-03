@@ -894,11 +894,12 @@ fn silent_latency_addition_case(case: SilentLatencyCase, partition: usize) {
             f.tracks[0],
             0,
             crate::playback::BrowserAuditionTiming {
+                output_identity: 7,
                 grid: hex_project::ResolvedInputGrid::off(),
                 transport_epoch: 1,
             },
         );
-        old.bind_browser_audition_transport(1);
+        old.bind_browser_audition_transport(7, 1);
         old.inherit_browser_audition(&reference);
         assert!(!old.browser_audition.voices.is_empty());
     }

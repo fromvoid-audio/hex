@@ -321,11 +321,13 @@ impl EditorView {
             .snap_frame(state.project.tempo_map(), self.cursor_position())
             .map_err(|_| "sample insertion refused · cannot resolve input grid")?;
         let audition_timing = status.zip(transport_epoch).and_then(|(status, epoch)| {
+            let output_identity = self.audio.as_ref()?.control.output_identity()?;
             (self.audio_pub.document_audio_mode == hex_session::DocumentAudioMode::Resident
                 && status.playing.load(Acquire)
                 && status.transport_epoch.load(Acquire) == epoch)
                 .then_some(BrowserAuditionTiming {
                     grid,
+                    output_identity,
                     transport_epoch: epoch,
                 })
         });
@@ -352,10 +354,14 @@ impl EditorView {
         captured: Option<BrowserAuditionTiming>,
     ) -> Option<BrowserAuditionTiming> {
         let timing = captured?;
-        let status = self.audio_status()?;
+        let audio = self.audio.as_ref()?;
+        let status = audio.status()?;
         (self.audio_pub.document_audio_mode == hex_session::DocumentAudioMode::Resident
             && status.playing.load(Acquire)
-            && status.transport_epoch.load(Acquire) == timing.transport_epoch)
-            .then_some(timing)
+            && timing.matches_transport(
+                audio.control.output_identity()?,
+                status.transport_epoch.load(Acquire),
+            ))
+        .then_some(timing)
     }
 }

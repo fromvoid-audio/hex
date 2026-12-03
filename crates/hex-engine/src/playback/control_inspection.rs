@@ -70,9 +70,9 @@ impl Playback {
             runtime.arm_browser_audition(track, start, timing);
         }
     }
-    pub fn bind_browser_audition_transport(&mut self, epoch: u64) {
+    pub fn bind_browser_audition_transport(&mut self, output_identity: u64, epoch: u64) {
         if let Some(runtime) = &mut self.session_runtime {
-            runtime.bind_browser_audition_transport(epoch);
+            runtime.bind_browser_audition_transport(output_identity, epoch);
         }
     }
     pub fn browser_audition_retained_bytes_on_control(&self) -> Option<usize> {
