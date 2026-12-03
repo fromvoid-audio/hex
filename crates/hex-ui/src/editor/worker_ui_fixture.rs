@@ -345,7 +345,7 @@ mod tests {
     #[gpui::test]
     fn section_button_submits_a_matching_loop_on_the_stopped_click(cx: &mut TestAppContext) {
         cx.update(super::super::bind_editor_keys);
-        let fixture = open_with_section_support(
+        let mut fixture = open_with_section_support(
             cx,
             vec![
                 Command::AddTrack {
@@ -383,9 +383,28 @@ mod tests {
         fixture.editor.read_with(&visual, |view, _| {
             assert!(view.pending_loop_region().is_none());
             assert!(
-                view.audio_pub.prepared_seek.is_some(),
-                "matching stopped loop waited for the next UI tick"
+                view.audio_pub.pending_seek_ticket.is_some()
+                    && view.audio_pub.prepared_seek.is_none(),
+                "matching installed loop waited for background preparation"
             );
+        });
+        let revision = fixture.editor.read_with(&visual, |view, _| {
+            view.audio_status().unwrap().applied_revision.load(Acquire)
+        });
+        fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
+        fixture.editor.read_with(&visual, |view, _| {
+            let status = view.audio_status().unwrap();
+            assert!(status.playing.load(Acquire));
+            assert_eq!(status.position.load(Acquire), 48_064);
+        });
+        // 375 blocks span precisely the 24,000-frame loop.
+        for _ in 0..375 {
+            fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
+        }
+        fixture.editor.read_with(&visual, |view, _| {
+            let status = view.audio_status().unwrap();
+            assert_eq!(status.position.load(Acquire), 48_064);
+            assert_eq!(status.applied_revision.load(Acquire), revision);
         });
         crate::editor::section_launch::test_section_loop_key(&mut visual, false);
         fixture.finish(cx);
@@ -710,13 +729,14 @@ mod tests {
         loop {
             let published = fixture.editor.update(&mut visual, |view, cx| {
                 view.tick(cx);
-                matches!(
-                    view.audio_pub
-                        .prepared_seek
-                        .as_ref()
-                        .map(|pending| pending.stage),
-                    Some(SeekStage::Published { .. })
-                )
+                view.audio_pub.pending_seek_ticket.is_some()
+                    || matches!(
+                        view.audio_pub
+                            .prepared_seek
+                            .as_ref()
+                            .map(|pending| pending.stage),
+                        Some(SeekStage::Published { .. })
+                    )
             });
             if published {
                 break;
@@ -738,7 +758,10 @@ mod tests {
             });
             visual.run_until_parked();
             fixture.editor.read_with(&visual, |view, _| {
-                assert!(view.audio_pub.prepared_seek.is_some());
+                assert!(
+                    view.audio_pub.pending_seek_ticket.is_some()
+                        || view.audio_pub.prepared_seek.is_some()
+                );
                 assert_eq!(view.audio_status().unwrap().position.load(Acquire), 0);
             });
         }
