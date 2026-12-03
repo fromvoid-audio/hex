@@ -484,6 +484,84 @@ fn records_round_trip_version_one_caches_load_and_corrupt_caches_are_preserved()
     assert_eq!(SampleCatalog::preserve_corrupt(&db).unwrap(), None);
 }
 
+#[cfg(unix)]
+#[test]
+fn native_catalog_paths_do_not_lose_the_only_relink_match() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    let mut catalog = SampleCatalog::default();
+    let target = Path::new("zzz").join(OsStr::from_bytes(b"Take\xff.wav"));
+    for i in 0..MAX_CANDIDATES {
+        let path = Path::new("library").join(i.to_string()).join("Take�.wav");
+        catalog.entries.push(LibraryEntry {
+            name: "Take�.wav".into(),
+            path,
+            kind: EntryKind::WaveAudio,
+        });
+    }
+    catalog.entries.push(LibraryEntry {
+        name: "Take�.wav".into(),
+        path: target.clone(),
+        kind: EntryKind::WaveAudio,
+    });
+    let query = MissingSample::named(Path::new(OsStr::from_bytes(b"TAKE\xff.WAV"))).unwrap();
+    let found = catalog.find_candidates(&query);
+    assert_eq!(
+        found,
+        vec![CatalogMatch {
+            path: target,
+            kind: MatchKind::Name
+        }],
+        "display names displaced the native path"
+    );
+
+    let unicode = Path::new("library/Kick.wav");
+    catalog.entries.push(LibraryEntry {
+        name: "Kick.wav".into(),
+        path: unicode.into(),
+        kind: EntryKind::WaveAudio,
+    });
+    assert_eq!(
+        catalog.find_candidates(&MissingSample::named(Path::new("kick.WAV")).unwrap())[0].path,
+        unicode
+    );
+    assert_eq!(
+        catalog
+            .find_candidates(&MissingSample::named(Path::new("TAKE�.wav")).unwrap())
+            .len(),
+        MAX_CANDIDATES
+    );
+}
+
+#[test]
+fn candidate_limit_keeps_the_best_late_match_and_first_paths() {
+    let fixture = Fixture::new();
+    for i in 0..40 {
+        write(&fixture.0.join(format!("{i:02}/kick.wav")), b"hit");
+    }
+    let renamed = fixture.0.join("zz/renamed.wav");
+    write(&renamed, b"true sample");
+    let catalog = scan_samples(std::slice::from_ref(fixture.0.path_buf())).catalog;
+    let query = MissingSample {
+        file_name: std::ffi::OsStr::new("KICK.WAV"),
+        size: None,
+        fingerprint: Some(Fingerprint::of_file(&renamed).unwrap()),
+    };
+    let found = catalog.find_candidates(&query);
+    assert_eq!(found.len(), MAX_CANDIDATES);
+    assert_eq!(
+        found[0],
+        CatalogMatch {
+            path: renamed,
+            kind: MatchKind::Fingerprint
+        }
+    );
+    for (i, candidate) in found[1..].iter().enumerate() {
+        assert_eq!(candidate.path, fixture.0.join(format!("{i:02}/kick.wav")));
+        assert_eq!(candidate.kind, MatchKind::Name);
+    }
+}
+
 #[test]
 fn candidates_rank_fingerprint_then_name_and_size_then_name() {
     let fixture = Fixture::new();

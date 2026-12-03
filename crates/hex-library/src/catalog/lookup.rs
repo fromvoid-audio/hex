@@ -54,7 +54,17 @@ impl SampleCatalog {
     /// then name. Ties keep native path order. Bounded to [`MAX_CANDIDATES`]; an
     /// empty file name matches nothing.
     pub fn find_candidates(&self, missing: &MissingSample<'_>) -> Vec<CatalogMatch> {
-        let wanted = missing.file_name.to_string_lossy().to_lowercase();
+        let wanted = missing.file_name.to_str().map(str::to_lowercase);
+        let matches_name = |path: &Path| {
+            path.file_name()
+                .is_some_and(|name| match (name.to_str(), wanted.as_deref()) {
+                    (Some(name), Some(wanted)) if name.is_ascii() => {
+                        name.eq_ignore_ascii_case(wanted)
+                    }
+                    (Some(name), Some(wanted)) => name.to_lowercase() == wanted,
+                    _ => name.eq_ignore_ascii_case(missing.file_name),
+                })
+        };
         let mut matches = BinaryHeap::new();
         for entry in &self.entries {
             let record = if missing.fingerprint.is_some() || missing.size.is_some() {
@@ -69,7 +79,7 @@ impl SampleCatalog {
                 && missing.size.is_none_or(|wanted| size == Some(wanted));
             let kind = if fingerprint_match {
                 MatchKind::Fingerprint
-            } else if wanted.is_empty() || entry.name.to_lowercase() != wanted {
+            } else if !matches_name(&entry.path) {
                 continue;
             } else if missing.size.is_some() && missing.size == size {
                 MatchKind::NameAndSize
