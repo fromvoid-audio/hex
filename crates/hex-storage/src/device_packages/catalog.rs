@@ -733,15 +733,17 @@ impl DevicePackageCatalog {
     }
 
     fn read_catalog_unlocked(&self) -> Result<CatalogFile, PackageInstallError> {
-        let path = self.catalog_path();
-        if !path.exists() {
-            return Ok(CatalogFile {
-                catalog_version: 1,
-                packages: Vec::new(),
-                selected_defaults: BTreeMap::new(),
-            });
-        }
-        let bytes = fs::read(&path)?;
+        let bytes = match fs::read(self.catalog_path()) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return Ok(CatalogFile {
+                    catalog_version: 1,
+                    packages: Vec::new(),
+                    selected_defaults: BTreeMap::new(),
+                });
+            }
+            Err(error) => return Err(error.into()),
+        };
         let mut parsed: CatalogFile = serde_json::from_slice(&bytes)
             .map_err(|_| PackageInstallError::MalformedArchive("corrupt catalog.json"))?;
         if parsed.catalog_version != 1 {
@@ -749,10 +751,23 @@ impl DevicePackageCatalog {
                 "unsupported catalog version",
             ));
         }
-        // Only retain entries whose immutable generation directory still exists.
-        parsed
-            .packages
-            .retain(|rec| self.root.join(&rec.generation_rel_dir).is_dir());
+        // A missing generation can be left by interrupted reclamation. Preserve
+        // the catalog on other failures so a later write cannot lose its record.
+        for index in (0..parsed.packages.len()).rev() {
+            let path = self.root.join(&parsed.packages[index].generation_rel_dir);
+            match fs::metadata(path) {
+                Ok(metadata) if metadata.is_dir() => {}
+                Ok(_) => {
+                    return Err(PackageInstallError::InvalidManifest(
+                        "installed generation is not a directory",
+                    ));
+                }
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                    parsed.packages.remove(index);
+                }
+                Err(error) => return Err(error.into()),
+            }
+        }
         Ok(parsed)
     }
 
