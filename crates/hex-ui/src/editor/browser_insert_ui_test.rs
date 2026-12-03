@@ -632,6 +632,40 @@ fn browser_insert_refuses_stale_target_busy_session_grid_and_missing_file_atomic
 }
 
 #[gpui::test]
+fn browser_insert_enter_after_escape_requires_a_new_sample_selection(cx: &mut TestAppContext) {
+    let (handle, editor, _directory, path) = fixture(cx);
+    let visual = &mut VisualTestContext::from_window(handle, cx);
+    let track = select_sample(&editor, visual);
+    visual.simulate_keystrokes("escape");
+    visual.run_until_parked();
+    visual.update(|window, cx| {
+        let view = editor.read(cx);
+        assert!(view.browser.results_focus.is_focused(window));
+        assert!(view.browser_selected_item(cx).is_none());
+        assert_eq!(view.browser_visible_entries(cx)[0].path, path);
+    });
+    let before = editor.read_with(visual, |view, _| view.state.as_ref().unwrap().clone());
+    visual.simulate_keystrokes("enter");
+    receive_worker(&editor, cx, false);
+    editor.read_with(cx, |view, _| {
+        let after = view.state.as_ref().unwrap();
+        assert_eq!(after.revision, before.revision);
+        assert_eq!(after.project, before.project);
+        assert!(view.test_probes.last_enqueued_import_to_track.is_none());
+        assert!(view.browser.pending_insertions.is_empty());
+    });
+    assert_eq!(select_sample(&editor, visual), track);
+    visual.simulate_keystrokes("enter");
+    receive_worker(&editor, cx, false);
+    editor.read_with(cx, |view, _| {
+        let after = view.state.as_ref().unwrap();
+        let clips = after.project.track(track).unwrap().clips();
+        assert_eq!(clips.len(), 1);
+        assert_eq!(after.project.asset(clips[0].asset()).unwrap().path(), path);
+    });
+}
+
+#[gpui::test]
 fn browser_insert_enter_in_query_cannot_enqueue_sample_or_commit_ime(cx: &mut TestAppContext) {
     let (handle, editor, _directory, _path) = fixture(cx);
     let visual = &mut VisualTestContext::from_window(handle, cx);
