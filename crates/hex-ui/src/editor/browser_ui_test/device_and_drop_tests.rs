@@ -619,6 +619,46 @@ fn browser_result_reset_cancels_preparing_and_playing_audition(cx: &mut TestAppC
 }
 
 #[gpui::test]
+fn queued_hover_waveform_reaches_the_drag_started_from_the_painted_row(cx: &mut TestAppContext) {
+    let (handle, editor, _, directory, _) = browser_drag_fixture(cx);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+    let earlier = directory.0.join("earlier.wav");
+    let target = directory.0.join("target.wav");
+    std::fs::write(&earlier, mono_pcm_wav(16)).unwrap();
+    std::fs::write(&target, mono_pcm_wav(48)).unwrap();
+    let (drag, started) = editor.update(&mut visual, |view, cx| {
+        // A painted row captures its drag cells before hover requests reach the cache.
+        let drag = view
+            .audio_file_drag_payload(
+                target.clone(),
+                "target.wav".into(),
+                Some(view.browser.scan_generation()),
+                Default::default(),
+                Default::default(),
+            )
+            .unwrap();
+        let started = view.browser.preview_preparations;
+        view.request_browser_audio_preview(earlier, drag.sample_rate, cx);
+        view.request_browser_audio_preview(target, drag.sample_rate, cx);
+        view.begin_browser_audio_drag(&drag);
+        view.request_browser_audio_preview_for_drag(&drag, cx);
+        (drag, started)
+    });
+    visual.run_until_parked();
+    assert_eq!(
+        drag.metadata
+            .borrow()
+            .as_ref()
+            .map(|preview| preview.playback_frames),
+        Some(48)
+    );
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(view.browser.preview_preparations - started, 2);
+    });
+}
+
+#[gpui::test]
 fn browser_superseded_preview_preparations_are_cancelled(cx: &mut TestAppContext) {
     use std::sync::atomic::{AtomicBool, Ordering};
     let (handle, editor, _, directory, _) = browser_drag_fixture(cx);
