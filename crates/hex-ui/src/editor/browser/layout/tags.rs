@@ -193,10 +193,14 @@ impl EditorView {
             )
             .child(browser_heading(&header_status))
             .child(
-                browser_caption(self.browser_selected_label(cx))
-                    .px_2()
-                    .overflow_hidden()
-                    .text_ellipsis(),
+                browser_caption(if self.browser.results_focused {
+                    self.browser_selected_label(cx)
+                } else {
+                    "no item selected".into()
+                })
+                .px_2()
+                .overflow_hidden()
+                .text_ellipsis(),
             );
         let mut groups = div()
             .id("browser-tag-editor-groups")

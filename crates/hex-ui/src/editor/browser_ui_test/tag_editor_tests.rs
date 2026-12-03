@@ -104,7 +104,7 @@ fn inline_and_full_tag_editors_share_canonical_state_support_bulk_and_resize_wit
     visual.simulate_click(mini_add.center(), Modifiers::default());
     editor.read_with(&visual, |view, cx| {
         assert!(view.browser.layout.mini_tag_input.is_none());
-        assert_eq!(view.browser_selected_label(cx), "no item selected");
+        assert!(view.browser_tag_target_sample(cx).is_none());
     });
     let kick_row = visual.debug_bounds("browser-entry-0").unwrap();
     visual.simulate_click(kick_row.center(), Modifiers::default());
