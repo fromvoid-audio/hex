@@ -348,28 +348,31 @@ impl AudioEvents {
         Ok(id)
     }
     pub(super) fn carve(&mut self, start: u64, end: u64) -> Result<(), Invalid> {
-        let mut result = Vec::new();
-        for event in std::mem::take(&mut self.events) {
-            if event.end <= start || event.start >= end {
-                result.push(event);
-                continue;
-            }
-            if event.start < start {
-                result.push(AudioEvent {
-                    end: start,
-                    ..event
-                });
-            }
-            if event.end > end {
-                result.push(AudioEvent {
-                    id: self.id()?,
-                    start: end,
-                    source_start: event.source_start + (end - event.start),
-                    ..event
-                });
-            }
+        let first = self.events.partition_point(|event| event.end <= start);
+        let count = self.events[first..].partition_point(|event| event.start < end);
+        if count == 0 {
+            return Ok(());
         }
-        self.events = result;
+        let first_event = self.events[first];
+        let last_event = self.events[first + count - 1];
+        // At most the two boundary fragments survive an overwrite. Preserve the
+        // left identity and issue the right fragment's ID before changing the table.
+        let left = (first_event.start < start).then_some(AudioEvent {
+            end: start,
+            ..first_event
+        });
+        let right = if last_event.end > end {
+            Some(AudioEvent {
+                id: self.id()?,
+                start: end,
+                source_start: last_event.source_start + (end - last_event.start),
+                ..last_event
+            })
+        } else {
+            None
+        };
+        self.events
+            .splice(first..first + count, left.into_iter().chain(right));
         Ok(())
     }
 }
