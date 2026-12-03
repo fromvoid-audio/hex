@@ -271,7 +271,9 @@ impl EditorView {
                     }
                     Err(reason) => {
                         view.persistence.opening_project = false;
-                        view.error = Some(reason.to_lowercase().into());
+                        view.error = Some(
+                            hex_session::service::text::lowercase_outside_verbatim(&reason).into(),
+                        );
                     }
                 }
                 cx.notify();
