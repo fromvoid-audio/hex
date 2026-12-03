@@ -233,6 +233,22 @@ pub(in crate::editor) fn view(
     Some(gestures::attach_actions(root, cx))
 }
 
+pub(super) fn original_waveform_event(
+    originals: &[AudioEvent],
+    event: AudioEvent,
+) -> Option<&AudioEvent> {
+    originals
+        .iter()
+        .find(|original| original.id == event.id)
+        .or_else(|| {
+            originals.iter().find(|original| {
+                original.source == event.source
+                    && original.source_start <= event.source_start
+                    && event.source_start < original.source_start + original.length()
+            })
+        })
+}
+
 // The sidecar is the accepted, event-composed root (not the original asset).
 // Preview pieces therefore refer back to the current event's destination there.
 pub(super) fn prepared_waveform_position(

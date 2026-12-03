@@ -161,17 +161,7 @@ pub(super) fn add_event_elements(
             ) {
                 element = element.child(waveform);
             }
-        } else if let Some(original) = frame
-            .events
-            .events
-            .iter()
-            .find(|e| e.id == event.id)
-            .or_else(|| {
-                frame.events.events.iter().find(|e| {
-                    e.source_start <= event.source_start
-                        && event.source_start < e.source_start + e.length()
-                })
-            })
+        } else if let Some(original) = super::original_waveform_event(&frame.events.events, *event)
         {
             let source_raw = prepared_waveform_position(*event, *original, raw_a)?;
             let source_root = frame.frame_at(source_raw)?;
