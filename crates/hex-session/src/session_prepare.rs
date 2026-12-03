@@ -317,7 +317,7 @@ pub(crate) fn prepare_with_waveforms_using_options(
                     Arc::clone(waveform)
                 } else {
                     // Existing summaries retain exact PCM identity for safe cross-revision reuse.
-                    let existing = old.values().find(|entry| {
+                    let matches = |entry: &&service::AudioClipWaveform| {
                         entry.waveform.bins().len() <= requested_bins
                             && match shape {
                                 None => entry.waveform.shares_audio_with(&view.audio),
@@ -327,7 +327,11 @@ pub(crate) fn prepare_with_waveforms_using_options(
                                         .shares_repeat_with(&view.audio, repeat, frames)
                                 }
                             }
-                    });
+                    };
+                    let existing = old
+                        .get(&view.clip)
+                        .filter(matches)
+                        .or_else(|| old.values().find(matches));
                     let waveform = if let Some(existing) = existing {
                         Arc::clone(&existing.waveform)
                     } else {
