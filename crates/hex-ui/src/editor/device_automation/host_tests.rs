@@ -2983,3 +2983,157 @@ fn option_drag_bends_rising_and_falling_curves_and_option_double_click_straighte
         "falling segment dragged DOWN should bow below linear midpoint 0.5"
     );
 }
+
+#[gpui::test]
+fn step_mode_toggle_switches_between_smooth_curves_and_step_corners_without_sticky_step_trap(
+    cx: &mut TestAppContext,
+) {
+    let (mut visual, editor, owner, _, device) = window(cx, "hex.saturator", Slot::Track);
+    let target = DeviceAutomationTarget::HostOutputGain;
+    header_assign(&mut visual, &editor, owner, target);
+    editor.update(&mut visual, |view, cx| {
+        view.automation_view.enabled = true;
+        cx.notify();
+    });
+    visual.run_until_parked();
+
+    let beat = |q| BeatTime::from_quarters(q).unwrap();
+    let val = |v| AutomationValue::new(v).unwrap();
+
+    // Seed a lane ending with a trailing Step point (reproducing the sticky 90-degree corner bug).
+    let seed = vec![
+        AutomationPoint {
+            beat: beat(0),
+            value: val(0.25),
+            outgoing: AutomationInterpolation::Linear,
+        },
+        AutomationPoint {
+            beat: beat(2),
+            value: val(0.5),
+            outgoing: AutomationInterpolation::Step,
+        },
+    ];
+    editor.update(&mut visual, |view, _| {
+        assert!(view.enqueue(Request::Edit(
+            hex_project::Command::ReplaceDeviceAutomationTarget {
+                device,
+                target,
+                points: seed,
+            }
+        )));
+    });
+    pump(&mut visual, &editor);
+
+    let step_bounds = visual
+        .debug_bounds("automation-step-toggle")
+        .expect("step toggle should render in transport");
+    let lock_bounds = visual
+        .debug_bounds("automation-lock-toggle")
+        .expect("lock toggle should render in transport");
+    assert!(
+        step_bounds.left() >= lock_bounds.right(),
+        "step toggle should render beside lock toggle"
+    );
+
+    let curve_pos_at_beat = |visual: &mut VisualTestContext, q: u64, value: f32| {
+        let bounds = plot(visual, device, target);
+        editor.read_with(visual, |view, _| {
+            let state = view.state.as_ref().unwrap();
+            let entry = view
+                .automation_view
+                .devices
+                .main
+                .iter()
+                .find(|entry| entry.target.device == device && entry.target.kind == target)
+                .unwrap();
+            let rect = [
+                f32::from(bounds.origin.x),
+                f32::from(bounds.origin.y),
+                f32::from(bounds.size.width),
+                f32::from(bounds.size.height),
+            ];
+            let viewport = view.visible_viewport(state.timeline_frames);
+            let frame = state.project.tempo_map().beat_to_frame(beat(q)).unwrap();
+            let x = rect[0] + viewport.fraction(frame).unwrap() * rect[2];
+            let y = rect[1] + (1.0 - entry.display_position(value)) * (rect[3] - 8.0) + 4.0;
+            point(px(x), px(y))
+        })
+    };
+
+    // 1. Default (curve mode, step OFF): clicking past the trailing Step point at beat 4
+    // breaks out of sticky Step -> both beat 2 and beat 4 become Linear!
+    let p4 = curve_pos_at_beat(&mut visual, 4, 0.5);
+    visual.simulate_mouse_down(p4, MouseButton::Left, CMD);
+    visual.simulate_mouse_up(p4, MouseButton::Left, CMD);
+    pump(&mut visual, &editor);
+    let after_curve_add = lane_points(&visual, &editor, device, target);
+    assert_eq!(after_curve_add.len(), 3);
+    assert_eq!(after_curve_add[1].outgoing, AutomationInterpolation::Linear);
+    assert_eq!(after_curve_add[2].outgoing, AutomationInterpolation::Linear);
+
+    // 2. Toggle Step mode ON via toolbar button: view-only (no revision bump), draws 90° corners.
+    let before_rev = editor.read_with(&visual, |view, _| {
+        assert!(!view.automation_view.step_mode);
+        view.state.as_ref().unwrap().revision
+    });
+    visual.simulate_mouse_down(
+        step_bounds.center(),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    visual.simulate_mouse_up(
+        step_bounds.center(),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert!(view.automation_view.step_mode);
+        assert_eq!(view.state.as_ref().unwrap().revision, before_rev);
+        assert_eq!(view.status, "automation step mode");
+    });
+
+    let p6 = curve_pos_at_beat(&mut visual, 6, 0.5);
+    visual.simulate_mouse_down(p6, MouseButton::Left, CMD);
+    visual.simulate_mouse_up(p6, MouseButton::Left, CMD);
+    pump(&mut visual, &editor);
+    let after_step_add = lane_points(&visual, &editor, device, target);
+    assert_eq!(after_step_add.len(), 4);
+    assert_eq!(after_step_add[2].outgoing, AutomationInterpolation::Step);
+    assert_eq!(after_step_add[3].outgoing, AutomationInterpolation::Step);
+
+    // 3. Toggle Step mode OFF: next insertion returns immediately to smooth Linear mode.
+    let step_bounds = visual
+        .debug_bounds("automation-step-toggle")
+        .expect("step toggle");
+    visual.simulate_mouse_down(
+        step_bounds.center(),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    visual.simulate_mouse_up(
+        step_bounds.center(),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert!(!view.automation_view.step_mode);
+        assert_eq!(view.status, "automation curve mode");
+    });
+
+    let p8 = curve_pos_at_beat(&mut visual, 8, 0.5);
+    visual.simulate_mouse_down(p8, MouseButton::Left, CMD);
+    visual.simulate_mouse_up(p8, MouseButton::Left, CMD);
+    pump(&mut visual, &editor);
+    let after_back_to_curve = lane_points(&visual, &editor, device, target);
+    assert_eq!(after_back_to_curve.len(), 5);
+    assert_eq!(
+        after_back_to_curve[3].outgoing,
+        AutomationInterpolation::Linear
+    );
+    assert_eq!(
+        after_back_to_curve[4].outgoing,
+        AutomationInterpolation::Linear
+    );
+}

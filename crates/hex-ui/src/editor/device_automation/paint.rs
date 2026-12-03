@@ -872,14 +872,28 @@ impl EditorView {
                     lane_height: (rect[3] - 8.0).max(40.0),
                 });
             }
-        } else if let Some(value) =
+        } else if let Some(mut value) =
             curve_insertion(&state.project, entry, points, grid, viewport, rect, pos)
         {
             if points.len() == hex_project::MAX_DEVICE_AUTOMATION_POINTS_PER_LANE {
                 return false;
             }
+            let step_mode = self.automation_view.step_mode && !entry.is_discrete();
+            if step_mode {
+                value.outgoing = AutomationInterpolation::Step;
+            }
             let index = points.partition_point(|point| point.beat < value.beat);
             let mut points = points.to_vec();
+            if !entry.is_discrete()
+                && let Some(prev_idx) = index.checked_sub(1)
+                && points[prev_idx].beat < value.beat
+            {
+                if step_mode {
+                    points[prev_idx].outgoing = AutomationInterpolation::Step;
+                } else if points[prev_idx].outgoing == AutomationInterpolation::Step {
+                    points[prev_idx].outgoing = AutomationInterpolation::Linear;
+                }
+            }
             points.insert(index, value);
             let initial_key = PointKey::at(&points, index);
             let rest = points
@@ -1367,6 +1381,13 @@ pub(super) fn curve_insertion(
         entry.is_discrete(),
         entry.base,
     )?;
+    let outgoing = if entry.is_discrete() {
+        AutomationInterpolation::Step
+    } else if matches!(outgoing, AutomationInterpolation::Curve(_)) {
+        outgoing
+    } else {
+        AutomationInterpolation::Linear
+    };
     Some(AutomationPoint {
         beat,
         value: AutomationValue::new(entry.quantize(value)?).ok()?,
