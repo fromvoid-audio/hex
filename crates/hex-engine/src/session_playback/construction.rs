@@ -575,28 +575,12 @@ impl SessionPlayback {
                 audio_release: None,
             });
         }
-        let mut mutable_count = 0_usize;
-        for track in arrangement_tracks {
-            if revision
-                .session()
-                .mutable_instrument_factory(
-                    track
-                        .canonical_track_id()
-                        .ok_or(SessionPlaybackError::RevisionTrackMismatch)?,
-                )
-                .is_some()
-            {
-                mutable_count = mutable_count
-                    .checked_add(1)
-                    .ok_or(SessionPlaybackError::MutableInstrumentRuntime)?;
-            }
-        }
         crate::mutable_instrument::validate_prepared_graph_budget(
             revision.arrangement(),
             revision.session(),
         )
         .map_err(SessionPlaybackError::from)?;
-        if mutable_count > 0 {
+        if revision.session().has_mutable_instruments() {
             crate::mutable_instrument::host_storage_upper_bound(MAX_TRACKS)
                 .ok_or(SessionPlaybackError::MutableInstrumentRuntime)?;
         }
