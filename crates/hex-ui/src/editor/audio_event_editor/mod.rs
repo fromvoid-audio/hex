@@ -385,14 +385,17 @@ impl EditorView {
             .find(|e| e.id == selected)
             .map(|e| (e.start, e.end))
     }
-    /// Toggle the explicitly selected event; retained geometry and source stay intact.
+    /// Toggle the active time selection or explicitly selected event; retained
+    /// geometry and source stay intact.
     pub(in crate::editor) fn event_toggle_active(&mut self) -> bool {
         if self.audio_detail.event.source_view || !self.event_context_current() {
             return false;
         }
-        let Some(selected) = self.audio_detail.event.selected else {
+        let range = self.audio_detail.event.range.filter(|(a, b)| a < b);
+        let selected = self.audio_detail.event.selected;
+        if range.is_none() && selected.is_none() {
             return false;
-        };
+        }
         if self.activation_gesture_blocked()
             || self.audio_detail.event.pending.is_some()
             || self.audio_detail.event.gesture.is_some()
@@ -407,6 +410,20 @@ impl EditorView {
             return false;
         };
         let Ok(events) = clip.editable_audio_events_view() else {
+            return false;
+        };
+        if let Some((start, end)) = range {
+            let Some(any_active) = events.range_has_active_events(start, end) else {
+                return false;
+            };
+            self.event_commit(AudioEventEdit::SetRangeActive {
+                start,
+                end,
+                active: !any_active,
+            });
+            return true;
+        }
+        let Some(selected) = selected else {
             return false;
         };
         let Some(event) = events.events.iter().find(|event| event.id == selected) else {
