@@ -702,6 +702,37 @@ fn failed_generation_removal_stays_pending_and_can_be_retried() {
 }
 
 #[test]
+fn unrelated_catalog_edit_preserves_an_unreadable_generation() {
+    let dir = TempLib::new("unreadable-generation");
+    let (policy, auth) = test_policy();
+    let catalog = DevicePackageCatalog::open_and_recover(&dir.0).unwrap();
+    let kind = "hex.pkg.utility";
+    for major in [1, 2] {
+        let archive = make_valid_archive("hex.factory", kind, (major, 0, 0), 1, &auth);
+        catalog
+            .install_bytes_with_origin(&archive, PackageOrigin::User, None, &policy, None)
+            .unwrap();
+    }
+    let record = catalog.find_exact(kind, (1, 0, 0)).unwrap().unwrap();
+    let path = dir.0.join(record.generation_rel_dir);
+    let held = dir.0.join("temporarily-moved");
+    std::fs::rename(&path, &held).unwrap();
+    std::fs::write(&path, b"incomplete restore").unwrap();
+    let before = std::fs::read(dir.0.join("catalog.json")).unwrap();
+    assert!(
+        catalog.set_quarantined(kind, (2, 0, 0), true).is_err(),
+        "catalog rewrite discarded an unreadable generation"
+    );
+    assert_eq!(std::fs::read(dir.0.join("catalog.json")).unwrap(), before);
+    std::fs::remove_file(&path).unwrap();
+    std::fs::rename(&held, &path).unwrap();
+    let reopened = DevicePackageCatalog::open_and_recover(&dir.0).unwrap();
+    assert_eq!(reopened.list().unwrap().len(), 2);
+    // A genuinely absent generation still follows the interrupted-removal recovery path.
+    std::fs::rename(&path, &held).unwrap();
+    assert_eq!(reopened.list().unwrap().len(), 1);
+}
+#[test]
 fn immutable_generation_update_uninstall_quiescence_and_tamper_quarantine() {
     let tmp = TempLib::new("update_uninstall");
     let (policy, auth) = test_policy();
