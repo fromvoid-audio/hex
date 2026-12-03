@@ -110,6 +110,23 @@ fn browser_audition_stage_diagnostics_capture_windowed_and_fallback_timings_with
             .executor()
             .advance_clock(std::time::Duration::from_millis(5));
     }
+    let superseded = directory.0.join("superseded-adpcm.wav");
+    std::fs::copy(&adpcm_path, &superseded).unwrap();
+    let superseded_generation = editor.update(&mut visual, |view, cx| {
+        view.play_browser_sample_from(superseded, 0.0, cx);
+        // The recorder takes the same output before the header probe returns.
+        view.audio
+            .as_mut()
+            .unwrap()
+            .control
+            .preview_request()
+            .unwrap();
+        view.browser.playback_generation
+    });
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert!(view.browser.playback_in_flight.is_none())
+    });
     editor.update(&mut visual, |view, _| {
         view.cancel_browser_sample_playback();
         view.audio.take().unwrap().control.close();
@@ -169,6 +186,17 @@ fn browser_audition_stage_diagnostics_capture_windowed_and_fallback_timings_with
         ],
         "resident fallback trace must separate failed windowed header probe from resident playback:\n{contents}"
     );
+    let worker_start = format!("stage=worker_start generation={superseded_generation} ");
+    let obsolete_workers: Vec<_> = contents
+        .lines()
+        .filter(|line| line.contains(&worker_start))
+        .collect();
+    assert_eq!(
+        obsolete_workers.len(),
+        1,
+        "obsolete audition workers: {obsolete_workers:?}"
+    );
+    assert!(obsolete_workers[0].contains("mode=windowed"));
     assert!(contents.contains("outcome=fallback_resident"));
 }
 
@@ -488,7 +516,24 @@ fn browser_adpcm_audition_keeps_resident_fallback(cx: &mut TestAppContext) {
         assert!(view.browser.playback_in_flight.is_none());
     });
     editor.update(&mut visual, |view, cx| {
-        view.play_browser_sample_from(damaged, 0.0, cx);
+        // The header probe already admitted its resident fallback. Replace
+        // the output before that worker can deliver its decode failure.
+        let control = &mut view.audio.as_mut().unwrap().control;
+        let output_identity = control.output_identity().unwrap();
+        let output_generation = control.preview_request().unwrap();
+        view.browser.playback_output = Some((output_identity, output_generation));
+        view.start_resident_browser_sample_playback(
+            super::super::PlaybackPreviewRequest {
+                generation: view.browser.playback_generation,
+                output_generation,
+                output_identity,
+                start_fraction: 0.0,
+                source: super::super::BrowserPlaybackSource::File(damaged),
+                sample_rate: 48_000,
+                trace: None,
+            },
+            cx,
+        );
         let control = &mut view.audio.as_mut().unwrap().control;
         let next = control.preview_request().unwrap();
         control

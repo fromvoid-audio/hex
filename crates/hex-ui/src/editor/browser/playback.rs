@@ -470,14 +470,18 @@ impl EditorView {
                     return;
                 }
                 Err(_) => {
-                    if let Some(trace) = &request.trace {
-                        trace.record_header_fallback();
-                    }
                     let _ = this.update(cx, |view, cx| {
                         view.browser.playback_in_flight = None;
                         if request.generation == view.browser.playback_generation
                             && !cancel.is_cancelled()
+                            && view
+                                .audio
+                                .as_ref()
+                                .is_some_and(|audio| request.owns_output(audio))
                         {
+                            if let Some(trace) = &request.trace {
+                                trace.record_header_fallback();
+                            }
                             view.start_resident_browser_sample_playback(request, cx);
                         } else if let Some(pending) = view.browser.playback_pending.take() {
                             view.start_browser_sample_playback(pending, cx);
