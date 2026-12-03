@@ -132,7 +132,7 @@ pub(crate) fn paste_into(
     clipboard: &RangeClipboard,
     target: &TimeRange,
 ) -> Result<Created, Invalid> {
-    if project.sample_rate() != clipboard.sample_rate {
+    if project.sample_rate() != clipboard.clock.sample_rate() {
         return Err(Invalid("time clipboard belongs to another sample rate"));
     }
     for (id, expected) in &clipboard.assets {
@@ -179,9 +179,9 @@ pub(crate) fn paste_into(
     let incoming = if rows.is_empty() {
         Vec::new()
     } else if rows.iter().all(|row| row.full_loop(clipboard.duration)) {
-        build_looped_fill(project, target, &rows)?
+        build_looped_fill(project, clipboard, target, &rows)?
     } else {
-        build_tiled_fill(project, clipboard.duration, target, &rows)?
+        build_tiled_fill(project, clipboard, target, &rows)?
     };
 
     crate::clip_group::place_batch(project, incoming, &cuts)?;
@@ -211,6 +211,7 @@ impl FillRow<'_> {
 
 fn build_looped_fill(
     project: &Project,
+    clipboard: &RangeClipboard,
     target: &TimeRange,
     rows: &[FillRow<'_>],
 ) -> Result<Vec<ClipGroupPreview>, Invalid> {
@@ -223,8 +224,9 @@ fn build_looped_fill(
         if let Some((_, original)) = audio.first() {
             let mut clip = original.clone();
             clip.id = ClipId(0);
-            clip.start = target.start();
-            crate::audio_edit::move_clip(&mut clip, target.start(), project.tempo_map())?;
+            clipboard
+                .clock
+                .place_audio(&mut clip, target.start(), project)?;
             let resized = resize_looping_audio_clip(&clip, target.end(), project)?;
             incoming.push(ClipGroupPreview {
                 track: dst,
@@ -274,10 +276,11 @@ pub(crate) fn tile_capacity(
 
 fn build_tiled_fill(
     project: &Project,
-    period: u64,
+    clipboard: &RangeClipboard,
     target: &TimeRange,
     rows: &[FillRow<'_>],
 ) -> Result<Vec<ClipGroupPreview>, Invalid> {
+    let period = clipboard.duration;
     let offsets = rows.iter().flat_map(|row| {
         row.audio
             .iter()
@@ -307,8 +310,9 @@ fn build_tiled_fill(
                     .ok_or(Invalid("paste clip start overflow"))?;
                 let mut clip = original.clone();
                 clip.id = ClipId(0);
-                clip.start = clip_start;
-                crate::audio_edit::move_clip(&mut clip, clip_start, project.tempo_map())?;
+                clipboard
+                    .clock
+                    .place_audio(&mut clip, clip_start, project)?;
                 let clip_end = clip
                     .start
                     .checked_add(clip.duration)

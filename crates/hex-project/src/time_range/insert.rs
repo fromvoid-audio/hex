@@ -35,7 +35,7 @@ fn insert_rows(
     rows: &[TrackId],
     frame: u64,
 ) -> Result<Created, Invalid> {
-    if project.sample_rate() != clipboard.sample_rate {
+    if project.sample_rate() != clipboard.clock.sample_rate() {
         return Err(Invalid("time clipboard belongs to another sample rate"));
     }
     for (id, expected) in &clipboard.assets {

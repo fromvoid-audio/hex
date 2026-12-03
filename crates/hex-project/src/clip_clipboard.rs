@@ -22,7 +22,7 @@ struct Captured {
 /// It retains original clip/source domains rather than cutting a time rectangle.
 #[derive(Clone, Debug)]
 pub struct ClipClipboard {
-    tempo: std::sync::Arc<crate::TempoMap>,
+    clock: ClipboardClock,
     tracks: Vec<TrackId>,
     clips: Vec<Captured>,
     assets: Vec<(AssetId, Asset)>,
@@ -66,7 +66,7 @@ impl Project {
             return Err(Invalid("clip selection contains duplicate ids"));
         }
         let mut clipboard = ClipClipboard {
-            tempo: self.tempo_map.clone(),
+            clock: ClipboardClock::new(self, 0),
             tracks: Vec::new(),
             clips: Vec::new(),
             assets: Vec::new(),
@@ -119,23 +119,50 @@ impl Project {
         Ok(clipboard)
     }
 }
-impl ClipClipboard {
-    fn place_audio(&self, clip: &mut Clip, frame: u64, project: &Project) -> Result<(), Invalid> {
+/// Whole clips carry absolute starts. Range fragments carry starts relative
+/// to the captured rectangle. Both retain the authored musical timing.
+#[derive(Clone, Debug)]
+pub(crate) struct ClipboardClock {
+    origin: u64,
+    tempo: std::sync::Arc<crate::TempoMap>,
+}
+
+impl ClipboardClock {
+    pub(crate) fn new(project: &Project, origin: u64) -> Self {
+        Self {
+            origin,
+            tempo: project.tempo_map.clone(),
+        }
+    }
+
+    pub(crate) fn sample_rate(&self) -> u32 {
+        self.tempo.sample_rate()
+    }
+
+    pub(crate) fn place_audio(
+        &self,
+        clip: &mut Clip,
+        frame: u64,
+        project: &Project,
+    ) -> Result<(), Invalid> {
         // Several beat positions round to the same frame. Retain the authored
         // beat only while both the frame and its original tempo map still match.
-        if frame == clip.start() && self.tempo == project.tempo_map {
+        if frame.checked_sub(self.origin) == Some(clip.start()) && self.tempo == project.tempo_map {
+            clip.start = frame;
             return Ok(());
         }
         crate::audio_edit::move_clip(clip, frame, project.tempo_map())
     }
+}
 
+impl ClipClipboard {
     fn prepare(
         &self,
         project: &Project,
         target: TrackId,
         frame: u64,
     ) -> Result<Vec<Prepared<'_>>, Invalid> {
-        if self.tempo.sample_rate() != project.sample_rate() {
+        if self.clock.sample_rate() != project.sample_rate() {
             return Err(Invalid("clip clipboard belongs to another sample rate"));
         }
         for (id, expected) in &self.assets {
@@ -209,7 +236,9 @@ pub(crate) fn paste(
     for copy in prepared {
         let content = match copy.content.clone() {
             Content::Audio(mut clip) => {
-                clipboard.place_audio(&mut clip, copy.frame, project)?;
+                clipboard
+                    .clock
+                    .place_audio(&mut clip, copy.frame, project)?;
                 end = end.max(
                     clip.start()
                         .checked_add(clip.duration())
@@ -271,7 +300,7 @@ pub(crate) fn paste_into(
     clipboard: &ClipClipboard,
     target: &crate::TimeRange,
 ) -> Result<Created, Invalid> {
-    if clipboard.tempo.sample_rate() != project.sample_rate() {
+    if clipboard.clock.sample_rate() != project.sample_rate() {
         return Err(Invalid("clip clipboard belongs to another sample rate"));
     }
     for (id, expected) in &clipboard.assets {
@@ -404,7 +433,9 @@ fn build_looped_clip_fill(
             Content::Audio(original) => {
                 let mut clip = original.clone();
                 clip.id = ClipId(0);
-                clipboard.place_audio(&mut clip, target.start(), project)?;
+                clipboard
+                    .clock
+                    .place_audio(&mut clip, target.start(), project)?;
                 let resized =
                     crate::time_range::resize_looping_audio_clip(&clip, target.end(), project)?;
                 incoming.push(crate::ClipGroupPreview {
@@ -459,7 +490,9 @@ fn build_tiled_clip_fill(
                     .checked_add(captured.offset)
                     .ok_or(Invalid("paste clip start overflow"))?;
                 let mut projected = clip.clone();
-                clipboard.place_audio(&mut projected, start, project)?;
+                clipboard
+                    .clock
+                    .place_audio(&mut projected, start, project)?;
                 let end = start
                     .checked_add(projected.duration())
                     .ok_or(Invalid("paste clip end overflow"))?;
@@ -526,7 +559,9 @@ fn build_tiled_clip_fill(
                     }
                     let mut clip = original.clone();
                     clip.id = ClipId(0);
-                    clipboard.place_audio(&mut clip, clip_start, project)?;
+                    clipboard
+                        .clock
+                        .place_audio(&mut clip, clip_start, project)?;
                     let clip_end = clip
                         .start
                         .checked_add(clip.duration)
