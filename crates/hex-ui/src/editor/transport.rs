@@ -350,6 +350,7 @@ impl EditorView {
                 .rounded(px(hex_widgets::TOGGLE_CORNER_RADIUS))
                 .debug_selector(|| "automation-view-toggle".into()),
             )
+            .child(self.automation_lock_control(cx))
             .children(self.has_overridden_device_automation().then(|| {
                 self.control_icon(
                     "↻",
@@ -730,6 +731,41 @@ impl EditorView {
                 .collect(),
         });
         cx.notify();
+    }
+
+    fn automation_lock_control(&self, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
+        let locked = self.automation_view.locked;
+        let mut style = theme::action_style();
+        style.text = theme::color(theme::PaletteRole::Muted);
+        if locked {
+            let accent = theme::control_style();
+            style.background = accent.accent;
+            style.text = accent.accent_text;
+            style.hover_background = accent.accent;
+            style.hover_text = Some(accent.accent_text);
+        }
+        let tooltip_description: gpui::SharedString = if locked {
+            "automation locked · click to let automation follow clip and time edits".into()
+        } else {
+            "lock automation · keep automation fixed during clip and time edits".into()
+        };
+        hex_widgets::action(theme::text("lock"), style)
+            .id("automation lock toggle")
+            .debug_selector(|| "automation-lock-toggle".to_owned())
+            .px(px(6.0))
+            .h(px(header::CONTROL_SIZE))
+            .text_xs()
+            .rounded(px(hex_widgets::TOGGLE_CORNER_RADIUS))
+            .tooltip(move |_, cx| {
+                cx.new(|_| MiniTooltip {
+                    kind: crate::tooltips::Kind::control("lock automation"),
+                    description: tooltip_description.clone(),
+                })
+                .into()
+            })
+            .on_click(cx.listener(|view, _, _, cx| {
+                view.toggle_automation_lock(cx);
+            }))
     }
 
     fn snap_control(&self, cx: &mut Context<Self>) -> gpui::Stateful<Div> {

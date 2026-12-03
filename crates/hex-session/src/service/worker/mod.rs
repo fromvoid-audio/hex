@@ -68,6 +68,7 @@ pub(super) struct WorkerState<'a> {
     pub(super) revision: u64,
     pub(super) unsaved: bool,
     pub(super) range_clipboard: Option<ArrangementClipboard>,
+    pub(super) automation_locked: Arc<AtomicBool>,
     pub(super) track_clipboard: Option<Arc<hex_project::TrackClipboard>>,
     pub(super) device_clipboard: Option<Arc<hex_project::DeviceClipboard>>,
     pub(super) media_base: Option<PathBuf>,
@@ -206,6 +207,7 @@ struct WorkerLoopCore {
     pub(super) revision: u64,
     pub(super) unsaved: bool,
     pub(super) range_clipboard: Option<ArrangementClipboard>,
+    pub(super) automation_locked: Arc<AtomicBool>,
     pub(super) track_clipboard: Option<Arc<hex_project::TrackClipboard>>,
     pub(super) device_clipboard: Option<Arc<hex_project::DeviceClipboard>>,
     pub(super) media_base: Option<PathBuf>,
@@ -292,6 +294,7 @@ pub(super) fn run_worker(
     track_switch_views: track_switch_views::Sender,
     arrangement_edit_views: arrangement_edit_views::Sender,
     clip_audition: Arc<clip_audition::Mailbox>,
+    automation_locked: Arc<AtomicBool>,
 ) {
     let mut worker = WorkerLoop::new(
         session,
@@ -306,6 +309,7 @@ pub(super) fn run_worker(
         track_switch_views,
         arrangement_edit_views,
         clip_audition,
+        automation_locked,
     );
     if !worker.bootstrap_initial_event() {
         return;

@@ -126,11 +126,12 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
         }
 
         Request::CutTimeRange(range) => {
+            let locked = ctx.worker.automation_locked.load(Ordering::Acquire);
             match ctx.worker.session.project().capture_time_range(&range) {
                 Ok(captured) => {
                     match resident_audio::execute_command(
                         &mut ctx.worker.session,
-                        Command::DeleteTimeRange { range },
+                        Command::DeleteTimeRange { range }.with_locked_automation(locked),
                         ctx.worker
                             .compiled
                             .as_ref()
@@ -172,6 +173,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
         }
 
         Request::PasteTimeRange { track, frame } => {
+            let locked = ctx.worker.automation_locked.load(Ordering::Acquire);
             if let Some(clipboard) = &ctx.worker.range_clipboard {
                 match resident_audio::execute_command(
                     &mut ctx.worker.session,
@@ -182,13 +184,15 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                                 track,
                                 frame,
                             }
+                            .with_locked_automation(locked)
                         }
                         ArrangementClipboard::Clips(clipboard) => Command::PasteClips {
                             clipboard: Arc::clone(clipboard),
                             track,
                             frame,
                             insert: false,
-                        },
+                        }
+                        .with_locked_automation(locked),
                     },
                     ctx.worker
                         .compiled
@@ -239,6 +243,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
         }
 
         Request::PasteTimeRangeInto(target) => {
+            let locked = ctx.worker.automation_locked.load(Ordering::Acquire);
             if let Some(clipboard) = &ctx.worker.range_clipboard {
                 match resident_audio::execute_command(
                     &mut ctx.worker.session,
@@ -246,11 +251,13 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                         ArrangementClipboard::Range(clipboard) => Command::PasteTimeRangeInto {
                             clipboard: Arc::clone(clipboard),
                             target,
-                        },
+                        }
+                        .with_locked_automation(locked),
                         ArrangementClipboard::Clips(clipboard) => Command::PasteClipsInto {
                             clipboard: Arc::clone(clipboard),
                             target,
-                        },
+                        }
+                        .with_locked_automation(locked),
                     },
                     ctx.worker
                         .compiled
@@ -302,6 +309,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
         }
 
         Request::InsertTimeRange { track, frame } => {
+            let locked = ctx.worker.automation_locked.load(Ordering::Acquire);
             if let Some(clipboard) = &ctx.worker.range_clipboard {
                 match resident_audio::execute_command(
                     &mut ctx.worker.session,
@@ -312,13 +320,15 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                                 track,
                                 frame,
                             }
+                            .with_locked_automation(locked)
                         }
                         ArrangementClipboard::Clips(clipboard) => Command::PasteClips {
                             clipboard: Arc::clone(clipboard),
                             track,
                             frame,
                             insert: true,
-                        },
+                        }
+                        .with_locked_automation(locked),
                     },
                     ctx.worker
                         .compiled

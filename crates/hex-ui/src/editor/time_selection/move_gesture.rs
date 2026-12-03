@@ -326,7 +326,8 @@ impl EditorView {
                 track: target,
                 frame: destination.start(),
             }
-        };
+        }
+        .with_locked_automation(self.automation_view.locked);
         let Some(selection_intent_epoch) = self.interaction.selection_intent_epoch else {
             self.error = Some(
                 "selection intent exhausted · reopen the editor before moving or copying time"
@@ -389,11 +390,14 @@ impl EditorView {
             {
                 keyboard.recovery_attempted = true;
                 keyboard.receipt = Receipt::new(self.project_generation);
-                let request = Request::Edit(Command::CopyTimeRangeTo {
-                    track: pending.source.tracks()[0],
-                    frame: pending.range.start(),
-                    range: pending.source.clone(),
-                });
+                let request = Request::Edit(
+                    Command::CopyTimeRangeTo {
+                        track: pending.source.tracks()[0],
+                        frame: pending.range.start(),
+                        range: pending.source.clone(),
+                    }
+                    .with_locked_automation(self.automation_view.locked),
+                );
                 self.interaction.pending_time_range_move = Some(pending);
                 if !self.recover_before_graph_edit(
                     super::super::recovery_state::DeferredEditKind::TimeDuplicate,

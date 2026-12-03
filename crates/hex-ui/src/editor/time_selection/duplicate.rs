@@ -128,7 +128,8 @@ impl EditorView {
             range: range.clone(),
             track: range.tracks()[0],
             frame: range.end(),
-        };
+        }
+        .with_locked_automation(self.automation_view.locked);
         let Some(selection_intent_epoch) = self.interaction.selection_intent_epoch else {
             self.error = Some(
                 "selection intent exhausted · reopen the editor before moving or copying time"
@@ -198,10 +199,14 @@ impl EditorView {
                     .is_some_and(|keyboard| keyboard.receipt.is_queued())
                     && matches!(
                         request,
-                        Request::Edit(Command::CopyTimeRangeTo { range, track, frame })
-                            if *range == pending.source
-                                && pending.range.tracks().first() == Some(track)
-                                && pending.range.start() == *frame
+                        Request::Edit(command)
+                            if matches!(
+                                command.unwrap_locked(),
+                                Command::CopyTimeRangeTo { range, track, frame }
+                                    if *range == pending.source
+                                        && pending.range.tracks().first() == Some(track)
+                                        && pending.range.start() == *frame
+                            )
                     )
             })
     }
@@ -352,7 +357,8 @@ impl EditorView {
             range: source.clone(),
             track: source.tracks()[0],
             frame: source.end(),
-        };
+        }
+        .with_locked_automation(self.automation_view.locked);
         self.interaction.ahead_time_range_move = Some(PendingTimeRangeMove {
             source,
             range,
@@ -438,13 +444,23 @@ impl EditorView {
     }
 
     pub(in super::super) fn refuse_time_duplicate(&mut self, request: &Request) -> bool {
-        let matches_ahead = self.interaction.ahead_time_range_move.as_ref().is_some_and(
-            |pending| {
-                matches!(request, Request::Edit(Command::CopyTimeRangeTo { range, track, frame })
-                if *range == pending.source && pending.range.tracks().first() == Some(track)
-                    && pending.range.start() == *frame)
-            },
-        );
+        let matches_ahead =
+            self.interaction
+                .ahead_time_range_move
+                .as_ref()
+                .is_some_and(|pending| {
+                    matches!(
+                        request,
+                        Request::Edit(command)
+                            if matches!(
+                                command.unwrap_locked(),
+                                Command::CopyTimeRangeTo { range, track, frame }
+                                    if *range == pending.source
+                                        && pending.range.tracks().first() == Some(track)
+                                        && pending.range.start() == *frame
+                            )
+                    )
+                });
         if matches_ahead {
             self.interaction.ahead_time_range_move.take().is_some()
         } else {
