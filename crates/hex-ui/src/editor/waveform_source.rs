@@ -189,6 +189,29 @@ fn timeline_source_ranges(
     timeline_source_ranges_at(clip, clip.start(), visible, available_frames)
 }
 
+/// Compute the bounding source range `[min_start..max_end)` touched by `clip`
+/// inside `visible`, or `None` if empty or wider than the detail window budget.
+pub(super) fn visible_clip_source_span(
+    clip: &Clip,
+    timeline_origin: u64,
+    visible: Range<u64>,
+    available_frames: usize,
+) -> Option<(u64, u64)> {
+    let ranges = timeline_source_ranges_at(clip, timeline_origin, visible, available_frames);
+    let mut min_start = usize::MAX;
+    let mut max_end = 0usize;
+    for src in ranges.as_slice() {
+        min_start = min_start.min(src.start);
+        max_end = max_end.max(src.end);
+    }
+    if min_start >= max_end {
+        return None;
+    }
+    let span = max_end - min_start;
+    (span <= hex_session::MAX_WAVEFORM_DETAIL_WINDOW_FRAMES)
+        .then_some((min_start as u64, max_end as u64))
+}
+
 pub(super) fn timeline_source_ranges_at(
     clip: &Clip,
     timeline_origin: u64,
@@ -475,7 +498,6 @@ mod tests {
 
     #[test]
     fn waveform_detail_span_covers_partial_and_repeated_source_cycles() {
-        use super::super::waveform_detail_cache::visible_clip_source_span;
         let c = clip(100, 262_144, 10, 4, true);
         for (timeline, expected) in [
             (0..99, None),
