@@ -187,8 +187,8 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) -> Div {
         let fallback = entry.as_ref().map_or_else(
-            || self.browser_selected_label(cx).to_owned(),
-            |entry| entry.name.clone(),
+            || self.browser_selected_label(cx),
+            |entry| hex_session::service::text::verbatim(&entry.name),
         );
         let sample = entry.filter(|entry| entry.kind == EntryKind::WaveAudio);
         let selected_project_key = self.browser_selected_item(cx).and_then(|key| {
@@ -309,7 +309,7 @@ impl EditorView {
                 Rc::clone(&self.timeline_caches.overview_waveform_cache),
                 None,
             ));
-            let label = fallback.clone();
+            let label = fallback;
             waveform =
                 waveform.tooltip(move |_, cx| super::layout::browser_label_tooltip(&label, cx));
         } else if let Some(entry) = sample {
@@ -358,7 +358,7 @@ impl EditorView {
                         .child(theme::text(label)),
                 );
             }
-            let label = entry.name;
+            let label = fallback;
             waveform =
                 waveform.tooltip(move |_, cx| super::layout::browser_label_tooltip(&label, cx));
         } else {
