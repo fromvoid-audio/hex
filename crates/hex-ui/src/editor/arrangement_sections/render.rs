@@ -13,6 +13,12 @@ impl EditorView {
         let Some(state) = self.state.as_ref() else {
             return Vec::new();
         };
+        let Some(limit) = viewport.end() else {
+            return Vec::new();
+        };
+        if viewport.length == 0 {
+            return Vec::new();
+        }
         let coverage = coverage.filter(|_| {
             self.sections.ahead.is_none()
                 && self.sections.pending.is_none()
@@ -22,6 +28,7 @@ impl EditorView {
                 && self.sections.name.is_none()
         });
         let canonical;
+        let mut marker_offset = 0;
         let scene_preview;
         let (display, preview_state, drag_gesture) = if let Some(g) = self
             .sections
@@ -57,13 +64,11 @@ impl EditorView {
             scene_preview = preview;
             (&scene_preview, None, None)
         } else {
+            let sections = state.project.arrangement_sections();
+            let range = visible_markers(sections, state.project.tempo_map(), viewport.start, limit);
+            marker_offset = range.start;
             canonical = Display {
-                markers: state
-                    .project
-                    .arrangement_sections()
-                    .iter()
-                    .map(Marker::from)
-                    .collect(),
+                markers: sections[range].iter().map(Marker::from).collect(),
                 tempo: state.project.tempo_map().clone(),
                 pointer_hover: None,
                 held: [None; 2],
@@ -73,12 +78,6 @@ impl EditorView {
             (&canonical, None, None)
         };
         let map_state = preview_state.unwrap_or(state.as_ref());
-        let Some(limit) = viewport.end() else {
-            return Vec::new();
-        };
-        if viewport.length == 0 {
-            return Vec::new();
-        }
         let hover_marker = (self.sections.gesture.is_none()
             && self.sections.pending.is_none()
             && self.sections.name.is_none()
@@ -105,7 +104,8 @@ impl EditorView {
             .flatten();
         let mut elements = Vec::new();
         let mut selected_edges = Vec::new();
-        for (index, m) in display.markers.iter().enumerate() {
+        for (local_index, m) in display.markers.iter().enumerate() {
+            let index = marker_offset + local_index;
             let (Ok(full_start), Ok(full_end)) = (
                 display.tempo.beat_to_frame(m.start),
                 display.tempo.beat_to_frame(m.end),
@@ -395,9 +395,60 @@ impl EditorView {
     }
 }
 
+// Canonical sections are ordered and disjoint. Include markers touching either
+// viewport edge so a seam there still has both of its adjacent sections.
+fn visible_markers(
+    sections: &[ArrangementSection],
+    tempo: &TempoMap,
+    start: u64,
+    end: u64,
+) -> std::ops::Range<usize> {
+    let first = sections
+        .partition_point(|section| tempo.beat_to_frame(section.end()).is_ok_and(|f| f < start));
+    let count = sections[first..]
+        .partition_point(|section| tempo.beat_to_frame(section.start()).is_ok_and(|f| f <= end));
+    first..first + count
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn visible_markers_keep_adjacent_seams_at_both_viewport_edges() {
+        let mut snapshot = hex_project::Project::new(48_000).unwrap().snapshot();
+        for index in 0..1024 {
+            snapshot
+                .arrangement_sections
+                .push(hex_project::ArrangementSectionSnapshot {
+                    id: snapshot.next_id,
+                    name: "section".into(),
+                    color: ElementColor::Cyan,
+                    start: BeatTime::from_quarters(index).unwrap(),
+                    end: BeatTime::from_quarters(index + 1).unwrap(),
+                    linked_scene: None,
+                });
+            snapshot.next_id += 1;
+        }
+        let project = hex_project::Project::from_snapshot(snapshot).unwrap();
+        let tempo = project.tempo_map();
+        let frame = tempo
+            .beat_to_frame(BeatTime::from_quarters(512).unwrap())
+            .unwrap();
+        let next = tempo
+            .beat_to_frame(BeatTime::from_quarters(513).unwrap())
+            .unwrap();
+        let sections = project.arrangement_sections();
+        assert_eq!(visible_markers(sections, tempo, frame, next), 511..514);
+        assert_eq!(
+            visible_markers(sections, tempo, frame + 1, next - 1),
+            512..513
+        );
+        assert_eq!(
+            visible_markers(sections, tempo, u64::MAX - 1, u64::MAX),
+            1024..1024
+        );
+    }
 
     #[test]
     fn display_from_marker_preserves_canonical_section_bounds() {
