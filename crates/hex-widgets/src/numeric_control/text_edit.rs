@@ -1,5 +1,6 @@
 //! Inline text drafting, cursor/selection motion, clipboard, and commit/cancel for `NumericControl`.
 use super::*;
+use crate::text_grapheme;
 
 impl NumericControl {
     /// Return to the value readout with no draft selection or IME composition.
@@ -23,7 +24,8 @@ impl NumericControl {
             return self.text.len();
         }
         let shaped = line.closest_index_for_x(at.x - self.last_origin_x.unwrap_or(bounds.left()));
-        self.value_text_case().source_offset(&self.text, shaped)
+        let offset = self.value_text_case().source_offset(&self.text, shaped);
+        text_grapheme::hit(&self.text, offset)
     }
 
     pub(super) fn enter(&mut self, _: &NumericEnter, _: &mut Window, cx: &mut Context<Self>) {
@@ -275,7 +277,7 @@ impl NumericControl {
     pub(super) fn edit_left(&mut self, extend: bool, cx: &mut Context<Self>) {
         if self.editing.is_editing() {
             let target = if extend || self.selected.is_empty() {
-                previous_boundary(&self.text, self.cursor())
+                text_grapheme::previous(&self.text, self.cursor())
             } else {
                 self.selected.start
             };
@@ -293,7 +295,7 @@ impl NumericControl {
     pub(super) fn edit_right(&mut self, extend: bool, cx: &mut Context<Self>) {
         if self.editing.is_editing() {
             let target = if extend || self.selected.is_empty() {
-                next_boundary(&self.text, self.cursor())
+                text_grapheme::next(&self.text, self.cursor())
             } else {
                 self.selected.end
             };
@@ -457,7 +459,7 @@ impl NumericControl {
 
     pub(crate) fn delete_backward(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.selected.is_empty() {
-            self.selected = previous_boundary(&self.text, self.cursor())..self.cursor();
+            self.selected = text_grapheme::previous(&self.text, self.cursor())..self.cursor();
         }
         self.replace_text_in_range(None, "", window, cx);
     }
@@ -465,23 +467,8 @@ impl NumericControl {
     pub(crate) fn delete_forward(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.selected.is_empty() {
             let cursor = self.cursor();
-            self.selected = cursor..next_boundary(&self.text, cursor);
+            self.selected = cursor..text_grapheme::next(&self.text, cursor);
         }
         self.replace_text_in_range(None, "", window, cx);
     }
-}
-
-fn previous_boundary(text: &str, offset: usize) -> usize {
-    text[..offset.min(text.len())]
-        .char_indices()
-        .last()
-        .map_or(0, |(index, _)| index)
-}
-
-fn next_boundary(text: &str, offset: usize) -> usize {
-    let offset = offset.min(text.len());
-    text[offset..]
-        .char_indices()
-        .nth(1)
-        .map_or(text.len(), |(index, _)| offset + index)
 }

@@ -6,6 +6,7 @@
 //! Pointer selection uses the shared Window lease, independently of content or
 //! canonical edit acknowledgements. Input loss clears only the held anchor;
 //! newer text/IME drafts and the last valid selection remain owned by this field.
+use crate::text_grapheme;
 use crate::{ActionStyle, ControlStyle, TextCase, TextClickSelection, action};
 use gpui::{
     App, Bounds, ClipboardItem, Context, CursorStyle, Element, ElementId, ElementInputHandler,
@@ -14,7 +15,6 @@ use gpui::{
     UnderlineStyle, Window, div, fill, point, prelude::*, px, relative, size,
 };
 use std::ops::Range;
-use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation};
 
 /// Search queries and case-preserving source values share one input implementation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -352,24 +352,6 @@ impl TextInput {
         }
     }
 
-    fn previous_boundary(&self, offset: usize) -> usize {
-        self.content[..offset.min(self.content.len())]
-            .grapheme_indices(true)
-            .next_back()
-            .map_or(0, |(index, _)| index)
-    }
-
-    fn next_boundary(&self, offset: usize) -> usize {
-        let offset = self.content.floor_char_boundary(offset);
-        // The entire string supplies the context for flags and joined clusters.
-        // At EOF there is no further boundary, so forward delete stays put.
-        GraphemeCursor::new(offset, self.content.len(), true)
-            .next_boundary(&self.content, 0)
-            .ok()
-            .flatten()
-            .unwrap_or(offset)
-    }
-
     fn select_to(&mut self, offset: usize, cx: &mut Context<Self>) {
         self.caret_activity = self.caret_activity.wrapping_add(1);
         self.mouse_selection = None;
@@ -406,7 +388,7 @@ impl TextInput {
             return;
         }
         if self.selected.is_empty() {
-            let start = self.previous_boundary(self.cursor());
+            let start = text_grapheme::previous(&self.content, self.cursor());
             self.selected = start..self.cursor();
         }
         self.replace("", window, cx);
@@ -417,7 +399,7 @@ impl TextInput {
             return;
         }
         if self.selected.is_empty() {
-            let end = self.next_boundary(self.cursor());
+            let end = text_grapheme::next(&self.content, self.cursor());
             self.selected = self.cursor()..end;
         }
         self.replace("", window, cx);
@@ -428,7 +410,7 @@ impl TextInput {
             return;
         }
         let target = if self.selected.is_empty() {
-            self.previous_boundary(self.cursor())
+            text_grapheme::previous(&self.content, self.cursor())
         } else {
             self.selected.start
         };
@@ -440,7 +422,7 @@ impl TextInput {
             return;
         }
         let target = if self.selected.is_empty() {
-            self.next_boundary(self.cursor())
+            text_grapheme::next(&self.content, self.cursor())
         } else {
             self.selected.end
         };
@@ -451,14 +433,14 @@ impl TextInput {
         if !self.enabled {
             return;
         }
-        self.select_to(self.previous_boundary(self.cursor()), cx);
+        self.select_to(text_grapheme::previous(&self.content, self.cursor()), cx);
     }
 
     fn select_right(&mut self, _: &TextSelectRight, _: &mut Window, cx: &mut Context<Self>) {
         if !self.enabled {
             return;
         }
-        self.select_to(self.next_boundary(self.cursor()), cx);
+        self.select_to(text_grapheme::next(&self.content, self.cursor()), cx);
     }
 
     fn select_all(&mut self, _: &TextSelectAll, _: &mut Window, cx: &mut Context<Self>) {
@@ -561,11 +543,7 @@ impl TextInput {
             .style
             .text_case
             .source_offset(&self.content, index);
-        if index == self.content.len() {
-            return index;
-        }
-        // Include the hit scalar so the previous boundary starts its whole cluster.
-        self.previous_boundary(self.content.ceil_char_boundary(index + 1))
+        text_grapheme::hit(&self.content, index)
     }
 
     fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {

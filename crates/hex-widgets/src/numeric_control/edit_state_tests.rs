@@ -3,6 +3,32 @@ use gpui::{AppContext, Modifiers, TestAppContext, VisualTestContext};
 use std::{cell::RefCell, rc::Rc};
 
 #[gpui::test]
+fn plugin_text_navigation_and_deletion_keep_graphemes_whole(cx: &mut TestAppContext) {
+    let (handle, control) =
+        crate::tests::open_numeric_control(cx, NumericControlKind::HorizontalSlider);
+    let source = "e\u{301}👩🏽‍🎤🇫🇷Z";
+    control.update(cx, |control, cx| {
+        control.set_deferred_text(true, cx);
+        control.set_external_display(0.0, source, cx).unwrap();
+    });
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+    let field = visual.debug_bounds("test-control-value").unwrap().center();
+    visual.simulate_click(field, Modifiers::default());
+    visual.simulate_keystrokes("home right delete");
+    control.read_with(cx, |control, _| {
+        assert_eq!(control.display_text(), "e\u{301}🇫🇷Z")
+    });
+    visual.simulate_keystrokes("end left backspace");
+    control.read_with(cx, |control, _| {
+        assert_eq!(control.display_text(), "e\u{301}Z")
+    });
+    visual.simulate_keystrokes("shift-left");
+    visual.simulate_input("A");
+    control.read_with(cx, |control, _| assert_eq!(control.display_text(), "AZ"));
+}
+
+#[gpui::test]
 fn plain_arrows_collapse_numeric_text_selections_before_typing(cx: &mut TestAppContext) {
     let (handle, control) =
         crate::tests::open_numeric_control(cx, NumericControlKind::HorizontalSlider);
