@@ -730,6 +730,7 @@ fn full_incoming_coalesces_pending_to_latest_and_shutdown_returns_both_owners() 
 #[test]
 fn sample_replacement_completion_and_shutdown_allocate_and_free_nothing() {
     let (mut control, mut callback) = crate::prepared::channel(48_000).unwrap();
+    control.sample_preview.set_gain(0.5).unwrap();
     let token = control.sample_preview.request().unwrap();
     control
         .sample_preview
@@ -749,7 +750,7 @@ fn sample_replacement_completion_and_shutdown_allocate_and_free_nothing() {
         ),
         (0, 0, 0, 0)
     );
-    assert_eq!(output, [[0.25, -0.25]; 2]);
+    assert_eq!(output, [[0.125, -0.125]; 2]);
     control.sample_preview.set_gain(0.0).unwrap();
     let measure = allocation_counter::measure(|| {
         callback.begin_block();
@@ -764,7 +765,7 @@ fn sample_replacement_completion_and_shutdown_allocate_and_free_nothing() {
         ),
         (0, 0, 0, 0)
     );
-    assert!(output[0][0] > 0.24 && output[0][0] < 0.25);
+    assert!(output[0][0] > 0.12 && output[0][0] < 0.125);
     assert_eq!(output[1], [0.0; 2]);
     let token = control.sample_preview.request().unwrap();
     control.sample_preview.publish(token, pcm(0.5, 1)).unwrap();
