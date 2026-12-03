@@ -438,7 +438,7 @@ fn byte_offset_to_utf16(text: &str, offset: usize) -> usize {
 mod tests {
     use super::selection_tint;
     use crate::ControlStyle;
-    use gpui::{AppContext, EntityInputHandler};
+    use gpui::EntityInputHandler;
 
     #[gpui::test]
     fn line_breaks_separate_digits_and_preserve_marked_selection(cx: &mut gpui::TestAppContext) {
