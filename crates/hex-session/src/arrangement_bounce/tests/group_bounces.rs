@@ -602,6 +602,49 @@ fn group_range_refuses_sources_and_sidechain_keys_crossing_its_boundary() {
 }
 
 #[test]
+fn whole_group_uses_frozen_child_extent_without_live_clips() {
+    let folder = Folder::new();
+    let mut session = Session::new(8_000, 32, 400_000).unwrap();
+    let child = audio_track(&mut session, &folder, "editable", [0.125, -0.25]);
+    let group = group(&mut session, &[child], "group");
+    let clip = &session.project().track(child).unwrap().clips()[0];
+    let (id, asset) = (clip.id(), clip.asset());
+    session
+        .command(Command::FreezeTrackWithAsset {
+            track: child,
+            asset,
+            start: 768,
+            duration: 128,
+        })
+        .unwrap();
+    let target = BounceTarget::Track(group);
+    for remove in [false, true] {
+        if remove {
+            session.command(Command::RemoveClip(id)).unwrap();
+        }
+        let plan = session
+            .project()
+            .plan_arrangement_bounce(&target, true)
+            .unwrap();
+        assert_eq!((plan[0].start, plan[0].end), (768, 896));
+    }
+    let before = aligned_tap(&session, 1024);
+    assert_eq!(before[800], [0.125, -0.25]);
+    session
+        .bounce_arrangement(
+            target,
+            true,
+            &folder.0,
+            &hex_export::ExportControl::default(),
+            None,
+        )
+        .unwrap();
+    assert_eq!(aligned_tap(&session, 1024), before);
+    assert!(session.undo());
+    assert!(session.project().track(child).unwrap().is_frozen());
+}
+
+#[test]
 fn whole_group_prints_one_child_and_preserves_existing_descendants_and_console() {
     let folder = Folder::new();
     let (mut session, midi, midi_clip) = fixture_at_rate(8_000);
