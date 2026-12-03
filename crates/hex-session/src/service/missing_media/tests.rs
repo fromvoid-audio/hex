@@ -335,6 +335,26 @@ fn folder_search_is_bounded_and_cancellable() {
 
 #[cfg(unix)]
 #[test]
+fn folder_search_follows_a_linked_file_and_counts_broken_links() {
+    let files = Files::new();
+    let sample = files.wav("actual/sample.wav", 48000, 10);
+    let links = files.0.join("links");
+    fs::create_dir(&links).unwrap();
+    let hit = links.join("kick.wav");
+    std::os::unix::fs::symlink(&sample, &hit).unwrap();
+    std::os::unix::fs::symlink(links.join("absent"), links.join("broken.wav")).unwrap();
+    let missing = item(1, PathBuf::from("missing/KICK.WAV"), 10);
+    let result = search(
+        std::slice::from_ref(&missing),
+        &[links],
+        SearchLimits::default(),
+    );
+    assert_eq!(result.unique_match(missing.asset), Some(hit.as_path()));
+    assert_eq!((result.scanned, result.unreadable), (2, 1));
+}
+
+#[cfg(unix)]
+#[test]
 fn folder_search_survives_symlink_cycles() {
     let files = Files::new();
     let missing = vec![item(1, PathBuf::from("/gone/kick.wav"), 10)];
