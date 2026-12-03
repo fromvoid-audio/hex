@@ -664,7 +664,9 @@ pub(super) fn single_track_latency_edit(
         || previous.loop_region().is_some()
         || !candidate.source_effects.is_empty()
         || !previous.source_effects.is_empty()
-        || !previous.browser_audition.is_idle()
+        // A live audition still owns source timing. Its retained grid alone
+        // has no effect on a handoff after both voices have settled.
+        || !previous.browser_audition.voices.is_empty()
         || [candidate, previous].iter().any(|runtime| {
             runtime.revision.gain_recording_track().is_some()
                 || runtime.revision.native_parameter_input_target().is_some()
