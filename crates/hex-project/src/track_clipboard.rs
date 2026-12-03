@@ -24,6 +24,7 @@ pub struct TrackClipboard {
     audio: Vec<AudioFeed>,
     midi: Vec<MidiRoute>,
     sidechains: BTreeMap<DeviceId, TrackId>,
+    external_sidechains: Vec<crate::SidechainRoute>,
 }
 
 impl Project {
@@ -117,6 +118,14 @@ impl Project {
             tempo: Arc::clone(&self.tempo_map),
             tracks,
             cells,
+            external_sidechains: self
+                .sidechains()
+                .iter()
+                .filter(|route| {
+                    ids.contains(&route.source) && !sidechains.contains_key(&route.device)
+                })
+                .copied()
+                .collect(),
             sidechains,
             assets,
             audio: self
@@ -324,6 +333,19 @@ pub(crate) fn paste(
     }
     for (device, key) in sidechains {
         project.set_sidechain(device, Some(key))?;
+    }
+    // A cut removes the original key track. Restore only routes that lost
+    // their input; repeated pastes leave the first restored connection intact.
+    for route in &clipboard.external_sidechains {
+        if project.track(route.source).is_none()
+            && project.sidechain_destination(route.device).is_ok()
+            && project
+                .sidechains()
+                .binary_search_by_key(&route.device, |r| r.device)
+                .is_err()
+        {
+            project.set_sidechain(route.device, Some(mapped(route.source)))?;
+        }
     }
     for route in &clipboard.audio {
         let source = match route.source() {
