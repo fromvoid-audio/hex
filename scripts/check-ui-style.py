@@ -191,6 +191,35 @@ widgets = (
 # their short names local to the owning module. Nested text children are still
 # checked individually, including the captions of row and dial constructors.
 editor_components = {
+    'musical_time_controls.rs': ('self.time_button(', 'self.waveform_zoom_control('),
+    'transport.rs': ('self.automation_lock_control(', 'self.automation_step_control(', 'self.midi_activity_indicator('),
+    'waveform_zoom.rs': ('glyph)',),
+    'arrangement/ruler_and_grid.rs': ('paint_timeline_grid_canvas(',),
+    'arrangement/main_row.rs': ('crate::editor::arrangement_map::view(',),
+    'controller_input/menu_ui.rs': ('led)',),
+    'session_grid/paint/grid.rs': (
+        'self.console_column_edge(', 'self.console_column_surface(', 'self.console_reorder_layer(',
+        'self.console_mixer_row(', 'self.track_reorder_events(',
+    ),
+    'session_grid/paint/rows.rs': ('pending_device_column(', 'session_clip_backdrop(', 'self.console_column_edge(', 'tail)'),
+    'session_grid/paint/widgets.rs': ('pending_device_column(', 'self.console_column_edge(', 'tail)'),
+    'render/status_bar.rs': ('super::super::device_panel::bottom_bar(',),
+    'tracks/clip_paint/fallback_lane.rs': ('framed_clip)',),
+    'tracks/header/controls.rs': ('activator)', 'solo)'),
+    'tracks/header/row.rs': ('overlay)', 'marker)'),
+    'browser/layout/sidebar.rs': ('browser_vector_icon(',),
+    'browser/layout/preview.rs': ('resize_handle)', 'chips)'),
+    'browser/layout/tags.rs': ('tags)', 'col_section)', 'section)', 'custom)'),
+    'browser/layout/widgets.rs': ('gpui::svg()',),
+    'playback_subviews/live_meters.rs': ('batched_canvas)',),
+    'playback_subviews/playhead_views.rs': ('slot.view.clone())',),
+    'arrangement_audio_panel/source_view.rs': ('audio_event_editor::view(', 'waveform::prepared_waveform_view_cached(', 'gpui::canvas('),
+    'device_panel/vst3_parameters.rs': ('toggle)',),
+    'device_panel/vst3_parameters/render.rs': ('control.into_slot_element())',),
+    'device_panel/drop_targets/render.rs': ('insertion_gap(', 'hex_widgets::vertical_device_name(title)'),
+    'device_panel/modulators/panel/routes.rs': ('ctx.button(',),
+    'device_panel/modulators/panel/source_controls.rs': ('self.button(', 'ctx.button('),
+    'device_panel/operator_panel/body.rs': ('shell::operator_row(', 'shell::performance_column('),
     'issue_report.rs': ('pills)', 'lines)', 'line.clone())', 'preview_text)'),
     'session_grid.rs': ('super::clip_boundary::backdrop_shell(',),
     'playback_subviews.rs': ('batched_canvas)', 'slot.view.clone())'),
@@ -215,7 +244,7 @@ editor_components = {
         'super::compact_control(', 'row_levels)', 'row_times)', 'row_dest)', 'graph_box)', 'lower)',
     ),
     'device_panel/overdrive_panel.rs': ('entity)', 'top_dials)', 'bottom_dials)'),
-    'device_panel/package_panel.rs': (
+    'device_panel/package_panel/render.rs': (
         'notice)', 'fallback)', 'render_readonly_meter(', 'render_readonly_curve_plot(',
         'render_readonly_envelope_plot(', 'render_readonly_harmonic_bars(',
         'render_readonly_waveform_region(', 'grid)', 'column)', 'sections_row)', 'bar(',
@@ -233,12 +262,14 @@ for path in (*((ROOT / 'crates/hex-ui/src').rglob('*.rs')), *((ROOT / 'crates/he
     local_components = ()
     if path.is_relative_to(editor_root):
         local_components = editor_components.get(path.relative_to(editor_root).as_posix(), ())
+    elif path == ROOT / 'crates/hex-ui/src/window_chrome.rs':
+        local_components = ('window_control_area_layer(', 'maximize_icon)', 'self.description.clone())')
     for match in re.finditer(r'\.child\(\s*', source):
         suffix = source[match.end():]
         # These two typed error components share fragment-normalized text. Keep
         # the exception local: arbitrary self.display_text() is not a text bypass.
         typed_error = (
-            path.relative_to(ROOT).as_posix() == 'crates/hex-ui/src/editor/render.rs'
+            path.relative_to(ROOT).as_posix() == 'crates/hex-ui/src/editor/render/status_bar.rs'
             and suffix.startswith('error.display_text())')
         ) or (
             path.relative_to(ROOT).as_posix() == 'crates/hex-ui/src/editor/display_error.rs'
@@ -416,7 +447,7 @@ for path in (*((ROOT / 'crates/hex-ui/src').rglob('*.rs')), *((ROOT / 'crates/he
             and re.match(r'hex_widgets::device_inline_caption\(\s*theme::text\(readout\)\s*,', suffix)
         )
         package_section_caption = (
-            path == editor_root / 'device_panel/package_panel.rs'
+            path == editor_root / 'device_panel/package_panel/render.rs'
             and re.match(r'hex_widgets::device_caption\(\s*theme::text\(', suffix)
         )
         # This row contains only controls from the shared themed factory.
@@ -431,10 +462,10 @@ for path in (*((ROOT / 'crates/hex-ui/src').rglob('*.rs')), *((ROOT / 'crates/he
         if match.group(1).strip() != 'theme::FONT_FAMILY':
             errors.append(f'{path.relative_to(ROOT)}: use the required theme font')
 # A generic lowercase pass over either error surface would corrupt source paths.
-error_status = (ROOT / 'crates/hex-ui/src/editor/render.rs').read_text()
+error_status = (editor_root / 'render/status_bar.rs').read_text()
 error_tooltip = (ROOT / 'crates/hex-ui/src/editor/display_error.rs').read_text()
 if '.child(error.display_text())' not in error_status or 'ErrorTooltip(message.clone())' not in error_status:
-    errors.append('editor/render.rs: status and tooltip must use typed source-preserving error text')
+    errors.append('editor/render/status_bar.rs: status and tooltip must use typed source-preserving error text')
 if '.child(self.display_text())' not in error_tooltip or 'self.0.display_text()' not in error_tooltip:
     errors.append('editor/display_error.rs: error tooltip must share source-preserving status text')
 for root_view in ('app.rs', 'editor/render.rs'):

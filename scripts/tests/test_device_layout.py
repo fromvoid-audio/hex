@@ -35,7 +35,7 @@ class DeviceLayoutGuardTests(unittest.TestCase):
         self.assertIn("resolve device styles", errors[0])
 
     def production_copy(self, root, *, gallery=False):
-        paths = list(guard.ENTRY_POINTS) + [guard.UI_KIT / "device_composition.rs", guard.PANEL / "operator_panel/preview.rs"]
+        paths = list(guard.ENTRY_POINTS) + list(guard.SPLIT_PANEL_BODIES.values()) + [guard.UI_KIT / "device_composition.rs", guard.PANEL / "operator_panel/preview.rs"]
         paths += [path.relative_to(guard.ROOT) for path in (guard.ROOT / guard.PANEL).glob("*_panel.rs")]
         if gallery:
             paths += [guard.SANDBOX / name for name in ("gallery.rs", "compositions.rs", "main.rs")]
@@ -67,7 +67,14 @@ class DeviceLayoutGuardTests(unittest.TestCase):
             self.assertTrue(any("color literal" in error for error in errors), errors)
             panel.write_text(original)
 
-            host = root / guard.PANEL / "chain_render.rs"
+            split = root / guard.SPLIT_PANEL_BODIES["eq_panel"]
+            original = split.read_text()
+            split.write_text(original.replace("device_composition::", "local_skin::"))
+            self.assertTrue(any("eq_panel/render_body.rs::render_body" in error
+                                for error in guard.analyze(root, gallery=False)))
+            split.write_text(original)
+
+            host = root / guard.TRACK_INSTRUMENT
             host_original = host.read_text()
             host.write_text(host_original.replace("device_frame(", "local_header_and_frame("))
             errors = guard.analyze(root, gallery=False)
