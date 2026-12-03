@@ -52,9 +52,10 @@ impl Project {
             to: sample_rate,
             assets: &self.assets,
             converted: Default::default(),
+            tempos: Default::default(),
         };
         let mut candidate = self.clone();
-        candidate.tempo_map = rate.tempo(&self.tempo_map)?.into();
+        candidate.tempo_map = rate.shared_tempo(&self.tempo_map)?;
         candidate.sample_rate = sample_rate;
         for locator in Arc::make_mut(&mut candidate.arrangement_locators) {
             locator.frame = rate.frame(locator.frame)?;
@@ -129,6 +130,7 @@ impl Project {
                 region.enabled(),
             )?);
         }
+        drop(rate);
         // Includes shared aliases, retained roots, routing and mixed occupancy.
         // Keep the private candidate's offline availability and shared metadata.
         Self::from_snapshot(candidate.snapshot())?;
@@ -143,6 +145,7 @@ struct RateChange<'a> {
     // The borrowed original project keeps every source allocation alive
     // throughout conversion. Asset identity also affects endpoint rounding.
     converted: std::collections::HashMap<(AssetId, *const AudioClipContent), ConvertedContent>,
+    tempos: std::collections::HashMap<*const TempoMap, Arc<TempoMap>>,
 }
 
 struct ConvertedContent {
@@ -188,6 +191,19 @@ impl RateChange<'_> {
 
     fn tempo(&self, tempo: &TempoMap) -> Result<TempoMap, Invalid> {
         TempoMap::new(self.to, tempo.points().to_vec())
+    }
+
+    fn shared_tempo(&mut self, tempo: &Arc<TempoMap>) -> Result<Arc<TempoMap>, Invalid> {
+        let key = Arc::as_ptr(tempo);
+        if let Some(converted) = self.tempos.get(&key) {
+            return Ok(Arc::clone(converted));
+        }
+        let converted = Arc::new(self.tempo(tempo)?);
+        self.tempos
+            .try_reserve(1)
+            .map_err(|_| Invalid("could not reserve converted tempo maps"))?;
+        self.tempos.insert(key, Arc::clone(&converted));
+        Ok(converted)
     }
 
     fn media_frame(&self, asset: AssetId, frame: u64) -> Result<u64, Invalid> {
@@ -303,11 +319,11 @@ impl RateChange<'_> {
             }
         }
         if let AudioClipTiming::Frozen { tempo, .. } = &mut edit.timing {
-            *tempo = Arc::new(self.tempo(tempo)?);
+            *tempo = self.shared_tempo(tempo)?;
         }
         if let Some(projection) = &mut edit.processing_projection {
             let projection = Arc::make_mut(projection);
-            projection.tempo = Arc::new(self.tempo(&projection.tempo)?);
+            projection.tempo = self.shared_tempo(&projection.tempo)?;
             edit.retain_frame_bounds(start, end, tempo)?;
         }
         crate::audio_edit::project_clip(clip, tempo)?;
@@ -430,7 +446,7 @@ impl RateChange<'_> {
             if let Some(events) = &mut content.events {
                 let events = Arc::make_mut(events);
                 for root in &mut events.sources {
-                    root.tempo = Arc::new(self.tempo(&root.tempo)?);
+                    root.tempo = self.shared_tempo(&root.tempo)?;
                     self.clip(&mut root.clip, &root.tempo)?;
                 }
                 for event in &mut events.events {
