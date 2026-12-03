@@ -10,6 +10,22 @@ impl PublicationControl {
         self.paused_notes.reclaim();
         self.status.retire_stopped_edit_on_control();
         let mut count = 0;
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        for _ in 0..NATIVE_ENDPOINT_QUEUE_CAPACITY {
+            let endpoint = self.held_native_return.take().or_else(|| {
+                self.native_endpoint_returns
+                    .as_mut()
+                    .and_then(|r| r.pop().ok())
+            });
+            let Some(endpoint) = endpoint else {
+                break;
+            };
+            if let Err(endpoint) = self.candidate_root.ingest_native_endpoint(endpoint) {
+                self.held_native_return = Some(endpoint);
+                break;
+            }
+            count += 1;
+        }
         for _ in 0..RETIRED {
             let publication = self
                 .held_control_return
@@ -19,13 +35,6 @@ impl PublicationControl {
                 break;
             };
             match publication {
-                #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-                ReturnedPublication::Native(endpoint) => {
-                    if let Err(endpoint) = self.candidate_root.ingest_native_endpoint(endpoint) {
-                        self.held_control_return = Some(ReturnedPublication::Native(endpoint));
-                        break;
-                    }
-                }
                 ReturnedPublication::Domain(pages) => {
                     if let Err(pages) = self.candidate_root.ingest_pages(pages) {
                         self.held_control_return = Some(ReturnedPublication::Domain(pages));

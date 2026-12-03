@@ -4,6 +4,18 @@
 use super::*;
 
 impl CandidateRoot {
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    pub(crate) fn abandon_native_endpoint_returns(
+        &self,
+        receiver: Option<rtrb::Consumer<NativeEndpointEnvelope>>,
+        held: Option<NativeEndpointEnvelope>,
+    ) {
+        if receiver.is_some() || held.is_some() {
+            let mut native_returns = lock(&self.0.native_returns);
+            *native_returns = Some(AbandonedNativeEndpointReturns { receiver, held });
+        }
+    }
+
     pub(crate) fn abandon_control(
         &self,
         receiver: Option<rtrb::Consumer<crate::prepared::ReturnedPublication>>,
@@ -29,6 +41,27 @@ impl CandidateRoot {
     }
 
     fn drain_abandoned_on_control(&self) -> bool {
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        {
+            let Ok(mut native_returns) = self.0.native_returns.try_lock() else {
+                return false;
+            };
+            if let Some(returns) = native_returns.as_mut() {
+                for _ in 0..=crate::prepared::NATIVE_ENDPOINT_QUEUE_CAPACITY {
+                    let endpoint = returns
+                        .held
+                        .take()
+                        .or_else(|| returns.receiver.as_mut().and_then(|r| r.pop().ok()));
+                    let Some(endpoint) = endpoint else {
+                        break;
+                    };
+                    if let Err(endpoint) = self.ingest_native_endpoint(endpoint) {
+                        returns.held = Some(endpoint);
+                        return false;
+                    }
+                }
+            }
+        }
         let Ok(mut returns) = self.0.returns.try_lock() else {
             return false;
         };
@@ -44,13 +77,6 @@ impl CandidateRoot {
                 return true;
             };
             match value {
-                #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-                crate::prepared::ReturnedPublication::Native(endpoint) => {
-                    if let Err(endpoint) = self.ingest_native_endpoint(endpoint) {
-                        returns.held = Some(crate::prepared::ReturnedPublication::Native(endpoint));
-                        return false;
-                    }
-                }
                 crate::prepared::ReturnedPublication::Domain(pages) => {
                     if let Err(pages) = self.ingest_pages(pages) {
                         returns.held = Some(crate::prepared::ReturnedPublication::Domain(pages));

@@ -23,6 +23,15 @@ pub struct Callback {
     pub(in crate::prepared) paused_notes: input_monitor::Callback,
     pub(in crate::prepared) publications: Consumer<QueuedPublication>,
     pub(in crate::prepared) retired: Producer<ReturnedPublication>,
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    pub(in crate::prepared) native_endpoint_loans:
+        Consumer<crate::candidate_custody::NativeEndpointEnvelope>,
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    pub(in crate::prepared) native_endpoint_returns:
+        Producer<crate::candidate_custody::NativeEndpointEnvelope>,
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    pub(in crate::prepared) held_native_return:
+        Option<crate::candidate_custody::NativeEndpointEnvelope>,
     pub(in crate::prepared) candidate_root: crate::candidate_custody::CandidateRoot,
     pub(in crate::prepared) commands: Consumer<QueuedCommand>,
     pub(in crate::prepared) status: Arc<Status>,
@@ -158,6 +167,12 @@ pub(crate) fn channel_with_interface_and_buffer(
     let (rolling_recorder, callback_rolling_recorder) = crate::rolling_recorder::channel(rate);
     let (publications, incoming) = RingBuffer::new(1);
     let (returning, retired) = RingBuffer::new(RETIRED);
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    let (native_endpoint_loans, incoming_native_endpoints) =
+        RingBuffer::new(NATIVE_ENDPOINT_QUEUE_CAPACITY);
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    let (returning_native_endpoints, native_endpoint_returns) =
+        RingBuffer::new(NATIVE_ENDPOINT_QUEUE_CAPACITY);
     let (commands, events) = RingBuffer::new(COMMANDS);
     let (trace_writer, trace_reader) = audio_diagnostics::channel();
     let mut status = Status::try_new()?;
@@ -217,6 +232,12 @@ pub(crate) fn channel_with_interface_and_buffer(
                 held_control_return: None,
                 publications,
                 retired: Some(retired),
+                #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+                native_endpoint_loans,
+                #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+                native_endpoint_returns: Some(native_endpoint_returns),
+                #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+                held_native_return: None,
                 status: status.clone(),
                 rate,
                 revision: 0,
@@ -253,6 +274,12 @@ pub(crate) fn channel_with_interface_and_buffer(
             candidate_root,
             publications: incoming,
             retired: returning,
+            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+            native_endpoint_loans: incoming_native_endpoints,
+            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+            native_endpoint_returns: returning_native_endpoints,
+            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+            held_native_return: None,
             commands: events,
             status,
             audible_clock: audible_clock::AudibleClock::new(),

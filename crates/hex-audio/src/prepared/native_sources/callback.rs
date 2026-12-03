@@ -168,6 +168,7 @@ impl Callback {
         if let Some(ActivePublication::Eligible(mut active)) = self.active.take() {
             active.clear_stream_roles(&mut self.domain_pages);
             self.native_sources.request_epoch_return();
+            self.return_requested_native_sources();
             self.return_publication(ReturnedPublication::Eligible(
                 active.return_stopped_native_epoch(),
             ));
@@ -197,6 +198,7 @@ impl Callback {
             {
                 self.native_sources.refresh_runtime_requirements(None);
                 self.native_sources.request_epoch_return();
+                self.return_requested_native_sources();
             }
             return;
         }
@@ -216,16 +218,47 @@ impl Callback {
             }
             self.native_sources.refresh_runtime_requirements(None);
             self.native_sources.request_epoch_return();
+            self.return_requested_native_sources();
             self.return_graph(active);
             self.status.applied_source.publish(None);
             self.publish_active_routes(true);
             self.publish_transport();
         }
     }
+    pub(in super::super) fn return_native_endpoint(
+        &mut self,
+        endpoint: crate::candidate_custody::NativeEndpointEnvelope,
+    ) {
+        if let Err(rtrb::PushError::Full(endpoint)) = self.native_endpoint_returns.push(endpoint) {
+            self.held_native_return = Some(endpoint);
+        }
+    }
+    pub(in super::super) fn flush_held_native_return(&mut self) {
+        if let Some(endpoint) = self.held_native_return.take() {
+            self.return_native_endpoint(endpoint);
+        }
+    }
+    pub(in super::super) fn drain_native_endpoint_loans(&mut self, closing: bool) {
+        self.flush_held_native_return();
+        for _ in 0..NATIVE_ENDPOINT_QUEUE_CAPACITY {
+            if self.held_native_return.is_some() || self.native_endpoint_returns.is_full() {
+                return;
+            }
+            let Ok(endpoint) = self.native_endpoint_loans.pop() else {
+                return;
+            };
+            if closing {
+                self.return_native_endpoint(endpoint);
+            } else if let Err(endpoint) = self.install_native_source_endpoint(endpoint) {
+                self.return_native_endpoint(endpoint);
+            }
+        }
+    }
     pub(in super::super) fn return_requested_native_sources(&mut self) {
+        self.flush_held_native_return();
         let paused_endpoints = self.paused_native_sources.has_endpoints();
         for index in 0..hex_lattice::MAX_STATEFUL_PROCESSORS {
-            if self.held_retirement.is_some() || self.retired.is_full() {
+            if self.held_native_return.is_some() || self.native_endpoint_returns.is_full() {
                 return;
             }
             let Some(endpoint) = self.native_sources.take_requested(index).or_else(|| {
@@ -235,7 +268,7 @@ impl Callback {
             }) else {
                 continue;
             };
-            self.return_publication(ReturnedPublication::Native(endpoint));
+            self.return_native_endpoint(endpoint);
         }
     }
     pub(crate) fn has_native_source_endpoints(&self) -> bool {

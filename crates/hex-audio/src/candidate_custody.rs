@@ -209,6 +209,12 @@ struct AbandonedReturns {
     first_panic: Option<Box<dyn Any + Send>>,
 }
 
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+struct AbandonedNativeEndpointReturns {
+    receiver: Option<rtrb::Consumer<NativeEndpointEnvelope>>,
+    held: Option<NativeEndpointEnvelope>,
+}
+
 struct Inner {
     root: u64,
     eligible: eligible::Custody,
@@ -216,6 +222,8 @@ struct Inner {
     execution: Mutex<Work>,
     abandoned: AtomicBool,
     returns: Mutex<Option<AbandonedReturns>>,
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    native_returns: Mutex<Option<AbandonedNativeEndpointReturns>>,
 }
 
 #[derive(Clone)]
@@ -342,12 +350,16 @@ impl CandidateRoot {
             execution: Mutex::new(Work::default()),
             abandoned: AtomicBool::new(false),
             returns: Mutex::new(None),
+            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+            native_returns: Mutex::new(None),
         }));
         // Some supported std mutex implementations allocate lazily at first
         // lock. Initialize every actual lock during channel construction,
         // never during the legacy allocation-free control reclaim contract.
         drop(lock(&root.0.bank));
         drop(lock(&root.0.execution));
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        drop(lock(&root.0.native_returns));
         drop(lock(&root.0.returns));
         root.0.eligible.prewarm_on_control();
         Ok(root)
