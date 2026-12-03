@@ -210,40 +210,12 @@ impl AudioBatchControl {
         member_index: usize,
         waveform: &hex_media::waveform::Waveform,
     ) {
-        let source_bins = waveform.bins();
-        let total_frames = waveform.source_frames() as u64;
-        if source_bins.is_empty() || total_frames == 0 {
-            return;
-        }
-        if source_bins.len() <= MAX_LIVE_WAVEFORM_BINS {
-            self.publish_live_waveform(
-                member_index,
-                source_bins.len(),
-                total_frames,
-                source_bins,
-                waveform.has_identical_channels(),
-            );
-            return;
-        }
-        let count = MAX_LIVE_WAVEFORM_BINS;
-        let mut reduced = Vec::with_capacity(count);
-        for bin in 0..count {
-            let start = bin * source_bins.len() / count;
-            let end = ((bin + 1) * source_bins.len() / count).max(start + 1);
-            let mut merged = source_bins[start];
-            for peak in &source_bins[start + 1..end.min(source_bins.len())] {
-                merged[0].min = merged[0].min.min(peak[0].min);
-                merged[0].max = merged[0].max.max(peak[0].max);
-                merged[1].min = merged[1].min.min(peak[1].min);
-                merged[1].max = merged[1].max.max(peak[1].max);
-            }
-            reduced.push(merged);
-        }
+        let bins = waveform.bins();
         self.publish_live_waveform(
             member_index,
-            count,
-            total_frames,
-            &reduced,
+            bins.len(),
+            waveform.source_frames() as u64,
+            bins,
             waveform.has_identical_channels(),
         );
     }
