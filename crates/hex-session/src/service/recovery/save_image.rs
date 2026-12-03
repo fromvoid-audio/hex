@@ -81,7 +81,7 @@ pub(in crate::service) fn project_for_save(
 }
 
 pub(super) struct AssetSaveOverride {
-    pub(super) id: u64,
+    pub(super) id: hex_project::AssetId,
     original_source: Option<hex_project::OriginalSourceFacts>,
     path: Option<PathBuf>,
 }
@@ -146,7 +146,7 @@ impl SaveImage {
             };
             if override_source.is_some() || override_path.is_some() {
                 asset_overrides.push(AssetSaveOverride {
-                    id: metadata.id().value(),
+                    id: metadata.id(),
                     original_source: override_source,
                     path: override_path,
                 });
@@ -162,12 +162,27 @@ impl SaveImage {
         if self.asset_overrides.is_empty() {
             return Ok(self.project);
         }
+        if self
+            .asset_overrides
+            .iter()
+            .all(|item| item.original_source.is_none())
+        {
+            let paths = self
+                .asset_overrides
+                .into_iter()
+                .filter_map(|item| item.path.map(|path| (item.id, path)));
+            return Arc::unwrap_or_clone(self.project)
+                .with_asset_paths(paths)
+                .map(Arc::new)
+                .map_err(|error| error.to_string());
+        }
+        // New device-original facts require full source validation.
         let mut snapshot = self.project.snapshot();
         // Capture and snapshot both traverse the same immutable asset map
         // in ID order. Never rescan a prefix for the next override.
         let mut assets = snapshot.assets.iter_mut();
         for item in self.asset_overrides {
-            let Some(asset) = assets.find(|asset| asset.id == item.id) else {
+            let Some(asset) = assets.find(|asset| asset.id == item.id.value()) else {
                 return Err("save source inventory differs from canonical project".into());
             };
             if let Some(facts) = item.original_source {
@@ -178,6 +193,7 @@ impl SaveImage {
             }
         }
         hex_project::Project::from_snapshot(snapshot)
+            .and_then(|image| image.with_offline_assets(self.project.offline_assets()))
             .map(Arc::new)
             .map_err(|error| hex_storage::text::lowercase_outside_verbatim(&error.to_string()))
     }
