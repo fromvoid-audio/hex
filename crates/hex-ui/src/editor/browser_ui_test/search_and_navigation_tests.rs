@@ -421,7 +421,7 @@ fn browser_adpcm_audition_keeps_resident_fallback(cx: &mut TestAppContext) {
     let _serial = hex_audio::worker_fixture::serial_output();
     let (mut output, mut backend) =
         hex_audio::worker_fixture::open_after_retirement(48_000, false).unwrap();
-    let (handle, editor, _, _directory, path) = browser_drag_fixture(cx);
+    let (handle, editor, _, directory, path) = browser_drag_fixture(cx);
     std::fs::write(
         &path,
         include_bytes!("../../../../hex-media/tests/fixtures/adpcm_ima_wav-1.wav"),
@@ -477,6 +477,37 @@ fn browser_adpcm_audition_keeps_resident_fallback(cx: &mut TestAppContext) {
             .executor()
             .advance_clock(std::time::Duration::from_millis(5));
     }
+    let damaged = directory.0.join("damaged.wav");
+    std::fs::write(&damaged, b"truncated wave fixture").unwrap();
+    editor.update(&mut visual, |view, cx| {
+        view.play_browser_sample_from(damaged.clone(), 0.0, cx);
+    });
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(view.status, "sample preview failed");
+        assert!(view.browser.playback_in_flight.is_none());
+    });
+    editor.update(&mut visual, |view, cx| {
+        view.play_browser_sample_from(damaged, 0.0, cx);
+        let control = &mut view.audio.as_mut().unwrap().control;
+        let next = control.preview_request().unwrap();
+        control
+            .preview_publish(
+                next,
+                hex_engine::Audio::new(48_000, vec![[0.75; 2]; 16]).unwrap(),
+            )
+            .unwrap();
+    });
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert!(view.browser.playback_in_flight.is_none());
+    });
+    let mut frame = [[0.0; 2]; 1];
+    backend.render(&mut frame).unwrap();
+    assert_eq!(
+        frame, [[0.75; 2]; 1],
+        "late decode failure silenced the newer audition"
+    );
     editor.update(&mut visual, |view, _| {
         view.cancel_browser_sample_playback();
         view.audio.take().unwrap().control.close();

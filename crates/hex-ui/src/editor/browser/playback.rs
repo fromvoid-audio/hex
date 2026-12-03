@@ -7,6 +7,17 @@ use std::{
     task::{Poll, Waker},
 };
 
+impl PlaybackPreviewRequest {
+    fn owns_output(&self, audio: &crate::EditorAudio) -> bool {
+        audio.sample_rate == self.sample_rate
+            && audio.control.output_identity() == Some(self.output_identity)
+            && audio
+                .control
+                .preview_snapshot()
+                .is_some_and(|snapshot| snapshot.generation == self.output_generation)
+    }
+}
+
 /// Cooperative cancellation flag with immediate async-timer wakeup so a
 /// superseded windowed audition exits its backpressure wait without sleeping.
 #[derive(Clone, Default)]
@@ -364,10 +375,10 @@ impl EditorView {
                 }
                 if request.generation == view.browser.playback_generation
                     && source_current
-                    && let Some(audio) = view.audio.as_mut().filter(|audio| {
-                        audio.control.output_identity() == Some(request.output_identity)
-                            && audio.sample_rate == request.sample_rate
-                    })
+                    && let Some(audio) = view
+                        .audio
+                        .as_mut()
+                        .filter(|audio| request.owns_output(audio))
                 {
                     let admitted = result.and_then(|pcm| {
                         let frames = pcm.frames().len();
@@ -498,13 +509,11 @@ impl EditorView {
                 if cancel.is_cancelled() || request.generation != view.browser.playback_generation {
                     return Ok(false);
                 }
-                let Some(audio) = view.audio.as_mut().filter(|audio| {
-                    audio.control.output_identity() == Some(request.output_identity)
-                        && audio.sample_rate == request.sample_rate
-                        && audio.control.preview_snapshot().is_some_and(|snapshot| {
-                            snapshot.generation == request.output_generation
-                        })
-                }) else {
+                let Some(audio) = view
+                    .audio
+                    .as_mut()
+                    .filter(|audio| request.owns_output(audio))
+                else {
                     return Ok(false);
                 };
                 audio
@@ -566,13 +575,11 @@ impl EditorView {
                         {
                             return WindowDelivery::Stale;
                         }
-                        let Some(audio) = view.audio.as_mut().filter(|audio| {
-                            audio.control.output_identity() == Some(request.output_identity)
-                                && audio.sample_rate == request.sample_rate
-                                && audio.control.preview_snapshot().is_some_and(|snapshot| {
-                                    snapshot.generation == request.output_generation
-                                })
-                        }) else {
+                        let Some(audio) = view
+                            .audio
+                            .as_mut()
+                            .filter(|audio| request.owns_output(audio))
+                        else {
                             return WindowDelivery::Stale;
                         };
                         audio.control.reclaim_preview();
@@ -641,13 +648,10 @@ impl EditorView {
         self.browser.playback_in_flight = None;
         if request.generation == self.browser.playback_generation
             && let Some(error) = failure
-            && let Some(audio) = self.audio.as_mut().filter(|audio| {
-                audio.control.output_identity() == Some(request.output_identity)
-                    && audio
-                        .control
-                        .preview_snapshot()
-                        .is_some_and(|snapshot| snapshot.generation == request.output_generation)
-            })
+            && let Some(audio) = self
+                .audio
+                .as_mut()
+                .filter(|audio| request.owns_output(audio))
         {
             audio.control.preview_cancel();
             self.browser.playback_output = None;
