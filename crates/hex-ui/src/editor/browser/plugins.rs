@@ -181,6 +181,16 @@ impl Plugins {
     }
 }
 
+fn scan_progress_text(module: Option<&std::path::Path>) -> String {
+    match module.and_then(std::path::Path::file_stem) {
+        Some(name) => format!(
+            "scanning vst3 · {}",
+            hex_session::service::text::verbatim(name.to_string_lossy())
+        ),
+        None => "scanning vst3…".into(),
+    }
+}
+
 impl EditorView {
     /// Read-only projection of discovered VST3 catalog rows without disturbing
     /// the browser's active query cache.
@@ -197,15 +207,13 @@ impl EditorView {
             return None;
         }
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-        if let Some(path) = state
+        let module = state
             .cancellation
             .as_ref()
-            .and_then(|scan| scan.current_module())
-            && let Some(name) = path.file_stem()
-        {
-            return Some(format!("scanning vst3 · {}", name.to_string_lossy()));
-        }
-        Some("scanning vst3…".into())
+            .and_then(|scan| scan.current_module());
+        #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+        let module: Option<PathBuf> = None;
+        Some(scan_progress_text(module.as_deref()))
     }
 
     pub(super) fn activate_browser_plugin(
@@ -818,5 +826,26 @@ impl EditorView {
                     .debug_selector(move || format!("browser-vst3-status-{index}")),
             );
         Self::with_browser_device_drag(row, payload, cx)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn scan_progress_preserves_native_module_names_at_final_display() {
+        let path = Path::new("PlugIns/MiXeD\u{2068}Room\u{2069}.vst3");
+        assert_eq!(
+            theme::text(scan_progress_text(Some(path))).as_ref(),
+            "scanning vst3 · MiXeD\u{2068}Room\u{2069}"
+        );
+        for module in [None, Some(Path::new("/"))] {
+            assert_eq!(
+                theme::text(scan_progress_text(module)).as_ref(),
+                "scanning vst3…"
+            );
+        }
     }
 }
