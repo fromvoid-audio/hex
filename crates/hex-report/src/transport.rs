@@ -9,32 +9,15 @@ use crate::{
     model::{IntakeReceipt, IntakeResponseEnvelope, ReportEnvelope},
 };
 use std::{
-    env, fmt,
-    fs::{self, OpenOptions},
-    io::Write,
+    fmt,
+    io::{self, Write},
     path::PathBuf,
     process::{Command, Stdio},
-    sync::{
-        OnceLock,
-        atomic::{AtomicU64, Ordering},
-    },
-    time::{SystemTime, UNIX_EPOCH},
 };
 
 const DEFAULT_TIMEOUT_SECS: u64 = 15;
 const DEFAULT_CONNECT_TIMEOUT_SECS: u64 = 5;
 const DEFAULT_CURL_PATH: &str = "/usr/bin/curl";
-
-static NEXT_TMP_BODY: AtomicU64 = AtomicU64::new(0);
-static PROCESS_START_NANOS: OnceLock<u128> = OnceLock::new();
-
-fn process_start_nanos() -> u128 {
-    *PROCESS_START_NANOS.get_or_init(|| {
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |duration| duration.as_nanos())
-    })
-}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TransportError {
@@ -98,37 +81,14 @@ impl CurlTransport {
     }
 }
 
-struct TempBodyFile(PathBuf);
-
-impl TempBodyFile {
-    fn create(bytes: &[u8]) -> Result<Self, TransportError> {
-        let path = env::temp_dir().join(format!(
-            "hex-report-body-{}-{}-{}.json",
-            std::process::id(),
-            process_start_nanos(),
-            NEXT_TMP_BODY.fetch_add(1, Ordering::Relaxed)
-        ));
-        let mut opts = OpenOptions::new();
-        opts.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            opts.mode(0o600);
-        }
-        let mut file = opts
-            .open(&path)
-            .map_err(|error| TransportError::Io(error.to_string()))?;
-        file.write_all(bytes)
-            .and_then(|()| file.flush())
-            .map_err(|error| TransportError::Io(error.to_string()))?;
-        Ok(Self(path))
-    }
-}
-
-impl Drop for TempBodyFile {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.0);
-    }
+fn write_body_file(bytes: &[u8]) -> io::Result<tempfile::TempPath> {
+    let mut file = tempfile::Builder::new()
+        .prefix("hex-report-body-")
+        .suffix(".json")
+        .tempfile()?;
+    file.write_all(bytes)?;
+    file.flush()?;
+    Ok(file.into_temp_path())
 }
 
 fn escape_curl_config_value(value: &str) -> String {
@@ -140,9 +100,9 @@ impl ReportTransport for CurlTransport {
         let body_bytes = envelope
             .to_wire_json()
             .map_err(TransportError::PayloadTooLarge)?;
-        let body_file = TempBodyFile::create(&body_bytes)?;
+        let body_file =
+            write_body_file(&body_bytes).map_err(|error| TransportError::Io(error.to_string()))?;
         let body_path_str = body_file
-            .0
             .to_str()
             .ok_or_else(|| TransportError::Io("temp body path is not valid utf-8".into()))?;
 
@@ -245,6 +205,50 @@ mod tests {
         net::TcpListener,
         thread,
     };
+
+    #[cfg(unix)]
+    #[test]
+    fn temporary_report_body_is_removed_after_a_partial_write() {
+        const CHILD: &str = "HEX_TEST_REPORT_BODY_SIZE_LIMIT";
+        if std::env::var_os(CHILD).is_some() {
+            use std::os::unix::fs::PermissionsExt;
+            let body = write_body_file(b"ok").unwrap();
+            assert_eq!(std::fs::read(&body).unwrap(), b"ok");
+            assert_eq!(
+                std::fs::metadata(&body).unwrap().permissions().mode() & 0o077,
+                0
+            );
+            drop(body);
+            assert_eq!(
+                write_body_file(&[b'x'; 8192]).unwrap_err().kind(),
+                io::ErrorKind::FileTooLarge
+            );
+            return;
+        }
+        let directory = crate::test_temp::TestTempDir::new("hex-report-body-failure");
+        let output = Command::new("/bin/sh")
+            .args([
+                "-c",
+                "ulimit -f 1 && trap '' XFSZ && exec \"$@\"",
+                "hex-test",
+            ])
+            .arg(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "transport::tests::temporary_report_body_is_removed_after_a_partial_write",
+            ])
+            .env(CHILD, "1")
+            .env("TMPDIR", directory.path())
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+        assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+        assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 0);
+    }
 
     struct CapturedRequest {
         request_line: String,
