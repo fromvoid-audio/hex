@@ -1852,7 +1852,8 @@ fn audio_fit_selection_and_back_use_local_waveform_bounds_without_model_history(
     editor.read_with(&visual, |v, _| {
         assert_eq!(v.audio_detail.event.viewport, Some(expected))
     });
-    visual.simulate_keystrokes("z");
+    let fit = visual.debug_bounds("audio-zoom-fit").unwrap();
+    visual.simulate_click(fit.center(), Modifiers::default());
     let back = visual.debug_bounds("audio-zoom-back").unwrap();
     visual.simulate_click(back.center(), Modifiers::default());
     editor.read_with(&visual, |v, _| {
@@ -1879,7 +1880,7 @@ fn audio_fit_selection_and_back_use_local_waveform_bounds_without_model_history(
             before
         );
     });
-    visual.simulate_keystrokes("v");
+    visual.simulate_keystrokes("z");
     editor.read_with(&visual, |v, _| {
         assert_eq!(v.audio_detail.event.viewport, Some(prior))
     });
@@ -1889,7 +1890,7 @@ fn audio_fit_selection_and_back_use_local_waveform_bounds_without_model_history(
         cx.notify();
     });
     visual.run_until_parked();
-    visual.simulate_keystrokes("v");
+    visual.simulate_click(back.center(), Modifiers::default());
     editor.read_with(&visual, |v, _| {
         assert!(v.audio_detail.event.fit_back.is_none())
     });
@@ -1899,7 +1900,7 @@ fn audio_fit_selection_and_back_use_local_waveform_bounds_without_model_history(
         cx.notify();
     });
     visual.run_until_parked();
-    visual.simulate_keystrokes("z v");
+    visual.simulate_keystrokes("z z");
     editor.read_with(&visual, |v, _| {
         assert!(
             v.audio_detail.event.viewport.is_none(),

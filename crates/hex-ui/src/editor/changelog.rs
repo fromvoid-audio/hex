@@ -148,7 +148,7 @@ fn notes(raw: &str) -> Result<Document, &'static str> {
 }
 
 impl State {
-    pub(super) fn is_open(&self) -> bool {
+    pub(in crate::editor) fn is_open(&self) -> bool {
         self.open
     }
     pub(super) fn new(cx: &mut Context<EditorView>) -> Self {
@@ -197,6 +197,7 @@ pub(super) fn bind_keys(cx: &mut App) {
             "cmd-shift-z",
             "cmd-x",
             "cmd-v",
+            "v",
             "cmd-d",
             "d",
             "i",

@@ -477,19 +477,21 @@ impl EditorView {
             cx.notify();
         }))
         .on_action(cx.trace(|view, _: &super::super::ZoomToFit, window, cx| {
-            if view.zoom_fit_key(false, window, cx) {
+            if view.zoom_fit_toggle_key(window, cx) {
                 cx.notify();
             } else {
                 cx.propagate();
             }
         }))
-        .on_action(cx.trace(|view, _: &super::super::ZoomBack, window, cx| {
-            if view.zoom_fit_key(true, window, cx) {
-                cx.notify();
-            } else {
-                cx.propagate();
-            }
-        }))
+        .on_action(
+            cx.trace(|view, _: &super::super::PasteInPlace, window, cx| {
+                if view.paste_in_place(window, cx) {
+                    cx.notify();
+                } else {
+                    cx.propagate();
+                }
+            }),
+        )
         .on_action(cx.trace(|view, _: &FitTimeline, _, cx| {
             view.fit_timeline();
             cx.notify();
