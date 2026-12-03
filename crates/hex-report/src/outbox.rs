@@ -1,7 +1,7 @@
 //! Atomic offline outbox for pending issue reports keyed by UUID `request_id`.
 
 use crate::{
-    model::{IntakeReceipt, ReportEnvelope},
+    model::{IntakeReceipt, MAX_REPORT_PAYLOAD_BYTES, ReportEnvelope},
     transport::ReportTransport,
 };
 use serde::{Deserialize, Serialize};
@@ -100,7 +100,15 @@ impl ReportOutbox {
             last_attempt_unix_secs: None,
         };
         let target = self.item_path(&envelope.request_id);
-        atomic_write_json(&target, &item)?;
+        let bytes = serde_json::to_vec(&item)?;
+        // The compact outbox wrapper includes the entire wire envelope.
+        // Only borderline items need a second encoding to measure it exactly.
+        if bytes.len() > MAX_REPORT_PAYLOAD_BYTES {
+            envelope
+                .to_wire_json()
+                .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
+        }
+        atomic_write(&target, &bytes)?;
         Ok(target)
     }
 
@@ -160,7 +168,7 @@ impl ReportOutbox {
         updated.last_error = Some(error.chars().take(512).collect());
         updated.last_attempt_unix_secs = Some(now_unix_secs());
         let target = self.item_path(&updated.envelope.request_id);
-        atomic_write_json(&target, &updated)
+        atomic_write(&target, &serde_json::to_vec(&updated)?)
     }
 
     /// Flush all eligible pending items idempotently via `transport`.
@@ -220,15 +228,19 @@ fn ensure_private_dir(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-fn atomic_write_json<T: Serialize>(target: &Path, value: &T) -> io::Result<()> {
-    let bytes = serde_json::to_vec_pretty(value)
-        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.to_string()))?;
+fn atomic_write(target: &Path, bytes: &[u8]) -> io::Result<()> {
+    if bytes.len() as u64 > MAX_OUTBOX_FILE_BYTES {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "report exceeds outbox file size limit",
+        ));
+    }
     let parent = target
         .parent()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "invalid outbox target"))?;
     ensure_private_dir(parent)?;
     let mut stage = tempfile::NamedTempFile::new_in(parent)?;
-    stage.write_all(&bytes)?;
+    stage.write_all(bytes)?;
     stage.as_file().sync_all()?;
     stage.persist(target).map_err(|error| error.error)?;
     Ok(())
@@ -273,6 +285,29 @@ mod tests {
                 deduplicated: false,
             })
         }
+    }
+
+    #[test]
+    fn exact_intake_limit_is_replayable_and_oversized_replacement_preserves_it() {
+        let (_dir, outbox) = temp_outbox();
+        let mut envelope = ReportEnvelope::new(
+            2,
+            ReportKind::Bug,
+            String::new(),
+            RuntimeSnapshot::default(),
+            None,
+        );
+        let overhead = envelope.to_wire_json().unwrap().len();
+        envelope.user_summary = "a".repeat(crate::MAX_REPORT_PAYLOAD_BYTES - overhead);
+        let path = outbox.enqueue(&envelope).unwrap();
+        let original = fs::read(&path).unwrap();
+        assert_eq!(outbox.list_pending().unwrap()[0].envelope, envelope);
+
+        envelope.user_summary.push('b');
+        let error = outbox.enqueue(&envelope).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+        assert!(error.to_string().contains("exceeds"));
+        assert_eq!(fs::read(path).unwrap(), original);
     }
 
     #[test]
