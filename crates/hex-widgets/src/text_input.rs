@@ -488,8 +488,7 @@ impl TextInput {
             return;
         }
         if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-            let clean = text.replace(['\n', '\r'], " ");
-            self.replace(&clean, window, cx);
+            self.replace(&text, window, cx);
         }
     }
 
@@ -756,11 +755,14 @@ impl EntityInputHandler for TextInput {
             .map(|range| self.range_from_utf16(range))
             .or_else(|| self.marked.clone())
             .unwrap_or_else(|| self.selected.clone());
-        let text = if self.preserve_source {
-            text.replace(['\n', '\r'], " ")
+        let mut text = if self.preserve_source {
+            text.to_owned()
         } else {
             self.config.style.text_case.present(text)
         };
+        if text.contains(['\n', '\r']) {
+            text = text.replace(['\n', '\r'], " ");
+        }
         if self.content.len() - range.len() + text.len() > self.config.max_bytes
             || (self.preserve_source && text.chars().any(char::is_control))
         {
@@ -794,7 +796,7 @@ impl EntityInputHandler for TextInput {
         if range.as_ref().is_some_and(|r| r.start > r.end) {
             return;
         }
-        if selected.as_ref().is_some_and(|r| r.start > r.end) {
+        if selected.as_ref().is_some_and(|r| r.start > r.end) || text.contains(['\n', '\r']) {
             return;
         }
         self.mouse_selection = None;
