@@ -583,3 +583,57 @@ fn explicit_fade_keeps_the_ramp_proof_on_a_retained_legacy_crossfade() {
     assert!(editor.undo());
     assert_eq!(editor.project(), &before);
 }
+
+#[test]
+fn later_tempo_edit_preserves_crossfade_and_crops_new_collisions_on_the_same_track() {
+    let (mut editor, track, [left, right]) = adjacent_looping_clips();
+    let mut later = Vec::new();
+    for start in [384_000, 480_000] {
+        let Created::Clip(id) = editor
+            .execute(Command::CopyClipTo {
+                clip: left,
+                track,
+                start,
+            })
+            .unwrap()
+        else {
+            panic!("audio copy")
+        };
+        later.push(id);
+    }
+    editor
+        .execute(Command::CreateArrangementFades {
+            range: TimeRange::new(vec![track], 92_000, 100_000).unwrap(),
+        })
+        .unwrap();
+    let before = editor.project().clone();
+    editor
+        .execute(Command::SetTempoPoint {
+            beat: BeatTime::from_quarters(12).unwrap(),
+            tempo: Tempo::new(240_000_000).unwrap(),
+        })
+        .unwrap();
+    let project = editor.project();
+    for id in [left, right] {
+        assert_eq!(project.clip(id), before.clip(id));
+    }
+    let cropped = project.clip(later[0]).unwrap();
+    assert_eq!(cropped.duration(), 48_000);
+    assert_eq!(
+        cropped.start() + cropped.duration(),
+        project.clip(later[1]).unwrap().start()
+    );
+    assert!(editor.undo());
+    assert_eq!(editor.project(), &before);
+    assert!(editor.redo());
+    assert_eq!(editor.project().clip(left), before.clip(left));
+    assert!(editor.undo());
+    editor
+        .execute(Command::SetProjectTempo {
+            tempo: Tempo::new(118_000_000).unwrap(),
+        })
+        .unwrap();
+    let project = editor.project();
+    assert_eq!(project.clip(left).unwrap().duration(), 100_000);
+    assert!((92_001..100_000).contains(&project.clip(right).unwrap().start()));
+}

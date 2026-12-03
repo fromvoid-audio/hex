@@ -1,7 +1,7 @@
 //! One atomic global tempo edit; processing roots retain their own timing law.
-//! Keep musical onsets, then crop only audio tails that would cross the next
-//! positive placement on their track. Original media/processing roots and clip
-//! identities survive; crop and map replacement share one history transaction.
+//! Preserve onsets and existing ramp-covered crossfades. Crop each audio tail
+//! at its first conflicting placement. Media roots and clip identities survive
+//! the crop and map replacement in one history transaction.
 //! Bounds are sorted once per track, not rescanned for every pair of clips.
 //! A global replacement deliberately replaces retained warped section clocks:
 //! their original domain/crop stays intact, while processing follows the new
@@ -32,8 +32,11 @@ impl Project {
         let old = Arc::clone(&self.tempo_map);
         let mut candidate = self.clone();
         candidate.tempo_map = map.into();
-        for track in &mut candidate.tracks {
-            retime_track_for_tempo_point(track, &old, &candidate.tempo_map)?;
+        for (track, original) in candidate.tracks.iter_mut().zip(&self.tracks) {
+            if original.clips().is_empty() {
+                continue;
+            }
+            retime_track_for_tempo_point(track, original.clips(), &old, &candidate.tempo_map)?;
         }
         candidate.loop_region =
             retime_loop_region(candidate.loop_region, &old, &candidate.tempo_map)?;
@@ -50,7 +53,10 @@ impl Project {
         let old = Arc::clone(&self.tempo_map);
         let mut candidate = self.clone();
         candidate.tempo_map = map.into();
-        for track in &mut candidate.tracks {
+        for (track, original) in candidate.tracks.iter_mut().zip(&self.tracks) {
+            if original.clips().is_empty() {
+                continue;
+            }
             for clip in &mut track.content.audio_clips {
                 if let Some(edit) = clip.edit.as_mut()
                     && edit.domain.warp_enabled
@@ -66,7 +72,7 @@ impl Project {
                     edit.placement_end_offset = 0;
                 }
             }
-            retime_track(track, &old, &candidate.tempo_map)?;
+            retime_track(track, original.clips(), &old, &candidate.tempo_map)?;
         }
         candidate.loop_region =
             retime_loop_region(candidate.loop_region, &old, &candidate.tempo_map)?;
@@ -104,6 +110,7 @@ fn retime_loop_region(
 /// then colliding tails crop under the same law as a global tempo edit.
 fn retime_track_for_tempo_point(
     track: &mut crate::Track,
+    original: &[crate::Clip],
     old: &TempoMap,
     map: &TempoMap,
 ) -> Result<(), Invalid> {
@@ -119,13 +126,14 @@ fn retime_track_for_tempo_point(
         }
         crate::audio_edit::project_clip(clip, map)?;
     }
-    crop_colliding_tails(track, map)
+    crop_colliding_tails(track, original, map)
 }
 
 /// Reproject one independently captured track using the same onset/crop law as
 /// a global tempo edit. Processing roots remain immutable.
 pub(crate) fn retime_track(
     track: &mut crate::Track,
+    original: &[crate::Clip],
     old: &Arc<TempoMap>,
     map: &TempoMap,
 ) -> Result<(), Invalid> {
@@ -171,10 +179,19 @@ pub(crate) fn retime_track(
         }
         crate::audio_edit::project_clip(clip, map)?;
     }
-    crop_colliding_tails(track, map)
+    crop_colliding_tails(track, original, map)
 }
 
-fn crop_colliding_tails(track: &mut crate::Track, tempo: &TempoMap) -> Result<(), Invalid> {
+fn previously_overlapped(a: &crate::Clip, b: &crate::Clip) -> bool {
+    // The source placements already passed interval validation.
+    a.start() < b.start() + b.duration() && b.start() < a.start() + a.duration()
+}
+
+fn crop_colliding_tails(
+    track: &mut crate::Track,
+    original: &[crate::Clip],
+    tempo: &TempoMap,
+) -> Result<(), Invalid> {
     let count = track
         .clips()
         .len()
@@ -188,7 +205,13 @@ fn crop_colliding_tails(track: &mut crate::Track, tempo: &TempoMap) -> Result<()
     starts
         .try_reserve_exact(count)
         .map_err(|_| Invalid("could not reserve tempo placement bounds"))?;
-    starts.extend(track.clips().iter().map(|clip| clip.start()));
+    starts.extend(
+        track
+            .clips()
+            .iter()
+            .enumerate()
+            .map(|(index, clip)| (clip.start(), Some(index))),
+    );
     for clip in track.midi_clips() {
         let end = clip
             .start()
@@ -199,25 +222,40 @@ fn crop_colliding_tails(track: &mut crate::Track, tempo: &TempoMap) -> Result<()
         let end = tempo.beat_to_frame(BeatTime::from_raw(end))?;
         // Match occupancy: a positive musical interval may project to no frames.
         if start < end {
-            starts.push(start);
+            starts.push((start, None));
         }
     }
     starts.sort_unstable();
-    if starts.windows(2).any(|pair| pair[0] == pair[1]) {
-        return Err(Invalid(
-            "tempo quantizes multiple clips onto the same audio frame; use a lower bpm",
-        ));
-    }
-    for clip in &mut track.content.audio_clips {
-        let next = starts.partition_point(|start| *start <= clip.start());
-        let Some(&fence) = starts.get(next) else {
-            continue;
-        };
-        let end = clip
-            .start()
+    // Process later placements first so the ramp check sees their final
+    // geometry. Audio order within the track is unchanged by reprojection.
+    for (position, &(start, index)) in starts.iter().enumerate().rev() {
+        let Some(index) = index else { continue };
+        let clip = &track.clips()[index];
+        let end = start
             .checked_add(clip.duration())
             .ok_or(Invalid("retimed audio end overflow"))?;
-        if end > fence {
+        let mut partner_end = start;
+        for &(fence, neighbor) in &starts[position + 1..] {
+            if fence >= end {
+                break;
+            }
+            if let Some(neighbor) = neighbor
+                && partner_end <= fence
+                && previously_overlapped(&original[index], &original[neighbor])
+                && crate::arrangement_occupancy::crossfade_covers(
+                    clip,
+                    &track.clips()[neighbor],
+                    tempo,
+                )?
+            {
+                partner_end = fence + track.clips()[neighbor].duration();
+                continue;
+            }
+            if fence == start {
+                return Err(Invalid(
+                    "tempo quantizes multiple clips onto the same audio frame; use a lower bpm",
+                ));
+            }
             let prefix = crate::clip_fragment::preview_prefix_crop_with_tempo(clip, fence, tempo)?;
             if prefix.start() != clip.start()
                 || prefix.start().checked_add(prefix.duration()) != Some(fence)
@@ -226,7 +264,8 @@ fn crop_colliding_tails(track: &mut crate::Track, tempo: &TempoMap) -> Result<()
                     "tempo crop cannot represent the neighboring clip boundary",
                 ));
             }
-            *clip = prefix;
+            track.content.audio_clips[index] = prefix;
+            break;
         }
     }
     Ok(())
