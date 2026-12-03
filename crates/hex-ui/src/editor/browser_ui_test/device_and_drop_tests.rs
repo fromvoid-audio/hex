@@ -698,6 +698,36 @@ fn refreshing_a_replaced_sample_updates_waveform_errors_and_frame_counts(cx: &mu
 }
 
 #[gpui::test]
+fn returning_to_a_cancelled_hover_delivers_the_latest_sample_waveform(cx: &mut TestAppContext) {
+    let (handle, editor, _, directory, _) = browser_drag_fixture(cx);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+    let first = directory.0.join("short.wav");
+    let second = directory.0.join("long.wav");
+    std::fs::write(&first, mono_pcm_wav(32)).unwrap();
+    std::fs::write(&second, mono_pcm_wav(96)).unwrap();
+    let (latest, displaced, started) = editor.update(&mut visual, |view, cx| {
+        let started = view.browser.preview_preparations;
+        view.request_browser_audio_preview(first.clone(), 48_000, cx);
+        let displaced = view.request_browser_audio_preview(second, 48_000, cx);
+        let latest = view.request_browser_audio_preview(first, 48_000, cx);
+        (latest, displaced, started)
+    });
+    visual.run_until_parked();
+    assert_eq!(
+        latest
+            .borrow()
+            .as_ref()
+            .map(|preview| preview.playback_frames),
+        Some(32)
+    );
+    assert!(displaced.borrow().is_none());
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(view.browser.preview_preparations - started, 2);
+    });
+}
+
+#[gpui::test]
 fn browser_superseded_preview_preparations_are_cancelled(cx: &mut TestAppContext) {
     use std::sync::atomic::{AtomicBool, Ordering};
     let (handle, editor, _, directory, _) = browser_drag_fixture(cx);

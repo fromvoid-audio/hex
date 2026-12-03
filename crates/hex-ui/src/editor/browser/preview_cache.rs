@@ -92,7 +92,10 @@ impl EditorView {
             .as_ref()
             .filter(|in_flight| in_flight.key == request.key)
         {
-            if Rc::ptr_eq(&in_flight.slot.metadata, &request.slot.metadata) {
+            // A cancelled read can still own the right cells but finish without a result.
+            if !in_flight.cancel.load(Ordering::Relaxed)
+                && Rc::ptr_eq(&in_flight.slot.metadata, &request.slot.metadata)
+            {
                 self.browser.preview_pending = None;
             } else {
                 self.browser.preview_pending = Some(request);
