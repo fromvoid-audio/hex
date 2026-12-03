@@ -9,10 +9,17 @@ use hex_project::{
 };
 
 pub(super) fn direct_event(root: &AudioClipEdit, clip: &hex_project::Clip) -> Option<AudioEvent> {
+    let events = clip.editable_audio_events_view().ok()?;
+    displayed_direct_event(root, &events)
+}
+
+pub(super) fn displayed_direct_event(
+    root: &AudioClipEdit,
+    events: &AudioEvents,
+) -> Option<AudioEvent> {
     if !transients::supports_root(root) {
         return None;
     }
-    let events = clip.editable_audio_events().ok()?;
     let [event] = events.events.as_slice() else {
         return None;
     };

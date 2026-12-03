@@ -11,7 +11,7 @@ pub(super) fn add_markers_and_transients(
     frame: &RenderFrame<'_>,
     cx: &mut Context<EditorView>,
 ) -> Stateful<Div> {
-    let direct_warp_event = markers::direct_event(frame.root, frame.clip);
+    let direct_warp_event = markers::displayed_direct_event(frame.root, frame.preview);
     let scoped_warp = view
         .audio_detail
         .event
