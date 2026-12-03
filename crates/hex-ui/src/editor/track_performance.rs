@@ -104,11 +104,12 @@ impl EditorView {
         self.track_performance.updated = None;
         self.track_performance.identity = None;
         if !self.track_performance.enabled {
-            if let Some(observation) = self
-                .audio_pub
-                .audible_playback
-                .as_ref()
-                .and_then(|p| p.observation.as_ref())
+            if !self.cpu_profiler.is_open()
+                && let Some(observation) = self
+                    .audio_pub
+                    .audible_playback
+                    .as_ref()
+                    .and_then(|p| p.observation.as_ref())
             {
                 observation.set_render_work_enabled(false);
             }

@@ -45,6 +45,7 @@ mod clip_name;
 mod clip_range_fit;
 mod clip_selection;
 mod cpu_meter;
+mod cpu_profiler;
 #[cfg(all(test, feature = "ui-test-support"))]
 mod delete_ui_tests;
 mod device_automation;
@@ -734,6 +735,7 @@ pub(super) struct EditorView {
     track_row_builds: usize,
     redraw_gate: RedrawGate,
     cpu_meter: cpu_meter::CpuMeter,
+    cpu_profiler: cpu_profiler::State,
     output_meter_frame: Option<refresh::AudioFrame>,
     playback_subviews: playback_subviews::PlaybackSubviews,
     section_marker_only_modifier: bool,
@@ -761,6 +763,7 @@ pub(super) enum ActiveOverlayKind {
     ThemeSettings,
     TuningSettings,
     Changelog,
+    CpuProfiler,
     IssueReport,
     MissingMedia,
     DevicePicker,
@@ -788,6 +791,8 @@ impl EditorView {
             Some(ActiveOverlayKind::TuningSettings)
         } else if self.settings.changelog.is_open() {
             Some(ActiveOverlayKind::Changelog)
+        } else if self.cpu_profiler.is_open() {
+            Some(ActiveOverlayKind::CpuProfiler)
         } else if self.settings.issue_report.is_open() {
             Some(ActiveOverlayKind::IssueReport)
         } else if self.settings.missing_media.is_some() {

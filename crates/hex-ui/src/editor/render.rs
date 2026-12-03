@@ -114,6 +114,8 @@ impl Render for EditorView {
             "hex_browser_inline_edit hex_text_editing"
         } else if self.settings.tuning.open {
             "hex_tuning"
+        } else if self.cpu_profiler.is_open() {
+            "hex_cpu_profiler"
         } else if self.settings.theme.open {
             "hex_theme_settings"
         } else if self.controller_input_is_open() {
@@ -197,6 +199,7 @@ impl Render for EditorView {
             .children(super::theme_settings::overlay(self, cx))
             .children(self.tuning_overlay(cx))
             .children(self.changelog_overlay(cx))
+            .children(self.cpu_profiler_overlay(cx))
             .children(self.issue_report_overlay(cx))
             .children(self.missing_media_overlay(cx))
             .children(super::device_panel::picker_overlay(self, window, cx))

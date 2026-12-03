@@ -207,6 +207,33 @@ mod ui_tests {
             button: MouseButton::Left,
             click_count: 1,
         });
+        visual.run_until_parked();
+        // Clicking the CPU meter opens the performance profiler while keeping
+        // the overload warning visible so the user can inspect what spiked.
+        assert!(visual.debug_bounds("cpu-profiler-modal").is_some());
+        assert!(editor.read_with(cx, |view, _| view.cpu_meter.warning()));
+
+        let reset = visual
+            .debug_bounds("cpu-profiler-reset")
+            .expect("profiler reset button");
+        let reset_pos = point(
+            reset.origin.x + reset.size.width / 2.0,
+            reset.origin.y + reset.size.height / 2.0,
+        );
+        visual.simulate_event(MouseDownEvent {
+            position: reset_pos,
+            modifiers: Default::default(),
+            button: MouseButton::Left,
+            click_count: 1,
+            first_mouse: false,
+        });
+        visual.simulate_event(MouseUpEvent {
+            position: reset_pos,
+            modifiers: Default::default(),
+            button: MouseButton::Left,
+            click_count: 1,
+        });
+        visual.run_until_parked();
         assert!(!editor.read_with(cx, |view, _| view.cpu_meter.warning()));
     }
 

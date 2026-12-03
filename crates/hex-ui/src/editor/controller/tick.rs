@@ -159,6 +159,7 @@ impl EditorView {
             let track_meters_changed = self.tick_track_meters(now);
             visible_change |= crate::editor::device_panel::tick_hovered_meter_isolated(self, cx);
             visible_change |= self.tick_track_performance(now);
+            visible_change |= self.tick_cpu_profiler(now);
             return self.observe_audio_frame_for_tick(
                 None,
                 visible_change,
@@ -226,6 +227,7 @@ impl EditorView {
         let track_meters_changed = self.tick_track_meters(now);
         visible_change |= crate::editor::device_panel::tick_hovered_meter_isolated(self, cx);
         visible_change |= self.tick_track_performance(now);
+        visible_change |= self.tick_cpu_profiler(now);
         visible_change |= self.tick_latency_rebuild();
         visible_change |= self.tick_paused_republish();
         visible_change |= self.tick_sampler_edit_resume();
