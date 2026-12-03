@@ -53,6 +53,7 @@ impl ResidentFileMetadata {
         derived: BTreeMap<hex_engine::StreamSourceKey, Arc<hex_engine::StreamedSourceMetadata>>,
     ) -> Result<Self, String> {
         if catalog_generation == 0
+            || sources.len() > hex_project::MAX_ASSETS
             || derived.len() > hex_project::MAX_CLIPS
             || sources.iter().any(|(id, metadata)| {
                 metadata.key() != hex_engine::StreamSourceKey::new(catalog_generation, *id)
@@ -232,10 +233,10 @@ impl ResidentFileSet {
         input: ResidentFileInput<'_>,
         metadata: ResidentFileMetadata,
     ) -> Result<Self, SessionError> {
-        metadata.validate_for(&input)?;
         if input.files.len() > hex_project::MAX_ASSETS {
             return Err(SessionError::Invalid("ordinary file source count exceeded"));
         }
+        metadata.validate_for(&input)?;
         let mut files = Vec::new();
         files
             .try_reserve_exact(input.files.len())
