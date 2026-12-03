@@ -3,7 +3,7 @@
 //! original paths.
 //!
 //! # Dependencies
-//! Uses only the standard library; filesystem/catalog work runs on control workers.
+//! Filesystem/catalog work runs on control workers. Exclusive file moves use rustix on macOS and Linux.
 //!
 //! # Does not own
 //! Does not decode audio, mutate projects, navigate UI or perform callback work. Catalog records
@@ -11,6 +11,7 @@
 
 pub mod boundary;
 pub mod catalog;
+pub mod file_move;
 
 use std::{
     cmp::Ordering,

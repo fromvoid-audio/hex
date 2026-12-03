@@ -9,6 +9,7 @@ mod audition_geometry;
 mod random_rank;
 
 mod audition;
+mod file_move;
 mod folder_places;
 mod history;
 pub(in crate::editor) mod insertion;
@@ -247,6 +248,7 @@ pub(super) struct BrowserState {
     preferences_dirty: bool,
     places_save_in_flight: bool,
     folder_bookmark_pending: bool,
+    file_move_pending: bool,
     pending_places_save: Option<BrowserPlaces>,
     /// Latest failure from a save that a queued save followed; reported when
     /// the save chain ends so a later success cannot hide it.
@@ -353,6 +355,7 @@ impl BrowserState {
             preferences_dirty: false,
             places_save_in_flight: false,
             folder_bookmark_pending: false,
+            file_move_pending: false,
             pending_places_save: None,
             unreported_places_save_error: None,
             places_status: None,

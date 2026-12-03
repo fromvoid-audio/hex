@@ -2710,6 +2710,9 @@ version = "0.1.0"
 [[package]]
 name = "hex-library"
 version = "0.1.0"
+dependencies = [
+ "rustix 1.1.5",
+]
 
 [[package]]
 name = "hex-media"

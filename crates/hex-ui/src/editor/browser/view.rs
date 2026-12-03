@@ -1048,8 +1048,15 @@ impl EditorView {
                 }
             });
             row = Self::with_browser_audio_drag(row, payload, cx);
+        } else if entry.kind != EntryKind::Directory {
+            let file = file_move::FileDrag {
+                path: path.clone(),
+                generation: self.browser.scan_generation(),
+            };
+            row = row.on_drag(file, |file, _, _, cx| cx.new(|_| file.clone()));
         }
         if entry.kind == EntryKind::Directory && !self.browser_place_unavailable() {
+            row = Self::file_move_target(row, path.clone(), cx);
             let payload = self.browser_folder_drag(path.clone(), name);
             row = row.on_drag(payload, |payload, _, _, cx| {
                 cx.new(|_| folder_places::FolderGhost(payload.label.clone()))

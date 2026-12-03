@@ -642,6 +642,9 @@ impl EditorView {
                     .relative()
                     .id(("browser-place", index))
                     .debug_selector(move || format!("browser-place-{index}"))
+                    .when(!missing, |row| {
+                        Self::file_move_target(row, place.clone(), cx)
+                    })
                     .tooltip(move |_, cx| browser_label_tooltip(&tooltip, cx))
                     .cursor_pointer()
                     .on_mouse_down(

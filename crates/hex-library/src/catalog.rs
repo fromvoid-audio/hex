@@ -1061,7 +1061,11 @@ fn validate_sample_path(path: &Path) -> Result<(), &'static str> {
 
 fn remap_under_root(path: &Path, old: &Path, new: &Path) -> Option<PathBuf> {
     let relative = path.strip_prefix(old).ok()?;
-    let candidate = new.join(relative);
+    let candidate = if relative.as_os_str().is_empty() {
+        new.to_owned()
+    } else {
+        new.join(relative)
+    };
     validate_sample_path(&candidate).ok()?;
     Some(candidate)
 }
