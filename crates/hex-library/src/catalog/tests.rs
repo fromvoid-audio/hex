@@ -229,6 +229,40 @@ fn parent_tag_search_agrees_for_indexed_and_current_folder_samples() {
 }
 
 #[test]
+fn folder_search_preserves_index_identity_first_eligible_duplicate_and_sorting() {
+    let fixture = Fixture::new();
+    let indexed = fixture.file("c.wav");
+    let catalog = scan_samples(std::slice::from_ref(fixture.0.path_buf())).catalog;
+    let new = fixture.0.join("new.wav");
+    let row = |name: &str, path: PathBuf, kind| LibraryEntry {
+        name: name.into(),
+        path,
+        kind,
+    };
+    let listing = DirectoryListing {
+        directory: fixture.0.path_buf().clone(),
+        entries: vec![
+            row("shadow.wav", indexed, EntryKind::WaveAudio),
+            row("z-first.wav", new.clone(), EntryKind::WaveAudio),
+            row("a-second.wav", new, EntryKind::WaveAudio),
+            row("a.wav", fixture.0.join("a.wav"), EntryKind::WaveAudio),
+            row("folder", fixture.0.join("folder"), EntryKind::Directory),
+        ],
+        enumerated_entries: 5,
+        truncated: false,
+    };
+    let names = |query| {
+        catalog
+            .search_with_listing(query, Some(&listing))
+            .into_iter()
+            .map(|entry| entry.name)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(names(""), ["folder", "a.wav", "c.wav", "z-first.wav"]);
+    assert_eq!(names("second"), ["a-second.wav"]);
+}
+
+#[test]
 fn global_search_unions_index_and_folder_without_duplicate_or_lost_wavs() {
     let indexed = Fixture::new();
     let nested = indexed.file("nested/Utility.wav");
