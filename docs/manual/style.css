@@ -1,15 +1,73 @@
 @font-face { font-family: "Ioskeley Mono"; src: url("../../assets/fonts/ioskeley-mono/ioskeley-mono-regular.ttf"); }
 @font-face { font-family: "Ioskeley Mono"; font-weight: 700; src: url("../../assets/fonts/ioskeley-mono/ioskeley-mono-bold.ttf"); }
-:root { font-family: "Ioskeley Mono"; color: #252a2d; background: #fafaf8; line-height: 1.65; }
-body { max-width: 76ch; margin: auto; padding: 2rem 1.5rem 4rem; font-size: 14px; }
-header { border-bottom: 2px solid #333b40; padding-bottom: 1rem; margin-bottom: 1.5rem; }
-h1 { font-size: 1.65rem; line-height: 1.25; margin-top: 2rem; color: #263e48; }
-h2 { font-size: 1.15rem; line-height: 1.35; margin-top: 1.7rem; }
-p, li { max-width: 76ch; }
-a { color: #2a596b; text-underline-offset: .2em; }
-nav { border-block: 1px solid #c8cece; padding-block: .75rem; }
-nav ul { padding-left: 1.25rem; }
-table { width: 100%; border-collapse: collapse; margin-block: 1rem; }
-th, td { text-align: left; border-bottom: 1px solid #c8cece; padding: .45rem .5rem; vertical-align: top; }
-code { font-family: inherit; background: #e9eded; padding: .05rem .2rem; }
-@media print { body { max-width: none; padding: 0; } h1, h2 { break-after: avoid; } }
+:root {
+  font-family: "Ioskeley Mono";
+  color: #1f2427;
+  background: #fafaf8;
+  line-height: 1.65;
+  --accent: #224452;
+  --accent-muted: #58727d;
+  --border: #d4dada;
+  --surface: #f1f3f3;
+  --warn-bg: #fdf6e9;
+  --warn-border: #c27d28;
+}
+* { box-sizing: border-box; }
+body { max-width: 82ch; margin: auto; padding: 2rem 1.5rem 4rem; font-size: 13.5px; }
+header#title-block-header { border-bottom: 2px solid #2d353a; padding-bottom: 1rem; margin-bottom: 1.75rem; }
+header#title-block-header .title { font-size: 2rem; margin: 0 0 .35rem; color: var(--accent); letter-spacing: -.02em; }
+header#title-block-header .subtitle { font-size: .95rem; color: var(--accent-muted); margin: 0; }
+h1 { font-size: 1.55rem; line-height: 1.25; margin-top: 2.75rem; padding-top: 1rem; border-top: 1px solid var(--border); color: var(--accent); }
+h2 { font-size: 1.15rem; line-height: 1.35; margin-top: 1.85rem; color: #263238; }
+h3 { font-size: 1rem; line-height: 1.4; margin-top: 1.35rem; color: #394850; }
+.header-section-number { color: var(--accent-muted); margin-right: .45rem; font-weight: 700; }
+p, li { max-width: 78ch; }
+a { color: #22596e; text-underline-offset: .2em; }
+a:hover { color: #163d4d; }
+nav#TOC { background: var(--surface); border: 1px solid var(--border); padding: 1rem 1.2rem; margin-bottom: 2rem; font-size: 12.5px; }
+nav#TOC ul { list-style: none; padding-left: 0; margin: .35rem 0; }
+nav#TOC ul ul { padding-left: 1rem; margin: .15rem 0 .4rem; border-left: 1px solid var(--border); }
+nav#TOC li { margin: .2rem 0; }
+nav#TOC a { text-decoration: none; }
+nav#TOC a:hover { text-decoration: underline; }
+blockquote {
+  margin: 1.1rem 0;
+  padding: .75rem 1rem;
+  background: var(--warn-bg);
+  border-left: 3px solid var(--warn-border);
+  color: #3a2d1b;
+}
+blockquote p { margin: .25rem 0; }
+table { width: 100%; border-collapse: collapse; margin-block: 1.1rem; font-size: 12.5px; }
+thead th { background: var(--surface); border-bottom: 2px solid #9aa8ad; font-weight: 700; color: var(--accent); }
+th, td { text-align: left; border-bottom: 1px solid var(--border); padding: .45rem .55rem; vertical-align: top; }
+tbody tr:nth-child(even) { background: #f6f8f8; }
+code { font-family: inherit; background: #e8eded; padding: .08rem .28rem; font-size: .92em; border-radius: 2px; }
+pre { background: #eef2f2; border: 1px solid var(--border); padding: .8rem 1rem; overflow-x: auto; }
+pre code { background: transparent; padding: 0; }
+hr { border: 0; border-top: 1px solid var(--border); margin: 2rem 0; }
+
+/* Ableton-style fixed left reference sidebar on wide desktop viewports */
+@media (min-width: 1120px) {
+  body { max-width: 82ch; margin-left: 330px; margin-right: auto; padding: 2rem 2.5rem 5rem; }
+  nav#TOC {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 300px;
+    height: 100vh;
+    overflow-y: auto;
+    margin: 0;
+    border: 0;
+    border-right: 1px solid var(--border);
+    padding: 1.25rem 1rem 2rem;
+    font-size: 12px;
+  }
+}
+
+@media print {
+  body { max-width: none; margin: 0; padding: 0; font-size: 11px; }
+  nav#TOC { position: static; width: auto; height: auto; border: 1px solid var(--border); page-break-after: always; }
+  h1 { page-break-before: always; border-top: 0; }
+  h1, h2, h3 { break-after: avoid; }
+}

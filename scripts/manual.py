@@ -176,15 +176,16 @@ def verify(directory, version=None, source=None):
     return manifest
 
 
-def build(root, destination, version, source, tools=None):
-    """Render exact version/source-bound manuals and return their frozen manifest."""
+def _render_bundle(root, destination, version, source, tools=None, *, require_clean=True, overwrite=False):
+    """Render version/source-bound HTML+PDF manuals and return their frozen manifest."""
     root, destination = Path(root).resolve(), Path(destination).absolute()
     if re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[a-z0-9.]+)?", version) is None or re.fullmatch(r"[0-9a-f]{40}", source) is None:
         raise Refusal("manual requires a release version and full source SHA")
-    require_source(root, source)
+    if require_clean:
+        require_source(root, source)
     identity = inputs(root)
     tools = tools or setup(root / "artifacts/documentation-tools")
-    if destination.exists():
+    if destination.exists() and not overwrite:
         manifest = verify(destination, version, source)
         if manifest["inputs"] != identity or manifest["tools"] != tools:
             raise Refusal("manual inputs changed; previous version preserved")
@@ -199,10 +200,11 @@ def build(root, destination, version, source, tools=None):
         working = stage / "docs/manual"
         output = stage / "output"
         output.mkdir()
-        metadata = ["--metadata", "title:hex manual", "--metadata", f"subtitle:{version} · {source[:8]}",
+        metadata = ["--metadata", "title:hex reference manual", "--metadata", f"subtitle:{version} · {source[:8]}",
                     "--metadata", f"version:{version}", "--metadata", "lang:en"]
         run([tools["pandoc"]["path"], "manual.md", "--from", "markdown+smart", "--to", "html5", "--standalone",
-             "--embed-resources", "--toc", "--css", "style.css", *metadata, "--output", output / "hex-manual.html"], working)
+             "--embed-resources", "--toc", "--toc-depth=2", "--number-sections", "--css", "style.css",
+             *metadata, "--output", output / "hex-manual.html"], working)
         run([tools["pandoc"]["path"], "manual.md", "--from", "markdown+smart", "--to", "typst", "--standalone",
              "--template", "template.typ", *metadata, "--output", "manual.generated.typ"], working)
         run([tools["typst"]["path"], "compile", "--creation-timestamp", "0", "--ignore-system-fonts",
@@ -210,18 +212,32 @@ def build(root, destination, version, source, tools=None):
              "manual.generated.typ", output / "hex-manual.pdf"], working)
         if inputs(root) != identity:
             raise Refusal("manual source changed during rendering; no output published")
-        require_source(root, source)
+        if require_clean:
+            require_source(root, source)
         validate(output, version)
         manifest = {"schema": 1, "version": version, "source": source, "inputs": identity, "tools": tools,
                     "outputs": {name: sha(output / name) for name in ("hex-manual.html", "hex-manual.pdf")}}
         (output / "documentation.json").write_bytes(encode(manifest))
+        if overwrite and destination.exists():
+            shutil.rmtree(destination)
         output.rename(destination)
     return manifest
 
 
+def build(root, destination, version, source, tools=None):
+    """Render exact clean-source release manuals (create-only destination)."""
+    return _render_bundle(root, destination, version, source, tools=tools, require_clean=True, overwrite=False)
+
+
+def render(root, destination, version, source=None, tools=None):
+    """Render working-tree manuals for `ship` packaging (overwrites staging output)."""
+    resolved_source = source or run(["git", "rev-parse", "HEAD"], Path(root).resolve())
+    return _render_bundle(root, destination, version, resolved_source, tools=tools, require_clean=False, overwrite=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("operation", choices=("build", "verify", "setup"))
+    parser.add_argument("operation", choices=("build", "render", "verify", "setup"))
     parser.add_argument("--version")
     parser.add_argument("--source")
     parser.add_argument("--output", type=Path)
@@ -232,6 +248,8 @@ def main():
             result = setup(root / "artifacts/documentation-tools")
         elif args.operation == "verify":
             result = verify(args.output, args.version, args.source)
+        elif args.operation == "render":
+            result = render(root, args.output, args.version, args.source)
         else:
             result = build(root, args.output, args.version, args.source)
         print(json.dumps(result, indent=2, sort_keys=True))
