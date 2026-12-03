@@ -13,6 +13,7 @@ use super::{
 };
 use crate::{EntryKind, LibraryEntry, is_wav};
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, BTreeSet, HashMap},
     ffi::OsString,
     fs::{self, File, OpenOptions},
@@ -36,6 +37,8 @@ const RECORD_UNREADABLE: u8 = 1;
 const RECORD_FINGERPRINTED: u8 = 2;
 const RECORD_FINGERPRINTED_WITH_AUDIO: u8 = 3;
 const TEMPORARY_ATTEMPTS: usize = 32;
+
+type TaggedPath<'a> = (Cow<'a, [u8]>, &'a Path, &'a BTreeSet<String>);
 
 fn magic(base: [u8; 8]) -> [u8; 8] {
     let mut magic = base;
@@ -209,7 +212,7 @@ impl SampleCatalog {
             return Err(invalid());
         }
         // Write user tags in deterministic path order so identical state produces identical bytes.
-        let mut sorted_tags: Vec<(Vec<u8>, &Path, &BTreeSet<String>)> = self
+        let mut sorted_tags: Vec<_> = self
             .tags
             .iter()
             .filter(|(_, set)| !set.is_empty())
@@ -255,7 +258,7 @@ impl SampleCatalog {
 
     fn encode_catalog<S: CatalogSink>(
         &self,
-        sorted_tags: &[(Vec<u8>, &Path, &BTreeSet<String>)],
+        sorted_tags: &[TaggedPath<'_>],
         sink: &mut S,
     ) -> io::Result<()> {
         let has_taxonomy = !self.tag_taxonomy.is_empty();
@@ -678,23 +681,25 @@ fn read_u16(reader: &mut &[u8]) -> io::Result<u16> {
     Ok(u16::from_le_bytes(bytes))
 }
 
-fn encode_path(path: &Path) -> Vec<u8> {
+fn encode_path(path: &Path) -> Cow<'_, [u8]> {
     #[cfg(unix)]
     {
         use std::os::unix::ffi::OsStrExt;
-        path.as_os_str().as_bytes().to_vec()
+        Cow::Borrowed(path.as_os_str().as_bytes())
     }
     #[cfg(windows)]
     {
         use std::os::windows::ffi::OsStrExt;
-        path.as_os_str()
-            .encode_wide()
-            .flat_map(u16::to_le_bytes)
-            .collect()
+        Cow::Owned(
+            path.as_os_str()
+                .encode_wide()
+                .flat_map(u16::to_le_bytes)
+                .collect(),
+        )
     }
     #[cfg(not(any(unix, windows)))]
     {
-        path.to_string_lossy().as_bytes().to_vec()
+        Cow::Owned(path.to_string_lossy().into_owned().into_bytes())
     }
 }
 
