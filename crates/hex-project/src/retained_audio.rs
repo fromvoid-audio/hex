@@ -16,33 +16,37 @@ impl Clip {
             .chain(self.retained_audio_roots().map(|root| root.clip.asset()))
     }
 
-    /// Retained roots in depth-first order. Project admission bounds both the
-    /// depth and aggregate number before consumers traverse this inventory. The
-    /// traversal owns a growable stack and is for control-side use only.
+    /// Retained roots in depth-first order. Flat groups borrow their source
+    /// slice directly. Only unfinished ancestor slices need a stack.
     pub fn retained_audio_roots(&self) -> impl Iterator<Item = &RetainedAudioRoot> + '_ {
-        let mut pending = Vec::new();
-        if let Some(events) = self
-            .audio_edit()
-            .and_then(|edit| edit.domain.events.as_ref())
-        {
-            pending.extend(events.sources.iter().rev());
-        }
+        let mut current = self.retained_children().iter();
+        let mut parents = Vec::new();
         std::iter::from_fn(move || {
-            let root = pending.pop()?;
-            if let Some(events) = root
-                .clip
-                .audio_edit()
-                .and_then(|edit| edit.domain.events.as_ref())
-            {
-                pending.extend(events.sources.iter().rev());
+            loop {
+                let Some(root) = current.next() else {
+                    current = parents.pop()?;
+                    continue;
+                };
+                let children = root.clip.retained_children();
+                if !children.is_empty() {
+                    if !current.as_slice().is_empty() {
+                        parents.push(current.clone());
+                    }
+                    current = children.iter();
+                }
+                return Some(root);
             }
-            Some(root)
         })
     }
-    pub fn has_retained_audio_roots(&self) -> bool {
+
+    fn retained_children(&self) -> &[RetainedAudioRoot] {
         self.audio_edit()
             .and_then(|edit| edit.domain.events.as_ref())
-            .is_some_and(|events| !events.sources.is_empty())
+            .map_or(&[], |events| events.sources.as_slice())
+    }
+
+    pub fn has_retained_audio_roots(&self) -> bool {
+        !self.retained_children().is_empty()
     }
     /// Complete metadata for the storage-owned retained-source adapter.
     pub fn retained_snapshot(&self) -> ClipSnapshot {
