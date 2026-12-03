@@ -2557,6 +2557,32 @@ fn isolated_bounce_admits_projects_with_automatic_names_on_dropped_tracks() {
     else {
         panic!("default track")
     };
+    session
+        .command(Command::SetTrackInputMonitoring {
+            track: other,
+            mode: hex_project::InputMonitoring::Off,
+        })
+        .unwrap();
+    session
+        .command(Command::GroupTracks {
+            tracks: hex_project::TrackSelectionIds::new(&[track]).unwrap(),
+            name: "group".into(),
+        })
+        .unwrap();
+    let Created::Scene(scene) = session
+        .command(Command::AddScene {
+            name: "next".into(),
+        })
+        .unwrap()
+    else {
+        panic!("scene")
+    };
+    session
+        .command(Command::SetSceneFollowAction {
+            scene,
+            action: hex_project::SceneFollowAction::NextScene { after_bars: 2 },
+        })
+        .unwrap();
     let original = session.project().clone();
     assert!(original.track(other).unwrap().name_is_automatic());
     for target in [

@@ -54,12 +54,6 @@ pub(crate) fn isolated(
                 .any(|track| track.devices.iter().any(|device| device.id == route.device))
         });
         for track in &mut snapshot.tracks {
-            if track
-                .parent_group
-                .is_some_and(|parent| !selected.contains(&parent))
-            {
-                track.parent_group = None;
-            }
             // The output has one unity mixer, so these tracks' own gain,
             // pan, automation and mutes are part of the printed mix.
             track.sends.clear();
@@ -327,6 +321,20 @@ pub(crate) fn isolated(
                 })
             })
     });
+    // Ancillary inventories have independent owners. Project them onto
+    // the surviving rows before restoring the temporary render project.
+    let kept: std::collections::BTreeSet<_> = snapshot.tracks.iter().map(|t| t.id).collect();
+    for track in &mut snapshot.tracks {
+        track.parent_group = track.parent_group.filter(|parent| kept.contains(parent));
+    }
+    snapshot
+        .track_io
+        .retain(|entry| kept.contains(&entry.track));
+    snapshot
+        .track_midi_processors
+        .retain(|entry| kept.contains(&entry.track));
+    snapshot.track_focal_ranges.clear();
+    snapshot.scene_follow_actions.clear();
     snapshot.session = Default::default();
     snapshot.return_tracks.clear();
     snapshot.main_devices.clear();
@@ -334,7 +342,6 @@ pub(crate) fn isolated(
     snapshot.midi_routes.clear();
     snapshot.return_feeds.clear();
     if matches!(target, BounceTarget::MergedRange(_)) {
-        let kept: std::collections::BTreeSet<_> = snapshot.tracks.iter().map(|t| t.id).collect();
         snapshot.mixer_automation.retain_mut(|entry| {
             entry.sends.clear();
             kept.contains(&entry.track) && (!entry.balance.is_empty() || !entry.mute.is_empty())
@@ -342,9 +349,9 @@ pub(crate) fn isolated(
     } else {
         snapshot.mixer_automation.clear();
     }
-    snapshot.frozen_tracks.retain(|entry| {
-        entry.track != selected_track_id && snapshot.tracks.iter().any(|t| t.id == entry.track)
-    });
+    snapshot
+        .frozen_tracks
+        .retain(|entry| entry.track != selected_track_id && kept.contains(&entry.track));
     snapshot.loop_region = None;
     snapshot.master_gain = 1.0;
     snapshot.retain_clip_aliases_after_projection();
