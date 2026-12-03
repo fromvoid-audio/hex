@@ -27,26 +27,21 @@ impl Project {
                 ));
             }
         }
-        for device in self.devices() {
-            for reference in device
-                .authored_states()
-                .flat_map(|state| state.asset_references())
-            {
-                if self.asset(AssetId(reference.asset.value())).is_none() {
-                    return Err(Invalid("device references missing project media"));
-                }
-            }
+        if self.device_asset_ids().any(|id| self.asset(id).is_none()) {
+            return Err(Invalid("device references missing project media"));
         }
         Ok(())
     }
 
+    pub(crate) fn device_asset_ids(&self) -> impl Iterator<Item = AssetId> + '_ {
+        self.devices()
+            .flat_map(|device| device.authored_states())
+            .flat_map(|state| state.asset_references())
+            .map(|reference| AssetId(reference.asset.value()))
+    }
+
     pub(crate) fn device_uses_asset(&self, asset: AssetId) -> bool {
-        self.devices().any(|device| {
-            device
-                .authored_states()
-                .flat_map(|state| state.asset_references())
-                .any(|reference| reference.asset.value() == asset.value())
-        })
+        self.device_asset_ids().any(|id| id == asset)
     }
 }
 
