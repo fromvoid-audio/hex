@@ -409,7 +409,13 @@ impl EditorView {
             Progress::Retained(path) | Progress::CommittedWithRetainedCustody(path) => {
                 self.native_automation_recorder.editor_take = None;
                 self.native_automation_recorder.editor_arm = None;
-                self.error = Some(format!("automation take retained at {}", path.display()).into());
+                self.error = Some(
+                    format!(
+                        "automation take retained at {}",
+                        hex_session::service::text::verbatim(path.display())
+                    )
+                    .into(),
+                );
             }
             _ => {
                 self.native_automation_recorder.editor_take = None;
