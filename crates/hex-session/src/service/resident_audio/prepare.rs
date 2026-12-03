@@ -472,6 +472,10 @@ impl Inputs<'_> {
         context: hex_engine::AudioSourceContext,
     ) -> Result<Option<ResidentFileSet>, SessionError> {
         let file_refs = media.required_verified_sources(project);
+        self.check_cancelled()?;
+        if file_refs.is_empty() {
+            return Ok(None);
+        }
         let pitches = media.required_verified_pitches(project)?;
         let (repitch_count, granular_count) = project
             .tracks()
@@ -626,38 +630,26 @@ impl Inputs<'_> {
                     .with_granular_requirements(&granulars),
             )?;
         }
-        let file_sources = if file_refs.is_empty() {
-            None
-        } else {
-            let input = ResidentFileInput {
-                context,
-                semantic_source_epoch: media.epoch,
-                files: &file_refs,
-                pitches: &pitches,
-                repitches: repitches.requirements(),
-                granulars: granulars.requirements(),
-            };
-            let metadata = sink
-                .prepare_resident_file_metadata(ResidentFileInput {
-                    context,
-                    semantic_source_epoch: media.epoch,
-                    files: &file_refs,
-                    pitches: &pitches,
-                    repitches: repitches.requirements(),
-                    granulars: granulars.requirements(),
-                })
-                .map_err(SessionError::NativeAudio)?
-                .ok_or(SessionError::Invalid(
-                    "ordinary file source metadata unavailable",
-                ))?;
-            Some(ResidentFileSet::capture(input, metadata)?)
+        let input = ResidentFileInput {
+            context,
+            semantic_source_epoch: media.epoch,
+            files: &file_refs,
+            pitches: &pitches,
+            repitches: repitches.requirements(),
+            granulars: granulars.requirements(),
         };
+        let metadata = sink
+            .prepare_resident_file_metadata(ResidentFileInput { ..input })
+            .map_err(SessionError::NativeAudio)?
+            .ok_or(SessionError::Invalid(
+                "ordinary file source metadata unavailable",
+            ))?;
+        let files = ResidentFileSet::capture(input, metadata)?;
         drop(repitches);
         drop(granulars);
-        if let Some(files) = file_sources.as_ref().filter(|files| {
-            !files.repitches().requirements().is_empty()
-                || !files.granulars().requirements().is_empty()
-        }) {
+        if !files.repitches().requirements().is_empty()
+            || !files.granulars().requirements().is_empty()
+        {
             let compiler_allowance = resources
                 .compiler_construction_allowance_bytes()?
                 .checked_add(
@@ -678,7 +670,7 @@ impl Inputs<'_> {
                 files.include_requirements(DeviceResourceAdmission::default()),
             )?;
         }
-        Ok(file_sources)
+        Ok(Some(files))
     }
 
     #[allow(clippy::too_many_arguments)]
