@@ -38,9 +38,11 @@ impl AutomationValue {
         f32::from_bits(self.0)
     }
 }
-/// Validated segment curve tension in integer milliparts (`-1000..=1000`).
-/// `0` is linear, positive values bend convexly (ease-in), and negative values
-/// bend concavely (ease-out). Integer storage keeps `Eq` sound and NaN-free.
+/// Validated segment C-curve tension in integer milliparts (`-1000..=1000`).
+/// Automation supports pure monotonic, inflection-free C-curves only (no S-curves):
+/// `0` is linear, positive values bow convexly (ease-in, below the chord), and
+/// negative values bow concavely (ease-out, above the chord). Integer storage
+/// keeps `Eq` sound and NaN-free.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct CurveTension(i16);
 
@@ -48,6 +50,10 @@ impl CurveTension {
     pub const MIN_MILLIS: i16 = -1_000;
     pub const MAX_MILLIS: i16 = 1_000;
     pub const LINEAR: Self = Self(0);
+    /// Maximum midpoint bow of the symmetric rational C-curve (`f(0.5)` ranges
+    /// linearly across `0.05..=0.95`, keeping endpoint slopes finite with no
+    /// vertical cliff).
+    pub const MAX_BOW: f64 = 0.90;
 
     pub fn from_millis(millis: i16) -> Result<Self, Invalid> {
         if !(Self::MIN_MILLIS..=Self::MAX_MILLIS).contains(&millis) {
@@ -72,14 +78,25 @@ impl CurveTension {
         f64::from(self.0) / 1_000.0
     }
 
-    /// Monotonic normalized curve shaping over `fraction` in `0.0..=1.0`.
+    /// Symmetric, inflection-free C-curve shaping over `fraction` in `0.0..=1.0`.
+    ///
+    /// Uses the rational conic arc `t * (1 - c) / (1 + c * (1 - 2*t))` where
+    /// `c = tension * MAX_BOW`. This guarantees:
+    /// - Pure C-curve (constant-sign curvature, zero inflection points, no S-curves).
+    /// - Exact opposite-sign reflection: `f(t; -u) == 1 - f(1 - t; u)`.
+    /// - Exact anti-diagonal self-symmetry: `f(1 - f(t; u); u) == 1 - t`.
+    /// - Linear midpoint response: `f(0.5; u) == 0.5 * (1 - u * MAX_BOW)`.
     pub fn shape(self, fraction: f64) -> f64 {
+        if !fraction.is_finite() {
+            return if fraction == f64::INFINITY { 1.0 } else { 0.0 };
+        }
         let t = fraction.clamp(0.0, 1.0);
         if self.0 == 0 || t <= 0.0 || t >= 1.0 {
             return t;
         }
-        let exponent = 2.0_f64.powf(self.as_f64() * 3.0);
-        t.powf(exponent).clamp(0.0, 1.0)
+        let c = self.as_f64() * Self::MAX_BOW;
+        let denom = 1.0 + c * (1.0 - 2.0 * t);
+        ((t * (1.0 - c)) / denom).clamp(0.0, 1.0)
     }
 }
 

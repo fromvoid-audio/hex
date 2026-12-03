@@ -1867,3 +1867,40 @@ fn constant_block_values_and_large_fill_values_match_per_sample_oracle() {
     block_stopped.values_at(0, &mut oracle).unwrap();
     assert_eq!(out, oracle);
 }
+
+#[test]
+fn curve_shape_produces_symmetric_inflection_free_c_curves() {
+    assert_eq!(super::curve_shape(0.5, 0), 0.5);
+    assert_eq!(super::curve_shape(f64::NAN, 500), 0.0);
+    assert_eq!(super::curve_shape(f64::INFINITY, 500), 1.0);
+    // Out-of-range raw tension clamps cleanly without dividing by zero.
+    assert!(super::curve_shape(0.5, i16::MAX).is_finite());
+    assert!(super::curve_shape(0.5, i16::MIN).is_finite());
+    assert_eq!(
+        super::curve_shape(0.5, 2_000),
+        super::curve_shape(0.5, 1_000)
+    );
+    assert_eq!(
+        super::curve_shape(0.5, -2_000),
+        super::curve_shape(0.5, -1_000)
+    );
+
+    for tension in [250_i16, 600, 1_000] {
+        let steps = 32;
+        let pos: Vec<f64> = (0..=steps)
+            .map(|i| super::curve_shape(i as f64 / steps as f64, tension))
+            .collect();
+        let neg: Vec<f64> = (0..=steps)
+            .map(|i| super::curve_shape(i as f64 / steps as f64, -tension))
+            .collect();
+        for i in 0..=steps {
+            assert!((neg[i] - (1.0 - pos[steps - i])).abs() < 1e-12);
+        }
+        for w in pos.windows(3) {
+            assert!(w[2] - 2.0 * w[1] + w[0] > 0.0);
+        }
+        for w in neg.windows(3) {
+            assert!(w[2] - 2.0 * w[1] + w[0] < 0.0);
+        }
+    }
+}

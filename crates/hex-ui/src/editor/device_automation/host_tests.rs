@@ -3137,3 +3137,192 @@ fn step_mode_toggle_switches_between_smooth_curves_and_step_corners_without_stic
         AutomationInterpolation::Linear
     );
 }
+
+#[gpui::test]
+fn transformation_box_scales_ramps_stretches_holds_pending_receipt_and_undoes(
+    cx: &mut TestAppContext,
+) {
+    let (mut visual, editor, owner, _, device) = window(cx, "hex.saturator", Slot::Track);
+    let target = DeviceAutomationTarget::HostOutputGain;
+    header_assign(&mut visual, &editor, owner, target);
+    editor.update(&mut visual, |view, cx| {
+        view.automation_view.enabled = true;
+        cx.notify();
+    });
+    visual.run_until_parked();
+
+    let beat = |q| BeatTime::from_quarters(q).unwrap();
+    let val = |v| AutomationValue::new(v).unwrap();
+    let initial = vec![
+        AutomationPoint {
+            beat: beat(0),
+            value: val(0.8),
+            outgoing: AutomationInterpolation::Linear,
+        },
+        AutomationPoint {
+            beat: beat(2),
+            value: val(0.8),
+            outgoing: AutomationInterpolation::Linear,
+        },
+        AutomationPoint {
+            beat: beat(4),
+            value: val(0.4),
+            outgoing: AutomationInterpolation::Linear,
+        },
+        AutomationPoint {
+            beat: beat(6),
+            value: val(0.8),
+            outgoing: AutomationInterpolation::Linear,
+        },
+        AutomationPoint {
+            beat: beat(8),
+            value: val(0.8),
+            outgoing: AutomationInterpolation::Linear,
+        },
+    ];
+    editor.update(&mut visual, |view, cx| {
+        view.commit_device_automation(
+            view.automation_view.devices.main_target_for_test().unwrap(),
+            initial.clone(),
+            cx,
+        );
+    });
+    pump(&mut visual, &editor);
+
+    let handle_pos = |visual: &mut gpui::VisualTestContext,
+                      handle: super::transform_box::Handle| {
+        let bounds = plot(visual, device, target);
+        editor.read_with(visual, |view, _| {
+            let state = view.state.as_ref().unwrap();
+            let range = view.automation_view.devices.range.expect("active range");
+            let rect = [
+                f32::from(bounds.origin.x),
+                f32::from(bounds.origin.y),
+                f32::from(bounds.size.width),
+                f32::from(bounds.size.height),
+            ];
+            let viewport = view.visible_viewport(state.timeline_frames);
+            let tempo = state.project.tempo_map();
+            let x_of = |b: BeatTime| {
+                let f = tempo.beat_to_frame(b).unwrap();
+                rect[0] + viewport.fraction(f).unwrap() * rect[2]
+            };
+            let geom = super::transform_box::BoxGeometry::resting(
+                x_of(range.start),
+                x_of(range.end),
+                rect,
+            )
+            .expect("transform box geometry");
+            let [hx, hy] = geom.handle_position(handle);
+            (point(px(hx), px(hy)), rect)
+        })
+    };
+
+    // Select time range [2..6] on the lane.
+    editor.update(&mut visual, |view, cx| {
+        let lane_target = view.automation_view.devices.main_target_for_test().unwrap();
+        view.automation_view.devices.range = Some(super::lanes::RangeSelection {
+            target: lane_target,
+            start: beat(2),
+            end: beat(6),
+        });
+        cx.notify();
+    });
+    visual.run_until_parked();
+
+    // 1. Drag Top-Center halfway down -> scales entire [2..6] down; release holds pending preview without flicker.
+    let (top_center, rect) = handle_pos(&mut visual, super::transform_box::Handle::TopCenter);
+    let mid_y = rect[1] + 4.0 + 0.5 * (rect[3] - 8.0);
+    let top_drag = point(top_center.x, px(mid_y));
+    visual.simulate_mouse_down(top_center, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(top_drag, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+
+    let live_scaled = editor.read_with(&visual, |view, _| {
+        let draft = view
+            .automation_view
+            .devices
+            .transform_draft
+            .as_ref()
+            .expect("TopCenter drag should start transform_draft");
+        assert_eq!(draft.handle, super::transform_box::Handle::TopCenter);
+        draft.points.clone()
+    });
+    let value_at_beat = |pts: &[AutomationPoint], b: u64| {
+        pts.iter()
+            .rev()
+            .find(|p| p.beat == beat(b))
+            .map(|p| p.value.get())
+            .expect("point at beat")
+    };
+    assert!(
+        value_at_beat(&live_scaled, 4) < 0.35,
+        "TopCenter dragged halfway down should scale beat 4 below 0.4, got {:?}",
+        live_scaled
+    );
+    assert!(
+        (value_at_beat(&live_scaled, 0) - 0.8).abs() < 1e-4,
+        "points before selection stay untouched"
+    );
+    assert!(
+        (value_at_beat(&live_scaled, 8) - 0.8).abs() < 1e-4,
+        "points after selection stay untouched"
+    );
+
+    // Release and repaint BEFORE draining worker ACK: pending receipt holds transformed curve.
+    visual.simulate_mouse_up(top_drag, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert!(view.automation_view.devices.transform_draft.is_none());
+        let pending = view
+            .automation_view
+            .devices
+            .pending
+            .as_ref()
+            .expect("released transform drag holds pending preview");
+        assert_eq!(pending.points, live_scaled);
+    });
+    pump(&mut visual, &editor);
+    assert_eq!(lane_points(&visual, &editor, device, target), live_scaled);
+
+    // Single Undo restores original automation cleanly.
+    visual.simulate_keystrokes("cmd-z");
+    pump(&mut visual, &editor);
+    assert_eq!(lane_points(&visual, &editor, device, target), initial);
+
+    // 2. Drag Top-Left corner down -> ramps left edge down while leaving beat 6 untouched.
+    let (top_left, rect) = handle_pos(&mut visual, super::transform_box::Handle::TopLeft);
+    let corner_drag = point(top_left.x, px(rect[1] + rect[3] - 4.0));
+    visual.simulate_mouse_down(top_left, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(corner_drag, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_up(corner_drag, MouseButton::Left, Modifiers::default());
+    pump(&mut visual, &editor);
+    let ramped = lane_points(&visual, &editor, device, target);
+    assert!(
+        value_at_beat(&ramped, 2) < 0.05,
+        "TopLeft pulled to bottom should pull beat 2 down to 0, got {ramped:?}"
+    );
+    assert!(
+        (value_at_beat(&ramped, 6) - 0.8).abs() < 1e-4,
+        "TopLeft drag must keep right edge beat 6 untouched"
+    );
+
+    // 3. Drag Right-Center inward -> compresses time selection horizontally and updates range.
+    visual.simulate_keystrokes("cmd-z");
+    pump(&mut visual, &editor);
+    let (right_center, _) = handle_pos(&mut visual, super::transform_box::Handle::RightCenter);
+    let (top_center, _) = handle_pos(&mut visual, super::transform_box::Handle::TopCenter);
+    let compress_target = point(top_center.x, right_center.y);
+    visual.simulate_mouse_down(right_center, MouseButton::Left, CMD);
+    visual.simulate_mouse_move(compress_target, MouseButton::Left, CMD);
+    visual.simulate_mouse_up(compress_target, MouseButton::Left, CMD);
+    pump(&mut visual, &editor);
+    editor.read_with(&visual, |view, _| {
+        let range = view.automation_view.devices.range.expect("updated range");
+        assert_eq!(range.start, beat(2));
+        assert!(
+            range.end < beat(5),
+            "RightCenter dragged inward should shrink selection end, got {range:?}"
+        );
+    });
+}
