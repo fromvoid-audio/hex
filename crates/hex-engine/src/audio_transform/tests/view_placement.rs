@@ -297,15 +297,15 @@ fn repeat_phase_shares_one_root_and_retains_audible_pcm_after_cache_eviction() {
 
 #[test]
 fn placement_bounds_and_cancellation_refuse_without_warming_or_leaking_pcm() {
-    let (editor, clip, media) = placed(AudioViewMode::Repeat, 500);
-    for (length, cycle) in [
-        (hex_project::MAX_AUDIO_DOMAIN_FRAMES + 1, 2_000),
-        (8_193, 1),
-    ] {
+    // Genuinely materialized placements (e.g. Once with trailing silence beyond
+    // MAX_AUDIO_DOMAIN_FRAMES) still refuse before allocating outer PCM.
+    let (editor, clip, media) = placed(AudioViewMode::Once, 500);
+    {
+        let length = hex_project::MAX_AUDIO_DOMAIN_FRAMES + 1;
         let mut snapshot = editor.project().snapshot();
         let row = &mut snapshot.tracks[0].audio_clips_mut().unwrap()[0];
         let edit = row.edit.as_mut().unwrap();
-        edit.view_end = edit.view_start + cycle;
+        edit.view_end = edit.view_start + 2_000;
         let placement = edit.placement.as_mut().unwrap();
         placement.cycle_phase = 0;
         placement.outer_length = AudioDomainClock::Frames(length);
@@ -331,6 +331,7 @@ fn placement_bounds_and_cancellation_refuse_without_warming_or_leaking_pcm() {
             (0, 0)
         );
     }
+    let (editor, _, _) = placed(AudioViewMode::Repeat, 500);
     let (musical, _, _) = musical_placement(WarpMode::RePitch);
     let mut snapshot = musical.project().snapshot();
     let row = &mut snapshot.tracks[0].audio_clips_mut().unwrap()[0];
@@ -389,6 +390,175 @@ fn placement_bounds_and_cancellation_refuse_without_warming_or_leaking_pcm() {
         (0, 0)
     );
     assert!(editor.project().clip(clip).is_some());
+}
+
+#[test]
+fn unbounded_frame_and_constant_tempo_musical_loops_prepare_without_outer_pcm() {
+    // 1. Frame-clock loops past MAX_AUDIO_DOMAIN_FRAMES and past 8,192 repeats.
+    let (editor, _, media) = placed(AudioViewMode::Repeat, 500);
+    let source = media.values().next().unwrap().frames();
+    for (length, cycle, phase) in [
+        (hex_project::MAX_AUDIO_DOMAIN_FRAMES * 4 + 321, 2_000, 500),
+        (20_000, 1, 0),
+    ] {
+        let mut snapshot = editor.project().snapshot();
+        let row = &mut snapshot.tracks[0].audio_clips_mut().unwrap()[0];
+        let edit = row.edit.as_mut().unwrap();
+        edit.view_end = edit.view_start + cycle;
+        let placement = edit.placement.as_mut().unwrap();
+        placement.cycle_phase = phase;
+        placement.outer_length = AudioDomainClock::Frames(length);
+        row.duration = length;
+        row.fade = ClipFade::neutral(length).unwrap();
+        let project = Project::from_snapshot(snapshot).unwrap();
+        let context = isolated(512 * 1024, 256 * 1024, 4);
+        let prepared = crate::PreparedRevision::prepare_with_audio_transforms(
+            &project,
+            &media,
+            Arc::new(crate::SineTable::new()),
+            None,
+            &context,
+        )
+        .expect("frame-clock loop must not hit bounded outer PCM limits");
+        assert_eq!(
+            context.retained_pcm_bytes(),
+            std::mem::size_of_val(source),
+            "only the single root buffer should be retained"
+        );
+        // Verify exact looped samples near the far end (past MAX_AUDIO_DOMAIN_FRAMES).
+        let probe_start = length - 64;
+        let actual = render(&prepared, probe_start, 64, 31);
+        for (i, sample) in actual.iter().enumerate() {
+            let elapsed = probe_start + i as u64;
+            let expected = source[(1_000 + (phase + elapsed) % cycle) as usize];
+            assert_eq!(*sample, expected, "length={length} cycle={cycle} i={i}");
+        }
+    }
+
+    // 2. Constant-tempo exact-period warped musical loop past MAX_AUDIO_DOMAIN_FRAMES.
+    let (mut exact_editor, exact_clip, exact_media) = fixture_at(48_000, 96_000, 499, 801, false);
+    exact_editor
+        .execute(Command::SetClipFades {
+            clip: exact_clip,
+            fade_in: 0,
+            fade_out: 0,
+        })
+        .unwrap();
+    let settings = default_audio_warp(
+        exact_editor.project().clip(exact_clip).unwrap(),
+        exact_editor.project().tempo_map(),
+        WarpMode::RePitch,
+    )
+    .unwrap();
+    exact_editor
+        .execute(Command::SetAudioClipWarp {
+            clip: exact_clip,
+            settings: Some(settings),
+        })
+        .unwrap();
+    {
+        let mut snapshot = exact_editor.project().snapshot();
+        let row = &mut snapshot.tracks[0].audio_clips_mut().unwrap()[0];
+        let edit = row.edit.as_mut().unwrap();
+        let outer_beats = BeatTime::from_quarters(800).unwrap(); // 800 beats @ 120 BPM = 19,200,000 frames > MAX_AUDIO_DOMAIN_FRAMES
+        edit.placement = Some(AudioViewPlacement {
+            mode: AudioViewMode::Repeat,
+            outer_length: AudioDomainClock::Beats(outer_beats),
+            cycle_phase: 0,
+        });
+        row.duration = exact_editor
+            .project()
+            .tempo_map()
+            .beat_to_frame(outer_beats)
+            .unwrap();
+        assert!(row.duration > hex_project::MAX_AUDIO_DOMAIN_FRAMES);
+        row.fade = ClipFade::neutral(row.duration).unwrap();
+        let project = Project::from_snapshot(snapshot).unwrap();
+        let context = isolated(2 * 1024 * 1024, 1024 * 1024, 4);
+        let prepared = crate::PreparedRevision::prepare_with_audio_transforms(
+            &project,
+            &exact_media,
+            Arc::new(crate::SineTable::new()),
+            None,
+            &context,
+        )
+        .expect(
+            "exact-period constant-tempo musical loop must succeed past MAX_AUDIO_DOMAIN_FRAMES",
+        );
+        let first_bar = render(&prepared, 0, 128, 64);
+        let bar_199 = render(&prepared, 199 * 96_000, 128, 64);
+        assert_eq!(first_bar, bar_199);
+    }
+
+    // 3. Constant-tempo fractional-period warped musical loop (140 BPM @ 48 kHz:
+    //    1 bar = 82,285.714... frames) past MAX_AUDIO_DOMAIN_FRAMES.
+    let (mut frac_editor, frac_clip, frac_media) = fixture_at(48_000, 96_000, 499, 801, false);
+    frac_editor
+        .execute(Command::SetProjectTempo {
+            tempo: Tempo::new(140_000_000).unwrap(),
+        })
+        .unwrap();
+    frac_editor
+        .execute(Command::SetClipFades {
+            clip: frac_clip,
+            fade_in: 0,
+            fade_out: 0,
+        })
+        .unwrap();
+    let settings = default_audio_warp(
+        frac_editor.project().clip(frac_clip).unwrap(),
+        frac_editor.project().tempo_map(),
+        WarpMode::RePitch,
+    )
+    .unwrap();
+    frac_editor
+        .execute(Command::SetAudioClipWarp {
+            clip: frac_clip,
+            settings: Some(settings),
+        })
+        .unwrap();
+    {
+        let mut snapshot = frac_editor.project().snapshot();
+        let row = &mut snapshot.tracks[0].audio_clips_mut().unwrap()[0];
+        let edit = row.edit.as_mut().unwrap();
+        let one_bar = BeatTime::from_quarters(4).unwrap();
+        edit.view_start = 0;
+        edit.view_end = one_bar.raw();
+        let outer_beats = BeatTime::from_quarters(1_000).unwrap(); // 250 bars @ 140 BPM = 20,571,429 frames > MAX_AUDIO_DOMAIN_FRAMES
+        edit.placement = Some(AudioViewPlacement {
+            mode: AudioViewMode::Repeat,
+            outer_length: AudioDomainClock::Beats(outer_beats),
+            cycle_phase: 0,
+        });
+        row.duration = frac_editor
+            .project()
+            .tempo_map()
+            .beat_to_frame(outer_beats)
+            .unwrap();
+        assert!(row.duration > hex_project::MAX_AUDIO_DOMAIN_FRAMES);
+        row.fade = ClipFade::neutral(row.duration).unwrap();
+        let project = Project::from_snapshot(snapshot).unwrap();
+        let context = isolated(2 * 1024 * 1024, 1024 * 1024, 4);
+        let prepared = crate::PreparedRevision::prepare_with_audio_transforms(
+            &project,
+            &frac_media,
+            Arc::new(crate::SineTable::new()),
+            None,
+            &context,
+        )
+        .expect("fractional-period constant-tempo musical loop must succeed past MAX_AUDIO_DOMAIN_FRAMES");
+        let bar_0 = render(&prepared, 0, 128, 64);
+        let bar_245_start = project
+            .tempo_map()
+            .beat_to_frame(BeatTime::from_quarters(245 * 4).unwrap())
+            .unwrap();
+        assert!(bar_245_start > hex_project::MAX_AUDIO_DOMAIN_FRAMES);
+        let bar_245 = render(&prepared, bar_245_start, 128, 64);
+        assert_eq!(
+            bar_0, bar_245,
+            "140 BPM fractional loop must stay locked to exact TempoMap beat seams with zero drift"
+        );
+    }
 }
 
 #[test]

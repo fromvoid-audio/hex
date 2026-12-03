@@ -217,6 +217,9 @@ fn root_work(
             .map(|(_, length, _, _)| length)
             .map_err(invalid);
     }
+    if let Some(plan) = crate::audio_transform::shared_loop_plan(clip, tempo).map_err(invalid)? {
+        return Ok(plan.root_frames);
+    }
     let projection = AudioViewProjection::new(clip, tempo).map_err(invalid)?;
     if projection.occurrence_count() > 8_192 || clip.duration() > MAX_AUDIO_DOMAIN_FRAMES {
         return Err(AudioStorageError::Capacity);
@@ -254,8 +257,11 @@ fn clip_quote(
         .as_ref()
         .filter(|events| !events.sources.is_empty());
     let sparse = sparse_group_plan(clip).map_err(invalid)?;
+    let shared_loop = crate::audio_transform::shared_loop_plan(clip, tempo).map_err(invalid)?;
     let frames = if let Some((_, frames, _)) = sparse {
         u64::try_from(frames).map_err(|_| AudioStorageError::Overflow)?
+    } else if let Some(plan) = shared_loop {
+        plan.root_frames
     } else if grouped.is_some() || edit.placement.is_some() || edit.content_view.is_some() {
         clip.duration()
     } else {
@@ -284,15 +290,23 @@ fn clip_quote(
                 .filter(|frames| *frames <= MAX_AUDIO_DOMAIN_FRAMES)
                 .ok_or(AudioStorageError::Capacity)?;
         }
-        work.checked_add(if sparse.is_some() { 0 } else { clip.duration() })
-            .ok_or(AudioStorageError::Overflow)?
+        work.checked_add(if sparse.is_some() || shared_loop.is_some() {
+            0
+        } else {
+            clip.duration()
+        })
+        .ok_or(AudioStorageError::Overflow)?
     } else {
         root_work(clip, tempo)?
-            .checked_add(if edit.placement.is_some() || edit.content_view.is_some() {
-                clip.duration()
-            } else {
-                0
-            })
+            .checked_add(
+                if shared_loop.is_none()
+                    && (edit.placement.is_some() || edit.content_view.is_some())
+                {
+                    clip.duration()
+                } else {
+                    0
+                },
+            )
             .ok_or(AudioStorageError::Overflow)?
     };
     let (frames, work) = quote_outer_fade_output(edit, clip.duration(), frames, work)?;
@@ -598,7 +612,9 @@ fn install_compiled_origin(
                     || metadata.fade.is_some_and(|fade| {
                         !slot.reserve_fade || fade.validate_segment(slot.end - slot.start).is_err()
                     })
+                    || metadata.musical_repeat != slot.musical_repeat
             })
+            || (metadata.is_none() && slot.musical_repeat.is_some())
             || metadata.map_or(1.0, |metadata| metadata.gain) != slot.gain
         {
             return Err(AudioStorageError::SourceMismatch);

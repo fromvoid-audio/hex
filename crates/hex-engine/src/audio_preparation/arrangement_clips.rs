@@ -234,6 +234,7 @@ impl ArrangementClips {
                 || (!s.looping && s.phase != 0)
                 || (s.looping && s.phase >= s.source_length as u64)
                 || (s.reserved_phase.is_some() && (!s.transformed || s.phase != 0))
+                || (s.musical_repeat.is_some() && (!s.transformed || s.looping || s.phase != 0))
             {
                 return Err(AudioStorageError::SourceMismatch);
             }
@@ -283,6 +284,7 @@ impl ArrangementClips {
                 || fade.is_some()
                 || s.reserve_fade
                 || s.reserved_phase.is_some()
+                || s.musical_repeat.is_some()
                 || s.phase != 0
                 || matches!(&inputs.sources[s.source].1.kind, SourceKind::Streamed(_))
             {
@@ -295,6 +297,7 @@ impl ArrangementClips {
                     fade,
                     streamed: None,
                     sparse: None,
+                    musical_repeat: s.musical_repeat,
                 }));
             }
         }
@@ -391,7 +394,8 @@ impl ArrangementClips {
                 || s.phase != 0
                 || !s.fade.is_neutral()
                 || s.reserve_fade
-                || s.reserved_phase.is_some();
+                || s.reserved_phase.is_some()
+                || s.musical_repeat.is_some();
             if r.binding
                 != (Binding {
                     slot,
@@ -420,6 +424,7 @@ impl ArrangementClips {
                         || m.source_phase != initial_phase
                         || m.reversed != s.reversed
                         || m.fade != reserved_fade
+                        || m.musical_repeat != s.musical_repeat
                 })
                 || s.disposal != Disposal::Unstarted
                 || owner.handle != s.handle
@@ -440,6 +445,7 @@ impl ArrangementClips {
                             target.fade = (!s.fade.is_neutral()).then_some(s.fade);
                             target.source_phase = s.phase;
                             target.sparse = s.sparse.take();
+                            target.musical_repeat = s.musical_repeat;
                         }
                         r.clip = Some(Clip {
                             active: s.active,

@@ -140,6 +140,121 @@ pub struct Clip {
     pub(crate) metadata: Option<Box<ClipMetadata>>,
 }
 
+/// Exact constant-tempo beat-locked loop schedule over a single prepared root.
+/// Used when a musical loop's cycle has a non-integer frame period (for example
+/// 140 BPM or 130 BPM at 48 kHz) so arbitrarily long loops allocate zero outer
+/// PCM, stay locked to exact `TempoMap` integer loop seams, and execute in O(1)
+/// without callback allocation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct MusicalRepeat {
+    pub(crate) cycle_ticks: u64,
+    pub(crate) phase_ticks: u64,
+    pub(crate) first_read_ticks: u64,
+    pub(crate) displacement: i128,
+    pub(crate) frame_factor: u128,
+    pub(crate) micro_bpm: u64,
+    pub(crate) first_root_start: u64,
+    pub(crate) cycle_root_start: u64,
+    pub(crate) cycle_root_end: u64,
+}
+
+impl MusicalRepeat {
+    #[inline]
+    pub(crate) fn dest_start(&self, clip_start: u64, occurrence: u64) -> Option<u64> {
+        if occurrence == 0 {
+            return Some(clip_start);
+        }
+        let span = u128::from(occurrence)
+            .checked_mul(u128::from(self.cycle_ticks))?
+            .checked_sub(u128::from(self.phase_ticks))?;
+        let beat_raw = u128::from(self.first_read_ticks).checked_add(span)?;
+        let q32 = beat_raw.checked_mul(self.frame_factor)? / u128::from(self.micro_bpm);
+        let whole = q32 >> 32;
+        let rounded = if (q32 & ((1_u128 << 32) - 1)) >= (1_u128 << 31) {
+            whole.checked_add(1)?
+        } else {
+            whole
+        };
+        let frame = i128::try_from(rounded)
+            .ok()?
+            .checked_add(self.displacement)?;
+        u64::try_from(frame).ok()
+    }
+
+    pub(crate) fn validate(&self, clip_start: u64, root_len: u64) -> Result<(), Invalid> {
+        if self.cycle_ticks == 0
+            || self.phase_ticks >= self.cycle_ticks
+            || self.micro_bpm == 0
+            || self.frame_factor == 0
+            || self.cycle_root_start >= self.cycle_root_end
+            || self.first_root_start >= self.cycle_root_end
+            || self.cycle_root_end > root_len
+        {
+            return Err(Invalid("invalid musical repeat schedule"));
+        }
+        let cycle_frames_q32 = u128::from(self.cycle_ticks)
+            .checked_mul(self.frame_factor)
+            .map(|n| n / u128::from(self.micro_bpm))
+            .ok_or(Invalid("musical repeat cycle overflow"))?;
+        if cycle_frames_q32 < (1_u128 << 32) {
+            return Err(Invalid("musical repeat cycle is shorter than one frame"));
+        }
+        let first_end = self
+            .dest_start(clip_start, 1)
+            .ok_or(Invalid("musical repeat first boundary overflow"))?;
+        if first_end <= clip_start {
+            return Err(Invalid("musical repeat first cycle is empty"));
+        }
+        Ok(())
+    }
+
+    #[inline]
+    pub(crate) fn source_index(&self, clip_start: u64, position: u64) -> Option<usize> {
+        let first_end = self.dest_start(clip_start, 1)?;
+        if position < first_end {
+            let offset = position.checked_sub(clip_start)?;
+            let index = self
+                .first_root_start
+                .saturating_add(offset)
+                .min(self.cycle_root_end - 1);
+            return usize::try_from(index).ok();
+        }
+        let cycle_frames_q32 = u128::from(self.cycle_ticks).checked_mul(self.frame_factor)?
+            / u128::from(self.micro_bpm);
+        if cycle_frames_q32 == 0 {
+            return None;
+        }
+        let base_q32 = u128::from(self.first_read_ticks).checked_mul(self.frame_factor)?
+            / u128::from(self.micro_bpm);
+        let phase_q32 = u128::from(self.phase_ticks).checked_mul(self.frame_factor)?
+            / u128::from(self.micro_bpm);
+        let unshifted = i128::from(position).checked_sub(self.displacement)?;
+        let target_q32 = u128::try_from(unshifted).ok()?.checked_shl(32)?;
+        let mut k = u64::try_from(
+            target_q32.saturating_sub(base_q32).checked_add(phase_q32)? / cycle_frames_q32,
+        )
+        .ok()?
+        .max(1);
+        let mut start_k = self.dest_start(clip_start, k)?;
+        while k > 1 && start_k > position {
+            k -= 1;
+            start_k = self.dest_start(clip_start, k)?;
+        }
+        while let Some(next_start) = self.dest_start(clip_start, k.checked_add(1)?)
+            && next_start <= position
+        {
+            k += 1;
+            start_k = next_start;
+        }
+        let offset = position.checked_sub(start_k)?;
+        let index = self
+            .cycle_root_start
+            .saturating_add(offset)
+            .min(self.cycle_root_end - 1);
+        usize::try_from(index).ok()
+    }
+}
+
 /// Control-owned uncommon playback state; neutral clips keep their compact stride.
 #[derive(Debug, Clone)]
 pub(crate) struct ClipMetadata {
@@ -149,6 +264,7 @@ pub(crate) struct ClipMetadata {
     pub(crate) fade: Option<hex_project::ClipFade>,
     pub(crate) streamed: Option<Arc<StreamedSourceMetadata>>,
     pub(crate) sparse: Option<Arc<SparseFrameMap>>,
+    pub(crate) musical_repeat: Option<MusicalRepeat>,
 }
 impl Clip {
     /// The frame range outside which this clip never renders.
@@ -230,6 +346,7 @@ impl Clip {
                 fade: Some(fade),
                 streamed: None,
                 sparse: None,
+                musical_repeat: None,
             }))
         };
         Ok(Self {
@@ -256,6 +373,7 @@ impl Clip {
                 && metadata.fade.is_none()
                 && metadata.streamed.is_none()
                 && metadata.sparse.is_none()
+                && metadata.musical_repeat.is_none()
                 && metadata.gain == 1.0
             {
                 self.metadata = None;
@@ -268,6 +386,34 @@ impl Clip {
                 fade: None,
                 streamed: None,
                 sparse: None,
+                musical_repeat: None,
+            }));
+        }
+        Ok(self)
+    }
+
+    /// Attach a validated constant-tempo beat-locked loop schedule on control.
+    pub(crate) fn with_musical_repeat(mut self, repeat: MusicalRepeat) -> Result<Self, Invalid> {
+        let root_len = self
+            .audio
+            .as_ref()
+            .ok_or(Invalid("musical repeat requires resident audio"))?
+            .frames
+            .len() as u64;
+        repeat.validate(self.start, root_len)?;
+        self.looping = false;
+        if let Some(metadata) = self.metadata.as_mut() {
+            metadata.source_phase = 0;
+            metadata.musical_repeat = Some(repeat);
+        } else {
+            self.metadata = Some(Box::new(ClipMetadata {
+                gain: 1.0,
+                source_phase: 0,
+                reversed: false,
+                fade: None,
+                streamed: None,
+                sparse: None,
+                musical_repeat: Some(repeat),
             }));
         }
         Ok(self)
@@ -286,6 +432,7 @@ impl Clip {
                 && !metadata.reversed
                 && metadata.streamed.is_none()
                 && metadata.sparse.is_none()
+                && metadata.musical_repeat.is_none()
                 && metadata.gain == 1.0
             {
                 self.metadata = None;
@@ -298,6 +445,7 @@ impl Clip {
                 fade,
                 streamed: None,
                 sparse: None,
+                musical_repeat: None,
             }));
         }
         Ok(self)
@@ -313,6 +461,7 @@ impl Clip {
                 && metadata.fade.is_none()
                 && metadata.streamed.is_none()
                 && metadata.sparse.is_none()
+                && metadata.musical_repeat.is_none()
             {
                 self.metadata = None;
             }
@@ -324,6 +473,7 @@ impl Clip {
                 fade: None,
                 streamed: None,
                 sparse: None,
+                musical_repeat: None,
             }));
         }
         self
@@ -366,6 +516,7 @@ impl Clip {
                 fade: None,
                 streamed: None,
                 sparse: Some(sparse),
+                musical_repeat: None,
             })),
         })
     }
@@ -373,6 +524,14 @@ impl Clip {
     pub(crate) fn at(&self, position: u64, source_phase: u64) -> Frame {
         if !self.active || position < self.start || position >= self.end {
             return [0.0; 2];
+        }
+        if let Some(repeat) = self.metadata.as_deref().and_then(|m| m.musical_repeat) {
+            return self.audio.as_ref().map_or([0.0; 2], |audio| {
+                repeat
+                    .source_index(self.start, position)
+                    .and_then(|index| audio.frames.get(index).copied())
+                    .unwrap_or([0.0; 2])
+            });
         }
         let offset = position - self.start;
         let length = self.source_length as u64;
@@ -420,7 +579,8 @@ impl Clip {
             && (metadata.gain != 1.0
                 || metadata.reversed
                 || metadata.fade.is_some()
-                || metadata.sparse.is_some())
+                || metadata.sparse.is_some()
+                || metadata.musical_repeat.is_some())
         {
             return false;
         }
@@ -484,7 +644,8 @@ impl Clip {
             && (metadata.gain != 1.0
                 || metadata.reversed
                 || metadata.fade.is_some()
-                || metadata.sparse.is_some())
+                || metadata.sparse.is_some()
+                || metadata.musical_repeat.is_some())
         {
             return false;
         }
@@ -551,6 +712,13 @@ impl Clip {
         mut output: &mut [Frame],
         mix: PreparedTrackMix,
     ) -> bool {
+        if self
+            .metadata
+            .as_deref()
+            .is_some_and(|m| m.musical_repeat.is_some())
+        {
+            return false;
+        }
         let Some(source) = self.audio.as_ref().and_then(|audio| {
             self.source_offset
                 .checked_add(self.source_length)
@@ -744,6 +912,7 @@ impl Clip {
                 fade: (!fade.is_neutral()).then_some(fade),
                 streamed: Some(source),
                 sparse: None,
+                musical_repeat: None,
             })),
         })
     }
@@ -810,6 +979,7 @@ impl Clip {
                 fade: fade_opt,
                 streamed: None,
                 sparse: None,
+                musical_repeat: None,
             }))
         };
         Ok(Self {
@@ -873,6 +1043,7 @@ impl Clip {
                 fade: (!fade.is_neutral()).then_some(fade),
                 streamed: Some(source),
                 sparse: None,
+                musical_repeat: None,
             })),
         })
     }

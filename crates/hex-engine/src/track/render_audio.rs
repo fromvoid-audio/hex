@@ -506,8 +506,9 @@ impl Track {
         if !clip.active {
             return;
         }
+        let metadata = clip.metadata.as_deref();
         let mut span_end = end_frame.min(clip.end);
-        if !clip.looping {
+        if !clip.looping && metadata.is_none_or(|metadata| metadata.musical_repeat.is_none()) {
             span_end = span_end.min(clip.start.saturating_add(clip.source_length as u64));
         }
         let span_start = start_frame.max(clip.start);
@@ -516,7 +517,6 @@ impl Track {
         }
         let output_start = (span_start - start_frame) as usize;
         let output_end = (span_end - start_frame) as usize;
-        let metadata = clip.metadata.as_deref();
         let source_phase = metadata.map_or(0, |metadata| metadata.source_phase);
         let clip_gain = metadata.map_or(1.0, |metadata| metadata.gain);
         let fade = metadata.and_then(|metadata| metadata.fade.as_ref());

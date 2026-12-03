@@ -442,6 +442,12 @@ impl AudioPreparationCustody {
                     crate::audio_transform::checked_frame_outer_fade(clip, project.tempo_map())
                         .map_err(|_| AudioStorageError::UnsupportedGraph)?
                 };
+                let shared_loop = if transformed {
+                    crate::audio_transform::shared_loop_plan(clip, project.tempo_map())
+                        .map_err(|_| AudioStorageError::UnsupportedGraph)?
+                } else {
+                    None
+                };
                 slots.push(SourceSlot {
                     active: clip.active(),
                     track: track.id(),
@@ -459,7 +465,7 @@ impl AudioPreparationCustody {
                     })
                     .map_err(|_| AudioStorageError::Overflow)?,
                     source_length: usize::try_from(if transformed {
-                        clip.duration()
+                        shared_loop.map_or(clip.duration(), |plan| plan.root_frames)
                     } else if let Some((_, length)) = stream_view {
                         length
                     } else {
@@ -488,15 +494,8 @@ impl AudioPreparationCustody {
                         clip.fade()
                     },
                     reserve_fade: transformed && !clip.retained_fade().is_neutral(),
-                    reserved_phase: if transformed {
-                        crate::audio_transform::prepared_frame_repeat_phase(
-                            clip,
-                            project.tempo_map(),
-                        )
-                        .map_err(|_| AudioStorageError::UnsupportedGraph)?
-                    } else {
-                        None
-                    },
+                    reserved_phase: shared_loop.and_then(|plan| plan.reserved_phase),
+                    musical_repeat: shared_loop.and_then(|plan| plan.musical_repeat),
                     owner: None,
                     prepared_origin: None,
                     sparse_frames: crate::audio_transform::sparse_group_plan(clip)
