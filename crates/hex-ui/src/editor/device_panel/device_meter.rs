@@ -43,13 +43,52 @@ fn audible_meter<'a>(
         })
 }
 
+/// True when a healthy Resident output is briefly mid-handoff (e.g. callback
+/// applied a preview revision one tick before `ResidentSubmitted` backfilled
+/// `observation`) for the exact same project generation and device type.
+/// Retaining meter state across that gap prevents 1-frame flashes to zero and
+/// wiped held peaks while still resetting on faults, offline audio, or device
+/// type replacement.
+fn preserves_handoff_source(view: &EditorView, device: &hex_project::Device) -> bool {
+    if view.audio_pub.document_audio_mode != hex_session::DocumentAudioMode::Resident {
+        return false;
+    }
+    let healthy = view.audio_status().is_some_and(|status| {
+        !status
+            .device_fault
+            .load(std::sync::atomic::Ordering::Relaxed)
+            && !status
+                .render_fault
+                .load(std::sync::atomic::Ordering::Relaxed)
+            && !status
+                .shutdown_complete
+                .load(std::sync::atomic::Ordering::Acquire)
+    });
+    if !healthy {
+        return false;
+    }
+    view.audio_pub
+        .audible_playback
+        .as_ref()
+        .is_some_and(|candidate| {
+            candidate.project_generation == view.project_generation
+                && candidate.observation.is_none()
+                && candidate.prepared_revision.is_none()
+                && candidate
+                    .state
+                    .project
+                    .device(device.id())
+                    .is_some_and(|audible| audible.state().type_id() == device.state().type_id())
+        })
+}
+
 pub(super) fn dynamics(
     view: &mut EditorView,
     device: &hex_project::Device,
     audible_routing: Option<u32>,
 ) -> Option<hex_engine::DynamicsMeter> {
     let source = audible_meter(view, device);
-    let has_source = source.is_some();
+    let has_source = source.is_some() || preserves_handoff_source(view, device);
     let reading = source.map(|meter| meter.take_dynamics());
     let playing = view.audio_status().is_some_and(|status| {
         status.playing.load(std::sync::atomic::Ordering::Relaxed)
@@ -219,49 +258,82 @@ impl gpui::Render for DeviceMeterView {
     }
 }
 
-/// Refresh the hovered device meter's isolated entity directly on tick instead
+/// Refresh all mounted device meters' isolated entities directly on tick instead
 /// of forcing a 60 Hz full-window `EditorView::render`. Returns `true` only if
-/// no isolated entity is mounted yet.
+/// a hovered decaying meter has no isolated entity mounted yet.
 pub(in crate::editor) fn tick_hovered_isolated(
     view: &mut EditorView,
     cx: &mut Context<EditorView>,
 ) -> bool {
-    if !tick_hovered(view) {
+    if !view.audio_detail.clip_view_open || !view.device_panel.active {
         return false;
     }
-    let Some(id) = view.device_panel.hovered_meter else {
-        return false;
-    };
-    let Some(entity) = view.device_panel.meter_views.get(&id).cloned() else {
-        return true;
-    };
-    let Some(device) = view
-        .state
-        .as_ref()
-        .and_then(|state| state.project.device(id).cloned())
-    else {
-        return false;
-    };
-    let (levels, held, tooltip_peaks) = sample_levels(view, &device);
-    let tooltip = theme::text(tooltip_text(
-        tooltip_peaks,
-        held,
-        device.state().input_gain_db(),
-        device.state().output_gain_db(),
-    ));
+    let hovered_needs_root = tick_hovered(view)
+        && view
+            .device_panel
+            .hovered_meter
+            .is_some_and(|id| !view.device_panel.meter_views.contains_key(&id));
+    if view.device_panel.meter_views.is_empty() {
+        return hovered_needs_root;
+    }
+    let playing = view.audio_status().is_some_and(|status| {
+        status.playing.load(std::sync::atomic::Ordering::Relaxed)
+            && !status
+                .render_fault
+                .load(std::sync::atomic::Ordering::Relaxed)
+            && !status
+                .device_fault
+                .load(std::sync::atomic::Ordering::Relaxed)
+            && !status
+                .shutdown_complete
+                .load(std::sync::atomic::Ordering::Acquire)
+    });
+    let any_active_or_decaying = playing
+        || view.device_panel.meter_views.keys().any(|id| {
+            view.device_panel.meter_states.get(id).is_some_and(|state| {
+                state.levels[0] > 0.0 || state.levels[1] > 0.0 || state.is_decaying()
+            })
+        });
+    if !any_active_or_decaying {
+        return hovered_needs_root;
+    }
+    let mounted: Vec<_> = view
+        .device_panel
+        .meter_views
+        .iter()
+        .map(|(&id, entity)| (id, entity.clone()))
+        .collect();
     let colors = theme::meter_colors();
     let style = theme::control_style();
-    let changed = entity.update(cx, |meter, cx| {
-        let changed = meter.sync(levels, held, tooltip, colors, style);
-        if changed {
-            cx.notify();
-        }
-        changed
-    });
-    if changed {
+    let mut any_changed = false;
+    for (id, entity) in mounted {
+        let Some(device) = view
+            .state
+            .as_ref()
+            .and_then(|state| state.project.device(id).cloned())
+        else {
+            continue;
+        };
+        let (levels, held, tooltip_peaks) = sample_levels(view, &device);
+        let tooltip = theme::text(tooltip_text(
+            tooltip_peaks,
+            held,
+            device.state().input_gain_db(),
+            device.state().output_gain_db(),
+        ));
+        let changed = entity.update(cx, |meter, cx| {
+            let changed = meter.sync(levels, held, tooltip, colors, style);
+            if changed {
+                cx.notify();
+            }
+            changed
+        });
+        any_changed |= changed;
+    }
+    if any_changed {
         view.playback_subviews.mark_tick_activity();
     }
-    false
+    hovered_needs_root
 }
 
 fn sample_levels(
@@ -284,16 +356,35 @@ fn sample_levels(
     });
     // Borrow only while reading peaks: caching an individual endpoint would outlive the
     // charged observation that owns it, especially when this panel is no longer visible.
-    let has_source = source.is_some();
+    let has_source = source.is_some() || preserves_handoff_source(view, device);
     let peaks = source.map_or_else(Default::default, hex_engine::DeviceMeter::take_peaks);
     let state = view.device_panel.meter_states.entry(id).or_default();
     state.attach(device.state().type_id(), has_source);
-    state.sampled_peaks = peaks;
     let now = Instant::now();
     let elapsed = now.saturating_duration_since(state.updated).as_secs_f32();
     state.updated = now;
+    if playing && elapsed < 0.008 {
+        // Keep the same-frame peak envelope for dynamics panels when tick and
+        // `EditorView::render` both sample within one 60 Hz frame.
+        state.sampled_peaks.input = state.sampled_peaks.input.max(peaks.input);
+        state.sampled_peaks.output[0] = state.sampled_peaks.output[0].max(peaks.output[0]);
+        state.sampled_peaks.output[1] = state.sampled_peaks.output[1].max(peaks.output[1]);
+    } else {
+        state.sampled_peaks = peaks;
+    }
     state.record(peaks.output, playing, healthy, elapsed);
     (state.levels, state.held, state.tooltip_peaks)
+}
+
+#[cfg(all(test, feature = "ui-test-support"))]
+pub(super) fn meter_levels_for_test(
+    view: &EditorView,
+    device: DeviceId,
+) -> Option<([f32; 2], [f32; 2])> {
+    view.device_panel
+        .meter_states
+        .get(&device)
+        .map(|state| (state.levels, state.held))
 }
 
 /// Post-device stereo meter between devices: left/right output peaks.

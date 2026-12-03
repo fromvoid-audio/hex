@@ -279,6 +279,13 @@ impl EditorView {
             || !self.device_panel.gesture_barriers.is_empty()
     }
 
+    pub(in crate::editor) fn active_preview_gesture(&self) -> bool {
+        (self.device_panel.gesture.snapshot().is_some()
+            && !self.device_panel.gesture.has_pending_terminal())
+            || (self.settings.tuning.client.snapshot().is_some()
+                && !self.settings.tuning.client.has_pending_terminal())
+    }
+
     pub(super) fn refuse_device_gesture_barriers(&mut self, reason: &'static str) {
         let insertions: Vec<_> = self
             .device_panel

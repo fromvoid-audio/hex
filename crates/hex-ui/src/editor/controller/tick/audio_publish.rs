@@ -156,6 +156,8 @@ impl EditorView {
                     project_generation,
                 ) {
                     Ok(token) => {
+                        let is_live_preview =
+                            device_preview_identity.is_some() || tuning_preview_identity.is_some();
                         self.audio_pub.pending_resident_publication =
                             Some(PendingResidentPublication {
                                 token,
@@ -169,7 +171,9 @@ impl EditorView {
                                 device_preview_identity,
                                 tuning_preview_identity,
                             });
-                        self.status = "audio publication queued · waiting for worker".into();
+                        if !is_live_preview {
+                            self.status = "audio publication queued · waiting for worker".into();
+                        }
                     }
                     Err(rejected) => {
                         self.audio_pub.pending_playback = Some(PendingPlayback {
