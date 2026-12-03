@@ -433,10 +433,13 @@ pub fn search_folders(
     cancel: &AtomicBool,
     progress: &AtomicUsize,
 ) -> SearchOutcome {
-    let mut wanted: HashMap<String, Vec<&MissingMedia>> = HashMap::new();
+    let mut wanted: HashMap<std::ffi::OsString, Vec<&MissingMedia>> = HashMap::new();
     for item in missing {
+        let Some(name) = item.expected_path.file_name() else {
+            continue;
+        };
         wanted
-            .entry(item.file_name().to_ascii_lowercase())
+            .entry(name.to_ascii_lowercase())
             .or_default()
             .push(item);
     }
@@ -490,7 +493,7 @@ pub fn search_folders(
                 }
                 continue;
             }
-            let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+            let name = entry.file_name().to_ascii_lowercase();
             let Some(items) = wanted.get(&name) else {
                 continue;
             };
@@ -527,11 +530,13 @@ pub fn check_candidate_lists(
         let Some(paths) = lists.get(&item.asset) else {
             continue;
         };
-        let wanted = item.file_name().to_ascii_lowercase();
+        let Some(wanted) = item.expected_path.file_name() else {
+            continue;
+        };
         let mut checked = Vec::new();
         for path in paths.iter().filter(|path| {
             path.file_name()
-                .is_some_and(|name| name.to_string_lossy().to_ascii_lowercase() == wanted)
+                .is_some_and(|name| name.eq_ignore_ascii_case(wanted))
         }) {
             if cancel.load(Ordering::Relaxed) {
                 outcome.stopped = Some(SearchStop::Cancelled);
