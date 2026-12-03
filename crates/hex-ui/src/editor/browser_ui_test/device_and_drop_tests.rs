@@ -451,9 +451,28 @@ fn browser_audition_volume_drag_preserves_playback_position_and_selection_level(
     cx: &mut TestAppContext,
 ) {
     let (handle, editor, _, directory, _) = browser_drag_fixture(cx);
-    std::fs::write(directory.0.join("next.wav"), mono_pcm_wav(16)).unwrap();
+    let next_path = directory.0.join("next.wav");
+    std::fs::write(&next_path, mono_pcm_wav(4_800)).unwrap();
+    let _serial = hex_audio::worker_fixture::serial_output();
+    let (mut output, mut backend) =
+        hex_audio::worker_fixture::open_after_retirement(48_000, false).unwrap();
+    let mut control = output.take_client().unwrap();
+    let take = control.preview_request().unwrap();
+    control
+        .preview_publish(
+            take,
+            hex_engine::Audio::new(48_000, vec![[0.75; 2]; 512]).unwrap(),
+        )
+        .unwrap();
     let mut visual = VisualTestContext::from_window(handle, cx);
     editor.update(&mut visual, |view, cx| {
+        view.audio = Some(crate::EditorAudio {
+            control,
+            sample_rate: 48_000,
+            label: "software output".into(),
+            spectrum_error: None,
+            mode: hex_session::DocumentAudioMode::Resident,
+        });
         view.browser.auto_audition = false;
         view.refresh_browser_tree(cx);
         view.browser.playback_fraction = 0.25;
@@ -465,6 +484,9 @@ fn browser_audition_volume_drag_preserves_playback_position_and_selection_level(
         visual.debug_bounds("browser-audition-volume-fill"),
         Some(volume)
     );
+    let mut frame = [[0.0; 2]; 1];
+    backend.render(&mut frame).unwrap();
+    assert_eq!(frame, [[0.75; 2]; 1]);
     let down = volume.center();
     let quieter = down + point(px(0.0), px(11.0));
     visual.simulate_mouse_down(down, MouseButton::Left, Modifiers::default());
@@ -483,6 +505,13 @@ fn browser_audition_volume_drag_preserves_playback_position_and_selection_level(
         assert!(!view.browser.audition_gain_dragging);
     });
 
+    let mut frames = [[0.0; 2]; 256];
+    backend.render(&mut frames).unwrap();
+    assert!(
+        frames.iter().all(|frame| *frame == [0.75; 2]),
+        "browser fader changed the recorder take"
+    );
+
     let next = visual.debug_bounds("browser-entry-1").unwrap().center();
     visual.simulate_mouse_down(next, MouseButton::Left, Modifiers::default());
     visual.simulate_mouse_up(next, MouseButton::Left, Modifiers::default());
@@ -492,6 +521,31 @@ fn browser_audition_volume_drag_preserves_playback_position_and_selection_level(
         assert_eq!(view.browser.audition_gain, 0.5);
         assert_eq!(view.browser.playback_generation, 0);
     });
+    editor.update(&mut visual, |view, cx| {
+        view.play_browser_sample_from(next_path, 0.0, cx)
+    });
+    visual.run_until_parked();
+    backend.render(&mut frames).unwrap();
+    assert_eq!(
+        frames[255],
+        [2_000.0 / 32_768.0; 2],
+        "next browser audition uses the saved gain"
+    );
+    visual.simulate_mouse_down(down, MouseButton::Left, Modifiers::default());
+    let louder = down - point(px(0.0), px(11.0));
+    visual.simulate_mouse_move(louder, Some(MouseButton::Left), Modifiers::default());
+    visual.simulate_mouse_up(louder, MouseButton::Left, Modifiers::default());
+    backend.render(&mut frames).unwrap();
+    assert_eq!(
+        frames[255],
+        [4_000.0 / 32_768.0; 2],
+        "active browser audition follows the fader"
+    );
+    editor.update(&mut visual, |view, _| {
+        view.cancel_browser_sample_playback();
+        view.audio.take().unwrap().control.close();
+    });
+    backend.close();
 }
 
 #[gpui::test]

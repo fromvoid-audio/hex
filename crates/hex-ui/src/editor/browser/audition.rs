@@ -155,10 +155,7 @@ impl EditorView {
                         && y.is_finite()
                     {
                         let gain = (initial + (down - y) / AUDITION_ROW_HEIGHT).clamp(0.0, 1.0);
-                        view.browser.audition_gain = gain;
-                        if let Some(audio) = &mut view.audio {
-                            let _ = audio.control.preview_set_gain(gain);
-                        }
+                        view.set_browser_audition_gain(gain);
                     }
                     if released.is_some() {
                         view.browser.audition_gain_dragging = false;
