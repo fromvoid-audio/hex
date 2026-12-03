@@ -21,7 +21,7 @@ use super::ProjectSource;
 use super::recovery::read_source;
 use hex_project::{AssetId, Project};
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, AtomicUsize, Ordering},
 };
@@ -381,6 +381,8 @@ pub enum SearchStop {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SearchOutcome {
     pub candidates: BTreeMap<AssetId, Vec<(PathBuf, CandidateFit)>>,
+    /// Another name-matched candidate was omitted at the per-asset limit.
+    pub truncated_candidates: BTreeSet<AssetId>,
     pub scanned: usize,
     /// Directories or entries that could not be read and were skipped.
     pub unreadable: usize,
@@ -392,6 +394,9 @@ pub struct SearchOutcome {
 impl SearchOutcome {
     /// The single matching candidate, when exactly one file matches.
     pub fn unique_match(&self, asset: AssetId) -> Option<&Path> {
+        if self.truncated_candidates.contains(&asset) {
+            return None;
+        }
         let mut matches = self
             .candidates
             .get(&asset)?
@@ -476,6 +481,8 @@ pub fn search_folders(
                 let list = outcome.candidates.entry(item.asset).or_default();
                 if list.len() < limits.max_candidates {
                     list.push((path.clone(), check_candidate(item, &path)));
+                } else {
+                    outcome.truncated_candidates.insert(item.asset);
                 }
             }
         }
@@ -505,17 +512,17 @@ pub fn check_candidate_lists(
         };
         let wanted = item.file_name().to_ascii_lowercase();
         let mut checked = Vec::new();
-        for path in paths
-            .iter()
-            .filter(|path| {
-                path.file_name()
-                    .is_some_and(|name| name.to_string_lossy().to_ascii_lowercase() == wanted)
-            })
-            .take(max_candidates)
-        {
+        for path in paths.iter().filter(|path| {
+            path.file_name()
+                .is_some_and(|name| name.to_string_lossy().to_ascii_lowercase() == wanted)
+        }) {
             if cancel.load(Ordering::Relaxed) {
                 outcome.stopped = Some(SearchStop::Cancelled);
                 return outcome;
+            }
+            if checked.len() == max_candidates {
+                outcome.truncated_candidates.insert(item.asset);
+                break;
             }
             outcome.scanned += 1;
             let fit = check_candidate(item, path);

@@ -87,6 +87,29 @@ fn search_resolves_unique_lists_choices_and_flags_mismatch_without_overwriting_f
 }
 
 #[test]
+fn capped_catalog_candidate_stays_available_for_explicit_selection() {
+    let ids = assets(1);
+    let mut rows = rows(&ids);
+    let offer = CatalogOffer {
+        outcome: SearchOutcome {
+            candidates: BTreeMap::from([(
+                ids[0],
+                vec![("/a/one.wav".into(), CandidateFit::Matches)],
+            )]),
+            truncated_candidates: [ids[0]].into_iter().collect(),
+            ..Default::default()
+        },
+        partial: false,
+    };
+    assert_eq!(offer.counts(&rows), (0, 1));
+    assert_eq!(apply_search(&mut rows, &offer.outcome), 0);
+    assert_eq!(
+        rows[0].resolution,
+        Resolution::Choices(vec!["/a/one.wav".into()])
+    );
+}
+
+#[test]
 fn locate_flags_mismatch_and_applies_relative_mappings_to_unresolved_rows() {
     let ids = assets(3);
     let mut rows = rows(&ids);
