@@ -648,7 +648,7 @@ fn vectorized_peak_scan_and_summary_validation_cover_remainders_and_non_finite_i
 }
 
 #[test]
-fn preview_scans_only_peaks_and_preserves_source_bins_at_converted_lengths() {
+fn preview_scans_peaks_and_rms_and_preserves_source_bins_at_converted_lengths() {
     let cancel = AtomicBool::new(false);
     for stereo in [false, true] {
         let mut frames = vec![[0.25, 0.25]; crate::CANCEL_CHECK_FRAMES + 13];
@@ -664,7 +664,11 @@ fn preview_scans_only_peaks_and_preserves_source_bins_at_converted_lengths() {
             assert_eq!(new.bins, old.bins);
             assert_eq!(new.identical_channels, !stereo);
             assert_eq!(new.source_frames, extent);
-            assert!(new.rms_bins.is_none() && new.samples.is_none());
+            assert!(new.rms_bins.is_some() && new.samples.is_none());
+            assert_eq!(
+                new.rms_bins.as_ref().map(Vec::len),
+                old.rms_bins.as_ref().map(Vec::len)
+            );
         }
         assert!(matches!(
             summarize_preview(&audio, 1, 1, &AtomicBool::new(true)),
@@ -748,4 +752,52 @@ fn peak_builder_completed_bins_grow_monotonically_without_partial_or_fabricated_
     let waveform = builder.finish().unwrap();
     assert_eq!(waveform.bins(), expected.as_slice());
     assert!(!waveform.has_identical_channels());
+}
+
+#[test]
+fn peak_builder_populates_rms_matching_summarize_peaks_and_scales_preview_rms() {
+    let frames: Vec<[f32; 2]> = (0..1_003)
+        .map(|i| {
+            let t = i as f32 * 0.037;
+            [t.sin() * 0.85, (t * 0.5).cos() * 0.4]
+        })
+        .collect();
+    let audio = Audio::new(48_000, frames.clone()).unwrap();
+    let reference = summarize_peaks(&audio, 64).unwrap();
+
+    let mut builder = PeakBuilder::new(frames.len(), frames.len(), 64).unwrap();
+    for chunk in frames.chunks(19) {
+        builder.observe(chunk).unwrap();
+    }
+    let built = builder.finish().unwrap();
+
+    assert_eq!(built.bins(), reference.bins());
+    let built_rms = built
+        .rms_bins()
+        .expect("PeakBuilder must populate rms_bins");
+    let ref_rms = reference
+        .rms_bins()
+        .expect("summarize_peaks must populate rms_bins");
+    assert_eq!(built_rms.len(), ref_rms.len());
+    for (a, b) in built_rms.iter().zip(ref_rms.iter()) {
+        assert!((a[0] - b[0]).abs() <= 1e-6);
+        assert!((a[1] - b[1]).abs() <= 1e-6);
+    }
+    for (s, e) in [(0, 1_003), (0, 17), (100, 350), (980, 1_003)] {
+        let a = built.rms_for_frames(s, e).expect("built rms range");
+        let b = reference.rms_for_frames(s, e).expect("reference rms range");
+        assert!((a[0] - b[0]).abs() <= 1e-5);
+        assert!((a[1] - b[1]).abs() <= 1e-5);
+    }
+
+    // Preview waveforms with playback_frames != original_frames must map RMS queries safely.
+    for extent in [600, 1_003, 1_500] {
+        let preview = summarize_preview(&audio, extent, 64, &AtomicBool::new(false)).unwrap();
+        let full = preview.rms_for_frames(0, extent).expect("full preview rms");
+        let tail = preview
+            .rms_for_frames(extent - 1, extent)
+            .expect("tail preview rms");
+        assert!(full[0] > 0.1 && full[0].is_finite());
+        assert!(tail[0].is_finite() && tail[1].is_finite());
+    }
 }
