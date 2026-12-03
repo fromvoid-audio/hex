@@ -118,6 +118,14 @@ fn routed_session_templates_use_destination_instruments_and_keep_source_occurren
     assert_eq!(prepared.midi_clips().len(), 2);
     assert_eq!(prepared.midi_clip(hidden_local).unwrap().track, a);
     assert!(prepared.midi_clip_for_track(hidden_local, a).is_none());
+    let activity: Vec<_> = prepared
+        .activity_midi_clips()
+        .map(|clip| (clip.id, clip.track))
+        .collect();
+    assert_eq!(
+        activity,
+        [(source_clip, source), (source_clip, a), (source_clip, b)]
+    );
     let destination_work = prepared
         .tracks()
         .iter()
@@ -199,6 +207,14 @@ fn routed_session_templates_use_destination_instruments_and_keep_source_occurren
         PreparedSessionInventory::prepare(editor.project(), table, Some(&reused)).unwrap();
     assert!(restored.midi_clip_for_track(hidden_local, a).is_some());
     assert!(restored.midi_clip_for_track(source_clip, a).is_none());
+    let activity: Vec<_> = restored
+        .activity_midi_clips()
+        .map(|clip| (clip.id, clip.track))
+        .collect();
+    assert_eq!(
+        activity,
+        [(source_clip, source), (hidden_local, a), (hidden_local, b)]
+    );
     // B now resolves to A's local notes when its upstream route is cleared.
     let mut spans = MidiSpanBuffer::default();
     restored
