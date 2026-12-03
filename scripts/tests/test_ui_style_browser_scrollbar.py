@@ -33,6 +33,10 @@ class BrowserScrollbarStyleGuardTests(unittest.TestCase):
                 "crates/hex-ui/src/editor/browser.rs": '.child(self.browser_results(rows, count, cx)) .child(super::clip_name::passive_name_header(name, fill, true))',
                 "crates/hex-ui/src/editor/browser/scrollbar.rs": '.child(list) .child(self.browser_scrollbar(cx))',
                 "crates/hex-ui/src/editor/track_meters.rs": '.child(bar) .child(bars.id(id))',
+                "crates/hex-ui/src/editor/musical_audio_controls.rs": '.child(grid) .child(sliders::grain_row(view, clip_id, grain_ms, cx))',
+                "crates/hex-ui/src/editor/arrangement_audio_panel.rs": '.child(header_toggles)',
+                "crates/hex-ui/src/editor/arrangement_audio_panel/source_view.rs": '.child(divider())',
+                "crates/hex-ui/src/editor/audio_event_editor/view/toolbar.rs": '.child(divider())',
                 "crates/hex-ui/src/editor/tracks.rs": '.child(toggle_button_with_style(label, tooltip, id, style)) .child(framed_clip) .child(super::clip_name::passive_name_header(name, fill, true))',
                 "crates/hex-ui/src/editor/clip_boundary.rs": '.child(paint)',
                 "crates/hex-ui/src/editor/clip_border_ui_test.rs": '.child(super::pixel_backdrop_shell(body, bounds, style, true, selector))',
@@ -62,6 +66,8 @@ class BrowserScrollbarStyleGuardTests(unittest.TestCase):
             baseline = run()
             self.assertEqual(baseline.returncode, 0, baseline.stderr)
             for name, content in [
+                ("editor/musical_audio_controls.rs", '.child(grid).child("Raw caption")'),
+                ("other.rs", '.child(sliders::grain_row(view, clip_id, grain_ms, cx))'),
                 ("editor/render/status_bar.rs", '.child("Raw error")'),
                 ("other.rs", ".child(ctx.button(cx))"),
                 ("other.rs", ".child(stereo_rail)"),
