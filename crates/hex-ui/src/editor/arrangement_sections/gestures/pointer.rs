@@ -925,13 +925,16 @@ impl EditorView {
         let Some(state) = self.state.as_ref() else {
             return true;
         };
-        g.display = Display {
-            markers: state
+        let canonical_markers = || {
+            state
                 .project
                 .arrangement_sections()
                 .iter()
                 .map(Marker::from)
-                .collect(),
+                .collect()
+        };
+        g.display = Display {
+            markers: Vec::new(),
             tempo: state.project.shared_tempo_map(),
             pointer_hover: None,
             held: [None; 2],
@@ -980,6 +983,7 @@ impl EditorView {
                 {
                     let delta = i128::from(beat.raw()) - i128::from(g.anchor.raw());
                     let Ok(start) = u64::try_from(i128::from(marker.start.raw()) + delta) else {
+                        g.display.markers = canonical_markers();
                         self.sections.gesture = Some(g);
                         return true;
                     };
@@ -1085,6 +1089,7 @@ impl EditorView {
                 }
             }
             Mode::Paint => {
+                g.display.markers = canonical_markers();
                 let minimum = self
                     .snap_grid
                     .with_platform_modifier(free)
@@ -1129,6 +1134,9 @@ impl EditorView {
                     });
                 }
             }
+        }
+        if g.command.is_none() && !matches!(g.mode, Mode::Paint) {
+            g.display.markers = canonical_markers();
         }
         g.display.pointer_hover = g
             .display
