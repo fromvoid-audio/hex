@@ -1147,7 +1147,7 @@ fn coarse_arranger_bins_keep_narrow_stereo_peaks_silence_and_dc() {
             geometry.columns <= MAX_WAVEFORM_ENVELOPE_POINTS,
             "overview exceeded shared waveform point budget"
         );
-        for column in 0..geometry.columns / 2 {
+        for column in 0..geometry.columns {
             let start = grid.start + column as u64 * step;
             let end = start.saturating_add(step).min(frames);
             // Independent linear scan of the documented disjoint source
@@ -1177,19 +1177,18 @@ fn coarse_arranger_bins_keep_narrow_stereo_peaks_silence_and_dc() {
             for (channel, peak) in expected.iter().enumerate() {
                 let outline = &geometry.channels[channel].outline;
                 let center = 34.0 + channel as f32 * 40.0 + 20.0;
-                for edge in [column * 2, column * 2 + 1] {
-                    assert!(
-                        (f32::from(outline[edge].y) - (center - peak.max * 17.6)).abs() < 0.0001,
-                        "{kind} upper peak lost"
-                    );
-                    assert!(
-                        (f32::from(outline[edge + geometry.columns].y)
-                            - (center - peak.min * 17.6))
-                            .abs()
-                            < 0.0001,
-                        "{kind} lower peak lost"
-                    );
-                }
+                let amp = 40.0 * 0.47;
+                // Peak extrema must never be lost (adjacent-column stitching may
+                // only expand toward the previous column, never shrink a peak).
+                assert!(
+                    f32::from(outline[column].y) <= (center - peak.max * amp) + 0.001,
+                    "{kind} upper peak lost at column {column}"
+                );
+                assert!(
+                    f32::from(outline[column + geometry.columns].y)
+                        >= (center - peak.min * amp) - 0.001,
+                    "{kind} lower peak lost at column {column}"
+                );
             }
         }
     }
@@ -1229,22 +1228,20 @@ fn coarse_peak_remains_visible_inside_a_clip_narrower_than_a_bin() {
         Some(grid),
     )
     .unwrap();
-    let middle = left + width * 0.5;
     let outline = &geometry.channels[0].outline;
-    let visible_peak = (0..geometry.columns.saturating_sub(1)).any(|i| {
-        let a = outline[i];
-        let b = outline[i + 1];
-        f32::from(a.x) <= middle
-            && middle <= f32::from(b.x)
-            && f32::from(b.x) > f32::from(a.x)
-            && (f32::from(a.y) - 36.4).abs() < 0.0001
-            && (f32::from(b.y) - 36.4).abs() < 0.0001
-            && (f32::from(outline[i + geometry.columns].y) - 71.6).abs() < 0.0001
-            && (f32::from(outline[i + geometry.columns + 1].y) - 71.6).abs() < 0.0001
+    let amp = 40.0 * 0.47;
+    let expected_top = 54.0 - amp;
+    let expected_bottom = 54.0 + amp;
+    let visible_peak = (0..geometry.columns).any(|i| {
+        let x = f32::from(outline[i].x);
+        x >= left - 1.0
+            && x <= left + width + 1.0
+            && (f32::from(outline[i].y) - expected_top).abs() < 0.001
+            && (f32::from(outline[i + geometry.columns].y) - expected_bottom).abs() < 0.001
     });
     assert!(
         visible_peak,
-        "clip masking hid a narrow transient between bin centers"
+        "clip masking hid a narrow transient inside the clip bounds"
     );
 }
 
@@ -1381,14 +1378,14 @@ fn coarse_waveforms_translate_without_resampling_during_pan() {
         let first = first.saturating_sub(1);
         std::array::from_fn::<_, 2, _>(|channel| {
             let outline = &geometry.channels[channel].outline;
-            (0..geometry.columns / 2)
+            (0..geometry.columns)
                 .map(|i| {
                     (
                         grid.start + (first + i) as u64 * step,
                         (
-                            f32::from(outline[i * 2].x),
-                            f32::from(outline[i * 2].y).to_bits(),
-                            f32::from(outline[i * 2 + geometry.columns].y).to_bits(),
+                            f32::from(outline[i].x),
+                            f32::from(outline[i].y).to_bits(),
+                            f32::from(outline[i + geometry.columns].y).to_bits(),
                         ),
                     )
                 })
@@ -2690,7 +2687,7 @@ fn zero_line_quad_is_present_in_binned_and_fine_modes_and_compact_rows_sum_stere
     assert!(compact.display.channels()[0].zero_guide().is_some());
     // Column 0 has L=+0.8, R=-0.2 -> union max=+0.8, min=-0.2!
     let center = 20.0 + f32::from(short.size.height) * 0.5;
-    let amplitude = (f32::from(short.size.height) * 0.44).max(0.5);
+    let amplitude = (f32::from(short.size.height) * 0.47).max(0.5);
     let (expected_top, expected_bottom) = peak_vertical_bounds(
         CachedPeak {
             min: -0.2,
@@ -2816,4 +2813,167 @@ fn transient_fade_preview_uses_single_slot_without_evicting_other_clips_and_grad
         &committed_a,
         &paint_clip(&clip_a, final_fade, false)
     ));
+}
+
+#[cfg(all(test, not(feature = "ui-test-support")))]
+#[test]
+fn binned_mode_uses_one_center_vertex_per_bin_and_preserves_single_bin_span() {
+    let audio = hex_engine::Audio::new(
+        48_000,
+        vec![[0.7, 0.7], [-0.5, -0.5], [0.8, 0.8], [-0.6, -0.6]],
+    )
+    .unwrap();
+    let source = Arc::new(hex_media::waveform::summarize(&audio, 4).unwrap());
+    let mapping = WaveformMapping::Source { timeline_origin: 0 };
+    let bounds = Bounds::new(point(px(10.0), px(20.0)), size(px(200.0), px(80.0)));
+
+    // Multi-bin span: 1 center vertex per bin (outline holds maxima + minima).
+    let grid = WaveformGrid {
+        start: 0,
+        end: 4,
+        left: 10.0,
+        width: 200.0,
+        columns: 4,
+        binned: true,
+    };
+    let multi = prepare_waveform_geometry(&source, &mapping, 0, 4, bounds, 4, Some(grid)).unwrap();
+    assert_eq!(multi.columns, 4);
+    assert_eq!(multi.channels[0].outline.len(), 8);
+    assert!((f32::from(multi.channels[0].outline[0].x) - 35.0).abs() < 1e-3);
+    assert!((f32::from(multi.channels[0].outline[3].x) - 185.0).abs() < 1e-3);
+
+    // Single-bin span: emits both edges [left, right] so a 1-bin clip still has area.
+    let single_grid = WaveformGrid {
+        start: 0,
+        end: 4,
+        left: 10.0,
+        width: 20.0,
+        columns: 1,
+        binned: true,
+    };
+    let single =
+        prepare_waveform_geometry(&source, &mapping, 0, 4, bounds, 1, Some(single_grid)).unwrap();
+    assert_eq!(single.columns, 2);
+    assert_eq!(single.channels[0].outline.len(), 4);
+    assert!((f32::from(single.channels[0].outline[0].x) - 10.0).abs() < 1e-3);
+    assert!((f32::from(single.channels[0].outline[1].x) - 30.0).abs() < 1e-3);
+}
+
+#[cfg(all(test, not(feature = "ui-test-support")))]
+#[test]
+fn vertical_continuity_bridges_disjoint_transient_jumps_without_inflating_silence() {
+    // 6 single-sample columns: silent, silent, sharp +0.9, sharp -0.9, silent, silent.
+    let audio = hex_engine::Audio::new(
+        48_000,
+        vec![
+            [0.0, 0.0],
+            [0.0, 0.0],
+            [0.9, 0.9],
+            [-0.9, -0.9],
+            [0.0, 0.0],
+            [0.0, 0.0],
+        ],
+    )
+    .unwrap();
+    let source = Arc::new(hex_media::waveform::summarize(&audio, 6).unwrap());
+    let mapping = WaveformMapping::Source { timeline_origin: 0 };
+    let bounds = Bounds::new(point(px(0.0), px(0.0)), size(px(120.0), px(100.0)));
+    let grid = WaveformGrid {
+        start: 0,
+        end: 6,
+        left: 0.0,
+        width: 120.0,
+        columns: 6,
+        binned: false,
+    };
+    let geom = prepare_waveform_geometry_with_scale(
+        &source,
+        &WaveformGeometryRequest {
+            mapping: &mapping,
+            amplitude_scale: WaveformAmplitudeScale::Linear,
+            vertical_zoom: WaveformVerticalZoom::UNITY,
+            visible_start: 0,
+            visible_end: 6,
+            bounds,
+            scale: 2.0,
+            columns: 6,
+            grid: Some(grid),
+        },
+    )
+    .unwrap();
+    let outline = &geom.channels[0].outline;
+    let n = 6;
+    assert_eq!(outline.len(), n * 2);
+    let top = |col: usize| f32::from(outline[col].y);
+    let bottom = |col: usize| f32::from(outline[n + col].y);
+    let center = 50.0_f32;
+    // Flat silent columns remain on the centerline without artificial inflation.
+    assert!((top(0) - center).abs() < 1e-3 && (bottom(0) - center).abs() < 1e-3);
+    assert!((top(5) - center).abs() < 1e-3 && (bottom(5) - center).abs() < 1e-3);
+    // The sharp +0.9 -> -0.9 jump is vertically continuous (no gap between column 2 and column 3).
+    assert!(top(2) < 10.0, "positive peak should reach near top");
+    assert!(bottom(3) > 90.0, "negative peak should reach near bottom");
+    assert!(
+        top(3) <= bottom(2) + 1e-3,
+        "column 3 top ({}) must bridge up to column 2 bottom ({})",
+        top(3),
+        bottom(2)
+    );
+}
+
+#[cfg(all(test, not(feature = "ui-test-support")))]
+#[test]
+fn deep_zoom_renders_exact_subpixel_sample_polyline_without_stairstepping() {
+    let audio = hex_engine::Audio::new(
+        48_000,
+        vec![
+            [0.0, 0.0],
+            [0.5, -0.25],
+            [1.0, -0.5],
+            [0.0, 0.0],
+            [-1.0, 0.5],
+            [-0.5, 0.25],
+            [0.0, 0.0],
+            [0.25, -0.75],
+        ],
+    )
+    .unwrap();
+    let source = Arc::new(hex_media::waveform::summarize(&audio, 8).unwrap());
+    let mapping = WaveformMapping::Source { timeline_origin: 0 };
+    // 8 samples across 400 logical px at 2x Retina = 100 physical px/sample (800 columns).
+    let bounds = Bounds::new(point(px(20.0), px(10.0)), size(px(400.0), px(80.0)));
+    let grid = WaveformGrid {
+        start: 0,
+        end: 8,
+        left: 20.0,
+        width: 400.0,
+        columns: 800,
+        binned: false,
+    };
+    let geom = prepare_waveform_geometry_with_scale(
+        &source,
+        &WaveformGeometryRequest {
+            mapping: &mapping,
+            amplitude_scale: WaveformAmplitudeScale::Linear,
+            vertical_zoom: WaveformVerticalZoom::UNITY,
+            visible_start: 0,
+            visible_end: 8,
+            bounds,
+            scale: 2.0,
+            columns: 800,
+            grid: Some(grid),
+        },
+    )
+    .unwrap();
+    // Emits exactly 8 sample vertices (not 800 stairstepped pixel columns).
+    assert_eq!(geom.columns, 8);
+    assert_eq!(geom.display.channels().len(), 2);
+    assert_eq!(geom.channels[0].outline.len(), 16);
+    for sample in 0..8 {
+        let expected_x = 20.0 + (sample as f32 + 0.5) * 400.0 / 8.0;
+        assert!(
+            (f32::from(geom.channels[0].outline[sample].x) - expected_x).abs() < 1e-3,
+            "sample {sample} X mismatch"
+        );
+    }
 }

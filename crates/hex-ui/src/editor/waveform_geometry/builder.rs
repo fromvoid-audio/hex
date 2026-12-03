@@ -45,9 +45,10 @@ impl WaveformLayout {
             .min(grid.columns as u128) as usize;
         let first = first.saturating_sub(1);
         let last = last.saturating_add(1).min(grid.columns);
-        let point_count =
-            last.saturating_sub(first)
-                .checked_mul(if grid.binned { 2 } else { 1 })?;
+        let span = last.saturating_sub(first);
+        // Binned mode uses 1 center vertex per bin (2 edge vertices only when a
+        // tiny span has 1 bin so the filled band still has non-zero width).
+        let point_count = if grid.binned && span == 1 { 2 } else { span };
         if point_count > MAX_WAVEFORM_ENVELOPE_POINTS {
             return None;
         }
@@ -162,6 +163,241 @@ pub(in crate::editor) fn prepare_waveform_geometry_with_scale(
         None,
         overrange,
     )
+}
+
+const WAVEFORM_AMPLITUDE_RATIO: f32 = 0.47;
+
+/// Try rendering deep close-zoom views (`>= 1.5` physical pixels per sample) as
+/// a continuous per-sample polyline using exact retained PCM, avoiding blocky
+/// sample-repeat stairsteps across multiple pixels.
+#[allow(clippy::too_many_arguments)]
+fn try_build_sample_trace_geometry(
+    waveform: &CachedWaveform,
+    request: &WaveformGeometryRequest<'_>,
+    layout: WaveformLayout,
+    overrange: &WaveformOverrange,
+    single_lane: bool,
+    lane_count: usize,
+    gain: f32,
+    clip_fade: Option<(u64, u64, hex_project::ClipFade)>,
+) -> Option<WaveformGeometry> {
+    let WaveformLayout { grid, frames, .. } = layout;
+    if grid.binned {
+        return None;
+    }
+    if single_lane && !waveform.has_identical_channels() {
+        return None;
+    }
+    let scale = request.scale.max(1.0);
+    let pixels_per_sample = (grid.width * scale) / frames as f32;
+    if !pixels_per_sample.is_finite() || pixels_per_sample < 1.5 || (grid.columns as u64) <= frames
+    {
+        return None;
+    }
+    let sample_start = request.visible_start.saturating_sub(1).max(grid.start);
+    let sample_end = request.visible_end.saturating_add(1).min(grid.end);
+    let sample_count = usize::try_from(sample_end.checked_sub(sample_start)?).ok()?;
+    if !(2..=MAX_WAVEFORM_ENVELOPE_POINTS).contains(&sample_count) {
+        return None;
+    }
+    // Collect exact per-frame stereo samples for supported direct mappings.
+    let mut frames_pcm: Vec<(u64, [f32; 2])> = Vec::with_capacity(sample_count);
+    match request.mapping {
+        WaveformMapping::Source { timeline_origin }
+        | WaveformMapping::GainedSource {
+            timeline_origin, ..
+        } => {
+            let src_start = usize::try_from(sample_start.checked_sub(*timeline_origin)?).ok()?;
+            let src_end = usize::try_from(sample_end.checked_sub(*timeline_origin)?).ok()?;
+            let slice = waveform.bounded_samples(src_start..src_end, sample_count)?;
+            for (i, &sample) in slice.iter().enumerate() {
+                frames_pcm.push((sample_start + i as u64, sample));
+            }
+        }
+        WaveformMapping::Prepared {
+            timeline_origin,
+            root_offset,
+            ..
+        } => {
+            let translation = i128::from(*root_offset) - i128::from(*timeline_origin);
+            let available = waveform.source_frames() as i128;
+            let raw_start = i128::from(sample_start) + translation;
+            let raw_end = i128::from(sample_end) + translation;
+            let clamped_start = raw_start.clamp(0, available) as usize;
+            let clamped_end = raw_end.clamp(0, available) as usize;
+            let slice = if clamped_start < clamped_end {
+                waveform.bounded_samples(clamped_start..clamped_end, sample_count)?
+            } else {
+                return None;
+            };
+            for offset in 0..sample_count {
+                let t = sample_start + offset as u64;
+                let idx = i128::from(t) + translation;
+                let sample = if idx >= clamped_start as i128 && idx < clamped_end as i128 {
+                    slice[(idx as usize) - clamped_start]
+                } else {
+                    [0.0, 0.0]
+                };
+                frames_pcm.push((t, sample));
+            }
+        }
+        WaveformMapping::Clip {
+            clip,
+            timeline_origin,
+            ..
+        } => {
+            if clip.audio_edit().is_some() {
+                return None;
+            }
+            let runs = super::super::waveform_source::timeline_source_runs_at(
+                clip,
+                *timeline_origin,
+                sample_start..sample_end,
+                waveform.source_frames(),
+                sample_count,
+            )?;
+            let mut cursor = sample_start;
+            let mut has_any_pcm = false;
+            for (timeline_run, source_run) in runs {
+                while cursor < timeline_run.start {
+                    frames_pcm.push((cursor, [0.0, 0.0]));
+                    cursor += 1;
+                }
+                let slice = waveform.bounded_samples(source_run, sample_count)?;
+                has_any_pcm = true;
+                for (i, &sample) in slice.iter().enumerate() {
+                    frames_pcm.push((timeline_run.start + i as u64, sample));
+                }
+                cursor = timeline_run.end;
+            }
+            if !has_any_pcm {
+                return None;
+            }
+            while cursor < sample_end {
+                frames_pcm.push((cursor, [0.0, 0.0]));
+                cursor += 1;
+            }
+        }
+        _ => return None,
+    }
+    if frames_pcm.len() < 2 {
+        return None;
+    }
+
+    let bounds = request.bounds;
+    let height = f32::from(bounds.size.height);
+    let y = bounds.origin.y;
+    let guide_left = bounds.origin.x;
+    let guide_right = bounds.origin.x + bounds.size.width;
+    let step_px = grid.width / frames as f32;
+    let half_step = step_px * 0.5;
+    let show_overrange =
+        request.mapping.can_prove_overrange() && matches!(overrange, WaveformOverrange::Ready(_));
+
+    let mut channels = Vec::with_capacity(lane_count);
+    #[cfg(test)]
+    let mut outlines = std::array::from_fn(|_| WaveformChannelGeometry {
+        outline: Vec::new(),
+    });
+    for lane in 0..lane_count {
+        let band_height = if single_lane { height } else { height * 0.5 };
+        let band_top = band_height * lane as f32;
+        let center = band_top + band_height * 0.5;
+        let amplitude = (band_height * WAVEFORM_AMPLITUDE_RATIO).max(0.5);
+        let mut points = Vec::with_capacity(frames_pcm.len());
+        let mut overrange_spans = Vec::new();
+        let (over_top, over_bottom) = peak_vertical_bounds(
+            CachedPeak {
+                min: -1.0,
+                max: 1.0,
+            },
+            center,
+            amplitude,
+            request.amplitude_scale,
+        );
+        for &(t, raw_sample) in &frames_pcm {
+            let fade_gain = match clip_fade {
+                Some((clip_start, clip_end, fade)) => {
+                    if t >= clip_start && t < clip_end {
+                        fade.gain_at(t - clip_start)
+                    } else {
+                        0.0
+                    }
+                }
+                None => 1.0,
+            };
+            let v = raw_sample[lane] * gain * fade_gain;
+            let (top, _) = peak_vertical_bounds_with_zoom(
+                CachedPeak { min: v, max: v },
+                center,
+                amplitude,
+                request.amplitude_scale,
+                request.vertical_zoom,
+            );
+            let x = (f64::from(grid.left)
+                + ((t - grid.start) as f64 + 0.5) / frames as f64 * f64::from(grid.width))
+                as f32;
+            points.push(point(px(x), y + px(top)));
+            if show_overrange {
+                if v > 1.0 {
+                    overrange_spans.push([
+                        point(px(x - half_step), y + px(over_top)),
+                        point(px(x + half_step), y + px(over_top)),
+                    ]);
+                }
+                if v < -1.0 {
+                    overrange_spans.push([
+                        point(px(x - half_step), y + px(over_bottom)),
+                        point(px(x + half_step), y + px(over_bottom)),
+                    ]);
+                }
+            }
+        }
+        let guide_y = y + px(center);
+        let display = WaveformChannel::new(
+            WaveformEnvelope {
+                upper: &points,
+                lower: &points,
+                mode: WaveformEnvelopeMode::Trace,
+                trace_width: px(1.0),
+                centerline: (guide_right > guide_left).then_some(WaveformStroke {
+                    points: [point(guide_left, guide_y), point(guide_right, guide_y)],
+                    width: px(1.0),
+                }),
+            },
+            std::iter::empty(),
+        )?;
+        let display = if !overrange_spans.is_empty() {
+            display.with_overrange_markers(overrange_spans, px(1.0))?
+        } else {
+            display
+        };
+        channels.push(display);
+        #[cfg(test)]
+        {
+            outlines[lane] = WaveformChannelGeometry {
+                outline: points
+                    .iter()
+                    .copied()
+                    .chain(points.iter().copied())
+                    .collect(),
+            };
+        }
+    }
+    let display = if single_lane {
+        hex_widgets::WaveformGeometry::mono(channels.into_iter().next()?)
+    } else {
+        hex_widgets::WaveformGeometry::stereo(channels.try_into().ok()?)
+    };
+    Some(WaveformGeometry {
+        display,
+        #[cfg(test)]
+        overrange: overrange.clone(),
+        overrange_input: overrange.clone(),
+        #[cfg(test)]
+        channels: outlines,
+        columns: frames_pcm.len(),
+    })
 }
 
 pub(in crate::editor) fn build_waveform_geometry(
@@ -480,6 +716,20 @@ pub(in crate::editor) fn build_waveform_geometry(
     let single_lane = !force_stereo
         && (height < crate::theme::WAVEFORM_STEREO_MIN_HEIGHT || waveform.has_identical_channels());
     let lane_count = if single_lane { 1 } else { 2 };
+    if local_pitch.is_none()
+        && let Some(trace_geometry) = try_build_sample_trace_geometry(
+            waveform,
+            request,
+            layout,
+            &overrange,
+            single_lane,
+            lane_count,
+            gain,
+            clip_fade,
+        )
+    {
+        return Some(trace_geometry);
+    }
     let mut channels = Vec::with_capacity(lane_count);
     #[cfg(test)]
     let mut outlines = std::array::from_fn(|_| WaveformChannelGeometry {
@@ -490,16 +740,16 @@ pub(in crate::editor) fn build_waveform_geometry(
     } else {
         (bounds.origin.x, bounds.origin.x + bounds.size.width)
     };
+    let min_stroke = 1.0 / request.scale.max(1.0);
     for lane in 0..lane_count {
         let band_height = if single_lane { height } else { height * 0.5 };
         let band_top = band_height * lane as f32;
+        let band_bottom = band_top + band_height;
         let center = band_top + band_height * 0.5;
-        let amplitude = (band_height * 0.44).max(0.5);
-        let mut maxima = Vec::with_capacity(point_count);
-        let mut minima = Vec::with_capacity(point_count);
-        let mut rms_upper = Vec::with_capacity(if has_any_rms { point_count } else { 0 });
-        let mut rms_lower = Vec::with_capacity(if has_any_rms { point_count } else { 0 });
-        for (column, peaks) in stereo_peaks.iter().enumerate() {
+        let amplitude = (band_height * WAVEFORM_AMPLITUDE_RATIO).max(0.5);
+        let mut column_spans: Vec<(f32, f32, bool)> = Vec::with_capacity(stereo_peaks.len());
+        let mut prev_raw: Option<(f32, f32)> = None;
+        for peaks in &stereo_peaks {
             let peak = if single_lane {
                 CachedPeak {
                     min: peaks[0].min.min(peaks[1].min),
@@ -508,13 +758,42 @@ pub(in crate::editor) fn build_waveform_geometry(
             } else {
                 peaks[lane]
             };
-            let (top, bottom) = peak_vertical_bounds_with_zoom(
+            let (raw_top, raw_bottom) = peak_vertical_bounds_with_zoom(
                 peak,
                 center,
                 amplitude,
                 amplitude_scale,
                 vertical_zoom,
             );
+            let mut top = raw_top;
+            let mut bottom = raw_bottom;
+            // Stitch adjacent vertically disjoint columns so fast transients and
+            // steep slopes stay unbroken without overshooting either peak.
+            if let Some((prev_top, prev_bottom)) = prev_raw {
+                if top > prev_bottom {
+                    top = prev_bottom;
+                } else if bottom < prev_top {
+                    bottom = prev_top;
+                }
+            }
+            prev_raw = Some((raw_top, raw_bottom));
+            let non_silent = raw_top != raw_bottom || (raw_top - center).abs() > 0.001;
+            column_spans.push((top, bottom, non_silent));
+        }
+        let has_area = column_spans
+            .iter()
+            .any(|&(top, bottom, _)| (bottom - top).abs() >= 0.5);
+        let mut maxima = Vec::with_capacity(point_count);
+        let mut minima = Vec::with_capacity(point_count);
+        let mut rms_upper = Vec::with_capacity(if has_any_rms { point_count } else { 0 });
+        let mut rms_lower = Vec::with_capacity(if has_any_rms { point_count } else { 0 });
+        for (column, &(mut top, mut bottom, non_silent)) in column_spans.iter().enumerate() {
+            if has_area && non_silent && (bottom - top) < min_stroke {
+                let mid = (top + bottom) * 0.5;
+                let half = min_stroke * 0.5;
+                top = (mid - half).max(band_top);
+                bottom = (mid + half).min(band_bottom);
+            }
             let rms_bounds = has_any_rms.then(|| {
                 let rms_val = stereo_rms[column].map_or(0.0, |rms| {
                     if single_lane {
@@ -535,11 +814,26 @@ pub(in crate::editor) fn build_waveform_geometry(
                 )
             });
             if grid.binned {
-                for edge in [column, column + 1] {
+                if stereo_peaks.len() == 1 {
+                    for edge in [0, 1] {
+                        let x = if let Some(pitch) = local_pitch {
+                            edge as f32 * pitch
+                        } else {
+                            grid.left + (first + edge) as f32 * grid.width / grid.columns as f32
+                        };
+                        maxima.push(point(px(x), y + px(top)));
+                        minima.push(point(px(x), y + px(bottom)));
+                        if let Some((r_top, r_bottom)) = rms_bounds {
+                            rms_upper.push(point(px(x), y + px(r_top)));
+                            rms_lower.push(point(px(x), y + px(r_bottom)));
+                        }
+                    }
+                } else {
                     let x = if let Some(pitch) = local_pitch {
-                        edge as f32 * pitch
+                        (column as f32 + 0.5) * pitch
                     } else {
-                        grid.left + (first + edge) as f32 * grid.width / grid.columns as f32
+                        grid.left
+                            + ((first + column) as f32 + 0.5) * grid.width / grid.columns as f32
                     };
                     maxima.push(point(px(x), y + px(top)));
                     minima.push(point(px(x), y + px(bottom)));
@@ -560,10 +854,6 @@ pub(in crate::editor) fn build_waveform_geometry(
             }
         }
 
-        let has_area = maxima
-            .iter()
-            .zip(&minima)
-            .any(|(maximum, minimum)| (f32::from(maximum.y - minimum.y)).abs() >= 0.5);
         let guide_y = y + px(center);
         let display = WaveformChannel::new(
             WaveformEnvelope {
