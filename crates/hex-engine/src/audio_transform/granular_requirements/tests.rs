@@ -140,6 +140,17 @@ fn complete_roots_survive_catalog_rebinding_copy_and_cancellation() {
         )
         .unwrap();
         let original = requirement.metadata_for(&raw).unwrap();
+        assert_eq!(
+            original,
+            *streamed_granular_root(
+                &raw,
+                editor.project().clip(clip).unwrap().audio_edit().unwrap(),
+                editor.project().tempo_map(),
+                &cancel
+            )
+            .unwrap()
+            .metadata()
+        );
         assert_ne!(original.key(), expected.metadata().key());
         assert_eq!(
             requirement.metadata_for(&next).unwrap(),
