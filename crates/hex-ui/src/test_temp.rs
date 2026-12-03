@@ -111,3 +111,20 @@ impl Drop for TestTempFile {
         let _ = fs::remove_file(&self.0);
     }
 }
+
+pub(crate) fn write_silent_pcm16_wav(path: &std::path::Path, frames: u32) {
+    let mut bytes = Vec::from(*b"RIFF");
+    bytes.extend_from_slice(&(36 + frames * 2).to_le_bytes());
+    bytes.extend_from_slice(b"WAVEfmt ");
+    bytes.extend_from_slice(&16u32.to_le_bytes());
+    bytes.extend_from_slice(&1u16.to_le_bytes());
+    bytes.extend_from_slice(&1u16.to_le_bytes());
+    bytes.extend_from_slice(&48_000u32.to_le_bytes());
+    bytes.extend_from_slice(&96_000u32.to_le_bytes());
+    bytes.extend_from_slice(&2u16.to_le_bytes());
+    bytes.extend_from_slice(&16u16.to_le_bytes());
+    bytes.extend_from_slice(b"data");
+    bytes.extend_from_slice(&(frames * 2).to_le_bytes());
+    bytes.resize(bytes.len() + frames as usize * 2, 0);
+    std::fs::write(path, bytes).unwrap();
+}
