@@ -237,13 +237,24 @@ pub(crate) fn duplicate_console(
         .iter()
         .position(|item| item.id == scene)
         .ok_or(Invalid("scene no longer exists"))?;
-    let destination = project
-        .session
-        .scenes
-        .iter()
-        .skip(index + 1)
-        .find(|item| project.session_cell(track, item.id).is_none())
-        .map(|item| item.id);
+    let later = &project.session.scenes[index + 1..];
+    let destination = if later.is_empty() {
+        None
+    } else {
+        // Scene order is editable. Scan this track's occupied slots once, then
+        // choose the first vacancy in display order, including past stop cells.
+        let occupied: BTreeSet<_> = project
+            .session
+            .cells
+            .iter()
+            .filter(|cell| cell.track == track)
+            .map(|cell| cell.scene)
+            .collect();
+        later
+            .iter()
+            .find(|scene| !occupied.contains(&scene.id))
+            .map(|scene| scene.id)
+    };
     let destination = match destination {
         Some(scene) => scene,
         None => match project.apply(Command::AddScene {
