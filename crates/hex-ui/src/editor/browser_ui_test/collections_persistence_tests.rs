@@ -24,6 +24,56 @@ fn minimal_wav() -> Vec<u8> {
 }
 
 #[gpui::test]
+fn collection_tooltip_counts_only_on_hover_and_tracks_scan_availability(cx: &mut TestAppContext) {
+    let dir = PreferencesTestDirectory::new();
+    let config = dir.0.join("browser.json");
+    let recent = dir.0.join("recent.json");
+    let samples = dir.0.join("icon-home").join("Music");
+    std::fs::create_dir_all(&samples).unwrap();
+    let kick = samples.join("kick.wav");
+    std::fs::write(&kick, minimal_wav()).unwrap();
+    let (handle, editor) = place_icon_preferences_window(cx, &dir, &config, &recent);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+    editor.update(&mut visual, |view, cx| {
+        view.toggle_sample_collection(&kick, "favorites", cx)
+            .unwrap();
+        cx.notify();
+    });
+    visual.run_until_parked();
+    let row = visual.debug_bounds("browser-collection-0").unwrap();
+    editor.read_with(&visual, |view, _| {
+        assert!(
+            !view
+                .browser
+                .samples
+                .has_cached_collection_counts("favorites")
+        );
+    });
+    visual.simulate_mouse_move(row.center(), None, Modifiers::default());
+    visual.run_until_parked();
+    visual
+        .executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("identification-tooltip").is_some());
+    editor.read_with(&visual, |view, _| {
+        assert!(
+            view.browser
+                .samples
+                .has_cached_collection_counts("favorites")
+        );
+        assert_eq!(view.collection_item_counts(0), (1, 0));
+    });
+    std::fs::remove_file(kick).unwrap();
+    editor.update(&mut visual, |view, cx| view.refresh_sample_catalog(cx));
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(view.collection_item_counts(0), (0, 1))
+    });
+}
+
+#[gpui::test]
 fn collections_membership_filtering_crud_and_missing_media_round_trip(cx: &mut TestAppContext) {
     cx.update(crate::editor::bind_editor_keys);
     let dir = PreferencesTestDirectory::new();
