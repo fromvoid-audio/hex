@@ -23,6 +23,9 @@ impl NumericControl {
         new_text: &str,
         cx: &mut Context<Self>,
     ) -> Option<Range<usize>> {
+        if !self.is_editing() || range.as_ref().is_some_and(|r| r.start > r.end) {
+            return None;
+        }
         self.caret_activity = self.caret_activity.wrapping_add(1);
         cx.notify();
         self.invalidate_text_pointer_selection();
@@ -96,6 +99,9 @@ impl EntityInputHandler for NumericControl {
     }
 
     fn unmark_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        if !self.is_editing() {
+            return;
+        }
         self.caret_activity = self.caret_activity.wrapping_add(1);
         cx.notify();
         self.marked = None;
@@ -123,6 +129,9 @@ impl EntityInputHandler for NumericControl {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if new_selected.as_ref().is_some_and(|r| r.start > r.end) {
+            return;
+        }
         let Some(inserted) = self.replace_draft(range, new_text, cx) else {
             return;
         };
@@ -439,6 +448,60 @@ mod tests {
     use super::selection_tint;
     use crate::ControlStyle;
     use gpui::EntityInputHandler;
+
+    #[gpui::test]
+    fn native_updates_after_finish_leave_the_numeric_readout_closed(cx: &mut gpui::TestAppContext) {
+        let (handle, control) =
+            crate::tests::open_numeric_control(cx, crate::NumericControlKind::Knob);
+        let mut visual = gpui::VisualTestContext::from_window(handle, cx);
+        visual.run_until_parked();
+        let field = visual.debug_bounds("test-control-value").unwrap().center();
+        visual.simulate_click(field, gpui::Modifiers::default());
+        visual.update(|window, cx| {
+            control.update(cx, |control, cx| {
+                control.finish_edit(cx).unwrap();
+                let closed = control.display_text().to_owned();
+                control.replace_and_mark_text_in_range(None, "12345", None, window, cx);
+                control.replace_text_in_range(None, "7", window, cx);
+                assert_eq!(control.display_text(), closed);
+                assert_eq!(control.marked_text_range(window, cx), None);
+                assert!(!control.is_editing());
+            });
+        });
+        visual.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn invalid_native_ranges_preserve_the_selected_numeric_composition(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (handle, control) =
+            crate::tests::open_numeric_control(cx, crate::NumericControlKind::Knob);
+        let mut visual = gpui::VisualTestContext::from_window(handle, cx);
+        visual.run_until_parked();
+        let field = visual.debug_bounds("test-control-value").unwrap().center();
+        visual.simulate_click(field, gpui::Modifiers::default());
+        visual.update(|window, cx| {
+            control.update(cx, |control, cx| {
+                control.replace_and_mark_text_in_range(None, "0.5", Some(2..3), window, cx);
+                let reversed = std::ops::Range { start: 99, end: 98 };
+                control.replace_text_in_range(Some(reversed.clone()), "9", window, cx);
+                control.replace_and_mark_text_in_range(None, "6", Some(reversed), window, cx);
+                assert_eq!(control.display_text(), "0.5");
+                assert_eq!(control.marked_text_range(window, cx), Some(0..3));
+                assert_eq!(
+                    control
+                        .selected_text_range(false, window, cx)
+                        .unwrap()
+                        .range,
+                    2..3
+                );
+                control.replace_text_in_range(None, "0.6", window, cx);
+                control.finish_edit(cx).unwrap();
+                assert_eq!(control.value(), 0.6);
+            });
+        });
+    }
 
     #[gpui::test]
     fn numeric_composition_remains_provisional_until_confirmed(cx: &mut gpui::TestAppContext) {
