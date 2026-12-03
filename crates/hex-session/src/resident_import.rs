@@ -41,7 +41,7 @@ pub(crate) fn decode_resident_import_with_frame_limit(
         {
             hex_media::ImportError::LimitExceeded("remaining resident audio frames")
         }
-        hex_media::ImportError::LimitExceeded(_) => {
+        hex_media::ImportError::LimitExceeded("input bytes" | "decoded frames") => {
             hex_media::ImportError::LimitExceeded(RESIDENT_ONLY_LIMIT)
         }
         other => other,
