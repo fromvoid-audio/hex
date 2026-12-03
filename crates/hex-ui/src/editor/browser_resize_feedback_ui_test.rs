@@ -35,6 +35,14 @@ fn palette(role: crate::theme::PaletteRole) -> gpui::Background {
     gpui::rgb(crate::theme::color(role)).into()
 }
 
+fn idle_paint(selector: &str) -> gpui::Background {
+    if selector == "browser-resize-handle" {
+        gpui::rgb(crate::theme::workspace_gutter_fill()).into()
+    } else {
+        palette(crate::theme::PaletteRole::Border)
+    }
+}
+
 fn active(
     editor: &gpui::Entity<EditorView>,
     visual: &mut VisualTestContext,
@@ -80,7 +88,7 @@ fn browser_resize_feedback_stays_cyan_outside_moving_hit_bounds(cx: &mut TestApp
                 };
                 assert_eq!(
                     visual.rendered_background(paint_selector(other)),
-                    Some(palette(crate::theme::PaletteRole::Border)),
+                    Some(idle_paint(other)),
                     "only the active divider should latch cyan"
                 );
                 let current = visual.debug_bounds(selector).unwrap().center();
@@ -100,17 +108,17 @@ fn browser_resize_feedback_stays_cyan_outside_moving_hit_bounds(cx: &mut TestApp
             assert!(!active(&editor, visual, selector));
             assert_eq!(
                 visual.rendered_background(paint_selector(selector)),
-                Some(palette(if release_inside {
-                    crate::theme::PaletteRole::Secondary
+                Some(if release_inside {
+                    palette(crate::theme::PaletteRole::Secondary)
                 } else {
-                    crate::theme::PaletteRole::Border
-                })),
+                    idle_paint(selector)
+                }),
                 "release must return to actual hover/idle paint"
             );
             visual.simulate_mouse_move(point(start.x, outside_y), None, Modifiers::default());
             assert_eq!(
                 visual.rendered_background(paint_selector(selector)),
-                Some(palette(crate::theme::PaletteRole::Border))
+                Some(idle_paint(selector))
             );
         }
     }
@@ -135,7 +143,7 @@ fn browser_resize_feedback_lost_left_button_cancels_without_stale_capture(cx: &m
         );
         assert_eq!(
             visual.rendered_background(paint_selector(selector)),
-            Some(palette(crate::theme::PaletteRole::Border))
+            Some(idle_paint(selector))
         );
         let bounds = visual.debug_bounds(selector).unwrap();
         visual.simulate_mouse_move(
@@ -179,7 +187,7 @@ fn browser_resize_feedback_close_cancels_both_existing_gestures(cx: &mut TestApp
         assert_eq!(visual.debug_bounds(selector).unwrap(), bounds);
         assert_eq!(
             visual.rendered_background(paint_selector(selector)),
-            Some(palette(crate::theme::PaletteRole::Border))
+            Some(idle_paint(selector))
         );
         visual.simulate_mouse_up(outside, MouseButton::Left, Modifiers::default());
     }
@@ -210,10 +218,15 @@ fn browser_resize_feedback_open_editor_and_compact_picker_keep_gesture_paint(
             );
             for selector in ["browser-sidebar-resize", "browser-resize-handle"] {
                 let bounds = visual.debug_bounds(selector).unwrap();
+                let expected_width = if selector == "browser-resize-handle" {
+                    crate::editor::workspace_view::PANEL_GUTTER
+                } else {
+                    4.0
+                };
                 assert_eq!(
                     bounds.size.width,
-                    px(4.0),
-                    "paint/hit thickness belongs to separate2707"
+                    px(expected_width),
+                    "outer handle sits in workspace crevice; sidebar divider keeps 4px capture"
                 );
                 visual.simulate_mouse_down(
                     bounds.center(),
@@ -234,7 +247,7 @@ fn browser_resize_feedback_open_editor_and_compact_picker_keep_gesture_paint(
                 assert!(!active(&editor, visual, selector));
                 assert_eq!(
                     visual.rendered_background(paint_selector(selector)),
-                    Some(palette(crate::theme::PaletteRole::Border))
+                    Some(idle_paint(selector))
                 );
             }
         }

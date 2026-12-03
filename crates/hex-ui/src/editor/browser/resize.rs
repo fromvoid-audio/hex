@@ -92,7 +92,7 @@ impl EditorView {
                                 Divider::Outer => {
                                     view.browser.width = view.clamped_browser_width(
                                         view.browser.layout.base_width_for_total(
-                                            x - hex_widgets::PANEL_FRAME_INSET,
+                                            x - 2.0 * hex_widgets::PANEL_FRAME_INSET,
                                         ),
                                         available,
                                     )

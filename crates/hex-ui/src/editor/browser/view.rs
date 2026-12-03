@@ -232,6 +232,69 @@ impl EditorView {
             .flex_shrink_0()
     }
 
+    /// Crevice-hosted outer browser resize handle occupying the exact
+    /// `PANEL_GUTTER` seam between the browser card and the right-hand
+    /// workspace panels. When collapsed, retains an inert seam of equal width.
+    pub(in crate::editor) fn browser_outer_resize_gutter(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let gutter_width = super::super::workspace_view::PANEL_GUTTER;
+        if !self.browser.open {
+            return div().w(px(gutter_width)).h_full().flex_shrink_0();
+        }
+        let pane_width =
+            self.clamped_browser_width(self.browser.width, f32::from(window.bounds().size.width));
+        let entity = cx.entity();
+        let resize = div()
+            .id("browser-resize-handle")
+            .debug_selector(|| "browser-resize-handle".to_owned())
+            .h_full()
+            .w(px(gutter_width))
+            .flex_shrink_0()
+            .cursor_col_resize()
+            .relative()
+            .group("browser-resize-handle")
+            .child(layout::crevice_resize_divider_line(
+                "browser-resize-handle",
+                "browser-resize-line",
+                self.browser.resizing,
+            ))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |view, event, window, cx| {
+                    view.begin_browser_resize(
+                        resize::Divider::Outer,
+                        event,
+                        pane_width,
+                        window,
+                        cx,
+                    );
+                    window.prevent_default();
+                }),
+            )
+            .child(
+                canvas(
+                    |_, _, _| (),
+                    move |_, _, window, cx| {
+                        entity.read(cx).renew_browser_resize(
+                            resize::Divider::Outer,
+                            window,
+                            entity.entity_id(),
+                        );
+                    },
+                )
+                .size_full(),
+            );
+        div()
+            .w(px(gutter_width))
+            .h_full()
+            .flex_shrink_0()
+            .min_h_0()
+            .child(resize)
+    }
+
     pub(super) fn browser_content_view(&mut self, window: &Window, cx: &mut Context<Self>) -> Div {
         self.browser.scrollbar.begin_render();
         if !self.browser.open {
@@ -750,48 +813,6 @@ impl EditorView {
             )
             .children(editor);
 
-        let entity = cx.entity();
-        let mut resize = div()
-            .id("browser-resize-handle")
-            .debug_selector(|| "browser-resize-handle".to_owned())
-            .h_full()
-            .w(px(4.0))
-            .flex_shrink_0()
-            .cursor_col_resize()
-            .relative()
-            .group("browser-resize-handle")
-            .child(layout::resize_divider_line(
-                "browser-resize-handle",
-                "browser-resize-line",
-                self.browser.resizing,
-            ));
-        resize = resize
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |view, event, window, cx| {
-                    view.begin_browser_resize(
-                        resize::Divider::Outer,
-                        event,
-                        pane_width,
-                        window,
-                        cx,
-                    );
-                }),
-            )
-            .child(
-                canvas(
-                    |_, _, _| (),
-                    move |_, _, window, cx| {
-                        entity.read(cx).renew_browser_resize(
-                            resize::Divider::Outer,
-                            window,
-                            entity.entity_id(),
-                        );
-                    },
-                )
-                .size_full(),
-            );
-
         div()
             .track_focus(&self.browser.results_focus)
             .on_mouse_down(
@@ -812,14 +833,6 @@ impl EditorView {
             .min_h_0()
             .flex_shrink_0()
             .child(panel)
-            .child(
-                div()
-                    .w(px(4.0))
-                    .h_full()
-                    .flex_shrink_0()
-                    .min_h_0()
-                    .child(resize),
-            )
     }
 
     pub(super) fn with_browser_audio_drag(

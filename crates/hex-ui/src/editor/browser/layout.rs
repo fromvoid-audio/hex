@@ -20,5 +20,6 @@ use widgets::{
     picker_label, picker_row,
 };
 pub(super) use widgets::{
-    browser_label_tooltip, resize_divider_line, result_label, result_row, selection_ink,
+    browser_label_tooltip, crevice_resize_divider_line, resize_divider_line, result_label,
+    result_row, selection_ink,
 };

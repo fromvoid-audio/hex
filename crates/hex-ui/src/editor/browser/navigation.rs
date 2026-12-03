@@ -8,7 +8,7 @@ impl EditorView {
         } else {
             let base = self
                 .clamped_browser_width(self.browser.width, f32::from(window.bounds().size.width));
-            base + self.browser.layout.editor_width(base) + 4.0
+            base + self.browser.layout.editor_width(base)
         };
         content + 2.0 * hex_widgets::PANEL_FRAME_INSET
     }
