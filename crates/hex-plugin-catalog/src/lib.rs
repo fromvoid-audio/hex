@@ -654,7 +654,7 @@ mod tests {
         })
         .expect("record failure");
         let failed = Catalog::load(&fixture.catalog()).expect("failure restart");
-        assert_eq!(failed.rows("")[0].cid, Some([1; 16]));
+        assert_eq!(failed.rows("")[0].class.vst3_cid(), Some([1; 16]));
         assert!(failed.rows("")[0].status.contains("cancelled"));
         assert_eq!(
             failed.entries[0].last_good.as_ref().unwrap().executable,
@@ -666,7 +666,9 @@ mod tests {
         })
         .expect("missing record");
         assert_eq!(
-            Catalog::load(&fixture.catalog()).unwrap().rows("Missing")[0].cid,
+            Catalog::load(&fixture.catalog()).unwrap().rows("Missing")[0]
+                .class
+                .vst3_cid(),
             None
         );
     }
