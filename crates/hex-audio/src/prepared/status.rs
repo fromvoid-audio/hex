@@ -457,61 +457,48 @@ impl Status {
             }
             for (index, destination) in output.iter_mut().take(count).enumerate() {
                 let slot = self.route_slots.get(index)?;
-                let track_id = slot.track_id.load(SeqCst);
-                let owner_tag = slot.owner_tag.load(SeqCst);
-                let owner_clip_id = slot.owner_clip_id.load(SeqCst);
-                let active_origin_tag = slot.active_origin_tag.load(SeqCst);
-                let active_performance_anchor_raw = slot.active_performance_anchor_raw.load(SeqCst);
-                let active_elapsed_at_anchor_raw = slot.active_elapsed_at_anchor_raw.load(SeqCst);
-                let audio_launch_tag = slot.audio_launch_tag.load(SeqCst);
-                let audio_launch_frame = slot.audio_launch_frame.load(SeqCst);
-                let pending_tag = slot.pending_tag.load(SeqCst);
-                let pending_target_tag = slot.pending_target_tag.load(SeqCst);
-                let pending_clip_id = slot.pending_clip_id.load(SeqCst);
-                let pending_frame = slot.pending_frame.load(SeqCst);
-                let pending_beat_raw = slot.pending_beat_raw.load(SeqCst);
-                let owner = match owner_tag {
+                let owner = match slot.owner_tag.load(SeqCst) {
                     1 => SessionRouteOwner::Arrangement,
                     2 => SessionRouteOwner::Session {
-                        clip_id: owner_clip_id,
+                        clip_id: slot.owner_clip_id.load(SeqCst),
                     },
                     3 => SessionRouteOwner::Silence,
                     _ => return None,
                 };
-                let active_origin = match active_origin_tag {
+                let active_origin = match slot.active_origin_tag.load(SeqCst) {
                     0 => None,
                     1 => Some(hex_engine::SessionMidiOrigin::from_raw(
-                        active_performance_anchor_raw,
-                        active_elapsed_at_anchor_raw,
+                        slot.active_performance_anchor_raw.load(SeqCst),
+                        slot.active_elapsed_at_anchor_raw.load(SeqCst),
                     )),
                     _ => return None,
                 };
-                let audio_launch_frame = match audio_launch_tag {
+                let audio_launch_frame = match slot.audio_launch_tag.load(SeqCst) {
                     0 => None,
-                    1 => Some(audio_launch_frame),
+                    1 => Some(slot.audio_launch_frame.load(SeqCst)),
                     _ => return None,
                 };
-                let pending = match pending_tag {
+                let pending = match slot.pending_tag.load(SeqCst) {
                     0 => None,
                     1 => {
-                        let target = match pending_target_tag {
+                        let target = match slot.pending_target_tag.load(SeqCst) {
                             1 => SessionRouteTarget::Arrangement,
                             2 => SessionRouteTarget::Session {
-                                clip_id: pending_clip_id,
+                                clip_id: slot.pending_clip_id.load(SeqCst),
                             },
                             3 => SessionRouteTarget::Silence,
                             _ => return None,
                         };
                         Some(SessionPendingRoute {
                             target,
-                            performance_frame: pending_frame,
-                            beat_raw: pending_beat_raw,
+                            performance_frame: slot.pending_frame.load(SeqCst),
+                            beat_raw: slot.pending_beat_raw.load(SeqCst),
                         })
                     }
                     _ => return None,
                 };
                 *destination = SessionRouteEntry {
-                    track_id,
+                    track_id: slot.track_id.load(SeqCst),
                     owner,
                     active_origin,
                     audio_launch_frame,
