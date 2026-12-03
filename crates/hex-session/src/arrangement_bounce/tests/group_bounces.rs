@@ -602,6 +602,143 @@ fn group_range_refuses_sources_and_sidechain_keys_crossing_its_boundary() {
 }
 
 #[test]
+fn whole_track_adopts_its_audible_freeze_with_or_without_original_clips() {
+    for remove in [false, true] {
+        let folder = Folder::new();
+        let mut session = Session::new(8_000, 32, 400_000).unwrap();
+        let track = audio_track(&mut session, &folder, "editable", [0.125, -0.25]);
+        let original = session.project().track(track).unwrap().clips()[0].id();
+        let reference = audio_track(&mut session, &folder, "render", [0.375, 0.25]);
+        let asset = session.project().track(reference).unwrap().clips()[0].asset();
+        session
+            .command(Command::FreezeTrackWithAsset {
+                track,
+                asset,
+                start: 768,
+                duration: 128,
+            })
+            .unwrap();
+        let cell = if !remove {
+            let Created::Scene(scene) = session
+                .command(Command::AddScene {
+                    name: "verse".into(),
+                })
+                .unwrap()
+            else {
+                panic!("scene")
+            };
+            let editable = session.project().clip(original).unwrap().asset();
+            let Created::SessionClip(cell) = session
+                .command(Command::CreateSessionAudioClip {
+                    track,
+                    scene,
+                    name: "console".into(),
+                    asset: editable,
+                    source_start: 0,
+                    source_end: 128,
+                })
+                .unwrap()
+            else {
+                panic!("console clip")
+            };
+            Some(cell)
+        } else {
+            None
+        };
+        if remove {
+            session.command(Command::RemoveClip(original)).unwrap();
+        }
+        let target = BounceTarget::Track(track);
+        let before = aligned_tap(&session, 1024);
+        assert_eq!(before[800], [0.375, 0.25]);
+        let planned = session
+            .project()
+            .plan_arrangement_bounce(&target, true)
+            .unwrap();
+        assert_eq!((planned[0].start, planned[0].end), (768, 896));
+        let captured = session.project().snapshot();
+        session
+            .bounce_arrangement(
+                target,
+                true,
+                &folder.0,
+                &hex_export::ExportControl::default(),
+                None,
+            )
+            .unwrap();
+        let flattened = session.project().track(track).unwrap();
+        assert!(!flattened.is_frozen());
+        assert_eq!(flattened.clips().len(), 1);
+        assert_eq!(flattened.clips()[0].start(), 768);
+        assert_eq!(aligned_tap(&session, 1024), before);
+        if let Some(cell) = cell {
+            let rendered = session.project().session_audio_clip(cell).unwrap();
+            let asset = session.project().asset(rendered.asset()).unwrap();
+            let decoded =
+                hex_media::decode_wav_file(asset.path(), hex_media::Limits::new(1_000_000, 40_000))
+                    .unwrap();
+            assert_eq!(decoded.audio().frames()[64], [0.125, -0.25]);
+        }
+        let path = folder.0.join("flattened.hexproj");
+        hex_storage::save_new(&path, session.project()).unwrap();
+        assert_eq!(hex_storage::load(&path).unwrap(), *session.project());
+        assert!(session.undo());
+        let mut restored = session.project().snapshot();
+        assert!(restored.next_id >= captured.next_id);
+        restored.next_id = captured.next_id;
+        assert_eq!(restored, captured);
+        assert!(session.redo());
+        assert!(!session.project().track(track).unwrap().is_frozen());
+    }
+}
+
+#[test]
+fn whole_track_refuses_to_reenable_a_frozen_shared_receiver() {
+    let folder = Folder::new();
+    let (mut session, receiver, _) = fixture_at_rate(8_000);
+    let source = session
+        .project()
+        .track(receiver)
+        .unwrap()
+        .source_id()
+        .unwrap();
+    let Created::Track(contributor) = session
+        .command(Command::AddMidiTrack {
+            name: "peer".into(),
+        })
+        .unwrap()
+    else {
+        panic!("peer")
+    };
+    session
+        .command(Command::BindTrackSource {
+            track: contributor,
+            source: Some(source),
+        })
+        .unwrap();
+    let render = audio_track(&mut session, &folder, "render", [0.25, -0.125]);
+    let asset = session.project().track(render).unwrap().clips()[0].asset();
+    session
+        .command(Command::FreezeTrackWithAsset {
+            track: receiver,
+            asset,
+            start: 768,
+            duration: 128,
+        })
+        .unwrap();
+    let before = session.project().clone();
+    assert!(
+        session
+            .project()
+            .plan_arrangement_bounce(&BounceTarget::Track(receiver), true)
+            .unwrap_err()
+            .0
+            .contains("unfreeze the shared instrument receiver")
+    );
+    assert_eq!(session.project(), &before);
+}
+
+#[test]
 fn whole_group_uses_frozen_child_extent_without_live_clips() {
     let folder = Folder::new();
     let mut session = Session::new(8_000, 32, 400_000).unwrap();

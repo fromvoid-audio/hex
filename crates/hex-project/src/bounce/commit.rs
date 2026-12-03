@@ -254,6 +254,9 @@ pub(super) fn commit_planned(
     if let BounceTarget::Track(track) = target
         && project.track(track).is_some_and(|owner| !owner.is_group())
     {
+        // The adopted Arrangement clip now owns the sound. Keeping the old
+        // freeze would hide subsequent edits to this flattened track.
+        project.track_mut(track)?.frozen = None;
         let retain = project.track(track).is_some_and(|owner| {
             owner.retained_source_path()
                 || owner.source_id().is_some_and(|source| {

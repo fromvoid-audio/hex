@@ -273,6 +273,20 @@ impl Project {
                     "whole-track bounce requires an ordinary ungrouped track",
                 ));
             }
+            // Removing a frozen receiver would re-enable the live peer input
+            // that its frozen print currently replaces.
+            if track.is_frozen()
+                && track.receives_source_audio()
+                && track.source_id().is_some_and(|source| {
+                    self.tracks()
+                        .iter()
+                        .any(|peer| peer.id() != *id && peer.source_id() == Some(source))
+                })
+            {
+                return Err(Invalid(
+                    "unfreeze the shared instrument receiver before bouncing it in place",
+                ));
+            }
             // Console cells are printed independently. A shared nonlinear source
             // cannot isolate those cells from another contributor's authored MIDI.
             let console = self.session_cells().iter().any(|cell| {
@@ -376,7 +390,17 @@ impl Project {
                         .map_err(|_| Invalid("bounce source interval overflows"))?;
                     include(clip.id(), first, last);
                 }
-                if clips.is_empty() {
+                if let Some(freeze) = track
+                    .frozen()
+                    .filter(|_| matches!(target, BounceTarget::Track(id) if *id == track.id()))
+                {
+                    // The hidden clips are removed on adoption, but the audible
+                    // Arrangement extent comes entirely from the frozen source.
+                    start = freeze.start;
+                    end = start
+                        .checked_add(freeze.duration)
+                        .ok_or(Invalid("bounce source interval overflows"))?;
+                } else if clips.is_empty() {
                     continue;
                 }
                 found += clips.len();

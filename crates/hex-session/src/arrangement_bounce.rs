@@ -360,14 +360,15 @@ pub(crate) fn isolated(
     } else {
         snapshot.mixer_automation.clear();
     }
-    // Range prints use the audible freeze, including the last selected track
-    // that supplies the insertion anchor for a merged range.
-    let range_print = matches!(
+    // Range and whole Arrangement prints use the audible freeze. Console
+    // cells on the same track still render their own projected material.
+    let print_freeze = matches!(
         target,
         BounceTarget::Range(_) | BounceTarget::MergedRange(_)
-    );
+    ) || matches!(target, BounceTarget::Track(_))
+        && item.source == hex_project::BounceSource::Arrangement;
     snapshot.frozen_tracks.retain(|entry| {
-        kept.contains(&entry.track) && (range_print || entry.track != selected_track_id)
+        kept.contains(&entry.track) && (print_freeze || entry.track != selected_track_id)
     });
     snapshot.loop_region = None;
     snapshot.master_gain = 1.0;
