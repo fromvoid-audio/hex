@@ -142,3 +142,52 @@ fn hexsmp4_persists_hierarchy_migrates_v3_and_evaluates_group_and_descendant_fil
     assert!(SampleCatalog::load(&corrupt_path).is_err());
     assert_eq!(std::fs::read(&corrupt_path).unwrap(), corrupt);
 }
+#[test]
+fn moving_tag_children_checks_the_final_depth_before_committing() {
+    use crate::boundary::{LibraryCommand, LibraryCommandEnvelope};
+
+    let dir = temp_dir("subtree-depth");
+    let mut original = SampleCatalog::default();
+    original.define_tag("level0", None).unwrap();
+    for depth in 1..=crate::boundary::MAX_TAXONOMY_DEPTH {
+        original
+            .define_tag(
+                &format!("level{depth}"),
+                Some(&format!("level{}", depth - 1)),
+            )
+            .unwrap();
+    }
+    original.define_tag("group", None).unwrap();
+    original.define_tag("child", Some("group")).unwrap();
+    original.add_tag(&dir.join("kick.wav"), "group").unwrap();
+
+    let mut reparented = original.clone();
+    assert!(reparented.define_tag("group", Some("level7")).is_err());
+    assert_eq!(reparented, original);
+    reparented.define_tag("group", Some("level6")).unwrap();
+    let path = dir.join("moved.db");
+    reparented.save(&path).unwrap();
+    assert_eq!(SampleCatalog::load(&path).unwrap(), reparented);
+
+    let mut merged = original.clone();
+    assert!(merged.merge_tag("group", "level8").is_err());
+    assert_eq!(merged, original);
+    merged.merge_tag("group", "level7").unwrap();
+    merged.save(&path).unwrap();
+    assert_eq!(SampleCatalog::load(&path).unwrap(), merged);
+
+    let mut adapter = CatalogLibraryAdapter::from_catalog(original, &[], None);
+    let revision = adapter.revision();
+    let source = adapter.tag_id_for_name("group").unwrap();
+    let target = adapter.tag_id_for_name("level8").unwrap();
+    assert!(
+        adapter
+            .execute(LibraryCommandEnvelope {
+                expected_revision: revision,
+                command: LibraryCommand::MergeTag { source, target },
+            })
+            .is_err()
+    );
+    assert_eq!(adapter.revision(), revision);
+    assert_eq!(adapter.tag_id_for_name("group"), Some(source));
+}
