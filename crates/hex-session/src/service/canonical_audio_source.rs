@@ -37,22 +37,26 @@ impl CanonicalAudioSourceSnapshot {
         if self.mode != session.audio_mode() {
             return false;
         }
-        let current = session.source_bindings();
-        self.sources.len() == current.len()
-            && self
-                .sources
-                .iter()
-                .all(|(id, source)| match (source, current.get(id)) {
-                    (
-                        crate::AudioSourceBinding::Resident(old),
-                        Some(crate::AudioSourceBinding::Resident(new)),
-                    ) => old.sample_rate() == new.sample_rate() && old.shares_pcm_with(new),
-                    (
-                        crate::AudioSourceBinding::VerifiedFile(old),
-                        Some(crate::AudioSourceBinding::VerifiedFile(new)),
-                    ) => old == new,
-                    _ => false,
-                })
+        let mut matched = 0;
+        for asset in session.project().assets() {
+            let id = asset.id();
+            let saved = self.sources.get(&id);
+            if let Some(file) = session.verified_sources.get(&id) {
+                if !matches!(saved, Some(crate::AudioSourceBinding::VerifiedFile(old)) if old == file)
+                {
+                    return false;
+                }
+            } else if let Some(audio) = session.audio(id) {
+                if !matches!(saved, Some(crate::AudioSourceBinding::Resident(old)) if old.sample_rate() == audio.sample_rate() && old.shares_pcm_with(audio))
+                {
+                    return false;
+                }
+            } else {
+                continue;
+            }
+            matched += 1;
+        }
+        matched == self.sources.len()
     }
     pub(super) fn project_metadata(&self) -> &Project {
         &self.project
