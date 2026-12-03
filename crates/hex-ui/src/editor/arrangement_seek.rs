@@ -341,6 +341,30 @@ impl EditorView {
             );
             return;
         }
+        // Repeated clicks while the same worker is preparing must not restart
+        // preroll. A changed output, transport fence or launch policy needs a new request.
+        if let Some(pending) = &self.audio_pub.prepared_seek
+            && pending.stage == SeekStage::Preparing
+            && !pending.cancelled
+            && self.audio_pub.latched_seek_intent.is_none()
+            && pending.kind.section() == Some(section)
+            && pending.note_chase == note_chase
+            && pending.project_generation == intent.project_generation
+            && pending.project_revision == project_revision
+            && pending.device_preview_identity == intent.device_preview_identity
+            && match (&pending.prepared_revision, &intent.prepared_revision) {
+                (Some(previous), Some(current)) => Arc::ptr_eq(previous, current),
+                (None, None) => self
+                    .audio
+                    .as_ref()
+                    .and_then(|audio| audio.control.output_identity())
+                    .is_some_and(|id| pending.native_output_identity == Some(id)),
+                _ => false,
+            }
+            && self.capture_seek_admission_fence(&intent, audio_revision) == Some(pending.fence)
+        {
+            return;
+        }
         self.submit_prepared_seek_intent(intent, audio_revision);
     }
 
