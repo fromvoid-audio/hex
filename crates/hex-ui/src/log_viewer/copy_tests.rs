@@ -37,6 +37,14 @@ fn filtered_excerpt_reports_empty_limits_and_failed_clipboard_confirmation() {
     assert!(
         filtered_copy_status(&missing_header, Some(&missing_header.text)).contains("with warnings")
     );
+    // The records alone fit. The clipboard also needs room for its context.
+    let header = "session_started segment=0\n";
+    let last = "x".repeat(COPY_LIMIT - header.len() - 1);
+    std::fs::write(&path, format!("{header}{last}\n")).unwrap();
+    let clipped = make_filtered_copy(&path, &request).unwrap();
+    assert!(clipped.clipped && clipped.text.ends_with(COPY_CLIPPED));
+    assert!(clipped.text.contains("entries omitted by reader: 0"));
+    assert!(!clipped.text.contains(&last));
     std::fs::write(
         &path,
         format!(
