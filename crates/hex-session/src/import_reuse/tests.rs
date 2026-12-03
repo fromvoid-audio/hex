@@ -180,6 +180,7 @@ fn rewritten_file_with_different_length_or_mtime_imports_a_new_asset() {
     };
     batch(&mut session, vec![prepared(&path)], destination);
     let after_first = residency(&session);
+    let first_bank = session.media_bank();
 
     // Same path and length, only the modified time differs.
     let modified = fs::metadata(&path)
@@ -206,6 +207,19 @@ fn rewritten_file_with_different_length_or_mtime_imports_a_new_asset() {
     batch(&mut session, vec![prepared(&path)], destination);
     assert_eq!(session.project().assets().count(), 3);
     assert_eq!(residency(&session), before);
+
+    // Undo drops the newest asset from the project, while its audio stays available for Redo.
+    assert!(session.undo());
+    assert!(session.undo());
+    assert_eq!(session.project().assets().count(), 2);
+    let retained = session.media_bank();
+    assert_eq!(first_bank.resident.len(), 1);
+    assert_eq!(retained.resident.len(), 3);
+    for (id, asset) in &session.media {
+        assert!(retained.resident[id].shares_pcm_with(&asset.audio));
+    }
+    let (original_id, original_audio) = first_bank.resident.first_key_value().unwrap();
+    assert!(original_audio.shares_pcm_with(&retained.resident[original_id]));
 }
 
 #[test]

@@ -70,6 +70,9 @@ impl Session {
     }
 
     pub(crate) fn media_bank(&self) -> MediaBank {
+        // Sort borrowed entries before cloning the larger Audio handles into the ordered bank.
+        let mut resident = self.media.iter().collect::<Vec<_>>();
+        resident.sort_unstable_by_key(|(id, _)| **id);
         MediaBank {
             audio_mode: self.audio_mode,
             epoch: self.semantic_source_epoch,
@@ -78,9 +81,8 @@ impl Session {
                 .ids()
                 .filter(|id| !self.media.contains_key(id))
                 .collect(),
-            resident: self
-                .media
-                .iter()
+            resident: resident
+                .into_iter()
                 .map(|(id, resident)| (*id, resident.audio.clone()))
                 .collect(),
             verified: self.verified_sources.clone(),
