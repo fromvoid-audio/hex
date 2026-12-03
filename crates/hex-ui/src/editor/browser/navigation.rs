@@ -506,9 +506,8 @@ impl EditorView {
         }
         let mut rows: Vec<_> = state
             .project
-            .assets()
+            .importable_assets()
             .filter_map(|asset| {
-                state.project.existing_import_frames(asset.id()).ok()?;
                 let name = asset.path().file_name()?.to_string_lossy().into_owned();
                 name.to_lowercase()
                     .contains(&query)
