@@ -3,6 +3,49 @@ use gpui::{AppContext, Modifiers, TestAppContext, VisualTestContext};
 use std::{cell::RefCell, rc::Rc};
 
 #[gpui::test]
+fn enter_only_applies_rounded_digits_after_explicit_input(cx: &mut TestAppContext) {
+    let (handle, control) =
+        crate::tests::open_numeric_control(cx, NumericControlKind::HorizontalSlider);
+    control.update(cx, |control, cx| {
+        control.set_external_value(0.1234, cx).unwrap();
+        control.set_commit_unchanged_text(true);
+    });
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let observed = Rc::clone(&events);
+    let _subscription = cx.update(|cx| {
+        cx.subscribe(&control, move |_, event: &NumericControlEvent, _| {
+            observed.borrow_mut().push(event.phase);
+        })
+    });
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+    let readout = visual.debug_bounds("test-control-value").unwrap().center();
+    visual.simulate_click(readout, Modifiers::default());
+    visual.simulate_keystrokes("enter");
+    visual.run_until_parked();
+    control.read_with(cx, |control, _| {
+        assert!(!control.is_editing());
+        assert_eq!(control.value(), 0.1234);
+    });
+    assert!(events.borrow().is_empty());
+
+    visual.simulate_click(readout, Modifiers::default());
+    visual.simulate_keystrokes("cmd-a");
+    visual.simulate_input("0.12");
+    visual.simulate_keystrokes("enter");
+    visual.run_until_parked();
+    assert_eq!(control.read_with(cx, |control, _| control.value()), 0.12);
+    assert_eq!(
+        *events.borrow(),
+        [
+            NumericEventPhase::Begin,
+            NumericEventPhase::Change,
+            NumericEventPhase::Commit
+        ]
+    );
+}
+
+#[gpui::test]
 fn deferred_text_keeps_drafts_and_ignores_stale_replies(cx: &mut TestAppContext) {
     let (handle, control) =
         crate::tests::open_numeric_control(cx, NumericControlKind::HorizontalSlider);

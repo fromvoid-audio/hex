@@ -35,7 +35,7 @@ impl NumericControl {
             }
             return;
         }
-        match self.spec.parse_with_current(&self.text, Some(self.value)) {
+        match self.finalized_text_value() {
             Ok(value) => {
                 let old = self.value;
                 if old != value {
