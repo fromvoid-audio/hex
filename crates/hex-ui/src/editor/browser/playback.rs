@@ -317,6 +317,21 @@ impl EditorView {
         }
     }
 
+    fn start_pending_browser_sample_playback(&mut self, cx: &mut Context<Self>) {
+        let Some(request) = self.browser.playback_pending.take() else {
+            return;
+        };
+        if self
+            .audio
+            .as_ref()
+            .is_some_and(|audio| request.owns_output(audio))
+        {
+            self.start_browser_sample_playback(request, cx);
+        } else if self.poll_browser_sample_playback() {
+            cx.notify();
+        }
+    }
+
     pub(super) fn start_browser_sample_playback(
         &mut self,
         request: PlaybackPreviewRequest,
@@ -429,9 +444,7 @@ impl EditorView {
                         }
                     }
                 }
-                if let Some(pending) = view.browser.playback_pending.take() {
-                    view.start_browser_sample_playback(pending, cx);
-                }
+                view.start_pending_browser_sample_playback(cx);
                 cx.notify();
             });
         })
@@ -496,8 +509,8 @@ impl EditorView {
                                 trace.record_header_fallback();
                             }
                             view.start_resident_browser_sample_playback(request, cx);
-                        } else if let Some(pending) = view.browser.playback_pending.take() {
-                            view.start_browser_sample_playback(pending, cx);
+                        } else {
+                            view.start_pending_browser_sample_playback(cx);
                         }
                     });
                     return;
@@ -679,9 +692,7 @@ impl EditorView {
             self.status = "sample preview failed".into();
             self.error = Some(format!("sample preview failed · {error}").into());
         }
-        if let Some(pending) = self.browser.playback_pending.take() {
-            self.start_browser_sample_playback(pending, cx);
-        }
+        self.start_pending_browser_sample_playback(cx);
         cx.notify();
     }
 

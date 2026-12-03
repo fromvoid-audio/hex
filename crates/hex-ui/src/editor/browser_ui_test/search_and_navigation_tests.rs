@@ -127,6 +127,24 @@ fn browser_audition_stage_diagnostics_capture_windowed_and_fallback_timings_with
     editor.read_with(&visual, |view, _| {
         assert!(view.browser.playback_in_flight.is_none())
     });
+    let queued_generation = editor.update(&mut visual, |view, cx| {
+        view.play_browser_sample_from(wav_path, 0.0, cx);
+        view.play_browser_sample_from(adpcm_path, 0.0, cx);
+        assert!(view.browser.playback_pending.is_some());
+        let client = &mut view.audio.as_mut().unwrap().control;
+        let token = client.preview_request().unwrap();
+        client
+            .preview_publish(
+                token,
+                hex_engine::Audio::new(44_100, vec![[0.75; 2]; 8]).unwrap(),
+            )
+            .unwrap();
+        view.browser.playback_generation
+    });
+    visual.run_until_parked();
+    let mut frames = [[0.0; 2]; 2];
+    backend.render(&mut frames).unwrap();
+    assert_eq!(frames, [[0.75; 2]; 2]);
     editor.update(&mut visual, |view, _| {
         view.cancel_browser_sample_playback();
         view.audio.take().unwrap().control.close();
@@ -197,6 +215,17 @@ fn browser_audition_stage_diagnostics_capture_windowed_and_fallback_timings_with
         "obsolete audition workers: {obsolete_workers:?}"
     );
     assert!(obsolete_workers[0].contains("mode=windowed"));
+    let queued_click = format!("stage=click generation={queued_generation} ");
+    assert!(
+        contents
+            .lines()
+            .any(|line| line.contains(&queued_click) && line.contains("queued=true"))
+    );
+    let queued_start = format!("stage=worker_start generation={queued_generation} ");
+    assert!(
+        !contents.contains(&queued_start),
+        "superseded queued audition started a worker"
+    );
     assert!(contents.contains("outcome=fallback_resident"));
 }
 
