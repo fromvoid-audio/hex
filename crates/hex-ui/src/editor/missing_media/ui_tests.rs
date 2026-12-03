@@ -350,6 +350,35 @@ fn offline_media_relinks_in_place_from_the_indicator_and_undoes(cx: &mut TestApp
     visual.run_until_parked();
     let indicator = visual.debug_bounds("missing-media-indicator").unwrap();
     visual.simulate_click(indicator.center(), gpui::Modifiers::default());
+    for folder in [false, true] {
+        editor.update(&mut visual, |view, cx| {
+            if folder {
+                view.missing_media_search(cx);
+            } else {
+                view.missing_media_locate(0, cx);
+            }
+        });
+        visual.run_until_parked();
+        assert!(cx.did_prompt_for_paths());
+        editor.update(&mut visual, |view, cx| {
+            view.missing_media_dismiss(cx);
+            view.missing_media_show_offline(cx);
+        });
+        cx.simulate_paths_selection(Some(vec![if folder {
+            root.join("moved")
+        } else {
+            moved.clone()
+        }]));
+        visual.run_until_parked();
+        editor.read_with(&visual, |view, _| {
+            let panel = view.settings.missing_media.as_ref().unwrap();
+            assert!(
+                panel.resolved().is_empty(),
+                "old chooser changed the reopened relink panel"
+            );
+            assert!(panel.search.is_none() && panel.note.is_none());
+        });
+    }
     editor.update(&mut visual, |view, cx| {
         let panel = view.settings.missing_media.as_mut().expect("relink panel");
         assert!(matches!(panel.target, Target::Relink));
