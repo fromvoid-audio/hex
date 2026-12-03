@@ -174,36 +174,36 @@ fn isolated_source(
         .instrument()
         .filter(|device| !device.bypassed())
         .map_or(1.0, |device| device.state().input_gain_linear().recip());
-    let mut snapshot = project.snapshot_for_bounce();
-    let mut source = if let Some(item) = project.session_midi_clip(clip) {
+    let mut snapshot = project
+        .snapshot_for_track_bounce(track_id)
+        .map_err(|e| e.to_string())?;
+    let track = snapshot
+        .tracks
+        .first_mut()
+        .ok_or("clip track no longer exists")?;
+    let arrangement_clip = match &mut track.content {
+        TrackContentSnapshot::Hybrid { midi_clips, .. }
+        | TrackContentSnapshot::Instrument(midi_clips) => midi_clips
+            .iter()
+            .position(|item| item.id == clip.value())
+            .map(|index| midi_clips.swap_remove(index)),
+        TrackContentSnapshot::Audio(_) => None,
+    };
+    let mut source = if let Some(source) = arrangement_clip {
+        source
+    } else {
+        let item = project
+            .session_midi_clip(clip)
+            .ok_or("midi clip no longer exists")?;
         let source = item.source();
         let end = source.effective_end();
         // Conversion prints one first pass, retaining source repeat phase.
         let length = hex_project::BeatTime::from_raw(end.raw() - source.source_start().raw());
         crate::arrangement_bounce::console_midi_clip(project, item, length)
-    } else {
-        snapshot
-            .tracks
-            .iter()
-            .find_map(|track| match &track.content {
-                TrackContentSnapshot::Hybrid { midi_clips, .. }
-                | TrackContentSnapshot::Instrument(midi_clips) => midi_clips
-                    .iter()
-                    .find(|item| item.id == clip.value())
-                    .cloned(),
-                _ => None,
-            })
-            .ok_or("midi clip no longer exists")?
     };
     // Conversion writes reusable source media. Authored inactivity belongs to
     // the replacement clip, never to the isolated synthesis pass.
     source.active = true;
-    snapshot.tracks.retain(|track| track.id == track_id.value());
-    snapshot.retain_automatic_track_names_after_projection();
-    let track = snapshot
-        .tracks
-        .first_mut()
-        .ok_or("clip track no longer exists")?;
     track.content = TrackContentSnapshot::Hybrid {
         audio_clips: Vec::new(),
         midi_clips: vec![source],
@@ -273,9 +273,6 @@ fn isolated_source(
     snapshot.assets.retain(|asset| required.contains(&asset.id));
     // This pass renders only the selected clip through its MIDI processor
     // and instrument. The live track still supplies its mixer and routing.
-    snapshot
-        .track_midi_processors
-        .retain(|entry| entry.track == track_id.value());
     snapshot.retain_clip_aliases_after_projection();
     snapshot.track_focal_ranges.clear();
     snapshot.retained_source_paths.clear();
