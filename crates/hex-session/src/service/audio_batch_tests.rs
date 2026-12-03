@@ -299,6 +299,35 @@ fn worker_bad_middle_or_end_never_publishes_partial_media_dirty_or_playback() {
 }
 
 #[test]
+fn exhausted_pcm_reports_the_exact_next_file_without_publishing_the_batch() {
+    let files = Files::new();
+    let first = files.wav("first.wav", 48_000, &[1; 8]);
+    let second = files.wav("Next.WAV", 48_000, &[2; 4]);
+    let service = Service::new(48_000, 16, 8).unwrap();
+    let initial = event(&service);
+    let control = submit(
+        &service,
+        vec![first, second.clone()],
+        new_tracks(),
+        &initial.state,
+    );
+    let refused = event(&service);
+    let failure = refused
+        .audio_batch_failure
+        .as_ref()
+        .expect("failed file receipt");
+    assert_eq!(failure.member, 2);
+    assert_eq!(failure.path, second);
+    assert!(failure.explanation.contains("resident audio frame limit"));
+    assert_eq!(refused.state.project, initial.state.project);
+    assert!(!refused.state.can_undo);
+    assert!(!refused.state.unsaved);
+    assert!(refused.state.waveforms.is_empty());
+    assert_eq!(control.progress().completed_members, 1);
+    assert_eq!(control.progress().phase, AudioBatchPhase::Failed);
+}
+
+#[test]
 fn queued_cancel_and_stale_context_refuse_before_import_and_complete_correlated() {
     let files = Files::new();
     let good = files.wav("good.wav", 48_000, &[1; 8]);

@@ -719,7 +719,11 @@ impl AudioBatchImport {
         for (index, original) in self.paths.iter().enumerate() {
             self.check(current)?;
             if remaining == 0 {
-                return Err(SessionError::Invalid("resident audio frame limit reached").into());
+                return Err(AudioBatchError::Member {
+                    member: index + 1,
+                    path: original.clone(),
+                    source: SessionError::Invalid("resident audio frame limit reached"),
+                });
             }
             let path = if original.is_absolute() {
                 original.clone()
