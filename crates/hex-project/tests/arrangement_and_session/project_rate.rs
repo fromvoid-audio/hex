@@ -240,3 +240,55 @@ fn downsampling_reprojects_slipped_repeat_phase_from_the_scope_origin() {
         );
     }
 }
+
+#[test]
+fn reversed_split_reprojects_a_shared_seam_in_playback_order() {
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+    let Created::Imported { track, clip, .. } = editor
+        .execute(Command::ImportAudioTrack {
+            name: "reverse".into(),
+            path: "src.wav".into(),
+            frames: 48_000,
+            sample_rate: 48_000,
+        })
+        .unwrap()
+    else {
+        panic!("audio import")
+    };
+    for (origin, flip_left) in [(0, false), (1, false), (0, true)] {
+        let mut editor = Editor::new(editor.project().clone(), 8).unwrap();
+        editor
+            .execute(Command::MoveClip {
+                clip,
+                track,
+                start: origin,
+            })
+            .unwrap();
+        editor.execute(Command::ReverseClips(vec![clip])).unwrap();
+        editor
+            .execute(Command::SplitClip {
+                clip,
+                frame: origin + 24_001,
+            })
+            .unwrap();
+        if flip_left {
+            editor.execute(Command::ReverseClips(vec![clip])).unwrap();
+        }
+        let original = editor.project().snapshot();
+        for rate in [24_000, 44_100, 88_200, 96_000] {
+            let project = editor.project().at_sample_rate(rate).unwrap();
+            let [left, right] = project.track(track).unwrap().clips() else {
+                panic!("split")
+            };
+            let a = left.audio_edit().unwrap().content_view.unwrap().window;
+            let b = right.audio_edit().unwrap().content_view.unwrap().window;
+            assert_eq!(a.reversed, !flip_left);
+            assert!(b.reversed);
+            assert_eq!((a.end, a.start, b.start), (u64::from(rate), b.end, 0));
+            assert_eq!(left.start() + left.duration(), right.start());
+            assert_eq!(left.duration() + right.duration(), u64::from(rate));
+            assert_eq!(Project::from_snapshot(project.snapshot()).unwrap(), project);
+        }
+        assert_eq!(editor.project().snapshot(), original);
+    }
+}

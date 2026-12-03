@@ -204,7 +204,7 @@ impl AudioClipEdit {
 }
 
 impl AudioClipEdit {
-    pub(super) fn sync_content_length(&mut self) -> Result<(), Invalid> {
+    pub(crate) fn sync_content_length(&mut self) -> Result<(), Invalid> {
         if let Some(view) = self.content_view {
             let length = view.window.length()?;
             let clock = match self.domain.clock {
