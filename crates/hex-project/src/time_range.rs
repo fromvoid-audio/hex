@@ -28,8 +28,12 @@ impl TimeRange {
                 "time selection needs tracks and a positive interval",
             ));
         }
-        for (index, track) in tracks.iter().enumerate() {
-            if tracks[..index].contains(track) {
+        // New tracks normally follow ID order. A reordered selection still
+        // keeps its caller-supplied row order for later project validation.
+        if !tracks.is_sorted_by(|left, right| left < right) {
+            let mut ids = tracks.clone();
+            ids.sort_unstable();
+            if ids.windows(2).any(|pair| pair[0] == pair[1]) {
                 return Err(Invalid("time selection contains duplicate tracks"));
             }
         }
@@ -652,6 +656,13 @@ mod tests {
         assert!(TimeRange::new(Vec::new(), 0, 10).is_err());
         assert!(TimeRange::new(vec![TrackId(1)], 10, 10).is_err());
         assert!(TimeRange::new(vec![TrackId(1), TrackId(1)], 0, 10).is_err());
+
+        let reordered = [TrackId(3), TrackId(1), TrackId(2)];
+        assert_eq!(
+            TimeRange::new(reordered.to_vec(), 0, 1).unwrap().tracks(),
+            &reordered
+        );
+        assert!(TimeRange::new(vec![reordered[0], reordered[1], reordered[0]], 0, 1).is_err());
 
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::Track(track) = editor
