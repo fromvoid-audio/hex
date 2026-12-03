@@ -750,6 +750,11 @@ fn a_full_resident_catalog_accepts_unchanged_placements_and_refuses_new_assets_a
         .collect();
     let mut full = Session::from_prepared(project, 8, 64, members).unwrap();
     let dest = AudioBatchDestination::Track { track, start: 100 };
+    let relative = vec![PathBuf::from("loop.wav")];
+    assert!(AudioBatchImport::capture(relative.clone(), dest, &full, context()).is_ok());
+    let dotted = path.parent().unwrap().join(".").join("loop.wav");
+    assert!(AudioBatchImport::capture(vec![dotted], dest, &full, context()).is_ok());
+    assert!(AudioBatchImport::capture(vec![fresh.clone()], dest, &full, context()).is_err());
     for count in [1, 2] {
         let job =
             AudioBatchImport::capture(vec![path.clone(); count], dest, &full, context()).unwrap();
@@ -780,6 +785,9 @@ fn a_full_resident_catalog_accepts_unchanged_placements_and_refuses_new_assets_a
     unchanged(&full, &before, hex_project::MAX_ASSETS, frames);
     assert!(full.redo());
     assert_eq!(full.project().track(track).unwrap().clips().len(), 3);
+    // An unresolved relative path needs at least one resident with a usable identity.
+    full.media.get_mut(&asset).unwrap().file_identity = None;
+    assert!(AudioBatchImport::capture(relative, dest, &full, context()).is_err());
 }
 
 #[test]
