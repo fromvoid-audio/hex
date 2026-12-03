@@ -307,8 +307,8 @@ impl EditorView {
                 super::EditorMode::Arrangement => "arrangement".into(),
                 super::EditorMode::Session => "session".into(),
             },
-            status: self.status.clone(),
-            last_error: self.error.as_ref().map(ToString::to_string),
+            status: hex_session::service::text::plain(&self.status),
+            last_error: self.error.as_deref().map(hex_session::service::text::plain),
             audio: AudioRuntimeSnapshot {
                 sample_rate,
                 mode: format!("{:?}", self.audio_pub.document_audio_mode).to_lowercase(),

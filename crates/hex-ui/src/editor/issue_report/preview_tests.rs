@@ -109,6 +109,17 @@ fn diagnostic_preview_tracks_edits_before_and_after_the_reply(cx: &mut TestAppCo
     let line = cx
         .update_window(handle, |_, window, cx| {
             editor.update(cx, |view, cx| {
+                view.status = format!(
+                    "moved file · {}",
+                    hex_session::service::text::verbatim("/Music/Lead A.wav")
+                );
+                view.error = Some(
+                    format!(
+                        "automation take retained at {}",
+                        hex_session::service::text::verbatim("/Sessions/Draft A.Take")
+                    )
+                    .into(),
+                );
                 view.open_issue_report(window, cx);
                 view.settings.issue_report.summary_lines[0].clone()
             })
@@ -117,6 +128,11 @@ fn diagnostic_preview_tracks_edits_before_and_after_the_reply(cx: &mut TestAppCo
     let ReportCommand::Preview(req) = worker.commands.try_recv().unwrap() else {
         panic!("expected opening preview");
     };
+    assert_eq!(req.snapshot.status, "moved file · /Music/Lead A.wav");
+    assert_eq!(
+        req.snapshot.last_error.as_deref(),
+        Some("automation take retained at /Sessions/Draft A.Take")
+    );
     cx.update_window(handle, |_, window, cx| {
         line.update(cx, |line, cx| {
             gpui::EntityInputHandler::replace_text_in_range(line, None, "first draft", window, cx);
