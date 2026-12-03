@@ -578,6 +578,62 @@ fn cut_restores_only_orphan_external_midi_and_stale_dependencies_refuse_atomical
 }
 
 #[test]
+fn track_clipboard_keeps_freeze_media_only_for_full_track_copies() {
+    let (project, [track, ..]) = fixture();
+    let mut editor = Editor::new(project, 8).unwrap();
+    let Created::Asset(asset) = editor
+        .execute(Command::FreezeTrack {
+            track,
+            path: "frozen.wav".into(),
+            start: 32,
+            duration: 64,
+            frames: 64,
+        })
+        .unwrap()
+    else {
+        panic!("frozen render")
+    };
+    let selection = TrackSelectionIds::new(&[track]).unwrap();
+    let project = editor.project().clone();
+    let full = Arc::new(project.capture_tracks(&selection, false).unwrap());
+    for without_clips in [true, false] {
+        let Created::Tracks { first, .. } = editor
+            .execute(Command::DuplicateTracks {
+                tracks: selection.clone(),
+                without_clips,
+            })
+            .unwrap()
+        else {
+            panic!("copy")
+        };
+        assert_eq!(
+            editor
+                .project()
+                .track(first)
+                .unwrap()
+                .frozen()
+                .map(|f| f.asset),
+            (!without_clips).then_some(asset)
+        );
+        assert!(editor.undo());
+    }
+    let mut changed = project;
+    changed.assets.get_mut(&asset).unwrap().path = "different-freeze.wav".into();
+    let mut editor = Editor::new(changed.clone(), 8).unwrap();
+    let error = editor
+        .execute(Command::PasteTracks {
+            clipboard: full,
+            destination: crate::TrackDestination {
+                parent_group: None,
+                before: None,
+            },
+        })
+        .unwrap_err();
+    assert_eq!(error, Invalid("copied media no longer matches the project"));
+    assert_eq!(editor.project(), &changed);
+}
+
+#[test]
 fn setup_only_clipboard_checks_media_referenced_only_by_inactive_device_state() {
     let (mut p, [_, b, _]) = fixture();
     let selection = TrackSelectionIds::new(&[b]).unwrap();
