@@ -2812,6 +2812,7 @@ dependencies = [
  "hex-diagnostics",
  "serde",
  "serde_json",
+ "tempfile",
  "uuid",
 ]
 

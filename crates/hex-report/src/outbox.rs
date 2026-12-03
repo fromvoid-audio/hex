@@ -6,8 +6,7 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    env,
-    fs::{self, OpenOptions},
+    env, fs,
     io::{self, Write},
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
@@ -228,27 +227,10 @@ fn atomic_write_json<T: Serialize>(target: &Path, value: &T) -> io::Result<()> {
         .parent()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "invalid outbox target"))?;
     ensure_private_dir(parent)?;
-    let tmp_name = format!(
-        ".{}.tmp.{}",
-        target
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("report"),
-        std::process::id()
-    );
-    let tmp = parent.join(tmp_name);
-    let mut opts = OpenOptions::new();
-    opts.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.mode(0o600);
-    }
-    let mut file = opts.open(&tmp)?;
-    file.write_all(&bytes)?;
-    file.sync_all()?;
-    drop(file);
-    fs::rename(&tmp, target)?;
+    let mut stage = tempfile::NamedTempFile::new_in(parent)?;
+    stage.write_all(&bytes)?;
+    stage.as_file().sync_all()?;
+    stage.persist(target).map_err(|error| error.error)?;
     Ok(())
 }
 
@@ -291,6 +273,41 @@ mod tests {
                 deduplicated: false,
             })
         }
+    }
+
+    #[test]
+    fn failed_publication_keeps_existing_files_and_cleans_up_its_staging_file() {
+        let (dir, outbox) = temp_outbox();
+        let envelope = ReportEnvelope::new(
+            2,
+            ReportKind::Bug,
+            "queued report".into(),
+            RuntimeSnapshot::default(),
+            None,
+        );
+        let target = outbox.item_path(&envelope.request_id);
+        fs::create_dir(&target).unwrap();
+        let existing = target.join("existing");
+        fs::write(&existing, b"preserve").unwrap();
+
+        assert!(outbox.enqueue(&envelope).is_err());
+        assert_eq!(fs::read(&existing).unwrap(), b"preserve");
+        let files: Vec<_> = fs::read_dir(dir.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        assert_eq!(
+            files,
+            [target.clone()],
+            "failed publication left staging data"
+        );
+
+        // Move the obstruction aside to allow a retry without deleting its data.
+        let saved = dir.path().join("existing-directory");
+        fs::rename(&target, &saved).unwrap();
+        assert_eq!(outbox.enqueue(&envelope).unwrap(), target);
+        assert_eq!(outbox.list_pending().unwrap()[0].envelope, envelope);
+        assert_eq!(fs::read(saved.join("existing")).unwrap(), b"preserve");
     }
 
     #[test]
