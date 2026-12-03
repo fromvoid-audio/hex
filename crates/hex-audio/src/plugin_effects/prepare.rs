@@ -77,7 +77,7 @@ impl NativeEffect {
         )
     }
 
-    fn preconstruction_data_bytes_on_control(
+    pub(super) fn preconstruction_data_bytes_on_control(
         instance: &Prepared,
         prepared: PreparedForeignProcessor,
         reserve_dense: bool,
@@ -371,7 +371,7 @@ impl NativeEffect {
         })
     }
 
-    fn configuration_on_control(
+    pub(super) fn configuration_on_control(
         identity: ProcessorInstanceIdentity,
         instance: &Prepared,
     ) -> Result<Configuration, Error> {
