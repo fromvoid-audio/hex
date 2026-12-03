@@ -376,6 +376,21 @@ pub(crate) fn isolated(
         .retain(|entry| entry.track != selected_track_id && kept.contains(&entry.track));
     snapshot.loop_region = None;
     snapshot.master_gain = 1.0;
+    // A Console audio link names an asset, not an Arrangement edit root.
+    // The projected windows already own the asset reference and local gain.
+    if let hex_project::BounceSource::Console { clip, .. } = item.source
+        && let Some(group) = project.clip_alias(clip)
+        && project.session_audio_clip(clip).is_some()
+    {
+        snapshot
+            .aliases
+            .members
+            .retain(|member| member.source != group.value());
+        snapshot
+            .aliases
+            .sources
+            .retain(|source| source.id != group.value());
+    }
     snapshot.retain_clip_aliases_after_projection();
     snapshot.retain_automatic_track_names_after_projection();
     // Snapshots exclude runtime availability; offline clips stay silent here too.
