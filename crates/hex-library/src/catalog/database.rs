@@ -315,7 +315,9 @@ impl SampleCatalog {
     }
 }
 
-fn validate_taxonomy_map(map: &BTreeMap<String, Option<String>>) -> Result<(), &'static str> {
+pub(super) fn validate_taxonomy_map(
+    map: &BTreeMap<String, Option<String>>,
+) -> Result<(), &'static str> {
     if map.len() > crate::boundary::MAX_TAXONOMY_TAGS {
         return Err("taxonomy tag limit reached");
     }

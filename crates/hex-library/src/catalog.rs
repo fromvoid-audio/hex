@@ -271,9 +271,20 @@ impl SampleCatalog {
         {
             return Err("taxonomy tag limit reached");
         }
-        let changed = self.tag_taxonomy.get(&normalized) != Some(&normalized_parent);
-        self.tag_taxonomy.insert(normalized, normalized_parent);
-        Ok(changed)
+        if self.tag_taxonomy.get(&normalized) == Some(&normalized_parent) {
+            return Ok(false);
+        }
+        // A new leaf has no descendants. Moving an existing tag can push an
+        // otherwise valid child's subtree past the database's depth limit.
+        if let Some(previous) = self
+            .tag_taxonomy
+            .insert(normalized.clone(), normalized_parent)
+            && let Err(error) = database::validate_taxonomy_map(&self.tag_taxonomy)
+        {
+            self.tag_taxonomy.insert(normalized, previous);
+            return Err(error);
+        }
+        Ok(true)
     }
 
     /// Rename a tag across the taxonomy, child parent links, and all sample assignments.
@@ -323,13 +334,16 @@ impl SampleCatalog {
         {
             return Err("taxonomy tag limit reached");
         }
-        self.tag_taxonomy.entry(dst.clone()).or_insert(None);
-        self.tag_taxonomy.remove(&src);
-        for parent in self.tag_taxonomy.values_mut() {
+        let mut taxonomy = self.tag_taxonomy.clone();
+        taxonomy.entry(dst.clone()).or_insert(None);
+        taxonomy.remove(&src);
+        for parent in taxonomy.values_mut() {
             if parent.as_deref() == Some(src.as_str()) {
                 *parent = Some(dst.clone());
             }
         }
+        database::validate_taxonomy_map(&taxonomy)?;
+        self.tag_taxonomy = taxonomy;
         for set in self.tags.values_mut() {
             if set.remove(&src) && set.len() < MAX_TAGS_PER_SAMPLE {
                 set.insert(dst.clone());
