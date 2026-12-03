@@ -473,6 +473,82 @@ fn offline_media_relinks_in_place_as_one_undo_step_and_saves_new_paths() {
 }
 
 #[test]
+fn offline_media_report_attributes_assets_inside_nested_grouped_clips() {
+    use hex_project::{Command, Created, Editor};
+    let mut editor = Editor::new(Project::new(48000).unwrap(), 16).unwrap();
+    let mut import = |name: &str| {
+        let Created::Imported { track, clip, asset } = editor
+            .execute(Command::ImportAudioTrack {
+                name: name.into(),
+                path: format!("{name}.wav").into(),
+                sample_rate: 48000,
+                frames: 128,
+            })
+            .unwrap()
+        else {
+            panic!("import");
+        };
+        (track, clip, asset)
+    };
+    let (track, first, anchor) = import("drums");
+    let (_, second, child) = import("claps");
+    editor
+        .execute(Command::MoveClip {
+            clip: second,
+            track,
+            start: 128,
+        })
+        .unwrap();
+    let Created::Clip(inner) = editor
+        .execute(Command::GroupClips(vec![first, second]))
+        .unwrap()
+    else {
+        panic!("inner group");
+    };
+    let Created::Clip(repeat) = editor
+        .execute(Command::PlaceClip {
+            track,
+            asset: child,
+            start: 256,
+            duration: 128,
+            source_offset: 0,
+            source_length: 128,
+            looping: false,
+        })
+        .unwrap()
+    else {
+        panic!("repeat");
+    };
+    let Created::Clip(outer) = editor
+        .execute(Command::GroupClips(vec![inner, repeat]))
+        .unwrap()
+    else {
+        panic!("outer group");
+    };
+    let project = editor
+        .project()
+        .clone()
+        .with_offline_assets([anchor, child])
+        .unwrap();
+    let report = offline_media_report(&project, None);
+    assert_eq!(report.len(), 2);
+    for id in [child, anchor] {
+        let item = report.iter().find(|item| item.asset == id).unwrap();
+        assert_eq!(
+            item.usage_count, 1,
+            "missing retained sample was not attributed to the group"
+        );
+        assert_eq!(
+            item.usages,
+            [MediaUsage::ArrangementClip {
+                track: project.track(track).unwrap().name().into(),
+                clip: project.clip(outer).unwrap().name().into()
+            }]
+        );
+    }
+}
+
+#[test]
 fn offline_media_report_records_frozen_track_usage() {
     let mut editor = hex_project::Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let hex_project::Created::Track(track) = editor

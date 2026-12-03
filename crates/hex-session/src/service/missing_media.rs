@@ -226,13 +226,22 @@ fn with_usages(project: &Project, mut missing: Vec<MissingMedia>) -> Vec<Missing
             );
         }
         for clip in track.clips() {
-            record(
-                clip.asset().value(),
-                MediaUsage::ArrangementClip {
-                    track: track.name().to_owned(),
-                    clip: clip.name().to_owned(),
-                },
-            );
+            let usage = || MediaUsage::ArrangementClip {
+                track: track.name().to_owned(),
+                clip: clip.name().to_owned(),
+            };
+            let anchor = clip.asset().value();
+            if index.contains_key(&anchor) {
+                record(anchor, usage());
+            }
+            // A sample may occur in multiple retained roots of one visible clip.
+            let mut seen = HashSet::new();
+            for root in clip.retained_audio_roots() {
+                let asset = root.clip.asset().value();
+                if asset != anchor && index.contains_key(&asset) && seen.insert(asset) {
+                    record(asset, usage());
+                }
+            }
         }
         for device in track.instrument().into_iter().chain(track.devices()) {
             device_uses(track.name(), device, &mut record);
