@@ -191,6 +191,44 @@ fn bounded_depth_and_roots_are_visible_and_cache_excludes_removed_roots() {
 }
 
 #[test]
+fn parent_tag_search_agrees_for_indexed_and_current_folder_samples() {
+    let fixture = Fixture::new();
+    let indexed = fixture.file("a.wav");
+    let root = fixture.0.path_buf();
+    let mut catalog = scan_samples(std::slice::from_ref(root)).catalog;
+    // Files created after the recursive scan are present only in this folder snapshot.
+    let folder_only = fixture.file("b.wav");
+    let drums_only = fixture.file("c.wav");
+    fixture.file("unrelated.wav");
+    let listing = crate::scan_directory(root).unwrap();
+    catalog.define_tag("drums", None).unwrap();
+    catalog.define_tag("kick", Some("drums")).unwrap();
+    for path in [&indexed, &folder_only, &drums_only] {
+        catalog.add_tag(path, "kick").unwrap();
+    }
+    for path in [&indexed, &folder_only] {
+        catalog.add_tag(path, "warm").unwrap();
+    }
+    for source in [None, Some(root.as_path())] {
+        let paths = |query| {
+            catalog
+                .search_with_listing_in(query, source, Some(&listing))
+                .into_iter()
+                .map(|entry| entry.path)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            paths("tag:drums"),
+            [&indexed, &folder_only, &drums_only].map(PathBuf::clone)
+        );
+        assert_eq!(
+            paths("tag:drums tag:warm"),
+            [&indexed, &folder_only].map(PathBuf::clone)
+        );
+    }
+}
+
+#[test]
 fn global_search_unions_index_and_folder_without_duplicate_or_lost_wavs() {
     let indexed = Fixture::new();
     let nested = indexed.file("nested/Utility.wav");
