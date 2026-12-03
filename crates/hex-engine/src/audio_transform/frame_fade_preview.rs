@@ -457,7 +457,7 @@ impl<'a> FrameFadePreview<'a> {
         {
             return Ok(None);
         }
-        let event = if let Some(events) = self.events {
+        let (event, gain) = if let Some(events) = self.events {
             let index = events.events.partition_point(|event| event.end <= frame);
             let Some(event) = events
                 .events
@@ -466,32 +466,39 @@ impl<'a> FrameFadePreview<'a> {
             else {
                 return Ok(None);
             };
-            Some(event)
+            (Some(event), self.event_gains[index])
         } else {
-            None
+            (None, 1.0)
         };
-        self.event_root_sample(frame, event)
+        self.event_root_sample(frame, event, gain)
     }
     /// Resolve one local event identity once before visiting its visible samples.
     /// The implicit initial event has identity 1, like `Clip::audio_events()`.
-    /// Lookup examines at most 1024 events; the returned sample query uses a
-    /// bounded binary coefficient lookup and retains no PCM. Missing identities
-    /// are not a supported sample.
+    /// The resolved event retains its prepared gain for subsequent sample reads.
     pub fn event(&self, id: u64) -> Option<FrameFadeEvent<'_, 'a>> {
-        let event = match self.events {
-            Some(events) => Some(events.events.iter().find(|event| event.id == id)?),
-            None if id == 1 => None,
+        let (event, gain) = match self.events {
+            Some(events) => {
+                let (index, event) = events
+                    .events
+                    .iter()
+                    .enumerate()
+                    .find(|(_, event)| event.id == id)?;
+                (Some(event), self.event_gains[index])
+            }
+            None if id == 1 => (None, 1.0),
             None => return None,
         };
         Some(FrameFadeEvent {
             preview: self,
             event,
+            gain,
         })
     }
     fn event_root_sample(
         &self,
         frame: u64,
         event: Option<&AudioEvent>,
+        event_gain: f32,
     ) -> Result<Option<FrameFadeSample>, Invalid> {
         let read = match event {
             Some(event) => event
@@ -510,18 +517,6 @@ impl<'a> FrameFadePreview<'a> {
             1.0
         };
         let clip_fade = self.root_fade_gain(frame)?;
-        let event_gain = if event.is_some() {
-            let events = self
-                .events
-                .ok_or(Invalid("fade preview event owner is missing"))?;
-            let index = events.events.partition_point(|event| event.end <= frame);
-            *self
-                .event_gains
-                .get(index)
-                .ok_or(Invalid("fade preview event coefficient is missing"))?
-        } else {
-            1.0
-        };
         let gains = [event_fade, event_gain, clip_fade, self.clip_gain];
         if let Some(event) = event.filter(|event| event.source != 0) {
             // The validated event interval is already in the compiled child's
@@ -569,6 +564,7 @@ impl<'a> FrameFadePreview<'a> {
 pub struct FrameFadeEvent<'p, 'a> {
     preview: &'p FrameFadePreview<'a>,
     event: Option<&'a AudioEvent>,
+    gain: f32,
 }
 impl FrameFadeEvent<'_, '_> {
     /// `source_position` is the event's retained source-root frame
@@ -588,7 +584,8 @@ impl FrameFadeEvent<'_, '_> {
             .start
             .checked_add(age)
             .ok_or(Invalid("fade preview event frame overflow"))?;
-        self.preview.event_root_sample(frame, Some(event))
+        self.preview
+            .event_root_sample(frame, Some(event), self.gain)
     }
 }
 

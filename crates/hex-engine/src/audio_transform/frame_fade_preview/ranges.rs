@@ -168,7 +168,10 @@ impl FrameFadePreview<'_> {
                     .events
                     .partition_point(|event| event.end <= root.start);
                 let mut cursor = root.start;
-                for event in &events.events[first..] {
+                for (event, &gain) in events.events[first..]
+                    .iter()
+                    .zip(&self.event_gains[first..])
+                {
                     if event.start >= root.end {
                         break;
                     }
@@ -181,7 +184,7 @@ impl FrameFadePreview<'_> {
                         }
                     }
                     let part = if event.active {
-                        let (part, missing) = self.source_part(start..end, Some(event))?;
+                        let (part, missing) = self.source_part(start..end, Some(event), gain)?;
                         silence |= missing;
                         part
                     } else {
@@ -200,7 +203,7 @@ impl FrameFadePreview<'_> {
                     }
                 }
             } else {
-                let (part, missing) = self.source_part(root.clone(), None)?;
+                let (part, missing) = self.source_part(root.clone(), None, 1.0)?;
                 silence |= missing;
                 if !visit(part) {
                     return Ok((false, silence));
@@ -213,6 +216,7 @@ impl FrameFadePreview<'_> {
         &self,
         mut root: Range<u64>,
         event: Option<&AudioEvent>,
+        event_gain: f32,
     ) -> Result<(Option<FrameFadeRange>, bool), Invalid> {
         let read = match event {
             Some(event) => event
@@ -224,7 +228,7 @@ impl FrameFadePreview<'_> {
         let mut length = root.end - root.start;
         if event.is_some_and(|event| event.source != 0) {
             let sample = self
-                .event_root_sample(root.start + (length - 1) / 2, event)?
+                .event_root_sample(root.start + (length - 1) / 2, event, event_gain)?
                 .ok_or(Invalid(
                     "grouped fade preview midpoint is outside its event",
                 ))?;
@@ -265,7 +269,7 @@ impl FrameFadePreview<'_> {
         };
         let midpoint = root.start + (length - 1) / 2;
         let sample = self
-            .event_root_sample(midpoint, event)?
+            .event_root_sample(midpoint, event, event_gain)?
             .ok_or(Invalid("fade preview midpoint is outside source"))?;
         Ok((
             Some(FrameFadeRange {
