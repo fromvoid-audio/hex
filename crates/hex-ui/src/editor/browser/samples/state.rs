@@ -4,7 +4,7 @@ use hex_library::{
     catalog::{CatalogQuery, CatalogSort, SampleCatalog},
 };
 use std::{
-    cell::RefCell,
+    cell::{OnceCell, RefCell},
     collections::{BTreeMap, BTreeSet},
     path::PathBuf,
     sync::{
@@ -87,6 +87,7 @@ pub(in crate::editor::browser) struct SampleBrowser {
     pub(in crate::editor::browser) sort: CatalogSort,
     /// Current catalog membership and availability, populated on demand.
     collection_counts: RefCell<BTreeMap<String, (usize, usize)>>,
+    tag_names: OnceCell<Vec<String>>,
     visible: RefCell<Option<VisibleCache>>,
     folder_visible: RefCell<Option<FolderCache>>,
 }
@@ -352,9 +353,18 @@ impl SampleBrowser {
         }
     }
 
+    pub(in crate::editor::browser) fn tag_names(&self) -> &[String] {
+        self.tag_names.get_or_init(|| self.catalog.all_tags())
+    }
+
+    fn invalidate_catalog_metadata(&mut self) {
+        self.collection_counts.get_mut().clear();
+        self.tag_names.take();
+    }
+
     /// Workers retain immutable versions while the editor can continue editing.
     pub(in crate::editor::browser) fn catalog_mut(&mut self) -> &mut SampleCatalog {
-        self.collection_counts.get_mut().clear();
+        self.invalidate_catalog_metadata();
         Arc::make_mut(&mut self.catalog)
     }
 
@@ -363,7 +373,7 @@ impl SampleBrowser {
             return false;
         }
         self.catalog = Arc::new(catalog);
-        self.collection_counts.get_mut().clear();
+        self.invalidate_catalog_metadata();
         *self.visible.borrow_mut() = None;
         true
     }
@@ -372,6 +382,22 @@ impl SampleBrowser {
 #[cfg(all(test, feature = "ui-unit-tier"))]
 mod cache_tests {
     use super::*;
+
+    #[test]
+    fn tag_names_follow_edits_and_replacement_without_relisting_an_unchanged_catalog() {
+        let path = PathBuf::from("/sample-cache-fixture/kick.wav");
+        let mut browser = SampleBrowser::default();
+        browser.catalog_mut().add_tag(&path, "custom").unwrap();
+        let first = browser.tag_names();
+        assert_eq!(first, ["custom"]);
+        assert!(std::ptr::eq(first, browser.tag_names()));
+        browser.catalog_mut().remove_tag(&path, "custom");
+        assert!(browser.tag_names().is_empty());
+        let mut next = SampleCatalog::default();
+        next.define_tag("scanned", None).unwrap();
+        assert!(browser.replace(next));
+        assert_eq!(browser.tag_names(), ["scanned"]);
+    }
 
     #[test]
     fn scan_progress_counts_inspected_directory_entries_independently_of_matches() {

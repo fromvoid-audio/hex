@@ -139,6 +139,22 @@ fn inline_and_full_tag_editors_share_canonical_state_support_bulk_and_resize_wit
     });
     visual.run_until_parked();
 
+    // An open editor must pick up a custom tag added or removed while it is visible.
+    let custom_tag = "browser-tag-editor-custom-test-tag";
+    assert!(visual.debug_bounds(custom_tag).is_none());
+    editor.update(&mut visual, |view, cx| {
+        assert!(view.add_sample_tag(&kick, "test-tag", cx).unwrap());
+        cx.notify();
+    });
+    visual.run_until_parked();
+    assert!(visual.debug_bounds(custom_tag).is_some());
+    editor.update(&mut visual, |view, cx| {
+        assert!(view.remove_sample_tag(&kick, "test-tag", cx));
+        cx.notify();
+    });
+    visual.run_until_parked();
+    assert!(visual.debug_bounds(custom_tag).is_none());
+
     // 4. Dragging the mini tag resize divider upward expands ONLY the tag area;
     //    the bottom waveform/audition row stays pinned at identical height and bounds!
     let audition_before = visual

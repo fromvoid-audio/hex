@@ -438,21 +438,23 @@ impl EditorView {
             groups = groups.child(section);
         }
         // Custom tags not covered by preset groups.
-        let preset: std::collections::BTreeSet<&str> = TAG_GROUPS
-            .iter()
-            .flat_map(|(_, vals)| vals.iter().copied())
-            .collect();
-        let custom_tags: Vec<String> = self
+        static PRESET_TAGS: std::sync::LazyLock<std::collections::BTreeSet<&str>> =
+            std::sync::LazyLock::new(|| {
+                TAG_GROUPS
+                    .iter()
+                    .flat_map(|(_, tags)| tags.iter().copied())
+                    .collect()
+            });
+        let mut custom_tags = self
             .browser
             .samples
-            .catalog
-            .all_tags()
-            .into_iter()
-            .filter(|tag| !preset.contains(tag.as_str()))
-            .collect();
-        if !custom_tags.is_empty() {
+            .tag_names()
+            .iter()
+            .filter(|tag| !PRESET_TAGS.contains(tag.as_str()))
+            .peekable();
+        if custom_tags.peek().is_some() {
             let mut custom = browser_divider().child(browser_heading("custom"));
-            for (idx, tag) in custom_tags.into_iter().enumerate() {
+            for (idx, tag) in custom_tags.cloned().enumerate() {
                 let checked = assigned_tags.contains(&tag);
                 let path_for_click = target_path.clone();
                 let label = format!("{} {tag}", if checked { "☑" } else { "☐" });
