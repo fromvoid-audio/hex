@@ -557,16 +557,25 @@ fn plot(
                             .is_some_and(|draft| {
                                 draft.target == target && draft.revision == revision
                             });
-                        if (marquee.is_some()
-                            || active_curve_draft
-                            || view
-                                .automation_view
-                                .devices
-                                .draft
-                                .as_ref()
-                                .is_some_and(|draft| {
-                                    draft.target == target && draft.revision == revision
-                                }))
+                        let active_draft =
+                            view.automation_view.devices.draft.as_ref().filter(|draft| {
+                                draft.target == target && draft.revision == revision
+                            });
+                        let mut hide_cursor = false;
+                        if let Some(draft) = active_draft
+                            && let Some(snap) = draft.snap
+                        {
+                            let dragged_pos =
+                                point_position(&project, &entry, viewport, rect, &draft.point);
+                            hide_cursor = paint_snap_feedback(
+                                bounds,
+                                snap.cursor,
+                                dragged_pos,
+                                snap.target.map(|hovered| hovered.position),
+                                window,
+                            );
+                        }
+                        if (marquee.is_some() || active_curve_draft || active_draft.is_some())
                             && view.project_generation == target.generation
                             && view.focus.is_focused(window)
                             && view.automation_view.enabled
@@ -575,6 +584,8 @@ fn plot(
                                 entity.entity_id(),
                                 if active_curve_draft {
                                     gpui::CursorStyle::ResizeUpDown
+                                } else if hide_cursor {
+                                    gpui::CursorStyle::Hidden
                                 } else {
                                     gpui::CursorStyle::Arrow
                                 },
@@ -791,6 +802,21 @@ impl EditorView {
             .snap_grid
             .with_platform_modifier(event.modifiers.platform);
         if let Some(grabbed) = hit {
+            if event.click_count == 2
+                && !event.modifiers.shift
+                && !event.modifiers.platform
+                && !event.modifiers.alt
+            {
+                let mut next = points.to_vec();
+                next.remove(grabbed);
+                self.automation_view.devices.range = None;
+                self.automation_view.devices.selected = None;
+                self.commit_device_automation(target, next, cx);
+                self.gain_lane.selected = None;
+                self.focus.focus(window);
+                cx.notify();
+                return true;
+            }
             let hit = points[grabbed];
             let initial_key = PointKey::at(points, grabbed);
             // Pressing a selected point (or Shift) moves the whole selection.
@@ -832,6 +858,8 @@ impl EditorView {
                 viewport,
                 rect,
                 origin: pos,
+                snap: None,
+                snap_release_pos: None,
             });
         } else if event.modifiers.alt
             && let Some((segment_index, _)) =
@@ -922,6 +950,8 @@ impl EditorView {
                 viewport,
                 rect,
                 origin: pos,
+                snap: None,
+                snap_release_pos: None,
             });
         } else {
             let Some(beat) = pointer_beat(&state.project, grid, viewport, rect, pos[0]) else {
@@ -1170,6 +1200,45 @@ impl EditorView {
         }
     }
 
+    /// Enters vertical value-snap mode while a device automation point drag is active.
+    pub(in crate::editor) fn begin_device_automation_snap(&mut self, pos: [f32; 2]) -> bool {
+        let Some(draft) = self.automation_view.devices.draft.as_mut() else {
+            return false;
+        };
+        if draft.snap.is_some() {
+            return true;
+        }
+        let cursor = if pos.iter().all(|v| v.is_finite()) {
+            pos
+        } else {
+            draft.origin
+        };
+        draft.snap = Some(SnapState {
+            locked_beat: draft.point.beat,
+            cursor,
+            target: None,
+        });
+        draft.snap_release_pos = None;
+        self.move_device_automation_pointer(cursor, false);
+        true
+    }
+
+    /// Exits vertical value-snap mode while preserving the snapped position until further drag motion.
+    pub(in crate::editor) fn end_device_automation_snap(&mut self, pos: [f32; 2]) -> bool {
+        let Some(draft) = self.automation_view.devices.draft.as_mut() else {
+            return false;
+        };
+        let Some(snap) = draft.snap.take() else {
+            return false;
+        };
+        draft.snap_release_pos = Some(if pos.iter().all(|v| v.is_finite()) {
+            pos
+        } else {
+            snap.cursor
+        });
+        true
+    }
+
     /// Moves the pressed point to the pointer and the rest of its group by the
     /// same beat/value delta. Two points may meet at a beat in their original
     /// order. A third point or a move before beat zero keeps the last preview.
@@ -1189,26 +1258,76 @@ impl EditorView {
             self.automation_view.devices.draft = None;
             return;
         }
-        let Some(entry) = self.automation_view.devices.entry(draft.target) else {
+        let Some(entry) = self.automation_view.devices.entry(draft.target).cloned() else {
             return;
         };
-        let Some(mut point) = pointer_value(
-            &state.project,
-            entry,
-            self.snap_grid.with_platform_modifier(free),
-            draft.viewport,
-            draft.rect,
-            pos,
-        ) else {
+        let point = if let Some(mut snap) = draft.snap {
+            if pos.iter().all(|value| value.is_finite()) {
+                snap.cursor = pos;
+            }
+            let hovered = draft
+                .rest
+                .iter()
+                .filter_map(|&(_, other)| {
+                    let other_pos =
+                        point_position(&state.project, &entry, draft.viewport, draft.rect, &other)?;
+                    let dx = other_pos[0] - snap.cursor[0];
+                    let dy = other_pos[1] - snap.cursor[1];
+                    let dist_sq = dx * dx + dy * dy;
+                    (dist_sq <= SNAP_HOVER_RADIUS * SNAP_HOVER_RADIUS)
+                        .then_some((other, other_pos, dist_sq))
+                })
+                .min_by(|a, b| a.2.total_cmp(&b.2))
+                .map(|(point, position, _)| SnapTarget { point, position });
+            snap.target = hovered;
+            let outgoing = draft.initial.outgoing;
+            if let Some(draft) = &mut self.automation_view.devices.draft {
+                draft.snap = Some(snap);
+            }
+            let Some(hovered) = hovered else {
+                return;
+            };
+            AutomationPoint {
+                beat: snap.locked_beat,
+                value: hovered.point.value,
+                outgoing,
+            }
+        } else {
+            if let Some(release_pos) = draft.snap_release_pos {
+                if !pos.iter().all(|value| value.is_finite())
+                    || (pos[0] - release_pos[0]).hypot(pos[1] - release_pos[1]) <= 2.0
+                {
+                    return;
+                }
+                if let Some(draft) = &mut self.automation_view.devices.draft {
+                    draft.snap_release_pos = None;
+                }
+            }
+            let Some(draft) = self.automation_view.devices.draft.as_ref() else {
+                return;
+            };
+            let Some(mut point) = pointer_value(
+                &state.project,
+                &entry,
+                self.snap_grid.with_platform_modifier(free),
+                draft.viewport,
+                draft.rect,
+                pos,
+            ) else {
+                return;
+            };
+            if (pos[0] - draft.origin[0]).abs() < 2.0 {
+                point.beat = draft.initial.beat;
+            }
+            if (pos[1] - draft.origin[1]).abs() < 2.0 {
+                point.value = draft.initial.value;
+            }
+            point.outgoing = draft.initial.outgoing;
+            point
+        };
+        let Some(draft) = self.automation_view.devices.draft.as_ref() else {
             return;
         };
-        if (pos[0] - draft.origin[0]).abs() < 2.0 {
-            point.beat = draft.initial.beat;
-        }
-        if (pos[1] - draft.origin[1]).abs() < 2.0 {
-            point.value = draft.initial.value;
-        }
-        point.outgoing = draft.initial.outgoing;
         let beat_delta = i128::from(point.beat.raw()) - i128::from(draft.initial.beat.raw());
         let display_delta = entry.display_position(point.value.get())
             - entry.display_position(draft.initial.value.get());
@@ -1275,6 +1394,105 @@ impl EditorView {
         }
         self.automation_view.devices.selected = Selection::new(target, keys);
     }
+}
+
+/// Hover radius in pixels for picking a target automation node in vertical snap mode.
+pub(in crate::editor) const SNAP_HOVER_RADIUS: f32 = 12.0;
+
+/// Paints vertical value-snap mode visuals (dashed alignment guide, hovered node
+/// highlight ring, and circular snap cursor). Returns `true` when the circular
+/// cursor was painted inside the lane bounds so the caller can hide the OS cursor.
+pub(in crate::editor) fn paint_snap_feedback(
+    bounds: Bounds<Pixels>,
+    cursor: [f32; 2],
+    dragged_position: Option<[f32; 2]>,
+    target_position: Option<[f32; 2]>,
+    window: &mut Window,
+) -> bool {
+    let primary = rgb(theme::color(theme::PaletteRole::Primary));
+    let text = rgb(theme::color(theme::PaletteRole::Text));
+    let left = f32::from(bounds.origin.x);
+    let top = f32::from(bounds.origin.y);
+    let right = left + f32::from(bounds.size.width);
+    let bottom = top + f32::from(bounds.size.height);
+    if let Some(target_pos) = target_position {
+        if let Some(drag_pos) = dragged_position {
+            let x0 = drag_pos[0].min(target_pos[0]).max(left);
+            let x1 = drag_pos[0].max(target_pos[0]).min(right);
+            let y = target_pos[1];
+            if x1 > x0 && y >= top && y <= bottom {
+                let guide = gpui::Hsla::from(primary).opacity(0.55);
+                let mut dash_x = x0;
+                while dash_x < x1 {
+                    let dash_w = (x1 - dash_x).min(4.0);
+                    window.paint_quad(gpui::fill(
+                        Bounds::new(point(px(dash_x), px(y - 0.5)), size(px(dash_w), px(1.0))),
+                        guide,
+                    ));
+                    dash_x += 7.0;
+                }
+            }
+        }
+        let target_pt = point(px(target_pos[0]), px(target_pos[1]));
+        if target_pos[0] >= left - 6.0
+            && target_pos[0] <= right + 6.0
+            && target_pos[1] >= top - 6.0
+            && target_pos[1] <= bottom + 6.0
+        {
+            let outer = px(6.0);
+            window.paint_quad(gpui::quad(
+                Bounds::new(
+                    point(target_pt.x - outer, target_pt.y - outer),
+                    size(outer * 2.0, outer * 2.0),
+                ),
+                outer,
+                gpui::Hsla::from(primary).opacity(0.22),
+                px(1.5),
+                primary,
+                gpui::BorderStyle::Solid,
+            ));
+            let inner = px(2.5);
+            window.paint_quad(
+                gpui::fill(
+                    Bounds::new(
+                        point(target_pt.x - inner, target_pt.y - inner),
+                        size(inner * 2.0, inner * 2.0),
+                    ),
+                    primary,
+                )
+                .corner_radii(inner),
+            );
+        }
+    }
+    if !cursor.iter().all(|v| v.is_finite()) {
+        return false;
+    }
+    if cursor[0] < left - 6.0
+        || cursor[0] > right + 6.0
+        || cursor[1] < top - 6.0
+        || cursor[1] > bottom + 6.0
+    {
+        return false;
+    }
+    let cursor_pt = point(px(cursor[0]), px(cursor[1]));
+    let radius = px(4.5);
+    let cursor_color = if target_position.is_some() {
+        primary
+    } else {
+        text
+    };
+    window.paint_quad(gpui::quad(
+        Bounds::new(
+            point(cursor_pt.x - radius, cursor_pt.y - radius),
+            size(radius * 2.0, radius * 2.0),
+        ),
+        radius,
+        gpui::transparent_black(),
+        px(1.5),
+        cursor_color,
+        gpui::BorderStyle::Solid,
+    ));
+    true
 }
 
 /// Pixel center of a painted point, or `None` outside the viewport.

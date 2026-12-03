@@ -13,6 +13,49 @@ pub(super) struct AutomationView {
     pub(super) gain_preview: Option<hex_project::TrackId>,
 }
 impl EditorView {
+    pub(super) fn enter_automation_snap_from_window(&mut self, window: &mut Window) -> bool {
+        let mouse = window.mouse_position();
+        let pos = [f32::from(mouse.x), f32::from(mouse.y)];
+        let entered =
+            self.begin_device_automation_snap(pos) || self.begin_gain_automation_snap(pos);
+        if entered {
+            window.refresh();
+        }
+        entered
+    }
+
+    pub(super) fn automation_snap_key_down(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        window: &mut Window,
+    ) -> bool {
+        if !event.keystroke.key.eq_ignore_ascii_case("s")
+            || event.keystroke.modifiers.platform
+            || event.keystroke.modifiers.control
+            || event.keystroke.modifiers.alt
+        {
+            return false;
+        }
+        self.enter_automation_snap_from_window(window)
+    }
+
+    pub(super) fn automation_snap_key_up(
+        &mut self,
+        event: &gpui::KeyUpEvent,
+        window: &mut Window,
+    ) -> bool {
+        if !event.keystroke.key.eq_ignore_ascii_case("s") {
+            return false;
+        }
+        let mouse = window.mouse_position();
+        let pos = [f32::from(mouse.x), f32::from(mouse.y)];
+        let exited = self.end_device_automation_snap(pos) || self.end_gain_automation_snap(pos);
+        if exited {
+            window.refresh();
+        }
+        exited
+    }
+
     pub(super) fn toggle_automation_step_mode(&mut self, cx: &mut Context<Self>) -> bool {
         self.automation_view.step_mode = !self.automation_view.step_mode;
         self.status = if self.automation_view.step_mode {

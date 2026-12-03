@@ -39,12 +39,12 @@ use hex_project::{
 use hex_session::service::{Event, PluginParameterRow, Request, vst3_automation_class};
 
 pub(super) use lanes::{Action, CurveDraft, Draft, Lanes, MarqueeDraft, Selection};
-use lanes::{Pending, PointKey, RangeSelection};
+use lanes::{Pending, PointKey, RangeSelection, SnapState, SnapTarget};
 #[cfg(all(test, feature = "ui-test-support"))]
 use model::TargetKey;
 pub(super) use model::{Entry, Target};
 use model::{EntryMetadata, automation_extent, devices, owner_exists};
-pub(super) use paint::{overlay, rows};
+pub(super) use paint::{SNAP_HOVER_RADIUS, overlay, paint_snap_feedback, rows};
 pub(super) use range_edit::RangeEdit;
 
 pub(super) const LANE_HEIGHT: f32 = 64.0;

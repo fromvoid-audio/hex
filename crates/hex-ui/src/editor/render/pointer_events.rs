@@ -316,6 +316,11 @@ impl EditorView {
                 cx.notify();
                 return;
             }
+            if view.automation_snap_key_down(event, window) {
+                cx.stop_propagation();
+                cx.notify();
+                return;
+            }
             if !view.time_selection_key_down(event, window, cx)
                 && !view.tuning_audition_down(event, window, cx)
                 && !view.clip_gain_key_down(event, cx)
@@ -331,6 +336,11 @@ impl EditorView {
                 return;
             }
             if view.focal_delete_key_up(event, window) {
+                cx.stop_propagation();
+                cx.notify();
+                return;
+            }
+            if view.automation_snap_key_up(event, window) {
                 cx.stop_propagation();
                 cx.notify();
                 return;

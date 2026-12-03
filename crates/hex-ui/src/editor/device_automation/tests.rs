@@ -668,4 +668,190 @@ mod native {
         });
         visual.run_until_parked();
     }
+
+    #[gpui::test]
+    fn double_click_deletes_device_automation_node_and_hold_s_snaps_vertically(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(super::super::super::bind_editor_keys);
+        let (base_project, track, device, parameter) = project();
+        let p0 = AutomationPoint {
+            beat: BeatTime::from_quarters(1).unwrap(),
+            value: AutomationValue::new(0.2).unwrap(),
+            outgoing: AutomationInterpolation::Linear,
+        };
+        let p1 = AutomationPoint {
+            beat: BeatTime::from_quarters(2).unwrap(),
+            value: AutomationValue::new(0.8).unwrap(),
+            outgoing: AutomationInterpolation::Linear,
+        };
+        let p2 = AutomationPoint {
+            beat: BeatTime::from_quarters(4).unwrap(),
+            value: AutomationValue::new(0.5).unwrap(),
+            outgoing: AutomationInterpolation::Linear,
+        };
+        let mut model = Editor::new(base_project, 16).unwrap();
+        model
+            .execute(Command::ReplaceDeviceAutomation {
+                device,
+                parameter,
+                points: vec![p0, p1, p2],
+            })
+            .unwrap();
+        let (handle, entity) = super::super::super::clip_drag_ui_test::editor_window(
+            cx,
+            model.project().clone(),
+            Arc::default(),
+        );
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1000.0), px(700.0)));
+        let viewport = crate::editor::Viewport {
+            start: 0,
+            length: 144_000,
+        };
+        visual.update(|window, cx| {
+            entity.update(cx, |view, cx| {
+                let entry = Entry::read(
+                    &view.state.as_ref().unwrap().project,
+                    view.project_generation,
+                    Owner::Track(track),
+                    device,
+                    DeviceAutomationTarget::Parameter(parameter),
+                )
+                .unwrap();
+                view.automation_menu_action(Action::Show(entry, true), window, cx);
+                view.audio_detail.clip_view_open = false;
+                view.viewport = Some(viewport);
+                view.focus.focus(window);
+                cx.notify();
+            });
+        });
+        visual.run_until_parked();
+
+        let selector = Box::leak(
+            format!(
+                "automation-plot-{}-{}-false",
+                device.value(),
+                parameter.value()
+            )
+            .into_boxed_str(),
+        );
+        let bounds = visual.debug_bounds(selector).expect("automation plot");
+        let rect = [
+            f32::from(bounds.origin.x),
+            f32::from(bounds.origin.y),
+            f32::from(bounds.size.width),
+            f32::from(bounds.size.height),
+        ];
+        let (p0_pos, p1_pos) = entity.read_with(&visual, |view, _| {
+            let state = view.state.as_ref().unwrap();
+            let entry = &view.automation_view.devices.extra[0];
+            let a = paint::point_position(&state.project, entry, viewport, rect, &p0).unwrap();
+            let b = paint::point_position(&state.project, entry, viewport, rect, &p1).unwrap();
+            (
+                gpui::point(px(a[0]), px(a[1])),
+                gpui::point(px(b[0]), px(b[1])),
+            )
+        });
+
+        // 1. Start dragging p0, hold S, hover p1 -> p0 keeps its beat and snaps vertically to p1's value.
+        visual.simulate_mouse_down(p0_pos, MouseButton::Left, Modifiers::default());
+        visual.run_until_parked();
+        visual.simulate_event(gpui::KeyDownEvent {
+            keystroke: gpui::Keystroke::parse("s").unwrap(),
+            is_held: false,
+        });
+        visual.run_until_parked();
+        entity.read_with(&visual, |view, _| {
+            let draft = view
+                .automation_view
+                .devices
+                .draft
+                .as_ref()
+                .expect("active drag");
+            assert!(draft.snap.is_some(), "holding S enters vertical snap mode");
+            assert!(
+                !view
+                    .state
+                    .as_ref()
+                    .unwrap()
+                    .project
+                    .track(track)
+                    .unwrap()
+                    .soloed(),
+                "holding S during node drag does not toggle track solo"
+            );
+            assert_eq!(view.worker_requests_pending, 0);
+        });
+        visual.simulate_mouse_move(p1_pos, Some(MouseButton::Left), Modifiers::default());
+        visual.run_until_parked();
+        entity.read_with(&visual, |view, _| {
+            let draft = view
+                .automation_view
+                .devices
+                .draft
+                .as_ref()
+                .expect("active drag");
+            let snap = draft.snap.expect("snap still active");
+            assert_eq!(snap.target.map(|t| t.point), Some(p1));
+            assert_eq!(draft.point.beat, p0.beat, "horizontal beat stays locked");
+            assert_eq!(
+                draft.point.value, p1.value,
+                "dragged node value snaps vertically to hovered node"
+            );
+        });
+        // Release S then release mouse immediately -> commits snapped value at locked beat without jumping.
+        visual.simulate_event(gpui::KeyUpEvent {
+            keystroke: gpui::Keystroke::parse("s").unwrap(),
+        });
+        visual.simulate_mouse_up(p1_pos, MouseButton::Left, Modifiers::default());
+        visual.run_until_parked();
+        entity.update(&mut visual, |view, _| {
+            assert!(view.automation_view.devices.draft.is_none());
+            let pending = view
+                .automation_view
+                .devices
+                .pending
+                .as_ref()
+                .expect("snapped commit pending");
+            assert_eq!(pending.points[0].beat, p0.beat);
+            assert_eq!(pending.points[0].value, p1.value);
+            // Retire pending so we can test double-click deletion cleanly next.
+            view.retire_pending_device_automation();
+            view.worker_requests_pending = 0;
+        });
+        visual.run_until_parked();
+
+        // 2. Double-clicking p1 deletes p1 in one edit without starting a drag.
+        visual.simulate_event(gpui::MouseDownEvent {
+            button: MouseButton::Left,
+            position: p1_pos,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+            first_mouse: false,
+        });
+        visual.simulate_mouse_up(p1_pos, MouseButton::Left, Modifiers::default());
+        visual.simulate_event(gpui::MouseDownEvent {
+            button: MouseButton::Left,
+            position: p1_pos,
+            modifiers: Modifiers::default(),
+            click_count: 2,
+            first_mouse: false,
+        });
+        visual.simulate_mouse_up(p1_pos, MouseButton::Left, Modifiers::default());
+        visual.run_until_parked();
+        entity.read_with(&visual, |view, _| {
+            assert!(
+                view.automation_view.devices.draft.is_none(),
+                "double-click delete does not leave an active drag draft"
+            );
+            let pending = view
+                .automation_view
+                .devices
+                .pending
+                .as_ref()
+                .expect("double-click deletion committed");
+            assert_eq!(pending.points, vec![p0, p2]);
+        });
+    }
 }

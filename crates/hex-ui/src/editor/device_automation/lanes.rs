@@ -88,6 +88,21 @@ impl Selection {
     }
 }
 
+/// Target node hovered during hold-`S` vertical value-snap mode.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct SnapTarget {
+    pub(super) point: AutomationPoint,
+    pub(super) position: [f32; 2],
+}
+
+/// Active hold-`S` vertical value-snap state during an automation point drag.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct SnapState {
+    pub(super) locked_beat: BeatTime,
+    pub(super) cursor: [f32; 2],
+    pub(super) target: Option<SnapTarget>,
+}
+
 /// Held point press. `group` holds the original selected points moving with
 /// the pressed `initial` point; `points` is the current candidate lane.
 #[derive(Clone)]
@@ -106,6 +121,8 @@ pub(in crate::editor) struct Draft {
     pub(super) viewport: crate::editor::viewport::Viewport,
     pub(super) rect: [f32; 4],
     pub(super) origin: [f32; 2],
+    pub(super) snap: Option<SnapState>,
+    pub(super) snap_release_pos: Option<[f32; 2]>,
 }
 
 /// A time range is lane-local and retains its bounds even if it contains no points.

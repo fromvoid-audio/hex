@@ -307,6 +307,27 @@ fn plot(
         .gain_lane
         .display_group_points(track_id)
         .map(|pts| pts.to_vec());
+    let active_snap = view
+        .gain_lane
+        .draft
+        .filter(|d| d.track == track_id)
+        .and_then(|d| d.snap.map(|snap| (snap, d.point)))
+        .or_else(|| {
+            view.gain_lane
+                .group_draft
+                .as_ref()
+                .filter(|d| d.track == track_id)
+                .and_then(|d| {
+                    let dragged = d
+                        .preview
+                        .iter()
+                        .copied()
+                        .find(|pt| pt.beat == d.primary_after)
+                        .unwrap_or(d.grabbed);
+                    d.snap.map(|snap| (snap, dragged))
+                })
+        });
+    let snap_active = active_snap.is_some();
     let active_marquee = view
         .gain_lane
         .marquee
@@ -349,6 +370,7 @@ fn plot(
         .min_w_0()
         .h_full()
         .overflow_hidden()
+        .when(snap_active, |plot| plot.cursor(gpui::CursorStyle::Hidden))
         .child(
             canvas(
                 |_, _, _| (),
@@ -488,13 +510,8 @@ fn plot(
                                     view.gain_lane.error = None;
                                 }
                             }
-                            let started = view.start_gain_pointer(
-                                &state,
-                                viewport,
-                                rect,
-                                [f32::from(event.position.x), f32::from(event.position.y)],
-                                event.modifiers,
-                            );
+                            let started =
+                                view.start_gain_pointer(&state, viewport, rect, event, cx);
                             if started && inline && view.gain_lane.marquee.is_some() {
                                 let grid = view
                                     .snap_grid
@@ -623,20 +640,59 @@ fn plot(
                     ))),
             )
         });
-    let plot = plot.when(unautomated, |plot| {
-        plot.child(
-            div()
+    let plot = plot
+        .when(unautomated, |plot| {
+            plot.child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .h(px(0.0))
+                    .top(gpui::relative(
+                        1.0 - gain_display_position(static_gain).clamp(0.0, 1.0),
+                    ))
+                    .debug_selector(move || format!("gain-dotted-{}-{inline}", track_id.value())),
+            )
+        })
+        .children(markers)
+        .when_some(active_snap, |plot, (snap, dragged_point)| {
+            let dragged_x_fraction = state
+                .project
+                .tempo_map()
+                .beat_to_frame(dragged_point.beat)
+                .ok()
+                .and_then(|frame| viewport.fraction(frame));
+            let dragged_y_fraction = 1.0 - gain_display_position(dragged_point.gain);
+            plot.child(
+                canvas(
+                    |_, _, _| (),
+                    move |bounds: Bounds<gpui::Pixels>, _, window, _| {
+                        let rect = [
+                            f32::from(bounds.origin.x),
+                            f32::from(bounds.origin.y),
+                            f32::from(bounds.size.width),
+                            f32::from(bounds.size.height),
+                        ];
+                        let dragged_pos = dragged_x_fraction.map(|xf| {
+                            [
+                                rect[0] + xf * rect[2],
+                                rect[1] + rect[3] * dragged_y_fraction,
+                            ]
+                        });
+                        super::super::device_automation::paint_snap_feedback(
+                            bounds,
+                            snap.cursor,
+                            dragged_pos,
+                            snap.target.map(|hovered| hovered.position),
+                            window,
+                        );
+                    },
+                )
                 .absolute()
-                .left_0()
-                .right_0()
-                .h(px(0.0))
-                .top(gpui::relative(
-                    1.0 - gain_display_position(static_gain).clamp(0.0, 1.0),
-                ))
-                .debug_selector(move || format!("gain-dotted-{}-{inline}", track_id.value())),
-        )
-    });
-    Some(plot.children(markers))
+                .inset_0(),
+            )
+        });
+    Some(plot)
 }
 
 pub(in crate::editor) fn inline(
@@ -648,6 +704,15 @@ pub(in crate::editor) fn inline(
     cx: &mut Context<EditorView>,
 ) -> Option<gpui::Stateful<Div>> {
     let source = state.project.track(track)?;
+    let snap_active = view
+        .gain_lane
+        .draft
+        .is_some_and(|d| d.track == track && d.snap.is_some())
+        || view
+            .gain_lane
+            .group_draft
+            .as_ref()
+            .is_some_and(|d| d.track == track && d.snap.is_some());
     let label = if let Err(reason) = &state.gain_preview {
         format!("gain · preview unavailable · {}", reason.0)
     } else if view.gain_lane.track == Some(track) {
@@ -673,7 +738,11 @@ pub(in crate::editor) fn inline(
             .absolute()
             .inset_0()
             .block_mouse_except_scroll()
-            .cursor(gpui::CursorStyle::Crosshair)
+            .cursor(if snap_active {
+                gpui::CursorStyle::Hidden
+            } else {
+                gpui::CursorStyle::Crosshair
+            })
             .child(
                 div()
                     .absolute()
