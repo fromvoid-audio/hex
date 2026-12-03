@@ -3248,6 +3248,54 @@ fn held_two_selects_audio_event_edges_without_editing_source(cx: &mut TestAppCon
 mod saved_start_tests;
 
 #[gpui::test]
+fn pending_event_activation_immediately_controls_warp_marker_visibility(cx: &mut TestAppContext) {
+    let (_files, mut visual, editor, clip) = open(cx);
+    editor.update(&mut visual, |v, _| {
+        let mut settings = v
+            .state
+            .as_ref()
+            .unwrap()
+            .project
+            .audio_warp_settings_for_enable(clip)
+            .unwrap();
+        assert!(settings.insert_marker(24000).unwrap());
+        assert!(v.enqueue(Request::Edit(Command::SetAudioClipWarp {
+            clip,
+            settings: Some(settings)
+        })));
+    });
+    pump(&editor, &mut visual);
+    assert!(visual.debug_bounds("audio-event-warp-marker").is_some());
+    for active in [false, true] {
+        editor.update(&mut visual, |v, cx| {
+            v.event_commit(AudioEventEdit::SetActive {
+                events: vec![1],
+                active,
+            });
+            assert!(v.audio_detail.event.pending.is_some());
+            cx.notify();
+        });
+        let receipt = take_event_terminal(&mut visual, &editor, "warp activation");
+        assert!(receipt.error.is_none());
+        repaint(&mut visual, &editor);
+        assert_eq!(
+            visual.debug_bounds("audio-event-warp-marker").is_some(),
+            active,
+            "marker ignored the displayed activation until the worker receipt"
+        );
+        editor.update(&mut visual, |v, cx| {
+            v.receive(receipt);
+            cx.notify();
+        });
+        visual.run_until_parked();
+        assert_eq!(
+            visual.debug_bounds("audio-event-warp-marker").is_some(),
+            active
+        );
+    }
+}
+
+#[gpui::test]
 fn event_warp_marker_drag_keeps_its_release_position_and_roundtrips(cx: &mut TestAppContext) {
     let (files, mut visual, editor, clip) = open(cx);
     editor.update(&mut visual, |view, cx| {
