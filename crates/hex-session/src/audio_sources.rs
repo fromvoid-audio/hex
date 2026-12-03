@@ -805,15 +805,32 @@ impl MediaBank {
         &self,
         project: &Project,
     ) -> Vec<(AssetId, &VerifiedAudioFile)> {
-        self.verified.iter().filter_map(|(id, file)| {
-            let arrangement = project.tracks().iter().any(|track| {
-                track.clips().iter().any(|clip| {
-                    !clip.has_retained_audio_roots() && clip.asset() == *id
-                })
+        if self.verified.is_empty() {
+            return Vec::new();
+        }
+        let arrangement = project
+            .tracks()
+            .iter()
+            .flat_map(|track| track.clips())
+            .filter(|clip| !clip.has_retained_audio_roots())
+            .map(hex_project::Clip::asset);
+        let console = project
+            .session_cells()
+            .iter()
+            .filter_map(|cell| match cell.content() {
+                hex_project::SessionCellContent::Audio(clip) => Some(clip.asset()),
+                _ => None,
             });
-            let session = project.session_cells().iter().any(|cell| matches!(cell.content(), hex_project::SessionCellContent::Audio(clip) if clip.asset() == *id));
-            (arrangement || session).then_some((*id, file))
-        }).collect()
+        let mut required = BTreeMap::new();
+        for asset in arrangement.chain(console) {
+            if let Some(file) = self.verified.get(&asset) {
+                required.insert(asset, file);
+                if required.len() == self.verified.len() {
+                    break;
+                }
+            }
+        }
+        required.into_iter().collect()
     }
     fn prepared_sources(
         &self,
