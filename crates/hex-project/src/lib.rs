@@ -925,7 +925,7 @@ pub struct Project {
     /// availability, never saved: snapshots exclude it and reopening re-detects
     /// missing files. History clones carry it, so an edit that relinks an asset
     /// can undo back to offline. See [`Project::with_offline_assets`].
-    pub(crate) offline_assets: BTreeSet<AssetId>,
+    pub(crate) offline_assets: CowContent<BTreeSet<AssetId>>,
 }
 impl Project {
     pub fn new(sample_rate: u32) -> Result<Self, Invalid> {
@@ -957,7 +957,7 @@ impl Project {
             main_devices: Vec::new(),
             tempo_map: TempoMap::constant(sample_rate, Tempo::new(120_000_000)?)?.into(),
             meter_map: MeterMap::common_time(),
-            offline_assets: BTreeSet::new(),
+            offline_assets: Default::default(),
         })
     }
     /// Project-saved tuning and audition settings; no local library identity.
@@ -1197,8 +1197,10 @@ impl Project {
             }
             missing.insert(id);
         }
-        self.validate_offline_references(&missing)?;
-        self.offline_assets.append(&mut missing);
+        if !missing.is_empty() {
+            self.validate_offline_references(&missing)?;
+            self.offline_assets.append(&mut missing);
+        }
         Ok(self)
     }
     pub fn track(&self, id: TrackId) -> Option<&Track> {

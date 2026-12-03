@@ -507,7 +507,9 @@ impl Project {
                 self.assets
                     .remove(&id)
                     .ok_or(Invalid("media no longer exists"))?;
-                self.offline_assets.remove(&id);
+                if self.asset_offline(id) {
+                    self.offline_assets.remove(&id);
+                }
                 Ok(Created::None)
             }
             _ => Err(Invalid("not an import or asset edit command")),
