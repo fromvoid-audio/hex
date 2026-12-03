@@ -363,6 +363,19 @@ fn pitched_and_raw_file_pages_case() {
     );
     #[cfg(unix)]
     assert!(file.has_unchanged_source_stamp());
+    #[cfg(unix)]
+    {
+        assert!(file.shares_captured_source_stamp(&file.clone()));
+        let independent = VerifiedAudioFile::inspect(
+            path.clone(),
+            file.project_rate(),
+            file.reader_limits(),
+            || false,
+        )
+        .unwrap();
+        assert_eq!(independent, file);
+        assert!(!file.shares_captured_source_stamp(&independent));
+    }
     assert!(pages.finish_fresh_seek(&cancelled).is_ok());
     let modified = std::fs::metadata(&path).unwrap().modified().unwrap();
     let mut changed = std::fs::read(&path).unwrap();
