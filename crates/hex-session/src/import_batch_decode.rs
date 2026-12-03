@@ -565,20 +565,31 @@ impl AudioBatchImport {
             &mut dyn FnMut() -> Result<(), SessionError>,
         ) -> Result<Arc<hex_engine::PreparedRevision>, SessionError>,
     ) -> Result<(Vec<Created>, Arc<hex_engine::PreparedRevision>), AudioBatchError> {
-        let result = self.run_inner(session, previous, &mut current, storage, prepare);
-        match &result {
-            Ok(_) => {
-                self.control.publish(0, self.paths.len(), self.paths.len());
-                self.control.state.store(COMPLETED, Ordering::Release);
-            }
-            Err(AudioBatchError::Canceled) => {
-                self.control.state.store(CANCELED, Ordering::Release);
-            }
-            Err(_) => {
-                self.control.state.store(FAILED, Ordering::Release);
-            }
+        let control = self.control();
+        let mut owns_commit = false;
+        let result = self.run_inner(
+            session,
+            previous,
+            &mut current,
+            storage,
+            prepare,
+            &mut || {
+                control.claim_commit()?;
+                owns_commit = true;
+                Ok(())
+            },
+        );
+        if result.is_ok() {
+            control.publish(0, self.paths.len(), self.paths.len());
+            control.state.store(COMPLETED, Ordering::Release);
+            control.clear_live_waveform();
+        } else if owns_commit {
+            // Preparation can still fail after its final admission.
+            control.state.store(FAILED, Ordering::Release);
+            control.clear_live_waveform();
+        } else {
+            control.refuse();
         }
-        self.control.clear_live_waveform();
         result
     }
     fn check(
@@ -602,6 +613,7 @@ impl AudioBatchImport {
             crate::import_batch::Preparation<'_>,
             &mut dyn FnMut() -> Result<(), SessionError>,
         ) -> Result<Arc<hex_engine::PreparedRevision>, SessionError>,
+        claim_commit: &mut dyn FnMut() -> Result<(), SessionError>,
     ) -> Result<(Vec<Created>, Arc<hex_engine::PreparedRevision>), AudioBatchError> {
         self.check(current)?;
         if !session.matches_captured_project(&self.project)
@@ -624,7 +636,7 @@ impl AudioBatchImport {
                 .into());
             }
             storage(session, &[])?;
-            return self.run_verified(session, previous, current, prepare);
+            return self.run_verified(session, previous, current, prepare, claim_commit);
         }
         let prepared = match self.inputs.take() {
             Some(Inputs::Resident(members)) => members,
@@ -660,7 +672,7 @@ impl AudioBatchImport {
                 }
                 admissions += 1;
                 if admissions == 2
-                    && let Err(error) = self.control.claim_commit()
+                    && let Err(error) = claim_commit()
                 {
                     admission_error = Some(AudioBatchError::Canceled);
                     return Err(error);
@@ -820,6 +832,7 @@ impl AudioBatchImport {
             crate::import_batch::Preparation<'_>,
             &mut dyn FnMut() -> Result<(), SessionError>,
         ) -> Result<Arc<hex_engine::PreparedRevision>, SessionError>,
+        claim_commit: &mut dyn FnMut() -> Result<(), SessionError>,
     ) -> Result<(Vec<Created>, Arc<hex_engine::PreparedRevision>), AudioBatchError> {
         let sources = match self.inputs.take() {
             Some(Inputs::Verified(sources)) => sources,
@@ -843,7 +856,7 @@ impl AudioBatchImport {
                 }
                 admissions += 1;
                 if admissions == 2 {
-                    self.control.claim_commit()?;
+                    claim_commit()?;
                 }
                 Ok(())
             },
