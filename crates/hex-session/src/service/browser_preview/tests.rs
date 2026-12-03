@@ -141,6 +141,42 @@ fn windowed_wav_rejects_a_replaced_path_while_the_old_descriptor_remains_open() 
 }
 
 #[test]
+fn repeat_waveforms_share_only_the_current_pcm_and_rate_and_release_on_eviction() {
+    let directory = TestDir::new();
+    let sources = PreviewSources::default();
+    let path = directory.0.join("repeat.wav");
+    fs::write(&path, wav_mono(&[127; 48])).unwrap();
+    let first = sources.prepare_waveform(&path, 48_000, &RUNNING).unwrap();
+    let again = sources.prepare_waveform(&path, 48_000, &RUNNING).unwrap();
+    assert!(Arc::ptr_eq(&first.waveform, &again.waveform));
+    assert!(matches!(
+        sources.prepare_waveform(&path, 48_000, &AtomicBool::new(true)),
+        Err(PreviewFailure::Cancelled)
+    ));
+    let previous_rate = Arc::downgrade(&first.waveform);
+    drop((first, again));
+    let converted = sources.prepare_waveform(&path, 24_000, &RUNNING).unwrap();
+    assert_eq!(converted.playback_frames, 24);
+    assert!(previous_rate.upgrade().is_none());
+    let old_source = Arc::downgrade(&converted.waveform);
+    drop(converted);
+    fs::write(&path, wav_mono(&[-127; 96])).unwrap();
+    let replaced = sources.prepare_waveform(&path, 24_000, &RUNNING).unwrap();
+    assert_eq!(replaced.playback_frames, 48);
+    assert!(replaced.waveform.bins()[0][0].max < 0.0);
+    assert!(old_source.upgrade().is_none());
+    let retained = Arc::downgrade(&replaced.waveform);
+    drop(replaced);
+    assert!(retained.upgrade().is_some());
+    for i in 0..SOURCE_CACHE_ENTRIES {
+        let other = directory.0.join(format!("other-{i}.wav"));
+        fs::write(&other, wav_mono(&[1; 8])).unwrap();
+        sources.prepare_playback(other, 48_000, &RUNNING).unwrap();
+    }
+    assert!(retained.upgrade().is_none());
+}
+
+#[test]
 fn waveform_then_audition_of_one_file_decodes_it_once() {
     let directory = TestDir::new();
     let path = directory.0.join("shared.wav");
@@ -263,7 +299,7 @@ fn cancellation_after_decode_refuses_waveform_and_preserves_cached_source() {
     let source = sources.source(&path, &cancel).unwrap();
     cancel.store(true, Ordering::Relaxed);
     assert!(matches!(
-        waveform_from_source(source, 48_000, &cancel),
+        waveform_from_source(&source, 48_000, &cancel),
         Err(PreviewFailure::Cancelled)
     ));
     let retry = sources.prepare_waveform(&path, 48_000, &RUNNING).unwrap();
@@ -303,6 +339,7 @@ fn a_waiting_job_reuses_the_decode_only_if_the_file_still_matches() {
                     path: path.clone(),
                     identity: identity.unwrap(),
                     audio,
+                    waveform: None,
                 },
                 SOURCE_CACHE_BYTES,
             );
@@ -650,6 +687,7 @@ fn cache_charges_spare_pcm_capacity_and_returns_retired_owners() {
             path: name.into(),
             identity,
             audio: Audio::new(48_000, frames).unwrap(),
+            waveform: None,
         }
     };
     let mut cache = Cache::default();
