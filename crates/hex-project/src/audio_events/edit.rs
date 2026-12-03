@@ -316,25 +316,13 @@ impl AudioEvents {
                     .ok_or(Invalid("audio event no longer exists"))?
                     .fade = fade.filter(|fade| !fade.shape().is_neutral());
             }
-            AudioEventEdit::Split { at } => {
-                if let Some(index) = next.events.iter().position(|e| e.start < at && at < e.end) {
-                    let event = next.events[index];
-                    let right = AudioEvent {
-                        id: next.id()?,
-                        start: at,
-                        source_start: event.source_start + (at - event.start),
-                        ..event
-                    };
-                    next.events[index].end = at;
-                    next.events.insert(index + 1, right);
-                }
-            }
+            AudioEventEdit::Split { at } => next.split_at(at)?,
             AudioEventEdit::SplitRange { start, end } => {
                 if start >= end || end > length {
                     return Err(Invalid("invalid audio event split range"));
                 }
-                next = next.edited_inner(AudioEventEdit::Split { at: start }, length)?;
-                next = next.edited_inner(AudioEventEdit::Split { at: end }, length)?;
+                next.split_at(start)?;
+                next.split_at(end)?;
             }
             AudioEventEdit::Insert {
                 at,
@@ -520,6 +508,23 @@ impl AudioEvents {
         next.validate_geometry(length)?;
         Ok(next)
     }
+    /// The caller has validated the ordered, non-overlapping event geometry.
+    fn split_at(&mut self, at: u64) -> Result<(), Invalid> {
+        let index = self.events.partition_point(|event| event.end <= at);
+        let Some(&event) = self.events.get(index).filter(|event| event.start < at) else {
+            return Ok(());
+        };
+        let right = AudioEvent {
+            id: self.id()?,
+            start: at,
+            source_start: event.source_start + (at - event.start),
+            ..event
+        };
+        self.events[index].end = at;
+        self.events.insert(index + 1, right);
+        Ok(())
+    }
+
     pub(crate) fn place_range(
         self,
         start: u64,
