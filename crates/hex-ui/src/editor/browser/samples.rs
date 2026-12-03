@@ -157,7 +157,7 @@ impl EditorView {
             }
             let Ok((previous, write)) = this.update(cx, |view, _| {
                 let samples = &mut view.browser.samples;
-                (samples.catalog.clone(), samples.writes.reserve())
+                (Arc::clone(&samples.catalog), samples.writes.reserve())
             }) else {
                 return;
             };
@@ -252,7 +252,7 @@ impl EditorView {
         }
         self.browser
             .samples
-            .catalog
+            .catalog_mut()
             .relocate_root(source, destination);
         self.browser.samples.invalidate_visible();
     }
@@ -313,7 +313,7 @@ impl EditorView {
         else {
             return;
         };
-        let snapshot = self.browser.samples.catalog.clone();
+        let snapshot = Arc::clone(&self.browser.samples.catalog);
         let write = self.browser.samples.writes.reserve();
         #[cfg(test)]
         let test_environment = Arc::clone(&self.test_environment);
@@ -360,7 +360,7 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) -> Result<bool, &'static str> {
         self.require_sample_catalog(cx)?;
-        let changed = self.browser.samples.catalog.add_tag(path, tag)?;
+        let changed = self.browser.samples.catalog_mut().add_tag(path, tag)?;
         if changed {
             self.browser.samples.invalidate_visible();
             self.browser.samples.status = None;
@@ -378,7 +378,7 @@ impl EditorView {
         if self.require_sample_catalog(cx).is_err() {
             return false;
         }
-        let changed = self.browser.samples.catalog.remove_tag(path, tag);
+        let changed = self.browser.samples.catalog_mut().remove_tag(path, tag);
         if changed {
             self.browser.samples.invalidate_visible();
             self.browser.samples.status = None;
@@ -428,13 +428,13 @@ impl EditorView {
                 .tags_for(path)
                 .is_some_and(|set| set.contains(tag))
         });
-        let snapshot = self.browser.samples.catalog.clone();
+        let snapshot = Arc::clone(&self.browser.samples.catalog);
         let mut any_changed = false;
         for path in paths {
             if all_assigned {
-                any_changed |= self.browser.samples.catalog.remove_tag(path, tag);
+                any_changed |= self.browser.samples.catalog_mut().remove_tag(path, tag);
             } else {
-                match self.browser.samples.catalog.add_tag(path, tag) {
+                match self.browser.samples.catalog_mut().add_tag(path, tag) {
                     Ok(changed) => any_changed |= changed,
                     Err(err) => {
                         self.browser.samples.catalog = snapshot;
@@ -467,12 +467,12 @@ impl EditorView {
         let changed = if assigned {
             self.browser
                 .samples
-                .catalog
+                .catalog_mut()
                 .remove_from_collection(collection, path)
         } else {
             self.browser
                 .samples
-                .catalog
+                .catalog_mut()
                 .add_to_collection(collection, path)?
         };
         if changed {
@@ -501,7 +501,7 @@ impl EditorView {
         let changed = self
             .browser
             .samples
-            .catalog
+            .catalog_mut()
             .add_to_collection(&collection, path)?;
         if changed {
             self.browser.samples.invalidate_visible();
@@ -677,7 +677,7 @@ impl EditorView {
         }
         self.browser
             .samples
-            .catalog
+            .catalog_mut()
             .create_collection(&normalized)?;
         self.browser
             .layout
@@ -754,7 +754,7 @@ impl EditorView {
         {
             self.browser
                 .samples
-                .catalog
+                .catalog_mut()
                 .rename_collection(&old_name, &normalized)?;
         }
         if let Some(item) = self.browser.layout.collections.get_mut(index) {
@@ -825,7 +825,7 @@ impl EditorView {
         let removed = self.browser.layout.collections.remove(index);
         self.browser
             .samples
-            .catalog
+            .catalog_mut()
             .delete_collection(&removed.name);
         if let BrowserSection::Collection(active) = self.browser.section {
             if active == index {

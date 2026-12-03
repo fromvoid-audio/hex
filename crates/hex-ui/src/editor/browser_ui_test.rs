@@ -924,7 +924,7 @@ fn samples_catalog_combines_roots_and_active_place_indexed_search(cx: &mut TestA
             .with_extension("samples-v1.db");
         assert_eq!(
             hex_library::catalog::SampleCatalog::load(&database).unwrap(),
-            view.browser.samples.catalog
+            *view.browser.samples.catalog
         );
     });
 }

@@ -59,7 +59,7 @@ struct FolderCache {
 #[derive(Default)]
 pub(in crate::editor::browser) struct SampleBrowser {
     pub(super) writes: super::persistence::CatalogWrites,
-    pub(in crate::editor::browser) catalog: SampleCatalog,
+    pub(in crate::editor::browser) catalog: Arc<SampleCatalog>,
     /// Configured roots the last completed scan found missing.
     pub(in crate::editor::browser) missing_roots: BTreeSet<PathBuf>,
     /// Configured root folders denied by OS permissions in the last completed scan.
@@ -331,11 +331,16 @@ impl SampleBrowser {
         }
     }
 
+    /// Workers retain immutable versions while the editor can continue editing.
+    pub(in crate::editor::browser) fn catalog_mut(&mut self) -> &mut SampleCatalog {
+        Arc::make_mut(&mut self.catalog)
+    }
+
     pub(in crate::editor::browser) fn replace(&mut self, catalog: SampleCatalog) -> bool {
-        if self.catalog == catalog {
+        if *self.catalog == catalog {
             return false;
         }
-        self.catalog = catalog;
+        self.catalog = Arc::new(catalog);
         *self.visible.borrow_mut() = None;
         true
     }

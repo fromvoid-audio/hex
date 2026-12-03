@@ -203,9 +203,8 @@ impl EditorView {
         if let Some(icon) = self.browser.place_icons.remove(&old) {
             self.browser.place_icons.insert(new.clone(), icon);
         }
-        let mut catalog = self.browser.samples.catalog.clone();
-        catalog.relocate_root(&old, &new);
-        self.browser.samples.replace(catalog);
+        self.browser.samples.catalog_mut().relocate_root(&old, &new);
+        self.browser.samples.invalidate_visible();
         self.browser.samples.missing_roots.remove(&old);
         if self.browser.section == BrowserSection::Place(old) {
             self.select_browser_source(BrowserSection::Place(new), cx);
