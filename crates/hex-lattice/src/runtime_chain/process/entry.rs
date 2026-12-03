@@ -492,8 +492,7 @@ impl NativeRuntimeChain {
         if host_values.is_some()
             && !frames.is_empty()
             && transient == TransientGain::Follow
-            && (entry.automation.has_host_target(host_target)
-                || input.is_some_and(|input| input.target() == host_target))
+            && input.is_some_and(|input| input.target() == host_target)
         {
             entry.scratch_output_gain_ramp = host_output_gain_ramp::OutputGainRamp::INACTIVE;
         }
@@ -692,12 +691,14 @@ impl NativeRuntimeChain {
             external,
         )?;
         let releasing = !input && entry.scratch_transient_output_gain == TransientGain::Releasing;
-        if !input && !releasing && !frames.is_empty() {
+        let live_input = transient.is_some_and(|input| input.target() == target);
+        if !input && !releasing && live_input && !frames.is_empty() {
             entry.scratch_output_gain_ramp = host_output_gain_ramp::OutputGainRamp::INACTIVE;
         }
+        let ramping = !input && (releasing || entry.scratch_output_gain_ramp.active());
         for (offset, frame) in frames.iter_mut().enumerate() {
             let mut gain = values.host_gain_at(target, offset).unwrap_or(base);
-            if releasing {
+            if ramping {
                 gain = entry.scratch_output_gain_ramp.next(gain);
             }
             if gain != 1.0 {
