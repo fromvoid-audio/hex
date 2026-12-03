@@ -393,11 +393,19 @@ impl SessionStructureConstruction {
             self.tracks[index].value.name.push_str(track.name());
         }
         self.track_index.sort_unstable_by_key(|&(id, _)| id);
+        let mut audio_ordinal = 0;
         for cell in project.session_cells() {
             let audio = match cell.content() {
                 SessionCellContent::Stop => None,
                 SessionCellContent::Audio(clip) => {
-                    Some(sources.binding_for(cell.track(), cell.scene(), clip.id())?)
+                    let binding = sources.binding_for(
+                        audio_ordinal,
+                        cell.track(),
+                        cell.scene(),
+                        clip.id(),
+                    )?;
+                    audio_ordinal += 1;
+                    Some(binding)
                 }
                 SessionCellContent::Midi(_) if current_sampler => None,
                 SessionCellContent::Midi(_) => return Err(AudioStorageError::UnsupportedGraph),
