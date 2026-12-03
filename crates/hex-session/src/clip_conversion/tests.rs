@@ -549,3 +549,41 @@ fn isolated_conversion_admits_projects_with_automatic_names_on_dropped_tracks() 
     assert!(isolated.snapshot().automatic_track_names.is_empty());
     assert_eq!(session.project(), &original);
 }
+
+#[test]
+fn isolated_conversion_keeps_one_linked_clip_inside_a_group_with_scene_actions() {
+    let (mut session, track, clip) = fixture();
+    session
+        .command(Command::DuplicateAliasClips(vec![clip]))
+        .unwrap();
+    session
+        .command(Command::GroupTracks {
+            tracks: hex_project::TrackSelectionIds::new(&[track]).unwrap(),
+            name: "group".into(),
+        })
+        .unwrap();
+    let Created::Scene(scene) = session
+        .command(Command::AddScene {
+            name: "next".into(),
+        })
+        .unwrap()
+    else {
+        panic!("scene")
+    };
+    session
+        .command(Command::SetSceneFollowAction {
+            scene,
+            action: hex_project::SceneFollowAction::NextScene { after_bars: 2 },
+        })
+        .unwrap();
+    let original = session.project().clone();
+    let (isolated, owner, _) = isolated_source(&original, clip).unwrap();
+    assert_eq!(owner, track);
+    assert_eq!(isolated.tracks().len(), 1);
+    assert_eq!(isolated.tracks()[0].midi_clips().len(), 1);
+    assert_eq!(
+        isolated.midi_clip(clip).unwrap().notes(),
+        original.midi_clip(clip).unwrap().notes()
+    );
+    assert_eq!(session.project(), &original);
+}
