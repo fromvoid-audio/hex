@@ -214,7 +214,9 @@ impl AudioBatchControl {
         member_index: usize,
         waveform: &hex_media::waveform::Waveform,
     ) {
-        let bins = waveform.bins();
+        let bins = waveform
+            .evenly_grouped_peaks(MAX_LIVE_WAVEFORM_BINS)
+            .unwrap_or_else(|| waveform.bins());
         self.publish_live_waveform(
             member_index,
             bins.len(),
