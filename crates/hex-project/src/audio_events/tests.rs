@@ -1,5 +1,33 @@
 use super::*;
 #[test]
+fn range_split_matches_successive_boundary_splits_and_preserves_input_on_id_exhaustion() {
+    let root = AudioEvents::identity(100)
+        .edited(AudioEventEdit::Delete { start: 30, end: 50 }, 100)
+        .unwrap();
+    for (start, end) in [(0, 100), (30, 50), (20, 75), (38, 45), (55, 68)] {
+        let expected = root
+            .edited(AudioEventEdit::Split { at: start }, 100)
+            .unwrap()
+            .edited(AudioEventEdit::Split { at: end }, 100)
+            .unwrap();
+        assert_eq!(
+            root.edited(AudioEventEdit::SplitRange { start, end }, 100)
+                .unwrap(),
+            expected
+        );
+    }
+    let mut exhausted = root;
+    exhausted.next_id = u64::MAX - 1;
+    let before = exhausted.clone();
+    assert!(
+        exhausted
+            .edited(AudioEventEdit::SplitRange { start: 10, end: 15 }, 100)
+            .is_err()
+    );
+    assert_eq!(exhausted, before);
+}
+
+#[test]
 fn gain_is_local_atomic_and_survives_split_trim_copy_and_inactivation() {
     let initial = AudioEvents::identity(100);
     let gain = crate::ClipGain::new(-6_000).unwrap();
