@@ -66,15 +66,13 @@ impl WaveformGrid {
                 binned: false,
             });
         }
-        // Two envelope points per coarse bin, including three padding bins,
-        // must fit the existing shared painter's point budget.
-        let max_binned = MAX_WAVEFORM_ENVELOPE_POINTS / 2 - 3;
-        // Target ~1 logical pixel per power-of-two bin (0.67..=1.33 logical px
-        // on 2x Retina, 1.0..=2.0 on 1x) so transients stay locked to timeline
-        // grid lines across zoom levels without sideways phase sliding.
-        let target_columns = ((width * 1.5).ceil() as usize)
-            .min(device_columns)
-            .clamp(1, max_binned);
+        // One envelope point per binned column (with three padding bins for
+        // edge interpolation) fits directly within the shared column cap.
+        let max_binned = MAX_WAVEFORM_COLUMNS - 3;
+        // Target full native device-pixel density (0.5..=1.0 logical px on 2x
+        // Retina, 1.0..=2.0 on 1x) so transients stay razor-sharp and locked
+        // to timeline grid lines across zoom levels without phase sliding.
+        let target_columns = device_columns.clamp(1, max_binned);
         let mut grid = Self {
             start: viewport.start,
             end,
@@ -161,11 +159,11 @@ mod tests {
                 let grid = WaveformGrid::arrangement(view, 12.0, 1000.0, 2.0, sample_rate).unwrap();
                 assert!(grid.start <= start && grid.end >= view.end().unwrap());
                 assert!(grid.binned);
-                assert!(grid.columns * 2 <= MAX_WAVEFORM_ENVELOPE_POINTS);
+                assert!(grid.columns <= MAX_WAVEFORM_COLUMNS);
                 let pitch = grid.width / grid.columns as f32;
                 assert!(
-                    pitch <= 1.35,
-                    "binned pitch should stay near <= 1 logical px on 2x Retina, got {pitch}"
+                    pitch <= 1.01,
+                    "binned pitch should stay <= 1 logical px (<= 2 physical px) on 2x Retina, got {pitch}"
                 );
                 let current_step = (grid.end - grid.start) / grid.columns as u64;
                 assert!(
@@ -198,15 +196,15 @@ mod tests {
             let grid = WaveformGrid::arrangement(view, 12.0, width, scale, sample_rate).unwrap();
             assert!(grid.start <= view.start && grid.end >= view.end().unwrap());
             if grid.binned {
-                assert!(grid.columns * 2 <= MAX_WAVEFORM_ENVELOPE_POINTS);
+                assert!(grid.columns <= MAX_WAVEFORM_COLUMNS);
                 let step = (grid.end - grid.start) / grid.columns as u64;
                 assert!(step.is_power_of_two(), "step {step} is not power of two");
                 assert_eq!(grid.start % step, 0);
                 assert_eq!(grid.end - grid.start, step * grid.columns as u64);
                 let pitch = grid.width / grid.columns as f32;
                 assert!(
-                    pitch <= 1.35,
-                    "bin pitch {pitch} logical px exceeded ~1 logical px at length {length}"
+                    pitch <= 1.01,
+                    "bin pitch {pitch} logical px exceeded 1.0 logical px on 2x Retina at length {length}"
                 );
                 if let Some(prev) = previous_step {
                     assert!(

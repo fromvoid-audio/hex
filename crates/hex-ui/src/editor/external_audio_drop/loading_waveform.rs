@@ -138,7 +138,7 @@ pub(super) fn build_loading_waveform_geometry(
         let band_height = if single_lane { height } else { height * 0.5 };
         let band_top = band_height * lane as f32;
         let center = band_top + band_height * 0.5;
-        let amplitude = (band_height * 0.44).max(0.5);
+        let amplitude = (band_height * 0.47).max(0.5);
         let mut maxima = Vec::with_capacity(point_count);
         let mut minima = Vec::with_capacity(point_count);
         for (col, peaks) in column_peaks.iter().enumerate() {
