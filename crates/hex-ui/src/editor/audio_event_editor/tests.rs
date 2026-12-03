@@ -1351,6 +1351,99 @@ fn pasted_group_waveform_reads_the_copied_child_when_source_offsets_coincide() {
 }
 
 #[test]
+fn copied_event_waveform_skips_muted_and_partial_reads() {
+    use hex_project::{Created, Editor, Project};
+    use std::{collections::BTreeMap, sync::Arc};
+    let mut editor = Editor::new(Project::new(48000).unwrap(), 8).unwrap();
+    let Created::Imported { clip, asset, .. } = editor
+        .execute(Command::ImportAudioTrack {
+            name: "source".into(),
+            path: "source.wav".into(),
+            sample_rate: 48000,
+            frames: 128,
+        })
+        .unwrap()
+    else {
+        panic!("import");
+    };
+    let copy = editor
+        .project()
+        .clip(clip)
+        .unwrap()
+        .audio_events()
+        .copy_range(0, 32);
+    for operation in [
+        AudioEventEdit::Split { at: 32 },
+        AudioEventEdit::Paste {
+            at: 64,
+            length: 32,
+            events: copy.clone(),
+        },
+        AudioEventEdit::SetActive {
+            events: vec![1],
+            active: false,
+        },
+        AudioEventEdit::Paste {
+            at: 32,
+            length: 8,
+            events: editor
+                .project()
+                .clip(clip)
+                .unwrap()
+                .audio_events()
+                .copy_range(0, 8),
+        },
+        AudioEventEdit::Paste {
+            at: 96,
+            length: 32,
+            events: copy,
+        },
+    ] {
+        editor
+            .execute(Command::EditAudioEvents { clip, operation })
+            .unwrap();
+    }
+    let canonical = editor.project().clip(clip).unwrap().audio_events();
+    let preview = canonical
+        .edited(
+            AudioEventEdit::MoveRange {
+                start: 96,
+                end: 116,
+                destination: 4,
+            },
+            128,
+        )
+        .unwrap();
+    let event = *preview.events.iter().find(|e| e.start == 4).unwrap();
+    let original = *view::original_waveform_event(&canonical.events, event).unwrap();
+    let media = BTreeMap::from([(
+        asset,
+        hex_engine::Audio::new(
+            48000,
+            (0..128).map(|i| [(i + 1) as f32 / 128.0; 2]).collect(),
+        )
+        .unwrap(),
+    )]);
+    let prepared = hex_engine::PreparedRevision::prepare_with_audio_transforms(
+        editor.project(),
+        &media,
+        Arc::new(hex_engine::SineTable::new()),
+        None,
+        &Default::default(),
+    )
+    .unwrap();
+    let pcm = prepared.arrangement().audio_clip_views()[0].audio.frames();
+    for offset in 0..event.length() {
+        let frame = view::prepared_waveform_position(event, original, event.start + offset).unwrap()
+            as usize;
+        assert_eq!(
+            pcm[frame],
+            pcm[(96 + offset) as usize],
+            "waveform did not read an audible complete copy"
+        );
+    }
+}
+#[test]
 fn moved_and_pasted_waveform_positions_read_event_composed_pcm() {
     use std::{collections::BTreeMap, sync::Arc};
     let mut editor =
