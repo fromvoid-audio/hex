@@ -879,3 +879,58 @@ fn bounce_drop_lands_at_the_anchor_offset_and_keeps_sources() {
         );
     }
 }
+
+#[test]
+fn bouncing_the_last_child_keeps_the_original_group_bus() {
+    for name in [
+        String::from("source"),
+        "é".repeat(crate::MAX_NAME_BYTES / 2),
+    ] {
+        let mut editor = crate::Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+        let Created::Imported { track, clip, .. } = editor
+            .execute(Command::ImportAudioTrack {
+                name,
+                path: "original.wav".into(),
+                sample_rate: 48_000,
+                frames: 100,
+            })
+            .unwrap()
+        else {
+            panic!("import")
+        };
+        editor
+            .execute(Command::GroupTracks {
+                tracks: crate::TrackSelectionIds::new(&[track]).unwrap(),
+                name: "bus".into(),
+            })
+            .unwrap();
+        let bus = editor
+            .project()
+            .track(track)
+            .unwrap()
+            .parent_group()
+            .unwrap();
+        let Created::Clips { first, .. } = editor
+            .execute(Command::CommitArrangementBounce {
+                target: BounceTarget::Clips(vec![clip]),
+                in_place: false,
+                adoption: BounceAdoption::NewTracksMutingSources,
+                files: vec![BounceFile {
+                    source: BounceSource::Arrangement,
+                    track,
+                    start: 0,
+                    frames: 100,
+                    path: "bounce.wav".into(),
+                }],
+            })
+            .unwrap()
+        else {
+            panic!("bounce")
+        };
+        let printed = editor.project().tracks().last().unwrap();
+        assert_eq!(printed.clips()[0].id(), first);
+        assert_eq!(printed.parent_group(), Some(bus));
+        assert!(printed.name().ends_with(" bounce"));
+        assert!(printed.name().len() <= crate::MAX_NAME_BYTES);
+    }
+}
