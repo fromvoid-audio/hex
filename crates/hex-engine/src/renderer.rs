@@ -958,7 +958,7 @@ pub(crate) fn render_track_audio_raw<P: MediaPages + ?Sized>(
         pages,
         None,
         PreparedTrackMix::identity(),
-        [None; 2],
+        &[],
     );
 }
 

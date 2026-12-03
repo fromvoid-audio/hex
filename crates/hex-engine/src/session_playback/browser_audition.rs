@@ -21,15 +21,32 @@ struct Voice {
     pass: u64,
 }
 
+#[derive(Clone, Copy)]
+struct PromotedRetired {
+    track: TrackId,
+    start: u64,
+    end: u64,
+    pass: u64,
+}
+
 #[derive(Clone, Copy, Default)]
 pub(super) struct Voices {
     active: Option<Voice>,
+    pending_start: Option<u64>,
     retired_start: Option<u64>,
+    promoted_retired_start: Option<u64>,
 }
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct VoiceState {
     active: Option<Voice>,
+    /// Future-quantized audition waiting for its launch frame while `active`
+    /// keeps sounding uninterrupted until that exact sample.
+    pending: Option<Voice>,
+    /// Occurrence replaced when `pending` promotes to `active` mid-block.
+    /// Kept inside `VoiceState` so render-transaction rollback restores it
+    /// without mutating `self.routes`.
+    promoted_retired: Option<PromotedRetired>,
     // Retired occurrences belong to their track routes. They all expire on
     // loop wrap; this limit restores the ordinary render path on a linear pass.
     retired_until: u64,
@@ -115,7 +132,17 @@ impl SessionPlayback {
                 }
             }
         }
-        voices.active = prior.active.and_then(|mut voice| {
+        if let Some(promoted) = prior.promoted_retired
+            && promoted.pass == self.arrangement_loop_pass
+            && (promoted.start..promoted.end).contains(&previous.arrangement_frame)
+            && let Some(original) = audition_clip(old, promoted.track, promoted.start)
+            && let Some((index, clip)) =
+                retained_clip(project, promoted.track, promoted.start, original)
+            && let Some(target) = self.routes.get_mut(index)
+        {
+            voices.retire(target, promoted.start, clip.end, self.arrangement_frame);
+        }
+        let carry_voice = |mut voice: Voice| {
             let original = audition_clip(old, voice.track, voice.start)?;
             let (_, clip) = retained_clip(project, voice.track, voice.start, original)?;
             voice.end = clip.end;
@@ -124,7 +151,9 @@ impl SessionPlayback {
                 voice.finish = voice.launch.checked_add(voice.end - voice.start)?;
             }
             Some(voice)
-        });
+        };
+        voices.active = prior.active.and_then(carry_voice);
+        voices.pending = prior.pending.and_then(carry_voice);
         if let Some(pending) = &self.browser_audition.pending
             && pending.timing.matches_transport(
                 self.browser_audition.output_identity,
@@ -161,22 +190,46 @@ impl SessionPlayback {
             if let Some(launch) = delay.and_then(|delay| self.performance_frame.checked_add(delay))
                 && let Some(finish) = launch.checked_add(clip.end - clip.start)
             {
-                if let Some(old) = voices.active
-                    && (old.track, old.start) != (pending.track, pending.start)
-                    && let Some(index) = track_index(project, old.track)
-                    && let Some(route) = self.routes.get_mut(index)
-                    && old.pass == self.arrangement_loop_pass
-                {
-                    voices.retire(route, old.start, old.end, self.arrangement_frame);
-                }
-                voices.active = Some(Voice {
+                let next_voice = Voice {
                     track: pending.track,
                     start: clip.start,
                     end: clip.end,
                     launch,
                     finish,
                     pass: self.arrangement_loop_pass,
-                });
+                };
+                let defer_behind_sounding_active = launch > self.performance_frame
+                    && voices.active.is_some_and(|old| {
+                        self.performance_frame < old.finish
+                            && (old.track, old.start) != (pending.track, pending.start)
+                    });
+                if defer_behind_sounding_active {
+                    if let Some(old_pending) = voices.pending.take()
+                        && (old_pending.track, old_pending.start) != (pending.track, pending.start)
+                        && let Some(index) = track_index(project, old_pending.track)
+                        && let Some(route) = self.routes.get_mut(index)
+                        && old_pending.pass == self.arrangement_loop_pass
+                    {
+                        voices.retire(
+                            route,
+                            old_pending.start,
+                            old_pending.end,
+                            self.arrangement_frame,
+                        );
+                    }
+                    voices.pending = Some(next_voice);
+                } else {
+                    for old in [voices.active, voices.pending.take()].into_iter().flatten() {
+                        if (old.track, old.start) != (pending.track, pending.start)
+                            && let Some(index) = track_index(project, old.track)
+                            && let Some(route) = self.routes.get_mut(index)
+                            && old.pass == self.arrangement_loop_pass
+                        {
+                            voices.retire(route, old.start, old.end, self.arrangement_frame);
+                        }
+                    }
+                    voices.active = Some(next_voice);
+                }
             }
         }
         self.browser_audition.voices = voices;
@@ -194,6 +247,24 @@ impl VoiceState {
     }
 
     pub(super) fn settle(&mut self, performance: u64, arrangement: u64, pass: u64) {
+        if let Some(next) = self.pending
+            && performance >= next.launch
+        {
+            if let Some(old) = self.active
+                && (old.track, old.start) != (next.track, next.start)
+                && old.pass == pass
+                && (old.start..old.end).contains(&arrangement)
+            {
+                self.promoted_retired = Some(PromotedRetired {
+                    track: old.track,
+                    start: old.start,
+                    end: old.end,
+                    pass,
+                });
+            }
+            self.active = Some(next);
+            self.pending = None;
+        }
         if let Some(voice) = &mut self.active {
             if performance >= voice.finish
                 && (pass != voice.pass || !(voice.start..voice.end).contains(&arrangement))
@@ -203,42 +274,67 @@ impl VoiceState {
                 voice.pass = pass;
             }
         }
+        if let Some(promoted) = self.promoted_retired
+            && (pass != promoted.pass || arrangement >= promoted.end)
+        {
+            self.promoted_retired = None;
+        }
         if pass != self.retired_pass || arrangement >= self.retired_until {
             self.retired_until = 0;
         }
     }
 
-    /// Re-evaluate authored-clip suppression as soon as a voice finishes.
+    /// Re-evaluate authored-clip suppression as soon as a voice finishes or a
+    /// future-quantized pending voice reaches its exact launch sample.
     /// The caller already ends each block at the next Arrangement loop wrap.
     pub(super) fn block_span(self, performance: u64, frames: usize) -> usize {
+        let mut span = frames;
         if let Some(voice) = self.active
             && voice.finish > performance
         {
-            frames.min(usize::try_from(voice.finish - performance).unwrap_or(usize::MAX))
-        } else {
-            frames
+            span = span.min(usize::try_from(voice.finish - performance).unwrap_or(usize::MAX));
         }
+        if let Some(next) = self.pending
+            && next.launch > performance
+        {
+            span = span.min(usize::try_from(next.launch - performance).unwrap_or(usize::MAX));
+        }
+        span
     }
 
     pub(super) fn for_track(self, route: &TrackRoute) -> Voices {
         Voices {
             active: self.active.filter(|voice| voice.track == route.id),
+            pending_start: self
+                .pending
+                .filter(|voice| voice.track == route.id)
+                .map(|voice| voice.start),
             retired_start: if self.retired_until != 0 {
                 route.retired_browser_start
             } else {
                 None
             },
+            promoted_retired_start: self
+                .promoted_retired
+                .filter(|retired| retired.track == route.id)
+                .map(|retired| retired.start),
         }
     }
 
     pub(super) fn is_empty(self) -> bool {
-        self.active.is_none() && self.retired_until == 0
+        self.active.is_none()
+            && self.pending.is_none()
+            && self.promoted_retired.is_none()
+            && self.retired_until == 0
     }
 }
 
 impl Voices {
     pub(super) fn is_empty(self) -> bool {
-        self.active.is_none() && self.retired_start.is_none()
+        self.active.is_none()
+            && self.pending_start.is_none()
+            && self.retired_start.is_none()
+            && self.promoted_retired_start.is_none()
     }
 
     /// Replace the authored occurrence only in the live render. The caller
@@ -256,7 +352,12 @@ impl Voices {
             arrangement,
             output,
             pages,
-            [self.active.map(|voice| voice.start), self.retired_start],
+            &[
+                self.active.map(|voice| voice.start),
+                self.pending_start,
+                self.retired_start,
+                self.promoted_retired_start,
+            ],
         )?;
         if let Some(fade) = fade {
             fade.apply(arrangement, output);
