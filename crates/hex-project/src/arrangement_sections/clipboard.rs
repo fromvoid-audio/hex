@@ -138,7 +138,7 @@ pub(super) fn capture_interval(
         .filter(|&len| len > 0)
         .ok_or(Invalid("arrangement section range must be positive"))?;
     let length = BeatTime::from_raw(length_raw);
-    let old_tempo = Arc::new(project.tempo_map.clone());
+    let old_tempo = Arc::clone(&project.tempo_map);
     let start_frame = old_tempo.beat_to_frame(start)?;
     let end_frame = old_tempo.beat_to_frame(end)?;
     let frame_length = end_frame
@@ -873,7 +873,7 @@ pub(super) fn paste(
         gap_color,
         Some(&mut next_id),
     )?;
-    let old_tempo = Arc::new(project.tempo_map.clone());
+    let old_tempo = Arc::clone(&project.tempo_map);
     let new_tempo = plan.tempo_map;
     let start_frame = old_tempo.beat_to_frame(at)?;
     let frame_length = clipboard.frame_length;
@@ -1028,7 +1028,7 @@ pub(super) fn paste(
 
     project.next_id = next_id;
     project.tracks = tracks;
-    project.tempo_map = new_tempo;
+    project.tempo_map = new_tempo.into();
     project.meter_map = new_meter;
     project.loop_region = loop_region;
     project.arrangement_sections = plan.sections;

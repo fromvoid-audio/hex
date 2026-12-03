@@ -919,7 +919,7 @@ pub struct Project {
     pub(crate) loop_region: Option<LoopRegion>,
     pub(crate) master_gain: f32,
     pub(crate) main_devices: Vec<Device>,
-    pub(crate) tempo_map: TempoMap,
+    pub(crate) tempo_map: Arc<TempoMap>,
     pub(crate) meter_map: MeterMap,
     /// Assets whose media was missing when the project opened. This is runtime
     /// availability, never saved: snapshots exclude it and reopening re-detects
@@ -955,7 +955,7 @@ impl Project {
             loop_region: None,
             master_gain: 1.0,
             main_devices: Vec::new(),
-            tempo_map: TempoMap::constant(sample_rate, Tempo::new(120_000_000)?)?,
+            tempo_map: TempoMap::constant(sample_rate, Tempo::new(120_000_000)?)?.into(),
             meter_map: MeterMap::common_time(),
             offline_assets: BTreeSet::new(),
         })

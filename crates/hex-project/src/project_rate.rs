@@ -53,7 +53,7 @@ impl Project {
             assets: &self.assets,
         };
         let mut candidate = self.clone();
-        candidate.tempo_map = rate.tempo(&self.tempo_map)?;
+        candidate.tempo_map = rate.tempo(&self.tempo_map)?.into();
         candidate.sample_rate = sample_rate;
         for locator in Arc::make_mut(&mut candidate.arrangement_locators) {
             locator.frame = rate.frame(locator.frame)?;

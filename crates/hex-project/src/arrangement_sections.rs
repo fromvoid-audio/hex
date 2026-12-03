@@ -798,7 +798,7 @@ impl Project {
                 let (_, sections) = self.preview_section_split(*section, *at)?;
                 Ok(SectionSplicePreview {
                     sections,
-                    tempo_map: self.tempo_map.clone(),
+                    tempo_map: self.tempo_map().clone(),
                 })
             }
             Command::MergeArrangementSections(selected) => self.preview_section_merge(selected),
@@ -887,7 +887,7 @@ impl Project {
         validate(&sections, &self.tempo_map)?;
         Ok(SectionSplicePreview {
             sections,
-            tempo_map: self.tempo_map.clone(),
+            tempo_map: self.tempo_map().clone(),
         })
     }
 }
