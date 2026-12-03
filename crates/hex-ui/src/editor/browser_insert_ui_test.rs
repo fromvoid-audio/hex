@@ -632,6 +632,94 @@ fn browser_insert_refuses_stale_target_busy_session_grid_and_missing_file_atomic
 }
 
 #[gpui::test]
+fn enter_after_deselecting_a_project_keeps_the_current_document(cx: &mut TestAppContext) {
+    check_filesystem_activation_after_escape(cx, hex_library::EntryKind::Project);
+}
+
+#[gpui::test]
+fn enter_after_deselecting_a_folder_keeps_it_collapsed(cx: &mut TestAppContext) {
+    check_filesystem_activation_after_escape(cx, hex_library::EntryKind::Directory);
+}
+
+fn check_filesystem_activation_after_escape(cx: &mut TestAppContext, kind: hex_library::EntryKind) {
+    use crate::editor::browser::tree::Disclosure;
+
+    let (handle, editor, directory, _wave) = fixture(cx);
+    let visual = &mut VisualTestContext::from_window(handle, cx);
+    let place = directory.root().join("samples");
+    let path = if kind == hex_library::EntryKind::Project {
+        let path = place.join("A.hex");
+        let project = hex_project::Project::new(48_000).unwrap();
+        hex_storage::save_new(&path, &project).unwrap();
+        path
+    } else {
+        let path = place.join("Drums");
+        std::fs::create_dir(&path).unwrap();
+        path
+    };
+    visual.run_until_parked();
+    let listing = hex_library::scan_directory(&place).unwrap();
+    editor.update(visual, |view, cx| {
+        view.browser.section = BrowserSection::Projects;
+        view.browser.directory = place;
+        view.browser.listing = Some(listing);
+        view.browser.samples.invalidate_listing();
+        assert_eq!(view.browser_visible_entries(cx)[0].path, path);
+        cx.notify();
+    });
+    visual.run_until_parked();
+    let row = visual.debug_bounds("browser-entry-0").unwrap();
+    visual.simulate_click(row.center(), Modifiers::default());
+    visual.simulate_keystrokes("escape");
+    editor.read_with(visual, |view, cx| {
+        assert!(view.browser_selected_item(cx).is_none())
+    });
+    visual.update(|window, cx| {
+        let v = editor.read(cx);
+        assert!(v.browser.results_focus.is_focused(window));
+        assert_eq!(v.browser_visible_entries(cx)[0].path, path);
+    });
+    visual.simulate_keystrokes("enter");
+    editor.read_with(visual, |view, _| {
+        assert!(
+            !view.persistence.opening_project
+                && !view.persistence.close_prompt_open
+                && !view.persistence.project_open.busy(),
+            "project action started: {} {:?}",
+            view.status,
+            view.error
+        );
+        assert_ne!(
+            view.state.as_ref().unwrap().document_path.as_ref(),
+            Some(&path)
+        );
+        assert!(view.persistence.pending_open_path.is_none());
+        assert_eq!(view.browser.tree.disclosure(&path), Disclosure::Collapsed);
+    });
+    visual.simulate_keystrokes("down");
+    editor.read_with(visual, |view, cx| {
+        assert_eq!(
+            view.browser_selected_item(cx),
+            Some(BrowserItemKey::File(path.clone()))
+        )
+    });
+    visual.simulate_keystrokes("enter");
+    editor.read_with(visual, |view, _| {
+        if kind == hex_library::EntryKind::Project {
+            assert!(
+                view.persistence.pending_open_path.as_ref() == Some(&path)
+                    || view.persistence.project_open.busy()
+            );
+        } else {
+            assert!(matches!(
+                view.browser.tree.disclosure(&path),
+                Disclosure::Expanded | Disclosure::Loading
+            ));
+        }
+    });
+}
+
+#[gpui::test]
 fn browser_insert_enter_after_escape_requires_a_new_sample_selection(cx: &mut TestAppContext) {
     let (handle, editor, _directory, path) = fixture(cx);
     let visual = &mut VisualTestContext::from_window(handle, cx);

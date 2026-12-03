@@ -248,6 +248,10 @@ impl EditorView {
             cx.notify();
             return;
         }
+        // Escape clears the highlight but preserves row zero for arrow navigation.
+        if !self.browser.results_focused {
+            return;
+        }
         let Some(entry) = self.browser_selected_entry(cx) else {
             if matches!(
                 self.browser_selected_item(cx),
@@ -261,16 +265,12 @@ impl EditorView {
         match entry.kind {
             EntryKind::Directory => self.toggle_browser_folder(entry.path, false, cx),
             EntryKind::WaveAudio => {
-                // Escape clears the highlight but leaves the browser focus and
-                // row index available for navigation. Only a selected sample
-                // can be inserted, and Enter in the query belongs to the input.
-                if self.browser.results_focused
-                    && !self
-                        .browser
-                        .search
-                        .read(cx)
-                        .focus_handle()
-                        .is_focused(window)
+                if !self
+                    .browser
+                    .search
+                    .read(cx)
+                    .focus_handle()
+                    .is_focused(window)
                 {
                     self.insert_browser_audio(entry.path, cx);
                 }
