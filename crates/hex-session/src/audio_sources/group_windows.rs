@@ -114,7 +114,7 @@ pub(crate) fn prepare_group_source_windows(
     if media.verified.is_empty() {
         return Ok(None);
     }
-    let mut ranges: BTreeMap<AssetId, Vec<(u64, u64)>> = BTreeMap::new();
+    let mut ranges = WindowRanges::new();
     let mut anchor_assets: BTreeSet<AssetId> = BTreeSet::new();
 
     for clip in project.tracks().iter().flat_map(|track| track.clips()) {
@@ -173,39 +173,10 @@ pub(crate) fn prepare_group_source_windows(
         return Ok(None);
     }
 
-    let mut total_frames = 0u64;
-    let mut coalesced: BTreeMap<AssetId, Vec<(u64, u64)>> = BTreeMap::new();
-    for (asset_id, mut list) in ranges {
-        list.sort_unstable_by_key(|&(start, end)| (start, end));
-        let mut merged: Vec<(u64, u64)> = Vec::new();
-        merged
-            .try_reserve(list.len())
-            .map_err(|_| Invalid("grouped audio window plan allocation failed"))?;
-        for (start, end) in list {
-            if let Some(last) = merged.last_mut()
-                && start <= last.1.saturating_add(COALESCE_GAP_FRAMES)
-            {
-                last.1 = last.1.max(end);
-            } else {
-                merged.push((start, end));
-            }
-        }
-        for &(start, end) in &merged {
-            let len = end
-                .checked_sub(start)
-                .ok_or(Invalid("grouped audio window range reversed"))?;
-            total_frames = total_frames
-                .checked_add(len)
-                .filter(|frames| *frames <= MAX_AUDIO_DOMAIN_FRAMES)
-                .ok_or(Invalid(
-                    "grouped audio source window exceeds bounded preparation length",
-                ))?;
-        }
-        coalesced.insert(asset_id, merged);
-    }
+    coalesce_group_ranges(&mut ranges)?;
 
     let mut prepared_map: BTreeMap<AssetId, Vec<PreparedAudioWindow>> = BTreeMap::new();
-    for (asset_id, list) in coalesced {
+    for (asset_id, list) in ranges {
         let file = media
             .verified
             .get(&asset_id)
@@ -252,6 +223,46 @@ pub(crate) fn prepare_group_source_windows(
     }
 
     Ok(Some(Arc::new(prepared_map)))
+}
+
+type WindowRanges = BTreeMap<AssetId, Vec<(u64, u64)>>;
+
+fn coalesce_group_ranges(ranges: &mut WindowRanges) -> Result<(), Invalid> {
+    // Charge the union of required reads across all files before spending any
+    // spare frames on gaps. Optional read-ahead must never make a valid group fail.
+    let mut spare = MAX_AUDIO_DOMAIN_FRAMES;
+    for list in ranges.values_mut() {
+        list.sort_unstable();
+        list.dedup_by(|next, previous| {
+            if next.0 <= previous.1 {
+                previous.1 = previous.1.max(next.1);
+                true
+            } else {
+                false
+            }
+        });
+        for &(start, end) in list.iter() {
+            let length = end
+                .checked_sub(start)
+                .ok_or(Invalid("grouped audio window range reversed"))?;
+            spare = spare.checked_sub(length).ok_or(Invalid(
+                "grouped audio source window exceeds bounded preparation length",
+            ))?;
+        }
+    }
+    for list in ranges.values_mut() {
+        list.dedup_by(|next, previous| {
+            let gap = next.0 - previous.1;
+            if gap <= COALESCE_GAP_FRAMES && gap <= spare {
+                spare -= gap;
+                previous.1 = next.1;
+                true
+            } else {
+                false
+            }
+        });
+    }
+    Ok(())
 }
 
 fn open_verified_reader(
@@ -410,5 +421,50 @@ fn map_import_error(error: ImportError) -> Invalid {
         ImportError::Cancelled => Invalid("audio preparation cancelled"),
         ImportError::SourceChanged => Invalid("grouped audio source file changed"),
         _ => Invalid("grouped audio source file is unavailable"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hex_project::{Command, Created, Editor};
+    #[test]
+    fn optional_window_padding_cannot_refuse_the_required_group_audio() {
+        let mut editor = Editor::new(Project::new(48000).unwrap(), 1).unwrap();
+        let mut asset = |name: &str| {
+            let Created::Imported { asset, .. } = editor
+                .execute(Command::ImportAudioTrack {
+                    name: name.into(),
+                    path: name.into(),
+                    sample_rate: 48000,
+                    frames: 128,
+                })
+                .unwrap()
+            else {
+                panic!("import");
+            };
+            asset
+        };
+        let a = asset("a.wav");
+        let b = asset("b.wav");
+        // Adjacent read-ahead across both files would exceed the aggregate limit.
+        let mut windows = WindowRanges::from([
+            (a, vec![(20, 28), (0, 16), (2, 6)]),
+            (b, vec![(0, 10), (12, MAX_AUDIO_DOMAIN_FRAMES - 23)]),
+        ]);
+        let result = coalesce_group_ranges(&mut windows);
+        assert!(
+            result.is_ok(),
+            "optional padding rejected required group audio: {result:?}"
+        );
+        // Exact reads use MAX-1 frames, so neither the 4- nor the 2-frame gap fits.
+        assert_eq!(windows[&a], [(0, 16), (20, 28)]);
+        assert_eq!(windows[&b], [(0, 10), (12, MAX_AUDIO_DOMAIN_FRAMES - 23)]);
+        let mut ordinary = WindowRanges::from([(a, vec![(0, 10), (12, 14)])]);
+        coalesce_group_ranges(&mut ordinary).unwrap();
+        assert_eq!(ordinary[&a], [(0, 14)]);
+        let mut excess =
+            WindowRanges::from([(a, vec![(0, MAX_AUDIO_DOMAIN_FRAMES)]), (b, vec![(0, 1)])]);
+        assert!(coalesce_group_ranges(&mut excess).is_err());
     }
 }
