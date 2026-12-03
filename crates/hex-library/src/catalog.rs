@@ -4,7 +4,7 @@ use crate::{
     sort_entries,
 };
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, AtomicUsize, Ordering as AtomicOrdering},
@@ -212,13 +212,14 @@ impl SampleCatalog {
     /// All distinct tags currently defined in the taxonomy or attached to samples,
     /// sorted lexicographically.
     pub fn all_tags(&self) -> Vec<String> {
-        let mut all: BTreeSet<String> = self.tag_taxonomy.keys().cloned().collect();
-        for set in self.tags.values() {
-            for tag in set {
-                all.insert(tag.clone());
-            }
-        }
-        all.into_iter().collect()
+        let distinct: HashSet<_> = self
+            .tag_taxonomy
+            .keys()
+            .chain(self.tags.values().flatten())
+            .collect();
+        let mut names: Vec<_> = distinct.into_iter().cloned().collect();
+        names.sort_unstable();
+        names
     }
 
     /// Persistent hierarchical tag taxonomy (`tag_name -> Option<parent_tag_name>`).
