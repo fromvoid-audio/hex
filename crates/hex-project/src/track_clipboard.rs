@@ -96,7 +96,7 @@ impl Project {
             })
             .collect::<Result<_, _>>()?;
         Ok(TrackClipboard {
-            tempo: Arc::new(self.tempo_map().clone()),
+            tempo: Arc::clone(&self.tempo_map),
             tracks,
             cells,
             assets,
@@ -206,7 +206,7 @@ pub(crate) fn paste(
     }
     let mapped = |id: TrackId| remap.get(&id).copied().unwrap_or(id);
     let mut copies = clipboard.tracks.clone();
-    let tempo = project.tempo_map().clone();
+    let retime = project.tempo_map != clipboard.tempo;
     for track in &mut copies {
         track.id = mapped(track.id);
         track.parent_group = track
@@ -264,7 +264,9 @@ pub(crate) fn paste(
         for clip in &mut track.content.midi_clips {
             (clip.id, clip.source) = project.copy_midi_source(&clip.source)?;
         }
-        crate::project_tempo::retime_track(track, &clipboard.tempo, &tempo)?;
+        if retime {
+            crate::project_tempo::retime_track(track, &clipboard.tempo, project.tempo_map())?;
+        }
     }
     project
         .tracks
@@ -273,11 +275,13 @@ pub(crate) fn paste(
     for (offset, track) in copies.into_iter().enumerate() {
         project.tracks.insert(index + offset, track);
     }
-    project
-        .session
-        .cells
-        .try_reserve(clipboard.cells.len())
-        .map_err(|_| Invalid("could not reserve pasted session cells"))?;
+    if !clipboard.cells.is_empty() {
+        project
+            .session
+            .cells
+            .try_reserve(clipboard.cells.len())
+            .map_err(|_| Invalid("could not reserve pasted session cells"))?;
+    }
     for original in &clipboard.cells {
         let mut cell = original.clone();
         cell.track = mapped(cell.track);
