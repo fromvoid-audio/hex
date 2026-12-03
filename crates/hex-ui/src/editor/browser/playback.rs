@@ -10,12 +10,16 @@ use std::{
 impl PlaybackPreviewRequest {
     fn owns_output(&self, audio: &crate::EditorAudio) -> bool {
         audio.sample_rate == self.sample_rate
-            && audio.control.output_identity() == Some(self.output_identity)
-            && audio
-                .control
-                .preview_snapshot()
-                .is_some_and(|snapshot| snapshot.generation == self.output_generation)
+            && matches_preview(audio, (self.output_identity, self.output_generation))
     }
+}
+
+fn matches_preview(audio: &crate::EditorAudio, (identity, generation): (u64, u64)) -> bool {
+    audio.control.output_identity() == Some(identity)
+        && audio
+            .control
+            .preview_snapshot()
+            .is_some_and(|snapshot| snapshot.generation == generation)
 }
 
 /// Cooperative cancellation flag with immediate async-timer wakeup so a
@@ -98,6 +102,18 @@ impl PlaybackCancel {
 }
 
 impl EditorView {
+    pub(super) fn set_browser_audition_gain(&mut self, gain: f32) {
+        self.browser.audition_gain = gain;
+        if let Some(output) = self.browser.playback_output
+            && let Some(audio) = self
+                .audio
+                .as_mut()
+                .filter(|audio| matches_preview(audio, output))
+        {
+            let _ = audio.control.preview_set_gain(gain);
+        }
+    }
+
     pub(in crate::editor) fn cancel_browser_sample_playback(&mut self) {
         self.browser.playback_generation = self.browser.playback_generation.saturating_add(1);
         self.cancel_browser_playback_preparation();
@@ -110,14 +126,11 @@ impl EditorView {
         self.browser.playback_path = None;
         self.browser.playback_project_sample = None;
         self.browser.playback_fraction = 0.0;
-        if let Some((identity, generation)) = output
-            && let Some(audio) = self.audio.as_mut().filter(|audio| {
-                audio.control.output_identity() == Some(identity)
-                    && audio
-                        .control
-                        .preview_snapshot()
-                        .is_some_and(|snapshot| snapshot.generation == generation)
-            })
+        if let Some(output) = output
+            && let Some(audio) = self
+                .audio
+                .as_mut()
+                .filter(|audio| matches_preview(audio, output))
         {
             audio.control.preview_cancel();
         }
