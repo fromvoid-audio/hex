@@ -106,16 +106,20 @@ fn collections_membership_filtering_crud_and_missing_media_round_trip(cx: &mut T
         .entries
         .iter()
         .position(|entry| entry.path == kick)
-        .expect("kick in listing");
+        .unwrap();
+    let kick_row = Box::leak(format!("browser-entry-{kick_index}").into_boxed_str());
     editor.update(&mut visual, |view, cx| {
         view.browser.directory = samples.clone();
         view.browser.listing = Some(listing);
         view.browser.section = BrowserSection::Place(samples.clone());
         view.browser.samples.replace(catalog);
         view.browser.samples.invalidate_listing();
-        view.browser.selected_index = kick_index;
         cx.notify();
     });
+    visual.run_until_parked();
+
+    let kick_row = visual.debug_bounds(kick_row).unwrap();
+    visual.simulate_click(kick_row.center(), Modifiers::default());
     visual.run_until_parked();
 
     let toggle_btn = visual

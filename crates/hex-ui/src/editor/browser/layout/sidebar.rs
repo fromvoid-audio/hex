@@ -77,7 +77,10 @@ impl EditorView {
             .child(self.browser_icon(
                 "↻",
                 "refresh browser source",
-                |view, _, cx| view.refresh_browser_tree(cx),
+                |view, _, cx| {
+                    view.browser.results_focused = false;
+                    view.refresh_browser_tree(cx);
+                },
                 cx,
             ).size(px(18.0)))
             .child(self.browser_reveal_button(cx).size(px(18.0)))
@@ -86,6 +89,7 @@ impl EditorView {
                     "⌗",
                     "toggle input quantization · shared with midi recording · enter inserts on selected grid",
                     |view, _, cx| {
+                        view.browser.results_focused = false;
                         view.toggle_input_quantization();
                         cx.notify();
                     },
@@ -101,6 +105,7 @@ impl EditorView {
                 "≡",
                 "show or hide tag filters",
                 |view, _, cx| {
+                    view.browser.results_focused = false;
                     view.browser.layout.tags_visible = !view.browser.layout.tags_visible;
                     view.browser.layout.tags_visible_customized = true;
                     view.sync_sidebar_preferences_and_save(cx);
@@ -121,6 +126,7 @@ impl EditorView {
                 "×",
                 "close browser · cmd+alt+b",
                 |view, window, cx| {
+                    view.browser.results_focused = false;
                     view.toggle_browser(window, cx);
                 },
                 cx,
@@ -725,6 +731,7 @@ impl EditorView {
             "⚙",
             "configure browser sources",
             move |view, _, cx| {
+                view.browser.results_focused = false;
                 view.browser.layout.settings_visible = !view.browser.layout.settings_visible;
                 if view.browser.layout.settings_visible {
                     view.browser.layout.sidebar_width =
@@ -1066,7 +1073,10 @@ impl EditorView {
             places = places.child(self.browser_icon(
                 "+",
                 "add folder place",
-                |view, _, cx| view.open_browser_folder(cx),
+                |view, _, cx| {
+                    view.browser.results_focused = false;
+                    view.open_browser_folder(cx);
+                },
                 cx,
             ));
         }

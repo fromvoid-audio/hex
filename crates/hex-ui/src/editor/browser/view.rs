@@ -311,6 +311,7 @@ impl EditorView {
                     "▤",
                     "open browser · cmd+alt+b",
                     |view, _, cx| {
+                        view.browser.results_focused = false;
                         view.browser.open = true;
                         cx.notify();
                     },
@@ -1301,10 +1302,7 @@ impl EditorView {
             })
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(move |view, _, window, cx| {
-                    view.browser.results_focused = false;
-                    action(view, window, cx);
-                }),
+                cx.listener(move |view, _, window, cx| action(view, window, cx)),
             )
     }
 

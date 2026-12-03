@@ -875,7 +875,10 @@ impl EditorView {
                 .child(self.browser_icon(
                     "+",
                     "add sample folder",
-                    |view, _, cx| view.open_browser_folder(cx),
+                    |view, _, cx| {
+                        view.browser.results_focused = false;
+                        view.open_browser_folder(cx);
+                    },
                     cx,
                 ))
                 .child(control),

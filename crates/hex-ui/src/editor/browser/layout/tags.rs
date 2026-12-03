@@ -141,12 +141,7 @@ impl EditorView {
         if self.browser.section == BrowserSection::Instruments {
             return None;
         }
-        if let Some(entry) = &self.browser.random_context_sample {
-            return Some(entry.path.clone());
-        }
-        self.browser_selected_entry(cx)
-            .filter(|entry| entry.kind == EntryKind::WaveAudio)
-            .map(|entry| entry.path)
+        self.browser_selected_sample(cx)
     }
 
     pub(in crate::editor::browser) fn browser_tag_editor(
@@ -198,10 +193,14 @@ impl EditorView {
             )
             .child(browser_heading(&header_status))
             .child(
-                browser_caption(self.browser_selected_label(cx))
-                    .px_2()
-                    .overflow_hidden()
-                    .text_ellipsis(),
+                browser_caption(if self.browser.results_focused {
+                    self.browser_selected_label(cx)
+                } else {
+                    "no item selected".into()
+                })
+                .px_2()
+                .overflow_hidden()
+                .text_ellipsis(),
             );
         let mut groups = div()
             .id("browser-tag-editor-groups")
