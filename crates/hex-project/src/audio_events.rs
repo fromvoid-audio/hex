@@ -315,17 +315,21 @@ impl AudioEvents {
         } else if self.warp_source(source).is_some() {
             Some(own_length)
         } else {
-            // Canonical writers assign contiguous IDs. Preserve the validated
-            // arbitrary-ID reader contract through a bounded fallback.
-            source
-                .checked_sub(1)
-                .and_then(|index| usize::try_from(index).ok())
-                .and_then(|index| self.sources.get(index))
-                .filter(|root| root.id == source)
-                .or_else(|| self.sources.iter().find(|root| root.id == source))
+            self.retained_source(source)
                 .map(|root| root.clip.duration())
         }
     }
+    pub(crate) fn retained_source(&self, source: u64) -> Option<&RetainedAudioRoot> {
+        // Canonical writers assign contiguous IDs. Preserve the validated
+        // arbitrary-ID reader contract through a bounded fallback.
+        source
+            .checked_sub(1)
+            .and_then(|index| usize::try_from(index).ok())
+            .and_then(|index| self.sources.get(index))
+            .filter(|root| root.id == source)
+            .or_else(|| self.sources.iter().find(|root| root.id == source))
+    }
+
     pub fn warp_source(&self, id: u64) -> Option<&AudioEventWarpSource> {
         self.warp_sources.iter().find(|source| source.id == id)
     }

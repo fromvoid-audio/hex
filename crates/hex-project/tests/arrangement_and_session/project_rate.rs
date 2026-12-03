@@ -343,3 +343,66 @@ fn off_grid_pitch_split_keeps_the_source_and_timeline_seams_together() {
         );
     }
 }
+
+#[test]
+fn off_grid_group_events_preserve_their_retained_source_spans() {
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+    let Created::Imported { track, clip, asset } = editor
+        .execute(Command::ImportAudioTrack {
+            name: "group".into(),
+            path: "src.wav".into(),
+            frames: 47_999,
+            sample_rate: 48_000,
+        })
+        .unwrap()
+    else {
+        panic!("audio import")
+    };
+    editor
+        .execute(Command::MoveClip {
+            track,
+            clip,
+            start: 1,
+        })
+        .unwrap();
+    let Created::Clip(second) = editor
+        .execute(Command::PlaceClip {
+            track,
+            asset,
+            start: 50_001,
+            duration: 8_801,
+            source_offset: 234,
+            source_length: 8_801,
+            looping: false,
+        })
+        .unwrap()
+    else {
+        panic!("second clip")
+    };
+    let Created::Clip(group) = editor
+        .execute(Command::GroupClips(vec![clip, second]))
+        .unwrap()
+    else {
+        panic!("audio group")
+    };
+    for rate in [24_000, 44_100, 88_200, 96_000] {
+        let converted = editor.project().at_sample_rate(rate).unwrap();
+        let group = converted.clip(group).unwrap();
+        let events = &group
+            .audio_edit()
+            .unwrap()
+            .domain
+            .events
+            .as_ref()
+            .unwrap()
+            .events;
+        for (event, root) in events.iter().zip(group.retained_audio_roots()) {
+            assert_eq!(group.start() + event.start, root.clip.start());
+            assert_eq!(event.end - event.start, root.clip.duration());
+        }
+        assert_eq!(
+            Project::from_snapshot(converted.snapshot()).unwrap(),
+            converted
+        );
+    }
+}

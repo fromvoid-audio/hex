@@ -142,7 +142,32 @@ struct RateChange<'a> {
     assets: &'a BTreeMap<AssetId, Asset>,
     // The borrowed original project keeps every source allocation alive
     // throughout conversion. Asset identity also affects endpoint rounding.
-    converted: std::collections::HashMap<(AssetId, *const AudioClipContent), Arc<AudioClipContent>>,
+    converted: std::collections::HashMap<(AssetId, *const AudioClipContent), ConvertedContent>,
+}
+
+struct ConvertedContent {
+    origin: u64,
+    payload: Arc<AudioClipContent>,
+}
+
+/// A group can still share one timeline with its retained roots even after
+/// a split or move. Independently reordered events use the local clock.
+fn group_origin(content: &AudioClipContent) -> Option<u64> {
+    let events = content.events.as_ref()?;
+    let mut origin = None;
+    for event in &events.events {
+        let root = events.retained_source(event.source)?;
+        let start = root
+            .clip
+            .start()
+            .checked_add(event.source_start)?
+            .checked_sub(event.start)?;
+        if origin.is_some_and(|previous| previous != start) {
+            return None;
+        }
+        origin = Some(start);
+    }
+    origin
 }
 
 impl RateChange<'_> {
@@ -230,25 +255,28 @@ impl RateChange<'_> {
         let edit = Arc::make_mut(edit);
         let domain = Arc::make_mut(&mut edit.domain);
         domain.source_phase = clip.source_phase;
-        self.content(clip.asset, &mut domain.content)?;
-        domain.fade = self.fade(domain.fade, 1, 0)?;
+        let group_start = self.content(clip.asset, &mut domain.content)?;
+        domain.fade = self.fade(domain.fade, 1, i128::from(group_start))?;
         if let Some(projection) = &mut domain.fade_projection {
             projection.tempo = self.tempo(&projection.tempo)?;
         } else {
-            domain.fade_start = self.frame(domain.fade_start)?;
+            domain.fade_start = self.relative_frame(group_start, domain.fade_start)?;
             let origin = edit.view_start;
-            edit.view_start = self.frame(origin)?;
-            edit.view_end = self.frame(edit.view_end)?;
+            let cycle_origin = group_start.checked_add(origin).ok_or(Invalid(
+                "grouped audio cycle origin exceeds the frame range",
+            ))?;
+            edit.view_start = self.relative_frame(group_start, origin)?;
+            edit.view_end = self.relative_frame(group_start, edit.view_end)?;
             edit.repeat_period = edit
                 .repeat_period
-                .map(|period| self.relative_frame(origin, period))
+                .map(|period| self.relative_frame(cycle_origin, period))
                 .transpose()?;
             let cycle = edit
                 .repeat_period
                 .unwrap_or(edit.view_end - edit.view_start);
-            self.placement(&mut edit.placement, origin, cycle)?;
+            self.placement(&mut edit.placement, cycle_origin, cycle)?;
             if let Some(view) = &mut edit.content_view {
-                self.directed_view(view, old_start, start)?;
+                self.directed_view(view, old_start, start, group_start)?;
                 edit.sync_content_length()?;
             } else if let Some(placement) = &mut edit.placement {
                 placement.outer_length = AudioDomainClock::Frames(clip.duration);
@@ -291,6 +319,7 @@ impl RateChange<'_> {
         view: &mut crate::AudioContentView,
         old_start: u64,
         start: u64,
+        group_start: u64,
     ) -> Result<(), Invalid> {
         let base_length = view.base_length()?;
         let origin = view.base_view_start;
@@ -309,11 +338,13 @@ impl RateChange<'_> {
             (false, true) => true,
             _ => view.window.reversed,
         };
-        view.base_view_start = self.frame(origin)?;
-        view.base_view_end = self.frame(view.base_view_end)?;
+        view.base_view_start = self.relative_frame(group_start, origin)?;
+        view.base_view_end = self.relative_frame(group_start, view.base_view_end)?;
         self.placement(
             &mut view.base_placement,
-            origin,
+            group_start.checked_add(origin).ok_or(Invalid(
+                "grouped audio cycle origin exceeds the frame range",
+            ))?,
             view.base_view_end - view.base_view_start,
         )?;
         let base_start = self.signed_frame(base_frame);
@@ -351,24 +382,37 @@ impl RateChange<'_> {
         &mut self,
         asset: AssetId,
         content: &mut Arc<AudioClipContent>,
-    ) -> Result<(), Invalid> {
+    ) -> Result<u64, Invalid> {
         let key = (asset, Arc::as_ptr(content));
         if let Some(converted) = self.converted.get(&key) {
-            *content = Arc::clone(converted);
-            return Ok(());
+            *content = Arc::clone(&converted.payload);
+            return Ok(converted.origin);
         }
-        self.convert_content(asset, Arc::make_mut(content))?;
+        let origin = if matches!(content.clock, AudioDomainClock::Frames(_)) {
+            group_origin(content)
+        } else {
+            None
+        };
+        self.convert_content(asset, Arc::make_mut(content), origin)?;
         self.converted
             .try_reserve(1)
             .map_err(|_| Invalid("could not reserve converted audio sources"))?;
-        self.converted.insert(key, Arc::clone(content));
-        Ok(())
+        let origin = origin.unwrap_or(0);
+        self.converted.insert(
+            key,
+            ConvertedContent {
+                origin,
+                payload: Arc::clone(content),
+            },
+        );
+        Ok(origin)
     }
 
     fn convert_content(
         &mut self,
         asset: AssetId,
         content: &mut AudioClipContent,
+        group_start: Option<u64>,
     ) -> Result<(), Invalid> {
         (content.source_offset, content.source_length) =
             self.media_interval(asset, content.source_offset, content.source_length)?;
@@ -381,7 +425,8 @@ impl RateChange<'_> {
             }
         }
         if let AudioDomainClock::Frames(length) = &mut content.clock {
-            *length = self.frame(*length)?;
+            let origin = group_start.unwrap_or(0);
+            *length = self.relative_frame(origin, *length)?;
             if let Some(events) = &mut content.events {
                 let events = Arc::make_mut(events);
                 for root in &mut events.sources {
@@ -389,12 +434,16 @@ impl RateChange<'_> {
                     self.clip(&mut root.clip, &root.tempo)?;
                 }
                 for event in &mut events.events {
-                    event.start = self.frame(event.start)?;
-                    event.end = self.frame(event.end)?;
-                    event.source_start = self.frame(event.source_start)?;
+                    let source_origin =
+                        group_start.map_or(0, |start| start + event.start - event.source_start);
+                    event.start = self.relative_frame(origin, event.start)?;
+                    event.end = self.relative_frame(origin, event.end)?;
+                    event.source_start = self.relative_frame(source_origin, event.source_start)?;
                     event.fade = event
                         .fade
-                        .map(|fade| fade.reproject(|frame| self.frame(frame)))
+                        .map(|fade| {
+                            fade.reproject(|frame| self.relative_frame(source_origin, frame))
+                        })
                         .transpose()?;
                 }
             }
