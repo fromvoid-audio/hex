@@ -748,14 +748,22 @@ impl AudioBatchImport {
                 decoded.sample_rate(),
                 self.project.sample_rate(),
             );
+            let remaining_capacity = usize::try_from(remaining).map_err(|_| {
+                SessionError::Invalid("resident frame limit exceeds addressable range")
+            })?;
+            // Identity conversion shares the decoded allocation. A rate change
+            // keeps the original PCM alongside a distinct playback buffer.
+            let max_output_frames = if version == hex_project::IDENTITY_CONVERSION {
+                remaining_capacity
+            } else {
+                remaining_capacity.saturating_sub(decoded.audio().pcm_capacity_frames())
+            };
             let member = PreparedImport::convert(
                 decoded,
                 self.project.sample_rate(),
                 ResampleLimits {
                     max_source_frames: SOURCE_FRAMES,
-                    max_output_frames: usize::try_from(remaining).map_err(|_| {
-                        SessionError::Invalid("resident frame limit exceeds addressable range")
-                    })?,
+                    max_output_frames,
                 },
                 version,
                 |done, total| {
