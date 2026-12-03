@@ -8,6 +8,7 @@ pub struct CpuMeter {
     elapsed: AtomicU64,
     budget: AtomicU64,
     peak: AtomicU32,
+    window_peak: AtomicU32,
     frames: AtomicU32,
     rate: AtomicU32,
     clock_unavailable: AtomicU64,
@@ -33,6 +34,7 @@ impl CpuMeter {
         self.elapsed.fetch_add(elapsed_ns, Relaxed);
         self.budget.fetch_add(deadline, Relaxed);
         self.peak.fetch_max(load, Relaxed);
+        self.window_peak.fetch_max(load, Relaxed);
         self.frames
             .store(frames.min(u32::MAX as usize) as u32, Relaxed);
         self.rate.store(rate, Relaxed);
@@ -56,9 +58,16 @@ impl CpuMeter {
         }
     }
 
+    /// Drain the maximum single-callback load (in hundredths of a percent)
+    /// observed since the previous drain. Useful for per-window spike graphs.
+    pub fn take_window_peak(&self) -> u32 {
+        self.window_peak.swap(0, Relaxed)
+    }
+
     /// Reset the peak without resetting other users' monotonic overload counter.
     pub fn reset_peak(&self) {
         self.peak.swap(0, Relaxed);
+        self.window_peak.swap(0, Relaxed);
     }
 }
 
@@ -99,8 +108,13 @@ mod tests {
         assert_eq!(meter.snapshot().clock_unavailable, 1);
         assert_eq!(meter.snapshot().elapsed, 3_250_000);
         assert_eq!(meter.snapshot().budget, 14_000_000);
+        assert_eq!(meter.take_window_peak(), 10_000);
+        assert_eq!(meter.take_window_peak(), 0);
+        meter.record(500_000, 96, 48_000);
+        assert_eq!(meter.take_window_peak(), 2500);
         meter.reset_peak();
         assert_eq!(meter.snapshot().peak, 0);
+        assert_eq!(meter.take_window_peak(), 0);
         assert_eq!(meter.snapshot().clock_unavailable, 1);
         meter.record(1, 0, 48_000);
         assert_eq!(meter.snapshot().peak, 0);
