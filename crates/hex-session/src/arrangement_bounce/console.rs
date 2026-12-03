@@ -67,9 +67,7 @@ pub(super) fn content(
         .ok_or("console bounce cell changed")?;
     match cell.content() {
         SessionCellContent::Midi(c) => {
-            let length = project
-                .console_midi_bounce_length(clip)
-                .map_err(|e| e.to_string())?;
+            let length = c.bounce_length().map_err(|e| e.to_string())?;
             Ok(TrackContentSnapshot::Hybrid {
                 audio_clips: Vec::new(),
                 midi_clips: vec![console_midi_clip(project, c, length)],
