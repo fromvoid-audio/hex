@@ -74,6 +74,13 @@ pub(crate) fn open_from_app(cx: &mut App) -> bool {
         .unwrap_or(false)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PreviewStatus {
+    Unavailable,
+    Loading(u64),
+    Ready,
+}
+
 pub(super) struct State {
     open: bool,
     focus: FocusHandle,
@@ -86,9 +93,8 @@ pub(super) struct State {
     frozen_snapshot: Option<RuntimeSnapshot>,
     frozen_log_path: Option<PathBuf>,
     preview_text: String,
-    preview_loading: bool,
+    preview_status: PreviewStatus,
     next_request_id: u64,
-    active_preview_id: Option<u64>,
     active_submit_id: Option<u64>,
     status_message: Option<String>,
     status_is_error: bool,
@@ -113,9 +119,8 @@ impl State {
             frozen_snapshot: None,
             frozen_log_path: None,
             preview_text: String::new(),
-            preview_loading: false,
+            preview_status: PreviewStatus::Unavailable,
             next_request_id: 0,
-            active_preview_id: None,
             active_submit_id: None,
             status_message: None,
             status_is_error: false,
@@ -229,7 +234,7 @@ fn build_local_redacted_preview(
     kind: ReportKind,
     user_summary: &str,
     snapshot: &RuntimeSnapshot,
-    include_diagnostics: bool,
+    diagnostic_message: Option<&str>,
 ) -> String {
     let mut envelope = ReportEnvelope::with_request_id(
         "00000000-0000-4000-8000-000000000000".into(),
@@ -239,8 +244,8 @@ fn build_local_redacted_preview(
         snapshot.clone(),
         None,
     );
-    if include_diagnostics {
-        envelope.digest_text = "(loading redacted diagnostic bundle off-thread…)".into();
+    if let Some(message) = diagnostic_message {
+        envelope.digest_text = message.into();
     }
     let redacted = redact_envelope(&envelope, &RedactionContext::from_env());
     format_redacted_preview(&redacted)
@@ -336,11 +341,8 @@ impl EditorView {
         state.active_line = 0;
         state.include_diagnostics = true;
         state.show_preview = false;
-        state.preview_text = build_local_redacted_preview(ReportKind::Bug, "", &snapshot, true);
-        state.preview_loading = false;
         state.frozen_snapshot = Some(snapshot);
         state.frozen_log_path = active_log;
-        state.active_preview_id = None;
         state.active_submit_id = None;
         state.status_message = None;
         state.status_is_error = false;
@@ -363,9 +365,10 @@ impl EditorView {
             return;
         }
         self.settings.issue_report.kind = kind;
-        self.refresh_issue_report_preview_local(cx);
         if self.settings.issue_report.show_preview {
             self.request_issue_report_preview(cx);
+        } else {
+            self.refresh_issue_report_preview_local(cx);
         }
         cx.notify();
     }
@@ -373,7 +376,6 @@ impl EditorView {
     fn toggle_issue_report_diagnostics(&mut self, cx: &mut Context<Self>) {
         self.settings.issue_report.include_diagnostics =
             !self.settings.issue_report.include_diagnostics;
-        self.refresh_issue_report_preview_local(cx);
         self.request_issue_report_preview(cx);
         cx.notify();
     }
@@ -381,47 +383,55 @@ impl EditorView {
     fn toggle_issue_report_preview(&mut self, cx: &mut Context<Self>) {
         self.settings.issue_report.show_preview = !self.settings.issue_report.show_preview;
         if self.settings.issue_report.show_preview {
-            self.refresh_issue_report_preview_local(cx);
             self.request_issue_report_preview(cx);
         }
         cx.notify();
     }
 
     fn refresh_issue_report_preview_local(&mut self, cx: &Context<Self>) {
-        let summary = self.settings.issue_report.summary_text(cx);
         let state = &mut self.settings.issue_report;
-        if let Some(snapshot) = &state.frozen_snapshot
-            && (!state.include_diagnostics || state.active_preview_id.is_none())
-        {
+        if let Some(snapshot) = &state.frozen_snapshot {
+            let diagnostic_message = match (state.include_diagnostics, state.preview_status) {
+                (false, _) => None,
+                (true, PreviewStatus::Loading(_)) => {
+                    Some("(loading redacted diagnostic bundle off-thread…)")
+                }
+                (true, PreviewStatus::Unavailable) => {
+                    Some("(diagnostic preview unavailable · reopen preview to retry)")
+                }
+                (true, PreviewStatus::Ready) => return,
+            };
             state.preview_text = build_local_redacted_preview(
                 state.kind,
-                &summary,
+                &state.summary_text(cx),
                 snapshot,
-                state.include_diagnostics,
+                diagnostic_message,
             );
         }
     }
 
     fn request_issue_report_preview(&mut self, cx: &Context<Self>) {
-        let Some(client) = cx.try_global::<ReportClient>().cloned() else {
-            return;
-        };
-        let summary = self.settings.issue_report.summary_text(cx);
         let state = &mut self.settings.issue_report;
-        let Some(snapshot) = state.frozen_snapshot.clone() else {
-            return;
-        };
         let id = state.next_id();
-        state.active_preview_id = Some(id);
-        state.preview_loading = true;
-        let _ = client.send(ReportCommand::Preview(ReportPreviewRequest {
-            id,
-            kind: state.kind,
-            user_summary: summary,
-            include_diagnostics: state.include_diagnostics,
-            snapshot,
-            active_log: state.frozen_log_path.clone(),
-        }));
+        let admitted = match (cx.try_global::<ReportClient>(), &state.frozen_snapshot) {
+            (Some(client), Some(snapshot)) => client
+                .send(ReportCommand::Preview(ReportPreviewRequest {
+                    id,
+                    kind: state.kind,
+                    user_summary: state.summary_text(cx),
+                    include_diagnostics: state.include_diagnostics,
+                    snapshot: snapshot.clone(),
+                    active_log: state.frozen_log_path.clone(),
+                }))
+                .is_ok(),
+            _ => false,
+        };
+        state.preview_status = if admitted {
+            PreviewStatus::Loading(id)
+        } else {
+            PreviewStatus::Unavailable
+        };
+        self.refresh_issue_report_preview_local(cx);
     }
 
     pub(super) fn submit_issue_report(&mut self, cx: &mut Context<Self>) {
@@ -570,9 +580,9 @@ impl EditorView {
 
         if let Some(preview) = client.take_preview() {
             let state = &mut self.settings.issue_report;
-            if state.active_preview_id == Some(preview.id) {
+            if state.preview_status == PreviewStatus::Loading(preview.id) {
                 state.preview_text = preview.text;
-                state.preview_loading = false;
+                state.preview_status = PreviewStatus::Ready;
                 changed = true;
             }
         }
@@ -638,7 +648,7 @@ impl EditorView {
         let selected_kind = state.kind;
         let include_diagnostics = state.include_diagnostics;
         let show_preview = state.show_preview;
-        let preview_loading = state.preview_loading;
+        let preview_loading = matches!(state.preview_status, PreviewStatus::Loading(_));
         let preview_text = gpui::SharedString::from(state.preview_text.clone());
 
         let mut pills = div().flex().items_center().gap_1();
@@ -959,7 +969,7 @@ mod tests {
             loaded_plugins: vec!["hex.utility".into()],
         };
         let preview =
-            build_local_redacted_preview(ReportKind::Performance, &joined, &snapshot, true);
+            build_local_redacted_preview(ReportKind::Performance, &joined, &snapshot, None);
         assert!(preview.contains("kind: performance"));
         assert!(preview.contains(&frozen_ts.to_string()));
         assert!(preview.contains("first line\nsecond line\nthird"));
@@ -1010,3 +1020,6 @@ mod tests {
         );
     }
 }
+
+#[cfg(all(test, feature = "ui-test-support"))]
+mod preview_tests;
