@@ -254,6 +254,56 @@ fn verified_repitch_semantic_revision_keeps_raw_session_source() {
 }
 
 #[test]
+fn ordinary_catalog_refuses_more_raw_bindings_than_a_project_can_hold() {
+    use hex_project::{Command, Editor, MAX_ASSETS, Project};
+    let mut editor = Editor::new(Project::new(16_000).unwrap(), 1).unwrap();
+    editor
+        .execute(Command::AddAsset {
+            path: "stem.wav".into(),
+            sample_rate: 16_000,
+            frames: 128,
+        })
+        .unwrap();
+    let mut snapshot = editor.project().snapshot();
+    let template = snapshot.assets[0].clone();
+    for _ in 1..MAX_ASSETS {
+        let mut asset = template.clone();
+        asset.id = snapshot.next_id;
+        snapshot.next_id += 1;
+        snapshot.assets.push(asset);
+    }
+    let next_id = snapshot.next_id;
+    let project = Project::from_snapshot(snapshot).unwrap();
+    let metadata = |asset| {
+        Arc::new(
+            hex_engine::StreamedSourceMetadata::new(
+                hex_engine::StreamSourceKey::new(1, asset),
+                16_000,
+                16_000,
+                128,
+                128,
+                hex_project::IDENTITY_CONVERSION,
+                [0; 32],
+            )
+            .unwrap(),
+        )
+    };
+    let mut rows: BTreeMap<_, _> = project
+        .assets()
+        .map(|asset| (asset.id(), metadata(asset.id())))
+        .collect();
+    assert!(ResidentFileMetadata::new(1, rows.clone()).is_ok());
+    // Each project's asset count is valid. Combining catalogs produces one extra binding.
+    let mut other = editor.project().snapshot();
+    other.assets[0].id = next_id;
+    other.next_id = other.assets[0].id + 1;
+    let other = Project::from_snapshot(other).unwrap();
+    let extra = other.assets().next().unwrap().id();
+    assert!(rows.insert(extra, metadata(extra)).is_none());
+    assert!(ResidentFileMetadata::new(1, rows).is_err());
+}
+
+#[test]
 fn ordinary_catalog_requires_each_raw_file_binding_exactly_once() {
     use hex_project::{Command, Created, Editor, Project};
     let folder = VerifiedFiles::new();
