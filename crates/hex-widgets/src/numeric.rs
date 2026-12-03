@@ -228,11 +228,24 @@ impl NumericSpec {
         }
     }
 
+    /// Within one octave the relative difference is bounded and retains
+    /// small intervals that subtraction of the endpoint logarithms can lose.
+    fn relative_log_span(&self) -> Option<f64> {
+        let span = self.max - self.min;
+        (span <= self.min).then(|| (span / self.min).ln_1p())
+    }
+
     pub fn to_normalized(&self, value: f64) -> Result<f64, NumericError> {
         let value = self.validate(value)?;
         Ok(match self.scale {
             NumericScale::Linear => (value - self.min) / (self.max - self.min),
-            NumericScale::Logarithmic => value.ln().lerp(self.min.ln(), self.max.ln()),
+            NumericScale::Logarithmic => match self.relative_log_span() {
+                Some(span) => ((value - self.min) / self.min).ln_1p() / span,
+                None => {
+                    let start = self.min.ln();
+                    (value.ln() - start) / (self.max.ln() - start)
+                }
+            },
             NumericScale::Bipolar if value <= 0.0 => 0.5 * (value - self.min) / -self.min,
             NumericScale::Bipolar => 0.5 + 0.5 * value / self.max,
             NumericScale::LinearAmplitudeDecibels => {
@@ -256,9 +269,14 @@ impl NumericSpec {
         }
         let value = match self.scale {
             NumericScale::Linear => self.min + position * (self.max - self.min),
-            NumericScale::Logarithmic => {
-                (self.min.ln() + position * (self.max.ln() - self.min.ln())).exp()
+            NumericScale::Logarithmic => match self.relative_log_span() {
+                Some(span) => (position * span).exp_m1().mul_add(self.min, self.min),
+                None => {
+                    let start = self.min.ln();
+                    (start + position * (self.max.ln() - start)).exp()
+                }
             }
+            .clamp(self.min, self.max),
             NumericScale::Bipolar if position == 0.5 => 0.0,
             NumericScale::Bipolar if position <= 0.5 => self.min * (1.0 - position * 2.0),
             NumericScale::Bipolar => self.max * ((position - 0.5) * 2.0),
@@ -567,18 +585,44 @@ fn normalized_to_amplitude(position: f64, min: f64, max: f64) -> f64 {
     }
 }
 
-trait Lerp {
-    fn lerp(self, start: f64, end: f64) -> f64;
-}
-impl Lerp for f64 {
-    fn lerp(self, start: f64, end: f64) -> f64 {
-        (self - start) / (end - start)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn logarithmic_positions_round_trip_across_narrow_and_wide_ranges() {
+        for min in [1.0e-300, 20_000.0f64, 1.0e300] {
+            let max = f64::from_bits(min.to_bits() + 8);
+            let log = NumericSpec::new(min, max, min, NumericScale::Logarithmic, 2, None::<String>)
+                .unwrap();
+            let mut previous = -1.0;
+            for step in 0..=8 {
+                let value = f64::from_bits(min.to_bits() + step);
+                let position = log.to_normalized(value).unwrap();
+                assert!(
+                    (0.0..=1.0).contains(&position) && position > previous,
+                    "invalid log position {position} for step {step}"
+                );
+                assert_eq!(log.from_normalized(position).unwrap(), value);
+                previous = position;
+            }
+            assert_eq!(
+                log.from_normalized(0.5).unwrap(),
+                f64::from_bits(min.to_bits() + 4)
+            );
+        }
+
+        // Taking max/min for this span would overflow, although both bounds are finite.
+        let min = f64::MIN_POSITIVE;
+        let max = f64::MAX;
+        let log =
+            NumericSpec::new(min, max, 1.0, NumericScale::Logarithmic, 2, None::<String>).unwrap();
+        assert_eq!(log.to_normalized(min).unwrap(), 0.0);
+        assert_eq!(log.to_normalized(max).unwrap(), 1.0);
+        let middle = log.from_normalized(0.5).unwrap();
+        assert!((middle - 2.0).abs() < 1e-12);
+        assert!((log.to_normalized(middle).unwrap() - 0.5).abs() < 1e-12);
+    }
 
     #[test]
     fn linear_logarithmic_and_bipolar_mapping_obey_endpoints_and_center() {
