@@ -33,7 +33,7 @@ fn moved_media_shows_panel_instead_of_failing_and_opens_with_relink(cx: &mut Tes
     let root = environment.root().to_path_buf();
     std::fs::create_dir(root.join("samples")).unwrap();
     std::fs::create_dir(root.join("moved")).unwrap();
-    let original = root.join("samples/kick.wav");
+    let original = root.join("samples/Kick.WAV");
     wav(&original, 64);
     let handle = *cx.add_window(|_, _| gpui::Empty);
     let editor = cx
@@ -59,9 +59,31 @@ fn moved_media_shows_panel_instead_of_failing_and_opens_with_relink(cx: &mut Tes
         assert!(view.enqueue(Request::SaveNew(song.clone())));
     });
     pump(&editor, &mut visual);
-    let moved = root.join("moved/kick.wav");
+    let moved = root.join("moved/Kick.WAV");
     std::fs::rename(&original, &moved).unwrap();
     let generation = editor.read_with(&visual, |view, _| view.project_generation);
+
+    // A directory at the saved file path must identify the exact media to fix.
+    std::fs::create_dir(&original).unwrap();
+    editor.update(&mut visual, |view, cx| {
+        view.choose_project(song.clone(), DocumentAudioMode::Resident);
+        cx.notify();
+    });
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        let displayed = theme::text(
+            view.error
+                .as_ref()
+                .expect("expected failed media inspection"),
+        );
+        assert_eq!(
+            displayed.as_ref(),
+            format!("media is not a regular file: {}", original.display())
+        );
+        assert!(!view.persistence.opening_project);
+        assert_eq!(view.project_generation, generation);
+    });
+    std::fs::remove_dir(&original).unwrap();
 
     editor.update(&mut visual, |view, cx| {
         view.choose_project(song.clone(), DocumentAudioMode::Resident);
