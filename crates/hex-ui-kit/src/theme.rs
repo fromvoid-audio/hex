@@ -761,6 +761,14 @@ pub fn section_focus_ink(identity: hex_project::ElementColor) -> u32 {
     (element_colors(identity).accent << 8) | u32::from(SECTION_FOCUS_HATCH.alpha)
 }
 
+/// Translucent arranger background wash behind focused section intervals.
+/// Keeps alternating bar bands, grid lines, track selection, and clips legible.
+pub const SECTION_FOCUS_BACKGROUND_TINT_OPACITY: f32 = 0.14;
+
+pub fn section_focus_background_tint(identity: hex_project::ElementColor) -> u32 {
+    element_colors(identity).accent
+}
+
 /// Marker-only edits stay near-hollow across identities and selected states.
 pub const SECTION_MARKER_ONLY_OUTLINE_DEVICE_PX: f32 = 2.0;
 
@@ -827,6 +835,14 @@ mod tests {
                 assert_eq!(
                     section_focus_ink(identity) >> 8,
                     element_colors(identity).accent
+                );
+                assert_eq!(
+                    section_focus_background_tint(identity),
+                    element_colors(identity).accent
+                );
+                assert!(
+                    (0.05..=0.25).contains(&SECTION_FOCUS_BACKGROUND_TINT_OPACITY),
+                    "focused section background wash stays legible over grid bands"
                 );
             }
         }

@@ -28,6 +28,7 @@ pub(super) mod hidden_tracks;
 mod interval;
 #[path = "arrangement_focus/visibility.rs"]
 mod visibility;
+pub(super) use visibility::FocusedSectionTint;
 
 impl State {
     pub(super) fn reset(&mut self) {
@@ -95,6 +96,9 @@ impl EditorView {
 
     pub(super) fn arrangement_focus_ranges(&self) -> Rc<[(u64, u64)]> {
         Rc::clone(&self.arrangement_focus.projection.ranges)
+    }
+    pub(super) fn arrangement_focus_tints(&self) -> Rc<[FocusedSectionTint]> {
+        Rc::clone(&self.arrangement_focus.projection.tints)
     }
     pub(super) fn arrangement_revealed_track(&self) -> Option<TrackId> {
         self.arrangement_focus.projection.new_track

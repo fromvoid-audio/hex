@@ -1081,3 +1081,92 @@ fn section_focus_lifecycle_guards_empty_state_project_replace_and_mode_switch(
         assert!(!v.arrangement_focus.projection.enabled);
     });
 }
+
+#[gpui::test]
+fn section_focus_tints_arranger_background_per_focused_section_color_and_clears_when_off(
+    cx: &mut TestAppContext,
+) {
+    let (mut visual, editor, mut f) = open(cx);
+    // Give each section a distinct color so multi-section focus preserves per-section colors.
+    for (index, color) in [
+        hex_project::ElementColor::Blue,
+        hex_project::ElementColor::Rose,
+        hex_project::ElementColor::Amber,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        f.model
+            .execute(Command::SetArrangementSectionColor {
+                section: f.sections[index],
+                color,
+            })
+            .unwrap();
+    }
+    replace(&mut visual, &editor, f.model.project().clone());
+
+    let tint0 = selector("arrangement-focus-tint", f.sections[0].value());
+    let tint1 = selector("arrangement-focus-tint", f.sections[1].value());
+    let tint2 = selector("arrangement-focus-tint", f.sections[2].value());
+
+    // Selecting sections while focus mode is OFF must not tint the arranger background.
+    select_section(&mut visual, 0, false);
+    select_section(&mut visual, 2, true);
+    editor.read_with(&visual, |v, _| {
+        assert!(!v.arrangement_focus.projection.enabled);
+        assert!(v.arrangement_focus_tints().is_empty());
+    });
+    assert!(visual.debug_bounds(tint0).is_none());
+    assert!(visual.debug_bounds(tint1).is_none());
+    assert!(visual.debug_bounds(tint2).is_none());
+
+    // Enabling focus mode paints one tinted span per focused section with its own color.
+    visual.simulate_keystrokes("q");
+    visual.run_until_parked();
+    let grid_bounds = visual
+        .debug_bounds("arrangement-grid")
+        .expect("arrangement grid");
+    editor.read_with(&visual, |v, _| {
+        assert!(v.arrangement_focus.projection.enabled);
+        let tints = v.arrangement_focus_tints();
+        assert_eq!(tints.len(), 2);
+        assert_eq!(tints[0].id, f.sections[0]);
+        assert_eq!(tints[0].color, hex_project::ElementColor::Blue);
+        assert_eq!(tints[1].id, f.sections[2]);
+        assert_eq!(tints[1].color, hex_project::ElementColor::Amber);
+    });
+    let b0 = visual.debug_bounds(tint0).expect("focused section 0 tint");
+    let b2 = visual.debug_bounds(tint2).expect("focused section 2 tint");
+    assert!(visual.debug_bounds(tint1).is_none());
+    assert!(b0.left() >= grid_bounds.left() && b0.right() < b2.left());
+    assert!(b2.right() <= grid_bounds.right());
+    assert_eq!(b0.top(), grid_bounds.top());
+    assert_eq!(b0.bottom(), grid_bounds.bottom());
+
+    // Focusing an empty section (all tracks hidden) still tints that section in the arranger background.
+    select_section(&mut visual, 1, false);
+    editor.read_with(&visual, |v, _| {
+        assert!(v.arrangement_focus.projection.all_tracks_hidden());
+        let tints = v.arrangement_focus_tints();
+        assert_eq!(tints.len(), 1);
+        assert_eq!(tints[0].id, f.sections[1]);
+        assert_eq!(tints[0].color, hex_project::ElementColor::Rose);
+    });
+    assert!(visual.debug_bounds(tint0).is_none());
+    assert!(visual.debug_bounds(tint2).is_none());
+    let b1 = visual
+        .debug_bounds(tint1)
+        .expect("focused empty section 1 tint");
+    assert!(b1.size.width > px(0.0) && b1.size.height > px(0.0));
+
+    // Disabling focus mode clears all arranger background tints immediately.
+    visual.simulate_keystrokes("q");
+    visual.run_until_parked();
+    editor.read_with(&visual, |v, _| {
+        assert!(!v.arrangement_focus.projection.enabled);
+        assert!(v.arrangement_focus_tints().is_empty());
+    });
+    assert!(visual.debug_bounds(tint0).is_none());
+    assert!(visual.debug_bounds(tint1).is_none());
+    assert!(visual.debug_bounds(tint2).is_none());
+}
