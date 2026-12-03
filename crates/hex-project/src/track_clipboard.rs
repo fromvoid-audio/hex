@@ -209,7 +209,7 @@ pub(crate) fn paste(
     let mapped = |id: TrackId| remap.get(&id).copied().unwrap_or(id);
     let mut copies = clipboard.tracks.clone();
     let retime = project.tempo_map != clipboard.tempo;
-    for track in &mut copies {
+    for (track, original) in copies.iter_mut().zip(&clipboard.tracks) {
         track.id = mapped(track.id);
         track.parent_group = track
             .parent_group
@@ -267,7 +267,12 @@ pub(crate) fn paste(
             (clip.id, clip.source) = project.copy_midi_source(&clip.source)?;
         }
         if retime {
-            crate::project_tempo::retime_track(track, &clipboard.tempo, project.tempo_map())?;
+            crate::project_tempo::retime_track(
+                track,
+                original.clips(),
+                &clipboard.tempo,
+                project.tempo_map(),
+            )?;
         }
     }
     project
