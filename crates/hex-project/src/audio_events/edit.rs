@@ -46,9 +46,9 @@ impl AudioEvents {
             .find(|root| root.id == source)
             .ok_or(Invalid("retained audio source no longer exists"))?;
         let mut edit = root.clip.audio_event_root();
-        let original = root.clip.editable_audio_events()?;
+        let original = root.clip.editable_audio_events_view()?;
         let changed = original.edited(operation, edit.domain.clock.length())?;
-        if changed != original {
+        if changed != *original {
             Arc::make_mut(&mut edit.domain).events = Some(Arc::new(changed));
             root.clip.edit = Some(Arc::new(edit));
         }
@@ -221,7 +221,7 @@ impl AudioEvents {
                     .find(|root| root.id == sources[0])
                     .ok_or(Invalid("retained audio source no longer exists"))?;
                 let mut edit = root.clip.audio_event_root();
-                let original = root.clip.editable_audio_events()?;
+                let original = root.clip.editable_audio_events_view()?;
                 let operation = if sources.len() == 1 {
                     AudioEventEdit::SetActive { events, active }
                 } else {
@@ -232,7 +232,7 @@ impl AudioEvents {
                     }
                 };
                 let changed = original.edited(operation, edit.domain.clock.length())?;
-                if changed != original {
+                if changed != *original {
                     Arc::make_mut(&mut edit.domain).events = Some(Arc::new(changed));
                     root.clip.edit = Some(Arc::new(edit));
                 }
