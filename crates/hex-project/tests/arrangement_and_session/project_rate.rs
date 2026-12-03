@@ -292,3 +292,54 @@ fn reversed_split_reprojects_a_shared_seam_in_playback_order() {
         assert_eq!(editor.project().snapshot(), original);
     }
 }
+
+#[test]
+fn off_grid_pitch_split_keeps_the_source_and_timeline_seams_together() {
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+    let Created::Imported { track, clip, .. } = editor
+        .execute(Command::ImportAudioTrack {
+            name: "pitch".into(),
+            path: "src.wav".into(),
+            frames: 47_999,
+            sample_rate: 48_000,
+        })
+        .unwrap()
+    else {
+        panic!("audio import")
+    };
+    editor
+        .execute(Command::MoveClip {
+            clip,
+            track,
+            start: 13,
+        })
+        .unwrap();
+    editor
+        .execute(Command::SetAudioClipPitch { clip, cents: 100 })
+        .unwrap();
+    editor
+        .execute(Command::SplitClip {
+            clip,
+            frame: 24_000,
+        })
+        .unwrap();
+    for rate in [24_000, 44_100, 88_200, 96_000] {
+        let converted = editor.project().at_sample_rate(rate).unwrap();
+        let [left, right] = converted.track(track).unwrap().clips() else {
+            panic!("split")
+        };
+        assert_eq!(
+            left.audio_edit().unwrap().view_end,
+            right.audio_edit().unwrap().view_start
+        );
+        assert_eq!(left.start() + left.duration(), right.start());
+        assert_eq!(
+            right.start() + right.duration(),
+            (48_012 * u64::from(rate) + 24_000) / 48_000
+        );
+        assert_eq!(
+            Project::from_snapshot(converted.snapshot()).unwrap(),
+            converted
+        );
+    }
+}
