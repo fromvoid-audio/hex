@@ -201,6 +201,11 @@ impl RateChange<'_> {
             .media_frame(clip.asset, old_read)?
             .checked_sub(clip.source_offset)
             .ok_or(Invalid("audio source phase is reversed"))?;
+        // Nearest-frame rounding can put the final read exactly at the
+        // exclusive loop end. That instant is the next cycle's first sample.
+        if clip.looping && clip.source_phase == clip.source_length {
+            clip.source_phase = 0;
+        }
         let Some(edit) = &mut clip.edit else {
             clip.fade = self.fade(
                 clip.fade,
