@@ -151,7 +151,8 @@ fn capacity_accounts_for_both_copy_and_gap_before_mutation() {
                 end: beat(index as u64 + 1),
                 linked_scene: None,
             })
-            .collect();
+            .collect::<Vec<_>>()
+            .into();
         project.next_id = count as u64 + 1;
         let mut editor = Editor::new(project, 1).unwrap();
         let before = editor.project().snapshot();

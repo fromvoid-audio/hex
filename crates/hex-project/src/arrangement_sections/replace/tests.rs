@@ -249,7 +249,8 @@ fn self_stale_and_late_allocation_refusal_preserve_complete_state_and_history() 
             end: beat(10),
             linked_scene: None,
         },
-    ];
+    ]
+    .into();
     project.next_id = u64::MAX;
     let mut editor = Editor::new(project, 1).unwrap();
     let before = editor.project().snapshot();
@@ -286,7 +287,8 @@ fn replacement_reuses_the_target_marker_slot_at_capacity() {
             end: beat(i as u64 + 1),
             linked_scene: None,
         })
-        .collect();
+        .collect::<Vec<_>>()
+        .into();
     project.next_id = MAX_ARRANGEMENT_SECTIONS as u64 + 1;
     let mut editor = Editor::new(project, 1).unwrap();
     let command = edit(SectionId(1), SectionId(2), true);

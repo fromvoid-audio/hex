@@ -1031,7 +1031,7 @@ pub(super) fn paste(
     project.tempo_map = new_tempo.into();
     project.meter_map = new_meter;
     project.loop_region = loop_region;
-    project.arrangement_sections = plan.sections;
+    project.arrangement_sections = plan.sections.into();
     project.arrangement_locators = locators;
     crate::device_automation::arrangement::paste_section(
         project,

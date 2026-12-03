@@ -377,6 +377,6 @@ fn apply_transform(
     project.tempo_map = new_tempo.into();
     project.meter_map = new_meter;
     project.loop_region = loop_region;
-    project.arrangement_sections = layout.sections;
+    project.arrangement_sections = layout.sections.into();
     Ok(())
 }

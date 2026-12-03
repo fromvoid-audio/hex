@@ -614,11 +614,12 @@ pub(crate) fn apply(project: &mut Project, command: Command) -> Result<Created, 
             let (right, mut sections) = project.preview_section_split(section, at)?;
             let id = SectionId(project.allocate_id()?);
             sections[right].id = id;
-            project.arrangement_sections = sections;
+            project.arrangement_sections = sections.into();
             Ok(Created::ArrangementSection(id))
         }
         Command::MergeArrangementSections(selected) => {
-            project.arrangement_sections = project.preview_section_merge(&selected)?.sections;
+            project.arrangement_sections =
+                project.preview_section_merge(&selected)?.sections.into();
             Ok(Created::None)
         }
         Command::RemoveArrangementSection(id) => {
@@ -660,7 +661,7 @@ pub(crate) fn apply(project: &mut Project, command: Command) -> Result<Created, 
                         {
                             scene.name = name.clone();
                         }
-                        for sibling in &mut project.arrangement_sections {
+                        for sibling in project.arrangement_sections.iter_mut() {
                             if sibling.linked_scene == Some(scene_id) {
                                 sibling.name = name.clone();
                             }
@@ -881,7 +882,7 @@ impl Project {
         }
         let first = indices[0];
         let last = indices[indices.len() - 1];
-        let mut sections = self.arrangement_sections.clone();
+        let mut sections = self.arrangement_sections.to_vec();
         sections[first].end = sections[last].end;
         sections.drain(first + 1..=last);
         validate(&sections, &self.tempo_map)?;

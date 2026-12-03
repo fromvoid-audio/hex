@@ -520,6 +520,6 @@ fn reorder_preview(
     project.tempo_map = new_tempo.into();
     project.meter_map = new_meter;
     project.loop_region = loop_region;
-    project.arrangement_sections = preview.sections;
+    project.arrangement_sections = preview.sections.into();
     Ok(Created::None)
 }
