@@ -195,7 +195,7 @@ fn rapid_triggers_on_distinct_tracks_suppress_only_the_monitored_occurrences() {
 
 #[test]
 fn future_quantized_audition_keeps_sounding_voice_playing_until_launch_and_suppresses_early_leak() {
-    // At 48 kHz and default 120 BPM, 1/16 beat = 6,000 frames (1 beat = 24,000).
+    // At 48 kHz and default 120 BPM, a sixteenth note = 6,000 frames (1 beat = 24,000).
     let rate = 48_000_u32;
     let beat_frames = 24_000_u64;
     let grid_step = 6_000_u64;
@@ -204,6 +204,9 @@ fn future_quantized_audition_keeps_sounding_voice_playing_until_launch_and_suppr
 
     // Distinct ramps/levels so we prove sample-0 onset AND zero early cutoff.
     let first_signal = [0.25_f32, -0.25_f32];
+    let first_attack = [0.375, -0.375];
+    let mut first_pcm = vec![first_signal; first_len];
+    first_pcm[0] = first_attack;
     let mut second_pcm = vec![[0.5_f32, 0.5_f32]; second_len];
     second_pcm[0] = [0.75_f32, 0.75_f32]; // unmistakable sample-0 transient
 
@@ -229,13 +232,27 @@ fn future_quantized_audition_keeps_sounding_voice_playing_until_launch_and_suppr
     else {
         panic!("expected first import");
     };
-    media.insert(
-        asset_a,
-        Audio::new(rate, vec![first_signal; first_len]).unwrap(),
-    );
+    media.insert(asset_a, Audio::new(rate, first_pcm).unwrap());
     let rev_a = Arc::new(
         PreparedRevision::prepare(editor.project(), &media, Arc::clone(&table), None).unwrap(),
     );
+
+    let (_, retrigger) = editor
+        .execute_audio_imports_with_warp_prepared(
+            vec![Command::ImportExistingAudio {
+                asset: asset_a,
+                placement: hex_project::ExistingAudioPlacement::Clip {
+                    track: track_a,
+                    start: 0,
+                    overwrite: true,
+                },
+            }],
+            hex_project::AudioImportWarp::Off,
+            |project, _| {
+                PreparedRevision::prepare(project, &media, Arc::clone(&table), None).map(Arc::new)
+            },
+        )
+        .unwrap();
 
     // Second clip placed at frame 0 on track_b (behind the playhead at 5,800!),
     // simulating a backwards-snapped quantized paste while track_a is sounding.
@@ -281,7 +298,18 @@ fn future_quantized_audition_keeps_sounding_voice_playing_until_launch_and_suppr
         beat_frames
     );
 
-    for block in [1_usize, 128_usize] {
+    assert_eq!(
+        grid.snap_frame(editor.project().tempo_map(), 2_900)
+            .unwrap(),
+        0
+    );
+
+    for (block, track, revision, install_frame, attack, sustain) in [
+        (1, track_b, &rev_b, 5_800, [0.75, 0.75], [0.5, 0.5]),
+        (128, track_b, &rev_b, 5_800, [0.75, 0.75], [0.5, 0.5]),
+        (1, track_a, &retrigger, 2_900, first_attack, first_signal),
+        (128, track_a, &retrigger, 2_900, first_attack, first_signal),
+    ] {
         let mut old = Playback::try_from_prepared_with_session(Arc::clone(&rev_a)).unwrap();
         old.apply(PlaybackCommand::Play);
         // Advance 100 frames, then arm first clip immediately (grid off).
@@ -302,14 +330,16 @@ fn future_quantized_audition_keeps_sounding_voice_playing_until_launch_and_suppr
         playing_first
             .try_inherit_runtime_in_control_context(&mut old, Some(1), Some(1))
             .unwrap();
-        // Render to frame 5,800 (first voice launched at 100, finishes at 8,100).
-        playing_first.render(&mut vec![[0.0; 2]; 5_700]).unwrap();
+        // The first voice launched at 100 and will still be sounding at 6,000.
+        playing_first
+            .render(&mut vec![[0.0; 2]; install_frame - 100])
+            .unwrap();
 
-        // Arm second clip at frame 5,800 with 1/16 grid -> launches at frame 6,000.
+        // Both a different clip and a retrigger of the same occurrence wait for frame 6,000.
         let mut with_pending =
-            Playback::try_from_prepared_with_session(Arc::clone(&rev_b)).unwrap();
+            Playback::try_from_prepared_with_session(Arc::clone(revision)).unwrap();
         with_pending.arm_browser_audition(
-            track_b,
+            track,
             0,
             BrowserAuditionTiming {
                 output_identity: 9,
@@ -322,33 +352,31 @@ fn future_quantized_audition_keeps_sounding_voice_playing_until_launch_and_suppr
             .try_inherit_runtime_in_control_context(&mut playing_first, Some(1), Some(1))
             .unwrap();
 
-        // Render frames 5,800..6,256 across the quantized launch boundary (6,000).
-        let mut out = vec![[0.0; 2]; 456];
+        let until_launch = grid_step as usize - install_frame;
+        let mut out = vec![[0.0; 2]; until_launch + 256];
         for chunk in out.chunks_mut(block) {
             with_pending.render(chunk).unwrap();
         }
-        // Frames 5,800..6,000: first voice keeps playing uninterrupted; second
-        // clip (authored at 0..2,000) does NOT leak early.
-        for (i, &sample) in out[..200].iter().enumerate() {
+        // The previous voice must continue alone until the new quantized onset.
+        for (i, &sample) in out[..until_launch].iter().enumerate() {
             assert_eq!(
                 sample,
                 first_signal,
                 "frame {} (block {block}) cut off active voice or leaked pending",
-                5_800 + i
+                install_frame + i
             );
         }
         // Frame 6,000: exact sample-0 transient of second voice.
         assert_eq!(
-            out[200],
-            [0.75, 0.75],
+            out[until_launch], attack,
             "frame 6000 (block {block}) must launch second voice from sample 0"
         );
         // Frames 6,001..6,256: second voice continues cleanly without first
         // voice's authored occurrence re-leaking on the same pass.
-        for (i, &sample) in out[201..].iter().enumerate() {
+        for (i, &sample) in out[until_launch + 1..].iter().enumerate() {
             assert_eq!(
                 sample,
-                [0.5, 0.5],
+                sustain,
                 "frame {} (block {block}) must play second voice cleanly",
                 6_001 + i
             );

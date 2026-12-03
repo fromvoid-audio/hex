@@ -200,8 +200,11 @@ impl SessionPlayback {
                 };
                 let defer_behind_sounding_active = launch > self.performance_frame
                     && voices.active.is_some_and(|old| {
+                        // A retrigger of the same occurrence can replace a waiting
+                        // launch, but its sounding PCM continues to the new onset.
                         self.performance_frame < old.finish
-                            && (old.track, old.start) != (pending.track, pending.start)
+                            && (old.launch <= self.performance_frame
+                                || (old.track, old.start) != (pending.track, pending.start))
                     });
                 if defer_behind_sounding_active {
                     if let Some(old_pending) = voices.pending.take()
