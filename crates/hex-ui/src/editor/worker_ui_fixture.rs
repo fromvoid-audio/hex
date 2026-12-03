@@ -433,6 +433,58 @@ mod tests {
     }
 
     #[gpui::test]
+    fn section_button_replaces_an_uncommitted_loop_launch(cx: &mut TestAppContext) {
+        let mut fixture = section_fixture(cx);
+        let mut visual = VisualTestContext::from_window(fixture.handle, cx);
+        let disabled = LoopRegion::new(48_000, 72_000, false).unwrap();
+        fixture.editor.update(&mut visual, |view, _| {
+            view.session_grid.quantization = hex_engine::LaunchQuantization::OneBar;
+            let sections = view.state.as_ref().unwrap().project.arrangement_sections();
+            let first = sections[0].id();
+            let next = sections[1].id();
+            view.launch_section(first, true);
+            assert!(view.pending_loop_region().unwrap().enabled());
+            view.launch_section(next, false);
+            assert_eq!(
+                view.pending_loop_region(),
+                Some(disabled),
+                "plain launch retained the earlier enabled loop"
+            );
+            assert!(view.pending_loop_launch());
+            let submitted = view.worker_requests_pending;
+            let queued = view.pending_requests.len();
+            view.launch_section(next, false);
+            assert_eq!(view.worker_requests_pending, submitted);
+            assert_eq!(view.pending_requests.len(), queued);
+        });
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
+            let playing = fixture.editor.update(&mut visual, |view, cx| {
+                view.tick(cx);
+                let status = view.audio_status().unwrap();
+                if !status.playing.load(Acquire) {
+                    return false;
+                }
+                assert_eq!(
+                    view.state.as_ref().unwrap().project.loop_region(),
+                    Some(disabled)
+                );
+                assert_eq!(status.position.load(Acquire), 72_064);
+                true
+            });
+            if playing {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "replacement section did not start"
+            );
+            std::thread::yield_now();
+        }
+        fixture.finish(cx);
+    }
+    #[gpui::test]
     fn section_button_repeat_keeps_preparation_while_playing(cx: &mut TestAppContext) {
         let mut fixture = section_fixture(cx);
         let mut visual = VisualTestContext::from_window(fixture.handle, cx);
