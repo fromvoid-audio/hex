@@ -1796,6 +1796,17 @@ fn vertical_audio_moves_preserve_the_original_beat_after_frame_rounding() {
         })
         .unwrap();
     editor
+        .execute(Command::SetAudioClipWarp {
+            clip: audio,
+            settings: Some(
+                editor
+                    .project()
+                    .audio_warp_settings_for_enable(audio)
+                    .unwrap(),
+            ),
+        })
+        .unwrap();
+    editor
         .execute(Command::SetProjectTempo {
             tempo: crate::Tempo::new(143_000_000).unwrap(),
         })
@@ -1843,6 +1854,36 @@ fn vertical_audio_moves_preserve_the_original_beat_after_frame_rounding() {
         );
         assert!(editor.undo());
     }
+    let clipboard = std::sync::Arc::new(source.capture_clips(&[audio]).unwrap());
+    let paste = || Command::PasteClips {
+        clipboard: clipboard.clone(),
+        track: tracks[2],
+        frame: original.start(),
+        insert: false,
+    };
+    let Created::Clip(pasted) = editor.execute(paste()).unwrap() else {
+        panic!("expected pasted audio")
+    };
+    assert_eq!(
+        editor.project().clip(pasted).unwrap().audio_edit(),
+        original.audio_edit()
+    );
+    assert!(editor.undo());
+
+    editor
+        .execute(Command::SetProjectTempo {
+            tempo: crate::Tempo::new(120_000_000).unwrap(),
+        })
+        .unwrap();
+    let Created::Clip(pasted) = editor.execute(paste()).unwrap() else {
+        panic!("expected projected audio")
+    };
+    let pasted = editor.project().clip(pasted).unwrap();
+    assert_eq!(pasted.start(), original.start());
+    assert_ne!(pasted.audio_edit(), original.audio_edit());
+    assert!(editor.undo());
+    assert!(editor.undo());
+
     let Created::Clip(copy) = editor
         .execute(Command::CopyClipTo {
             clip: audio,
