@@ -634,6 +634,75 @@ fn track_clipboard_keeps_freeze_media_only_for_full_track_copies() {
 }
 
 #[test]
+fn copied_compressor_keeps_an_external_key_and_remaps_a_copied_key_track() {
+    let (project, [key, owner, _]) = fixture();
+    let mut editor = Editor::new(project, 8).unwrap();
+    let compressor = hex_lattice_contract::NativeDeviceState::new(
+        hex_lattice_contract::DeviceTypeId::from_static("hex.compressor"),
+        1,
+        vec![1],
+    )
+    .unwrap();
+    let Created::Device(original) = editor
+        .execute(Command::InsertDevice {
+            track: owner,
+            before: None,
+            state: compressor,
+        })
+        .unwrap()
+    else {
+        panic!("compressor")
+    };
+    editor
+        .execute(Command::SetSidechain {
+            device: original,
+            source: Some(key),
+        })
+        .unwrap();
+    let project = editor.project().clone();
+    for (selected, setup) in [(vec![owner], true), (vec![key, owner], false)] {
+        let selection = TrackSelectionIds::new(&selected).unwrap();
+        let Created::Tracks { first, last } = editor
+            .execute(Command::DuplicateTracks {
+                tracks: selection,
+                without_clips: setup,
+            })
+            .unwrap()
+        else {
+            panic!("tracks")
+        };
+        let copied = editor
+            .project()
+            .track(last)
+            .unwrap()
+            .devices()
+            .last()
+            .unwrap()
+            .id();
+        let expected_key = if selected.len() == 1 { key } else { first };
+        assert_eq!(
+            editor.project().sidechains(),
+            &[
+                crate::SidechainRoute {
+                    device: original,
+                    source: key
+                },
+                crate::SidechainRoute {
+                    device: copied,
+                    source: expected_key
+                },
+            ]
+        );
+        assert_eq!(
+            Project::from_snapshot(editor.project().snapshot()).unwrap(),
+            *editor.project()
+        );
+        assert!(editor.undo());
+        assert_eq!(editor.project().sidechains(), project.sidechains());
+    }
+}
+
+#[test]
 fn setup_only_clipboard_checks_media_referenced_only_by_inactive_device_state() {
     let (mut p, [_, b, _]) = fixture();
     let selection = TrackSelectionIds::new(&[b]).unwrap();
