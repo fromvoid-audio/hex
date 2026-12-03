@@ -29,3 +29,17 @@ pub(crate) struct PlaybackCandidate {
     pub(crate) device_preview_identity: Option<hex_session::service::DevicePreviewIdentity>,
     pub(crate) tuning_preview_identity: Option<hex_session::service::TuningPreviewIdentity>,
 }
+
+impl PlaybackCandidate {
+    /// Ordinary interactive PlayFrom resets voices and effect tails in the applied graph.
+    /// Private sampler sources still need worker preparation for a section start.
+    pub(super) fn can_start_stopped_section(&self) -> bool {
+        if let Some(prepared) = &self.prepared_revision {
+            return !prepared.requires_control_sampler_sources();
+        }
+        if let Some(observation) = &self.observation {
+            return !observation.requires_control_sampler_sources();
+        }
+        self.worker_requires_preroll == Some(false)
+    }
+}

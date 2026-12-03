@@ -392,6 +392,67 @@ mod tests {
     }
 
     #[gpui::test]
+    fn section_button_starts_an_applied_stateful_graph_on_the_first_callback(
+        cx: &mut TestAppContext,
+    ) {
+        let catalog =
+            hex_engine::native_device_catalog_for_class(hex_engine::NativeDeviceClass::Effect)
+                .unwrap();
+        let limiter = catalog
+            .iter()
+            .find(|entry| entry.name == "limiter")
+            .unwrap();
+        let mut fixture = open_with_section_support(
+            cx,
+            vec![
+                Command::AddTrack {
+                    name: "arrangement".into(),
+                },
+                Command::InsertMainDevice {
+                    before: None,
+                    state: hex_engine::default_native_device_state(limiter.type_id).unwrap(),
+                },
+                Command::AddArrangementSection {
+                    name: "chorus".into(),
+                    color: ElementColor::Blue,
+                    start: BeatTime::from_quarters(2).unwrap(),
+                    end: BeatTime::from_quarters(3).unwrap(),
+                },
+            ],
+            false,
+            true,
+        );
+        let mut visual = VisualTestContext::from_window(fixture.handle, cx);
+        let selector: &'static str = fixture.editor.update(&mut visual, |view, cx| {
+            assert_eq!(view.current_seek_requires_preroll(), Some(true));
+            view.session_grid.quantization = hex_engine::LaunchQuantization::OneBar;
+            let id = view.state.as_ref().unwrap().project.arrangement_sections()[0].id();
+            cx.notify();
+            Box::leak(format!("section-launch-{}", id.value()).into_boxed_str())
+        });
+        visual.run_until_parked();
+        let button = visual.debug_bounds(selector).unwrap().center();
+        visual.simulate_click(button, Modifiers::default());
+        let revision = fixture.editor.read_with(&visual, |view, _| {
+            assert!(
+                view.audio_pub.pending_seek_ticket.is_some(),
+                "stopped stateful section waited for graph preparation"
+            );
+            assert!(view.audio_pub.prepared_seek.is_none());
+            view.audio_status().unwrap().applied_revision.load(Acquire)
+        });
+        fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
+        fixture.editor.update(&mut visual, |view, cx| {
+            view.tick(cx);
+            let status = view.audio_status().unwrap();
+            assert!(status.playing.load(Acquire));
+            assert_eq!(status.position.load(Acquire), 48_064);
+            assert_eq!(status.applied_revision.load(Acquire), revision);
+        });
+        fixture.finish(cx);
+    }
+
+    #[gpui::test]
     fn section_button_starts_stopped_graph_with_a_different_locked_start(cx: &mut TestAppContext) {
         let mut fixture = section_fixture(cx);
         let mut visual = VisualTestContext::from_window(fixture.handle, cx);

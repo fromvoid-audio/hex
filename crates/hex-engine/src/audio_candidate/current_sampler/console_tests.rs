@@ -107,6 +107,11 @@ fn current_sampler_console_templates_construct_with_paired_storage() {
         ))
         .unwrap();
     let playback = &owner.inner.runtime.as_ref().unwrap().playback;
+    let observed = crate::PreparedPlaybackObservation::prepare_on_control(
+        playback.prepared_revision().unwrap(),
+    )
+    .unwrap();
+    assert!(observed.requires_control_sampler_sources());
     let before = (playback.position(), playback.playing());
     assert!(
         owner
