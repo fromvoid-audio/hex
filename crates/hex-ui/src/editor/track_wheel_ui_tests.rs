@@ -172,7 +172,7 @@ fn option_wheel_main_and_overview_share_existing_heights_and_held_resize_exclude
     );
     let name = bounds(&mut visual, "track-name-area", tracks[0]);
     visual.simulate_click(name.center(), Modifiers::default());
-    visual.simulate_keystrokes("h");
+    visual.simulate_keystrokes("cmd-h");
     visual.run_until_parked();
     let name = bounds(&mut visual, "track-name-area", tracks[0]);
     wheel(&mut visual, name.center(), line(1.), option());
@@ -182,7 +182,7 @@ fn option_wheel_main_and_overview_share_existing_heights_and_held_resize_exclude
             .height,
         px(44.)
     );
-    visual.simulate_keystrokes("h");
+    visual.simulate_keystrokes("cmd-h");
     visual.run_until_parked();
     assert_eq!(
         bounds(&mut visual, "arrangement-track-header", tracks[0])

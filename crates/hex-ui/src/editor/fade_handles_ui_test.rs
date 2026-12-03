@@ -1672,7 +1672,7 @@ fn body_hover_hides_at_the_header_and_f_keeps_its_existing_override(cx: &mut Tes
     key(&mut visual, false, "f");
     visual.run_until_parked();
     assert!(visual.debug_bounds(controls).is_none());
-    visual.simulate_keystrokes("h");
+    visual.simulate_keystrokes("cmd-h");
     visual.run_until_parked();
     let compact = visual
         .debug_bounds(Box::leak(

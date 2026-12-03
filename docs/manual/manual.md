@@ -228,7 +228,7 @@ the arrangement view displays hybrid tracks vertically and musical time horizont
 - drag any selected track name vertically to reorder the entire selected block in one undo step.
 - with a track header focused, `command+c` copies, `command+x` cuts, `command+v` pastes after the selection, and `command+d` duplicates selected tracks (including mixer, gain automation, device chains with a/b state, and both arrange/console clips). right-click a header for **duplicate tracks without clips** (preserves mixer, automation, and devices while starting empty).
 - drag a header's right edge to widen track names. drag a track header's bottom edge (or main's top edge) to resize row height; hold `option` while dragging to resize all visible ordinary tracks and main together. hold `option` and scroll vertically over a track header to step its height.
-- press `h` (with computer midi keyboard off) to toggle **compact track overview** and press `h` again to restore custom heights. press `command+h` to reset track heights.
+- press `command+h` to toggle **compact track overview** and press `command+h` again to restore custom heights. press `h` (with computer midi keyboard off) to reset track heights.
 - solo (`s` or `shift+s` for additive solo) takes precedence over track mute/deactivation and restores prior mute states when turned off.
 
 ## clips, dragging, snap-back, and splitting
@@ -699,7 +699,7 @@ shortcuts apply when the corresponding workspace or panel has focus and no text/
 | coarser / finer grid | `+` / `-` |
 | toggle grid snap | `command+4` |
 | toggle arrangement automation view / reveal all lanes | `a` / `shift+a` |
-| toggle compact track overview / reset track heights | `h` / `command+h` |
+| toggle compact track overview / reset track heights | `command+h` / `h` |
 | toggle section focus | `q` |
 
 ## tracks, clips, sections, and markers

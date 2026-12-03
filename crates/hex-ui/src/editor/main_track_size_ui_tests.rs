@@ -76,16 +76,16 @@ fn main_all_track_resize_and_overview_share_rollback_and_restore_normal_heights(
     drag(&mut visual, from, from - point(px(0.), px(30.)));
     assert_eq!(main(&mut visual).size.height, px(66.));
     focus_workspace(&mut visual, &editor);
-    visual.simulate_keystrokes("h");
+    visual.simulate_keystrokes("cmd-h");
     assert_heights(&mut visual, &tracks, &[22.; 2]);
     assert_eq!(main(&mut visual).size.height, px(22.));
     let from = edge(&mut visual);
     drag(&mut visual, from, from - point(px(0.), px(15.)));
     assert_eq!(main(&mut visual).size.height, px(44.));
-    visual.simulate_keystrokes("h");
+    visual.simulate_keystrokes("cmd-h");
     assert_heights(&mut visual, &tracks, &[44.; 2]);
     assert_eq!(main(&mut visual).size.height, px(66.));
-    visual.simulate_keystrokes("h");
+    visual.simulate_keystrokes("cmd-h");
     assert_heights(&mut visual, &tracks, &[22.; 2]);
     assert_eq!(main(&mut visual).size.height, px(22.));
 }
@@ -129,9 +129,9 @@ fn section_header_follows_current_main_height_when_overview_compacts_it(cx: &mut
     let (mut visual, editor) = project_window(cx, model.project().clone());
     let from = edge(&mut visual);
     drag(&mut visual, from, from - point(px(0.), px(100.)));
-    // Leave the large row's previous measurement installed, then perform one H edit.
+    // Leave the large row's previous measurement installed, then perform one Cmd+H edit.
     focus_workspace(&mut visual, &editor);
-    visual.simulate_keystrokes("h");
+    visual.simulate_keystrokes("cmd-h");
     visual.run_until_parked();
     let lane = visual.debug_bounds("main-track-lane").unwrap();
     let header = visual.debug_bounds("arrangement-section-header-0").unwrap();
