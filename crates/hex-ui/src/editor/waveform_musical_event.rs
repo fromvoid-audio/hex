@@ -22,7 +22,7 @@ pub(super) enum Clock {
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Projection {
     clip: Clip,
-    tempo: TempoMap,
+    tempo: Arc<TempoMap>,
     source_clock: PreparedMusicalEventSourceClock,
     repeat: Option<PreparedAudioRepeat>,
     occurrences: Option<Occurrences>,
@@ -98,7 +98,7 @@ impl Projection {
             None => clip.clone(),
         };
         let projection = Self {
-            tempo: project.tempo_map().clone(),
+            tempo: project.shared_tempo_map(),
             source_clock: source_clock.clone(),
             repeat: source.repeat,
             occurrences: source
