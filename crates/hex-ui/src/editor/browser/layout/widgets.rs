@@ -7,7 +7,7 @@ pub(in crate::editor::browser) fn browser_label_tooltip(
 ) -> gpui::AnyView {
     cx.new(|_| crate::editor::transport::MiniTooltip {
         kind: crate::tooltips::Kind::Identification,
-        description: theme::text(label),
+        description: label.as_ref().to_owned().into(),
     })
     .into()
 }

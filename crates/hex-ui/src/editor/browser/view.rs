@@ -1135,16 +1135,8 @@ impl EditorView {
                     }),
                 );
         }
-        let tooltip = self.browser.tree.error(&path).map_or_else(
-            || path.to_string_lossy().into_owned(),
-            |error| {
-                format!(
-                    "{} · {error}",
-                    hex_session::service::text::verbatim(path.display())
-                )
-            },
-        );
-        row.tooltip(move |_, cx| layout::browser_label_tooltip(&tooltip, cx))
+        let error = self.browser.tree.error(&path).map(str::to_owned);
+        row.tooltip(move |_, cx| file_row_tooltip(&path, error.as_deref(), cx))
             .child(
                 div()
                     .w(px((depth as f32 * 12.0).min(96.0)))
@@ -1387,5 +1379,51 @@ impl EditorView {
         }
         self.choose_project(path, hex_session::DocumentAudioMode::Resident);
         cx.notify();
+    }
+}
+
+fn file_row_tooltip(path: &std::path::Path, error: Option<&str>, cx: &mut App) -> gpui::AnyView {
+    let path = hex_session::service::text::verbatim(path.display());
+    let tooltip = match error {
+        Some(error) => format!("{path} · {error}"),
+        None => path,
+    };
+    layout::browser_label_tooltip(tooltip, cx)
+}
+
+#[cfg(all(test, feature = "ui-test-support"))]
+mod tests {
+    use super::*;
+    use crate::editor::transport::MiniTooltip;
+
+    #[gpui::test]
+    fn file_tooltip_keeps_native_case_and_literal_markers_until_paint(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let path = std::path::Path::new("/Users/Music/Kit\u{2069}Kick.WAV");
+        let target = "/Volumes/Drums/ROOM";
+        let error = format!(
+            "OPEN FAILED FOR {}",
+            hex_session::service::text::verbatim(target)
+        );
+        cx.update(|cx| {
+            for (error, expected) in [
+                (None, path.display().to_string()),
+                (
+                    Some(error.as_str()),
+                    format!("{} · open failed for {target}", path.display()),
+                ),
+            ] {
+                let tooltip = file_row_tooltip(path, error, cx)
+                    .downcast::<MiniTooltip>()
+                    .ok()
+                    .unwrap();
+                // The shared tooltip view applies theme::text when it paints.
+                assert_eq!(
+                    theme::text(&tooltip.read(cx).description).as_ref(),
+                    expected
+                );
+            }
+        });
     }
 }
