@@ -8,7 +8,7 @@
 use hex_diagnostics::report::{ReportSliceConfig, build_report_bundle};
 use hex_report::{
     CurlTransport, DEFAULT_PROJECT_ID, IntakeConfig, RedactionContext, ReportEnvelope,
-    ReportOutbox, ReportTransport, default_outbox_dir, format_redacted_preview, redact_envelope,
+    ReportOutbox, ReportTransport, default_outbox_dir, redact_envelope,
 };
 use hex_ui::{ReportCommand, ReportPreview, ReportStatus, ReportWorker};
 use std::{
@@ -162,13 +162,13 @@ fn start_with(
                             "00000000-0000-4000-8000-000000000000".into(),
                             DEFAULT_PROJECT_ID,
                             req.kind,
-                            req.user_summary,
+                            String::new(),
                             req.snapshot,
                             bundle.as_ref(),
                         );
-                        let redacted = redact_envelope(&envelope, &redaction);
-                        let text = format_redacted_preview(&redacted);
-                        worker.deliver_preview(ReportPreview { id: req.id, text });
+                        worker.deliver_preview(ReportPreview::from_envelope(
+                            req.id, &envelope, &redaction,
+                        ));
                     }
                     ReportCommand::Submit(req) => {
                         worker.publish(ReportStatus::Submitting(req.id));
@@ -353,7 +353,6 @@ mod tests {
             .send(ReportCommand::Preview(ReportPreviewRequest {
                 id: 1,
                 kind: ReportKind::Bug,
-                user_summary: "at /Users/alice".into(),
                 include_diagnostics: true,
                 snapshot: snapshot.clone(),
                 active_log: Some(log_path.clone()),
@@ -368,8 +367,9 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         };
         assert_eq!(preview.id, 1);
-        assert!(preview.text.contains("~/test.hex"));
-        assert!(!preview.text.contains("plsr_secret123"));
+        let text = preview.text(ReportKind::Bug, "at /Users/alice");
+        assert!(text.contains("~/test.hex") && text.contains("at ~"));
+        assert!(!text.contains("plsr_secret123"));
 
         // Submit while offline -> QueuedOffline + persisted in outbox.
         client

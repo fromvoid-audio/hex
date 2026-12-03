@@ -170,88 +170,108 @@ fn redact_gzip_base64(encoded: &str, ctx: &RedactionContext) -> Option<String> {
     Some(BASE64_STANDARD.encode(recompressed))
 }
 
-/// Format a human-readable preview of a redacted report envelope for in-app inspection.
-pub fn format_redacted_preview(envelope: &ReportEnvelope) -> String {
-    let ctx = &envelope.runtime_context;
-    let audio = &ctx.audio;
-    let attachment = match &envelope.log_gz_base64 {
-        Some(b64) => {
-            let approx_gz_bytes = (b64.len() * 3) / 4;
-            format!(
-                "attached ({} lines, ~{} bytes gzipped{})",
-                envelope.log_line_count,
-                approx_gz_bytes,
-                if envelope.log_clipped_segments {
-                    ", oldest segments clipped"
-                } else {
-                    ""
-                }
-            )
-        }
-        None => "omitted".to_owned(),
-    };
-    let last_error = ctx.last_error.as_deref().unwrap_or("none");
-    let degraded = if audio.degraded_plugins.is_empty() {
-        "none".to_owned()
-    } else {
-        audio.degraded_plugins.join(", ")
-    };
-    let loaded = if ctx.loaded_plugins.is_empty() {
-        "none".to_owned()
-    } else {
-        ctx.loaded_plugins.join(", ")
-    };
-    let digest_preview = if envelope.digest_text.is_empty() {
-        "(diagnostics not included)".to_owned()
-    } else {
-        let mut snippet: String = envelope.digest_text.chars().take(4096).collect();
-        if snippet.len() < envelope.digest_text.len() {
-            snippet.push_str("\n[preview truncated]");
-        }
-        snippet
-    };
+/// Frozen display fields shared by successive edits to one report draft.
+/// Stores only the printable runtime context and clipped digest, never the attachment.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RedactedPreview {
+    runtime: String,
+    digest: String,
+}
 
-    format!(
-        "kind: {}\n\
-         version: {} ({}, {})\n\
+impl RedactedPreview {
+    /// Build the display fields from an envelope that has already been redacted.
+    pub fn from_redacted(envelope: &ReportEnvelope) -> Self {
+        let ctx = &envelope.runtime_context;
+        let audio = &ctx.audio;
+        let attachment = match &envelope.log_gz_base64 {
+            Some(b64) => {
+                let approx_gz_bytes = (b64.len() * 3) / 4;
+                format!(
+                    "attached ({} lines, ~{} bytes gzipped{})",
+                    envelope.log_line_count,
+                    approx_gz_bytes,
+                    if envelope.log_clipped_segments {
+                        ", oldest segments clipped"
+                    } else {
+                        ""
+                    }
+                )
+            }
+            None => "omitted".to_owned(),
+        };
+        let last_error = ctx.last_error.as_deref().unwrap_or("none");
+        let degraded = if audio.degraded_plugins.is_empty() {
+            "none".to_owned()
+        } else {
+            audio.degraded_plugins.join(", ")
+        };
+        let loaded = if ctx.loaded_plugins.is_empty() {
+            "none".to_owned()
+        } else {
+            ctx.loaded_plugins.join(", ")
+        };
+        let digest_preview = if envelope.digest_text.is_empty() {
+            "(diagnostics not included)".to_owned()
+        } else {
+            let mut snippet: String = envelope.digest_text.chars().take(4096).collect();
+            if snippet.len() < envelope.digest_text.len() {
+                snippet.push_str("\n[preview truncated]");
+            }
+            snippet
+        };
+
+        let runtime = format!(
+            "version: {} ({}, {})\n\
          platform: {}\n\
          reported_at_unix_nanos: {}\n\
          view: {} | status: {} | last_error: {}\n\
          audio: {} hz, mode={}, playing={}, buffering={}, cb_dropped={}, log_dropped={}\n\
          degraded_plugins: {}\n\
          loaded_plugins: {}\n\
-         session_log: {}\n\
-         \n\
-         --- summary ---\n\
-         {}\n\
-         \n\
-         --- diagnostic digest ---\n\
-         {}",
-        envelope.kind.as_str(),
-        ctx.build_label,
-        ctx.source_sha,
-        ctx.tree_state,
-        ctx.platform,
-        ctx.reported_at_unix_nanos,
-        ctx.view_mode,
-        ctx.status,
-        last_error,
-        audio.sample_rate,
-        audio.mode,
-        audio.playing,
-        audio.buffering,
-        audio.callback_dropped,
-        audio.logger_dropped,
-        degraded,
-        loaded,
-        attachment,
-        if envelope.user_summary.trim().is_empty() {
+         session_log: {}",
+            ctx.build_label,
+            ctx.source_sha,
+            ctx.tree_state,
+            ctx.platform,
+            ctx.reported_at_unix_nanos,
+            ctx.view_mode,
+            ctx.status,
+            last_error,
+            audio.sample_rate,
+            audio.mode,
+            audio.playing,
+            audio.buffering,
+            audio.callback_dropped,
+            audio.logger_dropped,
+            degraded,
+            loaded,
+            attachment,
+        );
+        Self {
+            runtime,
+            digest: digest_preview,
+        }
+    }
+
+    /// Format the frozen fields with the current kind and already-redacted summary.
+    pub fn format(&self, kind: crate::ReportKind, redacted_summary: &str) -> String {
+        let summary = if redacted_summary.trim().is_empty() {
             "(empty)"
         } else {
-            envelope.user_summary.as_str()
-        },
-        digest_preview
-    )
+            redacted_summary
+        };
+        format!(
+            "kind: {}\n{}\n\n--- summary ---\n{summary}\n\n--- diagnostic digest ---\n{}",
+            kind.as_str(),
+            self.runtime,
+            self.digest
+        )
+    }
+}
+
+/// Format a human-readable preview of a redacted report envelope for in-app inspection.
+pub fn format_redacted_preview(envelope: &ReportEnvelope) -> String {
+    RedactedPreview::from_redacted(envelope).format(envelope.kind, &envelope.user_summary)
 }
 
 fn is_token_char(b: u8) -> bool {

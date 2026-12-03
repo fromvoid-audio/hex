@@ -1,11 +1,10 @@
 //! Exercise preview admission and recovery with the bounded desktop channel.
 use super::*;
-use crate::{ReportPreview, editor::test_environment::Environment};
+use crate::editor::test_environment::Environment;
 use gpui::{AppContext, TestAppContext};
 use hex_session::service::Service;
 
-#[gpui::test]
-fn refused_preview_keeps_the_redacted_draft_and_can_retry(cx: &mut TestAppContext) {
+fn editor_window(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<EditorView>) {
     let environment = Environment::new().unwrap();
     let service = Service::new(48_000, 32, 8_000_000).unwrap();
     let handle = *cx.add_window(|_, _| gpui::Empty);
@@ -16,6 +15,18 @@ fn refused_preview_keeps_the_redacted_draft_and_can_retry(cx: &mut TestAppContex
             })
         })
         .unwrap();
+    (handle, editor)
+}
+
+fn reply(request: ReportPreviewRequest, digest: &str) -> ReportPreview {
+    let mut envelope = ReportEnvelope::new(2, request.kind, String::new(), request.snapshot, None);
+    envelope.digest_text = digest.into();
+    ReportPreview::from_envelope(request.id, &envelope, &RedactionContext::default())
+}
+
+#[gpui::test]
+fn refused_preview_keeps_the_redacted_draft_and_can_retry(cx: &mut TestAppContext) {
+    let (handle, editor) = editor_window(cx);
     let (client, worker) = crate::report_channel();
     cx.update_window(handle, |_, window, cx| {
         editor.update(cx, |view, cx| {
@@ -40,10 +51,8 @@ fn refused_preview_keeps_the_redacted_draft_and_can_retry(cx: &mut TestAppContex
             assert!(!matches!(state.preview_status, PreviewStatus::Loading(_)));
             assert!(state.preview_text.contains("draft [redacted-token]"));
             assert!(state.preview_text.contains("preview unavailable"));
-            worker.deliver_preview(ReportPreview {
-                id: first.id,
-                text: "obsolete".into(),
-            });
+            let first_id = first.id;
+            worker.deliver_preview(reply(first, "obsolete"));
             view.poll_report(cx);
             assert!(!view.settings.issue_report.preview_text.contains("obsolete"));
 
@@ -74,13 +83,15 @@ fn refused_preview_keeps_the_redacted_draft_and_can_retry(cx: &mut TestAppContex
             let ReportCommand::Preview(retry) = worker.commands.try_recv().unwrap() else {
                 panic!("showing the preview again should retry");
             };
-            assert_ne!(retry.id, first.id);
-            worker.deliver_preview(ReportPreview {
-                id: retry.id,
-                text: "current preview".into(),
-            });
+            assert_ne!(retry.id, first_id);
+            worker.deliver_preview(reply(retry, "current preview"));
             view.poll_report(cx);
-            assert_eq!(view.settings.issue_report.preview_text, "current preview");
+            assert!(
+                view.settings
+                    .issue_report
+                    .preview_text
+                    .contains("current preview")
+            );
             assert!(!matches!(
                 view.settings.issue_report.preview_status,
                 PreviewStatus::Loading(_)
@@ -88,4 +99,56 @@ fn refused_preview_keeps_the_redacted_draft_and_can_retry(cx: &mut TestAppContex
         });
     })
     .unwrap();
+}
+
+#[gpui::test]
+fn diagnostic_preview_tracks_edits_before_and_after_the_reply(cx: &mut TestAppContext) {
+    let (handle, editor) = editor_window(cx);
+    let (client, worker) = crate::report_channel();
+    cx.update(|cx| crate::install_report_client(cx, client));
+    let line = cx
+        .update_window(handle, |_, window, cx| {
+            editor.update(cx, |view, cx| {
+                view.open_issue_report(window, cx);
+                view.settings.issue_report.summary_lines[0].clone()
+            })
+        })
+        .unwrap();
+    let ReportCommand::Preview(req) = worker.commands.try_recv().unwrap() else {
+        panic!("expected opening preview");
+    };
+    cx.update_window(handle, |_, window, cx| {
+        line.update(cx, |line, cx| {
+            gpui::EntityInputHandler::replace_text_in_range(line, None, "first draft", window, cx);
+        });
+    })
+    .unwrap();
+    worker.deliver_preview(reply(req, "frozen excerpt"));
+    editor.update(cx, |view, cx| {
+        view.poll_report(cx);
+    });
+    editor.read_with(cx, |view, _| {
+        let text = &view.settings.issue_report.preview_text;
+        assert!(text.contains("first draft") && text.contains("frozen excerpt"));
+    });
+    cx.update_window(handle, |_, window, cx| {
+        line.update(cx, |line, cx| {
+            line.select_all_text(cx);
+            gpui::EntityInputHandler::replace_text_in_range(
+                line,
+                None,
+                "later draft plsr_secret",
+                window,
+                cx,
+            );
+        });
+    })
+    .unwrap();
+    cx.run_until_parked();
+    editor.read_with(cx, |view, _| {
+        let text = &view.settings.issue_report.preview_text;
+        assert!(text.contains("later draft [redacted-token]") && text.contains("frozen excerpt"));
+        assert!(!text.contains("first draft") && !text.contains("plsr_secret"));
+    });
+    assert!(worker.commands.try_recv().is_err());
 }

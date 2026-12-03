@@ -7,7 +7,7 @@
 
 use super::EditorView;
 use crate::{
-    ReportClient, ReportCommand, ReportPreviewRequest, ReportRequest, ReportStatus,
+    ReportClient, ReportCommand, ReportPreview, ReportPreviewRequest, ReportRequest, ReportStatus,
     theme::{self, PaletteRole},
 };
 use gpui::{
@@ -74,11 +74,10 @@ pub(crate) fn open_from_app(cx: &mut App) -> bool {
         .unwrap_or(false)
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
 enum PreviewStatus {
     Unavailable,
     Loading(u64),
-    Ready,
+    Ready(ReportPreview),
 }
 
 pub(super) struct State {
@@ -365,11 +364,7 @@ impl EditorView {
             return;
         }
         self.settings.issue_report.kind = kind;
-        if self.settings.issue_report.show_preview {
-            self.request_issue_report_preview(cx);
-        } else {
-            self.refresh_issue_report_preview_local(cx);
-        }
+        self.refresh_issue_report_preview_local(cx);
         cx.notify();
     }
 
@@ -391,22 +386,22 @@ impl EditorView {
     fn refresh_issue_report_preview_local(&mut self, cx: &Context<Self>) {
         let state = &mut self.settings.issue_report;
         if let Some(snapshot) = &state.frozen_snapshot {
-            let diagnostic_message = match (state.include_diagnostics, state.preview_status) {
-                (false, _) => None,
-                (true, PreviewStatus::Loading(_)) => {
+            let summary = state.summary_text(cx);
+            let diagnostic_message = match &state.preview_status {
+                PreviewStatus::Ready(preview) => {
+                    state.preview_text = preview.text(state.kind, &summary);
+                    return;
+                }
+                _ if !state.include_diagnostics => None,
+                PreviewStatus::Loading(_) => {
                     Some("(loading redacted diagnostic bundle off-thread…)")
                 }
-                (true, PreviewStatus::Unavailable) => {
+                PreviewStatus::Unavailable => {
                     Some("(diagnostic preview unavailable · reopen preview to retry)")
                 }
-                (true, PreviewStatus::Ready) => return,
             };
-            state.preview_text = build_local_redacted_preview(
-                state.kind,
-                &state.summary_text(cx),
-                snapshot,
-                diagnostic_message,
-            );
+            state.preview_text =
+                build_local_redacted_preview(state.kind, &summary, snapshot, diagnostic_message);
         }
     }
 
@@ -418,7 +413,6 @@ impl EditorView {
                 .send(ReportCommand::Preview(ReportPreviewRequest {
                     id,
                     kind: state.kind,
-                    user_summary: state.summary_text(cx),
                     include_diagnostics: state.include_diagnostics,
                     snapshot: snapshot.clone(),
                     active_log: state.frozen_log_path.clone(),
@@ -511,6 +505,7 @@ impl EditorView {
                     ._line_subscriptions
                     .insert(insert_at, sub);
                 self.settings.issue_report.active_line = insert_at;
+                self.refresh_issue_report_preview_local(cx);
                 focus.focus(window);
                 cx.notify();
             }
@@ -580,9 +575,9 @@ impl EditorView {
 
         if let Some(preview) = client.take_preview() {
             let state = &mut self.settings.issue_report;
-            if state.preview_status == PreviewStatus::Loading(preview.id) {
-                state.preview_text = preview.text;
-                state.preview_status = PreviewStatus::Ready;
+            if matches!(state.preview_status, PreviewStatus::Loading(id) if id == preview.id) {
+                state.preview_status = PreviewStatus::Ready(preview);
+                self.refresh_issue_report_preview_local(cx);
                 changed = true;
             }
         }
