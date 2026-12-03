@@ -332,7 +332,8 @@ impl AudioEvents {
                 .map(|root| root.clip.duration())
         }
     }
-    pub(crate) fn retained_source(&self, source: u64) -> Option<&RetainedAudioRoot> {
+    /// Find a retained clip by its source ID, including sparse restored inventories.
+    pub fn retained_source(&self, source: u64) -> Option<&RetainedAudioRoot> {
         source_by_id(&self.sources, source, |root| root.id)
     }
 
