@@ -23,6 +23,7 @@ pub mod arrangement_map;
 pub mod audio_admission;
 pub mod clip_boundary_geometry;
 pub mod clone_source_window;
+pub mod console_mixer_layout;
 pub mod console_track_page;
 pub mod cpu_meter;
 pub mod disk_overload;
