@@ -22,18 +22,18 @@ pub(in crate::editor::browser) enum ResultsMode {
 }
 
 impl ResultsMode {
-    pub(in crate::editor::browser) fn for_query(query: &str) -> Self {
-        if query.is_empty() {
-            Self::Hierarchy
-        } else {
-            Self::Indexed
-        }
-    }
-
-    pub(super) fn count_noun(self) -> &'static str {
-        match self {
-            Self::Hierarchy => "items",
-            Self::Indexed => "samples",
+    pub(super) fn count_label(self, count: usize, scan_progress: Option<usize>) -> String {
+        let noun = match (self, count) {
+            (Self::Hierarchy, 1) => "item",
+            (Self::Hierarchy, _) => "items",
+            (Self::Indexed, 1) => "sample",
+            (Self::Indexed, _) => "samples",
+        };
+        match scan_progress {
+            None => format!("{count} {noun}"),
+            Some(0) => format!("{count} {noun} · scanning…"),
+            Some(1) => format!("{count} {noun} · scanning · 1 entry checked"),
+            Some(scanned) => format!("{count} {noun} · scanning · {scanned} entries checked"),
         }
     }
 }
@@ -125,6 +125,14 @@ impl RescanBackoff {
 }
 
 impl SampleBrowser {
+    pub(in crate::editor::browser) fn results_mode(&self, query: &str) -> ResultsMode {
+        if query.is_empty() && !self.has_active_tags() {
+            ResultsMode::Hierarchy
+        } else {
+            ResultsMode::Indexed
+        }
+    }
+
     pub(in crate::editor::browser) fn has_active_tags(&self) -> bool {
         self.tag_filter.is_some() || self.active_tag_groups.iter().any(|g| !g.is_empty())
     }
@@ -364,6 +372,22 @@ impl SampleBrowser {
 #[cfg(all(test, feature = "ui-unit-tier"))]
 mod cache_tests {
     use super::*;
+
+    #[test]
+    fn scan_progress_counts_inspected_directory_entries_independently_of_matches() {
+        assert_eq!(
+            ResultsMode::Hierarchy.count_label(1, Some(0)),
+            "1 item · scanning…"
+        );
+        assert_eq!(
+            ResultsMode::Indexed.count_label(0, Some(1)),
+            "0 samples · scanning · 1 entry checked"
+        );
+        assert_eq!(
+            ResultsMode::Indexed.count_label(1, Some(2)),
+            "1 sample · scanning · 2 entries checked"
+        );
+    }
 
     #[test]
     fn combined_results_reuse_cache_and_accept_republished_folder_contents() {

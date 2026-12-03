@@ -363,8 +363,11 @@ impl EditorView {
     }
 
     pub(super) fn restore_browser_history_position(&mut self, cx: &App) {
+        if self.browser.history.pending.is_none() {
+            return;
+        }
         let query = self.browser.search.read(cx).text();
-        let indexed = samples::ResultsMode::for_query(query) == samples::ResultsMode::Indexed;
+        let indexed = self.browser.samples.results_mode(query) == samples::ResultsMode::Indexed;
         let (listing, tree, catalog) = match self.browser.section {
             BrowserSection::Samples => (false, true, indexed),
             BrowserSection::All => (indexed, true, indexed),
