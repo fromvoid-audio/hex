@@ -254,6 +254,66 @@ fn verified_repitch_semantic_revision_keeps_raw_session_source() {
 }
 
 #[test]
+fn ordinary_catalog_requires_each_raw_file_binding_exactly_once() {
+    use hex_project::{Command, Created, Editor, Project};
+    let folder = VerifiedFiles::new();
+    let mut editor = Editor::new(Project::new(16_000).unwrap(), 4).unwrap();
+    let make = |editor: &mut Editor, name, sample| {
+        let path = folder.wav(name, 16_000, 128, sample);
+        let file = crate::VerifiedAudioFile::inspect(
+            path.clone(),
+            16_000,
+            file_reservation(2).reader,
+            || false,
+        )
+        .unwrap();
+        let Created::Asset(id) = editor
+            .execute(Command::AddAsset {
+                path,
+                sample_rate: 16_000,
+                frames: 128,
+            })
+            .unwrap()
+        else {
+            panic!("asset")
+        };
+        (id, file)
+    };
+    let (a, first) = make(&mut editor, "a.wav", 1024);
+    let (b, second) = make(&mut editor, "b.wav", 2048);
+    let catalog = ResidentFileMetadata::new(
+        7,
+        BTreeMap::from([
+            (a, Arc::new(first.source_metadata(a, 7).unwrap())),
+            (b, Arc::new(second.source_metadata(b, 7).unwrap())),
+        ]),
+    )
+    .unwrap();
+    let reversed = [(b, &second), (a, &first)];
+    let input = ResidentFileInput {
+        context: hex_engine::AudioSourceContext {
+            project_generation: 1,
+            editor_revision: 1,
+        },
+        semantic_source_epoch: 1,
+        files: &reversed,
+        pitches: &[],
+        repitches: &[],
+        granulars: &[],
+    };
+    catalog.validate_for(&input).unwrap();
+    let duplicates = [(a, &first), (a, &first)];
+    assert!(matches!(
+        catalog.validate_for(&ResidentFileInput {
+            files: &duplicates,
+            ..input
+        }),
+        Err(SessionError::Invalid("duplicate ordinary file source"))
+    ));
+    assert!(ResidentFileSet::capture(input, catalog).is_ok());
+}
+
+#[test]
 fn ordinary_file_pitch_prepares_only_with_exact_host_metadata() {
     use hex_engine::native_device_resources::{PreparedDeviceResources, ResidentDeviceAssets};
     use hex_project::{Command, Created, Editor, Project, WarpResampler};

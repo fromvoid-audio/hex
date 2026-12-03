@@ -120,6 +120,15 @@ impl ResidentFileMetadata {
                 "ordinary file source metadata count differs",
             ));
         }
+        // The usual input follows project asset order. Unordered inputs are
+        // valid too, but repeated rows cannot stand in for a missing asset.
+        if input.files.windows(2).any(|pair| pair[0].0 >= pair[1].0) {
+            let ids: std::collections::BTreeSet<_> =
+                input.files.iter().map(|(id, _)| *id).collect();
+            if ids.len() != input.files.len() {
+                return Err(SessionError::Invalid("duplicate ordinary file source"));
+            }
+        }
         for (id, file) in input.files {
             let expected = file.source_metadata(*id, self.catalog_generation)?;
             if self
