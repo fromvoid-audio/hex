@@ -61,6 +61,9 @@ pub enum Command {
         commands: Vec<Command>,
         session_notes: Option<CapturedNoteBatch>,
     },
+    /// Execute an edit with track and device automation locked in place.
+    /// Time-range edits leave track gain, mixer, and device automation untouched.
+    WithLockedAutomation(Box<Command>),
     /// Initialize active and A/B state as one edit through existing constructors.
     InitializeDevice(Box<crate::DeviceInitialization>),
     /// Copy Arrangement placements while retaining explicit shared content.
@@ -1693,11 +1696,39 @@ pub enum Created {
 }
 
 impl Command {
+    /// Wrap this command in `WithLockedAutomation` when `locked` is true without
+    /// introducing redundant nesting.
+    pub fn with_locked_automation(self, locked: bool) -> Self {
+        if !locked || matches!(self, Self::WithLockedAutomation(_)) {
+            self
+        } else {
+            Self::WithLockedAutomation(Box::new(self))
+        }
+    }
+
+    /// Inspect the underlying command inside any `WithLockedAutomation` wrapper.
+    pub fn unwrap_locked(&self) -> &Self {
+        let mut current = self;
+        while let Self::WithLockedAutomation(inner) = current {
+            current = inner;
+        }
+        current
+    }
+
+    /// Mutably inspect the underlying command inside any `WithLockedAutomation` wrapper.
+    pub(crate) fn unwrap_locked_mut(&mut self) -> &mut Self {
+        let mut current = self;
+        while let Self::WithLockedAutomation(inner) = current {
+            current = inner;
+        }
+        current
+    }
+
     /// Structural section edits use fenced resident preparation/publication.
     /// Metadata edits and marker merging do not alter musical material.
     pub fn requires_section_publication(&self) -> bool {
         matches!(
-            self,
+            self.unwrap_locked(),
             Self::ReorderSectionBefore { .. }
                 | Self::ReorderSectionAfter { .. }
                 | Self::ResizeArrangementSection { .. }

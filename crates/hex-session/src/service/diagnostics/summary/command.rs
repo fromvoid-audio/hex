@@ -11,6 +11,11 @@ pub(in super::super) fn command(value: &Command) -> Description {
         Command::RetrospectiveCapture { commands, .. } => {
             describe!("retrospective_capture"; ["command_count" => commands.len()]; omitted="commands,session_notes")
         }
+        Command::WithLockedAutomation(inner) => {
+            let mut description = describe!("with_locked_automation"; []; omitted="");
+            description.nested("command", command(inner));
+            description
+        }
         Command::InitializeDevice(initialization) => {
             let mut description = describe!("initialize_device"; ["comparison_present" => initialization.comparison().is_some()]; omitted="comparison");
             description.nested("creation", command(initialization.command()));

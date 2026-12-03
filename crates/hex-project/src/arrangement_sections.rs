@@ -706,6 +706,7 @@ mod replace;
 mod test_support;
 pub use auto_first::{AutoFirstSection, AutoFirstSectionSnapshot};
 pub use clipboard::SectionClipboard;
+pub(crate) use reorder::base_value as gain_base_value;
 use reorder::{reorder, reorder_after};
 
 mod marker_move;

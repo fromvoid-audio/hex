@@ -220,7 +220,10 @@ impl WorkerLoop {
                     | Command::UpdateMidiNotesWithSourcePrefix { .. }
             )
         );
-        let time_range_copy = matches!(&request, Request::Edit(Command::CopyTimeRangeTo { .. }));
+        let time_range_copy = matches!(
+            &request,
+            Request::Edit(command) if matches!(command.unwrap_locked(), Command::CopyTimeRangeTo { .. })
+        );
         let locator_add = matches!(
             &request,
             Request::Edit(Command::AddArrangementLocator { .. })

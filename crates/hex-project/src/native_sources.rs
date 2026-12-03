@@ -398,6 +398,22 @@ impl Project {
         }
         Ok(())
     }
+    /// Edit all devices (instrument + effects) of one retained native source
+    /// and refresh all of its immutable track bindings atomically.
+    pub(crate) fn edit_native_source_devices(
+        &mut self,
+        source: SourceId,
+        mut edit: impl FnMut(&mut Device) -> Result<(), Invalid>,
+    ) -> Result<(), Invalid> {
+        self.edit_native_source(source, |definition| {
+            for device in std::iter::once(&mut definition.instrument).chain(&mut definition.effects)
+            {
+                edit(device)?;
+            }
+            Ok(())
+        })
+    }
+
     /// Edit each automated retained definition once and refresh all of its
     /// immutable track bindings through the ordinary registry transaction.
     pub(crate) fn edit_automated_source_devices(

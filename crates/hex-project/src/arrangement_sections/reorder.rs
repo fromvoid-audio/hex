@@ -55,7 +55,7 @@ fn meter_map(old: &MeterMap, preview: &SectionReorderPreview) -> Result<MeterMap
     }
     result.finish(old.meter_at(BeatTime::ZERO))
 }
-pub(super) fn base_value(
+pub(crate) fn base_value(
     points: &[GainPoint],
     fallback: f32,
     beat: BeatTime,

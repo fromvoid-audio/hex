@@ -49,30 +49,6 @@ impl Project {
             .iter()
             .any(|track| track.gain_lane.recording_epoch != 0 || !track.gain_lane.spans.is_empty())
     }
-    pub(crate) fn refuse_automation_transform(&self, tracks: &[TrackId]) -> Result<(), Invalid> {
-        for &id in tracks {
-            let track = self.track(id).ok_or(Invalid("track no longer exists"))?;
-            if !track.gain_envelope().is_empty()
-                || !track.gain_lane.spans.is_empty()
-                || track.has_mixer_automation()
-                || track
-                    .owned_devices()
-                    .chain(track.instrument())
-                    .any(|device| !device.automation().is_empty())
-                || track
-                    .source_id()
-                    .and_then(|id| self.native_source(id))
-                    .is_some_and(|source| {
-                        source
-                            .devices()
-                            .any(|device| !device.automation().is_empty())
-                    })
-            {
-                return Err(Invalid(AUTOMATION_EDIT_UNSUPPORTED));
-            }
-        }
-        Ok(())
-    }
     pub(crate) fn available_gain_units(&self, track: TrackId) -> Result<usize, Invalid> {
         let other = self
             .tracks()

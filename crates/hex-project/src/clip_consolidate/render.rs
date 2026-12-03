@@ -211,9 +211,11 @@ pub(crate) fn commit(
         .ok_or(Invalid("audio grouping source missing"))?
         .clone();
     if let Some(range) = range {
-        project.apply(Command::DeleteTimeRange {
-            range: range.clone(),
-        })?;
+        project.apply(Command::WithLockedAutomation(Box::new(
+            Command::DeleteTimeRange {
+                range: range.clone(),
+            },
+        )))?;
     } else {
         for id in clips {
             project.apply(Command::RemoveClip(*id))?;

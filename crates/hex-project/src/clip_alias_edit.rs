@@ -140,6 +140,7 @@ fn propagate_midi(
 
 impl Plan {
     pub(crate) fn capture(project: &Project, command: &mut Command) -> Result<Self, Invalid> {
+        let command = command.unwrap_locked_mut();
         let explicit = matches!(
             command,
             Command::DuplicateAliasClips(_)

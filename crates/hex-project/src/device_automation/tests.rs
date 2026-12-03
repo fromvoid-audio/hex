@@ -346,8 +346,8 @@ fn unsupported_time_transforms_refuse_without_separating_envelopes_from_music() 
     let original = e.project().clone();
     let range = crate::TimeRange::new(vec![track], 0, 48_000).unwrap();
     assert_eq!(
-        e.project().capture_time_range(&range).unwrap_err().0,
-        crate::AUTOMATION_EDIT_UNSUPPORTED
+        e.project().capture_time_range(&range).unwrap().duration(),
+        48_000
     );
     for command in [
         Command::ReplaceArrangementSection {

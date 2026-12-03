@@ -192,16 +192,39 @@ fn cut_and_paste_preserves_tempo_meter_gain_locators_and_device_automation() {
             .unwrap();
     }
 
-    // Partial-track range edits cannot carry this processor envelope.
+    // Partial-track range edits carry this processor envelope when unlocked and
+    // preserve it untouched when locked.
     let row = editor.project().tracks()[1].id();
     let range = crate::TimeRange::new(vec![row], 0, 8_000).unwrap();
+    let range_clip = editor.project().capture_time_range(&range).unwrap();
+    assert_eq!(range_clip.duration(), 8_000);
+    let processor_before = editor
+        .project()
+        .device(processor)
+        .unwrap()
+        .automation()
+        .to_vec();
+    editor
+        .execute(Command::WithLockedAutomation(Box::new(
+            Command::DeleteTimeRange {
+                range: range.clone(),
+            },
+        )))
+        .unwrap();
     assert_eq!(
-        editor.project().capture_time_range(&range).unwrap_err(),
-        Invalid(crate::AUTOMATION_EDIT_UNSUPPORTED)
+        editor.project().device(processor).unwrap().automation(),
+        processor_before.as_slice()
     );
+    assert!(editor.undo());
+    editor.execute(Command::DeleteTimeRange { range }).unwrap();
+    assert_ne!(
+        editor.project().device(processor).unwrap().automation(),
+        processor_before.as_slice()
+    );
+    assert!(editor.undo());
     assert_eq!(
-        editor.execute(Command::DeleteTimeRange { range }),
-        Err(Invalid(crate::AUTOMATION_EDIT_UNSUPPORTED))
+        editor.project().device(processor).unwrap().automation(),
+        processor_before.as_slice()
     );
 
     // Capture, then Cut (DeleteArrangementSection) both sections so the lane is empty.

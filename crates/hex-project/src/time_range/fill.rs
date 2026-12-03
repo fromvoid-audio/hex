@@ -132,6 +132,15 @@ pub(crate) fn paste_into(
     clipboard: &RangeClipboard,
     target: &TimeRange,
 ) -> Result<Created, Invalid> {
+    paste_into_with_policy(project, clipboard, target, super::AutomationPolicy::Follow)
+}
+
+pub(crate) fn paste_into_with_policy(
+    project: &mut Project,
+    clipboard: &RangeClipboard,
+    target: &TimeRange,
+    policy: super::AutomationPolicy,
+) -> Result<Created, Invalid> {
     if project.sample_rate() != clipboard.clock.sample_rate() {
         return Err(Invalid("time clipboard belongs to another sample rate"));
     }
@@ -150,9 +159,6 @@ pub(crate) fn paste_into(
         return Ok(Created::None);
     }
 
-    let matched_dst: Vec<TrackId> = matched.iter().map(|&(_, dst)| dst).collect();
-    project.refuse_automation_transform(&matched_dst)?;
-
     let mut cuts = Vec::new();
     reserve(&mut cuts, matched.len())?;
     cuts.extend(
@@ -165,7 +171,7 @@ pub(crate) fn paste_into(
     // their destinations, but need no work per repetition.
     let mut rows = Vec::new();
     reserve(&mut rows, matched.len())?;
-    for (row, dst) in matched {
+    for &(row, dst) in &matched {
         let audio = &clipboard.audio;
         let midi = &clipboard.midi;
         let audio = &audio
@@ -185,6 +191,16 @@ pub(crate) fn paste_into(
     };
 
     crate::clip_group::place_batch(project, incoming, &cuts)?;
+    if policy == super::AutomationPolicy::Follow {
+        super::automation::overwrite_tiled_range_automation(
+            project,
+            &clipboard.automation,
+            &matched,
+            clipboard.duration,
+            target.start(),
+            target.end(),
+        )?;
+    }
     crate::clip_group::validate_replacement(project)?;
     Ok(Created::None)
 }
