@@ -238,17 +238,27 @@ impl VerifiedPages {
         let mut definitions: Vec<SourceDefinition> = Vec::new();
         let mut files: Vec<(StreamSourceKey, VerifiedAudioFile)> = Vec::new();
         let mut granulars: Vec<hex_engine::audio_transform::StreamedGranularRoot> = Vec::new();
-        let has_granular = prepared
-            .arrangement_stream_sources()
-            .any(|m| m.key().granular_identity().is_some());
-        let root_slots = if has_granular {
+        // Capture at most one definition per distinct compiled key. Placement
+        // counts are a cheap upper bound, including when many clips share a key.
+        let mut definition_slots = 0usize;
+        let mut granular_slots = 0usize;
+        for metadata in prepared.arrangement_stream_sources() {
+            check(control)?;
+            let slots = if metadata.key().granular_identity().is_some() {
+                &mut granular_slots
+            } else {
+                &mut definition_slots
+            };
+            *slots = (*slots + 1).min(config.max_sources);
+        }
+        let file_slots = (definition_slots + granular_slots).min(config.max_sources);
+        let root_slots = if granular_slots > 0 {
             if config.page_buffers < 3 {
                 return Err(ExportError::Invalid(
                     "granular export requires three pool pages",
                 ));
             }
-            let bytes = config
-                .max_sources
+            let bytes = granular_slots
                 .checked_mul(std::mem::size_of::<
                     hex_engine::audio_transform::StreamedGranularRoot,
                 >())
@@ -258,9 +268,7 @@ impl VerifiedPages {
                     "granular metadata reservation exceeded",
                 ));
             }
-            granulars
-                .try_reserve_exact(config.max_sources)
-                .map_err(media)?;
+            granulars.try_reserve_exact(granular_slots).map_err(media)?;
             granulars
                 .capacity()
                 .checked_mul(std::mem::size_of::<
@@ -272,9 +280,9 @@ impl VerifiedPages {
         };
         let mut granular_map_bytes = 0usize;
         definitions
-            .try_reserve_exact(config.max_sources)
+            .try_reserve_exact(definition_slots)
             .map_err(media)?;
-        files.try_reserve_exact(config.max_sources).map_err(media)?;
+        files.try_reserve_exact(file_slots).map_err(media)?;
         let mut repitch_map_bytes = 0usize;
         for metadata in prepared.arrangement_stream_sources() {
             check(control)?;
