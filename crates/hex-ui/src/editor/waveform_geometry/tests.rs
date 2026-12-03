@@ -3040,3 +3040,283 @@ fn clip_detail_window_renders_exact_peaks_and_deep_zoom_sample_trace_at_nonzero_
     assert!((left_y - (20.0 - 0.9 * 40.0 * 0.47)).abs() < 0.25);
     assert!((right_y - (60.0 + 0.7 * 40.0 * 0.47)).abs() < 0.25);
 }
+
+#[test]
+fn warped_musical_event_fade_uses_canonical_pcm_sample_trace_and_rms_during_fade_drag() {
+    use hex_engine::{
+        Audio, PreparedRevision, SineTable, audio_transform::AudioTransformPreparation,
+    };
+    use hex_project::{ClipFade, Command, Created, Editor, Project, WarpMode, default_audio_warp};
+    use hex_session::service::{AudioClipWaveform, AudioEventSourceWaveform};
+    use std::collections::BTreeMap;
+
+    let frames = 4_096_usize;
+    let mut pcm = vec![[0.2_f32, -0.2_f32]; frames];
+    pcm[500] = [0.9, -0.7];
+    let source_audio = Audio::new(48_000, pcm).unwrap();
+
+    let mut model = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
+    let Created::Imported {
+        asset,
+        clip: clip_id,
+        ..
+    } = model
+        .execute(Command::ImportAudioTrack {
+            name: "warped".into(),
+            path: "warped.wav".into(),
+            sample_rate: 48_000,
+            frames: frames as u64,
+        })
+        .unwrap()
+    else {
+        panic!("import warped clip");
+    };
+    let settings = default_audio_warp(
+        model.project().clip(clip_id).unwrap(),
+        model.project().tempo_map(),
+        WarpMode::RePitch,
+    )
+    .unwrap();
+    model
+        .execute(Command::SetAudioClipWarp {
+            clip: clip_id,
+            settings: Some(settings),
+        })
+        .unwrap();
+
+    let mut resident = BTreeMap::new();
+    resident.insert(asset, source_audio);
+    let transforms = AudioTransformPreparation::default();
+    let prepared_rev = PreparedRevision::prepare_with_audio_transforms(
+        model.project(),
+        &resident,
+        Arc::new(SineTable::new()),
+        None,
+        &transforms,
+    )
+    .unwrap();
+    let view = &prepared_rev.arrangement().audio_clip_views()[0];
+    let event_peaks = view
+        .event_source_peaks
+        .as_ref()
+        .expect("event source peaks");
+    let event_bins: Vec<_> = event_peaks
+        .bins()
+        .iter()
+        .map(|peak| {
+            std::array::from_fn(|ch| CachedPeak {
+                min: peak.min[ch],
+                max: peak.max[ch],
+            })
+        })
+        .collect();
+    let event_waveform = Arc::new(
+        CachedWaveform::from_peaks_and_mean_squares(
+            event_peaks.source_frames(),
+            event_bins,
+            event_peaks.mean_squares().to_vec(),
+        )
+        .unwrap(),
+    );
+    let prepared_waveform = Arc::new(hex_media::waveform::summarize(&view.audio, 4_096).unwrap());
+    let prepared = AudioClipWaveform {
+        waveform: Arc::clone(&prepared_waveform),
+        offset: view.offset,
+        length: view.length,
+        preview_root: None,
+        neutral_musical: None,
+        event_source: Some(AudioEventSourceWaveform {
+            waveform: Arc::clone(&event_waveform),
+            musical_clock: event_peaks.musical_clock().cloned(),
+            repeat: view.event_source_repeat,
+            occurrences: None,
+        }),
+        event_sources: None,
+    };
+
+    let clip = model.project().clip(clip_id).unwrap();
+    let (canonical_wf, canonical_proj) =
+        crate::editor::waveform_musical_event::Projection::for_display(
+            model.project(),
+            clip,
+            Some(&prepared),
+            None,
+            None,
+            None,
+        )
+        .expect("canonical musical projection");
+    let vis_start = clip.start() + 496;
+    let vis_end = clip.start() + 506;
+    let canonical_mapping = WaveformMapping::MusicalEventFade {
+        projection: canonical_proj,
+        clock: crate::editor::waveform_musical_event::Clock::Arrangement,
+        fallback: Some(Arc::new(WaveformWindow {
+            waveform: Arc::clone(&prepared.waveform),
+            mapping: WaveformMapping::Prepared {
+                timeline_origin: clip.start(),
+                root_offset: prepared.offset,
+                gain: clip.gain(),
+            },
+            visible: vis_start..vis_end,
+        })),
+    };
+    let bounds = Bounds::new(point(px(0.0), px(0.0)), size(px(200.0), px(80.0)));
+    let deep = prepare_waveform_geometry_with_scale(
+        &canonical_wf,
+        &WaveformGeometryRequest {
+            mapping: &canonical_mapping,
+            amplitude_scale: WaveformAmplitudeScale::Linear,
+            vertical_zoom: WaveformVerticalZoom::UNITY,
+            visible_start: vis_start,
+            visible_end: vis_end,
+            bounds,
+            scale: 2.0,
+            columns: 400,
+            grid: None,
+        },
+    )
+    .expect("canonical warped deep-zoom sample trace");
+    assert_eq!(
+        deep.columns, 10,
+        "canonical warped clip must refine to exact sample trace at deep zoom"
+    );
+
+    // Live fade preview disables canonical fallback but still renders inner RMS band.
+    let live_fade = ClipFade::new(clip.duration(), 0, clip.duration() / 2, 0).unwrap();
+    let (live_wf, live_proj) = crate::editor::waveform_musical_event::Projection::for_display(
+        model.project(),
+        clip,
+        Some(&prepared),
+        None,
+        None,
+        Some(live_fade),
+    )
+    .expect("live fade musical projection");
+    let wide_end = clip.start() + clip.duration();
+    let live_mapping = WaveformMapping::MusicalEventFade {
+        projection: live_proj,
+        clock: crate::editor::waveform_musical_event::Clock::Arrangement,
+        fallback: Some(Arc::new(WaveformWindow {
+            waveform: Arc::clone(&prepared.waveform),
+            mapping: WaveformMapping::Prepared {
+                timeline_origin: clip.start(),
+                root_offset: prepared.offset,
+                gain: clip.gain(),
+            },
+            visible: clip.start()..wide_end,
+        })),
+    };
+    let live_wide = prepare_waveform_geometry(
+        &live_wf,
+        &live_mapping,
+        clip.start(),
+        wide_end,
+        bounds,
+        64,
+        None,
+    )
+    .expect("live fade warped overview");
+    assert!(
+        live_wide.display.channels()[0].has_rms_band(),
+        "live warped fade preview must render inner RMS band"
+    );
+}
+
+#[test]
+fn prepared_exact_and_prepared_fade_render_rms_and_deep_zoom_sample_trace() {
+    use hex_project::{ClipFade, Command, Created, Editor, Project};
+    use hex_session::service::AudioClipWaveform;
+
+    let frames = 256_usize;
+    let mut pcm = vec![[0.25_f32, -0.25_f32]; frames];
+    pcm[100] = [0.8, -0.6];
+    let audio = hex_engine::Audio::new(48_000, pcm).unwrap();
+    let waveform = Arc::new(hex_media::waveform::summarize(&audio, frames).unwrap());
+
+    let mut model = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
+    let Created::Imported { clip: clip_id, .. } = model
+        .execute(Command::ImportAudioTrack {
+            name: "processed".into(),
+            path: "processed.wav".into(),
+            sample_rate: 48_000,
+            frames: frames as u64,
+        })
+        .unwrap()
+    else {
+        panic!("import");
+    };
+    model
+        .execute(Command::SetAudioClipPitch {
+            clip: clip_id,
+            cents: 100,
+        })
+        .unwrap();
+    let clip = model.project().clip(clip_id).unwrap();
+    let prepared = AudioClipWaveform {
+        waveform: Arc::clone(&waveform),
+        offset: 0,
+        length: clip.duration(),
+        preview_root: None,
+        neutral_musical: None,
+        event_source: None,
+        event_sources: None,
+    };
+
+    let exact = crate::editor::waveform_prepared_fade::PreparedExact::for_clip(
+        model.project(),
+        clip,
+        &prepared,
+        None,
+        None,
+        clip.gain(),
+    )
+    .expect("prepared exact");
+    let fade = crate::editor::waveform_prepared_fade::PreparedFade::for_clip(
+        model.project(),
+        clip,
+        &prepared,
+        Some(ClipFade::new(clip.duration(), 0, 128, 0).unwrap()),
+        clip.gain(),
+    )
+    .expect("prepared fade");
+
+    let bounds = Bounds::new(point(px(0.0), px(0.0)), size(px(200.0), px(80.0)));
+    for mapping in [
+        WaveformMapping::PreparedExact(exact),
+        WaveformMapping::PreparedFade(fade),
+    ] {
+        let wide = prepare_waveform_geometry(
+            &waveform,
+            &mapping,
+            clip.start(),
+            clip.start() + clip.duration(),
+            bounds,
+            32,
+            None,
+        )
+        .expect("wide prepared geometry");
+        assert!(
+            wide.display.channels()[0].has_rms_band(),
+            "prepared mapping must attach inner RMS band"
+        );
+        let deep = prepare_waveform_geometry_with_scale(
+            &waveform,
+            &WaveformGeometryRequest {
+                mapping: &mapping,
+                amplitude_scale: WaveformAmplitudeScale::Linear,
+                vertical_zoom: WaveformVerticalZoom::UNITY,
+                visible_start: clip.start() + 96,
+                visible_end: clip.start() + 106,
+                bounds,
+                scale: 2.0,
+                columns: 400,
+                grid: None,
+            },
+        )
+        .expect("deep prepared geometry");
+        assert_eq!(
+            deep.columns, 10,
+            "prepared mapping must draw exact sample trace at deep zoom"
+        );
+    }
+}

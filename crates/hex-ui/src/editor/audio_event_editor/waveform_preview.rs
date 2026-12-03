@@ -7,7 +7,7 @@ use hex_project::TempoMap;
 use hex_session::{CachedWaveform, service::ViewState};
 use std::sync::Arc;
 
-const MAX_BINS: usize = 1_024;
+const MAX_BINS: usize = 4_096;
 
 /// Match the peak cache, which puts the remainder in the first bins.
 fn bin_boundaries(frames: u64, count: usize) -> impl Fn(usize) -> u64 {
@@ -173,7 +173,7 @@ fn clipboard_frame_translation_preserves_uneven_peak_bins() {
             name: "clip".into(),
             path: "clip.wav".into(),
             sample_rate: 48_000,
-            frames: 4096,
+            frames: 16_384,
         })
         .unwrap()
     else {
@@ -182,11 +182,11 @@ fn clipboard_frame_translation_preserves_uneven_peak_bins() {
     let root =
         AudioClipEdit::reconstruct_plain_pitch(editor.project().clip(clip).unwrap(), 100).unwrap();
     let tempo = editor.project().tempo_map();
-    let frames = 1536;
+    let frames = 6_144;
     let bounds = bin_boundaries(frames, MAX_BINS);
     let bins = (0..MAX_BINS)
         .map(|i| {
-            let hit = (bounds(i)..bounds(i + 1)).contains(&768);
+            let hit = (bounds(i)..bounds(i + 1)).contains(&3_072);
             [hex_session::CachedPeak {
                 min: 0.,
                 max: if hit { 1. } else { 0. },
@@ -204,11 +204,11 @@ fn clipboard_frame_translation_preserves_uneven_peak_bins() {
     assert!(Arc::ptr_eq(&source.waveform, &preview.waveform));
     assert_eq!(preview.frame_start, 2000);
     assert_eq!(
-        preview.waveform.peaks_for_frames(768, 769).unwrap()[0].max,
+        preview.waveform.peaks_for_frames(3_072, 3_073).unwrap()[0].max,
         1.
     );
     assert_eq!(
-        preview.waveform.peaks_for_frames(1024, 1025).unwrap()[0].max,
+        preview.waveform.peaks_for_frames(4_096, 4_097).unwrap()[0].max,
         0.
     );
 }

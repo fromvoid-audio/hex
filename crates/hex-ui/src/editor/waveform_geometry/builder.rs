@@ -202,6 +202,8 @@ fn try_build_sample_trace_geometry(
     }
     // Collect exact per-frame stereo samples for supported direct mappings.
     let mut frames_pcm: Vec<(u64, [f32; 2])> = Vec::with_capacity(sample_count);
+    let mut effective_gain = gain;
+    let mut effective_fade = clip_fade;
     match request.mapping {
         WaveformMapping::Source { timeline_origin }
         | WaveformMapping::GainedSource {
@@ -235,6 +237,72 @@ fn try_build_sample_trace_geometry(
                 let idx = i128::from(t) + translation;
                 let sample = if idx >= clamped_start as i128 && idx < clamped_end as i128 {
                     slice[(idx as usize) - clamped_start]
+                } else {
+                    [0.0, 0.0]
+                };
+                frames_pcm.push((t, sample));
+            }
+        }
+        WaveformMapping::PreparedExact(exact) => {
+            let clip_range = exact.clip_range();
+            let translation = i128::from(exact.root_offset) - i128::from(exact.timeline_origin);
+            let available = waveform.source_frames() as i128;
+            let active_start = sample_start.max(clip_range.start);
+            let active_end = sample_end.min(clip_range.end);
+            let clamped_start =
+                (i128::from(active_start) + translation).clamp(0, available) as usize;
+            let clamped_end = (i128::from(active_end) + translation).clamp(0, available) as usize;
+            let slice = if active_start < active_end && clamped_start < clamped_end {
+                waveform.bounded_samples(clamped_start..clamped_end, sample_count)?
+            } else {
+                return None;
+            };
+            effective_gain = exact.gain().linear();
+            effective_fade = None;
+            for offset in 0..sample_count {
+                let t = sample_start + offset as u64;
+                let sample = if t >= active_start && t < active_end {
+                    let idx = i128::from(t) + translation;
+                    if idx >= clamped_start as i128 && idx < clamped_end as i128 {
+                        slice[(idx as usize) - clamped_start]
+                    } else {
+                        [0.0, 0.0]
+                    }
+                } else {
+                    [0.0, 0.0]
+                };
+                frames_pcm.push((t, sample));
+            }
+        }
+        WaveformMapping::PreparedFade(fade) => {
+            let clip_range = fade.clip_range();
+            let translation = i128::from(fade.root_offset) - i128::from(fade.timeline_origin);
+            let available = waveform.source_frames() as i128;
+            let active_start = sample_start.max(clip_range.start);
+            let active_end = sample_end.min(clip_range.end);
+            let clamped_start =
+                (i128::from(active_start) + translation).clamp(0, available) as usize;
+            let clamped_end = (i128::from(active_end) + translation).clamp(0, available) as usize;
+            let slice = if active_start < active_end && clamped_start < clamped_end {
+                waveform.bounded_samples(clamped_start..clamped_end, sample_count)?
+            } else {
+                return None;
+            };
+            effective_gain = fade.gain().linear();
+            effective_fade = (!fade.fade().is_neutral()).then_some((
+                clip_range.start,
+                clip_range.end,
+                fade.fade(),
+            ));
+            for offset in 0..sample_count {
+                let t = sample_start + offset as u64;
+                let sample = if t >= active_start && t < active_end {
+                    let idx = i128::from(t) + translation;
+                    if idx >= clamped_start as i128 && idx < clamped_end as i128 {
+                        slice[(idx as usize) - clamped_start]
+                    } else {
+                        [0.0, 0.0]
+                    }
                 } else {
                     [0.0, 0.0]
                 };
@@ -358,7 +426,7 @@ fn try_build_sample_trace_geometry(
             request.amplitude_scale,
         );
         for &(t, raw_sample) in &frames_pcm {
-            let fade_gain = match clip_fade {
+            let fade_gain = match effective_fade {
                 Some((clip_start, clip_end, fade)) => {
                     if t >= clip_start && t < clip_end {
                         fade.gain_at(t - clip_start)
@@ -368,7 +436,7 @@ fn try_build_sample_trace_geometry(
                 }
                 None => 1.0,
             };
-            let v = raw_sample[lane] * gain * fade_gain;
+            let v = raw_sample[lane] * effective_gain * fade_gain;
             let (top, _) = peak_vertical_bounds_with_zoom(
                 CachedPeak { min: v, max: v },
                 center,
@@ -449,6 +517,49 @@ pub(in crate::editor) fn build_waveform_geometry(
     local_pitch: Option<f32>,
     overrange: WaveformOverrange,
 ) -> Option<WaveformGeometry> {
+    if let WaveformMapping::MusicalEventFade {
+        projection,
+        clock,
+        fallback: Some(fallback),
+    } = request.mapping
+        && projection.uses_canonical_fallback(clock)
+        && fallback.waveform.bounded_samples(0..1, 1).is_some()
+    {
+        if fallback.visible == (request.visible_start..request.visible_end) {
+            let delegated = WaveformGeometryRequest {
+                mapping: &fallback.mapping,
+                ..*request
+            };
+            return build_waveform_geometry(
+                &fallback.waveform,
+                &delegated,
+                layout,
+                local_pitch,
+                overrange,
+            );
+        }
+        if request.grid.is_none()
+            && local_pitch.is_none()
+            && fallback.visible.end.saturating_sub(fallback.visible.start)
+                == request.visible_end.saturating_sub(request.visible_start)
+        {
+            let delegated = WaveformGeometryRequest {
+                mapping: &fallback.mapping,
+                visible_start: fallback.visible.start,
+                visible_end: fallback.visible.end,
+                ..*request
+            };
+            if let Some(delegated_layout) = WaveformLayout::new(&delegated) {
+                return build_waveform_geometry(
+                    &fallback.waveform,
+                    &delegated,
+                    delegated_layout,
+                    None,
+                    overrange,
+                );
+            }
+        }
+    }
     let WaveformGeometryRequest {
         mapping,
         bounds,
@@ -637,8 +748,22 @@ pub(in crate::editor) fn build_waveform_geometry(
                     ]
                 })
             }
+            WaveformMapping::PreparedFade(fade) => fade.rms(waveform, start..end),
+            WaveformMapping::PreparedExact(exact) => exact.rms(waveform, start..end),
+            WaveformMapping::PreparedMusicalFade(fade) => musical
+                .as_ref()
+                .and_then(|projection| fade.rms(projection, waveform, start..end)),
+            WaveformMapping::Stretch(projection) => {
+                let ranges = projection.ranges(start..end, waveform.source_frames());
+                aggregate_rms_ranges(waveform, ranges.as_slice())
+            }
+            WaveformMapping::MusicalEvent(projection) => {
+                let ranges = projection.ranges(start..end, waveform.source_frames());
+                aggregate_rms_ranges(waveform, ranges.as_slice())
+            }
             _ => None,
         };
+        let mut rms_raw = rms_raw;
         let peaks = match mapping {
             WaveformMapping::Frame { projection, .. } => {
                 let frame = frame.as_ref()?;
@@ -658,12 +783,14 @@ pub(in crate::editor) fn build_waveform_geometry(
                 Some(peaks)
             }
             WaveformMapping::MusicalEventFade { .. } => {
-                Some(super::super::waveform_musical_event::peaks(
+                let (peaks, rms) = super::super::waveform_musical_event::peaks_and_rms(
                     event_fade.as_mut()?,
                     waveform,
                     start..end,
                     &mut range_budget,
-                )?)
+                )?;
+                rms_raw = rms;
+                Some(peaks)
             }
             WaveformMapping::PreparedFade(fade) => {
                 Some(fade.peaks(waveform, start..end, layout.frame_detail_budget())?)
@@ -676,7 +803,7 @@ pub(in crate::editor) fn build_waveform_geometry(
             }
             WaveformMapping::MusicalEvent(projection) => {
                 let ranges = projection.ranges(start..end, waveform.source_frames());
-                aggregate_ranges(waveform, ranges.as_slice())
+                aggregate_ranges_with_detail(waveform, ranges.as_slice(), detail_budget)
             }
             WaveformMapping::Loop(projection) => {
                 projection.peaks_with_detail(waveform, start..end, detail_budget)
@@ -1062,5 +1189,27 @@ pub(in crate::editor) fn build_waveform_geometry(
         #[cfg(test)]
         channels: outlines,
         columns: point_count.saturating_add(decision_columns),
+    })
+}
+
+fn aggregate_rms_ranges(
+    waveform: &CachedWaveform,
+    ranges: &[std::ops::Range<usize>],
+) -> Option<[f32; 2]> {
+    let mut sum_sq = [0.0_f64; 2];
+    let mut weight = 0_usize;
+    for range in ranges {
+        if let Some(rms) = waveform.rms_for_frames(range.start, range.end) {
+            let w = range.len();
+            sum_sq[0] += f64::from(rms[0]).powi(2) * w as f64;
+            sum_sq[1] += f64::from(rms[1]).powi(2) * w as f64;
+            weight += w;
+        }
+    }
+    (weight > 0).then(|| {
+        [
+            (sum_sq[0] / weight as f64).sqrt() as f32,
+            (sum_sq[1] / weight as f64).sqrt() as f32,
+        ]
     })
 }
