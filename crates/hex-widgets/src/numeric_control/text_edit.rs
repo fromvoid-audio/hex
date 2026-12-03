@@ -2,6 +2,16 @@
 use super::*;
 
 impl NumericControl {
+    /// Return to the value readout with no draft selection or IME composition.
+    pub(super) fn end_text_edit(&mut self) {
+        self.editing.0.set(false);
+        self.text_modified = false;
+        self.invalid_text = false;
+        self.selected = 0..0;
+        self.reversed = false;
+        self.marked = None;
+    }
+
     pub(super) fn text_index_for_point(&self, at: Point<Pixels>) -> usize {
         let (Some(bounds), Some(line)) = (self.last_bounds, self.last_layout.as_ref()) else {
             return 0;
@@ -29,8 +39,7 @@ impl NumericControl {
             } else if self.text_modified {
                 self.request_deferred_text(cx);
             } else {
-                self.editing.0.set(false);
-                self.marked = None;
+                self.end_text_edit();
                 cx.notify();
             }
             return;
@@ -64,9 +73,7 @@ impl NumericControl {
                     });
                 }
                 self.text = self.spec.format(value).unwrap_or_default();
-                self.editing.0.set(false);
-                self.invalid_text = false;
-                self.marked = None;
+                self.end_text_edit();
                 cx.notify();
             }
             Err(_) => {
@@ -103,8 +110,7 @@ impl NumericControl {
                 self.request_deferred_text(cx);
                 return Err(NumericError::InvalidText);
             }
-            self.editing.0.set(false);
-            self.marked = None;
+            self.end_text_edit();
             cx.notify();
             return Ok(());
         }
@@ -143,11 +149,7 @@ impl NumericControl {
             });
         }
         self.text = self.spec.format(value)?;
-        self.editing.0.set(false);
-        self.text_modified = false;
-        self.invalid_text = false;
-        self.selected = 0..0;
-        self.marked = None;
+        self.end_text_edit();
         cx.notify();
         Ok(())
     }
@@ -236,11 +238,7 @@ impl NumericControl {
                 self.draft = finalized.value;
                 self.text = finalized.formatted;
             }
-            self.editing.0.set(false);
-            self.text_modified = false;
-            self.invalid_text = false;
-            self.selected = 0..0;
-            self.marked = None;
+            self.end_text_edit();
             self.active_gesture = None;
             cx.notify();
             return;
@@ -251,11 +249,7 @@ impl NumericControl {
         self.value = finalized.value;
         self.draft = finalized.value;
         self.text = finalized.formatted;
-        self.editing.0.set(false);
-        self.text_modified = false;
-        self.invalid_text = false;
-        self.selected = 0..0;
-        self.marked = None;
+        self.end_text_edit();
         cx.notify();
     }
 
@@ -270,11 +264,8 @@ impl NumericControl {
         if self.press.is_some() {
             self.cancel(cx);
         } else if self.editing.is_editing() {
-            self.editing.0.set(false);
-            self.invalid_text = false;
+            self.end_text_edit();
             self.text = self.spec.format(self.value).unwrap_or_default();
-            self.selected = 0..0;
-            self.marked = None;
             cx.notify();
         }
     }
