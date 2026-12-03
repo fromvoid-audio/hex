@@ -200,6 +200,9 @@ fn pitched_and_raw_file_pages_case() {
     )
     .unwrap();
     assert_eq!(pages.files.len(), 2);
+    assert!(pages.files.capacity() < config.max_sources);
+    assert!(pages.definitions.as_ref().unwrap().capacity() < config.max_sources);
+
     for start in [0, FRAMES as u64] {
         let mut actual =
             SessionPlayback::new_with_device_resources(Arc::clone(&revision), &resources).unwrap();
