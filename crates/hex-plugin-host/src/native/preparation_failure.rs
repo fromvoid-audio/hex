@@ -5,7 +5,9 @@ use super::*;
 pub(super) enum Custody {
     NoInstance,
     Probe(ChildCustody),
-    Native(Box<Lease>),
+    // A native refusal can follow a failed memory reservation. Move the
+    // existing lease into the failure without allocating disposal storage.
+    Native(Lease),
 }
 
 /// Physical native refusal cleanup only. Neither result admits a native source,
@@ -58,7 +60,7 @@ impl PreparationFailure {
         lease.cancel_native();
         Self {
             cause,
-            custody: Custody::Native(Box::new(lease)),
+            custody: Custody::Native(lease),
             // Overflow must expire immediately rather than disable the bound.
             deadline: Some(
                 Instant::now()
