@@ -21,6 +21,7 @@ pub(in crate::service) fn prepare_private_export(
         sink,
     )?;
     let input = ResidentEffectPreparation {
+        import_cancelled: None,
         project: &project,
         context,
         restoring_plugin_state: false,
@@ -124,6 +125,7 @@ pub(in crate::service) fn prepare_document_replacement(
         let project = candidate.project();
         let prepared = sink.prepare_saved_verified_effects(
             ResidentEffectPreparation {
+                import_cancelled: None,
                 project,
                 context,
                 restoring_plugin_state: false,
@@ -314,14 +316,35 @@ pub(in crate::service) fn prepare_bounce_import(
     prepare_import_playback(input, context, sink, admission, current, mode, admit)
 }
 
-pub(in crate::service) enum ImportPlayback {
+pub(in crate::service) enum ImportPlayback<'a> {
     Normal,
     Bounce(hex_engine::AudioSourceContext),
-    Browser {
-        track: hex_project::TrackId,
-        start: u64,
-        timing: hex_engine::playback::BrowserAuditionTiming,
+    Samples {
+        audition: Option<(
+            hex_project::TrackId,
+            u64,
+            hex_engine::playback::BrowserAuditionTiming,
+        )>,
+        cancelled: &'a dyn Fn() -> bool,
     },
+}
+impl<'a> ImportPlayback<'a> {
+    pub(in crate::service) fn samples(
+        destination: AudioBatchDestination,
+        timing: Option<hex_engine::playback::BrowserAuditionTiming>,
+        cancelled: &'a dyn Fn() -> bool,
+    ) -> Self {
+        let audition = match destination {
+            AudioBatchDestination::Track { track, start } => {
+                timing.map(|timing| (track, start, timing))
+            }
+            _ => None,
+        };
+        Self::Samples {
+            audition,
+            cancelled,
+        }
+    }
 }
 
 pub(in crate::service) fn prepare_import_playback(
@@ -330,7 +353,7 @@ pub(in crate::service) fn prepare_import_playback(
     sink: &mut dyn WorkerAudioSink,
     admission: sampler_export::Admission<'_>,
     current: Option<&Snapshot>,
-    mode: ImportPlayback,
+    mode: ImportPlayback<'_>,
     admit: &mut dyn FnMut() -> Result<(), SessionError>,
 ) -> Result<Snapshot, SessionError> {
     let fence = match &mode {
@@ -374,7 +397,7 @@ pub(in crate::service) fn prepare_import_playback(
         legacy: input.legacy.to_vec(),
     };
     let result = (|| {
-        let mut snapshot = inputs.prepare(
+        let mut snapshot = inputs.prepare_with_gain(
             input.project,
             sink,
             CompileResources {
@@ -383,16 +406,22 @@ pub(in crate::service) fn prepare_import_playback(
                 transforms: input.transforms,
                 waveforms: input.waveforms,
             },
+            PrepareOptions {
+                import_cancelled: match mode {
+                    ImportPlayback::Samples { cancelled, .. } => Some(cancelled),
+                    _ => None,
+                },
+                ..PrepareOptions::default()
+            },
             context,
         )?;
         snapshot.source_origin = ResidentSourceOrigin::CanonicalCandidate;
         admit()?;
         if let Some(position) = position {
             inputs.publish_fenced_bounce(&mut snapshot, input.project, sink, context, position)?;
-        } else if let ImportPlayback::Browser {
-            track,
-            start,
-            timing,
+        } else if let ImportPlayback::Samples {
+            audition: Some((track, start, timing)),
+            ..
         } = mode
         {
             let (policy, section_loop) =

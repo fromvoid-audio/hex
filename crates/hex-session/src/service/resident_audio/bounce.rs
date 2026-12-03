@@ -161,6 +161,7 @@ pub(in crate::service) fn bounce_arrangement(
             let waveforms =
                 std::cell::RefCell::new(session.audio_clip_waveforms().map_err(|e| e.to_string())?);
             let effect_input = |project| ResidentEffectPreparation {
+                import_cancelled: None,
                 project,
                 context,
                 restoring_plugin_state: false,

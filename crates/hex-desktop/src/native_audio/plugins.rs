@@ -300,6 +300,8 @@ pub(crate) struct Plugins {
     #[cfg(all(test, feature = "allocation-probe"))]
     pub(crate) replay_capture_gate: Option<(mpsc::SyncSender<()>, mpsc::Receiver<()>)>,
     #[cfg(all(test, feature = "allocation-probe"))]
+    pub(crate) definition_gate: Option<(mpsc::SyncSender<()>, mpsc::Receiver<()>)>,
+    #[cfg(all(test, feature = "allocation-probe"))]
     pub(crate) progress: Option<Arc<std::sync::Mutex<PreparationObservation>>>,
     #[cfg(all(test, feature = "allocation-probe"))]
     pub(crate) failure_observation: Option<Arc<std::sync::Mutex<Option<String>>>>,

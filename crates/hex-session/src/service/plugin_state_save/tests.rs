@@ -642,6 +642,7 @@ fn bounce_capture_uses_the_live_receiver_and_projects_only_the_isolated_instrume
     isolated.native_sources[0].receiver = Some(contributor.value());
     let isolated = Project::from_snapshot(isolated).unwrap();
     let input = ResidentEffectPreparation {
+        import_cancelled: None,
         project: &isolated,
         context: hex_engine::AudioSourceContext {
             project_generation: 1,
