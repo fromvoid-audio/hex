@@ -1063,10 +1063,18 @@ fn grouped_finite_preview_keeps_complete_composite_root_and_separate_placement_c
             millidb: -6_000,
         })
         .unwrap();
+    let mut resolved = std::collections::BTreeSet::new();
     let root = context
-        .preview_root_with_sources(editor.project(), group, |asset| media.get(&asset))
+        .preview_root_with_sources(editor.project(), group, |asset| {
+            assert!(
+                resolved.insert(asset),
+                "preview requested an already validated source again"
+            );
+            media.get(&asset)
+        })
         .unwrap()
         .unwrap();
+    assert_eq!(resolved.len(), 2);
     assert_eq!(root.audio.frames(), expected);
     assert!(
         root.audio.frames()[8_000..11_000]

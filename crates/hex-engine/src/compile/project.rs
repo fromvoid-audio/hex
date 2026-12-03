@@ -8,7 +8,9 @@ use super::{
 };
 use crate::{
     Invalid, Project, Track,
-    audio_transform::{materializes_musical_outer_fade, previews_event_source_peaks},
+    audio_transform::{
+        ResolvedGroupAudio, materializes_musical_outer_fade, previews_event_source_peaks,
+    },
     serial_effect_power::EffectPower,
 };
 use hex_project::{Asset, AssetId};
@@ -348,8 +350,10 @@ pub(super) fn compile_project_inner<'a>(
                         let asset = snapshot
                             .asset(root.clip.asset())
                             .ok_or(Invalid("grouped audio source asset missing"))?;
-                        let (resident, window) = match resolve_source(asset, project_rate) {
-                            Ok(PreparedAudioSourceRef::Resident(audio)) => (Some(audio), None),
+                        let backing = match resolve_source(asset, project_rate) {
+                            Ok(PreparedAudioSourceRef::Resident(audio)) => {
+                                ResolvedGroupAudio::Resident(audio)
+                            }
                             Ok(
                                 PreparedAudioSourceRef::Streamed(_)
                                 | PreparedAudioSourceRef::StreamedWithPitch(_, _),
@@ -358,7 +362,7 @@ pub(super) fn compile_project_inner<'a>(
                                 asset,
                                 project_rate,
                             )? {
-                                Some(window) => (None, Some(window)),
+                                Some(window) => ResolvedGroupAudio::Window(window),
                                 None => {
                                     return Err(Invalid(
                                         "grouped audio preparation requires resident sources; source changes were not committed",
@@ -368,27 +372,19 @@ pub(super) fn compile_project_inner<'a>(
                             Err(Invalid("decoded media missing")) => match transforms
                                 .resolve_group_source_window(root, asset, project_rate)?
                             {
-                                Some(window) => (None, Some(window)),
+                                Some(window) => ResolvedGroupAudio::Window(window),
                                 None => return Err(Invalid("decoded media missing")),
                             },
                             Err(error) => return Err(error),
                         };
-                        resolved.push((root, asset, resident, window));
+                        resolved.push((root, asset, backing));
                     }
                     let mut sources = Vec::new();
                     sources
                         .try_reserve_exact(resolved.len())
                         .map_err(|_| Invalid("grouped audio dependency allocation failed"))?;
-                    for (root, asset, resident, window) in &resolved {
-                        let (audio, window_offset) = match (resident, window) {
-                            (Some(audio), None) => (*audio, 0),
-                            (None, Some(window)) => (window.audio(), window.offset()),
-                            _ => {
-                                return Err(Invalid(
-                                    "grouped audio source resolution is inconsistent",
-                                ));
-                            }
-                        };
+                    for (root, asset, backing) in &resolved {
+                        let (audio, window_offset) = backing.audio_and_offset();
                         sources.push(crate::audio_transform::GroupSource {
                             root,
                             asset,

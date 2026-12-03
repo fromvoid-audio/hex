@@ -32,6 +32,7 @@ mod group;
 mod group_window;
 pub use granular_requirements::{StreamedGranularRequirement, StreamedGranularRequirements};
 pub(crate) use group::{GroupSource, sparse_group_plan};
+pub(crate) use group_window::ResolvedGroupAudio;
 pub use group_window::{
     PreparedAudioWindow, group_clip_uses_bounded_source_windows, group_leaf_source_window,
 };
