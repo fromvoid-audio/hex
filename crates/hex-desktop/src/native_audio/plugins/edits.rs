@@ -17,8 +17,8 @@ mod tests;
 pub(super) use control::{
     NATIVE_CONTROL_BUSY_TIMEOUT, allows_approved_captured_state_reuse,
     allows_sequenced_candidate_reuse, armed_selection, blocks_edit_source_for_pending_insert,
-    canonical_bases, captured_state_approved, check_cancel, evaluates_upstream_topology_change,
-    original_state, poll_control, poll_control_fast, poll_control_nonblocking, requested_selection,
-    retains_instrument_worker, skips_predecessor_edit_source, source_covers_selection,
-    source_metadata,
+    canonical_bases, captured_state_approved, check_busy_deadline, check_cancel,
+    evaluates_upstream_topology_change, original_state, poll_control, poll_control_fast,
+    poll_control_nonblocking, requested_selection, retains_instrument_worker,
+    skips_predecessor_edit_source, source_covers_selection, source_metadata,
 };

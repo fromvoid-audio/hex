@@ -49,7 +49,7 @@ fn running_main_off_requires_its_explicit_exact_command_input() {
         .unwrap();
     let selected = |project: &Project, context, preparing_edit, running_power_off| {
         ResidentEffectPreparation {
-            import_cancelled: None,
+            import_cancellation: None,
             project,
             context,
             preparing_edit,
@@ -136,7 +136,7 @@ fn fresh_main_on_requires_the_explicit_power_input_and_unchanged_target() {
     };
     let selected = |project: &Project, context, power_on| {
         ResidentEffectPreparation {
-            import_cancelled: None,
+            import_cancellation: None,
             project,
             context,
             restoring_plugin_state: false,
@@ -214,7 +214,7 @@ fn only_the_sole_played_bypassed_main_is_a_saved_off_declaration() {
     };
     let selected = |project: &Project| {
         ResidentEffectPreparation {
-            import_cancelled: None,
+            import_cancellation: None,
             project,
             context: hex_engine::AudioSourceContext {
                 project_generation: 1,
@@ -278,7 +278,7 @@ fn detached_hosted_instrument_keeps_authored_state_without_playback_membership()
     };
     let playback_bypass = |project: &Project| {
         ResidentEffectPreparation {
-            import_cancelled: None,
+            import_cancellation: None,
             project,
             context: hex_engine::AudioSourceContext {
                 project_generation: 0,
@@ -536,7 +536,7 @@ fn toggling_a_compatible_loop_keeps_the_authored_effect_worker() {
 
     fn prepare(project: &Project) -> ResidentEffectPreparation<'_> {
         ResidentEffectPreparation {
-            import_cancelled: None,
+            import_cancellation: None,
             project,
             context: hex_engine::AudioSourceContext {
                 project_generation: 1,
@@ -648,7 +648,7 @@ fn plugin_source_selection_retains_base_lanes_as_well_as_reading_lanes() {
         })
         .unwrap();
     let input = ResidentEffectPreparation {
-        import_cancelled: None,
+        import_cancellation: None,
         project: editor.project(),
         context: hex_engine::AudioSourceContext {
             project_generation: 1,
@@ -705,7 +705,7 @@ fn plugin_source_selection_retains_base_lanes_as_well_as_reading_lanes() {
         .unwrap();
     let projected = |project: &Project, reopen| {
         ResidentEffectPreparation {
-            import_cancelled: None,
+            import_cancellation: None,
             project,
             context: hex_engine::AudioSourceContext {
                 project_generation: 1,
@@ -1232,7 +1232,7 @@ fn upstream_chain_topology_changed_tracks_upstream_edits_across_track_return_and
     };
     fn prep(project: &Project, editor_revision: u64) -> ResidentEffectPreparation<'_> {
         ResidentEffectPreparation {
-            import_cancelled: None,
+            import_cancellation: None,
             project,
             context: hex_engine::AudioSourceContext {
                 project_generation: 1,

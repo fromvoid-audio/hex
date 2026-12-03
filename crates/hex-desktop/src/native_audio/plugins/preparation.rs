@@ -506,6 +506,10 @@ impl Plugins {
             &hex_engine::AudioCandidateEffects<'_, '_>,
         ) -> Result<PreparedRevision, hex_engine::Invalid>,
     ) -> Result<Option<PreparedRevision>, String> {
+        // A sample placement's token includes its own cancel signal as well as
+        // document replacement and shutdown. Use it for every source lookup.
+        let import_cancellation = input.import_cancellation();
+        let cancellation = import_cancellation.or(cancellation);
         if self.reopen.as_ref().is_some_and(|restore| {
             restore.context.project_generation == input.context().project_generation
                 && (!restore.ready
@@ -880,22 +884,15 @@ impl Plugins {
             })?;
             // Imports borrow the installed sources only for this compile. Both
             // the program reservation and the definition may briefly contend.
-            let import_wait = input.import_cancellation().map(|cancelled| {
-                (
-                    cancelled,
-                    std::time::Instant::now() + edits::NATIVE_CONTROL_BUSY_TIMEOUT,
-                )
-            });
-            let check_wait = || -> Result<(), String> {
-                if let Some((cancelled, deadline)) = import_wait {
-                    if cancelled() {
-                        return Err("audio import cancelled during vst3 preparation".into());
-                    }
-                    if std::time::Instant::now() >= deadline {
-                        return Err("timed out waiting for vst3 audio import preparation".into());
-                    }
-                }
-                edits::check_cancel(cancellation)
+            let import_deadline = import_cancellation
+                .map(|_| std::time::Instant::now() + edits::NATIVE_CONTROL_BUSY_TIMEOUT);
+            let check_wait = || match import_deadline {
+                Some(deadline) => edits::check_busy_deadline(
+                    deadline,
+                    cancellation,
+                    "timed out waiting for vst3 audio import preparation",
+                ),
+                None => edits::check_cancel(cancellation),
             };
             for &binding in &bindings {
                 let revision = loop {
@@ -927,7 +924,7 @@ impl Plugins {
                 entered
             });
             loop {
-                if import_wait.is_some() {
+                if import_deadline.is_some() {
                     check_wait()?;
                 }
                 if movement
@@ -953,7 +950,7 @@ impl Plugins {
                         if let Some(observer) = &busy_observer {
                             let _ = observer.try_send(());
                         }
-                        if import_wait.is_none()
+                        if import_deadline.is_none()
                             && !input.preparing_edit()
                             && self.edit != Some(context)
                         {
