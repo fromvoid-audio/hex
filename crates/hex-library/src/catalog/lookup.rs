@@ -54,6 +54,9 @@ impl SampleCatalog {
     /// then name. Ties keep native path order. Bounded to [`MAX_CANDIDATES`]; an
     /// empty file name matches nothing.
     pub fn find_candidates(&self, missing: &MissingSample<'_>) -> Vec<CatalogMatch> {
+        if missing.file_name.is_empty() {
+            return Vec::new();
+        }
         let wanted = missing.file_name.to_str().map(str::to_lowercase);
         let matches_name = |path: &Path| {
             path.file_name()
