@@ -101,8 +101,18 @@ impl CpuMeter {
         if self.average.is_none() {
             return "audio callback load · output unavailable".into();
         }
+        let frame_unit = if self.sample.frames == 1 {
+            "frame"
+        } else {
+            "frames"
+        };
+        let callback_unit = if self.count == 1 {
+            "callback"
+        } else {
+            "callbacks"
+        };
         format!(
-            "audio callback load · peak {:.1}% · {} frames · {} hz · {} callbacks over budget · click to reset peak and count",
+            "audio callback load · peak {:.1}% · {} {frame_unit} · {} hz · {} {callback_unit} over budget · click to reset peak and count",
             f64::from(self.sample.peak) / 100.0,
             self.sample.frames,
             self.sample.rate,
@@ -137,10 +147,18 @@ mod tests {
             Some((1, sample(60, 200, 5000), 0)),
             now + Duration::from_millis(20)
         ));
-        assert!(meter.observe(Some((1, sample(60, 200, 5000), 1)), now + INTERVAL));
+        let one_frame = CpuSample {
+            frames: 1,
+            ..sample(60, 200, 5000)
+        };
+        assert!(meter.observe(Some((1, one_frame, 1)), now + INTERVAL));
         assert_eq!(meter.label(), "cpu 22%");
         assert!(meter.warning());
-        assert!(meter.description().contains("1 callbacks over budget"));
+        assert!(
+            meter
+                .description()
+                .contains("1 frame · 44100 hz · 1 callback over budget")
+        );
         assert!(meter.observe(Some((1, sample(110, 300, 5000), 1)), now + INTERVAL + HOLD));
         assert!(!meter.warning());
         meter.reset(1);
