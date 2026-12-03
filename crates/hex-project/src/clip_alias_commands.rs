@@ -74,13 +74,20 @@ pub(crate) fn prune(project: &mut Project) {
         }
         return;
     }
-    let live: BTreeSet<_> = crate::clip_alias::placements(project)
-        .map(|(id, _)| id)
-        .collect();
-    if project.aliases.members.keys().any(|id| !live.contains(id)) {
-        Arc::make_mut(&mut project.aliases)
-            .members
-            .retain(|clip, _| live.contains(clip));
+    // Only registered members can become stale. Unlinked placements
+    // need no scratch entry, even when a song contains thousands.
+    let mut missing: BTreeSet<_> = project.aliases.members.keys().copied().collect();
+    for (id, _) in crate::clip_alias::placements(project) {
+        missing.remove(&id);
+        if missing.is_empty() {
+            break;
+        }
+    }
+    if !missing.is_empty() {
+        let members = &mut Arc::make_mut(&mut project.aliases).members;
+        for id in missing {
+            members.remove(&id);
+        }
     }
     prune_sources(project);
 }
@@ -203,7 +210,7 @@ pub(crate) fn unique(project: &mut Project, clips: Vec<ClipId>) -> Result<Create
         }
         debug_assert!(copies.is_empty());
     }
-    prune(project);
+    prune_sources(project);
     Ok(Created::None)
 }
 pub(crate) fn duplicate_console(

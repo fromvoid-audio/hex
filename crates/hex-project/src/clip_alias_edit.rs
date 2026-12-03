@@ -310,8 +310,10 @@ impl Plan {
             }
         } else {
             validate = true;
-            // Make Unique also prunes missing placements and unused sources.
             crate::clip_alias_commands::unique(project, detached)?;
+            if live != original_members {
+                crate::clip_alias_commands::prune(project);
+            }
         }
         validate |= original_members != project.aliases.members.len();
         for write in self.writes {
