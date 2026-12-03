@@ -1880,3 +1880,128 @@ fn active_eq_node_drag_promotes_superseded_preview_for_live_meters_and_keeps_sta
     }
     fixture.finish(cx);
 }
+
+#[gpui::test]
+fn eq_command_click_deletes_only_the_clicked_node_and_preserves_drag_escape_and_undo(
+    cx: &mut TestAppContext,
+) {
+    let (handle, editor, _environment, device) = held_node_window(cx);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+    let command = Modifiers::command();
+    let graph = graph(&editor, cx, device);
+
+    // Add a second node so we can verify targeted deletion and multi-selection behavior.
+    let first_pos = plot(&mut visual, device, 0.5, 0.5);
+    let second_pos = plot(&mut visual, device, 0.72, 0.62);
+    eq_double_click(&mut visual, second_pos);
+    pump_until(&editor, cx, |view| {
+        settled(view) && read(view, device).nodes.len() == 2
+    });
+    visual.run_until_parked();
+    let initial = editor.read_with(cx, |view, _| read(view, device));
+    let first_id = initial.nodes[0].id;
+    let second_id = initial.nodes[1].id;
+
+    // Shift+Command+click on an existing node must not delete it.
+    let shift_cmd = Modifiers {
+        shift: true,
+        platform: true,
+        ..Modifiers::default()
+    };
+    visual.simulate_mouse_down(first_pos, MouseButton::Left, shift_cmd);
+    visual.simulate_mouse_up(first_pos, MouseButton::Left, shift_cmd);
+    pump_until(&editor, cx, settled);
+    visual.run_until_parked();
+    editor.read_with(cx, |view, _| {
+        assert_eq!(read(view, device).nodes.len(), 2);
+    });
+
+    // Command+press followed by Escape cancels without deleting.
+    visual.simulate_mouse_down(first_pos, MouseButton::Left, command);
+    visual.simulate_keystrokes("escape");
+    visual.simulate_mouse_up(first_pos, MouseButton::Left, command);
+    pump_until(&editor, cx, settled);
+    visual.run_until_parked();
+    editor.read_with(cx, |view, _| {
+        assert_eq!(read(view, device).nodes.len(), 2);
+    });
+
+    // Command+press followed by releasing outside the graph cancels without deleting.
+    let outside = visual
+        .debug_bounds(selector("eq-response", device))
+        .map(|bounds| point(bounds.origin.x, (bounds.origin.y - px(24.0)).max(px(2.0))))
+        .expect("rendered eq graph");
+    visual.simulate_mouse_down(first_pos, MouseButton::Left, command);
+    visual.simulate_mouse_up(outside, MouseButton::Left, command);
+    pump_until(&editor, cx, settled);
+    visual.run_until_parked();
+    editor.read_with(cx, |view, _| {
+        assert_eq!(read(view, device).nodes.len(), 2);
+    });
+
+    // Command+drag on an existing node moves it without deleting.
+    let drag_target = plot(&mut visual, device, 0.42, 0.58);
+    visual.simulate_mouse_down(first_pos, MouseButton::Left, command);
+    visual.simulate_mouse_move(drag_target, Some(MouseButton::Left), command);
+    visual.simulate_mouse_up(drag_target, MouseButton::Left, command);
+    pump_until(&editor, cx, |view| {
+        settled(view)
+            && read(view, device)
+                .node(first_id)
+                .is_ok_and(|n| (n.frequency_hz - initial.nodes[0].frequency_hz).abs() > 1.0)
+    });
+    visual.run_until_parked();
+    editor.read_with(cx, |view, _| {
+        assert_eq!(read(view, device).nodes.len(), 2);
+    });
+
+    // Select both nodes (Shift+click), then Command+click only the second node:
+    // only the clicked node is deleted.
+    let first_norm = graph
+        .read_with(cx, |graph, _| graph.node_position(first_id.value()))
+        .expect("moved first node position");
+    let second_norm = graph
+        .read_with(cx, |graph, _| graph.node_position(second_id.value()))
+        .expect("second node position");
+    let first_moved_pos = plot(&mut visual, device, first_norm[0], first_norm[1]);
+    let second_node_pos = plot(&mut visual, device, second_norm[0], second_norm[1]);
+    visual.simulate_mouse_down(first_moved_pos, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_up(first_moved_pos, MouseButton::Left, Modifiers::default());
+    let sel_after_first =
+        editor.read_with(cx, |view, _| eq_panel::selection_for_test(view, device));
+    visual.simulate_mouse_down(second_node_pos, MouseButton::Left, Modifiers::shift());
+    visual.simulate_mouse_up(second_node_pos, MouseButton::Left, Modifiers::shift());
+    visual.run_until_parked();
+    editor.read_with(cx, |view, _| {
+        let sel_after_shift = eq_panel::selection_for_test(view, device);
+        assert_eq!(
+            sel_after_shift.1.len(),
+            2,
+            "both nodes must be grouped before targeted Command+click; first={first_id:?}@{first_norm:?} second={second_id:?}@{second_norm:?} after_first={sel_after_first:?} after_shift={sel_after_shift:?}"
+        );
+    });
+    visual.simulate_mouse_down(second_node_pos, MouseButton::Left, command);
+    visual.simulate_mouse_up(second_node_pos, MouseButton::Left, command);
+    pump_until(&editor, cx, |view| {
+        settled(view) && read(view, device).nodes.len() == 1
+    });
+    visual.run_until_parked();
+    editor.read_with(cx, |view, _| {
+        let state = read(view, device);
+        assert_eq!(state.nodes.len(), 1);
+        assert_eq!(state.nodes[0].id, first_id);
+        assert!(state.node(second_id).is_err());
+    });
+
+    // One Undo restores the deleted node.
+    editor.update(cx, |view, _| assert!(view.enqueue(Request::Undo)));
+    pump_until(&editor, cx, |view| {
+        settled(view) && read(view, device).nodes.len() == 2
+    });
+    editor.read_with(cx, |view, _| {
+        let state = read(view, device);
+        assert!(state.node(first_id).is_ok());
+        assert!(state.node(second_id).is_ok());
+    });
+}
