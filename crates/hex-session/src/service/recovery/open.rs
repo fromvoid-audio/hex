@@ -163,7 +163,11 @@ pub(in crate::service) fn prepare_project(
                         asset.source_frames(),
                     )
                     .unwrap_or(false)
-                    && !asset_requires_resident_processing(&project, asset.id())
+                    && (!asset_requires_resident_processing(&project, asset.id())
+                        || hex_engine::audio_transform::asset_clips_use_bounded_source_windows(
+                            &project,
+                            asset.id(),
+                        ))
             }));
     if mode == DocumentAudioMode::VerifiedStreaming && !has_originals && !private_sampler {
         let reservation = reservation
@@ -230,9 +234,27 @@ pub(in crate::service) fn prepare_project(
         if current.shutdown.load(Ordering::Acquire) {
             return Err("project open cancelled".into());
         }
+        let required_frames = if asset.original_source().is_some() {
+            asset.source_frames()
+        } else {
+            asset.playback_frames()
+        };
+        let keep_file_backed_with_windows = mode == DocumentAudioMode::Resident
+            && asset.original_source().is_none()
+            && (crate::verified_import::exceeds_resident_decode(
+                &media_path,
+                asset.source_frames(),
+            )
+            .unwrap_or(false)
+                || required_frames > remaining_frames)
+            && hex_engine::audio_transform::asset_clips_use_bounded_source_windows(
+                &project,
+                asset.id(),
+            );
         if let Some(candidate) = file_candidate.as_mut()
             && asset.original_source().is_none()
-            && !asset_requires_resident_processing(&project, asset.id())
+            && (!asset_requires_resident_processing(&project, asset.id())
+                || keep_file_backed_with_windows)
         {
             let file = candidate
                 .verify_asset(media_path, asset, current.verified_sources.get(&asset.id()))
@@ -251,11 +273,6 @@ pub(in crate::service) fn prepare_project(
         {
             return Err("verified recovery cannot use device originals as clip sources".into());
         }
-        let required_frames = if asset.original_source().is_some() {
-            asset.source_frames()
-        } else {
-            asset.playback_frames()
-        };
         if required_frames > remaining_frames {
             return Err("project media exceeds resident audio frame limit".into());
         }

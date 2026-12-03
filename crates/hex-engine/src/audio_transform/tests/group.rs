@@ -1763,5 +1763,179 @@ fn grouped_streamed_sources_compile_bit_exact_from_bounded_windows_and_reject_in
     );
 }
 
+#[test]
+fn streamed_clip_audio_events_pitch_and_placement_compile_from_scoped_window_and_refuse_without() {
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+    let Created::Imported { clip, asset, .. } = editor
+        .execute(Command::ImportAudioTrack {
+            name: "stem".into(),
+            path: "stem.wav".into(),
+            sample_rate: 48_000,
+            frames: 20_000,
+        })
+        .unwrap()
+    else {
+        panic!("import");
+    };
+    let Created::Clip(slice) = editor
+        .execute(Command::SplitClip { clip, frame: 4_000 })
+        .unwrap()
+    else {
+        panic!("first split");
+    };
+    let Created::Clip(tail) = editor
+        .execute(Command::SplitClip {
+            clip: slice,
+            frame: 8_000,
+        })
+        .unwrap()
+    else {
+        panic!("second split");
+    };
+    editor
+        .execute(Command::EditClips {
+            clips: vec![clip, tail],
+            edit: hex_project::ClipEdit::Delete,
+        })
+        .unwrap();
+    editor
+        .execute(Command::EditAudioEvents {
+            clip: slice,
+            operation: hex_project::AudioEventEdit::Split { at: 2_000 },
+        })
+        .unwrap();
+    let event_ids: Vec<_> = editor
+        .project()
+        .clip(slice)
+        .unwrap()
+        .audio_events()
+        .events
+        .iter()
+        .map(|event| event.id)
+        .collect();
+    assert_eq!(event_ids.len(), 2);
+    editor
+        .execute(Command::EditAudioEvents {
+            clip: slice,
+            operation: hex_project::AudioEventEdit::SetGain {
+                event: event_ids[1],
+                gain: hex_project::ClipGain::new(-6_000).unwrap(),
+            },
+        })
+        .unwrap();
+    editor
+        .execute(Command::SetAudioClipPitch {
+            clip: slice,
+            cents: 300,
+        })
+        .unwrap();
+    editor
+        .execute(Command::ResizeAudioClipView {
+            clip: slice,
+            operation: hex_project::AudioViewResizeOperation::RepeatOuterEnd {
+                project_frame: 12_000,
+            },
+        })
+        .unwrap();
+
+    assert!(
+        crate::audio_transform::asset_clips_use_bounded_source_windows(editor.project(), asset)
+    );
+
+    let full_frames: Vec<[f32; 2]> = (0..20_000)
+        .map(|i| {
+            let phase = i as f32 * 0.037;
+            [phase.sin() * 0.6, (phase * 1.3).cos() * 0.5]
+        })
+        .collect();
+    let full_audio = Audio::new(48_000, full_frames.clone()).unwrap();
+    let resident_media = BTreeMap::from([(asset, full_audio.clone())]);
+
+    let resident_ctx = AudioTransformPreparation::default();
+    let expected_rev = crate::PreparedRevision::prepare_with_audio_transforms(
+        editor.project(),
+        &resident_media,
+        Arc::new(crate::SineTable::new()),
+        None,
+        &resident_ctx,
+    )
+    .unwrap();
+    let expected_pcm = render(&expected_rev, 4_000, 8_000, 193);
+    assert!(expected_pcm.iter().any(|frame| *frame != [0.0; 2]));
+    let expected_preview = resident_ctx
+        .preview_root_with_sources(editor.project(), slice, |id| resident_media.get(&id))
+        .unwrap()
+        .expect("resident preview root");
+
+    let metadata = crate::StreamedSourceMetadata::new(
+        crate::StreamSourceKey::new(1, asset),
+        48_000,
+        48_000,
+        20_000,
+        20_000,
+        editor.project().asset(asset).unwrap().conversion_version(),
+        [0x5a; 32],
+    )
+    .unwrap();
+    let streamed_sources = BTreeMap::from([(
+        asset,
+        crate::compile::PreparedAudioSource::Streamed(Arc::new(metadata)),
+    )]);
+
+    // Without scoped windows (e.g. VerifiedStreaming), streamed preparation refuses explicitly.
+    let unwindowed_ctx = AudioTransformPreparation::default();
+    let Err(err) =
+        crate::PreparedRevision::prepare_with_prepared_pitch_sources_and_audio_transforms(
+            editor.project(),
+            &streamed_sources,
+            &BTreeMap::new(),
+            1,
+            Arc::new(crate::SineTable::new()),
+            None,
+            &unwindowed_ctx,
+        )
+    else {
+        panic!("streamed clip without window must refuse");
+    };
+    assert!(
+        err.to_string().contains("resident audio"),
+        "expected resident-audio refusal, got {err}"
+    );
+
+    // With only the bounded [4_000..8_000) window scoped, compilation and preview match exactly.
+    let window = PreparedAudioWindow::new(
+        4_000,
+        Audio::new(48_000, full_frames[4_000..8_000].to_vec()).unwrap(),
+    )
+    .unwrap();
+    let scoped = Arc::new(BTreeMap::from([(asset, vec![window])]));
+    let window_ctx = AudioTransformPreparation::default();
+    let actual_rev = window_ctx
+        .with_group_source_windows(Arc::clone(&scoped), || {
+            crate::PreparedRevision::prepare_with_prepared_pitch_sources_and_audio_transforms(
+                editor.project(),
+                &streamed_sources,
+                &BTreeMap::new(),
+                1,
+                Arc::new(crate::SineTable::new()),
+                None,
+                &window_ctx,
+            )
+        })
+        .expect("windowed streamed clip compile");
+    assert_eq!(render(&actual_rev, 4_000, 8_000, 193), expected_pcm);
+    let actual_preview = window_ctx
+        .with_group_source_windows(Arc::clone(&scoped), || {
+            window_ctx.preview_root_with_sources(editor.project(), slice, |_| None)
+        })
+        .unwrap()
+        .expect("windowed preview root");
+    assert_eq!(
+        actual_preview.audio.frames(),
+        expected_preview.audio.frames()
+    );
+    assert_eq!(actual_preview.origin, expected_preview.origin);
+}
+
 #[path = "group_outer_fade.rs"]
 mod outer_fade;

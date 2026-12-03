@@ -2263,3 +2263,192 @@ fn grouping_cut_up_resampled_file_backed_clips_matches_resident_pcm_and_refuses_
     assert!(streamed.redo_prepared_revision(None).is_err());
     assert_eq!(*streamed.project(), before);
 }
+
+#[test]
+fn ordinary_file_backed_clip_supports_audio_events_pitch_warp_fades_undo_and_reopen() {
+    let files = Files::new();
+    let media = files.wav("long-stem-events.wav", 48_000, 8_000, 4_096);
+    // Small resident frame allowance forces the 8000-frame stem to stay file-backed in Resident mode.
+    let service = Service::new(48_000, 16, 16).unwrap();
+    next(&service);
+    run(
+        &service,
+        Request::NewWithAudioMode {
+            mode: DocumentAudioMode::Resident,
+            reservation: Some(reservation(4)),
+        },
+    );
+    let imported = run(&service, Request::Import(media.clone()));
+    assert!(imported.error.is_none(), "{:?}", imported.error);
+    let clip = imported.state.project.tracks()[0].clips()[0].id();
+    let asset = imported.state.project.clip(clip).unwrap().asset();
+    assert!(matches!(
+        imported
+            .state
+            .canonical_audio_source
+            .as_ref()
+            .unwrap()
+            .sources()
+            .get(&asset),
+        Some(AudioSourceBinding::VerifiedFile(_))
+    ));
+
+    // Split a slice out of the file-backed clip and edit audio events, fades, pitch, and view repeat.
+    let split = run(
+        &service,
+        Request::Edit(Command::SplitClip { clip, frame: 2_000 }),
+    );
+    assert!(split.error.is_none(), "{:?}", split.error);
+    let Created::Clip(slice) = split.created.unwrap() else {
+        panic!("split clip");
+    };
+    let event_split = run(
+        &service,
+        Request::Edit(Command::EditAudioEvents {
+            clip: slice,
+            operation: hex_project::AudioEventEdit::Split { at: 2_000 },
+        }),
+    );
+    assert!(event_split.error.is_none(), "{:?}", event_split.error);
+    let events = &event_split
+        .state
+        .project
+        .clip(slice)
+        .unwrap()
+        .audio_events()
+        .events;
+    assert_eq!(events.len(), 2);
+    let second_event = events[1].id;
+
+    let muted = run(
+        &service,
+        Request::Edit(Command::EditAudioEvents {
+            clip: slice,
+            operation: hex_project::AudioEventEdit::SetActive {
+                events: vec![second_event],
+                active: false,
+            },
+        }),
+    );
+    assert!(muted.error.is_none(), "{:?}", muted.error);
+    assert!(
+        !muted
+            .state
+            .project
+            .clip(slice)
+            .unwrap()
+            .audio_events()
+            .events[1]
+            .active
+    );
+
+    let faded = run(
+        &service,
+        Request::Edit(Command::SetClipFades {
+            clip: slice,
+            fade_in: 120,
+            fade_out: 180,
+        }),
+    );
+    assert!(faded.error.is_none(), "{:?}", faded.error);
+
+    let pitched = run(
+        &service,
+        Request::Edit(Command::SetAudioClipPitch {
+            clip: slice,
+            cents: -200,
+        }),
+    );
+    assert!(pitched.error.is_none(), "{:?}", pitched.error);
+
+    let extended = run(
+        &service,
+        Request::Edit(Command::ResizeAudioClipView {
+            clip: slice,
+            operation: hex_project::AudioViewResizeOperation::RepeatOuterEnd {
+                project_frame: 12_000,
+            },
+        }),
+    );
+    assert!(extended.error.is_none(), "{:?}", extended.error);
+    assert!(
+        extended
+            .state
+            .audio_clip_waveforms
+            .get(&slice)
+            .and_then(|wave| wave.preview_root.as_ref())
+            .is_some()
+    );
+    assert!(matches!(
+        extended
+            .state
+            .canonical_audio_source
+            .as_ref()
+            .unwrap()
+            .sources()
+            .get(&asset),
+        Some(AudioSourceBinding::VerifiedFile(_))
+    ));
+
+    // Undo/Redo stay clean.
+    let undone = run(&service, Request::Undo);
+    assert!(undone.error.is_none(), "{:?}", undone.error);
+    assert_eq!(undone.state.project, pitched.state.project);
+    let redone = run(&service, Request::Redo);
+    assert!(redone.error.is_none(), "{:?}", redone.error);
+    assert_eq!(redone.state.project, extended.state.project);
+
+    // Save and reopen with zero resident frame allowance: asset remains file-backed and opens cleanly.
+    let path = files.0.join("file-backed-events.hex");
+    run(&service, Request::SaveNew(path.clone()));
+    let saved = hex_storage::load(&path).unwrap();
+    run(
+        &service,
+        Request::NewWithAudioMode {
+            mode: DocumentAudioMode::Resident,
+            reservation: Some(reservation(4)),
+        },
+    );
+    let opened = run(&service, Request::Open(path));
+    assert!(opened.open_complete);
+    assert!(opened.error.is_none(), "{:?}", opened.error);
+    assert_eq!(opened.state.project.as_ref(), &saved);
+    assert!(matches!(
+        opened
+            .state
+            .canonical_audio_source
+            .as_ref()
+            .unwrap()
+            .sources()
+            .get(&asset),
+        Some(AudioSourceBinding::VerifiedFile(_))
+    ));
+    assert!(opened.state.audio_clip_waveforms.contains_key(&slice));
+
+    // VerifiedStreaming mode retains its explicit resident-audio refusal for non-grouped event edits.
+    run(
+        &service,
+        Request::NewWithAudioMode {
+            mode: DocumentAudioMode::VerifiedStreaming,
+            reservation: Some(reservation(4)),
+        },
+    );
+    let vs_imported = run(&service, Request::Import(media));
+    assert!(vs_imported.error.is_none(), "{:?}", vs_imported.error);
+    let vs_clip = vs_imported.state.project.tracks()[0].clips()[0].id();
+    service
+        .submit(Request::Edit(Command::EditAudioEvents {
+            clip: vs_clip,
+            operation: hex_project::AudioEventEdit::Split { at: 2_000 },
+        }))
+        .unwrap();
+    let refused = next(&service);
+    assert!(
+        refused
+            .error
+            .as_deref()
+            .is_some_and(|err| err.contains("currently require resident audio")),
+        "expected VerifiedStreaming refusal, got {:?}",
+        refused.error
+    );
+}

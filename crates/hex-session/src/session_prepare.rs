@@ -71,6 +71,7 @@ impl Session {
 
     pub(crate) fn media_bank(&self) -> MediaBank {
         MediaBank {
+            audio_mode: self.audio_mode,
             epoch: self.semantic_source_epoch,
             device_only: self
                 .native_assets

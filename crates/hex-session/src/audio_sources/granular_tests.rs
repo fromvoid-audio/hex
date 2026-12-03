@@ -110,6 +110,7 @@ impl Fixture {
     }
     pub fn bank(&self) -> MediaBank {
         MediaBank {
+            audio_mode: crate::DocumentAudioMode::VerifiedStreaming,
             epoch: 11,
             device_only: Default::default(),
             resident: BTreeMap::new(),

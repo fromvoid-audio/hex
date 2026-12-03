@@ -246,13 +246,11 @@ impl AudioTransformPreparation {
                 "clip source fade differs from its processing clock",
             ));
         }
-        if let Some(fade) = fade {
-            fade.admit(
-                clip.duration(),
-                matches!(&source, PreparedAudioSourceRef::Resident(_)),
-            )?;
-        }
+        let is_resident = matches!(&source, PreparedAudioSourceRef::Resident(_));
         if edit.is_long_inactive_warp_root(clip.duration()) {
+            if let Some(fade) = fade {
+                fade.admit(clip.duration(), is_resident)?;
+            }
             return direct_clip(clip, source).map(Some);
         }
         let finish = |prepared: Clip| {
@@ -263,6 +261,9 @@ impl AudioTransformPreparation {
             && let Ok((map, law)) =
                 streamed_repitch_map(edit, tempo_map, raw.playback_frames(), &self.shutdown)
         {
+            if let Some(fade) = fade {
+                fade.admit(clip.duration(), false)?;
+            }
             let expected = raw.with_repitch(&map, law)?;
             let derived = derived_sources
                 .get(&expected.key())
@@ -282,6 +283,9 @@ impl AudioTransformPreparation {
         if let PreparedAudioSourceRef::StreamedWithPitch(raw, derived_sources) = source
             && let Ok(root) = streamed_granular_root(raw, edit, tempo_map, &self.shutdown)
         {
+            if let Some(fade) = fade {
+                fade.admit(clip.duration(), false)?;
+            }
             let expected = root.metadata();
             let derived = derived_sources
                 .get(&expected.key())
@@ -302,6 +306,9 @@ impl AudioTransformPreparation {
             && edit.is_plain_pitch_source(clip)
             && clip.source_length() == asset.playback_frames()
         {
+            if let Some(fade) = fade {
+                fade.admit(clip.duration(), false)?;
+            }
             let expected =
                 raw.with_plain_pitch(edit.domain.pitch_cents, edit.domain.warp_resampler)?;
             let derived = pitched
@@ -328,33 +335,33 @@ impl AudioTransformPreparation {
             }
             source => source,
         };
-        if edit.content_view.is_some() {
-            if let PreparedAudioSourceRef::Streamed(source) = source
-                && let Some((offset, length)) = edit.plain_reversed_source(clip)
-            {
-                return Clip::streamed_region_reversed(
-                    Arc::clone(source),
-                    clip.start(),
-                    clip.duration(),
-                    offset,
-                    length,
-                    false,
-                )
-                .and_then(finish);
+        if edit.content_view.is_some()
+            && let PreparedAudioSourceRef::Streamed(stream) = source
+            && let Some((offset, length)) = edit.plain_reversed_source(clip)
+        {
+            if let Some(fade) = fade {
+                fade.admit(clip.duration(), false)?;
             }
-            return self
-                .compile_content_with_window(tempo_map, clip, edit, asset, source, window_offset)
-                .map(Some);
+            return Clip::streamed_region_reversed(
+                Arc::clone(stream),
+                clip.start(),
+                clip.duration(),
+                offset,
+                length,
+                false,
+            )
+            .and_then(finish);
         }
-        if edit.placement.is_some() {
-            return self
-                .compile_view_with_window(tempo_map, clip, edit, asset, source, window_offset)
-                .map(Some);
-        }
-        let (_, _, view_start, view_end) = edit.projected_domain(tempo_map)?;
-        let domain = &edit.domain;
-        let direct = !edit_requires_resident_source(clip, edit);
-        if direct && matches!(source, PreparedAudioSourceRef::Streamed(_)) {
+        if edit.content_view.is_none()
+            && edit.placement.is_none()
+            && !edit_requires_resident_source(clip, edit)
+            && matches!(source, PreparedAudioSourceRef::Streamed(_))
+        {
+            if let Some(fade) = fade {
+                fade.admit(clip.duration(), false)?;
+            }
+            let (_, _, view_start, _) = edit.projected_domain(tempo_map)?;
+            let domain = &edit.domain;
             if !domain.looping && view_start >= domain.source_length {
                 return Ok(None);
             }
@@ -375,28 +382,49 @@ impl AudioTransformPreparation {
                     0,
                 )
             };
-            let compiled = match source {
-                PreparedAudioSourceRef::Resident(audio) => Clip::region(
-                    audio.clone(),
-                    clip.start(),
-                    clip.duration(),
-                    offset,
-                    length,
-                    domain.looping,
-                )?,
-                PreparedAudioSourceRef::Streamed(source)
-                | PreparedAudioSourceRef::StreamedWithPitch(source, _) => Clip::streamed_region(
-                    Arc::clone(source),
-                    clip.start(),
-                    clip.duration(),
-                    offset,
-                    length,
-                    domain.looping,
-                )?,
-            }
+            let PreparedAudioSourceRef::Streamed(stream) = source else {
+                return Err(Invalid("streamed source unavailable"));
+            };
+            let compiled = Clip::streamed_region(
+                Arc::clone(stream),
+                clip.start(),
+                clip.duration(),
+                offset,
+                length,
+                domain.looping,
+            )?
             .with_source_phase(phase)?;
             return finish(compiled);
         }
+        // A non-grouped file-backed clip that needs resident transform preparation
+        // can compile against a caller-scoped bounded playback-rate window.
+        if matches!(source, PreparedAudioSourceRef::Streamed(_))
+            && let Some(window) = self.resolve_clip_source_window(clip, tempo_map, asset)?
+        {
+            return self.compile_captured_clip_at_tempo_with_window(
+                tempo_map,
+                clip,
+                edit,
+                asset,
+                PreparedAudioSourceRef::Resident(window.audio()),
+                fade,
+                window.offset(),
+            );
+        }
+        if let Some(fade) = fade {
+            fade.admit(clip.duration(), is_resident)?;
+        }
+        if edit.content_view.is_some() {
+            return self
+                .compile_content_with_window(tempo_map, clip, edit, asset, source, window_offset)
+                .map(Some);
+        }
+        if edit.placement.is_some() {
+            return self
+                .compile_view_with_window(tempo_map, clip, edit, asset, source, window_offset)
+                .map(Some);
+        }
+        let (_, _, view_start, view_end) = edit.projected_domain(tempo_map)?;
         let PreparedAudioSourceRef::Resident(source) = source else {
             return Err(Invalid(
                 "audio events, pitch, warp, source-envelope and fade preparation currently require resident audio; streamed source changes were not committed",

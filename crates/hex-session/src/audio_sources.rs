@@ -401,6 +401,7 @@ pub(crate) fn fresh_source_epoch() -> Result<u64, SessionError> {
         .map_err(|_| SessionError::Invalid("semantic source epoch exhausted"))
 }
 pub(crate) struct MediaBank {
+    pub(crate) audio_mode: DocumentAudioMode,
     pub(crate) epoch: u64,
     pub(crate) device_only: std::collections::BTreeSet<AssetId>,
     pub(crate) resident: BTreeMap<AssetId, Audio>,
