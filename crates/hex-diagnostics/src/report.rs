@@ -408,8 +408,13 @@ fn assemble_digest(
         }
     }
     if omitted_dedup_lines > 0 {
+        let noun = if omitted_dedup_lines == 1 {
+            "line"
+        } else {
+            "lines"
+        };
         candidate_lines.push(format!(
-            "[omitted {omitted_dedup_lines} additional unique high-signal entries]"
+            "[omitted {omitted_dedup_lines} additional high-signal {noun}]"
         ));
     }
 
@@ -418,17 +423,19 @@ fn assemble_digest(
         config.causal_window_secs, config.max_causal_lines
     ));
     if omitted_causal_lines > 0 {
+        let noun = if omitted_causal_lines == 1 {
+            "line"
+        } else {
+            "lines"
+        };
         candidate_lines.push(format!(
-            "[omitted {omitted_causal_lines} earlier lines in causal window]"
+            "[omitted {omitted_causal_lines} earlier {noun} in causal window]"
         ));
     }
-    if causal_lines.is_empty() {
+    if causal_lines.is_empty() && omitted_causal_lines == 0 {
         candidate_lines.push("(no events in causal window)".to_owned());
-    } else {
-        for line in causal_lines {
-            candidate_lines.push(line.clone());
-        }
     }
+    candidate_lines.extend(causal_lines.iter().cloned());
 
     let full_len: usize = candidate_lines.iter().map(|line| line.len() + 1).sum();
     if full_len <= config.max_digest_bytes {
@@ -556,6 +563,68 @@ mod tests {
                 .digest_text
                 .contains("omitted 3 earlier lines in causal window")
         );
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn omitted_high_signal_count_includes_repeated_lines_after_key_limit() {
+        let dir = crate::tests::fixture();
+        let path = dir.join("session.log");
+        let mut content = String::new();
+        for index in 0..MAX_UNIQUE_DEDUP_ENTRIES {
+            content.push_str(&event_line(
+                "warn",
+                "audio",
+                10,
+                index as u64,
+                &format!("warning {index}"),
+            ));
+        }
+        for index in 0..3 {
+            content.push_str(&event_line(
+                "warn",
+                "audio",
+                10,
+                (MAX_UNIQUE_DEDUP_ENTRIES + index) as u64,
+                "repeated overflow",
+            ));
+        }
+        fs::write(&path, content).unwrap();
+        let bundle =
+            build_report_bundle(&path, 500 * NANOS_PER_SEC, &ReportSliceConfig::default()).unwrap();
+        assert_eq!(bundle.omitted_digest_lines, 3);
+        assert!(
+            bundle
+                .digest_text
+                .contains("[omitted 3 additional high-signal lines]")
+        );
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn omitted_causal_events_are_distinguished_from_an_empty_window() {
+        let dir = crate::tests::fixture();
+        let path = dir.join("session.log");
+        fs::write(&path, event_line("info", "ui", 10, 1, "event")).unwrap();
+        let config = ReportSliceConfig {
+            max_causal_lines: 0,
+            ..ReportSliceConfig::default()
+        };
+        let populated = build_report_bundle(&path, 10 * NANOS_PER_SEC, &config).unwrap();
+        let empty = build_report_bundle(&path, 500 * NANOS_PER_SEC, &config).unwrap();
+        assert_eq!(populated.omitted_digest_lines, 1);
+        assert!(
+            populated
+                .digest_text
+                .contains("[omitted 1 earlier line in causal window]")
+        );
+        assert!(
+            !populated
+                .digest_text
+                .contains("(no events in causal window)")
+        );
+        assert_eq!(empty.omitted_digest_lines, 0);
+        assert!(empty.digest_text.contains("(no events in causal window)"));
         fs::remove_dir_all(dir).unwrap();
     }
 
