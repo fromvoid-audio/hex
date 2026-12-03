@@ -855,6 +855,64 @@ fn grouped_sidechain_fixture() -> (
 }
 
 #[test]
+fn completed_browser_insert_audition_restores_compensated_blocks() {
+    use hex_project::{Command, ResolvedInputGrid, TrackSelectionIds};
+
+    let mut f = crate::signal_graph::tests::fixture_at_rate(&[&[], &[]], 128, 44_100);
+    f.editor
+        .execute(Command::GroupTracks {
+            tracks: TrackSelectionIds::new(&f.tracks).unwrap(),
+            name: "bus".into(),
+        })
+        .unwrap();
+    let revision = crate::signal_graph::tests::prepare(&f).unwrap();
+    let previous = SessionPlayback::new(Arc::clone(&revision)).unwrap();
+    let mut playback = SessionPlayback::new(revision).unwrap();
+    playback.apply(SessionPlaybackCommand::Play).unwrap();
+    let mut block = [[0.0; 2]; 128];
+    playback.render(&mut block).unwrap();
+    assert!(playback.can_block_compensated_route(block.len()));
+
+    playback.arm_browser_audition(
+        f.tracks[0],
+        0,
+        crate::playback::BrowserAuditionTiming {
+            grid: ResolvedInputGrid::off(),
+            transport_epoch: 1,
+        },
+    );
+    playback.bind_browser_audition_transport(1);
+    playback.inherit_browser_audition(&previous);
+    // The authored clip already ended. Only its late audition can sound here.
+    playback.render(&mut block).unwrap();
+    assert!(block.iter().any(|frame| *frame != [0.0; 2]));
+    playback.render(&mut block).unwrap();
+    assert!(block.iter().all(|frame| *frame == [0.0; 2]));
+    assert!(
+        playback.can_block_compensated_route(block.len()),
+        "finished audition left the graph in per-frame rendering"
+    );
+
+    playback.arm_browser_audition(
+        f.tracks[0],
+        0,
+        crate::playback::BrowserAuditionTiming {
+            grid: ResolvedInputGrid::fixed(
+                f.editor.project().meter_map(),
+                hex_project::BeatTime::ONE,
+            )
+            .unwrap(),
+            transport_epoch: 1,
+        },
+    );
+    playback.bind_browser_audition_transport(2);
+    playback.inherit_browser_audition(&previous);
+    playback.render(&mut block).unwrap();
+    assert!(block.iter().all(|frame| *frame == [0.0; 2]));
+    assert!(playback.can_block_compensated_route(block.len()));
+}
+
+#[test]
 fn block_compensated_route_matches_scalar_with_sidechain_group_return_and_main_limiter() {
     let (f, group, _) = grouped_sidechain_fixture();
     let revision = Arc::new(

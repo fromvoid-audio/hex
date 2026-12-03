@@ -295,7 +295,7 @@ pub(crate) struct Fixture {
 pub(crate) fn fixture(delays: &[&[u32]], frames: usize) -> Fixture {
     fixture_at_rate(delays, frames, 48000)
 }
-fn fixture_at_rate(delays: &[&[u32]], frames: usize, rate: u32) -> Fixture {
+pub(crate) fn fixture_at_rate(delays: &[&[u32]], frames: usize, rate: u32) -> Fixture {
     let mut editor = Editor::new(hex_project::Project::new(rate).unwrap(), 32).unwrap();
     let mut samples = vec![[0.0; 2]; frames];
     samples[0] = [0.25, -0.5];
