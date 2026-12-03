@@ -297,33 +297,42 @@ impl EditorView {
                         .debug_selector(|| "browser-collection-add-input".to_owned())
                         .px_2()
                         .py(px(2.0))
-                        .on_key_down(cx.listener(move |view, event: &gpui::KeyDownEvent, _, cx| {
-                            match event.keystroke.key.as_str() {
-                                "enter" => {
-                                    let raw = input_for_keys.read(cx).text().to_owned();
-                                    match view.create_browser_collection(
-                                        &raw,
-                                        hex_project::ElementColor::Amber,
-                                        cx,
-                                    ) {
-                                        Ok(_) => {
-                                            view.browser.layout.collection_add_input = None;
+                        .on_key_down(cx.listener(
+                            move |view, event: &gpui::KeyDownEvent, window, cx| {
+                                if event.keystroke.modifiers.modified() {
+                                    return;
+                                }
+                                match event.keystroke.key.as_str() {
+                                    "enter" => {
+                                        let raw = input_for_keys.read(cx).text().to_owned();
+                                        match view.create_browser_collection(
+                                            &raw,
+                                            hex_project::ElementColor::Amber,
+                                            cx,
+                                        ) {
+                                            Ok(_) => {
+                                                view.browser.layout.mini_tag_error = None;
+                                                view.browser.layout.collection_add_input = None;
+                                                view.browser.results_focus.focus(window);
+                                            }
+                                            Err(err) => {
+                                                view.browser.layout.mini_tag_error =
+                                                    Some(err.into());
+                                            }
                                         }
-                                        Err(err) => {
-                                            view.browser.layout.mini_tag_error = Some(err.into());
-                                        }
+                                        cx.stop_propagation();
+                                        cx.notify();
                                     }
-                                    cx.stop_propagation();
-                                    cx.notify();
+                                    "escape" => {
+                                        view.browser.layout.collection_add_input = None;
+                                        view.browser.results_focus.focus(window);
+                                        cx.stop_propagation();
+                                        cx.notify();
+                                    }
+                                    _ => {}
                                 }
-                                "escape" => {
-                                    view.browser.layout.collection_add_input = None;
-                                    cx.stop_propagation();
-                                    cx.notify();
-                                }
-                                _ => {}
-                            }
-                        }))
+                            },
+                        ))
                         .child(input),
                 );
             } else {
@@ -341,7 +350,8 @@ impl EditorView {
                             cx.listener(|view, _, window, cx| {
                                 window.prevent_default();
                                 cx.stop_propagation();
-                                let input = cx.new(browser_input::tag_input);
+                                let input =
+                                    cx.new(|cx| browser_input::collection_name_input(None, cx));
                                 let focus = input.read(cx).focus_handle().clone();
                                 view.browser.layout.collection_add_input = Some(input);
                                 focus.focus(window);

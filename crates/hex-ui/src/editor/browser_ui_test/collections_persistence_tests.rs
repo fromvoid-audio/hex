@@ -478,3 +478,96 @@ fn drag_dropping_samples_and_devices_onto_collection_adds_displays_and_persists(
         assert_eq!(devices[0].1.type_id, first_entry.type_id);
     });
 }
+
+#[gpui::test]
+fn collection_rename_and_add_accept_all_shortcut_characters_and_submit_with_enter(
+    cx: &mut TestAppContext,
+) {
+    cx.update(crate::editor::bind_editor_keys);
+    let dir = PreferencesTestDirectory::new();
+    let config = dir.0.join("browser.json");
+    let recent = dir.0.join("recent.json");
+    let (handle, editor) = place_icon_preferences_window(cx, &dir, &config, &recent);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    settle_browser_window(&editor, &mut visual);
+
+    // 1. Trigger rename via the real collection menu action and verify immediate focus.
+    editor.update(&mut visual, |view, cx| {
+        let index = 0;
+        let _ = index;
+        assert_eq!(view.browser.layout.collection_name(0), Some("favorites"));
+        cx.notify();
+    });
+    visual.update(|window, cx| {
+        editor.update(cx, |view, cx| {
+            view.perform_browser_collection_action(
+                crate::editor::browser::CollectionMenuAction::BeginRename { index: 0 },
+                window,
+                cx,
+            );
+        });
+    });
+    visual.run_until_parked();
+
+    visual.update(|window, cx| {
+        editor.read_with(cx, |view, cx| {
+            assert!(
+                view.browser_inline_text_focused(window, cx),
+                "rename input must be focused immediately after BeginRename"
+            );
+        });
+    });
+
+    // Type characters bound to editor/browser shortcuts (`s`, `t`, `d`, `i`, `g`, `x`, `z`, `v`,
+    // `a`, `b`, `r`, `f`, `l`, `m`, `space`, `0`, `1`) and submit with `enter`.
+    visual.simulate_keystrokes("s t d i g x z v a b r f l m space 0 1 enter");
+    visual.run_until_parked();
+
+    editor.read_with(&visual, |view, _| {
+        assert!(view.browser.layout.collection_rename_input.is_none());
+        assert_eq!(
+            view.browser.layout.collection_name(0),
+            Some("stdigxzvabrflm 01")
+        );
+    });
+
+    // 2. Escape cancels an in-progress rename without modifying the collection name.
+    visual.update(|window, cx| {
+        editor.update(cx, |view, cx| {
+            view.perform_browser_collection_action(
+                crate::editor::browser::CollectionMenuAction::BeginRename { index: 1 },
+                window,
+                cx,
+            );
+        });
+    });
+    visual.run_until_parked();
+    visual.simulate_keystrokes("a b c escape");
+    visual.run_until_parked();
+
+    editor.read_with(&visual, |view, _| {
+        assert!(view.browser.layout.collection_rename_input.is_none());
+        assert_eq!(view.browser.layout.collection_name(1), Some("inspiration"));
+    });
+
+    // 3. Adding a new collection from the tag editor also accepts shortcut letters and Enter.
+    let toggle_btn = visual
+        .debug_bounds("browser-control-⋯")
+        .expect("tag editor toggle");
+    visual.simulate_click(toggle_btn.center(), Modifiers::default());
+    visual.run_until_parked();
+
+    let add_btn = visual
+        .debug_bounds("browser-collection-add")
+        .expect("new collection button");
+    visual.simulate_mouse_down(add_btn.center(), MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+
+    visual.simulate_keystrokes("s t d space f x enter");
+    visual.run_until_parked();
+
+    editor.read_with(&visual, |view, _| {
+        assert!(view.browser.layout.collection_add_input.is_none());
+        assert_eq!(view.browser.layout.collection_name(3), Some("std fx"));
+    });
+}

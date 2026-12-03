@@ -156,7 +156,7 @@ impl EditorView {
                 self.set_browser_section_icon(index, id, cx)
             }
             EditorContextAction::BrowserCollection(action) => {
-                self.perform_browser_collection_action(action, cx)
+                self.perform_browser_collection_action(action, window, cx)
             }
             EditorContextAction::RenameTrackName {
                 generation,

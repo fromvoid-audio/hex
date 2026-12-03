@@ -13,8 +13,30 @@ impl EditorView {
         content + 2.0 * hex_widgets::PANEL_FRAME_INSET
     }
 
+    pub(in crate::editor) fn browser_inline_text_focused(&self, window: &Window, cx: &App) -> bool {
+        self.browser
+            .layout
+            .collection_rename_input
+            .as_ref()
+            .is_some_and(|(_, input)| input.read(cx).focus_handle().is_focused(window))
+            || self
+                .browser
+                .layout
+                .collection_add_input
+                .as_ref()
+                .is_some_and(|input| input.read(cx).focus_handle().is_focused(window))
+            || self
+                .browser
+                .layout
+                .mini_tag_input
+                .as_ref()
+                .is_some_and(|input| input.read(cx).focus_handle().is_focused(window))
+    }
+
     pub(in crate::editor) fn browser_key_context(&self, window: &Window, cx: &App) -> &'static str {
-        if self
+        if self.browser_inline_text_focused(window, cx) {
+            "hex_browser_inline_edit hex_text_editing"
+        } else if self
             .browser
             .search
             .read(cx)

@@ -135,35 +135,44 @@ impl EditorView {
                     .id("browser-mini-tag-input")
                     .debug_selector(|| "browser-mini-tag-input".to_owned())
                     .w(px(72.0))
-                    .on_key_down(cx.listener(move |view, event: &gpui::KeyDownEvent, _, cx| {
-                        match event.keystroke.key.as_str() {
-                            "enter" => {
-                                let raw = input_for_keys.read(cx).text().to_owned();
-                                if let Some(ref path) = path_for_commit {
-                                    match view.add_sample_tag(path, &raw, cx) {
-                                        Ok(_) => {
-                                            view.browser.layout.mini_tag_error = None;
-                                            view.browser.layout.mini_tag_input = None;
+                    .on_key_down(cx.listener(
+                        move |view, event: &gpui::KeyDownEvent, window, cx| {
+                            if event.keystroke.modifiers.modified() {
+                                return;
+                            }
+                            match event.keystroke.key.as_str() {
+                                "enter" => {
+                                    let raw = input_for_keys.read(cx).text().to_owned();
+                                    if let Some(ref path) = path_for_commit {
+                                        match view.add_sample_tag(path, &raw, cx) {
+                                            Ok(_) => {
+                                                view.browser.layout.mini_tag_error = None;
+                                                view.browser.layout.mini_tag_input = None;
+                                                view.browser.results_focus.focus(window);
+                                            }
+                                            Err(err) => {
+                                                view.browser.layout.mini_tag_error =
+                                                    Some(err.into());
+                                            }
                                         }
-                                        Err(err) => {
-                                            view.browser.layout.mini_tag_error = Some(err.into());
-                                        }
+                                    } else {
+                                        view.browser.layout.mini_tag_input = None;
+                                        view.browser.results_focus.focus(window);
                                     }
-                                } else {
-                                    view.browser.layout.mini_tag_input = None;
+                                    cx.stop_propagation();
+                                    cx.notify();
                                 }
-                                cx.stop_propagation();
-                                cx.notify();
+                                "escape" => {
+                                    view.browser.layout.mini_tag_input = None;
+                                    view.browser.layout.mini_tag_error = None;
+                                    view.browser.results_focus.focus(window);
+                                    cx.stop_propagation();
+                                    cx.notify();
+                                }
+                                _ => {}
                             }
-                            "escape" => {
-                                view.browser.layout.mini_tag_input = None;
-                                view.browser.layout.mini_tag_error = None;
-                                cx.stop_propagation();
-                                cx.notify();
-                            }
-                            _ => {}
-                        }
-                    }))
+                        },
+                    ))
                     .child(input),
             );
         } else {
