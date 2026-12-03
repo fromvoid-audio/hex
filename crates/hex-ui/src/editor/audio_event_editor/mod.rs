@@ -633,7 +633,7 @@ impl EditorView {
         {
             return;
         }
-        let Some((clip, mut root, _)) = self.event_context() else {
+        let Some((clip, root, _)) = self.event_context() else {
             return;
         };
         let Some(clipboard) = self.audio_detail.event.clipboard.as_ref() else {
@@ -646,17 +646,14 @@ impl EditorView {
             .map_or(root.domain.clock.length(), |events| {
                 events.events.last().map_or(0, |event| event.end)
             });
-        let mut saved = clipboard.root.clone();
         let current_sources = root.domain.events.as_deref();
-        let copied_sources = saved.domain.events.as_deref();
+        let copied_sources = clipboard.root.domain.events.as_deref();
         let marker_sources_changed = clipboard.events.iter().any(|event| {
             current_sources.and_then(|events| events.warp_source(event.source))
                 != copied_sources.and_then(|events| events.warp_source(event.source))
         });
-        std::sync::Arc::make_mut(&mut root.domain).events = None;
-        std::sync::Arc::make_mut(&mut saved.domain).events = None;
         if clipboard.owner != (clip, self.project_generation)
-            || root.domain != saved.domain
+            || !paste_domains_match(&root.domain, &clipboard.root.domain)
             || marker_sources_changed
         {
             self.error = Some(
@@ -1330,6 +1327,26 @@ impl EditorView {
         };
         true
     }
+}
+
+/// Event edits may change the event list between copy and paste. Compare the
+/// remaining processing without stripping retained group sources from the live view.
+fn paste_domains_match(
+    current: &hex_project::AudioClipDomain,
+    copied: &hex_project::AudioClipDomain,
+) -> bool {
+    if std::ptr::eq(current, copied) {
+        return true;
+    }
+    if current.events.is_none() && copied.events.is_none() {
+        return current == copied;
+    }
+    let without_events = |domain: &hex_project::AudioClipDomain| {
+        let mut copy = domain.clone();
+        copy.events = None;
+        copy
+    };
+    without_events(current) == without_events(copied)
 }
 
 fn event_paste_fits_view(root: &AudioClipEdit, at: u64, length: u64) -> bool {
