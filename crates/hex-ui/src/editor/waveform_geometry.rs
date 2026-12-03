@@ -15,9 +15,8 @@ use std::{
 };
 
 use super::waveform::{
-    WaveformAmplitudeScale, WaveformVerticalZoom, aggregate_peaks, aggregate_ranges,
-    aggregate_ranges_with_detail, fraction_u64, peak_vertical_bounds,
-    peak_vertical_bounds_with_zoom, timeline_source_ranges_at,
+    WaveformAmplitudeScale, WaveformVerticalZoom, aggregate_peaks, aggregate_ranges_with_detail,
+    fraction_u64, peak_vertical_bounds, peak_vertical_bounds_with_zoom, timeline_source_ranges_at,
 };
 use super::{
     waveform_frame, waveform_overrange,

@@ -90,6 +90,30 @@ impl PreparedMusicalFade {
         super::waveform_frame::merge(&mut values, scale(peaks, gain, self.gain.linear()));
         values
     }
+
+    pub(super) fn rms(
+        &self,
+        projection: &ProjectedOuterAudioFade<'_>,
+        waveform: &CachedWaveform,
+        visible: Range<u64>,
+    ) -> Option<[f32; 2]> {
+        let origin = self.start();
+        let start = visible.start.max(origin);
+        let end = visible.end.min(origin.checked_add(self.clip.duration())?);
+        if start >= end {
+            return None;
+        }
+        let rms = waveform.rms_for_frames(
+            usize::try_from(start - origin).ok()?,
+            usize::try_from(end - origin).ok()?,
+        )?;
+        let gain =
+            (projection.gain_at(start + (end - start - 1) / 2).ok()? * self.gain.linear()).abs();
+        let weight = ((end - start) as f64
+            / visible.end.saturating_sub(visible.start).max(1) as f64)
+            .sqrt() as f32;
+        Some([rms[0] * gain * weight, rms[1] * gain * weight])
+    }
 }
 
 /// Effective rendered shape shared by held, pending and canonical paints.
@@ -208,6 +232,33 @@ impl PreparedFade {
         values
     }
 
+    pub(super) fn clip_range(&self) -> Range<u64> {
+        self.timeline_origin..self.end
+    }
+
+    pub(super) fn fade(&self) -> ClipFade {
+        self.fade
+    }
+
+    pub(super) fn gain(&self) -> ClipGain {
+        self.gain
+    }
+
+    pub(super) fn rms(&self, waveform: &CachedWaveform, visible: Range<u64>) -> Option<[f32; 2]> {
+        let active = self.active(visible.clone())?;
+        if active.is_empty() {
+            return None;
+        }
+        let source = self.source(&active)?;
+        let rms = waveform.rms_for_frames(source.start, source.end)?;
+        let midpoint = active.start + (active.end - active.start - 1) / 2;
+        let gain = (self.fade.gain_at(midpoint) * self.gain.linear()).abs();
+        let weight = ((active.end - active.start) as f64
+            / visible.end.saturating_sub(visible.start).max(1) as f64)
+            .sqrt() as f32;
+        Some([rms[0] * gain * weight, rms[1] * gain * weight])
+    }
+
     pub(super) fn overrange(
         &self,
         waveform: &CachedWaveform,
@@ -315,6 +366,28 @@ impl PreparedExact {
         };
         super::waveform_frame::merge(&mut values, scale(peak, 1.0, gain));
         values
+    }
+
+    pub(super) fn clip_range(&self) -> Range<u64> {
+        self.timeline_origin..self.end
+    }
+
+    pub(super) fn gain(&self) -> ClipGain {
+        self.gain
+    }
+
+    pub(super) fn rms(&self, waveform: &CachedWaveform, visible: Range<u64>) -> Option<[f32; 2]> {
+        let active = self.active(visible.clone())?;
+        if active.is_empty() {
+            return None;
+        }
+        let source = self.source(&active)?;
+        let rms = waveform.rms_for_frames(source.start, source.end)?;
+        let gain = self.gain.linear().abs();
+        let weight = ((active.end - active.start) as f64
+            / visible.end.saturating_sub(visible.start).max(1) as f64)
+            .sqrt() as f32;
+        Some([rms[0] * gain * weight, rms[1] * gain * weight])
     }
 
     pub(super) fn overrange(

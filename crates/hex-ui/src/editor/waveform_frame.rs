@@ -348,20 +348,49 @@ pub(super) fn coarse_peaks_from<'a>(
         &mut dyn FnMut(FrameFadeRange),
     ) -> Result<Option<FrameFadeCoverage>, Invalid>,
 ) -> Option<[CachedPeak; 2]> {
+    coarse_peaks_and_rms_from(source, 0, visit_ranges).map(|(peaks, _)| peaks)
+}
+
+pub(super) fn coarse_peaks_and_rms_from<'a>(
+    source: impl Fn(u64) -> Option<&'a CachedWaveform>,
+    total_frames: u64,
+    visit_ranges: impl FnOnce(
+        &mut dyn FnMut(FrameFadeRange),
+    ) -> Result<Option<FrameFadeCoverage>, Invalid>,
+) -> Option<([CachedPeak; 2], Option<[f32; 2]>)> {
     let mut peaks = None;
     let mut available = true;
+    let mut sum_sq = [0.0_f64; 2];
+    let mut rms_frames = 0.0_f64;
+    let mut has_rms = false;
     let coverage = visit_ranges(&mut |part| {
         let Some(waveform) = source(part.sample.source_id()) else {
             available = false;
             return;
         };
+        let total_gain = part
+            .sample
+            .gains()
+            .into_iter()
+            .fold(1.0_f32, |acc, g| acc * g);
         for range in part.source.into_iter().flatten() {
-            let Some(mut pair) = usize::try_from(range.start).ok().and_then(|start| {
-                aggregate_peaks(waveform, start, usize::try_from(range.end).ok()?)
-            }) else {
+            let (Ok(start), Ok(end)) = (usize::try_from(range.start), usize::try_from(range.end))
+            else {
                 available = false;
                 continue;
             };
+            let Some(mut pair) = aggregate_peaks(waveform, start, end) else {
+                available = false;
+                continue;
+            };
+            if let Some(rms) = waveform.rms_for_frames(start, end) {
+                let w = (end - start) as f64;
+                let g = f64::from(total_gain.abs());
+                sum_sq[0] += (f64::from(rms[0]) * g).powi(2) * w;
+                sum_sq[1] += (f64::from(rms[1]) * g).powi(2) * w;
+                rms_frames += w;
+                has_rms = true;
+            }
             for gain in part.sample.gains() {
                 if gain != 1.0 {
                     for peak in &mut pair {
@@ -380,7 +409,18 @@ pub(super) fn coarse_peaks_from<'a>(
     if coverage.has_silence {
         merge(&mut peaks, ZERO);
     }
-    peaks
+    let rms = if has_rms {
+        let denom = rms_frames.max(total_frames as f64);
+        (denom > 0.0).then(|| {
+            [
+                (sum_sq[0] / denom).sqrt() as f32,
+                (sum_sq[1] / denom).sqrt() as f32,
+            ]
+        })
+    } else {
+        None
+    };
+    peaks.map(|peaks| (peaks, rms))
 }
 
 pub(super) fn overrange(peaks: [CachedPeak; 2]) -> CachedOverrange {
