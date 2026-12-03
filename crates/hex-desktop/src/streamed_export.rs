@@ -130,14 +130,9 @@ pub(super) fn resident_seek_storage_bytes(
     let pages = VerifiedPages::capture_files(
         prepared,
         |key| {
-            sources
-                .files()
-                .iter()
-                .find(|(asset, _)| *asset == key.asset())
-                .map(|(_, file)| file)
-                .ok_or(ExportError::Invalid(
-                    "verified seek source binding is missing",
-                ))
+            sources.file(key.asset()).ok_or(ExportError::Invalid(
+                "verified seek source binding is missing",
+            ))
         },
         sources.repitches().requirements(),
         DerivedCapture::Captured(sources.granulars().requirements()),
@@ -162,10 +157,7 @@ pub(super) fn prepare_resident_seek(
         |key| {
             request
                 .sources()
-                .files()
-                .iter()
-                .find(|(asset, _)| *asset == key.asset())
-                .map(|(_, file)| file)
+                .file(key.asset())
                 .ok_or(ExportError::Invalid(
                     "verified seek source binding is missing",
                 ))

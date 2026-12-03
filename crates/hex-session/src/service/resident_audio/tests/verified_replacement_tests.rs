@@ -310,7 +310,9 @@ fn ordinary_catalog_requires_each_raw_file_binding_exactly_once() {
         }),
         Err(SessionError::Invalid("duplicate ordinary file source"))
     ));
-    assert!(ResidentFileSet::capture(input, catalog).is_ok());
+    let captured = ResidentFileSet::capture(input, catalog).unwrap();
+    assert_eq!(captured.file(a), Some(&first));
+    assert_eq!(captured.file(b), Some(&second));
 }
 
 #[test]
