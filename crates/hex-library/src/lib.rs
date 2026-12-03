@@ -15,7 +15,7 @@ pub mod file_move;
 
 use std::{
     cmp::Ordering,
-    ffi::OsStr,
+    ffi::{OsStr, OsString},
     fs, io,
     path::{Path, PathBuf},
 };
@@ -142,28 +142,29 @@ pub fn scan_directory(directory: impl AsRef<Path>) -> Result<DirectoryListing, S
             source,
         })?;
         enumerated_entries += 1;
-        let path = item.path();
-        let name_os = item.file_name();
-        if is_hidden(&name_os) {
+        let name = item.file_name();
+        if is_hidden(&name) {
             continue;
         }
-        let name = name_os.to_string_lossy().into_owned();
         let file_type = item.file_type().map_err(|source| ScanError::ReadFileType {
-            path: path.clone(),
+            path: item.path(),
             source,
         })?;
+        let extension = Path::new(&name).extension();
         let kind = if file_type.is_dir() {
-            Some(EntryKind::Directory)
-        } else if file_type.is_file() && is_wav(path.extension()) {
-            Some(EntryKind::WaveAudio)
-        } else if file_type.is_file() && is_project(path.extension()) {
-            Some(EntryKind::Project)
+            EntryKind::Directory
+        } else if file_type.is_file() && is_supported_audio_extension(extension) {
+            EntryKind::WaveAudio
+        } else if file_type.is_file() && is_project(extension) {
+            EntryKind::Project
         } else {
-            None
+            continue;
         };
-        if let Some(kind) = kind {
-            entries.push(LibraryEntry { name, path, kind });
-        }
+        entries.push(LibraryEntry {
+            name: display_name(name),
+            path: item.path(),
+            kind,
+        });
     }
 
     sort_entries(&mut entries, false);
@@ -190,13 +191,17 @@ pub fn scan_directory(directory: impl AsRef<Path>) -> Result<DirectoryListing, S
 }
 
 fn is_hidden(name: &OsStr) -> bool {
-    name.to_string_lossy().starts_with('.')
+    name.as_encoded_bytes().starts_with(b".")
+}
+
+fn display_name(name: OsString) -> String {
+    name.into_string()
+        .unwrap_or_else(|name| name.to_string_lossy().into_owned())
 }
 
 /// Supported audio file extensions recognized by folder scans and the sample catalog.
 pub fn is_supported_audio_extension(extension: Option<&OsStr>) -> bool {
-    extension.is_some_and(|extension| {
-        let ext = extension.to_string_lossy();
+    extension.is_some_and(|ext| {
         ext.eq_ignore_ascii_case("wav")
             || ext.eq_ignore_ascii_case("rf64")
             || ext.eq_ignore_ascii_case("bw64")
@@ -212,7 +217,7 @@ fn is_wav(extension: Option<&OsStr>) -> bool {
 }
 
 fn is_project(extension: Option<&OsStr>) -> bool {
-    extension.is_some_and(|extension| extension.to_string_lossy().eq_ignore_ascii_case("hex"))
+    extension.is_some_and(|extension| extension.eq_ignore_ascii_case("hex"))
 }
 
 /// Fold display names once, leaving original names and native paths untouched.
@@ -261,6 +266,24 @@ mod tests {
     use super::{EntryKind, MAX_ENUMERATED_ENTRIES, MAX_RETAINED_ENTRIES, scan_directory};
     use crate::test_temp::TestTempDir;
     use std::fs;
+
+    #[cfg(unix)]
+    #[test]
+    fn native_filename_filters_preserve_ascii_rules_around_non_utf8_bytes() {
+        use std::{ffi::OsStr, os::unix::ffi::OsStrExt, path::Path};
+
+        let name = OsStr::from_bytes(b"MiX\xff.WaV");
+        assert!(!super::is_hidden(name));
+        assert!(super::is_supported_audio_extension(
+            Path::new(name).extension()
+        ));
+        assert_eq!(super::display_name(name.to_owned()), "MiX�.WaV");
+        assert!(super::is_hidden(OsStr::from_bytes(b".\xff.WaV")));
+        assert!(!super::is_supported_audio_extension(Some(
+            OsStr::from_bytes(b"wa\xff")
+        )));
+        assert!(!super::is_project(Some(OsStr::from_bytes(b"he\xff"))));
+    }
 
     struct Fixture(TestTempDir);
 
