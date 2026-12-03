@@ -243,8 +243,11 @@ pub(super) fn original_waveform_event(
         .or_else(|| {
             originals.iter().find(|original| {
                 original.source == event.source
+                    && original.active == event.active
+                    && original.fade == event.fade
                     && original.source_start <= event.source_start
-                    && event.source_start < original.source_start + original.length()
+                    && event.source_start + event.length()
+                        <= original.source_start + original.length()
             })
         })
 }
