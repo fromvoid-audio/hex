@@ -347,7 +347,7 @@ pub(in crate::editor::device_panel) fn render_body(
         );
     } else {
         bottom = bottom.child(theme::text(
-            "double-click to add · hold second click to drag · drag empty space to select",
+            "double-click to add · cmd-drag to add and position · drag empty space to select",
         ));
     }
     let body = bottom;

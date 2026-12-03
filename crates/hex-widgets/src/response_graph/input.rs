@@ -28,12 +28,16 @@ impl ResponseGraph {
             {
                 return;
             }
-            let create_count = if self.marquee_start == MarqueeStart::Blank {
-                2
-            } else {
-                1
-            };
-            let create = self.creation_enabled && event.click_count == create_count;
+            let create = self.creation_enabled
+                && match self.marquee_start {
+                    MarqueeStart::Blank => {
+                        event.click_count == 2
+                            || (event.click_count == 1
+                                && self.creation_drag_enabled
+                                && event.modifiers == Modifiers::command())
+                    }
+                    MarqueeStart::Disabled | MarqueeStart::Shift => event.click_count == 1,
+                };
             let marquee = match self.marquee_start {
                 MarqueeStart::Disabled => false,
                 MarqueeStart::Shift => {

@@ -3,7 +3,8 @@
 //! Selection is view state: `selected` drives the footer controls and a
 //! marquee `group` holds a multi-selection. A blank click clears selection,
 //! a blank drag draws a marquee, and a double-click creates a node. Holding
-//! the second press lets the user position it. Shift-cmd toggles marquee hits.
+//! the second press or Command-dragging blank space creates and positions a node.
+//! Shift-Command toggles marquee hits.
 //! Shift-press on a node adds it to the group. Dragging a grouped
 //! node moves the group as one parameter-snapshot gesture, and removal deletes
 //! the group in one atomic replacement, so one Undo reverts either.

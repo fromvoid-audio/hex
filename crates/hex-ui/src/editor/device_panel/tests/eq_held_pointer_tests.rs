@@ -1558,9 +1558,7 @@ fn eq_review_completed_seek_cancel_reconciles_actual_callback_revision(cx: &mut 
 }
 
 #[gpui::test]
-fn eq_created_node_retains_released_position_through_exact_worker_terminal(
-    cx: &mut TestAppContext,
-) {
+fn eq_command_drag_retains_released_node_through_exact_worker_terminal(cx: &mut TestAppContext) {
     let (handle, editor, _environment, device) = held_node_window(cx);
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.run_until_parked();
@@ -1576,13 +1574,14 @@ fn eq_created_node_retains_released_position_through_exact_worker_terminal(
     });
     let start = plot(&mut visual, device, 0.8, 0.8);
     let end = plot(&mut visual, device, 0.72, 0.75);
-    eq_double_click_down(&mut visual, start);
-    visual.simulate_mouse_move(end, Some(MouseButton::Left), Modifiers::default());
+    let command = Modifiers::command();
+    visual.simulate_mouse_down(start, MouseButton::Left, command);
+    visual.simulate_mouse_move(end, Some(MouseButton::Left), command);
     visual.run_until_parked();
     let held = graph.read_with(&visual, |graph, _| {
         graph.node_position(id).expect("new held node")
     });
-    visual.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_up(end, MouseButton::Left, command);
     // Advance the real keyed stream and hold only its exact Commit reply.
     let deadline = crate::test_wait::hang_deadline();
     let terminal = loop {
@@ -1613,7 +1612,7 @@ fn eq_created_node_retains_released_position_through_exact_worker_terminal(
         }
         assert!(
             std::time::Instant::now() < deadline,
-            "eq_created_node_retains_released_position_through_exact_worker_terminal: hang guard expired"
+            "eq_command_drag_retains_released_node_through_exact_worker_terminal: hang guard expired"
         );
         std::thread::yield_now();
     };
@@ -1655,7 +1654,7 @@ fn eq_created_node_retains_released_position_through_exact_worker_terminal(
 }
 
 #[gpui::test]
-fn eq_new_node_reaches_worker_playback_preview_while_pointer_is_held(cx: &mut TestAppContext) {
+fn eq_command_drag_previews_while_held_and_escape_cancels(cx: &mut TestAppContext) {
     let (handle, editor, _environment, device) = held_node_window(cx);
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.run_until_parked();
@@ -1664,8 +1663,9 @@ fn eq_new_node_reaches_worker_playback_preview_while_pointer_is_held(cx: &mut Te
     });
     let start = plot(&mut visual, device, 0.78, 0.8);
     let end = plot(&mut visual, device, 0.66, 0.75);
-    eq_double_click_down(&mut visual, start);
-    visual.simulate_mouse_move(end, Some(MouseButton::Left), Modifiers::default());
+    let command = Modifiers::command();
+    visual.simulate_mouse_down(start, MouseButton::Left, command);
+    visual.simulate_mouse_move(end, Some(MouseButton::Left), command);
     pump_until(&editor, cx, |view| {
         view.device_panel
             .resident_preview
@@ -1683,7 +1683,7 @@ fn eq_new_node_reaches_worker_playback_preview_while_pointer_is_held(cx: &mut Te
         });
     }
     visual.simulate_keystrokes("escape");
-    visual.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_up(end, MouseButton::Left, command);
     pump_until(&editor, cx, settled);
     editor.read_with(cx, |view, _| {
         assert_eq!(view.state.as_ref().unwrap().project.snapshot(), before);
