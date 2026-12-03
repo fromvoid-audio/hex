@@ -318,16 +318,15 @@ pub(in crate::editor) fn visible_clip_source_span(
     visible: Range<u64>,
     available_frames: usize,
 ) -> Option<(u64, u64)> {
-    let runs = waveform_source::timeline_source_runs_at(
+    let ranges = waveform_source::timeline_source_ranges_at(
         clip,
         timeline_origin,
         visible,
         available_frames,
-        usize::MAX,
-    )?;
+    );
     let mut min_start = usize::MAX;
     let mut max_end = 0usize;
-    for (_, src) in runs {
+    for src in ranges.as_slice() {
         min_start = min_start.min(src.start);
         max_end = max_end.max(src.end);
     }
