@@ -457,7 +457,7 @@ pub use clip::{
     Audio, Clip, PreparedAudioClipView, PreparedAudioPeak, PreparedAudioRepeat, Tempo,
     all_finite_frames,
 };
-pub(crate) use clip::{AudioData, ClipMetadata};
+pub(crate) use clip::{AudioData, ClipMetadata, MusicalRepeat};
 pub use project::{PreparedMasterGain, Project};
 pub use renderer::Renderer;
 pub(crate) use renderer::{RendererRuntime, render_source_generators};

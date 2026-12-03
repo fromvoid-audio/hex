@@ -63,7 +63,7 @@ use std::{
     },
 };
 pub use view::AudioPreviewRoot;
-pub(crate) use view::prepared_frame_repeat_phase;
+pub(crate) use view::shared_loop_plan;
 mod cache_store;
 mod compile_clip;
 mod prepare_audio;

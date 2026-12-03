@@ -48,6 +48,7 @@ impl<'a> AudioRootStorageLedger<'a> {
             fade: _,
             streamed: _,
             sparse,
+            musical_repeat: _,
         } = metadata;
         self.bytes(
             Owner::exclusive(metadata),

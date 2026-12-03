@@ -181,8 +181,9 @@ impl AudioTransformPreparation {
             .ok_or(Invalid("grouped audio dependency missing"))?;
         let tempo = &anchor.root.tempo;
         let projection = AudioViewProjection::new(clip, tempo)?;
-        if (packing.is_none() && clip.duration() > MAX_AUDIO_DOMAIN_FRAMES)
-            || projection.occurrence_count() > 8_192
+        if !root_only
+            && ((packing.is_none() && clip.duration() > MAX_AUDIO_DOMAIN_FRAMES)
+                || projection.occurrence_count() > 8_192)
         {
             return Err(Invalid("grouped audio exceeds bounded placement work"));
         }
@@ -201,23 +202,25 @@ impl AudioTransformPreparation {
         });
         let programs = source_programs(&events.sources, sources)?;
         let work = source_programs::admit_work(&programs, root_length)?;
-        for index in 0..projection.occurrence_count() {
-            if self.cancelled() {
-                return Err(Invalid("audio preparation cancelled"));
-            }
-            let occurrence = projection.occurrence(index)?;
-            if edit.content_view.is_some() {
-                // Directed occurrences address the retained forward base.
-                // Their destination is resolved by copy_frame_content after
-                // reflection and crop, outside this base-frame clock.
-                super::view::validate_copy_lengths(occurrence)?;
-                if occurrence.root_frame_length != edit.domain.clock.length()
-                    || occurrence.root_end > occurrence.root_frame_length
-                {
-                    return Err(Invalid("directed grouped read exceeds its root"));
+        if !root_only {
+            for index in 0..projection.occurrence_count() {
+                if self.cancelled() {
+                    return Err(Invalid("audio preparation cancelled"));
                 }
-            } else {
-                super::view::validate_copy(clip, occurrence)?;
+                let occurrence = projection.occurrence(index)?;
+                if edit.content_view.is_some() {
+                    // Directed occurrences address the retained forward base.
+                    // Their destination is resolved by copy_frame_content after
+                    // reflection and crop, outside this base-frame clock.
+                    super::view::validate_copy_lengths(occurrence)?;
+                    if occurrence.root_frame_length != edit.domain.clock.length()
+                        || occurrence.root_end > occurrence.root_frame_length
+                    {
+                        return Err(Invalid("directed grouped read exceeds its root"));
+                    }
+                } else {
+                    super::view::validate_copy(clip, occurrence)?;
+                }
             }
         }
         // The existing key matcher checks the anchor source. Every remaining
