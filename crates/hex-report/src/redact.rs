@@ -6,7 +6,7 @@
 
 use crate::model::ReportEnvelope;
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64_STANDARD};
-use flate2::{Compression, read::GzDecoder, write::GzEncoder};
+use flate2::{Compression, bufread::GzDecoder, write::GzEncoder};
 use std::{
     env,
     io::{Read, Write},
@@ -150,15 +150,27 @@ pub fn redact_envelope(envelope: &ReportEnvelope, ctx: &RedactionContext) -> Rep
     out.log_gz_base64 = out
         .log_gz_base64
         .as_deref()
-        .and_then(|encoded| redact_gzip_base64(encoded, ctx));
+        .and_then(|encoded| redact_gzip_base64(encoded, ctx, MAX_UNZIPPED_REDACT_BYTES));
     out
 }
 
-fn redact_gzip_base64(encoded: &str, ctx: &RedactionContext) -> Option<String> {
+fn redact_gzip_base64(
+    encoded: &str,
+    ctx: &RedactionContext,
+    max_expanded_bytes: u64,
+) -> Option<String> {
     let gz_bytes = BASE64_STANDARD.decode(encoded).ok()?;
-    let mut decoder = GzDecoder::new(gz_bytes.as_slice()).take(MAX_UNZIPPED_REDACT_BYTES);
+    // Hex writes one gzip member. Read through its footer before attaching it.
+    let mut decoder = GzDecoder::new(gz_bytes.as_slice());
     let mut raw = Vec::new();
-    decoder.read_to_end(&mut raw).ok()?;
+    let expanded = decoder
+        .by_ref()
+        .take(max_expanded_bytes.saturating_add(1))
+        .read_to_end(&mut raw)
+        .ok()?;
+    if expanded as u64 > max_expanded_bytes || !decoder.get_ref().is_empty() {
+        return None;
+    }
     let text = String::from_utf8_lossy(&raw);
     let redacted = redact_text(&text, ctx);
     let mut encoder = GzEncoder::new(Vec::new(), Compression::fast());
@@ -444,6 +456,34 @@ mod tests {
             scrubbed.contains("malice"),
             "must not mangle embedded substrings"
         );
+    }
+
+    #[test]
+    fn gzip_redaction_requires_a_complete_valid_stream_within_the_limit() {
+        let plain = b"example log\n";
+        let mut encoder = GzEncoder::new(Vec::new(), Compression::fast());
+        encoder.write_all(plain).unwrap();
+        let mut gz = encoder.finish().unwrap();
+        let ctx = RedactionContext::default();
+        let encoded = BASE64_STANDARD.encode(&gz);
+        let limit = plain.len() as u64;
+        let result = redact_gzip_base64(&encoded, &ctx, limit).unwrap();
+        let bytes = BASE64_STANDARD.decode(result).unwrap();
+        let mut text = String::new();
+        GzDecoder::new(bytes.as_slice())
+            .read_to_string(&mut text)
+            .unwrap();
+        assert_eq!(text.as_bytes(), plain);
+        assert!(redact_gzip_base64(&encoded, &ctx, limit - 1).is_none());
+
+        let mut trailing = gz.clone();
+        trailing.extend_from_slice(b"broken trailer");
+        assert!(redact_gzip_base64(&BASE64_STANDARD.encode(trailing), &ctx, limit).is_none());
+
+        // The first four bytes of the eight-byte gzip footer hold its CRC32.
+        let footer = gz.len() - 8;
+        gz[footer] ^= 1;
+        assert!(redact_gzip_base64(&BASE64_STANDARD.encode(gz), &ctx, limit).is_none());
     }
 
     #[test]
