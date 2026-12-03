@@ -178,6 +178,7 @@ impl PreparedSessionInventory {
                 .iter()
                 .map(|track| (track.id, SessionWorkEnvelope::default())),
         );
+        tracks.sort_unstable_by_key(|&(id, _)| id);
         for clip in self.activity_midi_clips() {
             let source = clip
                 .source
@@ -192,11 +193,11 @@ impl PreparedSessionInventory {
             } else {
                 SessionWorkEnvelope::default()
             };
-            let track = tracks
-                .iter_mut()
-                .find(|(id, _)| *id == clip.track)
-                .ok_or(crate::Invalid("section midi track is unavailable"))?;
-            track.1 = track.1.component_max(work);
+            let index = tracks
+                .binary_search_by_key(&clip.track, |&(id, _)| id)
+                .map_err(|_| crate::Invalid("section midi track is unavailable"))?;
+            let track_work = &mut tracks[index].1;
+            *track_work = track_work.component_max(work);
             entries.push(Entry {
                 track: clip.track,
                 clip: clip.id,
@@ -233,9 +234,8 @@ impl PreparedSessionInventory {
 impl PreparedSessionMidiAdmission {
     pub(crate) fn track_voice_envelope(&self, track: TrackId) -> usize {
         self.tracks
-            .iter()
-            .find(|(id, _)| *id == track)
-            .map_or(0, |(_, work)| work.active_voices)
+            .binary_search_by_key(&track, |&(id, _)| id)
+            .map_or(0, |index| self.tracks[index].1.active_voices)
     }
 
     pub(crate) fn retained_bytes(&self) -> Option<usize> {
