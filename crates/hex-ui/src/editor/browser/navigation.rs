@@ -427,6 +427,7 @@ impl EditorView {
         catalog: hex_library::catalog::SampleCatalog,
     ) -> bool {
         let settled = !self.browser.samples.history_loading();
+        self.browser.samples.loaded = true;
         self.browser.samples.replace(catalog);
         settled
     }

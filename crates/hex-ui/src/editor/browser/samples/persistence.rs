@@ -11,6 +11,26 @@ use std::{
     },
 };
 
+/// Rebuilding is safe only after the refused input has been kept aside.
+pub(super) fn load_for_scan(path: &Path) -> io::Result<SampleCatalog> {
+    match SampleCatalog::load(path) {
+        Err(err)
+            if matches!(
+                err.kind(),
+                io::ErrorKind::InvalidData | io::ErrorKind::UnexpectedEof
+            ) =>
+        {
+            SampleCatalog::preserve_corrupt(path).map_err(|error| {
+                io::Error::other(format!(
+                    "could not preserve invalid sample database · {error}"
+                ))
+            })?;
+            Ok(SampleCatalog::default())
+        }
+        result => result,
+    }
+}
+
 #[derive(Default)]
 pub(super) struct CatalogWrites {
     reserved: u64,
@@ -61,6 +81,21 @@ impl CatalogWrite {
 mod tests {
     use super::*;
     use crate::test_temp::TestTempDir;
+
+    #[test]
+    fn catalog_startup_distinguishes_truncated_bytes_from_an_unreadable_directory() {
+        let directory = TestTempDir::new("catalog-bootstrap");
+        let database = directory.path().join("samples.db");
+        let backup = directory.path().join("samples.db.corrupt");
+        std::fs::create_dir(&database).unwrap();
+        assert!(load_for_scan(&database).is_err());
+        assert!(database.is_dir() && !backup.exists());
+        std::fs::remove_dir(&database).unwrap();
+        std::fs::write(&database, b"hex").unwrap();
+        assert!(load_for_scan(&database).unwrap().entries().is_empty());
+        assert_eq!(std::fs::read(backup).unwrap(), b"hex");
+        assert!(!database.exists());
+    }
 
     #[test]
     fn only_a_successful_publication_supersedes_earlier_catalog_snapshots() {
