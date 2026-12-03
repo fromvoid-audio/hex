@@ -703,6 +703,66 @@ fn copied_compressor_keeps_an_external_key_and_remaps_a_copied_key_track() {
 }
 
 #[test]
+fn pasting_a_cut_key_track_restores_only_unassigned_external_sidechains() {
+    let (project, [key, owner, _]) = fixture();
+    let mut editor = Editor::new(project, 8).unwrap();
+    let state = hex_lattice_contract::NativeDeviceState::new(
+        hex_lattice_contract::DeviceTypeId::from_static("hex.gate"),
+        1,
+        vec![1],
+    )
+    .unwrap();
+    let Created::Device(device) = editor
+        .execute(Command::InsertDevice {
+            track: owner,
+            before: None,
+            state,
+        })
+        .unwrap()
+    else {
+        panic!("gate")
+    };
+    editor
+        .execute(Command::SetSidechain {
+            device,
+            source: Some(key),
+        })
+        .unwrap();
+    let selected = TrackSelectionIds::new(&[key]).unwrap();
+    let clipboard = Arc::new(editor.project().capture_tracks(&selected, false).unwrap());
+    let paste = Command::PasteTracks {
+        clipboard,
+        destination: crate::TrackDestination {
+            parent_group: None,
+            before: None,
+        },
+    };
+    editor.execute(paste.clone()).unwrap();
+    assert_eq!(editor.project().sidechains()[0].source, key);
+    assert!(editor.undo());
+    editor.execute(Command::RemoveTrack(key)).unwrap();
+    assert!(editor.project().sidechains().is_empty());
+    let Created::Tracks { first, .. } = editor.execute(paste.clone()).unwrap() else {
+        panic!("paste")
+    };
+    assert_eq!(
+        editor.project().sidechains(),
+        &[crate::SidechainRoute {
+            device,
+            source: first
+        }]
+    );
+    editor.execute(paste).unwrap();
+    assert_eq!(
+        editor.project().sidechains(),
+        &[crate::SidechainRoute {
+            device,
+            source: first
+        }]
+    );
+}
+
+#[test]
 fn setup_only_clipboard_checks_media_referenced_only_by_inactive_device_state() {
     let (mut p, [_, b, _]) = fixture();
     let selection = TrackSelectionIds::new(&[b]).unwrap();
