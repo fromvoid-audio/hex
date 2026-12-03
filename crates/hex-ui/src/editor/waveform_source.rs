@@ -474,6 +474,21 @@ mod tests {
     }
 
     #[test]
+    fn waveform_detail_span_covers_partial_and_repeated_source_cycles() {
+        use super::super::waveform_detail_cache::visible_clip_source_span;
+        let c = clip(100, 262_144, 10, 4, true);
+        for (timeline, expected) in [
+            (0..99, None),
+            (100..101, Some((10, 11))),
+            (102..105, Some((10, 14))),
+            (100..262_244, Some((10, 14))),
+        ] {
+            assert_eq!(visible_clip_source_span(&c, 100, timeline, 32), expected);
+        }
+        assert_eq!(visible_clip_source_span(&c, 100, 100..109, 13), None);
+    }
+
+    #[test]
     fn source_runs_keep_each_trimmed_loop_occurrence_and_timeline_position() {
         let clip = trimmed_loop_after_left_trim();
         let runs = timeline_source_runs_at(&clip, clip.start(), 99..113, 32, 12)
