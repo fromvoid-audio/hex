@@ -195,13 +195,30 @@ pub(super) fn prepare_runtime_with_inputs(
         } else {
             revision.arrangement_export_requires_preroll()
         };
-    if replay && start > hex_engine::MAX_ARRANGEMENT_PREROLL_FRAMES {
+    // Skip dead leading silence before the earliest compiled clip or MIDI
+    // event so late-timeline single-clip/track bounces do not render minutes of
+    // silence or fail on the preroll ceiling. Legacy control-sampler exports
+    // refuse nonzero Seek and continue replaying from frame 0.
+    let preroll_origin = if replay && !revision.requires_control_sampler_sources() {
+        revision
+            .arrangement_earliest_content_frame()
+            .map_or(0, |earliest| earliest.min(start))
+    } else {
+        0
+    };
+    let preroll_frames = if replay {
+        start.saturating_sub(preroll_origin)
+    } else {
+        0
+    };
+    let max_preroll = crate::max_export_preroll_frames(revision.arrangement().sample_rate());
+    if preroll_frames > max_preroll {
         return Err(ExportError::Invalid(
             "export preroll exceeds its frame budget",
         ));
     }
     control.total.store(
-        (if replay { start } else { 0 })
+        preroll_frames
             .checked_add(frames)
             .ok_or(ExportError::Invalid("frame range overflows"))?,
         Ordering::Release,
@@ -210,16 +227,17 @@ pub(super) fn prepare_runtime_with_inputs(
     // stays in the engine, and factories mint leases only on this control thread.
     let mut playback =
         Box::new(constructor(revision, resources, frames).map_err(ExportError::SessionRender)?);
-    if !replay && start != 0 {
+    let seek_to = if replay { preroll_origin } else { start };
+    if seek_to != 0 {
         playback
-            .apply(SessionPlaybackCommand::Seek(start))
+            .apply(SessionPlaybackCommand::Seek(seek_to))
             .map_err(ExportError::SessionRender)?;
     }
     playback
         .apply(SessionPlaybackCommand::Play)
         .map_err(ExportError::SessionRender)?;
     playback.enable_offline_direct_commit();
-    let mut remaining = if replay { start } else { 0 };
+    let mut remaining = preroll_frames;
     let mut block = [[0.0; 2]; FRAMES_PER_BLOCK];
     while remaining > 0 {
         control.check()?;
