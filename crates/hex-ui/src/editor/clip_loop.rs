@@ -18,6 +18,12 @@ pub(super) struct State {
     audio_bounds: Option<gpui::Bounds<gpui::Pixels>>,
 }
 impl State {
+    pub(super) fn has_pending(&self) -> bool {
+        self.pending.is_some()
+    }
+    pub(super) fn audio_bounds(&self) -> Option<gpui::Bounds<gpui::Pixels>> {
+        self.audio_bounds
+    }
     pub(super) fn retire_deferred_play_start(&mut self) {
         if self.pending.as_ref().is_some_and(|pending| {
             pending.receipt.is_queued()
@@ -321,6 +327,41 @@ impl EditorView {
             _ => None,
         }
     }
+    pub(super) fn commit_midi_clip_scope_range(
+        &mut self,
+        clip: ClipId,
+        start: hex_project::BeatTime,
+        end: hex_project::BeatTime,
+        looping: bool,
+    ) {
+        let Some(state) = self.state.as_ref() else {
+            return;
+        };
+        let Some(clip_item) = state.project.midi_clip(clip) else {
+            return;
+        };
+        let preview = match clip_item.with_scope_range(start, end, looping) {
+            Ok(preview) => preview,
+            Err(error) => {
+                self.error = Some(error.to_string().into());
+                return;
+            }
+        };
+        let displayed = SourceValues::from_clip(&preview);
+        let operation = hex_project::MidiViewResizeOperation::ScopeRange {
+            start,
+            end,
+            looping,
+        };
+        self.commit_midi_clip_command(
+            clip,
+            displayed,
+            Some(preview),
+            MidiEdit::Resize(operation),
+            Command::ResizeMidiClipView { clip, operation },
+        );
+    }
+
     pub(super) fn commit_midi_clip_loop(&mut self, clip: ClipId, values: SourceValues) {
         if self.edit_pending() || self.audio_detail.clip_loop.pending.is_some() {
             return;

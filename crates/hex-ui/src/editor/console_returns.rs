@@ -229,23 +229,25 @@ impl EditorView {
             return None;
         }
         let state = self.state.clone()?;
-        let mut bank = div()
-            .id("console-return-bank")
-            .debug_selector(|| "console-return-bank".into())
-            .absolute()
-            .right(px(scene_width))
-            .top_0()
-            .bottom_0()
-            .w(px(page.width()))
-            .flex()
-            .bg(rgb(theme::color(theme::PaletteRole::Background)));
-        for track in state
+        let show_io = self.session_grid.mixer_show_io;
+        let show_sends = self.console_mixer_shows_sends(page.range.len(), cx);
+        let fader_height = self.console_mixer_fader_height();
+        let meter_height = hex_ui_model::console_mixer_layout::meter_travel_height(fader_height);
+        let border = theme::control_style().border;
+        let surface = theme::color(theme::PaletteRole::Surface);
+        let muted_color = theme::color(theme::PaletteRole::Muted);
+        let mut columns = div().flex_1().min_h_0().flex();
+        for (offset, track) in state
             .project
             .return_tracks()
             .get(page.range.clone())
             .unwrap_or_default()
+            .iter()
+            .enumerate()
         {
             let id = track.id();
+            let return_index = page.range.start + offset;
+            let letter = char::from(b'a' + (return_index.min(25) as u8)).to_string();
             let captured = page.clone();
             let selected = self.session_grid.focused_return == Some(id);
             let context_page = page.clone();
@@ -264,7 +266,7 @@ impl EditorView {
                 .items_center()
                 .text_size(px(11.0))
                 .border_b_1()
-                .border_color(rgb(theme::control_style().border))
+                .border_color(rgb(border))
                 .bg(rgb(theme::color(if selected {
                     theme::PaletteRole::Raised
                 } else {
@@ -305,7 +307,7 @@ impl EditorView {
             let (fill, text) = super::track_gain::activator_colors(!muted);
             let captured = page.clone();
             let mute = toggle_button_with_style(
-                "on",
+                "",
                 if muted {
                     "activate return"
                 } else {
@@ -315,11 +317,13 @@ impl EditorView {
                 theme::action_style().with_state_colors(fill, text),
             )
             .debug_selector(move || format!("console-return-mute-{}", id.value()))
-            .w(px(24.0))
-            .h(px(14.0))
+            .w(px(22.0))
+            .h(px(16.0))
             .rounded(px(2.0))
             .border_1()
-            .border_color(rgb(theme::control_style().border))
+            .border_color(rgb(border))
+            .text_size(px(9.5))
+            .child(theme::text(letter))
             .on_click(cx.listener(move |view, _, window, cx| {
                 cx.stop_propagation();
                 if frame.current(view, window)
@@ -336,17 +340,25 @@ impl EditorView {
                     cx.notify();
                 }
             }));
-            let gain = self.return_volume(track, cx);
-            let controls = div()
-                .flex_1()
-                .min_w_0()
+            let fader = self.return_volume_fader(track, cx);
+            let peak = self.peak_readout_slot_or_inline(
+                super::playback_subviews::PeakReadoutTarget::Return(id),
+                24.0,
+            );
+            let left_col = div()
+                .w(px(24.0))
+                .h_full()
+                .flex_shrink_0()
                 .flex()
                 .flex_col()
-                .gap(px(4.0))
-                .child(div().h(px(18.0)).flex_shrink_0().flex().child(gain))
+                .justify_between()
+                .items_center()
+                .child(peak)
                 .child(
                     div()
                         .flex()
+                        .flex_col()
+                        .items_center()
                         .gap(px(3.0))
                         .child(mute)
                         .child(self.sample_arm_button(
@@ -356,38 +368,134 @@ impl EditorView {
                             cx,
                         )),
                 );
-            let mixer = div()
-                .debug_selector(move || format!("console-return-mixer-{}", id.value()))
-                .h(px(super::console_mixer::height(page.range.len())))
+            let right_col = div()
+                .h_full()
                 .flex_shrink_0()
                 .flex()
-                .items_end()
-                .pb(px(6.0))
-                .px(px(6.0))
-                .gap(px(6.0))
-                .border_t_1()
-                .border_color(rgb(theme::control_style().border))
-                .bg(rgb(theme::color(theme::PaletteRole::Surface)))
-                .child(controls)
-                .children([self.meter_slot_or_inline(
-                    super::playback_subviews::MeterTarget::Return { id, height: 50.0 },
-                )]);
-            bank = bank.child(
-                div()
-                    .debug_selector(move || format!("console-return-column-{}", id.value()))
-                    .w(px(COLUMN_WIDTH))
-                    .h_full()
-                    .flex_shrink_0()
-                    .flex()
-                    .flex_col()
-                    .border_l_1()
-                    .border_color(rgb(theme::control_style().border))
-                    .child(header)
-                    .child(div().flex_1().min_h_0())
-                    .child(mixer),
-            );
+                .items_start()
+                .gap(px(1.0))
+                .child(fader)
+                .child(
+                    div()
+                        .pt(px(hex_ui_model::console_mixer_layout::meter_top_offset()))
+                        .flex_shrink_0()
+                        .flex()
+                        .items_start()
+                        .gap(px(1.0))
+                        .child(self.meter_slot_or_inline(
+                            super::playback_subviews::MeterTarget::ConsoleReturn {
+                                id,
+                                height: meter_height,
+                            },
+                        ))
+                        .child(super::console_mixer::db_scale_ruler(meter_height, 14.0)),
+                );
+            let mixer = div()
+                .debug_selector(move || format!("console-return-mixer-{}", id.value()))
+                .h(px(fader_height))
+                .flex_shrink_0()
+                .flex()
+                .flex_col()
+                .bg(rgb(surface))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .w_full()
+                        .px(px(3.0))
+                        .pt(px(
+                            hex_ui_model::console_mixer_layout::FADER_SECTION_TOP_PAD,
+                        ))
+                        .pb(px(
+                            hex_ui_model::console_mixer_layout::FADER_SECTION_BOTTOM_PAD,
+                        ))
+                        .flex()
+                        .gap(px(2.0))
+                        .child(left_col)
+                        .child(right_col),
+                )
+                .child(
+                    div()
+                        .w_full()
+                        .h(px(
+                            hex_ui_model::console_mixer_layout::BOTTOM_COLOR_BAR_HEIGHT,
+                        ))
+                        .flex_shrink_0()
+                        .bg(rgb(theme::color(theme::PaletteRole::Secondary))),
+                );
+            let mut col = div()
+                .debug_selector(move || format!("console-return-column-{}", id.value()))
+                .w(px(COLUMN_WIDTH))
+                .h_full()
+                .flex_shrink_0()
+                .flex()
+                .flex_col()
+                .border_l_1()
+                .border_color(rgb(border))
+                .child(header)
+                .child(div().flex_1().min_h_0());
+            if show_io {
+                col = col.child(
+                    div()
+                        .w_full()
+                        .h(px(hex_ui_model::console_mixer_layout::IO_SECTION_HEIGHT))
+                        .flex_shrink_0()
+                        .px(px(4.0))
+                        .py(px(4.0))
+                        .flex()
+                        .flex_col()
+                        .justify_end()
+                        .border_t_1()
+                        .border_color(rgb(border))
+                        .bg(rgb(surface))
+                        .text_size(px(8.5))
+                        .text_color(rgb(muted_color))
+                        .child(theme::text("out: main")),
+                );
+            }
+            if show_sends {
+                col = col.child(
+                    div()
+                        .w_full()
+                        .h(px(hex_ui_model::console_mixer_layout::SENDS_SECTION_HEIGHT))
+                        .flex_shrink_0()
+                        .border_t_1()
+                        .border_color(rgb(border))
+                        .bg(rgb(surface)),
+                );
+            }
+            col = col
+                .child(
+                    div()
+                        .w_full()
+                        .h(px(hex_ui_model::console_mixer_layout::RESIZE_HANDLE_HEIGHT))
+                        .flex_shrink_0()
+                        .child(self.console_mixer_resize_handle(
+                            if offset == 0 {
+                                "console-return-mixer-resize-0"
+                            } else {
+                                "console-return-mixer-resize-1"
+                            },
+                            cx,
+                        )),
+                )
+                .child(mixer);
+            columns = columns.child(col);
         }
-        Some(bank)
+        Some(
+            div()
+                .id("console-return-bank")
+                .debug_selector(|| "console-return-bank".into())
+                .absolute()
+                .right(px(scene_width))
+                .top_0()
+                .bottom_0()
+                .w(px(page.width()))
+                .flex()
+                .flex_col()
+                .bg(rgb(theme::color(theme::PaletteRole::Background)))
+                .child(columns),
+        )
     }
 }
 

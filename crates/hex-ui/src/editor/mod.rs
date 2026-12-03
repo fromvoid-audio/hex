@@ -185,6 +185,7 @@ mod arrangement_clip_index;
 mod arrangement_map;
 mod clip_title_cache;
 mod console_mixer;
+mod console_mixer_resize;
 mod console_returns;
 mod frame_timing;
 mod group_overview;
@@ -224,6 +225,7 @@ mod project_directory;
 mod project_rate_settings;
 mod project_recovery;
 mod project_spectrum;
+mod recent_devices;
 mod recent_projects;
 mod record_mode;
 mod recovery;
@@ -238,6 +240,7 @@ mod rendered_test_fixture;
 mod return_tracks;
 mod routing_controls;
 mod sample_recorder;
+mod scope_bounds;
 #[cfg(feature = "ui-test-support")]
 pub(crate) use device_panel::operator_focus_fixture::exercise as operator_focus_fixture;
 #[cfg(feature = "ui-test-support")]
@@ -437,6 +440,7 @@ actions!(
         BrowserRandomSampleInContext,
         BrowserCollapseFolder,
         BrowserEscape,
+        ToggleMute,
         ToggleSolo,
         ToggleRollingRecorderIsolation,
         KeepRollingAudioCapture,
@@ -506,6 +510,8 @@ actions!(
         MakeClipUnique,
         SplitClip,
         LoopSelection,
+        SetScopeStart,
+        SetScopeEnd,
         BounceToNewTracks,
         BounceAndMuteSources,
         BounceMixedRange,
@@ -525,6 +531,7 @@ actions!(
         AddMidiClip,
         RemoveTrack,
         RemoveHeaderTracks,
+        SelectAllHeaderTracks,
         SelectAllMidiNotes,
         ToggleMidiDrawMode,
         CaptureMidi,

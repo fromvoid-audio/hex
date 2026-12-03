@@ -1,7 +1,8 @@
 //! Typed header focus and one bounded text draft over canonical name/tag edits.
 //! Existing draft barriers, cancellation and open finalization own both text domains.
 use super::{
-    CancelTrackName, CommitTrackName, EditorView, RemoveHeaderTracks, RenameTrack, browser_input,
+    CancelTrackName, CommitTrackName, EditorView, RemoveHeaderTracks, RenameTrack,
+    SelectAllHeaderTracks, browser_input,
 };
 use crate::theme;
 use gpui::{
@@ -136,6 +137,13 @@ pub(super) fn bind_keys(cx: &mut App) {
             RemoveHeaderTracks,
             Some("hex_track_header && !hex_text_editing"),
         ),
+        KeyBinding::new(
+            "cmd-a",
+            SelectAllHeaderTracks,
+            Some(
+                "hex_track_header && !hex_text_editing && !hex_text_input && !hex_numeric_control",
+            ),
+        ),
         KeyBinding::new("enter", CommitTrackName, Some("hex_track_name")),
         KeyBinding::new("escape", CancelTrackName, Some("hex_track_name")),
     ]);
@@ -171,6 +179,52 @@ impl EditorView {
         {
             self.duplicate_intent.cancel_chain();
         }
+        true
+    }
+
+    /// Select all visible track headers when a track header is focused and selected.
+    pub(super) fn select_all_header_tracks(&mut self, window: &Window) -> bool {
+        let Some(Target::Track(focused)) = self.focused_header_target(window) else {
+            return false;
+        };
+        if self.selected_track_ids().is_empty() {
+            return false;
+        }
+        if super::device_panel::source_sampler_edit_active(self) {
+            self.error = Some("finish the sampler edit before changing the source view".into());
+            return true;
+        }
+        self.reconcile_arrangement_focus();
+        let Some(state) = self.state.as_ref() else {
+            return false;
+        };
+        let visible_indices = match self.mode {
+            super::EditorMode::Arrangement => &self.arrangement_focus.projection.indices,
+            super::EditorMode::Session => &self.arrangement_focus.projection.console_indices,
+        };
+        let ids: Vec<TrackId> = visible_indices
+            .iter()
+            .filter_map(|&index| state.project.tracks().get(index).map(|track| track.id()))
+            .collect();
+        if ids.is_empty() {
+            return false;
+        }
+        self.advance_selection_intent();
+        self.duplicate_intent.cancel_chain();
+        self.track_selection.replace(&ids);
+        let primary = ids
+            .iter()
+            .copied()
+            .find(|id| *id == focused)
+            .unwrap_or(ids[0]);
+        self.selected_track = Some(primary);
+        self.arrangement_focus.observe_active_track(Some(primary));
+        self.session_grid.focused_return = None;
+        self.session_grid.selected_cell = None;
+        self.session_grid.selected_scene = None;
+        self.selected_clip = None;
+        self.midi_editor.selection.clear();
+        self.update_track_selection_status();
         true
     }
 

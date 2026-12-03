@@ -28,6 +28,11 @@ pub(super) fn bind_editor_keys(cx: &mut App) {
         KeyBinding::new("escape", ThemeSettingsEscape, Some("hex_theme_settings")),
         KeyBinding::new("s", ToggleSolo, Some(EDITOR_PRINTABLE_KEY_CONTEXT)),
         KeyBinding::new("shift-s", AdditiveSolo, Some(EDITOR_PRINTABLE_KEY_CONTEXT)),
+        KeyBinding::new(
+            "\\",
+            ToggleMute,
+            Some("hex_editor && !hex_text_editing && !hex_text_input && !hex_numeric_control"),
+        ),
         KeyBinding::new("cmd-shift-i", ToggleRollingRecorderIsolation, Some("hex_editor")),
         KeyBinding::new("cmd-shift-k", KeepRollingAudioCapture, Some("hex_editor")),
         KeyBinding::new("up", PreviousTrack, Some("hex_editor")),
@@ -162,6 +167,16 @@ pub(super) fn bind_editor_keys(cx: &mut App) {
             Some("hex_editor && !hex_text_editing && !hex_arrangement_sections"),
         ),
         KeyBinding::new("w", LoopSelection, Some(EDITOR_PRINTABLE_KEY_CONTEXT)),
+        KeyBinding::new(
+            "[",
+            SetScopeStart,
+            Some("hex_editor && !hex_text_editing && !hex_text_input && !hex_numeric_control"),
+        ),
+        KeyBinding::new(
+            "]",
+            SetScopeEnd,
+            Some("hex_editor && !hex_text_editing && !hex_text_input && !hex_numeric_control"),
+        ),
         KeyBinding::new("cmd-=", ZoomIn, Some("hex_editor")),
         KeyBinding::new(
             "+",

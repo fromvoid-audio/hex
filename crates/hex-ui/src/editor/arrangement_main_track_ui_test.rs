@@ -292,8 +292,9 @@ fn main_gain_slider_composes_with_lane_selection_in_both_views(cx: &mut TestAppC
     visual.run_until_parked();
     let session_gain = visual
         .debug_bounds("main-volume-slider")
-        .expect("Console shares the Main slider");
-    assert_eq!(session_gain.size.height, slider.size.height);
+        .expect("Console shares the Main fader");
+    assert!(session_gain.size.height > slider.size.height);
+    assert!(visual.debug_bounds("main-volume-slider-thumb").is_some());
     assert!(visual.debug_bounds("main-gain-up").is_none());
 }
 

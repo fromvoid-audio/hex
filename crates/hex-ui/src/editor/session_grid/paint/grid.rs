@@ -389,6 +389,14 @@ impl EditorView {
         } else {
             Some("audio updating")
         };
+        let body_height_cell = std::rc::Rc::clone(&self.session_grid.console_body_height);
+        let measured_body_height = body_height_cell.get();
+        let sections_above = self.console_mixer_sections_above_fader(return_page.range.len(), cx);
+        self.session_grid.mixer_resize.update_max_height(
+            measured_body_height,
+            TRACK_HEADER_HEIGHT,
+            sections_above,
+        );
         let body = div()
             .relative()
             .flex_1()
@@ -396,6 +404,19 @@ impl EditorView {
             .min_h_0()
             .flex()
             .flex_col()
+            .child(
+                gpui::canvas(
+                    move |bounds, _, _| {
+                        let height = f32::from(bounds.size.height);
+                        if height.is_finite() && height > 0.0 {
+                            body_height_cell.set(height);
+                        }
+                    },
+                    |_, _, _, _| (),
+                )
+                .absolute()
+                .inset_0(),
+            )
             .child(
                 div()
                     .w_full()

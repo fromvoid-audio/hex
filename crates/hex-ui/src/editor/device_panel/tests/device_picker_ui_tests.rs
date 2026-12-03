@@ -12,7 +12,7 @@ fn native_picker_search_clear_keyboard_cancel_and_one_insertion(cx: &mut TestApp
     let (service, state, track, _, _, _) = actor_utility_fixture();
     let (handle, editor) = actor_editor_window(cx, service, state, track);
     let mut visual = VisualTestContext::from_window(handle, cx);
-    for dimensions in [(880.0, 540.0), (1440.0, 800.0)] {
+    for (iteration, dimensions) in [(880.0, 540.0), (1440.0, 800.0)].into_iter().enumerate() {
         visual.simulate_resize(size(px(dimensions.0), px(dimensions.1)));
         visual.run_until_parked();
         let original = editor.read_with(&visual, |view, _| {
@@ -53,7 +53,7 @@ fn native_picker_search_clear_keyboard_cancel_and_one_insertion(cx: &mut TestApp
         visual.simulate_keystrokes("down");
         visual.simulate_keystrokes("up");
         visual.run_until_parked();
-        let first_row =
+        let first_row = if iteration == 0 {
             hex_engine::native_device_catalog_for_class(NativeDeviceClass::MidiProcessor)
                 .ok()
                 .and_then(|mut entries| (!entries.is_empty()).then(|| entries.remove(0)))
@@ -62,7 +62,10 @@ fn native_picker_search_clear_keyboard_cancel_and_one_insertion(cx: &mut TestApp
                         format!("add-native-midi-{}", entry.type_id.as_str().unwrap())
                             .into_boxed_str(),
                     )
-                });
+                })
+        } else {
+            "device-picker-recent-0"
+        };
         assert_eq!(
             visual.rendered_background(first_row),
             Some(gpui::rgb(crate::theme::color(crate::theme::PaletteRole::Primary)).into())
@@ -543,4 +546,201 @@ fn device_picker_lists_filters_gates_and_dispatches_discovered_vst3_plugins(
         );
         assert_eq!(pending.proposal.before, Some(first_effect));
     });
+}
+
+#[gpui::test]
+fn device_picker_shows_ten_global_recent_devices_filters_by_owner_and_persists(
+    cx: &mut TestAppContext,
+) {
+    cx.update(crate::editor::bind_editor_keys);
+    cx.update(hex_widgets::bind_text_input_keys);
+    let (service, state, track, _, _, _) = actor_utility_fixture();
+    let (handle, editor) = actor_editor_window(cx, service, state, track);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(1440.0), px(800.0)));
+    let wait_recent_io = |editor: &Entity<EditorView>, visual: &mut VisualTestContext| {
+        let until = crate::test_wait::hang_deadline();
+        loop {
+            visual.run_until_parked();
+            if editor.read_with(&*visual, |view, _| view.settings.recent_devices.io_idle()) {
+                return;
+            }
+            assert!(
+                std::time::Instant::now() < until,
+                "recent devices io did not settle"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    };
+    wait_recent_io(&editor, &mut visual);
+
+    // Initially no recent section is shown.
+    click(&mut visual, "device-add-toggle");
+    assert!(
+        visual
+            .debug_bounds("device-picker-recent-section")
+            .is_none()
+    );
+    visual.simulate_keystrokes("escape");
+    visual.run_until_parked();
+
+    // Insert 3 devices through the `+` modal (effect, effect, instrument).
+    for query in ["hex.delay", "hex.eq", "hex.instrument.fm4"] {
+        click(&mut visual, "device-add-toggle");
+        visual.simulate_input(query);
+        visual.run_until_parked();
+        visual.simulate_keystrokes("enter");
+        pump_until(&editor, &mut visual, |view| !view.edit_pending());
+        wait_recent_io(&editor, &mut visual);
+    }
+
+    let expected_first_three = [
+        hex_preferences::RecentDevice::Native {
+            type_id: "hex.instrument.fm4".into(),
+        },
+        hex_preferences::RecentDevice::Native {
+            type_id: "hex.eq".into(),
+        },
+        hex_preferences::RecentDevice::Native {
+            type_id: "hex.delay".into(),
+        },
+    ];
+    let recent_path = editor.read_with(&visual, |view, _| {
+        assert_eq!(
+            view.settings.recent_devices.devices.devices(),
+            expected_first_three
+        );
+        view.settings.recent_devices.test_path().to_owned()
+    });
+    assert_eq!(
+        hex_preferences::load_recent_devices(&recent_path)
+            .unwrap()
+            .devices(),
+        expected_first_three,
+        "recent devices must persist globally to recent-devices.json"
+    );
+
+    // Track picker shows the `recent` section when query is empty, hides it while searching.
+    click(&mut visual, "device-add-toggle");
+    assert!(
+        visual
+            .debug_bounds("device-picker-recent-section")
+            .is_some()
+    );
+    assert!(visual.debug_bounds("device-picker-all-section").is_some());
+    assert!(visual.debug_bounds("device-picker-recent-0").is_some());
+    assert!(visual.debug_bounds("device-picker-recent-1").is_some());
+    assert!(visual.debug_bounds("device-picker-recent-2").is_some());
+    assert!(visual.debug_bounds("device-picker-recent-3").is_none());
+    visual.simulate_input("delay");
+    visual.run_until_parked();
+    assert!(
+        visual
+            .debug_bounds("device-picker-recent-section")
+            .is_none()
+    );
+    click(&mut visual, "device-picker-search-clear");
+    assert!(
+        visual
+            .debug_bounds("device-picker-recent-section")
+            .is_some()
+    );
+
+    // Activating the 3rd recent row (`hex.delay`) inserts it and promotes it to index 0.
+    click(&mut visual, "device-picker-recent-2");
+    pump_until(&editor, &mut visual, |view| !view.edit_pending());
+    wait_recent_io(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(
+            view.settings.recent_devices.devices.devices()[0],
+            hex_preferences::RecentDevice::Native {
+                type_id: "hex.delay".into(),
+            }
+        );
+    });
+
+    // On Main bus, instruments in global recents are filtered out while effects stay visible.
+    editor.update(&mut visual, |view, cx| {
+        view.selected_track = None;
+        view.device_panel.main_selected = Some(view.project_generation);
+        cx.notify();
+    });
+    visual.run_until_parked();
+    click(&mut visual, "device-add-toggle");
+    assert!(
+        visual
+            .debug_bounds("device-picker-recent-section")
+            .is_some()
+    );
+    assert!(visual.debug_bounds("device-picker-recent-0").is_some());
+    assert!(visual.debug_bounds("device-picker-recent-1").is_some());
+    assert!(
+        visual.debug_bounds("device-picker-recent-2").is_none(),
+        "Main bus must exclude instruments from the displayed recent list"
+    );
+    visual.simulate_keystrokes("escape");
+    visual.run_until_parked();
+
+    // Verify 10-item cap and global reload into a brand new EditorView sharing the same config dir.
+    let catalog_ids: Vec<String> =
+        hex_engine::native_device_catalog_for_class(NativeDeviceClass::Effect)
+            .unwrap()
+            .into_iter()
+            .filter_map(|entry| entry.type_id.as_str().ok().map(str::to_owned))
+            .take(hex_preferences::MAX_RECENT_DEVICES)
+            .collect();
+    assert!(
+        catalog_ids.len() >= 10,
+        "need at least 10 native effects to test the 10-device cap"
+    );
+    let seeded = hex_preferences::RecentDevices::new(catalog_ids.iter().map(|id| {
+        hex_preferences::RecentDevice::Native {
+            type_id: id.clone(),
+        }
+    }))
+    .unwrap();
+    hex_preferences::save_recent_devices(&recent_path, &seeded).unwrap();
+
+    let (service2, state2, track2, _, _, _) = actor_utility_fixture();
+    let config_dir = recent_path.parent().unwrap().to_owned();
+    let handle2 = *cx.add_window(|_, _| gpui::Empty);
+    let editor2 = cx
+        .update_window(handle2, |_, window, cx| {
+            let editor = window.replace_root(cx, |window, cx| {
+                EditorView::new_for_test_with_theme_preferences_path(
+                    window,
+                    cx,
+                    service2,
+                    Err("offline".into()),
+                    config_dir.join("browser.json"),
+                    config_dir.join("recent-projects.json"),
+                    config_dir.join("theme.json"),
+                )
+            });
+            editor.update(cx, |view, cx| {
+                view.state = Some(state2);
+                view.selected_track = Some(track2);
+                view.audio_detail.clip_view_open = true;
+                view.device_panel.active = true;
+                cx.notify();
+            });
+            editor
+        })
+        .unwrap();
+    let mut visual2 = VisualTestContext::from_window(handle2, cx);
+    visual2.simulate_resize(size(px(1440.0), px(800.0)));
+    wait_recent_io(&editor2, &mut visual2);
+
+    editor2.read_with(&visual2, |view, _| {
+        assert_eq!(view.settings.recent_devices.devices, seeded);
+    });
+    click(&mut visual2, "device-add-toggle");
+    assert!(
+        visual2
+            .debug_bounds("device-picker-recent-section")
+            .is_some()
+    );
+    assert!(visual2.debug_bounds("device-picker-recent-0").is_some());
+    assert!(visual2.debug_bounds("device-picker-recent-9").is_some());
+    assert!(visual2.debug_bounds("device-picker-recent-10").is_none());
 }

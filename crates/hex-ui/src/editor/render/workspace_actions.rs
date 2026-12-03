@@ -287,6 +287,11 @@ impl EditorView {
                     window,
                     cx,
                 )
+                | view.console_mixer_splitter_event(
+                    hex_widgets::SplitterEvent::Cancel(hex_widgets::SplitterCancel::Escape),
+                    window,
+                    cx,
+                )
                 | view.cancel_trim_gesture(cx)
                 | view.cancel_track_resize(cx)
                 | view.cancel_track_reorder()

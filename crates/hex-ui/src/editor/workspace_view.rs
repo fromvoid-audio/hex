@@ -164,6 +164,7 @@ impl EditorView {
             || self.interaction.pointer_down.is_some()
             || self.device_panel.project_spectrum.resize_is_active()
             || self.audio_detail.detail_resize.is_active()
+            || self.session_grid.mixer_resize.is_active()
             || self.device_panel.navigation.is_active()
             || self.clip_paint_held()
             || self.interaction.active_clip_drag.is_some()

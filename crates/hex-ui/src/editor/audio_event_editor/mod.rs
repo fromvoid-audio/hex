@@ -147,6 +147,10 @@ pub(super) struct State {
     transients: Option<transients::Analysis>,
 }
 impl State {
+    pub(in crate::editor) fn cursor(&self) -> u64 {
+        self.cursor
+    }
+
     fn set_fade_hover(
         &mut self,
         owner: (ClipId, u64),

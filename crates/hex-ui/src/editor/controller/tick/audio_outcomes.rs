@@ -3,7 +3,7 @@
 use super::*;
 
 impl EditorView {
-    pub(super) fn reconcile_audio_outcomes_for_tick(
+    pub(in crate::editor) fn reconcile_audio_outcomes_for_tick(
         &mut self,
         project_edit_pending: bool,
         retired_action_message: Option<String>,
@@ -130,6 +130,9 @@ impl EditorView {
                             replace_status(&mut self.status, "cursor ready");
                             clear_stale_playback_unavailable_error(&mut self.error);
                         }
+                        hex_audio::prepared::ActionOutcome::Rejected(
+                            hex_engine::PlaybackActionRejection::StreamActionCancelled,
+                        ) => {}
                         _ => {
                             replace_status(&mut self.status, "seek was not applied");
                         }
@@ -161,6 +164,9 @@ impl EditorView {
                     None => {}
                 }
                 match receipt.outcome {
+                    hex_audio::prepared::ActionOutcome::Rejected(
+                        hex_engine::PlaybackActionRejection::StreamActionCancelled,
+                    ) => {}
                     hex_audio::prepared::ActionOutcome::Rejected(reason) => {
                         if !action_errors.is_empty() {
                             action_errors.push_str(" · ");

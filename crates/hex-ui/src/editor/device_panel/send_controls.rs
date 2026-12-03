@@ -57,6 +57,45 @@ pub fn return_send_numeric_control(
     return_track: hex_project::ReturnId,
     gain: f32,
 ) -> Stateful<Div> {
+    return_send_control_with_presentation(
+        view,
+        cx,
+        track,
+        return_track,
+        gain,
+        NumericControlPresentation::FilledSlider,
+        None,
+    )
+}
+
+pub fn console_return_send_dial(
+    view: &mut EditorView,
+    cx: &mut Context<EditorView>,
+    track: TrackId,
+    return_track: hex_project::ReturnId,
+    label: String,
+    gain: f32,
+) -> Stateful<Div> {
+    return_send_control_with_presentation(
+        view,
+        cx,
+        track,
+        return_track,
+        gain,
+        NumericControlPresentation::MixerSendDial,
+        Some(label),
+    )
+}
+
+fn return_send_control_with_presentation(
+    view: &mut EditorView,
+    cx: &mut Context<EditorView>,
+    track: TrackId,
+    return_track: hex_project::ReturnId,
+    gain: f32,
+    presentation: NumericControlPresentation,
+    dial_label: Option<String>,
+) -> Stateful<Div> {
     let key = SendControlKey {
         track,
         return_track,
@@ -186,6 +225,13 @@ pub fn return_send_numeric_control(
             _ => None,
         });
     control.entity.update(cx, |numeric, cx| {
+        numeric.set_presentation(presentation, cx);
+        if presentation == NumericControlPresentation::MixerSendDial {
+            numeric.set_dial_layout(hex_widgets::DialLayout::BottomGap, cx);
+            if let Some(label) = dial_label {
+                numeric.set_label(theme::text(label), cx);
+            }
+        }
         numeric.set_enabled(
             !view.gain_recorder.blocks_edits()
                 && !view.midi_editor.recorder.blocks_edits()
@@ -202,20 +248,27 @@ pub fn return_send_numeric_control(
             let _ = numeric.set_external_value(active.unwrap_or(f64::from(gain)), cx);
         }
     });
-    // NumericControl renders its own slider and value field. Render the entity
+    // NumericControl renders its own slider/dial and value field. Render the entity
     // once so hit regions, focus and value-field IDs have one owner.
-    div()
-        .id(ElementId::Name(
-            format!(
-                "return-send-{}-{}-control",
-                track.value(),
-                return_track.value()
-            )
-            .into(),
-        ))
-        .w(px(136.0))
-        .h(px(18.0))
-        .child(control.entity.clone())
+    let container = div().id(ElementId::Name(
+        format!(
+            "return-send-{}-{}-control",
+            track.value(),
+            return_track.value()
+        )
+        .into(),
+    ));
+    if presentation == NumericControlPresentation::MixerSendDial {
+        container
+            .w(px(64.0))
+            .h(px(48.0))
+            .child(control.entity.clone())
+    } else {
+        container
+            .w(px(136.0))
+            .h(px(18.0))
+            .child(control.entity.clone())
+    }
 }
 
 #[cfg(all(test, feature = "ui-test-support"))]

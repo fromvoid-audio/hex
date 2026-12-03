@@ -87,6 +87,16 @@ impl EditorView {
             self.queue_normal_play(self.playback_start_frame_with_cursor(None, clip_cursor));
             return;
         }
+        if self.audio_pub.stopped_playback_restore.is_some() && !self.sections.pending() {
+            if self.desired_playing(device_playing) {
+                self.pause_from_play_toggle();
+            } else if self.audio_pub.deferred_play.take().is_some() {
+                self.status = "playback start cancelled".into();
+            } else {
+                self.queue_normal_play(self.playback_start_frame_with_cursor(None, clip_cursor));
+            }
+            return;
+        }
         if self.section_install_pending() {
             if self.desired_playing(device_playing) {
                 self.pause_from_play_toggle();
@@ -378,7 +388,58 @@ impl EditorView {
     }
 
     pub(super) fn toggle_mute(&mut self, track: TrackId) {
-        self.enqueue(Request::Edit(Command::ToggleMute(track)));
+        let selected = self.selected_track_ids();
+        let command = if selected.len() > 1 && selected.contains(&track) {
+            match hex_project::TrackSelectionIds::new(&selected) {
+                Ok(tracks) => Command::ToggleTracksMute(tracks),
+                Err(error) => {
+                    self.error = Some(error.to_string().into());
+                    return;
+                }
+            }
+        } else {
+            Command::ToggleMute(track)
+        };
+        self.enqueue(Request::Edit(command));
+    }
+
+    pub(super) fn toggle_selected_tracks_mute(&mut self) {
+        if self.persistence.opening_project
+            || self.persistence.close_prompt_open
+            || self.device_panel.preset_dialog_open
+        {
+            return;
+        }
+        if let Some(return_track) = self.session_grid.focused_return {
+            let Some(muted) = self.state.as_ref().and_then(|state| {
+                state
+                    .project
+                    .return_tracks()
+                    .iter()
+                    .find(|track| track.id() == return_track)
+                    .map(|track| !track.muted())
+            }) else {
+                return;
+            };
+            self.enqueue(Request::Edit(Command::ReturnMute {
+                return_track,
+                muted,
+            }));
+            return;
+        }
+        let selected = self.selected_track_ids();
+        if selected.len() > 1 {
+            match hex_project::TrackSelectionIds::new(&selected) {
+                Ok(tracks) => {
+                    self.enqueue(Request::Edit(Command::ToggleTracksMute(tracks)));
+                }
+                Err(error) => {
+                    self.error = Some(error.to_string().into());
+                }
+            }
+        } else if let Some(track) = selected.first().copied().or(self.selected_track) {
+            self.toggle_mute(track);
+        }
     }
 
     /// Ordinary creation follows the selected row; Return/Main and an absent or
