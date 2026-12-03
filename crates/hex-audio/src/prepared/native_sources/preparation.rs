@@ -333,14 +333,14 @@ impl PublicationControl {
             return Err("native preparation output is closing");
         }
         let chunk = self
-            .publications
+            .native_endpoint_loans
             .write_chunk_uninit(1)
             .map_err(|_| "native endpoint publication is busy")?;
         let mut endpoint = self.candidate_root.loan_native_endpoint(binding)?;
         if let Some(source) = paused_source {
             endpoint.bind_paused_monitor(source);
         }
-        chunk.fill_from_iter(std::iter::once(QueuedPublication::Native(endpoint)));
+        chunk.fill_from_iter(std::iter::once(endpoint));
         Ok(())
     }
 }

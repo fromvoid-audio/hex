@@ -83,6 +83,8 @@ impl Callback {
             // A candidate return may end this block early; closing is already
             // silent and must expose stopped status at every such frontier.
             self.status.playing.store(false, Relaxed);
+            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+            self.drain_native_endpoint_loans(true);
             self.release_device_insert_fade_pins();
             if !self.retired.is_full()
                 && let Some(mut value) = self.deferred_eligible.take()
@@ -120,11 +122,6 @@ impl Callback {
                 let publication = match publication {
                     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
                     QueuedPublication::NativeEpoch { .. } => return,
-                    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-                    QueuedPublication::Native(endpoint) => {
-                        self.return_publication(ReturnedPublication::Native(endpoint));
-                        return;
-                    }
                     QueuedPublication::Domain(pages) => {
                         self.return_publication(ReturnedPublication::Domain(pages));
                         return;
@@ -156,17 +153,25 @@ impl Callback {
                 self.status.publish_empty_routes();
                 self.published_route_key = None;
             }
+            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+            let native_endpoints_drained =
+                self.native_endpoint_loans.is_empty() && self.held_native_return.is_none();
+            #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+            let native_endpoints_drained = true;
             if self.active.is_none()
                 && self.deferred.is_none()
                 && self.deferred_eligible.is_none()
                 && self.publications.is_empty()
                 && self.held_retirement.is_none()
+                && native_endpoints_drained
                 && self.sample_preview.is_empty()
             {
                 self.status.shutdown_complete.store(true, Release);
             }
             return;
         }
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        self.drain_native_endpoint_loans(false);
         if self.deferred.is_none()
             && self.deferred_eligible.is_none()
             && (self.active.is_none() || !self.retired.is_full())
@@ -177,14 +182,6 @@ impl Callback {
                 QueuedPublication::NativeEpoch { target, fence } => {
                     self.consume_commands();
                     self.return_native_epoch_runtime(target, fence);
-                    return;
-                }
-                #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-                QueuedPublication::Native(endpoint) => {
-                    if let Err(endpoint) = self.install_native_source_endpoint(endpoint) {
-                        self.return_publication(ReturnedPublication::Native(endpoint));
-                    }
-                    self.consume_commands();
                     return;
                 }
                 QueuedPublication::Domain(pages) => {

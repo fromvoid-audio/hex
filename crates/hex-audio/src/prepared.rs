@@ -130,6 +130,8 @@ mod transport_fade;
 mod transport_observation;
 pub use transport_observation::TransportObservation;
 pub(crate) const RETIRED: usize = 2;
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub(crate) const NATIVE_ENDPOINT_QUEUE_CAPACITY: usize = hex_lattice::MAX_STATEFUL_PROCESSORS;
 #[cfg(test)]
 pub(crate) mod candidate_tests;
 #[cfg(all(test, feature = "allocation-probe"))]
