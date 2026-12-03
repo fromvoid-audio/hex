@@ -336,6 +336,33 @@ fn rejects_traversal_symlinks_apfs_collisions_bombs_bad_exec_and_untrusted() {
 }
 
 #[test]
+fn failed_device_install_releases_its_staged_payload_immediately() {
+    let dir = TempLib::new("install_stage_cleanup");
+    let (policy, auth) = test_policy();
+    let catalog = DevicePackageCatalog::open_and_recover(&dir.0).unwrap();
+    let kind = "hex.pkg.utility";
+    let archive = make_valid_archive("hex.factory", kind, (1, 0, 0), 1, &auth);
+    let blocker = dir.0.join("generations").join(kind);
+    fs::write(&blocker, b"existing library entry").unwrap();
+    assert!(matches!(
+        catalog.install_bytes(&archive, &policy, None),
+        Err(PackageInstallError::Io(_))
+    ));
+    assert_eq!(fs::read(&blocker).unwrap(), b"existing library entry");
+    assert!(catalog.list().unwrap().is_empty());
+    assert_eq!(
+        fs::read_dir(dir.0.join("staging")).unwrap().count(),
+        0,
+        "failed install leaked its staged payload"
+    );
+    fs::remove_file(blocker).unwrap();
+    assert!(matches!(
+        catalog.install_bytes(&archive, &policy, None).unwrap(),
+        InstallOutcome::Installed(_)
+    ));
+}
+
+#[test]
 fn cancellation_startup_recovery_and_concurrent_installs_preserve_integrity() {
     let tmp = TempLib::new("recovery");
     let (policy, auth) = test_policy();

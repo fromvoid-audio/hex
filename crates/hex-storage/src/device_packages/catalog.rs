@@ -614,13 +614,15 @@ impl DevicePackageCatalog {
             .root
             .join("staging")
             .join(format!("stage-{}-{short_hash}", std::process::id()));
-        if stage_dir.exists() {
-            let _ = fs::remove_dir_all(&stage_dir);
+        if let Err(error) = fs::remove_dir_all(&stage_dir)
+            && error.kind() != io::ErrorKind::NotFound
+        {
+            return Err(error.into());
         }
-        fs::create_dir_all(&stage_dir)?;
+        fs::create_dir(&stage_dir)?;
 
-        // Write and sync every validated payload file inside staging/.
-        let write_result = (|| -> Result<(), PackageInstallError> {
+        // Keep ownership of the staged payload until its generation is published.
+        let staged = (|| -> Result<(), PackageInstallError> {
             for (rel_path, bytes) in &parsed.files {
                 if cancel.is_some_and(|flag| flag.load(Ordering::Acquire)) {
                     return Err(PackageInstallError::Cancelled);
@@ -639,34 +641,24 @@ impl DevicePackageCatalog {
                     write_quarantine_xattr(&dest, q)?;
                 }
             }
+            if cancel.is_some_and(|flag| flag.load(Ordering::Acquire)) {
+                return Err(PackageInstallError::Cancelled);
+            }
+            if let Some(parent) = final_gen_dir.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            if final_gen_dir.try_exists()? {
+                return Err(PackageInstallError::VersionHashConflict {
+                    type_id: parsed.manifest.type_id.clone(),
+                    version: parsed.manifest.version_tuple(),
+                });
+            }
+            fs::rename(&stage_dir, &final_gen_dir)?;
             Ok(())
         })();
-
-        if let Err(err) = write_result {
+        if let Err(error) = staged {
             let _ = fs::remove_dir_all(&stage_dir);
-            return Err(err);
-        }
-
-        if cancel.is_some_and(|flag| flag.load(Ordering::Acquire)) {
-            let _ = fs::remove_dir_all(&stage_dir);
-            return Err(PackageInstallError::Cancelled);
-        }
-
-        if let Some(parent) = final_gen_dir.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        if final_gen_dir.exists() {
-            let _ = fs::remove_dir_all(&stage_dir);
-            return Err(PackageInstallError::VersionHashConflict {
-                type_id: parsed.manifest.type_id.clone(),
-                version: parsed.manifest.version_tuple(),
-            });
-        }
-
-        // Atomically move immutable staged generation into generations/.
-        if let Err(err) = fs::rename(&stage_dir, &final_gen_dir) {
-            let _ = fs::remove_dir_all(&stage_dir);
-            return Err(PackageInstallError::Io(err));
+            return Err(error);
         }
 
         let record = InstalledPackageRecord {
