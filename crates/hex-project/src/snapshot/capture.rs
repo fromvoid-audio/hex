@@ -37,21 +37,34 @@ impl Project {
 
     /// Copy editable metadata for a control-side storage or interchange adapter.
     pub fn snapshot(&self) -> Snapshot {
-        self.snapshot_with_grid(&self.session)
+        self.capture_snapshot(self.tracks(), &self.session)
     }
 
     /// Start an isolated Arrangement render without copying Console cells.
     /// Shared sources remain available for projecting a selected Console clip.
     /// Call `Snapshot::retain_clip_aliases_after_projection` before restoring.
     pub fn snapshot_for_bounce(&self) -> Snapshot {
-        let mut snapshot = self.snapshot_with_grid(&crate::SessionGrid::default());
+        self.bounce_snapshot_for_tracks(self.tracks())
+    }
+
+    /// Start an isolated single-track render with its track-owned inventories.
+    /// As with [`Self::snapshot_for_bounce`], project shared sources before restoring.
+    pub fn snapshot_for_track_bounce(&self, id: TrackId) -> Result<Snapshot, crate::Invalid> {
+        let track = self
+            .track(id)
+            .ok_or(crate::Invalid("bounce track no longer exists"))?;
+        Ok(self.bounce_snapshot_for_tracks(std::slice::from_ref(track)))
+    }
+
+    fn bounce_snapshot_for_tracks(&self, tracks: &[crate::Track]) -> Snapshot {
+        let mut snapshot = self.capture_snapshot(tracks, &crate::SessionGrid::default());
         for section in &mut snapshot.arrangement_sections {
             section.linked_scene = None;
         }
         snapshot
     }
 
-    fn snapshot_with_grid(&self, grid: &crate::SessionGrid) -> Snapshot {
+    fn capture_snapshot(&self, tracks: &[crate::Track], grid: &crate::SessionGrid) -> Snapshot {
         Snapshot {
             aliases: self.aliases.snapshot(),
             native_sources: self
@@ -113,16 +126,14 @@ impl Project {
                     gain: feed.gain,
                 })
                 .collect(),
-            automatic_track_names: self
-                .tracks
+            automatic_track_names: tracks
                 .iter()
                 .filter(|track| track.automatic_name)
                 .map(|track| track.id.0)
                 .collect::<BTreeSet<_>>()
                 .into_iter()
                 .collect(),
-            retained_source_paths: self
-                .tracks
+            retained_source_paths: tracks
                 .iter()
                 .filter(|track| track.retained_source_path)
                 .map(|track| track.id.0)
@@ -130,8 +141,7 @@ impl Project {
                 .into_iter()
                 .collect(),
             mixer_automation: {
-                let mut entries: Vec<_> = self
-                    .tracks
+                let mut entries: Vec<_> = tracks
                     .iter()
                     .filter(|track| track.has_mixer_automation())
                     .map(|track| crate::TrackMixerAutomationSnapshot {
@@ -152,8 +162,7 @@ impl Project {
                 entries
             },
             frozen_tracks: {
-                let mut entries: Vec<_> = self
-                    .tracks
+                let mut entries: Vec<_> = tracks
                     .iter()
                     .filter_map(|track| {
                         track.frozen.map(|freeze| crate::FrozenTrackSnapshot {
@@ -169,8 +178,7 @@ impl Project {
                 entries
             },
             track_io: {
-                let mut entries: Vec<_> = self
-                    .tracks
+                let mut entries: Vec<_> = tracks
                     .iter()
                     .filter(|track| track.has_custom_io())
                     .map(|track| crate::TrackIoSnapshot {
@@ -200,8 +208,7 @@ impl Project {
                 entries
             },
             track_midi_processors: {
-                let mut entries: Vec<_> = self
-                    .tracks
+                let mut entries: Vec<_> = tracks
                     .iter()
                     .filter_map(|track| {
                         track
@@ -225,8 +232,7 @@ impl Project {
                 entries
             },
             track_focal_ranges: {
-                let mut entries: Vec<_> = self
-                    .tracks
+                let mut entries: Vec<_> = tracks
                     .iter()
                     .filter(|track| !track.focal_ranges().is_empty())
                     .map(|track| crate::TrackFocalRangesSnapshot {
@@ -254,8 +260,7 @@ impl Project {
                     conversion_version: asset.conversion_version,
                 })
                 .collect(),
-            tracks: self
-                .tracks
+            tracks: tracks
                 .iter()
                 .map(|track| TrackSnapshot {
                     group_output_mutes: track.group_output_mutes().to_vec(),
