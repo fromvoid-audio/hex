@@ -23,6 +23,7 @@ pub struct TrackClipboard {
     assets: Vec<(AssetId, Asset)>,
     audio: Vec<AudioFeed>,
     midi: Vec<MidiRoute>,
+    outputs: Vec<crate::DeviceOutputRoute>,
     sidechains: BTreeMap<DeviceId, TrackId>,
     external_sidechains: Vec<crate::SidechainRoute>,
 }
@@ -114,7 +115,22 @@ impl Project {
                     .ok_or(Invalid("copied track references missing media"))
             })
             .collect::<Result<_, _>>()?;
+        let outputs = if self.device_output_routes().is_empty() {
+            Vec::new()
+        } else {
+            let devices: std::collections::BTreeSet<_> = tracks
+                .iter()
+                .flat_map(|track| track.devices().iter().chain(track.instrument()))
+                .map(|device| device.id())
+                .collect();
+            self.device_output_routes()
+                .iter()
+                .filter(|route| devices.contains(&route.device))
+                .copied()
+                .collect()
+        };
         Ok(TrackClipboard {
+            outputs,
             tempo: Arc::clone(&self.tempo_map),
             tracks,
             cells,
@@ -235,6 +251,7 @@ pub(crate) fn paste(
     let mapped = |id: TrackId| remap.get(&id).copied().unwrap_or(id);
     let mut copies = clipboard.tracks.clone();
     let mut sidechains = Vec::new();
+    let mut outputs = Vec::new();
     let retime = project.tempo_map != clipboard.tempo;
     for (track, original) in copies.iter_mut().zip(&clipboard.tracks) {
         track.id = mapped(track.id);
@@ -287,7 +304,30 @@ pub(crate) fn paste(
         if let Some(binding) = &track.instrument {
             // Duplicating a track is an explicit independent-copy operation;
             // it receives a new source and device identity, unlike linking.
-            track.instrument = Some(project.copy_source_binding(binding, track.id)?);
+            let copied = project.copy_source_binding(binding, track.id)?;
+            if !clipboard.outputs.is_empty() {
+                device_ids.push((binding.id(), copied.id()));
+            }
+            track.instrument = Some(copied);
+        }
+        if !clipboard.outputs.is_empty() {
+            for (original, copy) in device_ids {
+                let first = clipboard
+                    .outputs
+                    .partition_point(|route| route.device < original);
+                for route in clipboard.outputs[first..]
+                    .iter()
+                    .take_while(|r| r.device == original)
+                {
+                    let destination = match route.destination {
+                        crate::DeviceOutputDestination::Track(id) => {
+                            crate::DeviceOutputDestination::Track(mapped(id))
+                        }
+                        other => other,
+                    };
+                    outputs.push((copy, route.bus_index, destination));
+                }
+            }
         }
 
         for clip in &mut track.content.audio_clips {
@@ -330,6 +370,9 @@ pub(crate) fn paste(
             SessionCellContent::Stop => {}
         }
         project.session.cells.push(cell);
+    }
+    for (device, bus, dest) in outputs {
+        project.set_device_output_route(device, bus, Some(dest))?;
     }
     for (device, key) in sidechains {
         project.set_sidechain(device, Some(key))?;

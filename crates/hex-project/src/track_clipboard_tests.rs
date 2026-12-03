@@ -703,6 +703,90 @@ fn copied_compressor_keeps_an_external_key_and_remaps_a_copied_key_track() {
 }
 
 #[test]
+fn copied_devices_keep_their_output_buses_and_remap_internal_tracks() {
+    use crate::{DeviceOutputDestination as Dest, DeviceOutputRoute};
+    let (project, [_, owner, target]) = fixture();
+    let mut editor = Editor::new(project, 16).unwrap();
+    let track = editor.project().track(owner).unwrap();
+    let inst = track.instrument().unwrap().id();
+    let effect = track.devices()[0].id();
+    let room = editor.project().return_tracks()[0].id();
+    for (device, bus_index, dest) in [
+        (inst, 1, Dest::Track(target)),
+        (inst, 3, Dest::Return(room)),
+        (effect, 2, Dest::Main),
+    ] {
+        editor
+            .execute(Command::SetDeviceOutputRoute {
+                device,
+                bus_index,
+                destination: Some(dest),
+            })
+            .unwrap();
+    }
+    let before = editor.project().snapshot();
+    for (selected, setup) in [(vec![owner], true), (vec![owner, target], false)] {
+        let selection = TrackSelectionIds::new(&selected).unwrap();
+        let Created::Tracks { first, last } = editor
+            .execute(Command::DuplicateTracks {
+                tracks: selection,
+                without_clips: setup,
+            })
+            .unwrap()
+        else {
+            panic!("track copies");
+        };
+        let project = editor.project();
+        let track = project.track(first).unwrap();
+        let copied = track.instrument().unwrap().id();
+        let copied_effect = track.devices()[0].id();
+        let dest = if selected.len() == 1 { target } else { last };
+        let outputs = project.device_output_routes();
+        assert_eq!(outputs.len(), 6);
+        for (device, bus_index, destination) in [
+            (copied, 1, Dest::Track(dest)),
+            (copied, 3, Dest::Return(room)),
+            (copied_effect, 2, Dest::Main),
+        ] {
+            assert!(outputs.contains(&DeviceOutputRoute {
+                device,
+                bus_index,
+                destination
+            }));
+        }
+        assert_eq!(
+            Project::from_snapshot(project.snapshot()).unwrap(),
+            *project
+        );
+        assert!(editor.undo());
+        let mut restored = editor.project().snapshot();
+        assert!(restored.next_id >= before.next_id);
+        restored.next_id = before.next_id;
+        assert_eq!(restored, before);
+    }
+    let clipboard = Arc::new(
+        editor
+            .project()
+            .capture_tracks(&TrackSelectionIds::new(&[owner]).unwrap(), false)
+            .unwrap(),
+    );
+    editor.execute(Command::RemoveTrack(target)).unwrap();
+    let before = editor.project().snapshot();
+    assert!(
+        editor
+            .execute(Command::PasteTracks {
+                clipboard,
+                destination: crate::TrackDestination {
+                    parent_group: None,
+                    before: None
+                }
+            })
+            .is_err()
+    );
+    assert_eq!(editor.project().snapshot(), before);
+}
+
+#[test]
 fn pasting_a_cut_key_track_restores_only_unassigned_external_sidechains() {
     let (project, [key, owner, _]) = fixture();
     let mut editor = Editor::new(project, 8).unwrap();
