@@ -80,15 +80,32 @@ impl Session {
                 .flat_map(|m| [&m.source_audio, &m.audio])
                 .collect(),
         };
+        let mut finish_context = context;
         let publish = |source: &Project, project: &Project| {
             if !source.differs_only_in_arrangement_sections(project) {
                 return Err(SessionError::Invalid(
                     "section marker edit changed playback input",
                 ));
             }
+            let changed = !std::ptr::eq(source, project);
+            let publish_context = if !changed {
+                hex_engine::AudioSourceContext {
+                    editor_revision: context.editor_revision.saturating_sub(1),
+                    ..context
+                }
+            } else {
+                context
+            };
+            finish_context = publish_context;
+            let previous_context = current.prepared_context;
+            current.prepared_context = publish_context;
             let publish_started = Instant::now();
-            inputs.publish(current, project, sink, context)?;
+            let published = inputs.publish(current, project, sink, publish_context);
             publish_time = publish_started.elapsed();
+            if let Err(error) = published {
+                current.prepared_context = previous_context;
+                return Err(error);
+            }
             Ok(Arc::clone(&current.prepared))
         };
         let result = match command {
@@ -104,7 +121,7 @@ impl Session {
             .map(|prepared| prepared.map(|prepared| (Created::None, prepared))),
         };
         let finish_started = Instant::now();
-        sink.finish_resident_effect_edit(context, result.is_ok());
+        sink.finish_resident_effect_edit(finish_context, result.is_ok());
         phases.finish = finish_started.elapsed();
         phases.publish = publish_time;
         phases.edit = (finish_started - started).saturating_sub(publish_time);
@@ -672,5 +689,395 @@ impl Session {
                 .saturating_sub(publish_time);
         }
         result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::service::diagnostics::SectionPhases;
+    use std::sync::atomic::AtomicBool;
+
+    #[derive(Debug)]
+    struct MarkerTestReceipt(ResidentGraphSubmission);
+
+    impl DeviceInsertAudioReceipt for MarkerTestReceipt {
+        fn submission(&self) -> ResidentGraphSubmission {
+            self.0
+        }
+
+        fn state(&self) -> DeviceInsertAudioState {
+            DeviceInsertAudioState::Installed
+        }
+
+        fn cancel(&self) -> bool {
+            false
+        }
+    }
+
+    #[derive(Default)]
+    struct MarkerTestSink {
+        revision: u64,
+        active: Option<ResidentRuntimeLoop>,
+        published: Vec<ResidentPublicationMetadata>,
+        finished: Vec<(hex_engine::AudioSourceContext, bool)>,
+        refuse_next_publish: bool,
+    }
+
+    impl WorkerAudioSink for MarkerTestSink {
+        fn initialize(&mut self, _: &AtomicBool) -> Result<u32, String> {
+            Ok(48_000)
+        }
+
+        fn canonical_changed(&mut self, _: Arc<CanonicalAudioSourceSnapshot>) {}
+        fn close(&mut self) {}
+        fn poll(&mut self) {}
+
+        fn resident_publication_enabled(&self) -> bool {
+            true
+        }
+
+        fn confirms_device_inserts(&self) -> bool {
+            true
+        }
+
+        fn resident_runtime_loop(
+            &mut self,
+            _: hex_engine::AudioSourceContext,
+        ) -> Result<Option<ResidentRuntimeLoop>, String> {
+            Ok(self.active)
+        }
+
+        fn device_insert_receipt(
+            &mut self,
+            submission: ResidentGraphSubmission,
+        ) -> Option<Box<dyn DeviceInsertAudioReceipt>> {
+            Some(Box::new(MarkerTestReceipt(submission)))
+        }
+
+        fn finish_resident_effect_edit(
+            &mut self,
+            context: hex_engine::AudioSourceContext,
+            committed: bool,
+        ) {
+            self.finished.push((context, committed));
+        }
+
+        #[allow(clippy::result_large_err)]
+        fn publish_resident_transition(
+            &mut self,
+            playback: Playback,
+            _: Option<&PreparedDeviceResources>,
+            _: Arc<hex_engine::PreparedPlaybackObservation>,
+            metadata: ResidentPublicationMetadata,
+            policy: ResidentPublicationPolicy,
+            _: usize,
+            _: &mut dyn FnMut(&[DeviceResourceAdmission<'_>]) -> Result<(), String>,
+            _: ResidentPublicationInputs<'_>,
+        ) -> Result<ResidentPublicationAcceptance, ResidentPublicationRefusal> {
+            if self.refuse_next_publish {
+                self.refuse_next_publish = false;
+                return Err(ResidentPublicationRefusal {
+                    kind: ResidentPublicationFailure::Other,
+                    playback,
+                    error: "injected publication refusal".into(),
+                });
+            }
+            self.revision += 1;
+            self.published.push(metadata);
+            let installed = ResidentRuntimeLoop {
+                output_identity: 1,
+                audio_revision: self.revision,
+                source_context: Some(metadata.context),
+                source_origin: metadata.source_origin,
+                section_loop: None,
+            };
+            if let ResidentPublicationPolicy::DeviceInsert { predecessor, .. } = policy {
+                assert_eq!(Some(predecessor), self.active);
+            } else {
+                self.active = Some(installed);
+            }
+            Ok(ResidentPublicationAcceptance::Submitted {
+                output_identity: installed.output_identity,
+                audio_revision: installed.audio_revision,
+            })
+        }
+    }
+
+    fn resident_session_with_track() -> (Session, MarkerTestSink, Snapshot, hex_project::TrackId) {
+        let mut session = Session::new(48_000, 16, 2_000_000)
+            .unwrap()
+            .with_native_reservation(crate::ResidentNativeReservation {
+                storage: hex_engine::AudioStorageLedgerReservation {
+                    data_rows: 256,
+                    handle_rows: 64,
+                    root_rows: 64,
+                    max_retained_bytes: hex_engine::MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES * 2,
+                    max_construction_peak_bytes: hex_engine::MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES
+                        * 3,
+                },
+                max_scan_frames: 2_000_000,
+            })
+            .unwrap();
+        let mut sink = MarkerTestSink::default();
+        let initial_ctx = hex_engine::AudioSourceContext {
+            project_generation: 1,
+            editor_revision: 1,
+        };
+        let (created, snapshot) = session
+            .command_resident_snapshot(
+                Command::AddTrack {
+                    name: "audio 1".into(),
+                },
+                initial_ctx,
+                &mut sink,
+                sampler_export::Admission::default(),
+                None,
+            )
+            .unwrap();
+        let Created::Track(track) = created else {
+            panic!("expected created track");
+        };
+        assert_eq!(snapshot.prepared_context, initial_ctx);
+        assert_eq!(
+            snapshot.source_origin,
+            ResidentSourceOrigin::CanonicalCandidate
+        );
+        (session, sink, snapshot, track)
+    }
+
+    #[test]
+    fn section_marker_transition_keeps_prepared_context_aligned_for_device_edits() {
+        let (mut session, mut sink, mut snapshot, track) = resident_session_with_track();
+        let mut phases = SectionPhases::default();
+        let add_ctx = hex_engine::AudioSourceContext {
+            project_generation: 1,
+            editor_revision: 2,
+        };
+        let Some((Created::ArrangementSection(section), _)) = session
+            .section_marker_transition(
+                Some(Command::AddArrangementSection {
+                    name: "verse".into(),
+                    color: hex_project::ElementColor::Blue,
+                    start: hex_project::BeatTime::ZERO,
+                    end: hex_project::BeatTime::from_quarters(8).unwrap(),
+                }),
+                false,
+                ResidentSinkContext {
+                    context: add_ctx,
+                    sink: &mut sink,
+                    admission: sampler_export::Admission::default(),
+                },
+                &mut snapshot,
+                &mut phases,
+            )
+            .unwrap()
+        else {
+            panic!("expected created section");
+        };
+        assert_eq!(snapshot.prepared_context, add_ctx);
+        assert_eq!(
+            sink.published.last().unwrap().source_origin,
+            ResidentSourceOrigin::CanonicalCandidate
+        );
+        assert_eq!(
+            snapshot.submission,
+            Some(ResidentGraphSubmission {
+                output_identity: 1,
+                audio_revision: sink.revision,
+                context: add_ctx,
+            })
+        );
+
+        let resize_ctx = hex_engine::AudioSourceContext {
+            project_generation: 1,
+            editor_revision: 3,
+        };
+        session
+            .section_marker_transition(
+                Some(Command::ResizeArrangementSectionMarker {
+                    section,
+                    edge: hex_project::TrimEdge::Right,
+                    boundary: hex_project::BeatTime::from_quarters(12).unwrap(),
+                }),
+                false,
+                ResidentSinkContext {
+                    context: resize_ctx,
+                    sink: &mut sink,
+                    admission: sampler_export::Admission::default(),
+                },
+                &mut snapshot,
+                &mut phases,
+            )
+            .unwrap()
+            .expect("resized section marker");
+        assert_eq!(snapshot.prepared_context, resize_ctx);
+        assert_eq!(
+            sink.published.last().unwrap().source_origin,
+            ResidentSourceOrigin::CanonicalCandidate
+        );
+        assert_eq!(
+            snapshot.submission,
+            Some(ResidentGraphSubmission {
+                output_identity: 1,
+                audio_revision: sink.revision,
+                context: resize_ctx,
+            })
+        );
+
+        // Regression: inserting a device immediately after a marker-only section
+        // edit must see the installed graph as matching `snapshot.prepared_context`.
+        let limiter = hex_engine::default_native_device_state_for_class(
+            hex_engine::NativeDeviceClass::Effect,
+            hex_lattice_contract::DeviceTypeId::from_static("hex.limiter"),
+        )
+        .unwrap();
+        let pending = session
+            .stage_resident_device_insert(
+                Command::InsertDevice {
+                    track,
+                    before: None,
+                    state: limiter.clone(),
+                },
+                resize_ctx,
+                &mut sink,
+                sampler_export::Admission::default(),
+                Some(&snapshot),
+                None,
+                None,
+                0,
+            )
+            .expect("device insert after section marker resize should not fail with stale graph");
+        assert!(pending.is_some(), "expected staged device insert");
+
+        // Marker-only Undo and Redo must also advance `prepared_context` and
+        // allow immediate device staging afterward.
+        let undo_ctx = hex_engine::AudioSourceContext {
+            project_generation: 1,
+            editor_revision: 4,
+        };
+        session
+            .section_marker_transition(
+                None,
+                false,
+                ResidentSinkContext {
+                    context: undo_ctx,
+                    sink: &mut sink,
+                    admission: sampler_export::Admission::default(),
+                },
+                &mut snapshot,
+                &mut phases,
+            )
+            .unwrap()
+            .expect("marker undo");
+        assert_eq!(snapshot.prepared_context, undo_ctx);
+        assert_eq!(
+            snapshot.submission.map(|submission| submission.context),
+            Some(undo_ctx)
+        );
+        let pending_after_undo = session
+            .stage_resident_device_insert(
+                Command::InsertDevice {
+                    track,
+                    before: None,
+                    state: limiter,
+                },
+                undo_ctx,
+                &mut sink,
+                sampler_export::Admission::default(),
+                Some(&snapshot),
+                None,
+                None,
+                0,
+            )
+            .expect("device insert after marker undo should succeed");
+        assert!(pending_after_undo.is_some());
+    }
+
+    #[test]
+    fn section_marker_transition_preserves_revision_on_noop_and_rolls_back_on_refusal() {
+        let (mut session, mut sink, mut snapshot, _track) = resident_session_with_track();
+        let mut phases = SectionPhases::default();
+        let add_ctx = hex_engine::AudioSourceContext {
+            project_generation: 1,
+            editor_revision: 2,
+        };
+        let Some((Created::ArrangementSection(section), _)) = session
+            .section_marker_transition(
+                Some(Command::AddArrangementSection {
+                    name: "verse".into(),
+                    color: hex_project::ElementColor::Blue,
+                    start: hex_project::BeatTime::ZERO,
+                    end: hex_project::BeatTime::from_quarters(8).unwrap(),
+                }),
+                false,
+                ResidentSinkContext {
+                    context: add_ctx,
+                    sink: &mut sink,
+                    admission: sampler_export::Admission::default(),
+                },
+                &mut snapshot,
+                &mut phases,
+            )
+            .unwrap()
+        else {
+            panic!("expected created section");
+        };
+
+        // No-op marker resize: worker revision does not advance, so publication
+        // and `prepared_context` must stay at `editor_revision: 2`.
+        let noop_candidate_ctx = hex_engine::AudioSourceContext {
+            project_generation: 1,
+            editor_revision: 3,
+        };
+        session
+            .section_marker_transition(
+                Some(Command::ResizeArrangementSectionMarker {
+                    section,
+                    edge: hex_project::TrimEdge::Right,
+                    boundary: hex_project::BeatTime::from_quarters(8).unwrap(),
+                }),
+                false,
+                ResidentSinkContext {
+                    context: noop_candidate_ctx,
+                    sink: &mut sink,
+                    admission: sampler_export::Admission::default(),
+                },
+                &mut snapshot,
+                &mut phases,
+            )
+            .unwrap()
+            .expect("noop marker edit");
+        assert_eq!(snapshot.prepared_context, add_ctx);
+        assert_eq!(sink.published.last().unwrap().context, add_ctx);
+        assert_eq!(sink.finished.last().copied(), Some((add_ctx, true)));
+
+        // Failed publication must leave `prepared_context`, `submission`, and
+        // canonical project state unchanged.
+        let submission_before = snapshot.submission;
+        let sections_before = session.project().arrangement_sections().to_vec();
+        sink.refuse_next_publish = true;
+        let failed = session.section_marker_transition(
+            Some(Command::ResizeArrangementSectionMarker {
+                section,
+                edge: hex_project::TrimEdge::Right,
+                boundary: hex_project::BeatTime::from_quarters(16).unwrap(),
+            }),
+            false,
+            ResidentSinkContext {
+                context: noop_candidate_ctx,
+                sink: &mut sink,
+                admission: sampler_export::Admission::default(),
+            },
+            &mut snapshot,
+            &mut phases,
+        );
+        assert!(failed.is_err());
+        assert_eq!(snapshot.prepared_context, add_ctx);
+        assert_eq!(snapshot.submission, submission_before);
+        assert_eq!(
+            session.project().arrangement_sections(),
+            sections_before.as_slice()
+        );
     }
 }
