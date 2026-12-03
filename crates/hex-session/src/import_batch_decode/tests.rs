@@ -381,6 +381,41 @@ fn mixed_rate_import_charges_source_before_converting_and_accepts_exact_fits() {
 }
 
 #[test]
+fn over_budget_source_refuses_at_decode_before_converting_the_batch_member() {
+    let files = Files::new();
+    let first = files.wav("first.wav", 48_000, 32, 8192);
+    let next = files.wav("next.wav", 48_000, 33, -8192);
+    let mut s = session();
+    let before = s.project().clone();
+    let op = capture(&s, vec![first, next.clone()]).with_pcm_frame_allowance(64);
+    let control = op.control();
+    let mut converting_second = false;
+    let refused = op.run(&mut s, None, || {
+        let progress = control.progress();
+        converting_second |= progress.member == 2 && progress.phase == AudioBatchPhase::Converting;
+        context()
+    });
+    assert!(
+        !converting_second,
+        "source PCM exceeded its remaining allowance during decode"
+    );
+    assert!(matches!(
+        refused,
+        Err(AudioBatchError::Member {
+            member: 2,
+            path,
+            source: SessionError::Media(hex_media::ImportError::LimitExceeded(
+                "remaining resident audio frames"
+            )),
+        }) if path == next
+    ));
+    unchanged(&s, &before, 0, 0);
+    assert!(!s.editor.can_undo());
+    assert_eq!(control.progress().completed_members, 1);
+    assert!(control.live_waveform().is_none());
+}
+
+#[test]
 fn real_compile_failure_drops_staged_batch_and_preserves_history() {
     let files = Files::new();
     let good = files.wav("good.wav", 48_000, 3, 1);

@@ -19,12 +19,28 @@ pub(crate) fn decode_resident_import_cancellable(
     path: impl AsRef<std::path::Path>,
     cancel: &std::sync::atomic::AtomicBool,
 ) -> Result<hex_media::DecodedAudio, hex_media::ImportError> {
+    decode_resident_import_with_frame_limit(path, IMPORT_FRAME_LIMIT, cancel)
+}
+
+/// Apply the batch's remaining PCM allowance before the decoder reserves
+/// stereo frames. The encoded source still has the ordinary per-file byte cap.
+pub(crate) fn decode_resident_import_with_frame_limit(
+    path: impl AsRef<std::path::Path>,
+    max_frames: usize,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<hex_media::DecodedAudio, hex_media::ImportError> {
+    let max_frames = max_frames.min(IMPORT_FRAME_LIMIT);
     hex_media::decode_wav_file_cancellable(
         path,
-        hex_media::Limits::new(IMPORT_FILE_LIMIT, IMPORT_FRAME_LIMIT),
+        hex_media::Limits::new(IMPORT_FILE_LIMIT, max_frames),
         cancel,
     )
     .map_err(|error| match error {
+        hex_media::ImportError::LimitExceeded("decoded frames")
+            if max_frames < IMPORT_FRAME_LIMIT =>
+        {
+            hex_media::ImportError::LimitExceeded("remaining resident audio frames")
+        }
         hex_media::ImportError::LimitExceeded(_) => {
             hex_media::ImportError::LimitExceeded(RESIDENT_ONLY_LIMIT)
         }

@@ -734,12 +734,18 @@ impl AudioBatchImport {
             };
             self.control.publish(1, index + 1, index);
             self.check(current)?;
-            let decoded = crate::resident_import::decode_resident_import(path).map_err(|e| {
-                AudioBatchError::Member {
-                    member: index + 1,
-                    path: original.clone(),
-                    source: SessionError::Media(e),
-                }
+            let remaining_capacity = usize::try_from(remaining).map_err(|_| {
+                SessionError::Invalid("resident frame limit exceeds addressable range")
+            })?;
+            let decoded = crate::resident_import::decode_resident_import_with_frame_limit(
+                path,
+                remaining_capacity,
+                &std::sync::atomic::AtomicBool::new(false),
+            )
+            .map_err(|error| AudioBatchError::Member {
+                member: index + 1,
+                path: original.clone(),
+                source: SessionError::Media(error),
             })?;
             self.check(current)?;
             self.control.publish(2, index + 1, index);
@@ -748,9 +754,6 @@ impl AudioBatchImport {
                 decoded.sample_rate(),
                 self.project.sample_rate(),
             );
-            let remaining_capacity = usize::try_from(remaining).map_err(|_| {
-                SessionError::Invalid("resident frame limit exceeds addressable range")
-            })?;
             // Identity conversion shares the decoded allocation. A rate change
             // keeps the original PCM alongside a distinct playback buffer.
             let max_output_frames = if version == hex_project::IDENTITY_CONVERSION {
