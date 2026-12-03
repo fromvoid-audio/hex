@@ -100,7 +100,7 @@ fn preview_range(
     validate(&sections, project.tempo_map())?;
     Ok(SectionSplicePreview {
         sections,
-        tempo_map: project.tempo_map.clone(),
+        tempo_map: project.tempo_map().clone(),
     })
 }
 

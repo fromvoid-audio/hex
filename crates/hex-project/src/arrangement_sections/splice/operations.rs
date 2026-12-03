@@ -256,7 +256,7 @@ fn apply_transform(
         }
         other => other,
     };
-    let old_tempo = std::sync::Arc::new(project.tempo_map.clone());
+    let old_tempo = std::sync::Arc::clone(&project.tempo_map);
     let start_frame = old_tempo.beat_to_frame(transform.start())?;
     let layout = layout_preview(
         &project.arrangement_sections,
@@ -374,7 +374,7 @@ fn apply_transform(
         })?;
     project.next_id = next_id;
     project.tracks = tracks;
-    project.tempo_map = new_tempo;
+    project.tempo_map = new_tempo.into();
     project.meter_map = new_meter;
     project.loop_region = loop_region;
     project.arrangement_sections = layout.sections;

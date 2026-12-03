@@ -145,7 +145,8 @@ impl Project {
         project.sample_rate_mode = snapshot.sample_rate_mode;
         project.tuning = snapshot.tuning;
         project.import_provenance = snapshot.import_provenance;
-        project.tempo_map = crate::TempoMap::new(snapshot.sample_rate, snapshot.tempo_points)?;
+        project.tempo_map =
+            crate::TempoMap::new(snapshot.sample_rate, snapshot.tempo_points)?.into();
         project.meter_map = crate::MeterMap::new(snapshot.meter_points)?;
         if snapshot.next_id == 0 {
             return Err(Invalid("next project id must be nonzero"));

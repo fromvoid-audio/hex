@@ -82,7 +82,7 @@ pub(super) fn preview(
     if source == target {
         return Ok(SectionSplicePreview {
             sections: project.arrangement_sections.clone(),
-            tempo_map: project.tempo_map.clone(),
+            tempo_map: project.tempo_map().clone(),
         });
     }
     let deleted = super::splice::preview_delete(project, target)?;

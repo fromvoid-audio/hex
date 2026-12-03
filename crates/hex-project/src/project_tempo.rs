@@ -15,7 +15,7 @@ use std::sync::Arc;
 impl Project {
     pub(crate) fn set_tempo_point(&mut self, point: TempoPoint) -> Result<(), Invalid> {
         let map = self.tempo_map.replace_point(point)?;
-        if self.tempo_map == map {
+        if *self.tempo_map == map {
             return Ok(());
         }
         // A structural reorder retains complete processing roots from their
@@ -29,9 +29,9 @@ impl Project {
                 "tempo changes after audio section reorder require an unsupported processing rebase; undo the reorder first",
             ));
         }
-        let old = Arc::new(self.tempo_map.clone());
+        let old = Arc::clone(&self.tempo_map);
         let mut candidate = self.clone();
-        candidate.tempo_map = map;
+        candidate.tempo_map = map.into();
         for track in &mut candidate.tracks {
             retime_track_for_tempo_point(track, &old, &candidate.tempo_map)?;
         }
@@ -44,12 +44,12 @@ impl Project {
 
     pub(crate) fn set_project_tempo(&mut self, tempo: Tempo) -> Result<(), Invalid> {
         let map = TempoMap::constant(self.sample_rate(), tempo)?;
-        if self.tempo_map == map {
+        if *self.tempo_map == map {
             return Ok(());
         }
-        let old = Arc::new(self.tempo_map.clone());
+        let old = Arc::clone(&self.tempo_map);
         let mut candidate = self.clone();
-        candidate.tempo_map = map;
+        candidate.tempo_map = map.into();
         for track in &mut candidate.tracks {
             for clip in &mut track.content.audio_clips {
                 if let Some(edit) = clip.edit.as_mut()

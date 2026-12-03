@@ -447,7 +447,7 @@ fn reorder_preview(
     if !placing_copy && project.has_device_automation() {
         return Err(Invalid(crate::AUTOMATION_EDIT_UNSUPPORTED));
     }
-    let old_tempo = std::sync::Arc::new(project.tempo_map.clone());
+    let old_tempo = std::sync::Arc::clone(&project.tempo_map);
     let frame_permutation = FramePermutation::new(&old_tempo, &preview)?;
     let new_tempo = preview.tempo_map.clone();
     let new_meter = meter_map(&project.meter_map, &preview)?;
@@ -517,7 +517,7 @@ fn reorder_preview(
         })?;
     project.next_id = next_id;
     project.tracks = tracks;
-    project.tempo_map = new_tempo;
+    project.tempo_map = new_tempo.into();
     project.meter_map = new_meter;
     project.loop_region = loop_region;
     project.arrangement_sections = preview.sections;
