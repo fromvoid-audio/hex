@@ -102,13 +102,17 @@ impl EditorView {
             width,
             self.visible_viewport(state.timeline_frames),
         )?;
-        let beat = state.project.tempo_map().frame_to_beat(frame).ok()?;
-        state
-            .project
-            .arrangement_sections()
-            .iter()
-            .find(|s| s.start() <= beat && beat < s.end())
-            .map(|s| s.id())
+        // Painting rounds each beat boundary to a frame. Inverting the
+        // rounded frame can land just before the section the user sees.
+        let tempo = state.project.tempo_map();
+        let sections = state.project.arrangement_sections();
+        let next = sections.partition_point(|section| {
+            tempo
+                .beat_to_frame(section.end())
+                .is_ok_and(|end| end <= frame)
+        });
+        let section = sections.get(next)?;
+        (tempo.beat_to_frame(section.start()).ok()? <= frame).then_some(section.id())
     }
     /// Sections from `anchor` through `clicked` in song order, inclusive.
     pub(super) fn section_range(&self, anchor: SectionId, clicked: SectionId) -> Vec<SectionId> {
