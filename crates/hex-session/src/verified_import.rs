@@ -133,7 +133,7 @@ impl Session {
             })
             .collect()
     }
-    fn remaining_source_reservation(
+    pub(crate) fn remaining_source_reservation(
         &self,
         path_bytes: usize,
         pending: &[VerifiedAudioFile],

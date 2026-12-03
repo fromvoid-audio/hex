@@ -175,9 +175,9 @@ impl EditorView {
         );
     }
 
-    pub(super) fn bounce_track_in_place(
+    pub(super) fn bounce_tracks_in_place(
         &mut self,
-        track: hex_project::TrackId,
+        tracks: &[hex_project::TrackId],
         generation: u64,
         revision: u64,
     ) {
@@ -186,7 +186,12 @@ impl EditorView {
         {
             return;
         }
-        self.start_arrangement_bounce(BounceTarget::Track(track), true, BounceAdoption::NewTracks);
+        let target = match tracks {
+            [] => return,
+            [track] => BounceTarget::Track(*track),
+            many => BounceTarget::Tracks(many.to_vec()),
+        };
+        self.start_arrangement_bounce(target, true, BounceAdoption::NewTracks);
     }
 
     fn start_arrangement_bounce(
@@ -984,6 +989,79 @@ mod tests {
                 v.state.as_ref().unwrap().project.snapshot().session,
                 bounced.session
             )
+        });
+    }
+
+    #[gpui::test]
+    fn header_context_menu_bounces_all_selected_tracks_in_place_atomically(
+        cx: &mut TestAppContext,
+    ) {
+        let (handle, editor, _, _, _files) = fixture_with_bounce_media(cx, true);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        let (tracks, original) = editor.update(&mut visual, |view, cx| {
+            let project = &view.state.as_ref().unwrap().project;
+            let tracks: Vec<_> = project
+                .tracks()
+                .iter()
+                .map(hex_project::Track::id)
+                .collect();
+            assert!(tracks.len() >= 2);
+            let original = project.snapshot();
+            // Select every track header, matching Cmd+A (`SelectAllHeaderTracks`).
+            view.track_selection.replace(&tracks);
+            view.selected_track = Some(tracks[0]);
+            cx.notify();
+            (tracks, original)
+        });
+        visual.run_until_parked();
+        let header = visual
+            .debug_bounds(Box::leak(
+                format!("track-name-{}", tracks[0].value()).into_boxed_str(),
+            ))
+            .unwrap();
+        visual.simulate_mouse_down(header.center(), MouseButton::Right, Modifiers::default());
+        visual.simulate_mouse_up(header.center(), MouseButton::Right, Modifiers::default());
+        visual.run_until_parked();
+        let index = editor.read_with(&visual, |view, _| {
+            view.context_menu
+                .as_ref()
+                .unwrap()
+                .items
+                .iter()
+                .position(|item| item.label == "bounce in place")
+                .expect("multi-track header menu offers bounce in place")
+        });
+        for _ in 0..index {
+            visual.simulate_keystrokes("down");
+        }
+        visual.simulate_keystrokes("enter");
+        pump(&editor, &mut visual);
+        let bounced = editor.read_with(&visual, |view, _| {
+            assert!(view.error.is_none(), "{:?}", view.error);
+            let project = &view.state.as_ref().unwrap().project;
+            for &track in &tracks {
+                let row = project.track(track).unwrap();
+                assert_eq!(row.clips().len(), 1);
+                assert!(row.midi_clips().is_empty());
+                assert!(row.devices().is_empty() && row.instrument().is_none());
+            }
+            project.snapshot()
+        });
+        visual.simulate_keystrokes("cmd-z");
+        pump(&editor, &mut visual);
+        editor.read_with(&visual, |view, _| {
+            assert_eq!(
+                view.state.as_ref().unwrap().project.snapshot().tracks,
+                original.tracks
+            );
+        });
+        visual.simulate_keystrokes("cmd-shift-z");
+        pump(&editor, &mut visual);
+        editor.read_with(&visual, |view, _| {
+            assert_eq!(
+                view.state.as_ref().unwrap().project.snapshot().tracks,
+                bounced.tracks
+            );
         });
     }
 }

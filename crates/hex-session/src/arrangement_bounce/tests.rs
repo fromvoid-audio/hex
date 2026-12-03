@@ -375,7 +375,7 @@ fn bounce_failure_case(whole_track: bool) {
             frames: item.end - item.start,
             path,
         }],
-        vec![prepared],
+        vec![PreparedBounceMedia::Resident(prepared)],
         None,
         |_| Err::<(), _>(SessionError::Invalid("publication refused")),
     );
@@ -2456,7 +2456,10 @@ fn whole_track_console_second_output_cancel_and_final_publication_fail_without_p
                         true,
                         hex_project::BounceAdoption::NewTracks,
                         files,
-                        prepared,
+                        prepared
+                            .into_iter()
+                            .map(PreparedBounceMedia::Resident)
+                            .collect(),
                         None,
                         |_| Err::<(), _>(SessionError::Invalid("final publication refused")),
                     )
@@ -2745,3 +2748,5 @@ fn track_freeze_renders_equivalent_audio_survives_save_reopen_and_unfreezes_with
 
 #[path = "tests/group_bounces.rs"]
 mod group_bounces;
+#[path = "tests/parallel.rs"]
+mod parallel;

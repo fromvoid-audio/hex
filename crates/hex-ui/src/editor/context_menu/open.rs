@@ -199,16 +199,17 @@ impl EditorView {
             });
         }
         if let Some(track) = after_track
+            && let Some(tracks) = self.track_membership(Some(track))
             && let Some(menu) = &mut self.context_menu
         {
             menu.items.push(MenuItem {
                 label: "bounce in place",
                 swatch: None,
                 checked: false,
-                action: EditorContextAction::BounceTrack {
+                action: EditorContextAction::BounceTracks {
                     generation,
                     revision,
-                    track,
+                    tracks,
                 },
             });
         }

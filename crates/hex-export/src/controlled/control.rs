@@ -24,10 +24,10 @@ pub struct ExportControl {
 
 const BOUNCE_PROGRESS_UNITS: u64 = 10_000;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(super) struct BounceItem {
-    first_unit: u64,
-    end_unit: u64,
+    share_units: u64,
+    reported_units: Arc<AtomicU64>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -73,8 +73,9 @@ impl ExportControl {
         self.bounce_units.load(Ordering::Acquire) as f32 / BOUNCE_PROGRESS_UNITS as f32
     }
 
-    /// Scope the frame counters to one output within a serial bounce job. The
-    /// stop/adoption fence and overall progress stay shared with the parent.
+    /// Scope the frame counters to one output within a serial or parallel bounce
+    /// job. The stop/adoption fence stays shared and each item contributes its
+    /// own monotonic share to the parent progress bar.
     pub fn for_bounce_item(&self, index: usize, count: usize) -> Result<Self, ExportError> {
         if index >= count || count > BOUNCE_PROGRESS_UNITS as usize {
             return Err(ExportError::Invalid("invalid bounce progress item"));
@@ -85,8 +86,8 @@ impl ExportControl {
             claimed: Arc::clone(&self.claimed),
             bounce_units: Arc::clone(&self.bounce_units),
             bounce_item: Some(BounceItem {
-                first_unit: unit(index),
-                end_unit: unit(index + 1),
+                share_units: unit(index + 1) - unit(index),
+                reported_units: Arc::new(AtomicU64::new(0)),
             }),
             processed: Arc::new(AtomicU64::new(0)),
             total: Arc::new(AtomicU64::new(0)),
@@ -96,9 +97,14 @@ impl ExportControl {
     /// Fill the rest of this output's share once staging and media preparation
     /// succeed. The exact job terminal still owns final success or failure.
     pub fn finish_bounce_item(&self) {
-        if let Some(item) = self.bounce_item {
-            self.bounce_units
-                .fetch_max(item.end_unit, Ordering::Release);
+        if let Some(item) = &self.bounce_item {
+            let prev = item
+                .reported_units
+                .fetch_max(item.share_units, Ordering::AcqRel);
+            if item.share_units > prev {
+                self.bounce_units
+                    .fetch_add(item.share_units - prev, Ordering::Release);
+            }
         }
     }
 
@@ -128,14 +134,18 @@ impl ExportControl {
 
     pub(crate) fn advance(&self, count: usize) {
         let processed = self.processed.fetch_add(count as u64, Ordering::Release) + count as u64;
-        if let Some(item) = self.bounce_item {
+        if let Some(item) = &self.bounce_item {
             let total = self.total.load(Ordering::Relaxed);
-            let units = (item.end_unit - item.first_unit - 1)
+            let units = item
+                .share_units
+                .saturating_sub(1)
                 .saturating_mul(processed.min(total))
                 .checked_div(total)
                 .unwrap_or(0);
-            self.bounce_units
-                .fetch_max(item.first_unit + units, Ordering::Release);
+            let prev = item.reported_units.fetch_max(units, Ordering::AcqRel);
+            if units > prev {
+                self.bounce_units.fetch_add(units - prev, Ordering::Release);
+            }
         }
     }
 

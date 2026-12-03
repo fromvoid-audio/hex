@@ -19,7 +19,10 @@
 use crate::{ClipId, Command, Created, Invalid, Project, SessionCellContent, TimeRange, TrackId};
 use std::path::PathBuf;
 
-pub const MAX_ARRANGEMENT_BOUNCE_FRAMES: u64 = 8_000_000;
+/// Maximum frames for a single arrangement bounce output (float32 stereo RIFF
+/// WAV stays below 4 GiB with headroom for release tails and latency drain:
+/// >3 hours at 48 kHz, >3.3 hours at 44.1 kHz).
+pub const MAX_ARRANGEMENT_BOUNCE_FRAMES: u64 = 536_000_000;
 mod commit;
 mod console;
 mod plan;
@@ -44,6 +47,11 @@ pub enum BounceTarget {
     /// derives its extent from a current clip or time selection. Groups print
     /// Arrangement only and retain descendant Console cells.
     Track(TrackId),
+    /// Complete Arrangement/Console track bake across multiple selected tracks
+    /// in one atomic history step. Requires in-place adoption; descendants
+    /// already covered by a selected ancestor group are collapsed into that
+    /// group, and selected tracks with no active material are skipped.
+    Tracks(Vec<TrackId>),
     Range(TimeRange),
     /// One mixed output for the exact selected Arrangement interval.
     MergedRange(TimeRange),
@@ -60,7 +68,11 @@ impl BounceTarget {
     }
     /// Clip and whole-track bakes include releases; ranges and grouping do not.
     pub fn includes_tails(&self) -> bool {
-        matches!(self, Self::Clips(_) | Self::Track(_))
+        matches!(self, Self::Clips(_) | Self::Track(_) | Self::Tracks(_))
+    }
+    /// True for single- or multi-track whole-track in-place bakes.
+    pub fn is_whole_track(&self) -> bool {
+        matches!(self, Self::Track(_) | Self::Tracks(_))
     }
     /// Only a device bake replaces live voices and needs the stopped fence.
     pub fn bakes_devices(&self, in_place: bool) -> bool {

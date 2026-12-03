@@ -434,7 +434,10 @@ fn grouping_final_preparation_failure_removes_unpublished_render_and_preserves_c
                     true,
                     hex_project::BounceAdoption::NewTracks,
                     files,
-                    prepared,
+                    prepared
+                        .into_iter()
+                        .map(PreparedBounceMedia::Resident)
+                        .collect(),
                     None,
                     |_| Err::<(), _>(SessionError::Invalid("injected final refusal")),
                 )

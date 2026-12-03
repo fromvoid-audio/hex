@@ -26,6 +26,31 @@ fn bounce_progress_includes_frame_work_and_never_resets_between_outputs() {
 }
 
 #[test]
+fn parallel_bounce_progress_sums_out_of_order_items_monotonically() {
+    let job = ExportControl::default();
+    let items: Vec<_> = (0..4)
+        .map(|i| {
+            let item = job.for_bounce_item(i, 4).unwrap();
+            item.total.store(100, Ordering::Relaxed);
+            item
+        })
+        .collect();
+    // Advance the LAST item first: must NOT jump ahead to 75%!
+    items[3].advance(50);
+    assert!((job.bounce_fraction() - 0.125).abs() < 0.001);
+    items[1].advance(100);
+    items[1].finish_bounce_item();
+    assert!((job.bounce_fraction() - 0.375).abs() < 0.001);
+    for item in &items {
+        item.finish_bounce_item();
+    }
+    assert_eq!(job.bounce_fraction(), 1.0);
+    // Repeated finish_bounce_item is idempotent and never exceeds 1.0.
+    items[0].finish_bounce_item();
+    assert_eq!(job.bounce_fraction(), 1.0);
+}
+
+#[test]
 fn control_storage_quote_counts_owned_capacity_and_rejects_unbounded_selection() {
     let mut editor = Editor::new(hex_project::Project::new(48000).unwrap(), 1).unwrap();
     let Created::Track(track) = editor
