@@ -49,6 +49,30 @@ fn chronological_events_accept_unordered_ids_but_refuse_a_distant_duplicate() {
 }
 
 #[test]
+fn overwrites_preserve_boundary_fragments_and_leave_exhausted_ids_intact() {
+    let mut root = AudioEvents::identity(32);
+    let unchanged = root.clone();
+    root.next_id = u64::MAX;
+    let exhausted = root.clone();
+    assert!(root.carve(8, 16).is_err());
+    assert_eq!(root, exhausted);
+    let mut root = unchanged;
+    root.carve(8, 16).unwrap();
+    assert_eq!(
+        root.events
+            .iter()
+            .map(|event| (event.id, event.start, event.end, event.source_start))
+            .collect::<Vec<_>>(),
+        [(1, 0, 8, 0), (2, 16, 32, 16)]
+    );
+    let cut = root.clone();
+    root.carve(8, 16).unwrap();
+    assert_eq!(root, cut);
+    root.carve(0, 32).unwrap();
+    assert!(root.events.is_empty());
+}
+
+#[test]
 fn range_move_matches_separate_delete_and_paste_for_overlapping_and_empty_spans() {
     let source = AudioEvents::identity(100)
         .edited(AudioEventEdit::Delete { start: 30, end: 50 }, 100)
