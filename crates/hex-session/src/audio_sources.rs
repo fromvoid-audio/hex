@@ -561,28 +561,13 @@ impl MediaBank {
         self.prepare_with_effects(project, table, previous, None, None)
     }
 
-    pub(crate) fn prepare_with_effects(
+    fn derived_verified_sources(
         &self,
         project: &Project,
-        table: Arc<hex_engine::SineTable>,
-        previous: Option<&PreparedSessionInventory>,
-        effects: Option<&hex_engine::AudioCandidateEffects<'_, '_>>,
-        transforms: Option<&hex_engine::audio_transform::AudioTransformPreparation>,
-    ) -> Result<PreparedRevision, hex_engine::Invalid> {
-        self.validate_clip_sources(project)?;
-        if self.verified.is_empty() {
-            return match transforms {
-                Some(transforms) => PreparedRevision::prepare_with_audio_transforms(
-                    project,
-                    &self.resident,
-                    table,
-                    previous,
-                    transforms,
-                ),
-                None => PreparedRevision::prepare(project, &self.resident, table, previous),
-            };
-        }
-        let sources = self.prepared_sources()?;
+    ) -> Result<
+        BTreeMap<hex_engine::StreamSourceKey, Arc<hex_engine::StreamedSourceMetadata>>,
+        hex_engine::Invalid,
+    > {
         let mut pitched = BTreeMap::new();
         for pitch in self.required_verified_pitches(project)? {
             let file = self
@@ -618,6 +603,32 @@ impl MediaBank {
                 pitched.insert(derived.key(), Arc::new(derived));
             }
         }
+        Ok(pitched)
+    }
+
+    pub(crate) fn prepare_with_effects(
+        &self,
+        project: &Project,
+        table: Arc<hex_engine::SineTable>,
+        previous: Option<&PreparedSessionInventory>,
+        effects: Option<&hex_engine::AudioCandidateEffects<'_, '_>>,
+        transforms: Option<&hex_engine::audio_transform::AudioTransformPreparation>,
+    ) -> Result<PreparedRevision, hex_engine::Invalid> {
+        self.validate_clip_sources(project)?;
+        if self.verified.is_empty() {
+            return match transforms {
+                Some(transforms) => PreparedRevision::prepare_with_audio_transforms(
+                    project,
+                    &self.resident,
+                    table,
+                    previous,
+                    transforms,
+                ),
+                None => PreparedRevision::prepare(project, &self.resident, table, previous),
+            };
+        }
+        let sources = self.prepared_sources()?;
+        let pitched = self.derived_verified_sources(project)?;
         match (effects, transforms) {
             (Some(effects), Some(transforms)) => effects
                 .prepare_semantic_streamed_revision_with_audio_transforms(
@@ -746,9 +757,16 @@ impl MediaBank {
         } else {
             (self.epoch, self.prepared_sources()?)
         };
+        let derived_without_catalog = if catalog.is_none() {
+            let map = self.derived_verified_sources(project)?;
+            (!map.is_empty()).then_some(map)
+        } else {
+            None
+        };
         if let Some(pitched) = catalog
             .map(|catalog| catalog.derived_sources())
             .filter(|map| !map.is_empty())
+            .or(derived_without_catalog.as_ref())
         {
             if let Some(effects) = effects {
                 return effects.prepare_registered_pitch_source_revision(
