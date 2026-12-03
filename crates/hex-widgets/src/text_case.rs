@@ -21,6 +21,10 @@ impl TextCase {
         if self == Self::Preserve {
             return source.floor_char_boundary(offset);
         }
+        let limit = offset.min(source.len());
+        if source.as_bytes()[..limit].is_ascii() {
+            return limit;
+        }
         source
             .char_indices()
             .take_while(|(index, character)| index + character.len_utf8() <= offset)
@@ -33,6 +37,10 @@ impl TextCase {
     pub fn source_offset(self, source: &str, offset: usize) -> usize {
         if self == Self::Preserve {
             return source.floor_char_boundary(offset);
+        }
+        let limit = offset.min(source.len());
+        if source.as_bytes()[..limit].is_ascii() {
+            return limit;
         }
         let mut display_start = 0;
         for (index, character) in source.char_indices() {
@@ -68,6 +76,28 @@ mod tests {
         for source in ["", "abc", source] {
             assert_eq!(case.display_offset(source, usize::MAX), source.len());
             assert_eq!(case.source_offset(source, usize::MAX), source.len());
+        }
+    }
+
+    #[test]
+    fn lowercase_offsets_cross_from_ascii_to_expanded_and_contracted_text() {
+        let case = TextCase::Lowercase;
+        let source = "ABİKZ";
+        assert_eq!(case.present(source), "abi\u{307}kz");
+        for (offset, expected) in [0, 1, 2, 2, 5, 5, 5, 6, 7, 7].into_iter().enumerate() {
+            assert_eq!(case.display_offset(source, offset), expected);
+        }
+        for (offset, expected) in [0, 1, 2, 2, 4, 4, 7, 8, 8].into_iter().enumerate() {
+            assert_eq!(case.source_offset(source, offset), expected);
+        }
+        for source in ["", "ASCII only"] {
+            for offset in [0, 3, source.len(), usize::MAX] {
+                assert_eq!(
+                    case.display_offset(source, offset),
+                    offset.min(source.len())
+                );
+                assert_eq!(case.source_offset(source, offset), offset.min(source.len()));
+            }
         }
     }
 
