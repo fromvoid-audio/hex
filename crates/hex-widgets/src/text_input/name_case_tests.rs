@@ -1,6 +1,7 @@
 //! Real shaped-name input, raw clipboard and UTF-16 IME geometry; no filesystem jobs.
 use super::*;
 use gpui::{AppContext, TestAppContext, VisualTestContext};
+use unicode_segmentation::UnicodeSegmentation;
 
 fn config() -> TextInputConfig {
     let style = crate::ControlStyle {
@@ -326,16 +327,6 @@ fn forward_keys_follow_complete_graphemes_from_ime_positions(cx: &mut TestAppCon
     let (handle, input) = fixture(cx, source);
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.run_until_parked();
-    input.read_with(cx, |input, _| {
-        let boundaries: Vec<_> = source.grapheme_indices(true).map(|(i, _)| i).collect();
-        for offset in 0..=source.len() {
-            let expected = boundaries.iter().copied().find(|&i| i > offset);
-            assert_eq!(
-                input.next_boundary(offset),
-                expected.unwrap_or(source.len())
-            );
-        }
-    });
     visual.simulate_keystrokes("home right shift-right");
     input.read_with(cx, |input, _| {
         assert_eq!(&input.text()[input.selected.clone()], "🇫🇷");

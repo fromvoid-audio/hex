@@ -77,6 +77,7 @@ pub use splitter::{
 };
 mod style;
 mod text_case;
+mod text_grapheme;
 mod time_position_marker;
 pub use time_position_marker::{
     TIME_POSITION_MARKER_HEIGHT, TimeMarkerEdge, TimeMarkerEndpoint, time_position_marker,
