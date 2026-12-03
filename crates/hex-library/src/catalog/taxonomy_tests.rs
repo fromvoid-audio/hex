@@ -191,3 +191,43 @@ fn moving_tag_children_checks_the_final_depth_before_committing() {
     assert_eq!(adapter.revision(), revision);
     assert_eq!(adapter.tag_id_for_name("group"), Some(source));
 }
+
+#[test]
+fn descendant_expansion_includes_exactly_the_normalized_branch() {
+    let mut catalog = SampleCatalog::default();
+    for (name, parent) in [
+        ("z", None),
+        ("d", Some("z")),
+        ("a", Some("d")),
+        ("b", Some("a")),
+        ("c", Some("d")),
+        ("y", None),
+        ("x", Some("y")),
+    ] {
+        catalog.define_tag(name, parent).unwrap();
+    }
+    for (root, expected) in [
+        (" Z ", vec!["a", "b", "c", "d", "z"]),
+        ("d", vec!["a", "b", "c", "d"]),
+        ("a", vec!["a", "b"]),
+        ("b", vec!["b"]),
+        ("Y", vec!["x", "y"]),
+        ("unlisted", vec!["unlisted"]),
+        ("", vec![]),
+    ] {
+        assert_eq!(
+            catalog
+                .tag_descendants(root)
+                .into_iter()
+                .collect::<Vec<_>>(),
+            expected
+        );
+    }
+    let mut parent = "y".to_owned();
+    for depth in 1..=crate::boundary::MAX_TAXONOMY_DEPTH {
+        let child = format!("nested-{depth}");
+        catalog.define_tag(&child, Some(&parent)).unwrap();
+        parent = child;
+    }
+    assert!(catalog.tag_descendants("y").contains(&parent));
+}

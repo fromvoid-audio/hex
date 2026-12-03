@@ -224,13 +224,24 @@ impl SampleCatalog {
         let Ok(root) = normalize_label(tag) else {
             return BTreeSet::new();
         };
+        if !self.tag_taxonomy.contains_key(&root)
+            || !self
+                .tag_taxonomy
+                .values()
+                .any(|parent| parent.as_deref() == Some(&root))
+        {
+            return BTreeSet::from([root]);
+        }
         let mut out = BTreeSet::from([root.clone()]);
-        let mut frontier = vec![root];
-        while let Some(current) = frontier.pop() {
-            for (child, parent) in &self.tag_taxonomy {
-                if parent.as_deref() == Some(current.as_str()) && out.insert(child.clone()) {
-                    frontier.push(child.clone());
-                }
+        for (name, parent) in &self.tag_taxonomy {
+            let ancestors = std::iter::successors(parent.as_deref(), |parent| {
+                self.tag_taxonomy.get(*parent).and_then(Option::as_deref)
+            });
+            if ancestors
+                .take(crate::boundary::MAX_TAXONOMY_DEPTH)
+                .any(|p| p == root)
+            {
+                out.insert(name.clone());
             }
         }
         out
