@@ -1,6 +1,7 @@
 //! Time-selection copy, cut, paste, insert, and delete worker commands.
 
 use super::*;
+use std::sync::atomic::Ordering;
 
 impl EditorView {
     pub(in super::super) fn copy_time_selection(&mut self, cut: bool, window: &Window) {
@@ -122,6 +123,8 @@ impl EditorView {
                 return true;
             }
         };
+        let status = self.audio_status();
+        let transport_epoch = status.map(|status| status.transport_epoch.load(Ordering::Acquire));
         let frame = match grid.snap_frame(state.project.tempo_map(), self.cursor_position()) {
             Ok(frame) => frame,
             Err(_) => {
@@ -129,8 +132,23 @@ impl EditorView {
                 return true;
             }
         };
+        let audition_timing = status.zip(transport_epoch).and_then(|(status, epoch)| {
+            let output_identity = self.audio.as_ref()?.control.output_identity()?;
+            (self.audio_pub.document_audio_mode == hex_session::DocumentAudioMode::Resident
+                && status.playing.load(Ordering::Acquire)
+                && status.transport_epoch.load(Ordering::Acquire) == epoch)
+                .then_some(hex_engine::playback::BrowserAuditionTiming {
+                    grid,
+                    output_identity,
+                    transport_epoch: epoch,
+                })
+        });
         self.error = None;
-        self.enqueue_arrangement_paste(Request::PasteTimeRange { track, frame });
+        self.enqueue_arrangement_paste(Request::PasteInPlace {
+            track,
+            frame,
+            audition_timing,
+        });
         true
     }
 
