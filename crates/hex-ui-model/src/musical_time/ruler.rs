@@ -177,7 +177,7 @@ pub(super) fn ruler_candidates(
                     (4_u64 * BeatTime::ONE.raw()) / u64::from(point.meter().denominator());
                 let beat_length = match target_grid {
                     LandmarkDensity::Adaptive(resolution) | LandmarkDensity::Ruler(resolution) => {
-                        resolution.step(point.beat(), meter_beat_length)
+                        resolution.step(index, *point)
                     }
                     #[cfg(any(test, feature = "test-support"))]
                     LandmarkDensity::Fixed(step) => step,

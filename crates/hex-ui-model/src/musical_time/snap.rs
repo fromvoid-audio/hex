@@ -24,12 +24,8 @@ pub(super) fn snap_to_meter_landmark(
     for index in first..=last {
         let point = points.get(index)?;
         let section_end = points.get(index + 1).map(|next| next.beat().raw());
-        let meter_beat_length =
-            (4_u64 * BeatTime::ONE.raw()) / u64::from(point.meter().denominator());
         let step = match grid {
-            SnapGrid::Adaptive | SnapGrid::AdaptiveDensity(_) => {
-                resolution.step(point.beat(), meter_beat_length)
-            }
+            SnapGrid::Adaptive | SnapGrid::AdaptiveDensity(_) => resolution.step(index, *point),
             SnapGrid::Off | SnapGrid::OffDensity(_) => return Some(beat),
             #[cfg(any(test, feature = "test-support"))]
             fixed => fixed.step_raw()?,
@@ -76,10 +72,7 @@ pub(super) fn adjacent_landmark(
         let origin = point.beat().raw();
         let end = points.get(index + 1).map(|point| point.beat().raw());
         let step = match grid {
-            SnapGrid::Adaptive | SnapGrid::AdaptiveDensity(_) => resolution.step(
-                point.beat(),
-                4 * BeatTime::ONE.raw() / u64::from(point.meter().denominator()),
-            ),
+            SnapGrid::Adaptive | SnapGrid::AdaptiveDensity(_) => resolution.step(index, *point),
             SnapGrid::Off | SnapGrid::OffDensity(_) => return None,
             #[cfg(any(test, feature = "test-support"))]
             fixed => fixed.step_raw()?,
@@ -293,12 +286,8 @@ impl SnapGrid {
             .try_reserve_exact(points.len())
             .map_err(|_| "could not reserve input grid")?;
         for (index, point) in points.iter().enumerate() {
-            let beat_length =
-                (4_u64 * BeatTime::ONE.raw()) / u64::from(point.meter().denominator());
             let step = match self {
-                Self::Adaptive | Self::AdaptiveDensity(_) => {
-                    resolution.step(point.beat(), beat_length)
-                }
+                Self::Adaptive | Self::AdaptiveDensity(_) => resolution.step(index, *point),
                 Self::Off | Self::OffDensity(_) => return Err("enable the arrangement grid"),
                 #[cfg(any(test, feature = "test-support"))]
                 fixed => fixed.step_raw().ok_or("invalid fixed input grid")?,

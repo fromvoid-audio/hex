@@ -67,7 +67,7 @@ pub fn adaptive_grid_bands_for_grid(
             continue;
         }
         let beat_length = (4_u64 * BeatTime::ONE.raw()) / u64::from(point.meter().denominator());
-        let step = resolution.step(point.beat(), beat_length);
+        let step = resolution.step(index, *point);
         let Some(band_span) = step
             .checked_mul(4)
             .and_then(|span| {
