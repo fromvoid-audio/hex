@@ -339,6 +339,7 @@ fn a_waiting_job_reuses_the_decode_only_if_the_file_still_matches() {
                     path: path.clone(),
                     identity: identity.unwrap(),
                     audio,
+                    waveform: None,
                 },
                 SOURCE_CACHE_BYTES,
             );
