@@ -28,11 +28,6 @@ impl EditorView {
         134.0
             + super::super::header::toolbar_height(f32::from(window.viewport_size().width))
             + self.workspace_panel_chrome()
-            + if self.audio_detail.clip_view_open && !self.device_panel.active {
-                4.0
-            } else {
-                0.0
-            }
             + super::super::return_tracks::section_height(returns)
     }
 
@@ -49,6 +44,12 @@ impl EditorView {
                         - 60.0
                         < 72.0
                 })
+    }
+
+    pub(in crate::editor) fn project_spectrum_full_plot_visible(&self, window: &Window) -> bool {
+        !self.device_panel.sample_recorder.visible
+            && self.device_panel.project_spectrum.expanded
+            && !self.project_spectrum_compact(window)
     }
 
     pub(super) fn project_spectrum_height(&self, window: &Window) -> f32 {

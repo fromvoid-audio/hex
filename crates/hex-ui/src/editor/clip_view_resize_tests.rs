@@ -18,6 +18,19 @@ fn shared_splitters_cancel_button_loss_and_replaced_source_without_edits(cx: &mu
         cx.notify();
     });
     visual.run_until_parked();
+    let spectrum = visual.debug_bounds("project-spectrum").unwrap();
+    let main = visual.debug_bounds("workspace-main-panel").unwrap();
+    let detail = visual.debug_bounds("workspace-editor-panel").unwrap();
+    for (selector, upper, lower) in [
+        ("project-spectrum-resize", spectrum, main),
+        ("clip-detail-resize", main, detail),
+    ] {
+        let handle = visual.debug_bounds(selector).unwrap();
+        assert_eq!(handle.top(), upper.bottom(), "{selector}");
+        assert_eq!(handle.bottom(), lower.top(), "{selector}");
+        assert_eq!(handle.left(), lower.left(), "{selector}");
+        assert_eq!(handle.right(), lower.right(), "{selector}");
+    }
     let before = editor.read_with(&visual, |view, _| view.state.as_ref().unwrap().clone());
     let original = visual
         .debug_bounds("arrangement-audio-clip-view")

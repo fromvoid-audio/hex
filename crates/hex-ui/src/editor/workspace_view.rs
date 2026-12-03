@@ -2,8 +2,27 @@
 use super::{EditorMode, EditorView};
 use crate::theme;
 use gpui::{Context, Div, KeyDownEvent, Modifiers, MouseUpEvent, Window, div, prelude::*, px, rgb};
+use hex_widgets::{SplitterAxis, SplitterHandleConfig, SplitterInput};
 
 pub(super) const PANEL_GUTTER: f32 = 3.0;
+
+/// The gap itself owns input when its adjacent panel supports resizing.
+fn panel_gutter(splitter: Option<(&'static str, SplitterInput<EditorView>)>) -> Div {
+    div()
+        .h(px(PANEL_GUTTER))
+        .flex_shrink_0()
+        .children(splitter.map(|(id, input)| {
+            input
+                .handle(
+                    id.into(),
+                    SplitterHandleConfig::thin(
+                        SplitterAxis::Vertical,
+                        theme::workspace_gutter_fill(),
+                    ),
+                )
+                .h_full()
+        }))
+}
 
 impl EditorView {
     /// Horizontal space reserved before frame zero alongside the editable lane.
@@ -49,13 +68,7 @@ impl EditorView {
         let main = hex_widgets::panel_frame(theme::workspace_panel_style(), main)
             .debug_selector(|| "workspace-main-panel".into())
             .flex_1()
-            .min_h_0()
-            .mt(px(PANEL_GUTTER))
-            .mb(px(if self.audio_detail.clip_view_open {
-                PANEL_GUTTER
-            } else {
-                0.0
-            }));
+            .min_h_0();
         let clip_view = if self.audio_detail.clip_view_open {
             hex_widgets::panel_frame(theme::workspace_panel_style(), clip_view)
                 .debug_selector(|| "workspace-editor-panel".into())
@@ -63,13 +76,28 @@ impl EditorView {
         } else {
             clip_view
         };
+        let spectrum_gutter =
+            panel_gutter(self.project_spectrum_full_plot_visible(window).then(|| {
+                (
+                    "project-spectrum-resize",
+                    self.project_spectrum_splitter_input(cx),
+                )
+            }));
+        let detail_gutter = self.audio_detail.clip_view_open.then(|| {
+            panel_gutter(
+                (!self.device_panel.active)
+                    .then(|| ("clip-detail-resize", self.clip_detail_splitter_input(cx))),
+            )
+        });
         let workspace_content = div()
             .flex_1()
             .min_h_0()
             .flex()
             .flex_col()
             .child(content)
+            .child(spectrum_gutter)
             .child(main)
+            .children(detail_gutter)
             .child(clip_view)
             .child(self.mixer_strip(cx, console))
             .child(self.routing_controls(cx));
