@@ -360,9 +360,15 @@ pub(crate) fn isolated(
     } else {
         snapshot.mixer_automation.clear();
     }
-    snapshot
-        .frozen_tracks
-        .retain(|entry| entry.track != selected_track_id && kept.contains(&entry.track));
+    // Range prints use the audible freeze, including the last selected track
+    // that supplies the insertion anchor for a merged range.
+    let range_print = matches!(
+        target,
+        BounceTarget::Range(_) | BounceTarget::MergedRange(_)
+    );
+    snapshot.frozen_tracks.retain(|entry| {
+        kept.contains(&entry.track) && (range_print || entry.track != selected_track_id)
+    });
     snapshot.loop_region = None;
     snapshot.master_gain = 1.0;
     // A Console audio link names an asset, not an Arrangement edit root.

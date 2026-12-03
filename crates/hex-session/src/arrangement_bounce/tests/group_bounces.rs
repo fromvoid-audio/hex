@@ -54,6 +54,66 @@ fn aligned_tap(session: &Session, frames: usize) -> Vec<hex_engine::Frame> {
 }
 
 #[test]
+fn range_bounces_print_the_audible_frozen_source() {
+    let folder = Folder::new();
+    let mut session = Session::new(8_000, 32, 40_000).unwrap();
+    let selected = audio_track(&mut session, &folder, "editable", [0.125, -0.25]);
+    let reference = audio_track(&mut session, &folder, "render", [0.375, 0.25]);
+    let asset = session.project().track(reference).unwrap().clips()[0].asset();
+    session
+        .command(Command::FreezeTrackWithAsset {
+            track: selected,
+            asset,
+            start: 4_000,
+            duration: 192,
+        })
+        .unwrap();
+    let range = TimeRange::new(vec![selected], 4_032, 4_160).unwrap();
+    for target in [
+        BounceTarget::Range(range.clone()),
+        BounceTarget::MergedRange(range),
+    ] {
+        let (Created::Clips { first, .. }, _) = session
+            .bounce_arrangement_adopting(
+                target,
+                false,
+                BounceAdoption::NewTracks,
+                &folder.0,
+                &hex_export::ExportControl::default(),
+                None,
+            )
+            .unwrap()
+        else {
+            panic!("expected bounced clip")
+        };
+        let printed = session.project().clip(first).unwrap();
+        let wav = session.project().asset(printed.asset()).unwrap();
+        let decoded =
+            hex_media::decode_wav_file(wav.path(), hex_media::Limits::new(16_000, 1_000)).unwrap();
+        assert_eq!(decoded.audio().frames().len(), 128);
+        assert!(
+            decoded
+                .audio()
+                .frames()
+                .iter()
+                .all(|frame| *frame == [0.375, 0.25]),
+            "the range printed the editable clips behind the freeze"
+        );
+        assert!(session.undo());
+        assert_eq!(
+            session
+                .project()
+                .track(selected)
+                .unwrap()
+                .frozen()
+                .unwrap()
+                .asset,
+            asset
+        );
+    }
+}
+
+#[test]
 fn merged_range_prints_one_mix_and_mutes_only_the_source_interval() {
     let folder = Folder::new();
     let mut session = Session::new(8_000, 32, 40_000).unwrap();
