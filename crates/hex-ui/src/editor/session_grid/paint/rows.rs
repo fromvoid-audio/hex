@@ -54,7 +54,10 @@ impl EditorView {
                 continue;
             };
             let track_id = track.id();
-            let content = state.project.session_cell(track_id, scene_id);
+            let content = self
+                .session_grid
+                .cells
+                .cell(&state.project, track_id, scene_id);
             let route = self.route_entry_for_track(track_id.value(), route_snapshot, routes_ready);
             let selected_cell = self.session_grid.selected_cell == Some((track_id, scene_id));
             let mut cell = div()

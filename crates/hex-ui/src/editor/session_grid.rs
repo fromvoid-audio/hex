@@ -69,6 +69,70 @@ fn session_clip_backdrop(clip: ClipId, fill: u32, stroke: f32) -> Div {
         ))
 }
 
+/// Ordinals into one immutable project, reused across visible rows and frames.
+/// A weak reference keeps the identity unambiguous without retaining the media.
+#[derive(Default)]
+pub(super) struct CellLookup {
+    project: std::sync::Weak<hex_project::Project>,
+    positions: std::collections::HashMap<(TrackId, SceneId), usize>,
+}
+
+impl CellLookup {
+    fn cell<'a>(
+        &mut self,
+        project: &'a Arc<hex_project::Project>,
+        track: TrackId,
+        scene: SceneId,
+    ) -> Option<&'a SessionCellContent> {
+        if self.project.as_ptr() != Arc::as_ptr(project) {
+            self.positions = project
+                .session_cells()
+                .iter()
+                .enumerate()
+                .map(|(i, cell)| ((cell.track(), cell.scene()), i))
+                .collect();
+            self.project = Arc::downgrade(project);
+        }
+        self.positions
+            .get(&(track, scene))
+            .map(|&i| project.session_cells()[i].content())
+    }
+}
+
+#[test]
+fn cell_lookup_tracks_snapshot_replacement_and_undo() {
+    use hex_project::{Created, Editor, Project};
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+    let Created::Track(track) = editor
+        .execute(Command::AddTrack {
+            name: "track".into(),
+        })
+        .unwrap()
+    else {
+        panic!("track")
+    };
+    let Created::Scene(scene) = editor
+        .execute(Command::AddScene {
+            name: "scene".into(),
+        })
+        .unwrap()
+    else {
+        panic!("scene")
+    };
+    let mut lookup = CellLookup::default();
+    let empty = Arc::new(editor.project().clone());
+    assert!(lookup.cell(&empty, track, scene).is_none());
+    editor
+        .execute(Command::SetSessionStopCell { track, scene })
+        .unwrap();
+    let filled = Arc::new(editor.project().clone());
+    assert!(matches!(
+        lookup.cell(&filled, track, scene),
+        Some(SessionCellContent::Stop)
+    ));
+    assert!(lookup.cell(&empty, track, scene).is_none());
+}
+
 #[derive(Clone)]
 struct SessionRowContext {
     frame: ColumnFrame,
