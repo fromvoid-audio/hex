@@ -81,7 +81,7 @@ pub(super) fn preview(
         .start;
     if source == target {
         return Ok(SectionSplicePreview {
-            sections: project.arrangement_sections.clone(),
+            sections: project.arrangement_sections.to_vec(),
             tempo_map: project.tempo_map().clone(),
         });
     }

@@ -899,7 +899,7 @@ impl<'a> Iterator for OrderedDeviceChain<'a> {
 pub struct Project {
     pub(crate) aliases: Arc<clip_alias::ClipAliases>,
     pub(crate) native_sources: Vec<NativeSource>,
-    pub(crate) arrangement_sections: Vec<ArrangementSection>,
+    pub(crate) arrangement_sections: CowContent<Vec<ArrangementSection>>,
     pub(crate) auto_first_section: AutoFirstSection,
     pub(crate) arrangement_locators: std::sync::Arc<Vec<ArrangementLocator>>,
     pub(crate) tuning: hex_tuning::ProjectTuning,
@@ -935,7 +935,7 @@ impl Project {
         Ok(Self {
             aliases: Arc::default(),
             native_sources: Vec::new(),
-            arrangement_sections: Vec::new(),
+            arrangement_sections: Default::default(),
             auto_first_section: AutoFirstSection::Manual,
             arrangement_locators: Default::default(),
             tuning: hex_tuning::ProjectTuning::default(),

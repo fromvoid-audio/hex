@@ -65,7 +65,7 @@ fn preview_range(
     sections
         .try_reserve_exact(capacity)
         .map_err(|_| Invalid("could not reserve section marker move"))?;
-    for old in &project.arrangement_sections {
+    for old in project.arrangement_sections.iter() {
         if old.id == section {
             continue;
         }
@@ -131,6 +131,6 @@ fn install(project: &mut Project, mut result: SectionSplicePreview) -> Result<Cr
             marker.id = SectionId(project.allocate_id()?);
         }
     }
-    project.arrangement_sections = result.sections;
+    project.arrangement_sections = result.sections.into();
     Ok(Created::None)
 }

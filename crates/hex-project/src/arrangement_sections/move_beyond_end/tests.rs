@@ -179,7 +179,8 @@ fn capacity_reserves_only_one_new_gap_marker() {
                 end: beat(i as u64 + 1),
                 linked_scene: None,
             })
-            .collect();
+            .collect::<Vec<_>>()
+            .into();
         project.next_id = count as u64 + 1;
         let mut editor = Editor::new(project, 1).unwrap();
         let before = editor.project().snapshot();

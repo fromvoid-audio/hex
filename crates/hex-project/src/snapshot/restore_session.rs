@@ -52,7 +52,7 @@ pub(super) fn restore_session(
         };
         scenes[index].follow_action = action;
     }
-    for section in &project.arrangement_sections {
+    for section in project.arrangement_sections.iter() {
         if let Some(scene_id) = section.linked_scene
             && !scene_indices.contains_key(&scene_id.value())
         {

@@ -310,7 +310,7 @@ pub(crate) fn apply(
                 .find(|item| item.id == scene)
                 .ok_or(Invalid("scene no longer exists"))?;
             target.name = name.clone();
-            for section in &mut project.arrangement_sections {
+            for section in project.arrangement_sections.iter_mut() {
                 if section.linked_scene == Some(scene) {
                     section.name = name.clone();
                 }
@@ -337,7 +337,7 @@ pub(crate) fn apply(
                 .ok_or(Invalid("scene no longer exists"))?;
             project.session.scenes.remove(index);
             project.session.cells.retain(|cell| cell.scene != scene);
-            for section in &mut project.arrangement_sections {
+            for section in project.arrangement_sections.iter_mut() {
                 if section.linked_scene == Some(scene) {
                     section.linked_scene = None;
                 }
