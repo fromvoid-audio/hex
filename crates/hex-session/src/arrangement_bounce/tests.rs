@@ -710,6 +710,20 @@ fn retained_source_roles_follow_isolated_track_and_audio_group_projections() {
     assert_eq!(&rendered[..32], samples);
     assert_eq!(&rendered[32..64], &[[0.0; 2]; 32]);
     assert_eq!(&rendered[64..], samples);
+    let mut routed = hex_project::Editor::new(retained.clone(), 8).unwrap();
+    routed
+        .execute(Command::SetTrackOutput {
+            track: receiver,
+            destination: hex_project::TrackOutputDestination::SendsOnly,
+        })
+        .unwrap();
+    let item = routed
+        .project()
+        .plan_arrangement_bounce(&target, true)
+        .unwrap()
+        .remove(0);
+    let projected = isolated(routed.project(), &target, &item, true).unwrap();
+    assert_eq!(render(&projected, 96), rendered);
     assert_eq!(retained.snapshot(), original);
     assert_eq!(editor.project(), &ordinary);
 }

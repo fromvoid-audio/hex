@@ -108,6 +108,11 @@ pub(crate) fn isolated(
         // Keep the group hierarchy valid, but remove every non-source signal.
         // Grouping bakes clip processing only; track/source devices, mixer
         // automation, sends, routing and activation remain live on adoption.
+        snapshot.track_io.clear();
+        snapshot.device_output_routes.clear();
+        snapshot.sidechains.clear();
+        snapshot.track_midi_processors.clear();
+        snapshot.frozen_tracks.clear();
         for track in &mut snapshot.tracks {
             let audio = if track.id == item.track.value() {
                 track
@@ -128,6 +133,7 @@ pub(crate) fn isolated(
                 audio_clips: audio,
                 midi_clips: Vec::new(),
             };
+            track.group_output_mutes.clear();
             track.devices.clear();
             track.instrument = None;
             track.instrument_position = None;
