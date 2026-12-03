@@ -4,6 +4,7 @@
 //! marquee `group` holds a multi-selection. A blank click clears selection,
 //! a blank drag draws a marquee, and a double-click creates a node. Holding
 //! the second press or Command-dragging blank space creates and positions a node.
+//! Command-clicking an existing node deletes it in one atomic edit.
 //! Shift-Command toggles marquee hits.
 //! Shift-press on a node adds it to the group. Dragging a grouped
 //! node moves the group as one parameter-snapshot gesture, and removal deletes
@@ -72,6 +73,8 @@ pub(super) struct Panel {
     group: Vec<NodeId>,
     /// A stationary press on a grouped node collapses the group on release.
     collapse: Option<NodeId>,
+    /// A stationary Command-press on an existing node deletes it on release.
+    command_delete: Option<NodeId>,
     group_drag: Option<gestures::GroupDrag>,
     armed: bool,
     show_input: bool,
@@ -102,6 +105,7 @@ impl Panel {
             .update(cx, |graph, cx| graph.release_pointer_capture(cx));
         self.pair_drag = None;
         self.group_drag = None;
+        self.command_delete = None;
     }
 }
 
