@@ -861,7 +861,7 @@ fn section_hit_uses_the_rendered_frame_at_a_fractional_seam(cx: &mut TestAppCont
         });
         cx.notify();
     });
-    let mut visual = VisualTestContext::from_window(handle, cx);
+    let visual = VisualTestContext::from_window(handle, cx);
     visual.run_until_parked();
     editor.read_with(&visual, |view, _| {
         let p = position(view, 4);

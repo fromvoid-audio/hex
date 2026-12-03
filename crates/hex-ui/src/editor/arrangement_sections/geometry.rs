@@ -165,9 +165,18 @@ impl EditorView {
         let Some(state) = &self.state else {
             return false;
         };
+        let action_top = top + crate::editor::section_launch::ACTION_TOP;
+        if y < action_top || y > action_top + crate::editor::section_launch::ACTION_SIZE {
+            return false;
+        }
         let viewport = self.visible_viewport(state.timeline_frames);
-        state.project.arrangement_sections().iter().any(|section| {
-            let tempo = state.project.tempo_map();
+        let Some(end) = viewport.end() else {
+            return false;
+        };
+        let tempo = state.project.tempo_map();
+        let sections = state.project.arrangement_sections();
+        let visible = super::render::visible_markers(sections, tempo, viewport.start, end);
+        sections[visible].iter().any(|section| {
             let (Ok(start), Ok(end)) = (
                 tempo.beat_to_frame(section.start()),
                 tempo.beat_to_frame(section.end()),
