@@ -113,6 +113,7 @@ impl EditorView {
         let test_environment = Arc::clone(&self.test_environment);
         let this = cx.entity().downgrade();
         cx.spawn(async move |_, cx| {
+            let mut load_error = None;
             if load {
                 let cached = if let Some(path) = database.clone() {
                     #[cfg(test)]
@@ -122,12 +123,7 @@ impl EditorView {
                             .spawn(async move {
                                 #[cfg(test)]
                                 let _test_environment = load_environment;
-                                // A refused cache is kept aside, then rebuilt by this scan.
-                                SampleCatalog::load(&path).inspect_err(|error| {
-                                    if error.kind() == std::io::ErrorKind::InvalidData {
-                                        let _ = SampleCatalog::preserve_corrupt(&path);
-                                    }
-                                })
+                                persistence::load_for_scan(&path)
                             })
                             .await,
                     )
@@ -139,17 +135,18 @@ impl EditorView {
                         if view.browser.samples.loaded {
                             return;
                         }
-                        view.browser.samples.loaded = true;
                         match cached {
-                            Some(Ok(mut catalog)) if roots == view.sample_roots() => {
-                                catalog.retain_roots(&roots);
+                            Some(Ok(mut catalog)) => {
+                                catalog.retain_roots(&view.sample_roots());
                                 view.apply_sample_catalog(catalog, cx);
+                                view.browser.samples.loaded = true;
                             }
                             Some(Err(error)) => {
-                                view.browser.samples.status =
-                                    Some(format!("rebuilding sample database · {error}"))
+                                load_error =
+                                    Some(format!("sample database is read-only · {error}"));
+                                view.browser.samples.status.clone_from(&load_error);
                             }
-                            _ => {}
+                            None => view.browser.samples.loaded = true,
                         }
                         cx.notify();
                     })
@@ -164,6 +161,7 @@ impl EditorView {
             }) else {
                 return;
             };
+            let database = database.filter(|_| load_error.is_none());
             let scan_roots = roots.clone();
             let scan_home = (!home.as_os_str().is_empty()).then_some(home);
             let (scan, saved) = cx
@@ -213,7 +211,7 @@ impl EditorView {
                     if view.browser.samples.permission_denied_subdirs.is_empty() {
                         view.browser.samples.dismissed_permission_subdirs.clear();
                     }
-                    let mut status = Vec::new();
+                    let mut status: Vec<_> = load_error.into_iter().collect();
                     if scan.truncated {
                         status.push("sample scan limit reached".to_owned());
                     }
@@ -342,12 +340,26 @@ impl EditorView {
         .detach();
     }
 
+    pub(super) fn require_sample_catalog(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> Result<(), &'static str> {
+        if self.browser.samples.loaded || self.browser.preferences_path.is_none() {
+            return Ok(());
+        }
+        let message = "sample database unavailable for edits · retry after refresh";
+        self.status = message.into();
+        cx.notify();
+        Err(message)
+    }
+
     pub(super) fn add_sample_tag(
         &mut self,
         path: &std::path::Path,
         tag: &str,
         cx: &mut Context<Self>,
     ) -> Result<bool, &'static str> {
+        self.require_sample_catalog(cx)?;
         let changed = self.browser.samples.catalog.add_tag(path, tag)?;
         if changed {
             self.browser.samples.invalidate_visible();
@@ -363,6 +375,9 @@ impl EditorView {
         tag: &str,
         cx: &mut Context<Self>,
     ) -> bool {
+        if self.require_sample_catalog(cx).is_err() {
+            return false;
+        }
         let changed = self.browser.samples.catalog.remove_tag(path, tag);
         if changed {
             self.browser.samples.invalidate_visible();
@@ -378,6 +393,7 @@ impl EditorView {
         tag: &str,
         cx: &mut Context<Self>,
     ) -> Result<bool, &'static str> {
+        self.require_sample_catalog(cx)?;
         let assigned = self
             .browser
             .samples
@@ -401,6 +417,7 @@ impl EditorView {
         tag: &str,
         cx: &mut Context<Self>,
     ) -> Result<bool, &'static str> {
+        self.require_sample_catalog(cx)?;
         if paths.is_empty() {
             return Ok(false);
         }
@@ -440,6 +457,7 @@ impl EditorView {
         collection: &str,
         cx: &mut Context<Self>,
     ) -> Result<bool, &'static str> {
+        self.require_sample_catalog(cx)?;
         let assigned = self
             .browser
             .samples
@@ -471,6 +489,7 @@ impl EditorView {
         collection_index: usize,
         cx: &mut Context<Self>,
     ) -> Result<bool, &'static str> {
+        self.require_sample_catalog(cx)?;
         let Some(collection) = self
             .browser
             .layout
@@ -636,6 +655,7 @@ impl EditorView {
         color: hex_project::ElementColor,
         cx: &mut Context<Self>,
     ) -> Result<usize, &'static str> {
+        self.require_sample_catalog(cx)?;
         let normalized = name.trim().to_lowercase();
         if normalized.is_empty()
             || normalized.len() > hex_preferences::MAX_COLLECTION_NAME_BYTES
@@ -700,6 +720,7 @@ impl EditorView {
         new_name: &str,
         cx: &mut Context<Self>,
     ) -> Result<(), &'static str> {
+        self.require_sample_catalog(cx)?;
         let Some(current) = self.browser.layout.collections.get(index) else {
             return Err("collection not found");
         };
@@ -795,6 +816,9 @@ impl EditorView {
         index: usize,
         cx: &mut Context<Self>,
     ) -> bool {
+        if self.require_sample_catalog(cx).is_err() {
+            return false;
+        }
         if index >= self.browser.layout.collections.len() {
             return false;
         }
