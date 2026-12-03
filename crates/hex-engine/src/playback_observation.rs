@@ -25,6 +25,16 @@ pub enum PreparedDeviceProcessing {
     Unavailable,
 }
 
+/// Borrowed read-only per-device render-work telemetry endpoint.
+#[derive(Clone, Copy, Debug)]
+pub struct DeviceRenderWorkMeter<'a> {
+    pub device_id: u64,
+    pub kind: hex_lattice_contract::DeviceTypeId,
+    pub processing: PreparedDeviceProcessing,
+    pub latency_frames: Option<u32>,
+    pub meter: &'a hex_lattice::RenderWorkMeter,
+}
+
 #[derive(Debug)]
 struct Meter {
     id: u64,
@@ -32,6 +42,7 @@ struct Meter {
     meter: Arc<hex_lattice::DeviceMeter>,
     processing: PreparedDeviceProcessing,
     latency: Option<crate::ProcessorGraphLatency>,
+    shares_track_meter: bool,
 }
 #[derive(Debug)]
 struct TrackGates {
@@ -125,6 +136,32 @@ impl PreparedPlaybackObservation {
                     bus.meter.render_work(),
                 )
             }))
+    }
+
+    /// Control-only opt-in for per-device effect render-work sampling across
+    /// Tracks, Returns, and Main. Excludes track instruments that share
+    /// `track.output_meter` so Track/Return and Device epochs stay disjoint.
+    pub fn set_device_render_work_enabled(&self, enabled: bool) {
+        for entry in &self.meters {
+            if !entry.shares_track_meter {
+                entry.meter.render_work().set_enabled(enabled);
+            }
+        }
+    }
+
+    /// Stable canonical identities for sampled per-device audio-thread work.
+    /// A missing sample is unknown/disabled, not zero.
+    pub fn device_render_work_meters(&self) -> impl Iterator<Item = DeviceRenderWorkMeter<'_>> {
+        self.meters
+            .iter()
+            .filter(|entry| !entry.shares_track_meter)
+            .map(|entry| DeviceRenderWorkMeter {
+                device_id: entry.id,
+                kind: entry.kind,
+                processing: entry.processing,
+                latency_frames: entry.latency.map(|latency| latency.stage_frames),
+                meter: entry.meter.render_work(),
+            })
     }
 
     /// Finite requested construction storage before allocation, including the outer Arc header
@@ -228,6 +265,7 @@ impl PreparedPlaybackObservation {
                 meter: Arc::clone(meter),
                 processing,
                 latency: graph.and_then(|graph| graph.processor_latency(id, generator_track)),
+                shares_track_meter: generator_track.is_some(),
             });
         }
         meters.sort_unstable_by_key(|meter| meter.id);

@@ -655,7 +655,8 @@ pub mod live_expression;
 mod midi_activity;
 mod playback_observation;
 pub use playback_observation::{
-    PreparedDeviceProcessing, PreparedMidiActivity, PreparedPlaybackObservation,
+    DeviceRenderWorkMeter, PreparedDeviceProcessing, PreparedMidiActivity,
+    PreparedPlaybackObservation,
 };
 mod launch_quantization;
 mod midi_clip_volume;

@@ -97,6 +97,35 @@ impl NativeRuntimeChain {
         frames: &mut [StereoFrame],
         context: EntryProcessContext<'_>,
     ) -> Result<(), DeviceContractError> {
+        // Opt-in wall-time sampling only when metering is active on the applied
+        // live playback owner and the profiler has enabled this device's meter.
+        let work_timing = if entry.metering {
+            entry
+                .meter
+                .render_work()
+                .requested_epoch()
+                .map(|epoch| (epoch, std::time::Instant::now()))
+        } else {
+            None
+        };
+        let result = Self::process_entry_with_foreign_body(entry, frames, context);
+        if let Some((epoch, started)) = work_timing
+            && result.is_ok()
+        {
+            let elapsed_ns = u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX);
+            entry
+                .meter
+                .render_work()
+                .publish(epoch, elapsed_ns, frames.len(), entry.sample_rate);
+        }
+        result
+    }
+
+    fn process_entry_with_foreign_body(
+        entry: &mut RuntimeEntry,
+        frames: &mut [StereoFrame],
+        context: EntryProcessContext<'_>,
+    ) -> Result<(), DeviceContractError> {
         let EntryProcessContext {
             key,
             frame_offset,
