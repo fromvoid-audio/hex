@@ -172,14 +172,10 @@ impl EditorView {
             .collection_name(index)
             .unwrap_or("collection");
         let (available, missing) = self.collection_item_counts(index);
-        if missing > 0 {
-            format!("{name} · {available} items · {missing} missing")
-        } else if available == 0 {
+        if available == 0 && missing == 0 {
             format!("{name} · empty")
-        } else if available == 1 {
-            format!("{name} · 1 item")
         } else {
-            format!("{name} · {available} items")
+            collection_summary(name, available, missing)
         }
     }
 

@@ -23,3 +23,12 @@ pub(super) use widgets::{
     browser_label_tooltip, crevice_resize_divider_line, resize_divider_line, result_label,
     result_row, selection_ink,
 };
+
+pub(super) fn collection_summary(name: &str, available: usize, missing: usize) -> String {
+    let noun = if available == 1 { "item" } else { "items" };
+    if missing == 0 {
+        format!("{name} · {available} {noun}")
+    } else {
+        format!("{name} · {available} {noun} · {missing} missing")
+    }
+}
