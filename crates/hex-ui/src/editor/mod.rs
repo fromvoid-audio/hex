@@ -434,6 +434,7 @@ actions!(
         BrowserActivate,
         BrowserPreviewSelected,
         BrowserRandomSample,
+        BrowserRandomSampleInContext,
         BrowserCollapseFolder,
         BrowserEscape,
         ToggleSolo,

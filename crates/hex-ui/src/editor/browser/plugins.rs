@@ -797,6 +797,7 @@ impl EditorView {
                         return;
                     };
                     view.checkpoint_browser_history(cx);
+                    view.browser.random_context_sample = None;
                     view.browser.selected_index = current;
                     view.browser.results_focused = true;
                     view.browser.results_focus.focus(window);
