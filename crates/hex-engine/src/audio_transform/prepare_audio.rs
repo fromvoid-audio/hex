@@ -12,6 +12,7 @@ impl AudioTransformPreparation {
     ) -> Result<Audio, Invalid> {
         self.prepare_audio_at_tempo(project.tempo_map(), edit, asset, source)
     }
+    #[cfg(test)]
     pub(super) fn prepare_audio_at_tempo(
         &self,
         tempo_map: &hex_project::TempoMap,

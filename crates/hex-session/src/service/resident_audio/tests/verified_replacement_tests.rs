@@ -66,6 +66,7 @@ fn verified_repitch_semantic_revision_keeps_raw_session_source() {
         })
         .unwrap();
     let media = crate::audio_sources::MediaBank {
+        audio_mode: DocumentAudioMode::VerifiedStreaming,
         epoch: 7,
         device_only: Default::default(),
         resident: BTreeMap::new(),
@@ -507,6 +508,7 @@ fn ordinary_file_pitch_prepares_only_with_exact_host_metadata() {
             .is_err()
     );
     let media = crate::audio_sources::MediaBank {
+        audio_mode: DocumentAudioMode::VerifiedStreaming,
         epoch: 1,
         device_only: Default::default(),
         resident: BTreeMap::new(),

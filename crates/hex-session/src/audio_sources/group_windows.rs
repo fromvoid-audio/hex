@@ -6,10 +6,10 @@
 //! actually read by grouped roots are decoded through `VerifiedWavReader`
 //! (reopening under the captured page manifest) and `ResamplePlan` when
 //! `source_rate != project_rate`.
-use super::{MediaBank, VerifiedAudioFile};
+use super::{DocumentAudioMode, MediaBank, VerifiedAudioFile};
 use hex_engine::{
     Audio, Frame, Invalid,
-    audio_transform::{PreparedAudioWindow, group_leaf_source_window},
+    audio_transform::{AudioTransformPreparation, PreparedAudioWindow, group_leaf_source_window},
 };
 use hex_media::{ImportError, ResampleKernel, ResamplePlan, ResampleVersion, VerifiedWavReader};
 use hex_project::{AssetId, MAX_AUDIO_DOMAIN_FRAMES, Project};
@@ -21,7 +21,7 @@ use std::{
     },
 };
 
-const MAX_GROUP_WINDOW_CACHE_BYTES: usize = 64 * 1024 * 1024;
+const MAX_GROUP_WINDOW_CACHE_BYTES: usize = 128 * 1024 * 1024;
 const MAX_GROUP_WINDOW_CACHE_ENTRIES: usize = 256;
 const COALESCE_GAP_FRAMES: u64 = 4_096;
 
@@ -103,9 +103,11 @@ impl GroupWindowCache {
 
 pub(crate) type GroupWindowTable = BTreeMap<AssetId, Vec<PreparedAudioWindow>>;
 
-/// Decode (or reuse cached) bounded playback-rate windows for every streamed
-/// retained audio root in `project`. Returns `Ok(None)` when no grouped clips
-/// reference verified file-backed assets.
+/// Decode (or reuse cached) bounded playback-rate windows for streamed retained
+/// grouped audio roots and — in `DocumentAudioMode::Resident` — non-grouped
+/// file-backed clips requiring resident transform preparation (audio events,
+/// pitch, warp, source-envelope, fades, placement, or directed content).
+/// Returns `Ok(None)` when no eligible clips reference verified file-backed assets.
 pub(crate) fn prepare_group_source_windows(
     project: &Project,
     media: &MediaBank,
@@ -114,11 +116,60 @@ pub(crate) fn prepare_group_source_windows(
     if media.verified.is_empty() {
         return Ok(None);
     }
+    let allow_clip_windows = media.audio_mode == DocumentAudioMode::Resident;
     let mut ranges = WindowRanges::new();
     let mut anchor_assets: BTreeSet<AssetId> = BTreeSet::new();
 
     for clip in project.tracks().iter().flat_map(|track| track.clips()) {
         if !clip.has_retained_audio_roots() {
+            if !allow_clip_windows {
+                continue;
+            }
+            let asset_id = clip.asset();
+            if project.asset_offline(asset_id) || media.resident.contains_key(&asset_id) {
+                continue;
+            }
+            let Some(file) = media.verified.get(&asset_id) else {
+                continue;
+            };
+            let Some(asset) = project.asset(asset_id) else {
+                continue;
+            };
+            if !AudioTransformPreparation::clip_requires_resident_source(clip) {
+                continue;
+            }
+            if super::plain_pitch_requirement(project, clip).is_some() {
+                continue;
+            }
+            let long_streamed_warp = clip.audio_edit().is_some_and(|edit| {
+                (clip.duration() > MAX_AUDIO_DOMAIN_FRAMES
+                    || asset.playback_frames() > MAX_AUDIO_DOMAIN_FRAMES)
+                    && (edit.is_streamed_granular_root()
+                        || hex_engine::audio_transform::streamed_repitch_map(
+                            edit,
+                            project.tempo_map(),
+                            asset.playback_frames(),
+                            cancel,
+                        )
+                        .is_ok())
+            });
+            if long_streamed_warp {
+                continue;
+            }
+            if !file.matches_asset(asset, project.sample_rate()) {
+                return Err(Invalid("audio source facts differ from project"));
+            }
+            match group_leaf_source_window(clip, project.tempo_map(), asset.playback_frames())? {
+                Some((start, end)) => {
+                    let list = ranges.entry(asset_id).or_default();
+                    list.try_reserve(1)
+                        .map_err(|_| Invalid("audio window plan allocation failed"))?;
+                    list.push((start, end));
+                }
+                None => {
+                    anchor_assets.insert(asset_id);
+                }
+            }
             continue;
         }
         if project.asset_offline(clip.asset())
