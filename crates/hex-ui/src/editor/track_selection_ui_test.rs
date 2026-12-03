@@ -998,3 +998,572 @@ fn track_switch_clicks_paint_before_the_terminal_and_solo_preserves_selection(
         "first visible mute paint"
     );
 }
+
+#[gpui::test]
+fn cmd_a_on_selected_track_header_selects_all_visible_headers_in_both_views(
+    cx: &mut TestAppContext,
+) {
+    cx.update(super::bind_editor_keys);
+    let (project, source, second, clip) = audio_project();
+    let mut model = hex_project::Editor::new(project, 8).unwrap();
+    let hex_project::Created::Track(third) = model
+        .execute(hex_project::Command::AddTrack {
+            name: "third".into(),
+        })
+        .unwrap()
+    else {
+        panic!("expected third track");
+    };
+    let project = model.project().clone();
+    let (handle, editor) = editor_window(cx, project, Arc::default());
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+
+    let name_center = |visual: &mut VisualTestContext, id: hex_project::TrackId| {
+        visual
+            .debug_bounds(Box::leak(
+                format!("track-name-{}", id.value()).into_boxed_str(),
+            ))
+            .expect("track name bounds")
+            .center()
+    };
+
+    // 1. Arrangement view: clicking a track header and pressing cmd-a selects all track headers,
+    // keeps the focused track header primary, and paints selection markers on every track.
+    let second_pos = name_center(&mut visual, second);
+    visual.simulate_click(second_pos, Modifiers::default());
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(view.selected_track_ids(), [second]);
+    });
+    visual.simulate_keystrokes("cmd-a");
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(view.selected_track_ids(), [source, second, third]);
+        assert_eq!(view.selected_track(), Some(second));
+        assert_eq!(view.status, "3 tracks selected");
+    });
+    visual.update(|window, cx| {
+        editor.read_with(cx, |view, _| {
+            assert!(
+                view.track_header_focused(window),
+                "cmd-a must keep track header focus for follow-up header shortcuts"
+            );
+        });
+    });
+    for id in [source, second, third] {
+        assert!(
+            visual
+                .debug_bounds(Box::leak(
+                    format!("selected-track-marker-{}", id.value()).into_boxed_str(),
+                ))
+                .is_some(),
+            "selected marker must render on track {}",
+            id.value()
+        );
+    }
+
+    // 2. Non-header focus (clicking a clip on the timeline): cmd-a must not select all tracks.
+    visual.simulate_click(second_pos, Modifiers::default());
+    let clip_pos = visual
+        .debug_bounds(Box::leak(
+            format!("clip-drag-surface-{}", clip.value()).into_boxed_str(),
+        ))
+        .expect("clip bounds")
+        .center();
+    visual.simulate_click(clip_pos, Modifiers::default());
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(view.selected_track_ids(), [source]);
+    });
+    visual.simulate_keystrokes("cmd-a");
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(
+            view.selected_track_ids(),
+            [source],
+            "cmd-a outside track header focus must not select all track headers"
+        );
+    });
+
+    // 3. Inline track rename: cmd-a must select rename text, not all tracks.
+    let source_pos = name_center(&mut visual, source);
+    visual.simulate_click(source_pos, Modifiers::default());
+    visual.run_until_parked();
+    visual.simulate_keystrokes("cmd-r");
+    visual.run_until_parked();
+    visual.simulate_keystrokes("cmd-a");
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert!(view.track_name.is_editing());
+        assert_eq!(
+            view.selected_track_ids(),
+            [source],
+            "cmd-a while renaming must not select other track headers"
+        );
+    });
+    visual.simulate_keystrokes("escape");
+    visual.run_until_parked();
+
+    // 4. Nested numeric control inside a track header: cmd-a must select numeric text, not tracks.
+    if let Some(gain_bounds) = visual.debug_bounds(Box::leak(
+        format!("track-gain-{}-value", source.value()).into_boxed_str(),
+    )) {
+        visual.simulate_click(gain_bounds.center(), Modifiers::default());
+        visual.run_until_parked();
+        visual.simulate_keystrokes("cmd-a");
+        visual.run_until_parked();
+        editor.read_with(&visual, |view, _| {
+            assert_eq!(
+                view.selected_track_ids(),
+                [source],
+                "cmd-a inside a header numeric control must not select other track headers"
+            );
+        });
+        visual.simulate_keystrokes("escape");
+        visual.run_until_parked();
+    }
+
+    // 5. Deselected track header: cmd-a must not select tracks when none is selected.
+    visual.simulate_click(source_pos, Modifiers::default());
+    visual.simulate_click(
+        source_pos,
+        Modifiers {
+            platform: true,
+            ..Modifiers::default()
+        },
+    );
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert!(view.selected_track_ids().is_empty());
+    });
+    visual.simulate_keystrokes("cmd-a");
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert!(
+            view.selected_track_ids().is_empty(),
+            "cmd-a with no selected track header must not select tracks"
+        );
+    });
+
+    // 6. Console / Session view: clicking a console track header + cmd-a selects all headers.
+    editor.update(&mut visual, |view, cx| {
+        view.set_mode(super::EditorMode::Session);
+        cx.notify();
+    });
+    visual.run_until_parked();
+    let console_header = visual
+        .debug_bounds(Box::leak(
+            format!("session-track-{}", second.value()).into_boxed_str(),
+        ))
+        .expect("console track header")
+        .center();
+    visual.simulate_click(console_header, Modifiers::default());
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(view.selected_track_ids(), [second]);
+    });
+    visual.simulate_keystrokes("cmd-a");
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(view.selected_track_ids(), [source, second, third]);
+        assert_eq!(view.selected_track(), Some(second));
+        assert_eq!(view.status, "3 tracks selected");
+    });
+    for id in [source, second, third] {
+        assert!(
+            visual
+                .debug_bounds(Box::leak(
+                    format!("selected-console-track-{}", id.value()).into_boxed_str(),
+                ))
+                .is_some(),
+            "console track {} must render selected outline",
+            id.value()
+        );
+    }
+}
+
+#[gpui::test]
+fn cmd_a_on_selected_track_header_excludes_hidden_folded_group_children(cx: &mut TestAppContext) {
+    cx.update(super::bind_editor_keys);
+    let (project, child, sibling, _) = audio_project();
+    let mut model = hex_project::Editor::new(project, 8).unwrap();
+    let group_members = hex_project::TrackSelectionIds::new(&[child]).unwrap();
+    let hex_project::Created::Track(group) = model
+        .execute(hex_project::Command::GroupTracks {
+            name: "group".into(),
+            tracks: group_members,
+        })
+        .unwrap()
+    else {
+        panic!("expected group track");
+    };
+    let project = model.project().clone();
+    let (handle, editor) = editor_window(cx, project, Arc::default());
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+
+    editor.update(&mut visual, |view, cx| {
+        view.arrangement_focus.projection.toggle_fold(group);
+        view.reconcile_arrangement_focus();
+        cx.notify();
+    });
+    visual.run_until_parked();
+
+    let sibling_pos = visual
+        .debug_bounds(Box::leak(
+            format!("track-name-{}", sibling.value()).into_boxed_str(),
+        ))
+        .expect("sibling header")
+        .center();
+    visual.simulate_click(sibling_pos, Modifiers::default());
+    visual.run_until_parked();
+    visual.simulate_keystrokes("cmd-a");
+    visual.run_until_parked();
+
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(
+            view.selected_track_ids(),
+            [group, sibling],
+            "cmd-a must select only visible track headers and skip hidden folded children"
+        );
+    });
+}
+
+#[gpui::test]
+fn mute_button_affects_all_selected_tracks_in_both_views_and_respects_unselected_click(
+    cx: &mut TestAppContext,
+) {
+    use gpui::AppContext;
+    use hex_session::service::Service;
+    cx.update(super::bind_editor_keys);
+    let service = Service::new(48_000, 16, 0).unwrap();
+    let deadline = || crate::test_wait::hang_deadline();
+    let recv = |service: &Service| {
+        let until = deadline();
+        loop {
+            if let Ok(event) = service.try_event() {
+                assert!(event.error.is_none(), "{:?}", event.error);
+                return event;
+            }
+            assert!(std::time::Instant::now() < until, "service event timeout");
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    };
+    let mut state = recv(&service).state;
+    for name in ["one", "two", "three"] {
+        service
+            .submit(hex_session::service::Request::Edit(
+                hex_project::Command::AddTrack { name: name.into() },
+            ))
+            .unwrap();
+        state = recv(&service).state;
+    }
+    let tracks: Vec<_> = state.project.tracks().iter().map(|t| t.id()).collect();
+    let handle = *cx.add_window(|_, _| gpui::Empty);
+    let editor = cx
+        .update_window(handle, |_, window, cx| {
+            let editor = window.replace_root(cx, |window, cx| {
+                super::EditorView::new(window, cx, service, Err("offline".into()))
+            });
+            editor.update(cx, |view, cx| {
+                view.state = Some(state);
+                cx.notify();
+            });
+            editor
+        })
+        .unwrap();
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+
+    let flush = |editor: &gpui::Entity<super::EditorView>, visual: &mut VisualTestContext| {
+        let until = deadline();
+        loop {
+            let done = editor.update(&mut *visual, |view, cx| {
+                if view.tick(cx) {
+                    cx.notify();
+                }
+                !view.edit_pending()
+            });
+            if done {
+                visual.run_until_parked();
+                return;
+            }
+            assert!(std::time::Instant::now() < until, "editor flush timeout");
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    };
+    let muted_states = |editor: &gpui::Entity<super::EditorView>, visual: &VisualTestContext| {
+        editor.read_with(visual, |view, _| {
+            let project = &view.state.as_ref().unwrap().project;
+            tracks
+                .iter()
+                .map(|id| project.track(*id).unwrap().muted())
+                .collect::<Vec<_>>()
+        })
+    };
+    let click_selector = |visual: &mut VisualTestContext,
+                          prefix: &str,
+                          id: hex_project::TrackId,
+                          mods: Modifiers| {
+        let pos = visual
+            .debug_bounds(Box::leak(
+                format!("{prefix}-{}", id.value()).into_boxed_str(),
+            ))
+            .expect("selector bounds")
+            .center();
+        visual.simulate_click(pos, mods);
+        visual.run_until_parked();
+    };
+
+    // Select tracks[0] and tracks[2] (leaving tracks[1] unselected).
+    click_selector(&mut visual, "track-name", tracks[0], Modifiers::default());
+    click_selector(
+        &mut visual,
+        "track-name",
+        tracks[2],
+        Modifiers {
+            platform: true,
+            ..Modifiers::default()
+        },
+    );
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(view.selected_track_ids(), [tracks[0], tracks[2]]);
+    });
+
+    // Arrangement: clicking a selected track's mute button mutes all selected tracks,
+    // preserving selection and leaving unselected tracks untouched.
+    click_selector(&mut visual, "track-mute", tracks[0], Modifiers::default());
+    flush(&editor, &mut visual);
+    assert_eq!(muted_states(&editor, &visual), [true, false, true]);
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(view.selected_track_ids(), [tracks[0], tracks[2]]);
+    });
+
+    // Clicking an unselected track's mute button affects only that track.
+    click_selector(&mut visual, "track-mute", tracks[1], Modifiers::default());
+    flush(&editor, &mut visual);
+    assert_eq!(muted_states(&editor, &visual), [true, true, true]);
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(view.selected_track_ids(), [tracks[0], tracks[2]]);
+    });
+
+    // Console: clicking a selected track's mute button unmutes all selected tracks together.
+    editor.update(&mut visual, |view, cx| {
+        view.set_mode(super::EditorMode::Session);
+        cx.notify();
+    });
+    visual.run_until_parked();
+    click_selector(
+        &mut visual,
+        "console-track-mute",
+        tracks[2],
+        Modifiers::default(),
+    );
+    flush(&editor, &mut visual);
+    assert_eq!(muted_states(&editor, &visual), [false, true, false]);
+
+    // Single Undo restores all selected tracks' mute states together.
+    editor.update(&mut visual, |view, _| {
+        assert!(view.enqueue(hex_session::service::Request::Undo));
+    });
+    flush(&editor, &mut visual);
+    assert_eq!(muted_states(&editor, &visual), [true, true, true]);
+}
+
+#[gpui::test]
+fn backslash_toggles_mute_on_selected_tracks_and_focused_return_except_in_text_inputs(
+    cx: &mut TestAppContext,
+) {
+    use gpui::AppContext as _;
+    cx.update(super::bind_editor_keys);
+    let service = hex_session::service::Service::new(48_000, 32, 8_000_000).unwrap();
+    let recv = |service: &hex_session::service::Service| {
+        let until = crate::test_wait::hang_deadline();
+        loop {
+            if let Ok(event) = service.try_event() {
+                assert!(event.error.is_none(), "{:?}", event.error);
+                return event;
+            }
+            assert!(std::time::Instant::now() < until, "service timeout");
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    };
+    recv(&service);
+    let mut tracks = Vec::new();
+    for name in ["first", "second", "third"] {
+        service
+            .submit(hex_session::service::Request::Edit(
+                hex_project::Command::AddTrack { name: name.into() },
+            ))
+            .unwrap();
+        let event = recv(&service);
+        tracks.push(event.state.project.tracks().last().unwrap().id());
+    }
+    service
+        .submit(hex_session::service::Request::Edit(
+            hex_project::Command::AddReturnTrack {
+                name: "reverb".into(),
+            },
+        ))
+        .unwrap();
+    let event = recv(&service);
+    let return_id = event.state.project.return_tracks().last().unwrap().id();
+
+    let handle = *cx.add_window(|_, _| gpui::Empty);
+    let editor = cx
+        .update_window(handle, |_, window, cx| {
+            window.activate_window();
+            let editor = window.replace_root(cx, |window, cx| {
+                super::EditorView::new(window, cx, service, Err("offline".into()))
+            });
+            editor.update(cx, |view, cx| {
+                view.state = Some(event.state);
+                view.selected_track = Some(tracks[0]);
+                view.focus.focus(window);
+                cx.notify();
+            });
+            editor
+        })
+        .unwrap();
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(gpui::size(gpui::px(1200.0), gpui::px(720.0)));
+    visual.run_until_parked();
+
+    let flush = |editor: &gpui::Entity<super::EditorView>, visual: &mut VisualTestContext| {
+        let until = crate::test_wait::hang_deadline();
+        loop {
+            let done = editor.update(&mut *visual, |view, cx| {
+                if view.tick(cx) {
+                    cx.notify();
+                }
+                view.worker_requests_pending == 0 && view.pending_requests.is_empty()
+            });
+            if done {
+                visual.run_until_parked();
+                return;
+            }
+            assert!(std::time::Instant::now() < until, "editor flush timeout");
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    };
+    let muted_states = |editor: &gpui::Entity<super::EditorView>, visual: &VisualTestContext| {
+        editor.read_with(visual, |view, _| {
+            assert!(view.error.is_none(), "{:?}", view.error);
+            let project = &view.state.as_ref().unwrap().project;
+            tracks
+                .iter()
+                .map(|id| project.track(*id).unwrap().muted())
+                .collect::<Vec<_>>()
+        })
+    };
+    let return_muted = |editor: &gpui::Entity<super::EditorView>, visual: &VisualTestContext| {
+        editor.read_with(visual, |view, _| {
+            view.state
+                .as_ref()
+                .unwrap()
+                .project
+                .return_tracks()
+                .iter()
+                .find(|r| r.id() == return_id)
+                .unwrap()
+                .muted()
+        })
+    };
+
+    // 1. Single selected track: `\` mutes and unmutes it.
+    visual.simulate_keystrokes("\\");
+    flush(&editor, &mut visual);
+    assert_eq!(muted_states(&editor, &visual), [true, false, false]);
+    visual.simulate_keystrokes("\\");
+    flush(&editor, &mut visual);
+    assert_eq!(muted_states(&editor, &visual), [false, false, false]);
+
+    // 2. Multi-selected tracks: `\` mutes and unmutes all selected tracks together.
+    let click_track =
+        |visual: &mut VisualTestContext, id: hex_project::TrackId, mods: Modifiers| {
+            let pos = visual
+                .debug_bounds(Box::leak(
+                    format!("track-name-{}", id.value()).into_boxed_str(),
+                ))
+                .expect("track name bounds")
+                .center();
+            visual.simulate_click(pos, mods);
+            visual.run_until_parked();
+        };
+    click_track(&mut visual, tracks[0], Modifiers::default());
+    click_track(
+        &mut visual,
+        tracks[2],
+        Modifiers {
+            platform: true,
+            ..Modifiers::default()
+        },
+    );
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(view.selected_track_ids(), [tracks[0], tracks[2]]);
+    });
+    visual.simulate_keystrokes("\\");
+    flush(&editor, &mut visual);
+    assert_eq!(muted_states(&editor, &visual), [true, false, true]);
+
+    // Console view also honors `\` for selected tracks.
+    editor.update(&mut visual, |view, cx| {
+        view.set_mode(super::EditorMode::Session);
+        cx.notify();
+    });
+    visual.run_until_parked();
+    visual.simulate_keystrokes("\\");
+    flush(&editor, &mut visual);
+    assert_eq!(muted_states(&editor, &visual), [false, false, false]);
+
+    // Single Undo restores both selected tracks' mute states.
+    visual.simulate_keystrokes("cmd-z");
+    flush(&editor, &mut visual);
+    assert_eq!(muted_states(&editor, &visual), [true, false, true]);
+
+    // 3. Focused Return track: `\` mutes/unmutes the Return without touching ordinary tracks.
+    editor.update(&mut visual, |view, cx| {
+        view.session_grid.focused_return = Some(return_id);
+        cx.notify();
+    });
+    visual.run_until_parked();
+    visual.simulate_keystrokes("\\");
+    flush(&editor, &mut visual);
+    assert!(return_muted(&editor, &visual));
+    assert_eq!(muted_states(&editor, &visual), [true, false, true]);
+    visual.simulate_keystrokes("\\");
+    flush(&editor, &mut visual);
+    assert!(!return_muted(&editor, &visual));
+
+    // 4. Text input guard: typing `\` while renaming a track does not change mute state.
+    editor.update(&mut visual, |view, cx| {
+        view.session_grid.focused_return = None;
+        view.set_mode(super::EditorMode::Arrangement);
+        cx.notify();
+    });
+    visual.run_until_parked();
+    let (generation, revision) = editor.read_with(&visual, |view, _| {
+        (
+            view.project_generation,
+            view.state.as_ref().unwrap().revision,
+        )
+    });
+    visual.update(|window, cx| {
+        editor.update(cx, |view, cx| {
+            view.begin_captured_name(
+                super::track_name::Target::Track(tracks[0]),
+                generation,
+                revision,
+                window,
+                cx,
+            );
+            assert!(view.track_name.is_editing());
+            cx.notify();
+        });
+    });
+    visual.run_until_parked();
+    visual.simulate_keystrokes("\\");
+    flush(&editor, &mut visual);
+    assert_eq!(muted_states(&editor, &visual), [true, false, true]);
+}

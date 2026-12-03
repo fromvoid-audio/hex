@@ -30,6 +30,10 @@ class BrowserScrollbarStyleGuardTests(unittest.TestCase):
                 "crates/hex-ui/src/layout/transport.rs": '.pl(px(theme::TITLEBAR_LEADING_INSET))',
                 "scripts/hex-test-build.py": '"CFBundleName": "hex"\n"CFBundleDisplayName": "hex"',
                 "crates/hex-ui/src/editor/track_performance/tests.rs": '.child(super::super::render(&self.state, self.owner, self.now))',
+                "crates/hex-ui/src/editor/console_mixer.rs": '.child(peak_box).child(db_scale_ruler(height, width))',
+                "crates/hex-ui/src/editor/console_returns.rs": '.child(fader).child(left_col)',
+                "crates/hex-ui/src/editor/track_io.rs": '.child(input_picker).child(monitor_row).child(output_picker)',
+                "crates/hex-ui/src/editor/device_panel/device_picker.rs": '.child(section_header("recent", "selector", false))',
                 "crates/hex-ui/src/editor/browser.rs": '.child(self.browser_results(rows, count, cx)) .child(super::clip_name::passive_name_header(name, fill, true))',
                 "crates/hex-ui/src/editor/browser/samples.rs": '.child(self.browser_permission_recovery_card(spec, cx)).child(actions)',
                 "crates/hex-ui/src/editor/browser/view.rs": '.child(self.browser_folder_permission_card(&path, cx)).child(layout::crevice_resize_divider_line(group, selector, active))',
@@ -69,7 +73,11 @@ class BrowserScrollbarStyleGuardTests(unittest.TestCase):
                 return subprocess.run([sys.executable, str(root / "scripts/check-ui-style.py")], capture_output=True, text=True)
             baseline = run()
             self.assertEqual(baseline.returncode, 0, baseline.stderr)
+            expected_errors = set()
             for name, content in [
+                ("other.rs", ".child(peak_box)"),
+                ("editor/console_mixer.rs", '.child(left_col).child("Raw meter caption")'),
+                ("editor/device_panel/device_picker.rs", '.child(div().child("Raw section title"))'),
                 ("editor/musical_audio_controls.rs", '.child(grid).child("Raw caption")'),
                 ("other.rs", '.child(sliders::grain_row(view, clip_id, grain_ms, cx))'),
                 ("editor/render/status_bar.rs", '.child("Raw error")'),
@@ -154,17 +162,16 @@ class BrowserScrollbarStyleGuardTests(unittest.TestCase):
                 if (name == "other.rs") != outside_owner:
                     continue
                 path = root / "crates/hex-ui/src" / name
-                original = path.read_text() if path.exists() else None
-                path.write_text(content)
-                with self.subTest(name=name, content=content):
-                    result = run()
-                    self.assertIn(name, result.stderr)
-                    self.assertNotEqual(result.returncode, 0)
-                if original is None:
-                    path.unlink()
-                else:
-                    path.write_text(original)
-
+                original = path.read_text() if path.exists() else ""
+                line = original.count("\n") + 2
+                with path.open("a") as source:
+                    source.write(f"\n{content}")
+                expected_errors.add(
+                    f"crates/hex-ui/src/{name}:{line}: route text through theme::text or add an explicit view component"
+                )
+            result = run()
+            self.assertNotEqual(result.returncode, 0)
+            self.assertSetEqual(set(result.stderr.splitlines()), expected_errors)
 
 
 if __name__ == "__main__":

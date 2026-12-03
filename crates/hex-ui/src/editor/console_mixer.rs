@@ -1,19 +1,87 @@
-//! Console column presentation reuses canonical controls, gestures and meters.
+//! Ableton-style Console mixer presentation reusing canonical controls, gestures and meters.
 //! The page is shared with the clip grid; no numeric entity is mounted twice.
 use super::{
     EditorView,
     console_track_page::{TrackPage, visible_track_range},
+    playback_subviews::{MeterTarget, PeakReadoutTarget},
     waveform::toggle_button_with_style,
 };
 use crate::theme;
-use gpui::{Context, Div, div, prelude::*, px, rgb};
+use gpui::{Context, Div, Stateful, div, prelude::*, px, relative, rgb};
 use hex_project::TrackId;
+use hex_ui_model::{
+    console_mixer_layout::{
+        BOTTOM_COLOR_BAR_HEIGHT, FADER_SECTION_BOTTOM_PAD, FADER_SECTION_TOP_PAD,
+        IO_SECTION_HEIGHT, RESIZE_HANDLE_HEIGHT, SENDS_SECTION_HEIGHT, meter_top_offset,
+        meter_travel_height, sections_above_fader_height,
+    },
+    track_meter_scale::{LABELED_TICKS, label_visible_for_height},
+};
 
-pub(super) fn height(send_count: usize) -> f32 {
-    70.0 + send_count as f32 * 22.0
+/// Adaptive decibel scale ruler aligned pixel-for-pixel with Console stereo
+/// meters and vertical `MixerFader` travel.
+pub(super) fn db_scale_ruler(meter_height: f32, width: f32) -> Div {
+    let height = meter_height.max(10.0);
+    let muted = theme::color(theme::PaletteRole::Muted);
+    let text = theme::color(theme::PaletteRole::Text);
+    let border = theme::control_style().border;
+    let mut ruler = div().relative().w(px(width)).h(px(height)).flex_shrink_0();
+    for tick in LABELED_TICKS {
+        let show_label = label_visible_for_height(tick, height);
+        let is_unity = tick.db == 0.0;
+        let mark_color = if is_unity { text } else { border };
+        ruler = ruler.child(
+            div()
+                .absolute()
+                .left_0()
+                .bottom(relative(tick.fraction))
+                .w(px(if is_unity { 3.5 } else { 2.0 }))
+                .h(px(1.0))
+                .bg(rgb(mark_color)),
+        );
+        if show_label {
+            ruler = ruler.child(
+                div()
+                    .absolute()
+                    .left(px(4.0))
+                    .bottom(relative(tick.fraction))
+                    .mb(px(-4.5))
+                    .h(px(9.0))
+                    .flex()
+                    .items_center()
+                    .text_size(px(7.5))
+                    .line_height(px(8.0))
+                    .text_color(rgb(if is_unity { text } else { muted }))
+                    .child(theme::text(tick.label)),
+            );
+        }
+    }
+    ruler
 }
 
 impl EditorView {
+    pub(super) fn console_mixer_shows_sends(
+        &self,
+        visible_return_count: usize,
+        cx: &gpui::App,
+    ) -> bool {
+        visible_return_count > 0
+            && (self.session_grid.mixer_show_sends
+                || super::device_panel::pending_send(self, cx).is_some())
+    }
+
+    pub(super) fn console_mixer_sections_above_fader(
+        &self,
+        visible_return_count: usize,
+        cx: &gpui::App,
+    ) -> f32 {
+        sections_above_fader_height(
+            self.session_grid.mixer_show_io,
+            self.console_mixer_shows_sends(visible_return_count, cx),
+            visible_return_count,
+        )
+    }
+
     pub(super) fn console_main_header(
         &self,
         width: f32,
@@ -82,6 +150,54 @@ impl EditorView {
         })
     }
 
+    fn console_audio_arm_button(
+        &self,
+        track: TrackId,
+        eligible: bool,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let generation = self.project_generation;
+        let armed = self.is_track_armed(track);
+        let (background, text) = if armed {
+            (
+                theme::color(theme::PaletteRole::Recording),
+                theme::color(theme::PaletteRole::Background),
+            )
+        } else {
+            super::track_gain::activator_colors(false)
+        };
+        toggle_button_with_style(
+            if armed { "●" } else { "○" },
+            if !eligible {
+                "recording unavailable on this track"
+            } else if armed {
+                "disarm track for recording · cmd+click to arm multiple"
+            } else {
+                "arm track for recording · cmd+click to arm multiple"
+            },
+            ("console-track-arm", track.value()),
+            theme::action_style().with_state_colors(background, text),
+        )
+        .debug_selector(move || format!("console-track-arm-{}", track.value()))
+        .w(px(20.0))
+        .h(px(14.0))
+        .rounded(px(2.0))
+        .text_size(px(9.5))
+        .border_1()
+        .border_color(rgb(theme::control_style().border))
+        .flex_shrink_0()
+        .when(!eligible, |button| {
+            button.opacity(0.45).cursor(gpui::CursorStyle::Arrow)
+        })
+        .on_click(cx.listener(move |view, event: &gpui::ClickEvent, _, cx| {
+            if eligible {
+                cx.stop_propagation();
+                view.toggle_track_arm(track, generation, event.modifiers().platform);
+                cx.notify();
+            }
+        }))
+    }
+
     pub(super) fn console_mixer_row(
         &mut self,
         page: &TrackPage,
@@ -91,20 +207,242 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) -> Div {
         super::track_gain::retire_stale(self, cx);
-        let mut row = div()
-            .h(px(height(returns.range.len())))
+        let show_io = self.session_grid.mixer_show_io;
+        let show_sends = self.console_mixer_shows_sends(returns.range.len(), cx);
+        let fader_height = self.console_mixer_fader_height();
+        let meter_height = meter_travel_height(fader_height);
+        let border = theme::color(theme::PaletteRole::Border);
+        let surface = theme::color(theme::PaletteRole::Surface);
+        let background = theme::color(theme::PaletteRole::Background);
+        let muted_color = theme::color(theme::PaletteRole::Muted);
+
+        let mut container = div()
+            .debug_selector(|| "console-mixer-row".into())
+            .w_full()
             .flex_shrink_0()
             .flex()
-            .overflow_hidden()
-            .border_t_1()
-            .border_color(rgb(theme::color(theme::PaletteRole::Border)))
-            .bg(rgb(theme::color(theme::PaletteRole::Surface)));
+            .flex_col()
+            .bg(rgb(surface));
+
         let Some(state) = self.state.clone() else {
-            return row;
+            return container
+                .h(px(RESIZE_HANDLE_HEIGHT + fader_height))
+                .border_t_1()
+                .border_color(rgb(border));
         };
+
+        // 1. Optional Ableton-style I/O routing section.
+        if show_io {
+            let mut io_tracks = div()
+                .h_full()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .overflow_hidden()
+                .bg(rgb(surface));
+            for column in page.displayed_columns() {
+                let Some(column) = column else {
+                    io_tracks =
+                        io_tracks.child(super::session_grid::pending_device_column(column_width));
+                    continue;
+                };
+                let Some(track) = state
+                    .project
+                    .tracks()
+                    .get(column.index)
+                    .filter(|track| track.id() == column.id)
+                else {
+                    continue;
+                };
+                let io_col = div()
+                    .debug_selector({
+                        let id = track.id();
+                        move || format!("console-io-column-{}", id.value())
+                    })
+                    .w(px(column_width))
+                    .h_full()
+                    .flex_shrink_0()
+                    .border_l_1()
+                    .border_color(rgb(border))
+                    .child(self.build_console_io_section(
+                        &state.project,
+                        state.revision,
+                        track,
+                        cx,
+                    ));
+                io_tracks = io_tracks.child(io_col);
+            }
+            let io_main = div()
+                .w(px(scene_width))
+                .h_full()
+                .flex_shrink_0()
+                .px(px(5.0))
+                .py(px(4.0))
+                .flex()
+                .flex_col()
+                .justify_end()
+                .border_l_1()
+                .border_color(rgb(border))
+                .bg(rgb(surface))
+                .text_size(px(8.5))
+                .text_color(rgb(muted_color))
+                .child(theme::text("main out"));
+            container = container.child(
+                div()
+                    .debug_selector(|| "console-io-section".into())
+                    .w_full()
+                    .h(px(IO_SECTION_HEIGHT))
+                    .flex_shrink_0()
+                    .border_t_1()
+                    .border_color(rgb(border))
+                    .child(super::console_columns::pinned_row(
+                        io_tracks.child(div().flex_1().min_w(px(12.0)).bg(rgb(background))),
+                        returns.width(),
+                        io_main,
+                        IO_SECTION_HEIGHT,
+                    )),
+            );
+        }
+
+        // 2. Optional Ableton-style Sends dial section.
+        if show_sends {
+            let mut sends_tracks = div()
+                .h_full()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .overflow_hidden()
+                .bg(rgb(surface));
+            let visible_returns: Vec<_> = state
+                .project
+                .return_tracks()
+                .iter()
+                .enumerate()
+                .skip(returns.range.start)
+                .take(returns.range.len())
+                .map(|(idx, rt)| (idx, rt.id(), rt.name().to_owned()))
+                .collect();
+            for column in page.displayed_columns() {
+                let Some(column) = column else {
+                    sends_tracks = sends_tracks
+                        .child(super::session_grid::pending_device_column(column_width));
+                    continue;
+                };
+                let Some(track) = state
+                    .project
+                    .tracks()
+                    .get(column.index)
+                    .filter(|track| track.id() == column.id)
+                else {
+                    continue;
+                };
+                let id = track.id();
+                let mut dials = div()
+                    .debug_selector(move || format!("console-sends-column-{}", id.value()))
+                    .w(px(column_width))
+                    .h_full()
+                    .flex_shrink_0()
+                    .px(px(4.0))
+                    .flex()
+                    .items_center()
+                    .justify_start()
+                    .gap(px(4.0))
+                    .border_l_1()
+                    .border_color(rgb(border));
+                for &(return_index, return_id, ref return_name) in &visible_returns {
+                    let gain = track
+                        .sends()
+                        .iter()
+                        .find(|send| send.return_track() == return_id)
+                        .map_or(0.0, hex_project::SendLevel::gain);
+                    let letter = char::from(b'a' + (return_index.min(25) as u8));
+                    let short_label = format!(
+                        "{letter} {}",
+                        hex_session::service::text::verbatim(return_name)
+                    );
+                    let tooltip = theme::text(format!(
+                        "send to {} · db",
+                        hex_session::service::text::verbatim(return_name)
+                    ));
+                    let dial = super::device_panel::console_return_send_dial(
+                        self,
+                        cx,
+                        id,
+                        return_id,
+                        short_label,
+                        gain,
+                    );
+                    dials = dials.child(
+                        div()
+                            .id(gpui::ElementId::Name(
+                                format!("console-send-{}-{}", id.value(), return_id.value()).into(),
+                            ))
+                            .debug_selector(move || {
+                                format!("console-send-{}-{}", id.value(), return_id.value())
+                            })
+                            .w(px(64.0))
+                            .h(px(48.0))
+                            .flex_shrink_0()
+                            .tooltip(move |_, cx| {
+                                cx.new(|_| super::transport::MiniTooltip {
+                                    kind: crate::tooltips::Kind::Identification,
+                                    description: tooltip.clone(),
+                                })
+                                .into()
+                            })
+                            .child(dial),
+                    );
+                }
+                sends_tracks = sends_tracks.child(dials);
+            }
+            let sends_main = div()
+                .w(px(scene_width))
+                .h_full()
+                .flex_shrink_0()
+                .px(px(5.0))
+                .flex()
+                .items_center()
+                .border_l_1()
+                .border_color(rgb(border))
+                .bg(rgb(surface))
+                .text_size(px(8.5))
+                .text_color(rgb(muted_color))
+                .child(theme::text("sends"));
+            container = container.child(
+                div()
+                    .debug_selector(|| "console-sends-section".into())
+                    .w_full()
+                    .h(px(SENDS_SECTION_HEIGHT))
+                    .flex_shrink_0()
+                    .border_t_1()
+                    .border_color(rgb(border))
+                    .child(super::console_columns::pinned_row(
+                        sends_tracks.child(div().flex_1().min_w(px(12.0)).bg(rgb(background))),
+                        returns.width(),
+                        sends_main,
+                        SENDS_SECTION_HEIGHT,
+                    )),
+            );
+        }
+
+        // 3. Draggable vertical resize splitter handle directly above the fader section.
+        container = container.child(self.console_mixer_resize_handle("console-mixer-resize", cx));
+
+        // 4. Resizable vertical fader, meter, dB scale, pan, and activator section.
+        let resident_layout =
+            self.audio_pub.document_audio_mode == hex_session::DocumentAudioMode::Resident;
+        let mut fader_tracks = div()
+            .h_full()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .overflow_hidden()
+            .bg(rgb(surface));
+
         for column in page.displayed_columns() {
             let Some(column) = column else {
-                row = row.child(super::session_grid::pending_device_column(column_width));
+                fader_tracks =
+                    fader_tracks.child(super::session_grid::pending_device_column(column_width));
                 continue;
             };
             let Some(track) = state
@@ -116,25 +454,36 @@ impl EditorView {
                 continue;
             };
             let id = track.id();
+            let track_number = (column.index + 1).to_string();
             let (muted, soloed) = self.displayed_track_switches(track);
-            let (background, text) = super::track_gain::activator_colors(!muted);
-            let (solo_background, solo_text) = super::track_gain::activator_colors(soloed);
+            let (act_bg, act_fg) = super::track_gain::activator_colors(!muted);
+            let (solo_bg, solo_fg) = if soloed {
+                let bg = theme::color(theme::PaletteRole::Secondary);
+                (
+                    bg,
+                    theme::readable_text(bg, theme::color(theme::PaletteRole::Surface)),
+                )
+            } else {
+                super::track_gain::activator_colors(false)
+            };
             let activator = toggle_button_with_style(
-                "on",
+                "",
                 if muted {
                     "activate track"
                 } else {
                     "deactivate track"
                 },
                 ("console-track-mute", id.value()),
-                theme::action_style().with_state_colors(background, text),
+                theme::action_style().with_state_colors(act_bg, act_fg),
             )
             .debug_selector(move || format!("console-track-mute-{}", id.value()))
-            .w(px(24.0))
-            .h(px(14.0))
+            .w(px(30.0))
+            .h(px(16.0))
             .rounded(px(2.0))
             .border_1()
-            .border_color(rgb(theme::color(theme::PaletteRole::Border)))
+            .border_color(rgb(border))
+            .text_size(px(9.5))
+            .child(theme::text(track_number))
             .on_click(cx.listener(move |view, _, _, cx| {
                 cx.stop_propagation();
                 view.toggle_mute(id);
@@ -144,148 +493,224 @@ impl EditorView {
                 "s",
                 "solo track · s · cmd+click additive",
                 ("console-track-solo", id.value()),
-                theme::action_style().with_state_colors(solo_background, solo_text),
+                theme::action_style().with_state_colors(solo_bg, solo_fg),
             )
             .debug_selector(move || format!("console-track-solo-{}", id.value()))
-            .w(px(18.0))
-            .h(px(14.0))
+            .w(px(22.0))
+            .h(px(16.0))
             .rounded(px(2.0))
             .border_1()
-            .border_color(rgb(theme::color(theme::PaletteRole::Border)))
+            .border_color(rgb(border))
+            .text_size(px(9.5))
             .on_click(cx.listener(move |view, event: &gpui::ClickEvent, _, cx| {
                 cx.stop_propagation();
                 view.toggle_solo(id, !event.modifiers().platform);
                 cx.notify();
             }));
-            let gain = self.track_volume(track, cx);
-            let pan = self.track_pan(track, cx);
-            let toggles = div()
+            let fader = self.track_volume_fader(track, cx);
+            let pan = self.track_pan_dial(track, cx);
+            let peak_box = self.peak_readout_slot_or_inline(PeakReadoutTarget::Track(id), 56.0);
+            let arm_row = div()
                 .flex()
                 .items_center()
+                .justify_center()
                 .gap(px(3.0))
-                .child(activator)
-                .child(solo)
+                .children(
+                    resident_layout
+                        .then(|| self.console_audio_arm_button(id, !track.is_group(), cx)),
+                )
                 .child(self.sample_arm_button(
                     super::sample_recorder::Arm::Output(hex_engine::OutputCaptureId::Track(id)),
                     cx,
                 ));
-            let mut controls = div().min_w_0().flex_1().flex().flex_col().gap(px(4.0));
-            for return_track in state
-                .project
-                .return_tracks()
-                .get(returns.range.clone())
-                .unwrap_or_default()
-            {
-                let return_id = return_track.id();
-                let gain = track
-                    .sends()
-                    .iter()
-                    .find(|send| send.return_track() == return_id)
-                    .map_or(0.0, hex_project::SendLevel::gain);
-                let control =
-                    super::device_panel::return_send_numeric_control(self, cx, id, return_id, gain)
-                        .w_auto()
-                        .min_w(px(60.0))
-                        .flex_1();
-                let tooltip = theme::text(format!(
-                    "send to {} · db",
-                    hex_session::service::text::verbatim(return_track.name())
-                ));
-                controls = controls.child(
+            let left_col = div()
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .flex()
+                .flex_col()
+                .justify_between()
+                .items_center()
+                .child(peak_box)
+                .child(
                     div()
-                        .id(gpui::ElementId::Name(
-                            format!("console-send-{}-{}", id.value(), return_id.value()).into(),
-                        ))
-                        .debug_selector(move || {
-                            format!("console-send-{}-{}", id.value(), return_id.value())
-                        })
-                        .h(px(18.0))
-                        .flex_shrink_0()
                         .flex()
+                        .flex_col()
                         .items_center()
-                        .gap(px(3.0))
-                        .tooltip(move |_, cx| {
-                            cx.new(|_| super::transport::MiniTooltip {
-                                kind: crate::tooltips::Kind::Identification,
-                                description: tooltip.clone(),
-                            })
-                            .into()
-                        })
+                        .gap(px(2.0))
+                        .child(pan)
                         .child(
                             div()
-                                .w(px(36.0))
-                                .flex_shrink_0()
-                                .truncate()
-                                .text_size(px(10.0))
-                                .text_color(rgb(theme::color(theme::PaletteRole::SecondaryText)))
-                                .child(theme::text(hex_session::service::text::verbatim(
-                                    return_track.name(),
-                                ))),
+                                .flex()
+                                .items_center()
+                                .gap(px(3.0))
+                                .child(activator)
+                                .child(solo),
                         )
-                        .child(control),
+                        .child(arm_row),
                 );
-            }
-            let controls = controls
+            let right_col = div()
+                .h_full()
+                .flex_shrink_0()
+                .flex()
+                .items_start()
+                .gap(px(2.0))
                 .child(
                     div()
                         .debug_selector(move || format!("console-track-gain-{}", id.value()))
-                        .h(px(18.0))
+                        .h_full()
                         .flex_shrink_0()
                         .flex()
-                        .child(gain),
+                        .child(fader),
                 )
-                .child(div().h(px(18.0)).flex_shrink_0().flex().child(pan))
-                .child(toggles);
-            let column = div()
+                .child(
+                    div()
+                        .pt(px(meter_top_offset()))
+                        .flex_shrink_0()
+                        .flex()
+                        .items_start()
+                        .gap(px(1.0))
+                        .child(self.meter_slot_or_inline(MeterTarget::ConsoleTrack {
+                            id,
+                            height: meter_height,
+                        }))
+                        .child(db_scale_ruler(meter_height, 15.0)),
+                );
+            let color_bar = div()
+                .w_full()
+                .h(px(BOTTOM_COLOR_BAR_HEIGHT))
+                .flex_shrink_0()
+                .bg(rgb(theme::element_colors(track.color()).accent));
+            let track_col = div()
                 .debug_selector(move || format!("console-mixer-column-{}", id.value()))
                 .w(px(column_width))
                 .h_full()
                 .flex_shrink_0()
                 .flex()
-                .items_end()
-                .pb(px(6.0))
-                .gap(px(6.0))
-                .px(px(6.0))
+                .flex_col()
                 .border_l_1()
-                .border_color(rgb(theme::color(theme::PaletteRole::Border)))
-                .child(controls)
-                .children([self.meter_slot_or_inline(
-                    super::playback_subviews::MeterTarget::ConsoleTrack { id, height: 50.0 },
-                )]);
-            row = row.child(column);
+                .border_color(rgb(border))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .w_full()
+                        .px(px(4.0))
+                        .pt(px(FADER_SECTION_TOP_PAD))
+                        .pb(px(FADER_SECTION_BOTTOM_PAD))
+                        .flex()
+                        .gap(px(4.0))
+                        .child(left_col)
+                        .child(right_col),
+                )
+                .child(color_bar);
+            fader_tracks = fader_tracks.child(track_col);
         }
-        let main = div()
+
+        let main_peak = self.peak_readout_slot_or_inline(PeakReadoutTarget::Main, 32.0);
+        let main_fader = self.main_volume_fader(cx);
+        let main_col = div()
             .debug_selector(|| "console-main-mixer-column".into())
             .w(px(scene_width))
             .h_full()
             .flex_shrink_0()
             .flex()
-            .items_end()
-            .pb(px(6.0))
-            .gap(px(4.0))
-            .px(px(6.0))
+            .flex_col()
             .border_l_1()
-            .border_color(rgb(theme::color(theme::PaletteRole::Border)))
-            .children([
+            .border_color(rgb(border))
+            .bg(rgb(surface))
+            .child(
                 div()
                     .flex_1()
-                    .min_w_0()
+                    .min_h_0()
+                    .w_full()
+                    .px(px(3.0))
+                    .pt(px(FADER_SECTION_TOP_PAD))
+                    .pb(px(FADER_SECTION_BOTTOM_PAD))
                     .flex()
-                    .flex_col()
-                    .gap(px(4.0))
-                    .child(self.main_track_controls(cx).w_full().min_w_0())
-                    .child(self.sample_arm_button(super::sample_recorder::Arm::Main, cx)),
-                self.meter_slot_or_inline(super::playback_subviews::MeterTarget::Main {
-                    height: 50.0,
-                }),
-            ]);
-        super::console_columns::pinned_row(
-            row.child(div().flex_1().min_w(px(12.0))),
+                    .gap(px(2.0))
+                    .child(
+                        div()
+                            .w(px(32.0))
+                            .h_full()
+                            .flex_shrink_0()
+                            .flex()
+                            .flex_col()
+                            .justify_between()
+                            .items_center()
+                            .child(main_peak)
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .items_center()
+                                    .gap(px(3.0))
+                                    .child(
+                                        div()
+                                            .w(px(30.0))
+                                            .h(px(15.0))
+                                            .rounded(px(2.0))
+                                            .border_1()
+                                            .border_color(rgb(border))
+                                            .bg(rgb(theme::color(theme::PaletteRole::Raised)))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .text_size(px(8.0))
+                                            .text_color(rgb(theme::color(theme::PaletteRole::Text)))
+                                            .child(theme::text("main")),
+                                    )
+                                    .child(
+                                        self.sample_arm_button(
+                                            super::sample_recorder::Arm::Main,
+                                            cx,
+                                        ),
+                                    ),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .h_full()
+                            .flex_shrink_0()
+                            .flex()
+                            .items_start()
+                            .gap(px(1.0))
+                            .child(
+                                div()
+                                    .debug_selector(|| "main-track-controls".into())
+                                    .h_full()
+                                    .flex_shrink_0()
+                                    .flex()
+                                    .child(main_fader),
+                            )
+                            .child(
+                                div()
+                                    .pt(px(meter_top_offset()))
+                                    .flex_shrink_0()
+                                    .flex()
+                                    .items_start()
+                                    .gap(px(1.0))
+                                    .child(self.meter_slot_or_inline(MeterTarget::ConsoleMain {
+                                        height: meter_height,
+                                    }))
+                                    .child(db_scale_ruler(meter_height, 14.0)),
+                            ),
+                    ),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .h(px(BOTTOM_COLOR_BAR_HEIGHT))
+                    .flex_shrink_0()
+                    .bg(rgb(theme::color(theme::PaletteRole::Primary))),
+            );
+
+        container.child(super::console_columns::pinned_row(
+            fader_tracks.child(div().flex_1().min_w(px(12.0)).bg(rgb(background))),
             returns.width(),
-            main,
-            height(returns.range.len()),
-        )
-        .debug_selector(|| "console-mixer-row".into())
+            main_col,
+            fader_height,
+        ))
     }
 }
 
@@ -293,7 +718,9 @@ impl EditorView {
 mod tests {
     use super::super::clip_drag_ui_test::{audio_project, editor_window};
     use super::*;
-    use gpui::{Modifiers, TestAppContext, VisualTestContext, size};
+    use gpui::{
+        Modifiers, MouseButton, MouseDownEvent, TestAppContext, VisualTestContext, point, size,
+    };
 
     #[gpui::test]
     fn console_sends_follow_all_return_pages_and_keep_drafts_on_resize(cx: &mut TestAppContext) {
@@ -342,13 +769,13 @@ mod tests {
         visual.simulate_resize(size(px(640.0), px(540.0)));
         visual.run_until_parked();
         let field = visual.debug_bounds(field_id).unwrap();
-        let column = visual
+        let sends_col = visual
             .debug_bounds(Box::leak(
-                format!("console-mixer-column-{}", second.value()).into_boxed_str(),
+                format!("console-sends-column-{}", second.value()).into_boxed_str(),
             ))
             .unwrap();
         assert!(
-            column.contains(&field.center()),
+            sends_col.contains(&field.center()),
             "both draft axes survive a narrow page"
         );
         editor.read_with(&visual, |view, cx| {
@@ -383,9 +810,9 @@ mod tests {
         visual.run_until_parked();
         for pair in ids.chunks(2) {
             for track in [first, second] {
-                let column = visual
+                let sends_col = visual
                     .debug_bounds(Box::leak(
-                        format!("console-mixer-column-{}", track.value()).into_boxed_str(),
+                        format!("console-sends-column-{}", track.value()).into_boxed_str(),
                     ))
                     .unwrap();
                 let header = visual
@@ -393,24 +820,22 @@ mod tests {
                         format!("session-track-{}", track.value()).into_boxed_str(),
                     ))
                     .unwrap();
-                assert_eq!(column.left(), header.left());
+                assert_eq!(sends_col.left(), header.left());
                 for id in pair {
                     let field = visual
                         .debug_bounds(selector(track, *id, "-value"))
                         .unwrap_or_else(|| {
                             panic!("missing send field for track {track:?}, Return {id:?}")
                         });
-                    assert!(column.contains(&field.center()));
-                    let row = visual
+                    assert!(sends_col.contains(&field.center()));
+                    let cell = visual
                         .debug_bounds(Box::leak(
                             format!("console-send-{}-{}", track.value(), id.value())
                                 .into_boxed_str(),
                         ))
                         .unwrap();
-                    assert_eq!(row.size.height, px(18.0));
-                    assert!(row.contains(&field.center()));
-                    assert!(field.size.width >= px(60.0));
-                    assert!(field.right() <= column.right());
+                    assert!(cell.contains(&field.center()));
+                    assert!(field.right() <= sends_col.right());
                 }
             }
             let next = visual.debug_bounds("console-return-next").unwrap().center();
@@ -428,6 +853,7 @@ mod tests {
             "presentation and canceled drafts do not edit the project"
         );
     }
+
     #[gpui::test]
     fn console_columns_align_and_keep_distinct_controls(cx: &mut TestAppContext) {
         let (project, first, second, _) = audio_project();
@@ -452,13 +878,19 @@ mod tests {
             let gain = visual.debug_bounds(selector("console-track-gain")).unwrap();
             let mute = visual.debug_bounds(selector("console-track-mute")).unwrap();
             let solo = visual.debug_bounds(selector("console-track-solo")).unwrap();
-            assert_eq!(mute.size.height, px(14.0));
-            assert_eq!(solo.size.width, px(18.0));
-            assert!(gain.top() < mute.top() && mute.bottom() <= column.bottom());
+            let meter = visual
+                .debug_bounds(selector("console-track-meter"))
+                .unwrap();
+            assert!(column.contains(&gain.center()));
+            assert!(column.contains(&mute.center()));
+            assert!(column.contains(&solo.center()));
+            assert!(column.contains(&meter.center()));
+            assert!(mute.right() <= gain.left());
+            assert!(gain.right() <= meter.left());
             assert!(visual.debug_bounds(selector("track-pan")).is_some());
             assert!(
                 visual
-                    .debug_bounds(selector("console-track-meter"))
+                    .debug_bounds(selector("console-track-peak"))
                     .is_some()
             );
         }
@@ -514,7 +946,7 @@ mod tests {
             assert!(meter.right() <= column.right());
             assert!(slider.left() >= column.left() && slider.right() <= column.right());
             assert!(slider.top() >= column.top() && slider.bottom() <= column.bottom());
-            assert!(arm.top() >= slider.bottom() && arm.bottom() <= column.bottom());
+            assert!(column.contains(&arm.center()));
             assert!(visual.debug_bounds("main-gain-up").is_none());
         }
         let header = visual.debug_bounds("console-main-header").unwrap();
@@ -529,5 +961,88 @@ mod tests {
             );
             assert!(view.device_panel.active && view.audio_detail.clip_view_open);
         });
+    }
+
+    #[gpui::test]
+    fn resizable_console_faders_grow_meters_and_support_cancel_reset_and_io_toggle(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(super::super::bind_editor_keys);
+        let (project, first, _, _) = audio_project();
+        let (handle, editor) = editor_window(cx, project, Default::default());
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1200.0), px(820.0)));
+        editor.update(&mut visual, |view, cx| {
+            view.mode = super::super::EditorMode::Session;
+            view.audio_detail.clip_view_open = false;
+            cx.notify();
+        });
+        visual.run_until_parked();
+
+        let meter_selector: &'static str =
+            Box::leak(format!("track-output-meter-{}", first.value()).into_boxed_str());
+        let slider_selector: &'static str =
+            Box::leak(format!("track-volume-{}-slider", first.value()).into_boxed_str());
+        let initial_meter = visual.debug_bounds(meter_selector).unwrap();
+        let initial_slider = visual.debug_bounds(slider_selector).unwrap();
+        let handle_bounds = visual.debug_bounds("console-mixer-resize").unwrap();
+
+        // Dragging the splitter handle upward grows both the vertical fader and stereo meter.
+        let start = handle_bounds.center();
+        let dragged = point(start.x, start.y - px(120.0));
+        visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_move(dragged, MouseButton::Left, Modifiers::default());
+        visual.run_until_parked();
+        let taller_meter = visual.debug_bounds(meter_selector).unwrap();
+        let taller_slider = visual.debug_bounds(slider_selector).unwrap();
+        assert!(taller_meter.size.height > initial_meter.size.height + px(80.0));
+        assert!(taller_slider.size.height > initial_slider.size.height + px(80.0));
+
+        // Escape cancels an in-progress resize and restores prior height.
+        visual.simulate_keystrokes("escape");
+        visual.run_until_parked();
+        let restored_meter = visual.debug_bounds(meter_selector).unwrap();
+        assert_eq!(restored_meter.size.height, initial_meter.size.height);
+
+        // Commit a resize drag, then double-click the handle to reset to default.
+        let start = visual
+            .debug_bounds("console-mixer-resize")
+            .unwrap()
+            .center();
+        let dragged = point(start.x, start.y - px(90.0));
+        visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_move(dragged, MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_up(dragged, MouseButton::Left, Modifiers::default());
+        visual.run_until_parked();
+        let committed_meter = visual.debug_bounds(meter_selector).unwrap();
+        assert!(committed_meter.size.height > initial_meter.size.height + px(60.0));
+
+        let reset_pos = visual
+            .debug_bounds("console-mixer-resize")
+            .unwrap()
+            .center();
+        visual.simulate_event(MouseDownEvent {
+            button: MouseButton::Left,
+            position: reset_pos,
+            modifiers: Modifiers::default(),
+            click_count: 2,
+            first_mouse: false,
+        });
+        visual.simulate_mouse_up(reset_pos, MouseButton::Left, Modifiers::default());
+        visual.run_until_parked();
+        assert_eq!(
+            visual.debug_bounds(meter_selector).unwrap().size.height,
+            initial_meter.size.height
+        );
+
+        // Toggling I/O section exposes per-track in/monitor/out controls.
+        assert!(visual.debug_bounds("console-io-section").is_none());
+        let io_toggle = visual.debug_bounds("console-toggle-io").unwrap().center();
+        visual.simulate_click(io_toggle, Modifiers::default());
+        visual.run_until_parked();
+        assert!(visual.debug_bounds("console-io-section").is_some());
+        let mon_in: &'static str =
+            Box::leak(format!("console-io-mon-{}-in", first.value()).into_boxed_str());
+        assert!(visual.debug_bounds(mon_in).is_some());
     }
 }

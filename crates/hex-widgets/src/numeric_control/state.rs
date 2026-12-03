@@ -86,6 +86,7 @@ pub struct NumericControl {
     pub(crate) style: ControlStyle,
     pub(super) meter_readout: crate::DeviceMeterReadout,
     pub(super) inline_value_width: Option<f32>,
+    pub(super) fader_travel_px: Rc<Cell<f32>>,
     pub(super) appearance: NumericControlAppearance,
     pub(super) dial_layout: DialLayout,
     pub(super) tab_navigation: bool,
@@ -203,6 +204,7 @@ impl NumericControl {
             dial_layout,
             meter_readout: Default::default(),
             inline_value_width: None,
+            fader_travel_px: Rc::new(Cell::new(120.0)),
             tab_navigation: false,
             command_fine_steps,
             value_drag_steps,
@@ -210,6 +212,40 @@ impl NumericControl {
             focus: cx.focus_handle(),
             focus_blur: None,
             window_activation: None,
+        }
+    }
+
+    /// Switch visual presentation on an existing control entity without
+    /// replacing its focus handle, active draft, or subscriptions.
+    pub fn set_presentation(
+        &mut self,
+        presentation: NumericControlPresentation,
+        cx: &mut Context<Self>,
+    ) {
+        let kind = presentation.kind();
+        let appearance = presentation.appearance();
+        if self.kind != kind || self.appearance != appearance {
+            self.kind = kind;
+            self.appearance = appearance;
+            cx.notify();
+        }
+    }
+
+    /// Update dial rail orientation (e.g. `DialLayout::Pan` or `BottomGap`)
+    /// without replacing the control entity.
+    pub fn set_dial_layout(&mut self, layout: DialLayout, cx: &mut Context<Self>) {
+        if self.dial_layout != layout {
+            self.dial_layout = layout;
+            cx.notify();
+        }
+    }
+
+    /// Update the painted label without altering the control's numeric state.
+    pub fn set_label(&mut self, label: impl Into<SharedString>, cx: &mut Context<Self>) {
+        let label = label.into();
+        if self.label != label {
+            self.label = label;
+            cx.notify();
         }
     }
 
@@ -570,8 +606,10 @@ impl NumericControl {
             return;
         }
         self.pending_busy_press = None;
-        if matches!(self.kind, NumericControlKind::Knob)
-            && matches!(target, PressTarget::Control)
+        if ((matches!(self.kind, NumericControlKind::Knob)
+            && matches!(target, PressTarget::Control))
+            || (self.appearance == NumericControlAppearance::MixerFader
+                && matches!(target, PressTarget::Fader)))
             && event.click_count >= 2
         {
             self.reset(cx);
@@ -855,9 +893,21 @@ impl NumericControl {
         if primary_delta == 0.0 {
             return (true, false);
         }
-        let sensitivity = if shift { 1200.0 } else { 120.0 };
+        let mixer_fader_drag = self.appearance == NumericControlAppearance::MixerFader
+            && matches!(press.target, PressTarget::Fader);
+        let travel = if mixer_fader_drag {
+            f64::from(self.fader_travel_px.get().clamp(48.0, 1000.0))
+        } else {
+            120.0
+        };
+        let sensitivity = if shift { travel * 10.0 } else { travel };
         let delta = f64::from(primary_delta) / sensitivity;
-        let adjusted = if self.value_drag_steps
+        let adjusted = if mixer_fader_drag {
+            let pos = (super::mixer_fader::fader_position_for_value(&self.spec, self.draft)
+                + delta)
+                .clamp(0.0, 1.0);
+            super::mixer_fader::value_for_fader_position(&self.spec, pos)
+        } else if self.value_drag_steps
             && matches!(press.target, PressTarget::Value | PressTarget::Fader)
         {
             // Accumulate each movement with its current modifier, preserving

@@ -280,14 +280,6 @@ impl EditorView {
     }
 }
 
-pub(super) fn render(track: TrackId, reading: MeterReading, height: f32) -> Div {
-    render_meter(
-        format!("track-output-meter-{}", track.value()),
-        reading,
-        compact_meter_height(height),
-    )
-}
-
 pub(super) fn render_arrangement(track: TrackId, reading: MeterReading, row_height: f32) -> Div {
     render_arrangement_bars(track, reading, row_height).mt(px(2.0))
 }
@@ -304,6 +296,26 @@ pub(super) fn render_arrangement_bars(
     )
 }
 
+pub(super) fn render_console(track: TrackId, reading: MeterReading, height: f32) -> Div {
+    render_meter(
+        format!("track-output-meter-{}", track.value()),
+        reading,
+        height.max(10.0),
+    )
+}
+
+pub(super) fn render_console_return(id: ReturnId, reading: MeterReading, height: f32) -> Div {
+    render_meter(
+        format!("return-output-meter-{}", id.value()),
+        reading,
+        height.max(10.0),
+    )
+}
+
+pub(super) fn render_console_main(reading: MeterReading, height: f32) -> Div {
+    render_meter("main-output-meter".into(), reading, height.max(10.0))
+}
+
 pub(super) fn render_return(id: ReturnId, reading: MeterReading, height: f32) -> Div {
     render_meter(
         format!("return-output-meter-{}", id.value()),
@@ -316,7 +328,7 @@ pub(super) fn render_main(reading: MeterReading, height: f32) -> Div {
     render_meter(
         "main-output-meter".into(),
         reading,
-        compact_meter_height(height),
+        (height - 6.0).max(10.0),
     )
 }
 

@@ -77,6 +77,7 @@ pub enum PreferencesError {
     EmptyPath,
     TooManyPlaces { maximum: usize },
     TooManyRecentProjects { maximum: usize },
+    TooManyRecentDevices { maximum: usize },
     DocumentTooLarge { maximum: u64 },
     PathTooLong { maximum: usize },
     TemporaryNameExhausted,
@@ -99,6 +100,9 @@ impl std::fmt::Display for PreferencesError {
             }
             Self::TooManyRecentProjects { maximum } => {
                 write!(formatter, "recent project limit is {maximum}")
+            }
+            Self::TooManyRecentDevices { maximum } => {
+                write!(formatter, "recent device limit is {maximum}")
             }
             Self::DocumentTooLarge { maximum } => {
                 write!(formatter, "preferences document exceeds {maximum} bytes")

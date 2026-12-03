@@ -50,6 +50,7 @@ impl EditorView {
             self.install_device_confirmation(offer);
         }
         self.plugin_effect_complete(&event);
+        self.observe_recent_device_completions(&event);
         self.native_automation_take_completion(&event);
         self.observe_automation_take_recovery(&event);
         if let Some(result) = event.plugin_parameters.take() {

@@ -175,6 +175,7 @@ impl EditorView {
                     .flex()
                     .items_center()
                     .pt(px(3.))
+                    .pb(px(3.))
                     .gap_1()
                     .px_1()
                     .border_l_1()
@@ -188,11 +189,6 @@ impl EditorView {
                             .child(theme::text("main")),
                     )
                     .child(div().flex_1())
-                    .children([self.meter_slot_or_inline(
-                        crate::editor::playback_subviews::MeterTarget::Main {
-                            height: self.main_track_height(),
-                        },
-                    )])
                     .children(
                         self.track_latency_indicator(crate::editor::track_latency::Owner::Main),
                     )
@@ -201,7 +197,12 @@ impl EditorView {
                         (self.main_track_height()
                             > crate::editor::track_layout::HEADER_ONLY_HEIGHT)
                             .then(|| self.main_track_controls(cx)),
-                    ),
+                    )
+                    .children([self.meter_slot_or_inline(
+                        crate::editor::playback_subviews::MeterTarget::Main {
+                            height: self.main_track_height(),
+                        },
+                    )]),
             );
         let extra = state.as_ref().map(|state| {
             crate::editor::device_automation::rows(

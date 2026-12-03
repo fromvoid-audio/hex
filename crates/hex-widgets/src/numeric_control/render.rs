@@ -218,6 +218,82 @@ impl gpui::Render for NumericControl {
                             self.value_mouse_down_listener(cx),
                         )),
                 ),
+            (NumericControlKind::Knob, NumericControlAppearance::MixerDial) => div()
+                .id(self.id.clone())
+                .flex()
+                .flex_col()
+                .w(px(48.0))
+                .h(px(39.0))
+                .gap(px(1.0))
+                .items_center()
+                .track_focus(&self.focus)
+                .key_context(key_context)
+                .child(self.dial_element(24.0, dial_value, cx))
+                .child(value_field_sized(
+                    self.id.clone(),
+                    value_text,
+                    ValueFieldPresentation {
+                        invalid: self.invalid_text,
+                        editing: self.editing.is_editing(),
+                        enabled,
+                        style: ControlStyle {
+                            font_size: 8.5,
+                            ..style
+                        },
+                        width: px(46.0),
+                        height: px(13.0),
+                    },
+                    self.value_mouse_down_listener(cx),
+                )),
+            (NumericControlKind::Knob, NumericControlAppearance::MixerSendDial) => div()
+                .id(self.id.clone())
+                .flex()
+                .flex_col()
+                .w(px(64.0))
+                .h(px(48.0))
+                .gap(px(1.0))
+                .items_center()
+                .track_focus(&self.focus)
+                .key_context(key_context)
+                .child(
+                    div()
+                        .w(px(62.0))
+                        .h(px(10.0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .truncate()
+                        .text_size(px(8.5))
+                        .text_color(rgb(if enabled { style.muted } else { style.border }))
+                        .overflow_hidden()
+                        .child(label),
+                )
+                .child(self.dial_element(22.0, dial_value, cx))
+                .child(
+                    value_field_sized(
+                        self.id.clone(),
+                        value_text,
+                        ValueFieldPresentation {
+                            invalid: self.invalid_text,
+                            editing: self.editing.is_editing(),
+                            enabled,
+                            style: ControlStyle {
+                                font_size: 8.5,
+                                ..style
+                            },
+                            width: px(60.0),
+                            height: px(13.0),
+                        },
+                        self.value_mouse_down_listener(cx),
+                    )
+                    .rounded(px(2.0))
+                    .bg(rgb(style.background))
+                    .border_color(rgb(if self.invalid_text {
+                        style.invalid
+                    } else {
+                        style.border
+                    })),
+                ),
             (NumericControlKind::Knob, NumericControlAppearance::CompactDial) => {
                 let (width, height, label_height, label_size, knob_size, value_height, gap) = (
                     COMPACT_DIAL_WIDTH,
@@ -400,6 +476,15 @@ impl gpui::Render for NumericControl {
                         .child(label),
                 )
                 .child(self.slider_element(value, value_text, cx)),
+            (NumericControlKind::VerticalSlider, NumericControlAppearance::MixerFader) => div()
+                .id(self.id.clone())
+                .flex()
+                .flex_col()
+                .h_full()
+                .w(px(self.inline_value_width.unwrap_or(MIXER_FADER_WIDTH)))
+                .track_focus(&self.focus)
+                .key_context(key_context)
+                .child(self.mixer_fader(value_text, cx)),
             (NumericControlKind::VerticalSlider, NumericControlAppearance::FilledSlider) => div()
                 .id(self.id.clone())
                 .w(px(12.0))
@@ -678,16 +763,16 @@ fn value_field(
 }
 
 #[derive(Clone, Copy)]
-struct ValueFieldPresentation {
-    invalid: bool,
-    editing: bool,
-    enabled: bool,
-    style: ControlStyle,
-    width: Pixels,
-    height: Pixels,
+pub(super) struct ValueFieldPresentation {
+    pub(super) invalid: bool,
+    pub(super) editing: bool,
+    pub(super) enabled: bool,
+    pub(super) style: ControlStyle,
+    pub(super) width: Pixels,
+    pub(super) height: Pixels,
 }
 
-fn value_field_sized(
+pub(super) fn value_field_sized(
     id: SharedString,
     child: NumericTextElement,
     presentation: ValueFieldPresentation,

@@ -287,6 +287,17 @@ impl EditorView {
                 *before,
                 control,
             ),
+            Request::InsertNestedCatalogDevice {
+                type_id, control, ..
+            } => {
+                let recent = super::super::recent_devices::native_recent_device(*type_id);
+                let control = control.as_ref().map(Arc::clone);
+                let queued = self.enqueue_device_barrier(request);
+                if queued && let (Some(control), Some(device)) = (control, recent) {
+                    self.track_pending_recent_device(control, device);
+                }
+                return queued;
+            }
             _ => return self.enqueue_device_barrier(request),
         };
         let control = Arc::new(PluginEffectControl::default());
@@ -316,6 +327,9 @@ impl EditorView {
             );
         if !self.enqueue_device_barrier(request) {
             return false;
+        }
+        if let Some(device) = super::super::recent_devices::native_recent_device(type_id) {
+            self.track_pending_recent_device(Arc::clone(&control), device);
         }
         let status = format!("loading device · {name}");
         self.device_panel.pending_plugin_effect = Some(PendingPluginEffect {
@@ -453,6 +467,10 @@ impl EditorView {
             state.project.sample_rate(),
         );
         if self.enqueue_device_barrier(Request::InsertPluginEffect(request)) {
+            self.track_pending_recent_device(
+                Arc::clone(&control),
+                super::super::recent_devices::vst3_recent_device(selection),
+            );
             if let Some(trace) = &trace {
                 trace.submitted();
             }

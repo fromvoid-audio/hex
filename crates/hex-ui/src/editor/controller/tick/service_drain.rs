@@ -65,6 +65,7 @@ impl EditorView {
                     let install = crate::diagnostics::actions_enabled(cx)
                         .then(|| (event.state.revision, std::time::Instant::now()));
                     let opened = self.receive(event);
+                    self.flush_recent_devices_save(cx);
                     if let Some((revision, started)) = install {
                         crate::diagnostics::record_ui_install(cx, revision, started.elapsed());
                     }

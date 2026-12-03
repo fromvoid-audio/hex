@@ -19,7 +19,7 @@ impl EditorView {
         }
     }
 
-    fn loop_shortcut_clear(&self) -> bool {
+    pub(super) fn loop_shortcut_clear(&self) -> bool {
         !self.sections.naming()
             && !self.track_name.is_editing()
             && self.clip_name_edit.is_none()
@@ -58,7 +58,7 @@ impl EditorView {
     }
 
     /// The names are diagnostics only; the same snapshot determines admission.
-    fn loop_edit_gates(&self) -> [(&'static str, bool); 29] {
+    pub(super) fn loop_edit_gates(&self) -> [(&'static str, bool); 29] {
         [
             ("edit_pending", self.edit_pending()),
             ("gain_recording", self.gain_recorder.blocks_edits()),
@@ -134,7 +134,7 @@ impl EditorView {
         ]
     }
 
-    fn record_loop_refusal(
+    pub(super) fn record_loop_refusal(
         &self,
         cx: &Context<Self>,
         gates: &[(&'static str, bool)],

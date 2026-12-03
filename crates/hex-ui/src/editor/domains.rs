@@ -13,8 +13,8 @@ use super::{
     midi_pitch_viewport::PitchViewport, midi_pitch_zoom, midi_recording, midi_ruler, midi_scene,
     midi_selection, midi_step, midi_stroke, midi_velocity_randomize, midi_velocity_ui,
     missing_media, musical_audio_controls, playback_settings, project_directory,
-    project_rate_settings, recent_projects, save, session_route_view, theme_settings,
-    track_defaults, trim, tuning, update_flow, waveform_geometry,
+    project_rate_settings, recent_devices, recent_projects, save, session_route_view,
+    theme_settings, track_defaults, trim, tuning, update_flow, waveform_geometry,
 };
 use gpui::{FocusHandle, Subscription};
 use hex_project::{ClipId, SceneId, TrackId};
@@ -176,6 +176,10 @@ pub(in crate::editor) struct SessionGridState {
     pub(in crate::editor) send_menu_track: Option<TrackId>,
     pub(in crate::editor) routing_open: bool,
     pub(in crate::editor) routing_page: usize,
+    pub(in crate::editor) mixer_resize: super::console_mixer_resize::State,
+    pub(in crate::editor) mixer_show_io: bool,
+    pub(in crate::editor) mixer_show_sends: bool,
+    pub(in crate::editor) console_body_height: Rc<std::cell::Cell<f32>>,
 }
 
 impl Default for SessionGridState {
@@ -199,6 +203,10 @@ impl Default for SessionGridState {
             send_menu_track: None,
             routing_open: false,
             routing_page: 0,
+            mixer_resize: super::console_mixer_resize::State::default(),
+            mixer_show_io: false,
+            mixer_show_sends: true,
+            console_body_height: Rc::new(std::cell::Cell::new(0.0)),
         }
     }
 }
@@ -206,6 +214,7 @@ impl Default for SessionGridState {
 /// Preferences, tuning, changelog, issue reporting, and missing-media dialog state.
 pub(in crate::editor) struct SettingsState {
     pub(in crate::editor) recent_projects: recent_projects::RecentProjectsState,
+    pub(in crate::editor) recent_devices: recent_devices::RecentDevicesState,
     pub(in crate::editor) project_directory: project_directory::State,
     pub(in crate::editor) changelog: changelog::State,
     pub(in crate::editor) issue_report: issue_report::State,
@@ -442,6 +451,7 @@ impl TimelineCacheState {
 /// Arrangement pointer gestures, loop rail, fades, clip drags, edit cursor and time selection state.
 pub(in crate::editor) struct ArrangementInteractionState {
     pub(in crate::editor) loop_rail_gesture: Option<super::loop_rail::LoopRailGesture>,
+    pub(in crate::editor) loop_rail_bounds: Option<gpui::Bounds<gpui::Pixels>>,
     pub(in crate::editor) pending_loop: Option<super::loop_rail::PendingLoop>,
     pub(in crate::editor) section_launch_after_loop:
         Option<super::section_launch::SectionLaunchAfterLoop>,
@@ -508,6 +518,7 @@ impl Default for ArrangementInteractionState {
     fn default() -> Self {
         Self {
             loop_rail_gesture: None,
+            loop_rail_bounds: None,
             pending_loop: None,
             section_launch_after_loop: None,
             loop_rail_cursor: gpui::CursorStyle::Crosshair,

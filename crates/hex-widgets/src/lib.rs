@@ -116,9 +116,9 @@ pub use frame::{
 pub use numeric::{NumericError, NumericScale, NumericSpec};
 pub use numeric_control::{
     COMPACT_DIAL_HEIGHT, COMPACT_DIAL_WIDTH, INLINE_VALUE_HEIGHT, INLINE_VALUE_WIDTH,
-    NumericControl, NumericControlConfig, NumericControlEvent, NumericControlFinalValue,
-    NumericControlKind, NumericControlPresentation, NumericEditState, NumericEscape,
-    NumericEventPhase, NumericGestureId, NumericTextRequest, NumericTextRequestId,
+    MIXER_FADER_WIDTH, NumericControl, NumericControlConfig, NumericControlEvent,
+    NumericControlFinalValue, NumericControlKind, NumericControlPresentation, NumericEditState,
+    NumericEscape, NumericEventPhase, NumericGestureId, NumericTextRequest, NumericTextRequestId,
     bind_numeric_control_keys,
 };
 pub use response_graph::{

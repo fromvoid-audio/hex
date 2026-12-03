@@ -413,6 +413,7 @@ impl EditorView {
                 view.cancel_clip_gain(cx);
                 view.cancel_project_spectrum_resize(cx);
                 view.cancel_clip_detail_resize(cx);
+                view.cancel_console_mixer_resize(cx);
                 if view.cancel_trim_gesture(cx) {
                     cx.stop_active_drag(window);
                     // Blur runs after paint in GPUI's focus phase. Notify again
@@ -468,6 +469,7 @@ impl EditorView {
                 view.cancel_clip_gain(cx);
                 view.cancel_project_spectrum_resize(cx);
                 view.cancel_clip_detail_resize(cx);
+                view.cancel_console_mixer_resize(cx);
                 if view.cancel_trim_gesture(cx) {
                     cx.stop_active_drag(window);
                 }
@@ -507,6 +509,7 @@ impl EditorView {
             view.cancel_clip_gain(cx);
             view.cancel_project_spectrum_resize(cx);
             view.cancel_clip_detail_resize(cx);
+            view.cancel_console_mixer_resize(cx);
             if view.cancel_trim_gesture(cx) {
                 cx.stop_active_drag(window);
             }
@@ -533,6 +536,11 @@ impl EditorView {
             Some(test_home.unwrap_or_else(|| test_environment.home.clone())),
         );
         let recent_projects = RecentProjectsState::new(recent_projects_path);
+        let recent_devices = recent_devices::RecentDevicesState::new(
+            theme_preferences_path
+                .as_ref()
+                .map(|path| path.with_file_name("recent-devices.json")),
+        );
         let project_directory = project_directory::State::new(project_directory_path);
         let playback_settings = playback_settings::State::new(
             theme_preferences_path
@@ -610,6 +618,7 @@ impl EditorView {
             session_grid: domains::SessionGridState::default(),
             settings: domains::SettingsState {
                 recent_projects,
+                recent_devices,
                 project_directory,
                 changelog: changelog::State::new(cx),
                 issue_report: issue_report::State::new(cx),
@@ -708,6 +717,7 @@ impl EditorView {
         }
         view.browser_scan_initial(cx);
         view.start_recent_projects_load(cx);
+        view.start_recent_devices_load(cx);
         view.start_project_directory_load(cx);
         view.start_theme_preferences_load(cx);
         view.start_audio_device_preferences_load(cx);

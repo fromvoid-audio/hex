@@ -129,6 +129,7 @@ impl EditorView {
                 self.cancel_midi_note_gesture();
                 self.audio_detail.event.gesture = None;
                 self.cancel_project_spectrum_resize(cx);
+                self.cancel_console_mixer_resize(cx);
                 window.focus(&self.focus);
                 self.audio_detail.detail_resize.resize = Some(Resize {
                     gesture,
