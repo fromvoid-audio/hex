@@ -79,56 +79,7 @@ impl VerifiedAudioFile {
         }
 
         if !filled_from_cache {
-            let mut reader = self.open_waveform_reader(&mut cancelled)?;
-            let kernel = ResampleKernel::with_version(
-                self.source_rate(),
-                self.project_rate(),
-                ResampleVersion::for_conversion(self.conversion_version())?,
-            )?;
-            let plan = ResamplePlan::with_kernel(
-                kernel,
-                self.source_frames(),
-                self.source_frames(),
-                self.playback_frames(),
-                DETAIL_READ_CHUNK_FRAMES,
-            )?;
-            let scratch_count = reader.max_window_frames().min(DETAIL_MAX_SCRATCH_FRAMES);
-            let mut scratch = Vec::new();
-            scratch
-                .try_reserve_exact(scratch_count)
-                .map_err(|_| SessionError::Allocation)?;
-            scratch.resize(scratch_count, [0.0; 2]);
-
-            let mut done = 0usize;
-            while done < len {
-                if cancelled() {
-                    return Err(SessionError::Invalid("waveform detail window cancelled"));
-                }
-                let cursor = start + done as u64;
-                let mut take = (len - done).min(DETAIL_READ_CHUNK_FRAMES);
-                loop {
-                    let (first, last) = plan.required_source_range(cursor, take)?;
-                    if last
-                        .checked_sub(first)
-                        .is_some_and(|count| count <= scratch_count as u64)
-                    {
-                        break;
-                    }
-                    if take == 1 {
-                        return Err(SessionError::Invalid(
-                            "waveform detail source window exceeds reservation",
-                        ));
-                    }
-                    take /= 2;
-                }
-                plan.render_verified_wav_window(
-                    &mut reader,
-                    cursor,
-                    &mut frames[done..done + take],
-                    &mut scratch,
-                )?;
-                done += take;
-            }
+            self.read_original_detail_frames(start, &mut frames, &mut cancelled)?;
         }
 
         if cancelled() {
@@ -139,6 +90,84 @@ impl VerifiedAudioFile {
             .map_err(|_| SessionError::Invalid("waveform detail window contained invalid audio"))?;
         let summary = waveform::summarize(&audio, len.min(waveform::MAX_BINS))?;
         Ok(Arc::new(summary))
+    }
+
+    fn read_original_detail_frames(
+        &self,
+        start: u64,
+        frames: &mut [[f32; 2]],
+        cancelled: &mut impl FnMut() -> bool,
+    ) -> Result<(), SessionError> {
+        let mut reader = self.open_waveform_reader(cancelled)?;
+        if self.source_rate() == self.project_rate() {
+            let chunk_size = reader.max_window_frames().min(DETAIL_READ_CHUNK_FRAMES);
+            if chunk_size == 0 {
+                return Err(SessionError::Invalid(
+                    "waveform detail source window exceeds reservation",
+                ));
+            }
+            let mut cursor = start;
+            for chunk in frames.chunks_mut(chunk_size) {
+                let read = reader.read_frames_into_with_cancel(cursor, chunk, &mut *cancelled)?;
+                if read != chunk.len() {
+                    return Err(SessionError::Invalid(
+                        "waveform detail source window incomplete",
+                    ));
+                }
+                cursor += read as u64;
+            }
+            return Ok(());
+        }
+        let kernel = ResampleKernel::with_version(
+            self.source_rate(),
+            self.project_rate(),
+            ResampleVersion::for_conversion(self.conversion_version())?,
+        )?;
+        let plan = ResamplePlan::with_kernel(
+            kernel,
+            self.source_frames(),
+            self.source_frames(),
+            self.playback_frames(),
+            DETAIL_READ_CHUNK_FRAMES,
+        )?;
+        let scratch_count = reader.max_window_frames().min(DETAIL_MAX_SCRATCH_FRAMES);
+        let mut scratch = Vec::new();
+        scratch
+            .try_reserve_exact(scratch_count)
+            .map_err(|_| SessionError::Allocation)?;
+        scratch.resize(scratch_count, [0.0; 2]);
+
+        let mut done = 0usize;
+        while done < frames.len() {
+            if cancelled() {
+                return Err(SessionError::Invalid("waveform detail window cancelled"));
+            }
+            let cursor = start + done as u64;
+            let mut take = (frames.len() - done).min(DETAIL_READ_CHUNK_FRAMES);
+            loop {
+                let (first, last) = plan.required_source_range(cursor, take)?;
+                if last
+                    .checked_sub(first)
+                    .is_some_and(|count| count <= scratch_count as u64)
+                {
+                    break;
+                }
+                if take == 1 {
+                    return Err(SessionError::Invalid(
+                        "waveform detail source window exceeds reservation",
+                    ));
+                }
+                take /= 2;
+            }
+            plan.render_verified_wav_window(
+                &mut reader,
+                cursor,
+                &mut frames[done..done + take],
+                &mut scratch,
+            )?;
+            done += take;
+        }
+        Ok(())
     }
 }
 
@@ -255,6 +284,30 @@ mod tests {
             file.read_waveform_detail_window(10_000, 14_500, || true)
                 .is_err()
         );
+    }
+
+    #[test]
+    fn identity_detail_obeys_small_and_empty_reader_windows() {
+        let temp = crate::test_temp::TempFile::new("identity-detail-bounds", "wav");
+        let path: &Path = temp.as_ref();
+        let expected = write_stereo_16bit_wav(path, 48_000, 80);
+        for window in [0, 7] {
+            let limits = VerifiedWavReaderLimits::new(
+                hex_media::WavReaderLimits::new(1 << 20, 100_000, 20, window),
+                64 * 1024,
+            );
+            let file =
+                VerifiedAudioFile::inspect(path.to_owned(), 48_000, limits, || false).unwrap();
+            let detail = file.read_waveform_detail_window(41, 80, || false);
+            if window == 0 {
+                assert!(detail.is_err());
+            } else {
+                assert_eq!(
+                    detail.unwrap().bounded_samples(0..39, 39).unwrap(),
+                    &expected[41..]
+                );
+            }
+        }
     }
 
     #[test]
