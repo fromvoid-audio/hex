@@ -134,21 +134,26 @@ pub(super) fn bind_editor_keys(cx: &mut App) {
         KeyBinding::new("e", SplitClip, Some(EDITOR_PRINTABLE_KEY_CONTEXT)),
         KeyBinding::new("cmd-l", ToggleLoop, Some("hex_editor && !hex_text_editing")),
         // `b` toggles draw mode inside the midi editor (`hex_midi`).
-        // Arrangement has no draw mode, so `b` bounces there.
+        // Arrangement has no draw mode, so `b` bounces and mutes sources there,
+        // while `cmd-b` bounces while retaining the originals unmuted.
         KeyBinding::new(
             "b",
-            BounceToNewTracks,
+            BounceAndMuteSources,
             Some(ARRANGEMENT_BOUNCE_KEY_CONTEXT),
         ),
         KeyBinding::new(
             "cmd-b",
-            BounceAndMuteSources,
+            BounceToNewTracks,
             Some("hex_editor && !hex_text_editing && !hex_midi && !hex_audio_events"),
         ),
-        KeyBinding::new("shift-b", BounceMixedRange, Some(ARRANGEMENT_BOUNCE_KEY_CONTEXT)),
+        KeyBinding::new(
+            "shift-b",
+            BounceMixedRangeAndMute,
+            Some(ARRANGEMENT_BOUNCE_KEY_CONTEXT),
+        ),
         KeyBinding::new(
             "cmd-shift-b",
-            BounceMixedRangeAndMute,
+            BounceMixedRange,
             Some(ARRANGEMENT_BOUNCE_KEY_CONTEXT),
         ),
         KeyBinding::new(

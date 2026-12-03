@@ -415,10 +415,10 @@ with the arrangement timeline focused (and computer midi keyboard off):
 
 | action | shortcut | behavior |
 | --- | --- | --- |
-| bounce to new track | `b` | renders selected clips or time range to a new track below each source track; keeps originals active |
-| bounce and deactivate sources | `command+b` | renders to a new track and deactivates the bounced source clips/span in one undo step |
-| mixed-range bounce | `shift+b` | renders a time selection across multiple selected tracks (including track devices, gain, pan, and selected group submixes once) to one new mixed audio track |
-| mixed-range bounce and deactivate | `command+shift+b` | same as `shift+b` and deactivates source clips inside the interval |
+| bounce and deactivate sources | `b` | renders selected clips or time range to a new track below each source track and deactivates the bounced source clips/span in one undo step |
+| bounce to new track (keep originals) | `command+b` | renders selected clips or time range to a new track below each source track while keeping originals active |
+| mixed-range bounce and deactivate | `shift+b` | renders a time selection across multiple selected tracks (including track devices, gain, pan, and selected group submixes once) to one new mixed audio track and deactivates source clips inside the interval |
+| mixed-range bounce (keep originals) | `command+shift+b` | same as `shift+b` while keeping source clips inside the interval active |
 | drag-drop bounce | hold `b` while releasing a clip drag | drops a rendered bounce at the destination while leaving the original clips untouched in place |
 | bounce in place | track-header menu | replaces the entire track's material in place and removes its printed devices (on a group, prints descendants to one new playback child and mutes originals while preserving their clips and devices) |
 
@@ -731,8 +731,8 @@ shortcuts apply when the corresponding workspace or panel has focus and no text/
 
 | action | shortcut |
 | --- | --- |
-| bounce to new track / bounce and deactivate sources | `b` / `command+b` |
-| mixed-range bounce / mixed-range bounce and deactivate | `shift+b` / `command+shift+b` |
+| bounce and deactivate sources / bounce keeping originals | `b` / `command+b` |
+| mixed-range bounce and deactivate / keep originals | `shift+b` / `command+shift+b` |
 | drag-drop bounce at destination | hold `b` while releasing clip drag |
 | previous / next device / select all devices in chain | `left` / `right` / `command+a` |
 | bypass device / collapse or expand device | `/` / `-` or `+` |
