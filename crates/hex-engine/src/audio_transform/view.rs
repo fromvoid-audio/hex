@@ -158,37 +158,29 @@ impl AudioTransformPreparation {
             let asset = project
                 .asset(root.clip.asset())
                 .ok_or(Invalid("audio preview asset is missing"))?;
-            let window = if let Some(audio) = source(asset.id()) {
+            let backing = if let Some(audio) = source(asset.id()) {
                 if audio.sample_rate() != project.sample_rate()
                     || audio.frames().len() as u64 != asset.playback_frames()
                 {
                     return Err(Invalid("audio preview source differs from project media"));
                 }
-                None
+                ResolvedGroupAudio::Resident(audio)
             } else {
                 let window = self
                     .resolve_group_source_window(root, asset, project.sample_rate())?
                     .ok_or(Invalid(
                         "grouped audio preview requires every resident source",
                     ))?;
-                Some(window)
+                ResolvedGroupAudio::Window(window)
             };
-            resolved.push((root, asset, window));
+            resolved.push((root, asset, backing));
         }
         let mut sources = Vec::new();
         sources
             .try_reserve_exact(resolved.len())
             .map_err(|_| Invalid("grouped audio preview dependency allocation failed"))?;
-        for (root, asset, window) in &resolved {
-            let (audio, window_offset) = match window {
-                Some(window) => (window.audio(), window.offset()),
-                None => (
-                    source(asset.id()).ok_or(Invalid(
-                        "grouped audio preview requires every resident source",
-                    ))?,
-                    0,
-                ),
-            };
+        for (root, asset, backing) in &resolved {
+            let (audio, window_offset) = backing.audio_and_offset();
             sources.push(GroupSource {
                 root,
                 asset,

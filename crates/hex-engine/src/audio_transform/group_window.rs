@@ -16,6 +16,21 @@ pub struct PreparedAudioWindow {
     audio: Audio,
 }
 
+/// Keep the same validated backing alive through grouped compilation.
+pub(crate) enum ResolvedGroupAudio<'a> {
+    Resident(&'a Audio),
+    Window(PreparedAudioWindow),
+}
+
+impl ResolvedGroupAudio<'_> {
+    pub(crate) fn audio_and_offset(&self) -> (&Audio, u64) {
+        match self {
+            Self::Resident(audio) => (audio, 0),
+            Self::Window(window) => (window.audio(), window.offset()),
+        }
+    }
+}
+
 impl PreparedAudioWindow {
     /// Construct a validated non-empty playback-rate window starting at `offset`.
     pub fn new(offset: u64, audio: Audio) -> Result<Self, Invalid> {
