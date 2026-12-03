@@ -603,6 +603,34 @@ fn candidates_rank_fingerprint_then_name_and_size_then_name() {
 }
 
 #[test]
+fn relocating_to_a_tagged_sample_keeps_its_tags_and_fills_only_free_slots() {
+    let fixture = Fixture::new();
+    let roots = [fixture.0.join("a"), fixture.0.join("b")];
+    let paths = roots.each_ref().map(|root| root.join("kick.wav"));
+    let mut original = SampleCatalog::default();
+    for (i, path) in paths.iter().enumerate() {
+        for tag in 0..MAX_TAGS_PER_SAMPLE {
+            original
+                .add_tag(path, &format!("group-{i}-{tag:02}"))
+                .unwrap();
+        }
+    }
+    for (from, to) in [(0, 1), (1, 0)] {
+        let mut catalog = original.clone();
+        let removed = format!("group-{to}-00");
+        assert!(catalog.remove_tag(&paths[to], &removed));
+        let mut expected = catalog.tags_for(&paths[to]).unwrap().clone();
+        expected.insert(format!("group-{from}-00"));
+        catalog.relocate_root(&roots[from], &roots[to]);
+        assert_eq!(catalog.tags_for(&paths[to]), Some(&expected));
+        assert!(catalog.tags_for(&paths[from]).is_none());
+        let database = fixture.0.join(format!("merged-{to}.db"));
+        catalog.save(&database).unwrap();
+        assert_eq!(SampleCatalog::load(&database).unwrap(), catalog);
+    }
+}
+
+#[test]
 fn relocating_into_a_nested_path_preserves_both_original_sample_records() {
     let fixture = Fixture::new();
     let old = fixture.0.join("samples");

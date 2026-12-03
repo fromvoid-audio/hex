@@ -512,21 +512,20 @@ impl SampleCatalog {
             moved = true;
         }
         self.records.extend(moved_records);
-        // Remap persistent user tags and collection memberships under `old`, keeping
-        // merged tag sets bounded by MAX_TAGS_PER_SAMPLE and deterministic.
-        let mut remapped_tags: Vec<(PathBuf, BTreeSet<String>)> = self
-            .tags
-            .drain()
-            .map(|(path, set)| {
-                let next = remap_under_root(&path, old, new).unwrap_or(path);
-                (next, set)
-            })
-            .collect();
-        remapped_tags.sort_by(|a, b| a.0.cmp(&b.0));
-        for (path, set) in remapped_tags {
-            if set.is_empty() {
-                continue;
+        // Keep destination assignments first when two samples become aliases.
+        // Incoming tags fill the remaining slots in their BTreeSet order.
+        let mut moved_tags = Vec::new();
+        self.tags.retain(|path, tags| {
+            if tags.is_empty() {
+                return false;
             }
+            let Some(next) = remap_under_root(path, old, new) else {
+                return true;
+            };
+            moved_tags.push((next, std::mem::take(tags)));
+            false
+        });
+        for (path, set) in moved_tags {
             let target = self.tags.entry(path).or_default();
             for tag in set {
                 if target.len() >= MAX_TAGS_PER_SAMPLE {
