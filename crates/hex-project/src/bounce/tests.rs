@@ -934,3 +934,149 @@ fn bouncing_the_last_child_keeps_the_original_group_bus() {
         assert!(printed.name().len() <= crate::MAX_NAME_BYTES);
     }
 }
+
+#[test]
+fn multi_track_in_place_bounce_handles_long_spans_empty_tracks_and_groups_atomically() {
+    let mut editor = crate::Editor::new(Project::new(44_100).unwrap(), 8).unwrap();
+    // 10,000,000 frames (~3m46s at 44.1 kHz): well past the old 8M-frame ceiling.
+    const LONG_FRAMES: u64 = 10_000_000;
+    let Created::Imported {
+        track: long_track, ..
+    } = editor
+        .execute(Command::ImportAudioTrack {
+            name: "long".into(),
+            path: "long.wav".into(),
+            sample_rate: 44_100,
+            frames: LONG_FRAMES,
+        })
+        .unwrap()
+    else {
+        panic!("import long")
+    };
+    let Created::Imported {
+        track: grouped_child,
+        ..
+    } = editor
+        .execute(Command::ImportAudioTrack {
+            name: "child".into(),
+            path: "child.wav".into(),
+            sample_rate: 44_100,
+            frames: 44_100,
+        })
+        .unwrap()
+    else {
+        panic!("import child")
+    };
+    let Created::Track(group) = editor
+        .execute(Command::GroupTracks {
+            tracks: crate::TrackSelectionIds::new(&[grouped_child]).unwrap(),
+            name: "bus".into(),
+        })
+        .unwrap()
+    else {
+        panic!("group")
+    };
+    let Created::Track(empty_track) = editor
+        .execute(Command::AddTrack {
+            name: "empty".into(),
+        })
+        .unwrap()
+    else {
+        panic!("empty")
+    };
+    let fx = hex_lattice_contract::NativeDeviceState::new(
+        hex_lattice_contract::DeviceTypeId::new("hex.test.fx").unwrap(),
+        1,
+        vec![1],
+    )
+    .unwrap();
+    editor
+        .execute(Command::InsertDevice {
+            track: long_track,
+            before: None,
+            state: fx.clone(),
+        })
+        .unwrap();
+    editor
+        .execute(Command::InsertDevice {
+            track: empty_track,
+            before: None,
+            state: fx,
+        })
+        .unwrap();
+    let before = editor.project().snapshot();
+    // Select ALL tracks (including group + its covered child + empty track).
+    let all_tracks: Vec<_> = editor
+        .project()
+        .tracks()
+        .iter()
+        .map(crate::Track::id)
+        .collect();
+    let target = BounceTarget::Tracks(all_tracks);
+    let plan = editor
+        .project()
+        .plan_arrangement_bounce(&target, true)
+        .unwrap();
+    // Empty track is skipped; grouped_child is collapsed into its selected parent group.
+    assert_eq!(plan.len(), 2);
+    assert_eq!(
+        (plan[0].track, plan[0].start, plan[0].end),
+        (long_track, 0, LONG_FRAMES)
+    );
+    assert_eq!(
+        (plan[1].track, plan[1].start, plan[1].end),
+        (group, 0, 44_100)
+    );
+    let files = plan
+        .iter()
+        .enumerate()
+        .map(|(i, item)| BounceFile {
+            source: item.source,
+            track: item.track,
+            start: item.start,
+            frames: item.end - item.start,
+            path: format!("bounced-{i}.wav").into(),
+        })
+        .collect();
+    editor
+        .execute(Command::CommitArrangementBounce {
+            target,
+            in_place: true,
+            adoption: BounceAdoption::NewTracks,
+            files,
+        })
+        .unwrap();
+    assert!(
+        editor
+            .project()
+            .track(long_track)
+            .unwrap()
+            .devices()
+            .is_empty()
+    );
+    assert_eq!(
+        editor.project().track(long_track).unwrap().clips()[0].duration(),
+        LONG_FRAMES
+    );
+    // Skipped empty track retains its device chain untouched.
+    assert_eq!(
+        editor.project().track(empty_track).unwrap().devices().len(),
+        1
+    );
+    // Group child is muted and a playback child was inserted under the group.
+    assert!(editor.project().track(grouped_child).unwrap().muted());
+    // One atomic Undo restores everything; Redo re-applies.
+    assert!(editor.next_history_requires_stopped_bounce(false));
+    assert!(editor.undo());
+    assert_eq!(editor.project().snapshot().tracks, before.tracks);
+    assert_eq!(editor.project().snapshot().assets, before.assets);
+    assert!(editor.redo());
+    assert!(
+        editor
+            .project()
+            .track(long_track)
+            .unwrap()
+            .devices()
+            .is_empty()
+    );
+}

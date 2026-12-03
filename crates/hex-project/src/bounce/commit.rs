@@ -44,6 +44,14 @@ pub(super) fn commit_planned(
     };
     let mut first = None;
     let mut last = None;
+    let whole_track_ids: Vec<TrackId> = if target.is_whole_track() {
+        let mut seen = std::collections::BTreeSet::new();
+        plan.iter()
+            .filter_map(|item| seen.insert(item.track).then_some(item.track))
+            .collect()
+    } else {
+        Vec::new()
+    };
     for (index, (item, file)) in plan.into_iter().zip(files).enumerate() {
         if file.source != item.source
             || file.track != item.track
@@ -55,7 +63,7 @@ pub(super) fn commit_planned(
                 BounceTarget::Range(_) | BounceTarget::MergedRange(_) => {
                     file.frames != item.end - item.start
                 }
-                BounceTarget::Clips(_) | BounceTarget::Track(_) => {
+                BounceTarget::Clips(_) | BounceTarget::Track(_) | BounceTarget::Tracks(_) => {
                     file.frames < item.end - item.start
                 }
                 BounceTarget::AudioGroup { .. } => true,
@@ -64,7 +72,12 @@ pub(super) fn commit_planned(
             return Err(Invalid("bounce output differs from captured interval"));
         }
         if matches!(item.source, BounceSource::Console { .. }) {
-            if !in_place || !matches!(target, BounceTarget::Track(id) if id == item.track) {
+            let matches_target = match &target {
+                BounceTarget::Track(id) => *id == item.track,
+                BounceTarget::Tracks(ids) => ids.contains(&item.track),
+                _ => false,
+            };
+            if !in_place || !matches_target {
                 return Err(Invalid(
                     "console bounce requires complete in-place track intent",
                 ));
@@ -113,7 +126,7 @@ pub(super) fn commit_planned(
             (adopt_group_playback_child(project, item.track)?, file.start)
         } else if in_place {
             match &target {
-                BounceTarget::Clips(_) | BounceTarget::Track(_) => {
+                BounceTarget::Clips(_) | BounceTarget::Track(_) | BounceTarget::Tracks(_) => {
                     for clip in &item.clips {
                         project.apply(if project.midi_clip(*clip).is_some() {
                             Command::RemoveMidiClip(*clip)
@@ -133,7 +146,7 @@ pub(super) fn commit_planned(
                     return Err(Invalid("special bounce cannot be adopted in place"));
                 }
             }
-            if !matches!(target, BounceTarget::Track(_)) {
+            if !target.is_whole_track() {
                 if project
                     .track(item.track)
                     .is_some_and(|owner| owner.instrument().is_some())
@@ -250,44 +263,54 @@ pub(super) fn commit_planned(
                 range: project.merged_bounce_range(range)?,
                 active: false,
             })?,
-            BounceTarget::Track(_) | BounceTarget::AudioGroup { .. } => {
+            BounceTarget::Track(_) | BounceTarget::Tracks(_) | BounceTarget::AudioGroup { .. } => {
                 return Err(Invalid("bounce and mute target changed"));
             }
         };
     }
-    if let BounceTarget::Track(track) = target
-        && project.track(track).is_some_and(|owner| !owner.is_group())
-    {
-        // The adopted Arrangement clip now owns the sound. Keeping the old
-        // freeze would hide subsequent edits to this flattened track.
-        project.track_mut(track)?.frozen = None;
-        let retain = project.track(track).is_some_and(|owner| {
-            owner.retained_source_path()
-                || owner.source_id().is_some_and(|source| {
-                    owner.receives_source_audio()
-                        && project
-                            .tracks()
-                            .iter()
-                            .any(|peer| peer.id() != track && peer.source_id() == Some(source))
-                })
-        });
-        if retain {
-            project.track_mut(track)?.retained_source_path = true;
-        } else {
-            if project
-                .track(track)
-                .is_some_and(|owner| owner.instrument().is_some())
-            {
-                project.apply(Command::RemoveInstrument { track })?;
+    if target.is_whole_track() {
+        // Clear non-receiver contributors before receivers so when both a
+        // receiver and all of its shared-source peers are bounced together,
+        // the receiver sees no remaining peers and drops its instrument too.
+        for receivers_pass in [false, true] {
+            for &track in &whole_track_ids {
+                let Some(owner) = project.track(track) else {
+                    continue;
+                };
+                if owner.is_group() || owner.receives_source_audio() != receivers_pass {
+                    continue;
+                }
+                // The adopted Arrangement clip now owns the sound. Keeping the old
+                // freeze would hide subsequent edits to this flattened track.
+                project.track_mut(track)?.frozen = None;
+                let retain = project.track(track).is_some_and(|owner| {
+                    owner.retained_source_path()
+                        || owner.source_id().is_some_and(|source| {
+                            owner.receives_source_audio()
+                                && project.tracks().iter().any(|peer| {
+                                    peer.id() != track && peer.source_id() == Some(source)
+                                })
+                        })
+                });
+                if retain {
+                    project.track_mut(track)?.retained_source_path = true;
+                } else {
+                    if project
+                        .track(track)
+                        .is_some_and(|owner| owner.instrument().is_some())
+                    {
+                        project.apply(Command::RemoveInstrument { track })?;
+                    }
+                    let owner = project
+                        .tracks
+                        .iter_mut()
+                        .find(|t| t.id == track)
+                        .ok_or(Invalid("bounce track changed"))?;
+                    owner.devices.clear();
+                    owner.instrument = None;
+                    owner.instrument_position = None;
+                }
             }
-            let owner = project
-                .tracks
-                .iter_mut()
-                .find(|t| t.id == track)
-                .ok_or(Invalid("bounce track changed"))?;
-            owner.devices.clear();
-            owner.instrument = None;
-            owner.instrument_position = None;
         }
     }
     if project.mixer_automation_point_count()? > crate::MAX_MIXER_AUTOMATION_POINTS {

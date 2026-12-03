@@ -47,8 +47,17 @@ impl Project {
         Ok(members)
     }
 
-    fn plan_whole_group_bounce(&self, group: TrackId) -> Result<BounceTrack, Invalid> {
-        if self.tracks().len() >= crate::MAX_TRACKS {
+    fn plan_whole_group_bounce(
+        &self,
+        group: TrackId,
+        additional_tracks: usize,
+    ) -> Result<BounceTrack, Invalid> {
+        if self
+            .tracks()
+            .len()
+            .checked_add(additional_tracks)
+            .is_none_or(|n| n >= crate::MAX_TRACKS)
+        {
             return Err(Invalid("group bounce needs space for a playback track"));
         }
         let members = self.group_bounce_tracks(group)?;
@@ -123,6 +132,169 @@ impl Project {
             end,
             clips,
         })
+    }
+
+    fn validate_ordinary_whole_track(
+        &self,
+        id: TrackId,
+        track: &crate::Track,
+    ) -> Result<(), Invalid> {
+        if track.kind() != crate::TrackKind::Ordinary || track.parent_group().is_some() {
+            return Err(Invalid(
+                "whole-track bounce requires an ordinary ungrouped track",
+            ));
+        }
+        // Removing a frozen receiver would re-enable the live peer input
+        // that its frozen print currently replaces.
+        if track.is_frozen()
+            && track.receives_source_audio()
+            && track.source_id().is_some_and(|source| {
+                self.tracks()
+                    .iter()
+                    .any(|peer| peer.id() != id && peer.source_id() == Some(source))
+            })
+        {
+            return Err(Invalid(
+                "unfreeze the shared instrument receiver before bouncing it in place",
+            ));
+        }
+        // Console cells are printed independently. A shared nonlinear source
+        // cannot isolate those cells from another contributor's authored MIDI.
+        let console = self
+            .session_cells()
+            .iter()
+            .any(|cell| cell.track() == id && !matches!(cell.content(), SessionCellContent::Stop));
+        if console
+            && track.source_id().is_some_and(|source| {
+                self.native_source(source)
+                    .is_some_and(|definition| definition.receiver() == Some(id))
+                    && self.tracks().iter().any(|peer| {
+                        peer.id() != id
+                            && peer.source_id() == Some(source)
+                            && (!peer.midi_clips().is_empty()
+                                || self.session_cells().iter().any(|cell| {
+                                    cell.track() == peer.id()
+                                        && matches!(cell.content(), SessionCellContent::Midi(_))
+                                }))
+                    })
+            })
+        {
+            return Err(Invalid(
+                "cannot independently bounce console cells while another shared-source contributor has midi",
+            ));
+        }
+        if track.clips().iter().any(|c| !c.active())
+            || track.midi_clips().iter().any(|c| !c.active())
+        {
+            return Err(Invalid(
+                "activate all arrangement clips before whole-track bounce",
+            ));
+        }
+        Ok(())
+    }
+
+    fn plan_ordinary_whole_track(&self, track: &crate::Track) -> Result<Vec<BounceTrack>, Invalid> {
+        let mut items = Vec::new();
+        let mut clips = Vec::new();
+        let mut start = u64::MAX;
+        let mut end = 0;
+        for clip in track.clips() {
+            let last = clip
+                .start()
+                .checked_add(clip.duration())
+                .ok_or(Invalid("bounce source interval overflows"))?;
+            start = start.min(clip.start());
+            end = end.max(last);
+            clips.push(clip.id());
+        }
+        for clip in track.midi_clips() {
+            let (first, last) =
+                midi_frames(self, clip).map_err(|_| Invalid("bounce source interval overflows"))?;
+            start = start.min(first);
+            end = end.max(last);
+            clips.push(clip.id());
+        }
+        if let Some(freeze) = track.frozen() {
+            // The hidden clips are removed on adoption, but the audible
+            // Arrangement extent comes entirely from the frozen source.
+            start = freeze.start;
+            end = start
+                .checked_add(freeze.duration)
+                .ok_or(Invalid("bounce source interval overflows"))?;
+        }
+        if start != u64::MAX {
+            if end
+                .checked_sub(start)
+                .is_none_or(|n| n == 0 || n > MAX_ARRANGEMENT_BOUNCE_FRAMES)
+            {
+                return Err(Invalid("bounce exceeds its finite frame budget"));
+            }
+            items.push(BounceTrack {
+                source: crate::BounceSource::Arrangement,
+                track: track.id(),
+                start,
+                end,
+                clips,
+            });
+        }
+        items.extend(console::plan(self, track.id())?);
+        Ok(items)
+    }
+
+    fn plan_whole_tracks_bounce(&self, ids: &[TrackId]) -> Result<Vec<BounceTrack>, Invalid> {
+        if ids.is_empty() || ids.len() > crate::MAX_TRACKS {
+            return Err(Invalid("select arrangement tracks to bounce"));
+        }
+        let selected: BTreeSet<_> = ids.iter().copied().collect();
+        if selected.len() != ids.len() {
+            return Err(Invalid("bounce contains duplicate tracks"));
+        }
+        for &id in ids {
+            if self.track(id).is_none() {
+                return Err(Invalid("bounce track no longer exists"));
+            }
+        }
+        let multi = ids.len() > 1;
+        let has_selected_ancestor = |mut parent: Option<TrackId>| {
+            while let Some(group) = parent {
+                if selected.contains(&group) {
+                    return true;
+                }
+                parent = self.track(group).and_then(crate::Track::parent_group);
+            }
+            false
+        };
+        let mut result = Vec::new();
+        let mut group_additions = 0usize;
+        for track in self.tracks() {
+            let id = track.id();
+            if !selected.contains(&id) || has_selected_ancestor(track.parent_group()) {
+                continue;
+            }
+            if track.is_group() {
+                match self.plan_whole_group_bounce(id, group_additions) {
+                    Ok(item) => {
+                        group_additions += 1;
+                        result.push(item);
+                    }
+                    Err(Invalid("group has no active arrangement material to bounce")) if multi => {
+                        continue;
+                    }
+                    Err(error) => return Err(error),
+                }
+            } else {
+                self.validate_ordinary_whole_track(id, track)?;
+                let items = self.plan_ordinary_whole_track(track)?;
+                if items.is_empty() && !multi {
+                    return Err(Invalid("select arrangement or console material to bounce"));
+                }
+                result.extend(items);
+            }
+        }
+        if result.is_empty() {
+            return Err(Invalid("select arrangement or console material to bounce"));
+        }
+        Ok(result)
     }
 
     /// Reject unsupported adoption before a worker prepares or publishes files.
@@ -238,7 +410,7 @@ impl Project {
                 range.as_ref(),
             )?]);
         }
-        if in_place && !matches!(target, BounceTarget::Track(_)) {
+        if in_place && !target.is_whole_track() {
             return Err(Invalid(
                 "bounce in place requires a complete track · use grouping for clips or time selections",
             ));
@@ -262,62 +434,13 @@ impl Project {
             if !in_place {
                 return Err(Invalid("whole-track bounce requires in-place adoption"));
             }
-            let track = self
-                .track(*id)
-                .ok_or(Invalid("bounce track no longer exists"))?;
-            if track.is_group() {
-                return Ok(vec![self.plan_whole_group_bounce(*id)?]);
+            return self.plan_whole_tracks_bounce(&[*id]);
+        }
+        if let BounceTarget::Tracks(ids) = target {
+            if !in_place {
+                return Err(Invalid("whole-track bounce requires in-place adoption"));
             }
-            if track.kind() != crate::TrackKind::Ordinary || track.parent_group().is_some() {
-                return Err(Invalid(
-                    "whole-track bounce requires an ordinary ungrouped track",
-                ));
-            }
-            // Removing a frozen receiver would re-enable the live peer input
-            // that its frozen print currently replaces.
-            if track.is_frozen()
-                && track.receives_source_audio()
-                && track.source_id().is_some_and(|source| {
-                    self.tracks()
-                        .iter()
-                        .any(|peer| peer.id() != *id && peer.source_id() == Some(source))
-                })
-            {
-                return Err(Invalid(
-                    "unfreeze the shared instrument receiver before bouncing it in place",
-                ));
-            }
-            // Console cells are printed independently. A shared nonlinear source
-            // cannot isolate those cells from another contributor's authored MIDI.
-            let console = self.session_cells().iter().any(|cell| {
-                cell.track() == *id && !matches!(cell.content(), SessionCellContent::Stop)
-            });
-            if console
-                && track.source_id().is_some_and(|source| {
-                    self.native_source(source)
-                        .is_some_and(|definition| definition.receiver() == Some(*id))
-                        && self.tracks().iter().any(|peer| {
-                            peer.id() != *id
-                                && peer.source_id() == Some(source)
-                                && (!peer.midi_clips().is_empty()
-                                    || self.session_cells().iter().any(|cell| {
-                                        cell.track() == peer.id()
-                                            && matches!(cell.content(), SessionCellContent::Midi(_))
-                                    }))
-                        })
-                })
-            {
-                return Err(Invalid(
-                    "cannot independently bounce console cells while another shared-source contributor has midi",
-                ));
-            }
-            if track.clips().iter().any(|c| !c.active())
-                || track.midi_clips().iter().any(|c| !c.active())
-            {
-                return Err(Invalid(
-                    "activate all arrangement clips before whole-track bounce",
-                ));
-            }
+            return self.plan_whole_tracks_bounce(ids);
         }
         let selected = match target {
             BounceTarget::Clips(ids) => {
@@ -330,22 +453,14 @@ impl Project {
                 }
                 set
             }
-            BounceTarget::Track(id) => {
-                let track = self
-                    .track(*id)
-                    .ok_or(Invalid("bounce track no longer exists"))?;
-                track
-                    .clips()
-                    .iter()
-                    .map(|c| c.id())
-                    .chain(track.midi_clips().iter().map(|c| c.id()))
-                    .collect()
-            }
             BounceTarget::Range(range) => {
                 range.validate(self)?;
                 BTreeSet::new()
             }
-            BounceTarget::AudioGroup { .. } | BounceTarget::MergedRange(_) => {
+            BounceTarget::Track(_)
+            | BounceTarget::Tracks(_)
+            | BounceTarget::AudioGroup { .. }
+            | BounceTarget::MergedRange(_) => {
                 return Err(Invalid("special bounce plan was not resolved"));
             }
         };
@@ -390,17 +505,7 @@ impl Project {
                         .map_err(|_| Invalid("bounce source interval overflows"))?;
                     include(clip.id(), first, last);
                 }
-                if let Some(freeze) = track
-                    .frozen()
-                    .filter(|_| matches!(target, BounceTarget::Track(id) if *id == track.id()))
-                {
-                    // The hidden clips are removed on adoption, but the audible
-                    // Arrangement extent comes entirely from the frozen source.
-                    start = freeze.start;
-                    end = start
-                        .checked_add(freeze.duration)
-                        .ok_or(Invalid("bounce source interval overflows"))?;
-                } else if clips.is_empty() {
+                if clips.is_empty() {
                     continue;
                 }
                 found += clips.len();
@@ -418,9 +523,6 @@ impl Project {
                 end,
                 clips,
             });
-        }
-        if let BounceTarget::Track(track) = target {
-            result.extend(console::plan(self, *track)?);
         }
         if matches!(target, BounceTarget::Clips(_)) && found != selected.len() {
             return Err(Invalid("bounce clip no longer exists in arrangement"));
