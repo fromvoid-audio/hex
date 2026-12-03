@@ -248,12 +248,11 @@ impl Lane {
             .and_then(|n| n.checked_add(runtime))
             .and_then(|n| n.checked_add(input_capture))
             .ok_or("seek storage allowance overflow")?;
-        let old_views = self.views().collect::<Vec<_>>();
         let registered = admission
             .registered
             .iter()
             .copied()
-            .chain(old_views)
+            .chain(self.views())
             .collect::<Vec<_>>();
         session
             .admit_resident_seek(
@@ -281,25 +280,7 @@ impl Lane {
         let allowance = capture
             .metadata_bytes()
             .map_err(|e| format!("seek preparation: {e:?}"))?
-            .checked_add(
-                intent
-                    .section
-                    .filter(|section| section.region.enabled())
-                    .map_or_else(
-                        || {
-                            hex_engine::SessionPlayback::interactive_runtime_allowance(
-                                &selected.prepared,
-                            )
-                        },
-                        |section| {
-                            hex_engine::SessionPlayback::section_runtime_allowance(
-                                &selected.prepared,
-                                section.region,
-                            )
-                        },
-                    )
-                    .map_err(|e| format!("seek preparation: {e:?}"))?,
-            )
+            .checked_add(runtime)
             .and_then(|bytes| bytes.checked_add(input_capture))
             .ok_or("seek storage allowance overflow")?;
         let views = self
