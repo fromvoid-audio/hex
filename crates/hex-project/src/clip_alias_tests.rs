@@ -182,6 +182,8 @@ fn console_alias_uses_empty_cell_and_shared_notes_with_atomic_history() {
     else {
         panic!("alias cell")
     };
+    let projected = editor.project().snapshot_for_track_bounce(track).unwrap();
+    assert_eq!(projected.aliases, editor.project().clip_aliases_snapshot());
     assert_eq!(editor.project().scenes().len(), before.scenes().len() + 1);
     editor
         .execute(Command::AddMidiNote {
@@ -667,6 +669,22 @@ fn unrelated_edits_retain_effective_source_identity_for_every_alias() {
 fn explicit_snapshot_projection_keeps_surviving_alias_content_and_drops_unused_sources() {
     let (mut editor, _, original) = midi();
     let alias = duplicate(&mut editor, original);
+    let Created::Track(other) = editor
+        .execute(Command::AddTrack {
+            name: "unlinked".into(),
+        })
+        .unwrap()
+    else {
+        panic!("track")
+    };
+    assert_eq!(
+        editor
+            .project()
+            .snapshot_for_track_bounce(other)
+            .unwrap()
+            .aliases,
+        crate::ClipAliasesSnapshot::default()
+    );
     let before = editor.project().snapshot();
     let mut projected = before.clone();
     let crate::TrackContentSnapshot::Hybrid { midi_clips, .. } = &mut projected.tracks[0].content

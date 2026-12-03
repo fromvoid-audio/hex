@@ -188,29 +188,32 @@ impl Project {
         Ok(())
     }
 }
+fn snapshot_source(id: AliasSourceId, source: &Content) -> AliasSourceSnapshot {
+    AliasSourceSnapshot {
+        id: id.value(),
+        content: match source {
+            Content::Audio { asset, content } => AliasContentSnapshot::Audio {
+                asset: asset.value(),
+                content: Arc::clone(content),
+            },
+            Content::Midi(content) => AliasContentSnapshot::Midi {
+                source_length_raw: content.source_length.raw(),
+                notes: content.notes.iter().map(MidiNoteSnapshot::from).collect(),
+                expression_lanes: content.expression_lanes.clone(),
+            },
+            Content::ConsoleAudio(asset) => AliasContentSnapshot::ConsoleAudio {
+                asset: asset.value(),
+            },
+        },
+    }
+}
 impl ClipAliases {
     pub(crate) fn snapshot(&self) -> ClipAliasesSnapshot {
         ClipAliasesSnapshot {
             sources: self
                 .sources
                 .iter()
-                .map(|(id, source)| AliasSourceSnapshot {
-                    id: id.value(),
-                    content: match source {
-                        Content::Audio { asset, content } => AliasContentSnapshot::Audio {
-                            asset: asset.value(),
-                            content: Arc::clone(content),
-                        },
-                        Content::Midi(content) => AliasContentSnapshot::Midi {
-                            source_length_raw: content.source_length.raw(),
-                            notes: content.notes.iter().map(MidiNoteSnapshot::from).collect(),
-                            expression_lanes: content.expression_lanes.clone(),
-                        },
-                        Content::ConsoleAudio(asset) => AliasContentSnapshot::ConsoleAudio {
-                            asset: asset.value(),
-                        },
-                    },
-                })
+                .map(|(id, source)| snapshot_source(*id, source))
                 .collect(),
             members: self
                 .members
@@ -222,6 +225,37 @@ impl ClipAliases {
                 .collect(),
         }
     }
+    pub(crate) fn snapshot_for_clips(
+        &self,
+        clips: impl Iterator<Item = ClipId>,
+    ) -> Result<ClipAliasesSnapshot, Invalid> {
+        if self.members.is_empty() {
+            return Ok(ClipAliasesSnapshot::default());
+        }
+        let mut sources = BTreeSet::new();
+        let mut members = Vec::new();
+        for clip in clips {
+            if let Some(&source) = self.members.get(&clip) {
+                sources.insert(source);
+                members.push(AliasMemberSnapshot {
+                    clip: clip.value(),
+                    source: source.value(),
+                });
+            }
+        }
+        members.sort_unstable_by_key(|member| member.clip);
+        let sources = sources
+            .into_iter()
+            .map(|id| {
+                self.sources
+                    .get(&id)
+                    .map(|content| snapshot_source(id, content))
+                    .ok_or(Invalid("linked source no longer exists"))
+            })
+            .collect::<Result<_, _>>()?;
+        Ok(ClipAliasesSnapshot { sources, members })
+    }
+
     pub(crate) fn from_snapshot(
         snapshot: ClipAliasesSnapshot,
         ids: &mut BTreeSet<u64>,
