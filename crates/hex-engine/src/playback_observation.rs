@@ -269,6 +269,7 @@ impl PreparedPlaybackObservation {
                     .map_err(|_| Invalid("could not capture activity gates"))?,
             });
         }
+        session.sort_unstable_by_key(|source| (source.clip.value(), source.track));
         let result = Self {
             meters,
             returns,
@@ -457,10 +458,16 @@ impl PreparedMidiActivity {
             .ok_or(Invalid("midi activity track is unavailable"))
     }
     pub fn session_midi_clip(&self, track: TrackId, clip_id: u64) -> Option<ClipId> {
+        self.session_gates(track, clip_id).map(|source| source.clip)
+    }
+
+    fn session_gates(&self, track: TrackId, clip_id: u64) -> Option<&SessionGates> {
         self.session
-            .iter()
-            .find(|clip| clip.track == track && clip.clip.value() == clip_id)
-            .map(|clip| clip.clip)
+            .binary_search_by_key(&(clip_id, track), |source| {
+                (source.clip.value(), source.track)
+            })
+            .ok()
+            .map(|index| &self.session[index])
     }
     /// Resolve an accepted performance cursor on the exact Session clock,
     /// including periodic tempo and the applied runtime's revision translation.
@@ -536,9 +543,7 @@ impl PreparedMidiActivity {
             }
             SessionPlaybackOwner::Session { clip } => {
                 let source = self
-                    .session
-                    .iter()
-                    .find(|source| source.track == track && source.clip == clip)
+                    .session_gates(track, clip.value())
                     .ok_or(Invalid("midi activity source is unavailable"))?;
                 if source.enabled {
                     let origin = origin.ok_or(Invalid("midi activity origin is unavailable"))?;

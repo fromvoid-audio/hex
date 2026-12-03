@@ -174,6 +174,37 @@ fn routed_session_templates_use_destination_instruments_and_keep_source_occurren
             (destination, source_clip, 60)
         );
     }
+    let revision = crate::PreparedRevision::prepare(
+        editor.project(),
+        &std::collections::BTreeMap::new(),
+        Arc::clone(&table),
+        None,
+    )
+    .unwrap();
+    let observation = crate::PreparedPlaybackObservation::prepare_on_control(&revision).unwrap();
+    let activity = observation.activity();
+    for track in [source, a, b] {
+        assert_eq!(
+            activity.session_midi_clip(track, source_clip.value()),
+            Some(source_clip)
+        );
+        let owner = crate::SessionPlaybackOwner::Session { clip: source_clip };
+        let origin = Some(crate::SessionMidiOrigin::launch(BeatTime::ZERO));
+        let mut spans = MidiSpanBuffer::default();
+        assert_eq!(
+            activity
+                .gate_keys(track, owner, origin, None, (1, 1), &mut spans)
+                .unwrap(),
+            revision
+                .midi_gate_keys(track, owner, origin, None, (1, 1), &mut spans)
+                .unwrap()
+        );
+    }
+    assert!(
+        activity
+            .session_midi_clip(a, hidden_local.value())
+            .is_none()
+    );
     let reused =
         PreparedSessionInventory::prepare(editor.project(), Arc::clone(&table), Some(&prepared))
             .unwrap();
