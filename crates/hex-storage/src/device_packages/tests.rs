@@ -546,6 +546,65 @@ fn exact_version_pinning_save_reopen_undo_quarantine_reinstall_and_rebind() {
 }
 
 #[test]
+fn automatic_package_default_requires_consent_before_selecting_an_older_generation() {
+    let dir = TempLib::new("automatic_default");
+    let (policy, auth) = test_policy();
+    let catalog = DevicePackageCatalog::open_and_recover(&dir.0).unwrap();
+    let kind = "hex.pkg.utility";
+    for major in [2, 1] {
+        let archive = make_valid_archive(
+            "hex.factory",
+            kind,
+            (major, 0, 0),
+            u8::try_from(major).unwrap(),
+            &auth,
+        );
+        catalog
+            .install_bytes_with_origin(&archive, PackageOrigin::User, None, &policy, None)
+            .unwrap();
+    }
+    assert_eq!(
+        catalog
+            .default_generation_for(kind)
+            .unwrap()
+            .unwrap()
+            .package_major,
+        2
+    );
+    assert!(
+        matches!(
+            catalog.select_default_generation(kind, (1, 0, 0), false),
+            Err(PackageInstallError::InvalidManifest(_))
+        ),
+        "older generation replaced the automatic default without downgrade consent"
+    );
+    let reopened = DevicePackageCatalog::open_and_recover(&dir.0).unwrap();
+    assert_eq!(
+        reopened
+            .default_generation_for(kind)
+            .unwrap()
+            .unwrap()
+            .package_major,
+        2
+    );
+    assert_eq!(
+        reopened
+            .select_default_generation(kind, (1, 0, 0), true)
+            .unwrap()
+            .package_major,
+        1
+    );
+    assert_eq!(
+        reopened
+            .default_generation_for(kind)
+            .unwrap()
+            .unwrap()
+            .package_major,
+        1
+    );
+}
+
+#[test]
 fn immutable_generation_update_uninstall_quiescence_and_tamper_quarantine() {
     let tmp = TempLib::new("update_uninstall");
     let (policy, auth) = test_policy();
