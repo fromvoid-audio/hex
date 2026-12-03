@@ -1936,3 +1936,300 @@ fn verified_stream_and_effect_share_candidate_reservation(limiter: bool) {
     })
     .unwrap();
 }
+
+#[test]
+fn grouping_cut_up_file_backed_clips_commits_previews_undoes_and_reopens() {
+    let files = Files::new();
+    let media = files.wav("stem.wav", 48_000, 4_096, 4_096);
+    // Small resident frame limit forces ordinary Resident mode to keep the
+    // 4096-frame stem file-backed (`VerifiedFile`), matching multi-stem songs.
+    let service = Service::new(48_000, 16, 16).unwrap();
+    next(&service);
+    run(
+        &service,
+        Request::NewWithAudioMode {
+            mode: DocumentAudioMode::Resident,
+            reservation: Some(reservation(4)),
+        },
+    );
+    let imported = run(&service, Request::Import(media));
+    let clip = imported.state.project.tracks()[0].clips()[0].id();
+    let asset = imported.state.project.clip(clip).unwrap().asset();
+    assert!(matches!(
+        imported
+            .state
+            .canonical_audio_source
+            .as_ref()
+            .unwrap()
+            .sources()
+            .get(&asset),
+        Some(AudioSourceBinding::VerifiedFile(_))
+    ));
+
+    // Cut the streamed clip into three pieces, drop the middle piece, fade the
+    // first cut, and plain-reverse the third cut before grouping them.
+    let first_split = run(
+        &service,
+        Request::Edit(Command::SplitClip { clip, frame: 1_000 }),
+    );
+    let Created::Clip(middle) = first_split.created.unwrap() else {
+        panic!("first split clip");
+    };
+    let second_split = run(
+        &service,
+        Request::Edit(Command::SplitClip {
+            clip: middle,
+            frame: 2_500,
+        }),
+    );
+    let Created::Clip(right) = second_split.created.unwrap() else {
+        panic!("second split clip");
+    };
+    run(
+        &service,
+        Request::Edit(Command::EditClips {
+            clips: vec![middle],
+            edit: hex_project::ClipEdit::Delete,
+        }),
+    );
+    run(
+        &service,
+        Request::Edit(Command::SetClipFades {
+            clip,
+            fade_in: 48,
+            fade_out: 64,
+        }),
+    );
+    run(
+        &service,
+        Request::Edit(Command::SetClipFades {
+            clip: right,
+            fade_in: 0,
+            fade_out: 0,
+        }),
+    );
+    let before_group = run(&service, Request::Edit(Command::ReverseClips(vec![right])));
+    let generation = before_group
+        .state
+        .canonical_audio_source
+        .as_ref()
+        .unwrap()
+        .context()
+        .project_generation;
+
+    let grouped = run(
+        &service,
+        Request::GroupClips {
+            project_generation: generation,
+            revision: before_group.state.revision,
+            clips: vec![clip, right],
+        },
+    );
+    assert!(grouped.error.is_none(), "{:?}", grouped.error);
+    let Created::Clip(group_id) = grouped.created.unwrap() else {
+        panic!("grouped clip");
+    };
+    assert!(
+        grouped
+            .state
+            .project
+            .clip(group_id)
+            .unwrap()
+            .has_retained_audio_roots()
+    );
+    assert!(matches!(
+        grouped
+            .state
+            .canonical_audio_source
+            .as_ref()
+            .unwrap()
+            .sources()
+            .get(&asset),
+        Some(AudioSourceBinding::VerifiedFile(_))
+    ));
+    let group_wave = grouped
+        .state
+        .audio_clip_waveforms
+        .get(&group_id)
+        .expect("grouped clip waveform");
+    assert!(group_wave.event_sources.is_some());
+
+    // Extending the grouped clip exercises preview_root_with_sources over bounded windows.
+    let repeated = run(
+        &service,
+        Request::Edit(Command::ResizeAudioClipView {
+            clip: group_id,
+            operation: hex_project::AudioViewResizeOperation::RepeatOuterEnd {
+                project_frame: 6_000,
+            },
+        }),
+    );
+    assert!(repeated.error.is_none(), "{:?}", repeated.error);
+    assert!(
+        repeated
+            .state
+            .audio_clip_waveforms
+            .get(&group_id)
+            .and_then(|wave| wave.preview_root.as_ref())
+            .is_some()
+    );
+
+    // Undo/Redo across grouping and repeat stay clean.
+    run(&service, Request::Undo);
+    let undone_group = run(&service, Request::Undo);
+    let mut expected_before = before_group.state.project.snapshot();
+    expected_before.next_id = undone_group.state.project.snapshot().next_id;
+    assert_eq!(undone_group.state.project.snapshot(), expected_before);
+    run(&service, Request::Redo);
+    let redone = run(&service, Request::Redo);
+    assert_eq!(redone.state.project, repeated.state.project);
+
+    // Save and reopen keeping the stem file-backed (no whole-file resident decode).
+    let path = files.0.join("grouped-streamed.hex");
+    run(&service, Request::SaveNew(path.clone()));
+    let saved = hex_storage::load(&path).unwrap();
+    run(
+        &service,
+        Request::NewWithAudioMode {
+            mode: DocumentAudioMode::Resident,
+            reservation: Some(reservation(4)),
+        },
+    );
+    let opened = run(&service, Request::Open(path));
+    assert!(opened.open_complete);
+    assert!(opened.error.is_none(), "{:?}", opened.error);
+    assert_eq!(opened.state.project.as_ref(), &saved);
+    assert!(matches!(
+        opened
+            .state
+            .canonical_audio_source
+            .as_ref()
+            .unwrap()
+            .sources()
+            .get(&asset),
+        Some(AudioSourceBinding::VerifiedFile(_))
+    ));
+    assert!(opened.state.audio_clip_waveforms.contains_key(&group_id));
+}
+
+#[test]
+fn grouping_cut_up_resampled_file_backed_clips_matches_resident_pcm_and_refuses_tampered_source() {
+    let files = Files::new();
+    let media = files.wav("resampled-44k1.wav", 44_100, 4_410, 4_096);
+
+    let mut resident = Session::new(48_000, 16, 100_000).unwrap();
+    let decoded = crate::resident_import::decode_resident_import(&media).unwrap();
+    let prepared_import = crate::PreparedImport::at_rate(
+        decoded,
+        48_000,
+        hex_media::ResampleLimits {
+            max_source_frames: 100_000,
+            max_output_frames: 100_000,
+        },
+    )
+    .unwrap();
+    let (Created::Imported { clip: r_clip, .. }, _) = resident
+        .import_prepared_revision(prepared_import, None)
+        .unwrap()
+    else {
+        panic!("resident import");
+    };
+    let mut streamed = Session::new_with_audio_mode(
+        48_000,
+        16,
+        16,
+        DocumentAudioMode::Resident,
+        Some(reservation(4)),
+    )
+    .unwrap();
+    let verified = streamed.verify_import(media.clone()).unwrap();
+    let (
+        Created::Imported {
+            clip: s_clip,
+            asset: s_asset,
+            ..
+        },
+        _,
+    ) = streamed
+        .import_verified_revision(
+            verified,
+            crate::verified_import::VerifiedImportDestination::NewTrack {
+                before: None,
+                start: 0,
+            },
+            None,
+        )
+        .unwrap()
+    else {
+        panic!("streamed import");
+    };
+    assert!(streamed.verified_sources.contains_key(&s_asset));
+    assert!(!streamed.media.contains_key(&s_asset));
+
+    let group_cuts = |session: &mut Session, root_clip: hex_project::ClipId| {
+        let (Created::Clip(mid), _) = session
+            .command_prepared_revision(
+                Command::SplitClip {
+                    clip: root_clip,
+                    frame: 1_200,
+                },
+                None,
+            )
+            .unwrap()
+        else {
+            panic!("first split");
+        };
+        let (Created::Clip(right), _) = session
+            .command_prepared_revision(
+                Command::SplitClip {
+                    clip: mid,
+                    frame: 2_800,
+                },
+                None,
+            )
+            .unwrap()
+        else {
+            panic!("second split");
+        };
+        session
+            .command_prepared_revision(
+                Command::EditClips {
+                    clips: vec![mid],
+                    edit: hex_project::ClipEdit::Delete,
+                },
+                None,
+            )
+            .unwrap();
+        let (_, prepared) = session
+            .command_prepared_revision(Command::GroupClips(vec![root_clip, right]), None)
+            .unwrap();
+        prepared
+    };
+
+    let expected_rev = group_cuts(&mut resident, r_clip);
+    let actual_rev = group_cuts(&mut streamed, s_clip);
+
+    let render = |rev: &Arc<hex_engine::PreparedRevision>| {
+        let mut playback = hex_engine::playback::Playback::from_prepared(Arc::clone(rev));
+        playback.apply(hex_engine::PlaybackCommand::PlayFrom(0));
+        let mut out = vec![[0.0; 2]; 4_800];
+        playback.render(&mut out).unwrap();
+        out
+    };
+    let expected_pcm = render(&expected_rev);
+    let actual_pcm = render(&actual_rev);
+    assert!(expected_pcm.iter().any(|frame| *frame != [0.0; 2]));
+    assert_eq!(actual_pcm, expected_pcm);
+
+    // Tampering the backing WAV on disk must refuse an uncached grouped compile
+    // atomically without mutating project state.
+    streamed.undo_prepared_revision(None).unwrap();
+    streamed.group_window_cache.lock().unwrap().clear();
+    let mut bytes = fs::read(&media).unwrap();
+    let last = bytes.len() - 1;
+    bytes[last] ^= 0xff;
+    fs::write(&media, bytes).unwrap();
+    let before = streamed.project().clone();
+    assert!(streamed.redo_prepared_revision(None).is_err());
+    assert_eq!(*streamed.project(), before);
+}

@@ -32,9 +32,190 @@ impl AudioTransformPreparation {
         edit.validate(clip, tempo_map, asset.playback_frames())?;
         let projection = clip.projected_outer_fade(tempo_map)?;
         let fade = OuterPlaybackFade::projected(projection.as_ref(), edit.domain.clock)?;
-        self.compile_captured_clip_at_tempo(tempo_map, clip, edit, asset, source, fade)
+        self.compile_captured_clip_at_tempo_with_window(
+            tempo_map, clip, edit, asset, source, fade, 0,
+        )
     }
 
+    pub(super) fn compile_group_leaf_clip(
+        &self,
+        tempo_map: &hex_project::TempoMap,
+        clip: &hex_project::Clip,
+        asset: &Asset,
+        audio: &Audio,
+        window_offset: u64,
+    ) -> Result<Option<Clip>, Invalid> {
+        let window_frames = u64::try_from(audio.frames().len())
+            .map_err(|_| Invalid("grouped audio source window length overflow"))?;
+        if window_offset == 0 && window_frames == asset.playback_frames() {
+            return self.compile_clip_at_tempo(
+                tempo_map,
+                clip,
+                asset,
+                PreparedAudioSourceRef::Resident(audio),
+            );
+        }
+        let window_end = window_offset
+            .checked_add(window_frames)
+            .filter(|end| *end <= asset.playback_frames())
+            .ok_or(Invalid("grouped audio source window exceeds media length"))?;
+        if audio.sample_rate() != tempo_map.sample_rate() {
+            return Err(Invalid(
+                "grouped audio source window rate differs from project",
+            ));
+        }
+        let Some(edit) = clip
+            .audio_edit()
+            .filter(|edit| !edit.is_long_inactive_warp_root(clip.duration()))
+        else {
+            let req_start = clip.source_offset();
+            let req_len = if clip.looping() {
+                clip.source_length()
+            } else {
+                clip.source_length().min(clip.duration())
+            };
+            if req_len == 0 {
+                return Ok(None);
+            }
+            let req_end = req_start
+                .checked_add(req_len)
+                .ok_or(Invalid("grouped audio source range overflow"))?;
+            if req_start < window_offset || req_end > window_end {
+                return Err(Invalid("grouped audio source window does not cover clip"));
+            }
+            return Clip::region_with_fade(
+                audio.clone(),
+                clip.start(),
+                clip.duration(),
+                req_start - window_offset,
+                req_len,
+                clip.looping(),
+                clip.fade(),
+            )?
+            .with_gain(clip.gain())
+            .with_source_phase(clip.source_phase())
+            .map(Some);
+        };
+        edit.validate(clip, tempo_map, asset.playback_frames())?;
+        let projection = clip.projected_outer_fade(tempo_map)?;
+        let fade = OuterPlaybackFade::projected(projection.as_ref(), edit.domain.clock)?;
+        if let Some((rev_offset, rev_len)) = edit.plain_reversed_source(clip) {
+            if rev_len == 0 {
+                return Ok(None);
+            }
+            let rev_end = rev_offset
+                .checked_add(rev_len)
+                .ok_or(Invalid("grouped reversed source range overflow"))?;
+            if rev_offset < window_offset || rev_end > window_end {
+                return Err(Invalid("grouped audio source window does not cover clip"));
+            }
+            let local_start = usize::try_from(rev_offset - window_offset)
+                .map_err(|_| Invalid("grouped reversed source offset overflow"))?;
+            let local_len = usize::try_from(rev_len)
+                .map_err(|_| Invalid("grouped reversed source length overflow"))?;
+            let bytes = local_len
+                .checked_mul(std::mem::size_of::<crate::Frame>())
+                .ok_or(Invalid("grouped reversed byte count overflow"))?;
+            let reservation = self.reserve_with_eviction(bytes)?;
+            let mut reversed = Vec::new();
+            reversed
+                .try_reserve_exact(local_len)
+                .map_err(|_| Invalid("grouped reversed audio allocation failed"))?;
+            let slice = audio
+                .frames()
+                .get(local_start..local_start + local_len)
+                .ok_or(Invalid("grouped audio source window does not cover clip"))?;
+            for (index, &frame) in slice.iter().rev().enumerate() {
+                if index % 4096 == 0 && self.cancelled() {
+                    return Err(Invalid("audio preparation cancelled"));
+                }
+                reversed.push(frame);
+            }
+            let reversed_audio = Audio::from_derived(audio.sample_rate(), reversed, reservation)?;
+            let compiled = Clip::region(
+                reversed_audio,
+                clip.start(),
+                clip.duration(),
+                0,
+                rev_len,
+                false,
+            )?;
+            return self
+                .finish_outer_fade(compiled.with_gain(clip.gain()), fade)
+                .map(Some);
+        }
+        if edit.content_view.is_none()
+            && edit.placement.is_none()
+            && !edit_requires_resident_source(clip, edit)
+        {
+            let (_, _, view_start, _) = edit.projected_domain(tempo_map)?;
+            if !edit.domain.looping {
+                if view_start >= edit.domain.source_length {
+                    return Ok(None);
+                }
+                let req_start = edit
+                    .domain
+                    .source_offset
+                    .checked_add(view_start)
+                    .ok_or(Invalid("audio crop source overflow"))?;
+                let req_len = (edit.domain.source_length - view_start).min(clip.duration());
+                if req_len == 0 {
+                    return Ok(None);
+                }
+                let req_end = req_start
+                    .checked_add(req_len)
+                    .ok_or(Invalid("audio crop source overflow"))?;
+                if req_start < window_offset || req_end > window_end {
+                    return Err(Invalid("grouped audio source window does not cover clip"));
+                }
+                let compiled = Clip::region(
+                    audio.clone(),
+                    clip.start(),
+                    clip.duration(),
+                    req_start - window_offset,
+                    req_len,
+                    false,
+                )?
+                .with_source_phase(0)?;
+                return self
+                    .finish_outer_fade(compiled.with_gain(clip.gain()), fade)
+                    .map(Some);
+            }
+            let req_start = edit.domain.source_offset;
+            let req_len = edit.domain.source_length;
+            let req_end = req_start
+                .checked_add(req_len)
+                .ok_or(Invalid("grouped audio source range overflow"))?;
+            if req_start < window_offset || req_end > window_end {
+                return Err(Invalid("grouped audio source window does not cover clip"));
+            }
+            let phase = ((u128::from(edit.domain.source_phase) + u128::from(view_start))
+                % u128::from(req_len)) as u64;
+            let compiled = Clip::region(
+                audio.clone(),
+                clip.start(),
+                clip.duration(),
+                req_start - window_offset,
+                req_len,
+                true,
+            )?
+            .with_source_phase(phase)?;
+            return self
+                .finish_outer_fade(compiled.with_gain(clip.gain()), fade)
+                .map(Some);
+        }
+        self.compile_captured_clip_at_tempo_with_window(
+            tempo_map,
+            clip,
+            edit,
+            asset,
+            PreparedAudioSourceRef::Resident(audio),
+            fade,
+            window_offset,
+        )
+    }
+
+    #[cfg(test)]
     pub(super) fn compile_captured_clip_at_tempo(
         &self,
         tempo_map: &hex_project::TempoMap,
@@ -43,6 +224,22 @@ impl AudioTransformPreparation {
         asset: &Asset,
         source: PreparedAudioSourceRef<'_>,
         fade: Option<OuterPlaybackFade<'_>>,
+    ) -> Result<Option<Clip>, Invalid> {
+        self.compile_captured_clip_at_tempo_with_window(
+            tempo_map, clip, edit, asset, source, fade, 0,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn compile_captured_clip_at_tempo_with_window(
+        &self,
+        tempo_map: &hex_project::TempoMap,
+        clip: &hex_project::Clip,
+        edit: &AudioClipEdit,
+        asset: &Asset,
+        source: PreparedAudioSourceRef<'_>,
+        fade: Option<OuterPlaybackFade<'_>>,
+        window_offset: u64,
     ) -> Result<Option<Clip>, Invalid> {
         if fade.is_some() != (edit.domain.fade_clock == hex_project::AudioClipFadeClock::Outer) {
             return Err(Invalid(
@@ -146,12 +343,12 @@ impl AudioTransformPreparation {
                 .and_then(finish);
             }
             return self
-                .compile_content(tempo_map, clip, edit, asset, source)
+                .compile_content_with_window(tempo_map, clip, edit, asset, source, window_offset)
                 .map(Some);
         }
         if edit.placement.is_some() {
             return self
-                .compile_view(tempo_map, clip, edit, asset, source)
+                .compile_view_with_window(tempo_map, clip, edit, asset, source, window_offset)
                 .map(Some);
         }
         let (_, _, view_start, view_end) = edit.projected_domain(tempo_map)?;
@@ -205,7 +402,8 @@ impl AudioTransformPreparation {
                 "audio events, pitch, warp, source-envelope and fade preparation currently require resident audio; streamed source changes were not committed",
             ));
         };
-        let audio = self.prepare_audio_at_tempo(tempo_map, edit, asset, source)?;
+        let audio =
+            self.prepare_audio_at_tempo_with_window(tempo_map, edit, asset, source, window_offset)?;
         Clip::region(
             audio,
             clip.start(),
@@ -337,7 +535,7 @@ pub fn native_metadata_workspace_bytes() -> Option<usize> {
     let points = hex_project::MAX_AUDIO_POINTS
         .checked_mul(4usize.checked_mul(size_of::<hex_warp::GainPoint>() + size_of::<u64>())?)?;
     let sources = hex_project::MAX_AUDIO_EVENTS
-        .checked_mul(size_of::<GroupSource<'static>>() + size_of::<(Audio, u32, u32)>())?;
+        .checked_mul(size_of::<GroupSource<'static>>() + size_of::<(Audio, u64, u32, u32)>())?;
     maps.checked_add(points)?
         .checked_add(sources)?
         .checked_add(hex_project::MAX_TEMPO_POINTS.checked_mul(128)?)?

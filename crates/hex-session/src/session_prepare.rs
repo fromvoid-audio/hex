@@ -83,6 +83,8 @@ impl Session {
                 .map(|(id, resident)| (*id, resident.audio.clone()))
                 .collect(),
             verified: self.verified_sources.clone(),
+            group_windows: Arc::clone(&self.group_window_cache),
+            shutdown: Arc::clone(&self.shutdown),
         }
     }
 }
@@ -155,7 +157,7 @@ fn prepare_with_waveforms_inner(
                     transforms,
                 )
             } else {
-                media.prepare(project, table, previous)
+                media.prepare_with_effects(project, table, previous, None, Some(transforms))
             }
         },
     )
@@ -186,235 +188,253 @@ pub(crate) fn prepare_with_waveforms_using_options(
     let mut old = retained
         .try_borrow_mut()
         .map_err(|_| hex_engine::Invalid("audio waveform state is already borrowed"))?;
-    let (prepared, next) = transforms.transaction(|| {
-        let prepared = prepare()?;
-        // At most 262144 leaf bins per accepted revision (plus bounded pyramid
-        // and per-root metadata). Dense projects receive coarser truthful peaks.
-        let preview_roots = prepared
-            .arrangement()
-            .audio_clip_views()
-            .iter()
-            .filter(|view| {
-                project.clip(view.clip).is_some_and(|clip| {
-                    clip.audio_edit()
-                        .is_some_and(|edit| edit.placement.is_some() || edit.content_view.is_some())
-                })
-            })
-            .count();
-        let repeat_roots = prepared
-            .arrangement()
-            .audio_clip_views()
-            .iter()
-            .filter(|view| view.repeat.is_some())
-            .count();
-        let requested_bins = (262_144
-            / prepared
+    let group_windows = crate::audio_sources::group_windows::prepare_group_source_windows(
+        project,
+        media,
+        &media.shutdown,
+    )?;
+    let run = || {
+        transforms.transaction(|| {
+            let prepared = prepare()?;
+            // At most 262144 leaf bins per accepted revision (plus bounded pyramid
+            // and per-root metadata). Dense projects receive coarser truthful peaks.
+            let preview_roots = prepared
                 .arrangement()
                 .audio_clip_views()
-                .len()
-                .saturating_add(preview_roots)
-                .saturating_add(repeat_roots)
-                .max(1))
-        .clamp(1, 1_024);
-        // A repeated view plays a shared root as a loop; its summary is still in
-        // outer-clip frames, built from the root without materializing PCM.
-        type Shape = Option<(waveform::Repeat, usize)>;
-        let mut roots: Vec<(Audio, Shape, Arc<Waveform>)> = Vec::new();
-        let mut next = BTreeMap::new();
-        let mut musical_tempo = None;
-        let mut event_roots = Vec::new();
-        let mut source_tables = Vec::new();
-        for view in prepared.arrangement().audio_clip_views() {
-            let event_sources = view.event_sources.as_ref().and_then(|prepared| {
-                event_source_waveforms(
-                    prepared,
-                    old.get(&view.clip)
-                        .and_then(|entry| entry.event_sources.as_ref()),
-                    &mut source_tables,
-                )
-            });
-            if let Some(map) = &view.sparse {
-                let waveform = if let Some(existing) = old.get(&view.clip).filter(|entry| {
-                    entry.waveform.bins().len() <= requested_bins
-                        && entry.waveform.shares_sparse_with(&view.audio, map)
-                }) {
-                    Arc::clone(&existing.waveform)
-                } else {
-                    Arc::new(
-                        waveform::summarize_sparse(&view.audio, Arc::clone(map), requested_bins)
+                .iter()
+                .filter(|view| {
+                    project.clip(view.clip).is_some_and(|clip| {
+                        clip.audio_edit().is_some_and(|edit| {
+                            edit.placement.is_some() || edit.content_view.is_some()
+                        })
+                    })
+                })
+                .count();
+            let repeat_roots = prepared
+                .arrangement()
+                .audio_clip_views()
+                .iter()
+                .filter(|view| view.repeat.is_some())
+                .count();
+            let requested_bins = (262_144
+                / prepared
+                    .arrangement()
+                    .audio_clip_views()
+                    .len()
+                    .saturating_add(preview_roots)
+                    .saturating_add(repeat_roots)
+                    .max(1))
+            .clamp(1, 1_024);
+            // A repeated view plays a shared root as a loop; its summary is still in
+            // outer-clip frames, built from the root without materializing PCM.
+            type Shape = Option<(waveform::Repeat, usize)>;
+            let mut roots: Vec<(Audio, Shape, Arc<Waveform>)> = Vec::new();
+            let mut next = BTreeMap::new();
+            let mut musical_tempo = None;
+            let mut event_roots = Vec::new();
+            let mut source_tables = Vec::new();
+            for view in prepared.arrangement().audio_clip_views() {
+                let event_sources = view.event_sources.as_ref().and_then(|prepared| {
+                    event_source_waveforms(
+                        prepared,
+                        old.get(&view.clip)
+                            .and_then(|entry| entry.event_sources.as_ref()),
+                        &mut source_tables,
+                    )
+                });
+                if let Some(map) = &view.sparse {
+                    let waveform = if let Some(existing) = old.get(&view.clip).filter(|entry| {
+                        entry.waveform.bins().len() <= requested_bins
+                            && entry.waveform.shares_sparse_with(&view.audio, map)
+                    }) {
+                        Arc::clone(&existing.waveform)
+                    } else {
+                        Arc::new(
+                            waveform::summarize_sparse(
+                                &view.audio,
+                                Arc::clone(map),
+                                requested_bins,
+                            )
                             .map_err(|_| {
                                 hex_engine::Invalid("sparse waveform preparation failed")
                             })?,
-                    )
+                        )
+                    };
+                    next.insert(
+                        view.clip,
+                        service::AudioClipWaveform {
+                            waveform,
+                            offset: view.offset,
+                            length: view.length,
+                            preview_root: None,
+                            neutral_musical: None,
+                            event_source: None,
+                            event_sources,
+                        },
+                    );
+                    continue;
+                }
+                let shape: Shape = view
+                    .repeat
+                    .map(|repeat| {
+                        let size = |n: u64| {
+                            usize::try_from(n).map_err(|_| {
+                                hex_engine::Invalid("repeated waveform exceeds address range")
+                            })
+                        };
+                        Ok::<_, hex_engine::Invalid>((
+                            waveform::Repeat {
+                                offset: size(view.offset)?,
+                                period: size(repeat.period)?,
+                                phase: size(repeat.phase)?,
+                            },
+                            size(view.length)?,
+                        ))
+                    })
+                    .transpose()?;
+                let waveform = if let Some((_, _, waveform)) = roots
+                    .iter()
+                    .find(|(audio, old, _)| *old == shape && audio.shares_pcm_with(&view.audio))
+                {
+                    Arc::clone(waveform)
+                } else {
+                    // Existing summaries retain exact PCM identity for safe cross-revision reuse.
+                    let existing = old.values().find(|entry| {
+                        entry.waveform.bins().len() <= requested_bins
+                            && match shape {
+                                None => entry.waveform.shares_audio_with(&view.audio),
+                                Some((repeat, frames)) => {
+                                    entry
+                                        .waveform
+                                        .shares_repeat_with(&view.audio, repeat, frames)
+                                }
+                            }
+                    });
+                    let waveform = if let Some(existing) = existing {
+                        Arc::clone(&existing.waveform)
+                    } else {
+                        let summary = match shape {
+                            None => waveform::summarize(&view.audio, requested_bins),
+                            Some((repeat, frames)) => waveform::summarize_repeated(
+                                &view.audio,
+                                repeat,
+                                frames,
+                                requested_bins,
+                            ),
+                        };
+                        Arc::new(summary.map_err(|_| {
+                            hex_engine::Invalid("transformed waveform preparation failed")
+                        })?)
+                    };
+                    roots.try_reserve(1).map_err(|_| {
+                        hex_engine::Invalid("audio waveform root index allocation failed")
+                    })?;
+                    roots.push((view.audio.clone(), shape, Arc::clone(&waveform)));
+                    waveform
                 };
+                let event_occurrences = view.event_source_occurrences.as_ref();
+                let first_occurrence = event_occurrences.and_then(|table| table.reads().first());
+                let mut event_peaks = view.event_source_peaks.clone();
+                let preview_root = if let Some(clip) = project.clip(view.clip)
+                    && clip
+                        .audio_edit()
+                        .is_some_and(|edit| edit.placement.is_some() || edit.content_view.is_some())
+                {
+                    transforms
+                        .preview_root_with_sources(project, clip.id(), |asset| {
+                            media.resident.get(&asset)
+                        })?
+                        .map(|root| {
+                            if view.event_source_repeat.is_none()
+                                && root.event_source_peaks.is_some()
+                            {
+                                event_peaks = root.event_source_peaks;
+                            }
+                            // A placement-only change can leave a large preview
+                            // root byte-for-byte identical even when it differs
+                            // from the outer clip waveform. Keep its exact peaks.
+                            let waveform = old
+                                .get(&view.clip)
+                                .and_then(|entry| entry.preview_root.as_ref())
+                                .filter(|previous| {
+                                    previous.waveform.bins().len() <= requested_bins
+                                        && previous.waveform.shares_audio_with(&root.audio)
+                                })
+                                .map(|previous| Arc::clone(&previous.waveform))
+                                .or_else(|| {
+                                    roots
+                                        .iter()
+                                        .find(|(audio, shape, _)| {
+                                            shape.is_none() && audio.shares_pcm_with(&root.audio)
+                                        })
+                                        .map(|(_, _, waveform)| Arc::clone(waveform))
+                                })
+                                .map(Ok)
+                                .unwrap_or_else(|| {
+                                    waveform::summarize(&root.audio, requested_bins)
+                                        .map(Arc::new)
+                                        .map_err(|_| {
+                                            hex_engine::Invalid("audio preview root summary failed")
+                                        })
+                                })?;
+                            Ok::<_, hex_engine::Invalid>(service::AudioPreviewWaveform {
+                                waveform,
+                                origin: root.origin,
+                            })
+                        })
+                        .transpose()?
+                } else {
+                    None
+                };
+                let neutral_musical = musical_waveform(
+                    view,
+                    old.get(&view.clip),
+                    project.tempo_map(),
+                    &mut musical_tempo,
+                );
+                let previous_event = old
+                    .get(&view.clip)
+                    .and_then(|entry| entry.event_source.as_ref());
+                let event_source = event_peaks
+                    .or_else(|| first_occurrence.map(|read| Arc::clone(&read.source)))
+                    .and_then(|peaks| {
+                        let first_matches =
+                            first_occurrence.is_some_and(|read| Arc::ptr_eq(&read.source, &peaks));
+                        let mut source = event_source_waveform(
+                            peaks,
+                            view.event_source_repeat,
+                            previous_event.map(|entry| &entry.waveform),
+                            &mut event_roots,
+                        )?;
+                        source.occurrences = event_occurrences.and_then(|table| {
+                            event_occurrence_waveforms(
+                                table,
+                                first_matches.then_some(&source.waveform),
+                                previous_event.and_then(|event| event.occurrences.as_ref()),
+                            )
+                        });
+                        Some(source)
+                    });
                 next.insert(
                     view.clip,
                     service::AudioClipWaveform {
                         waveform,
-                        offset: view.offset,
+                        offset: if shape.is_some() { 0 } else { view.offset },
                         length: view.length,
-                        preview_root: None,
-                        neutral_musical: None,
-                        event_source: None,
+                        preview_root,
+                        neutral_musical,
+                        event_source,
                         event_sources,
                     },
                 );
-                continue;
             }
-            let shape: Shape = view
-                .repeat
-                .map(|repeat| {
-                    let size = |n: u64| {
-                        usize::try_from(n).map_err(|_| {
-                            hex_engine::Invalid("repeated waveform exceeds address range")
-                        })
-                    };
-                    Ok::<_, hex_engine::Invalid>((
-                        waveform::Repeat {
-                            offset: size(view.offset)?,
-                            period: size(repeat.period)?,
-                            phase: size(repeat.phase)?,
-                        },
-                        size(view.length)?,
-                    ))
-                })
-                .transpose()?;
-            let waveform = if let Some((_, _, waveform)) = roots
-                .iter()
-                .find(|(audio, old, _)| *old == shape && audio.shares_pcm_with(&view.audio))
-            {
-                Arc::clone(waveform)
-            } else {
-                // Existing summaries retain exact PCM identity for safe cross-revision reuse.
-                let existing = old.values().find(|entry| {
-                    entry.waveform.bins().len() <= requested_bins
-                        && match shape {
-                            None => entry.waveform.shares_audio_with(&view.audio),
-                            Some((repeat, frames)) => {
-                                entry
-                                    .waveform
-                                    .shares_repeat_with(&view.audio, repeat, frames)
-                            }
-                        }
-                });
-                let waveform = if let Some(existing) = existing {
-                    Arc::clone(&existing.waveform)
-                } else {
-                    let summary = match shape {
-                        None => waveform::summarize(&view.audio, requested_bins),
-                        Some((repeat, frames)) => waveform::summarize_repeated(
-                            &view.audio,
-                            repeat,
-                            frames,
-                            requested_bins,
-                        ),
-                    };
-                    Arc::new(summary.map_err(|_| {
-                        hex_engine::Invalid("transformed waveform preparation failed")
-                    })?)
-                };
-                roots.try_reserve(1).map_err(|_| {
-                    hex_engine::Invalid("audio waveform root index allocation failed")
-                })?;
-                roots.push((view.audio.clone(), shape, Arc::clone(&waveform)));
-                waveform
-            };
-            let event_occurrences = view.event_source_occurrences.as_ref();
-            let first_occurrence = event_occurrences.and_then(|table| table.reads().first());
-            let mut event_peaks = view.event_source_peaks.clone();
-            let preview_root = if let Some(clip) = project.clip(view.clip)
-                && clip
-                    .audio_edit()
-                    .is_some_and(|edit| edit.placement.is_some() || edit.content_view.is_some())
-            {
-                transforms
-                    .preview_root_with_sources(project, clip.id(), |asset| {
-                        media.resident.get(&asset)
-                    })?
-                    .map(|root| {
-                        if view.event_source_repeat.is_none() && root.event_source_peaks.is_some() {
-                            event_peaks = root.event_source_peaks;
-                        }
-                        // A placement-only change can leave a large preview
-                        // root byte-for-byte identical even when it differs
-                        // from the outer clip waveform. Keep its exact peaks.
-                        let waveform = old
-                            .get(&view.clip)
-                            .and_then(|entry| entry.preview_root.as_ref())
-                            .filter(|previous| {
-                                previous.waveform.bins().len() <= requested_bins
-                                    && previous.waveform.shares_audio_with(&root.audio)
-                            })
-                            .map(|previous| Arc::clone(&previous.waveform))
-                            .or_else(|| {
-                                roots
-                                    .iter()
-                                    .find(|(audio, shape, _)| {
-                                        shape.is_none() && audio.shares_pcm_with(&root.audio)
-                                    })
-                                    .map(|(_, _, waveform)| Arc::clone(waveform))
-                            })
-                            .map(Ok)
-                            .unwrap_or_else(|| {
-                                waveform::summarize(&root.audio, requested_bins)
-                                    .map(Arc::new)
-                                    .map_err(|_| {
-                                        hex_engine::Invalid("audio preview root summary failed")
-                                    })
-                            })?;
-                        Ok::<_, hex_engine::Invalid>(service::AudioPreviewWaveform {
-                            waveform,
-                            origin: root.origin,
-                        })
-                    })
-                    .transpose()?
-            } else {
-                None
-            };
-            let neutral_musical = musical_waveform(
-                view,
-                old.get(&view.clip),
-                project.tempo_map(),
-                &mut musical_tempo,
-            );
-            let previous_event = old
-                .get(&view.clip)
-                .and_then(|entry| entry.event_source.as_ref());
-            let event_source = event_peaks
-                .or_else(|| first_occurrence.map(|read| Arc::clone(&read.source)))
-                .and_then(|peaks| {
-                    let first_matches =
-                        first_occurrence.is_some_and(|read| Arc::ptr_eq(&read.source, &peaks));
-                    let mut source = event_source_waveform(
-                        peaks,
-                        view.event_source_repeat,
-                        previous_event.map(|entry| &entry.waveform),
-                        &mut event_roots,
-                    )?;
-                    source.occurrences = event_occurrences.and_then(|table| {
-                        event_occurrence_waveforms(
-                            table,
-                            first_matches.then_some(&source.waveform),
-                            previous_event.and_then(|event| event.occurrences.as_ref()),
-                        )
-                    });
-                    Some(source)
-                });
-            next.insert(
-                view.clip,
-                service::AudioClipWaveform {
-                    waveform,
-                    offset: if shape.is_some() { 0 } else { view.offset },
-                    length: view.length,
-                    preview_root,
-                    neutral_musical,
-                    event_source,
-                    event_sources,
-                },
-            );
-        }
-        Ok((prepared, next))
-    })?;
+            Ok((prepared, next))
+        })
+    };
+    let (prepared, next) = match group_windows {
+        Some(windows) => transforms.with_group_source_windows(windows, run),
+        None => run(),
+    }?;
     *old = next;
     Ok(prepared)
 }

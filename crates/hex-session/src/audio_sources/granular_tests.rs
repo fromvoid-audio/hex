@@ -114,6 +114,8 @@ impl Fixture {
             device_only: Default::default(),
             resident: BTreeMap::new(),
             verified: BTreeMap::from([(self.asset, self.file.clone())]),
+            group_windows: Default::default(),
+            shutdown: Default::default(),
         }
     }
 }

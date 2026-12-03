@@ -55,6 +55,7 @@ fn group_sources<'a>(
             root,
             asset: project.asset(root.clip.asset()).unwrap(),
             audio: &media[&root.clip.asset()],
+            window_offset: 0,
         })
         .collect()
 }

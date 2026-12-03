@@ -11,6 +11,7 @@ pub(super) struct SourceProgram<'a, 'media> {
 
 fn same_media(left: &GroupSource<'_>, right: &GroupSource<'_>) -> bool {
     std::ptr::eq(left.asset, right.asset)
+        && left.window_offset == right.window_offset
         && left.audio.sample_rate() == right.audio.sample_rate()
         && left.audio.shares_pcm_with(right.audio)
 }

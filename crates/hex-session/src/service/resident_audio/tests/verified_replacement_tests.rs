@@ -70,6 +70,8 @@ fn verified_repitch_semantic_revision_keeps_raw_session_source() {
         device_only: Default::default(),
         resident: BTreeMap::new(),
         verified: BTreeMap::from([(asset, file.clone())]),
+        group_windows: Default::default(),
+        shutdown: Default::default(),
     };
     let raw = file.source_metadata(asset, 7).unwrap();
     let edit = editor.project().clip(clip).unwrap().audio_edit().unwrap();
@@ -380,6 +382,8 @@ fn ordinary_file_pitch_prepares_only_with_exact_host_metadata() {
         device_only: Default::default(),
         resident: BTreeMap::new(),
         verified: BTreeMap::from([(asset, file)]),
+        group_windows: Default::default(),
+        shutdown: Default::default(),
     };
     assert_eq!(
         media.required_verified_pitches(editor.project()).unwrap(),

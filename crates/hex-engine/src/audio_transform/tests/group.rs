@@ -1574,5 +1574,186 @@ fn grouped_transforms_charge_each_distinct_source_once() {
     assert!(context.cache_hits() > 0);
 }
 
+#[test]
+fn grouped_streamed_sources_compile_bit_exact_from_bounded_windows_and_reject_invalid_windows() {
+    let (mut editor, ids, media) = group_fixture();
+    let first = ids[0];
+    let second = ids[1];
+    // Split `first` into two cut clips, fade the left cut, warp the right cut,
+    // and reverse `second` so plain/offset, faded, reversed, and transformed
+    // leaf roots all exercise bounded window offset mapping.
+    let split_at = editor.project().clip(first).unwrap().start() + 1_200;
+    let Created::Clip(right_cut) = editor
+        .execute(Command::SplitClip {
+            clip: first,
+            frame: split_at,
+        })
+        .unwrap()
+    else {
+        panic!("split");
+    };
+    editor
+        .execute(Command::SetClipFades {
+            clip: first,
+            fade_in: 120,
+            fade_out: 180,
+        })
+        .unwrap();
+    let settings = default_audio_warp(
+        editor.project().clip(right_cut).unwrap(),
+        editor.project().tempo_map(),
+        WarpMode::RePitch,
+    )
+    .unwrap();
+    editor
+        .execute(Command::SetAudioClipWarp {
+            clip: right_cut,
+            settings: Some(settings),
+        })
+        .unwrap();
+    editor.execute(Command::ReverseClips(vec![second])).unwrap();
+    let Created::Clip(group) = editor
+        .execute(Command::GroupClips(vec![first, right_cut, second]))
+        .unwrap()
+    else {
+        panic!("group");
+    };
+    // Also exercise directed/placement preview root with bounded windows.
+    editor
+        .execute(Command::ResizeAudioClipView {
+            clip: group,
+            operation: hex_project::AudioViewResizeOperation::RepeatOuterEnd {
+                project_frame: 18_000,
+            },
+        })
+        .unwrap();
+
+    let resident_ctx = isolated(16 * 1024 * 1024, 8 * 1024 * 1024, 16);
+    let expected_rev = prepare(&editor, &media, &resident_ctx);
+    let expected_pcm = render(&expected_rev, 0, 18_500, 127);
+    let expected_preview = resident_ctx
+        .preview_root_with_sources(editor.project(), group, |id| media.get(&id))
+        .unwrap()
+        .expect("resident preview root");
+
+    let mut streamed_sources = BTreeMap::new();
+    let mut windows = BTreeMap::new();
+    let grouped_clip = editor.project().clip(group).unwrap();
+    for root in grouped_clip.retained_audio_roots() {
+        let asset_id = root.clip.asset();
+        let asset = editor.project().asset(asset_id).unwrap();
+        streamed_sources.entry(asset_id).or_insert_with(|| {
+            crate::compile::PreparedAudioSource::Streamed(Arc::new(
+                crate::StreamedSourceMetadata::new(
+                    crate::StreamSourceKey::new(1, asset_id),
+                    asset.source_sample_rate(),
+                    editor.project().sample_rate(),
+                    asset.source_frames(),
+                    asset.playback_frames(),
+                    asset.conversion_version(),
+                    [9; 32],
+                )
+                .unwrap(),
+            ))
+        });
+        assert!(group_clip_uses_bounded_source_windows(
+            editor.project(),
+            grouped_clip,
+            asset_id,
+        ));
+        if let Some((start, end)) =
+            group_leaf_source_window(&root.clip, &root.tempo, asset.playback_frames()).unwrap()
+        {
+            let full = &media[&asset_id];
+            let slice = full.frames()[start as usize..end as usize].to_vec();
+            let window = PreparedAudioWindow::new(
+                start,
+                Audio::new(editor.project().sample_rate(), slice).unwrap(),
+            )
+            .unwrap();
+            windows
+                .entry(asset_id)
+                .or_insert_with(Vec::new)
+                .push(window);
+        }
+    }
+
+    let window_ctx = isolated(16 * 1024 * 1024, 8 * 1024 * 1024, 16);
+    // Without scoped windows, streamed grouped roots are still refused.
+    assert!(
+        crate::PreparedRevision::prepare_with_prepared_pitch_sources_and_audio_transforms(
+            editor.project(),
+            &streamed_sources,
+            &BTreeMap::new(),
+            1,
+            Arc::new(crate::SineTable::new()),
+            None,
+            &window_ctx,
+        )
+        .is_err()
+    );
+
+    // With scoped bounded windows, compilation and preview root match full-resident PCM bit-for-bit.
+    let scoped = Arc::new(windows);
+    let actual_rev = window_ctx.with_group_source_windows(Arc::clone(&scoped), || {
+        crate::PreparedRevision::prepare_with_prepared_pitch_sources_and_audio_transforms(
+            editor.project(),
+            &streamed_sources,
+            &BTreeMap::new(),
+            1,
+            Arc::new(crate::SineTable::new()),
+            None,
+            &window_ctx,
+        )
+    });
+    let actual_rev = actual_rev.expect("windowed grouped compile");
+    assert_eq!(render(&actual_rev, 0, 18_500, 193), expected_pcm);
+    let actual_preview = window_ctx
+        .with_group_source_windows(Arc::clone(&scoped), || {
+            window_ctx.preview_root_with_sources(editor.project(), group, |_| None)
+        })
+        .unwrap()
+        .expect("windowed preview root");
+    assert_eq!(
+        actual_preview.audio.frames(),
+        expected_preview.audio.frames()
+    );
+    assert_eq!(actual_preview.origin, expected_preview.origin);
+
+    // Truncated / non-covering window must be refused explicitly.
+    let first_asset = grouped_clip
+        .retained_audio_roots()
+        .next()
+        .unwrap()
+        .clip
+        .asset();
+    let short_window = PreparedAudioWindow::new(
+        0,
+        Audio::new(editor.project().sample_rate(), vec![[0.0; 2]; 1]).unwrap(),
+    )
+    .unwrap();
+    let bad = Arc::new(BTreeMap::from([(first_asset, vec![short_window])]));
+    assert!(
+        window_ctx
+            .with_group_source_windows(bad, || {
+                crate::PreparedRevision::prepare_with_prepared_pitch_sources_and_audio_transforms(
+                    editor.project(),
+                    &streamed_sources,
+                    &BTreeMap::new(),
+                    1,
+                    Arc::new(crate::SineTable::new()),
+                    None,
+                    &window_ctx,
+                )
+            })
+            .is_err()
+    );
+    // Overflowing offset window constructor must refuse explicitly.
+    assert!(
+        PreparedAudioWindow::new(u64::MAX, Audio::new(48_000, vec![[0.0; 2]; 4]).unwrap(),)
+            .is_err()
+    );
+}
+
 #[path = "group_outer_fade.rs"]
 mod outer_fade;
