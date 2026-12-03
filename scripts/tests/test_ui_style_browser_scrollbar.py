@@ -23,7 +23,8 @@ class BrowserScrollbarStyleGuardTests(unittest.TestCase):
             shutil.copy2(ROOT / "scripts/check-ui-style.py", root / "scripts/check-ui-style.py")
             files = {
                 "crates/hex-ui/src/app.rs": ".font_family(theme::FONT_FAMILY)",
-                "crates/hex-ui/src/editor/render.rs": '.child(error.display_text()) ErrorTooltip(message.clone()) .font_family(theme::FONT_FAMILY) self.transport(window, cx)',
+                "crates/hex-ui/src/editor/render/status_bar.rs": '.child(error.display_text()) ErrorTooltip(message.clone())',
+                "crates/hex-ui/src/editor/render.rs": '.font_family(theme::FONT_FAMILY) self.transport(window, cx)',
                 "crates/hex-ui/src/editor/display_error.rs": '.child(self.display_text()) self.0.display_text()',
                 "crates/hex-ui/src/editor/header.rs": '.pl(px(theme::TITLEBAR_LEADING_INSET))',
                 "crates/hex-ui/src/layout/transport.rs": '.pl(px(theme::TITLEBAR_LEADING_INSET))',
@@ -61,6 +62,8 @@ class BrowserScrollbarStyleGuardTests(unittest.TestCase):
             baseline = run()
             self.assertEqual(baseline.returncode, 0, baseline.stderr)
             for name, content in [
+                ("editor/render/status_bar.rs", '.child("Raw error")'),
+                ("other.rs", ".child(ctx.button(cx))"),
                 ("other.rs", ".child(stereo_rail)"),
                 ("editor/device_panel/auto_pan_panel.rs", '.child(div().child("Unnormalized"))'),
                 ("editor/device_panel/auto_pan_panel.rs", ".child(self.unregistered_component(cx))"),
