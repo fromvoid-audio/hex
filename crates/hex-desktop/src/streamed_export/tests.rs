@@ -147,6 +147,48 @@ fn pitched_and_raw_file_pages_case() {
         )
         .is_err()
     );
+    // Even byte-identical WAVs have distinct captured paths. A later clip
+    // using the same compiled key must agree with the first binding.
+    let twin_path = dir.join("same-bytes.wav");
+    std::fs::copy(&path, &twin_path).unwrap();
+    let twin = VerifiedAudioFile::inspect(twin_path, 48_000, limits, || false).unwrap();
+    let mut repeated = Editor::new(editor.project().clone(), 1).unwrap();
+    repeated
+        .execute(Command::DuplicateClip(pitched_clip))
+        .unwrap();
+    let repeated =
+        hex_engine::PreparedRevision::prepare_with_prepared_pitch_sources_and_device_resources(
+            repeated.project(),
+            &sources,
+            &catalog,
+            7,
+            Arc::new(hex_engine::SineTable::new()),
+            None,
+            &transforms,
+            &resources,
+            0,
+            &cancelled,
+        )
+        .unwrap();
+    let mut saw_pitch = false;
+    assert!(matches!(
+        VerifiedPages::capture_files(
+            &repeated,
+            |key| {
+                if key == pitched.key() && std::mem::replace(&mut saw_pitch, true) {
+                    Ok(&twin)
+                } else {
+                    Ok(&file)
+                }
+            },
+            &[],
+            DerivedCapture::Captured(&[]),
+            None,
+            config,
+            &cancelled
+        ),
+        Err(ExportError::Invalid("conflicting compiled export source"))
+    ));
     let mut pages = VerifiedPages::capture_files(
         &revision,
         |_| Ok(&file),
