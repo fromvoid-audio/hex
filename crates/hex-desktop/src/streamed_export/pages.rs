@@ -201,13 +201,7 @@ impl VerifiedPages {
         if self.runtime.is_some() {
             return self.finish_pages(control);
         }
-        for (_, file) in &self.files {
-            check(control)?;
-            if !file.has_unchanged_source_stamp() {
-                verify_original(file, control)?;
-            }
-        }
-        check(control)
+        self.verify_originals(control, true)
     }
 
     pub(super) fn finish_pages(&mut self, control: &impl Cancellation) -> Result<(), ExportError> {
@@ -227,9 +221,26 @@ impl VerifiedPages {
         // Reopen/hash after all streaming reads and before the publication seal.
         // Atomic path replacement and changes to already-cached pages cannot
         // silently refresh the captured snapshot or produce a successful file.
+        self.verify_originals(control, false)
+    }
+
+    fn verify_originals(
+        &self,
+        control: &impl Cancellation,
+        allow_unchanged_stamp: bool,
+    ) -> Result<(), ExportError> {
+        // Stream keys group a raw file and its pitch/warp variants together.
+        // Only a full digest verifies other bindings with identical original file facts.
+        let mut last_verified = None;
         for (_, file) in &self.files {
             check(control)?;
+            if last_verified == Some(file)
+                || (allow_unchanged_stamp && file.has_unchanged_source_stamp())
+            {
+                continue;
+            }
             verify_original(file, control)?;
+            last_verified = Some(file);
         }
         check(control)
     }
