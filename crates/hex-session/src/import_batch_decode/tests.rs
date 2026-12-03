@@ -993,6 +993,25 @@ fn refused_import_ignores_late_background_waveform_publication() {
 }
 
 #[test]
+fn cancel_request_keeps_the_last_displayed_prefix_until_terminal_cleanup() {
+    let control = AudioBatchControl::new(1).unwrap();
+    let bins = [[hex_media::waveform::Peak {
+        min: -0.5,
+        max: 0.25,
+    }; 2]; 2];
+    control.publish_live_waveform(0, 2, 64, &bins[..1], true);
+    let prefix = control.live_waveform().unwrap();
+    let revision = control.live_waveform_revision();
+    assert_eq!(control.request_cancel(), AudioBatchCancel::Requested);
+    control.publish_live_waveform(0, 2, 64, &bins, true);
+    assert_eq!(control.live_waveform().unwrap(), prefix);
+    assert_eq!(control.live_waveform_revision(), revision);
+    control.refuse();
+    assert_eq!(control.progress().phase, AudioBatchPhase::Canceled);
+    assert!(control.live_waveform().is_none());
+}
+
+#[test]
 fn single_file_window_progress_stays_monotonic_and_preserves_cancel() {
     let control = AudioBatchControl::new(4096).unwrap();
     let mut previous = 0;

@@ -162,7 +162,12 @@ impl AudioBatchControl {
         bins: &[[hex_media::waveform::Peak; 2]],
         identical_channels: bool,
     ) {
-        if member_index >= self.total || total_bins == 0 || total_frames == 0 || bins.is_empty() {
+        if self.state.load(Ordering::Acquire) != OPEN
+            || member_index >= self.total
+            || total_bins == 0
+            || total_frames == 0
+            || bins.is_empty()
+        {
             return;
         }
         let completed = bins.len().min(total_bins);
