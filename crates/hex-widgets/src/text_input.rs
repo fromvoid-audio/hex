@@ -564,11 +564,8 @@ impl TextInput {
         if index == self.content.len() {
             return index;
         }
-        self.content
-            .grapheme_indices(true)
-            .take_while(|(boundary, _)| *boundary <= index)
-            .last()
-            .map_or(0, |(boundary, _)| boundary)
+        // Include the hit scalar so the previous boundary starts its whole cluster.
+        self.previous_boundary(self.content.ceil_char_boundary(index + 1))
     }
 
     fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
