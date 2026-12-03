@@ -7,7 +7,9 @@ mod state;
 mod tags;
 mod widgets;
 
-pub(super) use state::{BrowserLayout, CollectionItem, collection_device_key};
+pub(super) use state::{
+    BrowserLayout, CollectionItem, MAX_EDITABLE_COLLECTIONS, collection_device_key,
+};
 use state::{
     ICONS, PICKER_BORDER_WIDTH, PICKER_CONTROL_SIZE, PICKER_MIN_WIDTH, PICKER_RESIZE_WIDTH,
     PICKER_ROW_HEIGHT, SECTIONS, TAG_GROUPS,

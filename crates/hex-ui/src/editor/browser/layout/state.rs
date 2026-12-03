@@ -31,10 +31,24 @@ pub(in crate::editor::browser) fn collection_device_key(
     Some(format!("{prefix}:{raw}"))
 }
 
+pub(in crate::editor::browser) const MAX_EDITABLE_COLLECTIONS: usize = 8;
+
+const PRESET_COLLECTION_SLOTS: [hex_project::ElementColor; MAX_EDITABLE_COLLECTIONS] = [
+    hex_project::ElementColor::Red,
+    hex_project::ElementColor::Orange,
+    hex_project::ElementColor::Amber,
+    hex_project::ElementColor::Green,
+    hex_project::ElementColor::Cyan,
+    hex_project::ElementColor::Blue,
+    hex_project::ElementColor::Violet,
+    hex_project::ElementColor::Rose,
+];
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::editor::browser) struct CollectionItem {
     pub(in crate::editor::browser) name: String,
     pub(in crate::editor::browser) color: hex_project::ElementColor,
+    pub(in crate::editor::browser) enabled: bool,
     pub(in crate::editor::browser) devices: Vec<String>,
     pub(in crate::editor::browser) plugins: Vec<hex_preferences::BrowserCollectionPlugin>,
 }
@@ -44,18 +58,21 @@ fn default_collections() -> Vec<CollectionItem> {
         CollectionItem {
             name: "favorites".into(),
             color: hex_project::ElementColor::Red,
+            enabled: true,
             devices: Vec::new(),
             plugins: Vec::new(),
         },
         CollectionItem {
             name: "inspiration".into(),
             color: hex_project::ElementColor::Cyan,
+            enabled: true,
             devices: Vec::new(),
             plugins: Vec::new(),
         },
         CollectionItem {
             name: "recent finds".into(),
             color: hex_project::ElementColor::Rose,
+            enabled: true,
             devices: Vec::new(),
             plugins: Vec::new(),
         },
@@ -146,6 +163,7 @@ pub(in crate::editor::browser) struct BrowserLayout {
     pub(in crate::editor::browser) collection_add_input: Option<gpui::Entity<TextInput>>,
     pub(in crate::editor::browser) collection_rename_input:
         Option<(usize, gpui::Entity<TextInput>)>,
+    pub(in crate::editor::browser) collections_editing: bool,
     pub(super) visible: [bool; 5],
     pub(super) icons: [usize; 5],
     pub(super) section_icon_ids: [Option<String>; 5],
@@ -171,6 +189,7 @@ impl Default for BrowserLayout {
             mini_tag_error: None,
             collection_add_input: None,
             collection_rename_input: None,
+            collections_editing: false,
             visible: [true; 5],
             icons: DEFAULT_SECTION_ICONS,
             section_icon_ids: Default::default(),
@@ -221,10 +240,60 @@ impl BrowserLayout {
         &self,
         source: &BrowserSection,
     ) -> bool {
+        if let BrowserSection::Collection(index) = source {
+            return self
+                .collections
+                .get(*index)
+                .is_some_and(|item| item.enabled);
+        }
         SECTIONS
             .iter()
             .position(|(section, _)| section == source)
             .is_none_or(|index| self.visible[index])
+    }
+
+    /// Returns unchecked preset color slots filling up to `MAX_EDITABLE_COLLECTIONS`
+    /// while in collection edit mode, picking unused colors and non-colliding names first.
+    pub(in crate::editor::browser) fn available_preset_collection_slots(
+        &self,
+    ) -> Vec<(String, hex_project::ElementColor)> {
+        let remaining = MAX_EDITABLE_COLLECTIONS.saturating_sub(self.collections.len());
+        if remaining == 0 {
+            return Vec::new();
+        }
+        let mut used_names: std::collections::HashSet<String> = self
+            .collections
+            .iter()
+            .map(|item| item.name.clone())
+            .collect();
+        let mut slots = Vec::with_capacity(remaining);
+        let unused_colors = PRESET_COLLECTION_SLOTS
+            .into_iter()
+            .filter(|color| !self.collections.iter().any(|item| item.color == *color));
+        let fallback_colors = PRESET_COLLECTION_SLOTS
+            .into_iter()
+            .filter(|color| self.collections.iter().any(|item| item.color == *color));
+        for color in unused_colors.chain(fallback_colors) {
+            if slots.len() >= remaining {
+                break;
+            }
+            let base = element_color_name(color);
+            let name = if !used_names.contains(base) {
+                base.to_owned()
+            } else {
+                let mut suffix = 2_usize;
+                loop {
+                    let candidate = format!("{base} {suffix}");
+                    if !used_names.contains(&candidate) {
+                        break candidate;
+                    }
+                    suffix += 1;
+                }
+            };
+            used_names.insert(name.clone());
+            slots.push((name, color));
+        }
+        slots
     }
 
     pub(in crate::editor::browser) fn samples_visible(&self) -> bool {
@@ -331,6 +400,7 @@ impl BrowserLayout {
                 .map(|item| CollectionItem {
                     name: item.name.clone(),
                     color: element_color_from_name(&item.color),
+                    enabled: item.enabled,
                     devices: item.devices.clone(),
                     plugins: item.plugins.clone(),
                 })
@@ -380,6 +450,7 @@ impl BrowserLayout {
                 .map(|item| hex_preferences::BrowserCollectionPreference {
                     name: item.name.clone(),
                     color: element_color_name(item.color).to_owned(),
+                    enabled: item.enabled,
                     devices: item.devices.clone(),
                     plugins: item.plugins.clone(),
                 })

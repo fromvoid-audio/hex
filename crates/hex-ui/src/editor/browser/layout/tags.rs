@@ -214,7 +214,15 @@ impl EditorView {
                 _ => None,
             };
             let mut col_section = browser_divider().child(browser_heading("collections"));
-            for (idx, item) in self.browser.layout.collections.iter().enumerate() {
+            for (idx, item) in self
+                .browser
+                .layout
+                .collections
+                .iter()
+                .enumerate()
+                .filter(|(_, item)| item.enabled)
+                .take(MAX_EDITABLE_COLLECTIONS)
+            {
                 let col_name = item.name.clone();
                 let col_color = item.color;
                 let assigned = if let Some(path) = target_path.as_deref() {
@@ -335,7 +343,7 @@ impl EditorView {
                         ))
                         .child(input),
                 );
-            } else {
+            } else if self.browser.layout.collections.len() < MAX_EDITABLE_COLLECTIONS {
                 col_section = col_section.child(
                     div()
                         .id("browser-collection-add")
