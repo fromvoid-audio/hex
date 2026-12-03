@@ -844,15 +844,13 @@ impl EditorView {
 
     pub(super) fn sample_results_count_text(&self, cx: &App) -> String {
         let count = self.browser_visible_entries(cx).len();
-        let noun = ResultsMode::for_query(self.browser.search.read(cx).text()).count_noun();
-        let scanned = self.browser.samples.progress.load(Ordering::Relaxed);
-        if !self.browser.samples.in_flight {
-            format!("{count} {noun}")
-        } else if scanned == 0 {
-            format!("{count} {noun} · scanning…")
-        } else {
-            format!("{count} {noun} · scanning {scanned} files…")
-        }
+        let samples = &self.browser.samples;
+        let progress = samples
+            .in_flight
+            .then(|| samples.progress.load(Ordering::Relaxed));
+        samples
+            .results_mode(self.browser.search.read(cx).text())
+            .count_label(count, progress)
     }
 
     pub(super) fn sample_filters(&self, cx: &mut Context<Self>) -> Div {

@@ -840,11 +840,21 @@ fn review_history_restores_realized_top_even_when_the_anchor_is_already_visible(
 
 #[gpui::test]
 fn review_history_waits_for_the_used_catalog_not_an_unrelated_scan(cx: &mut TestAppContext) {
-    for indexed in [false, true] {
-        let (handle, editor, _directory) = fixture(cx);
+    for (text_search, tag_filter) in [(false, false), (true, false), (false, true)] {
+        let indexed = text_search || tag_filter;
+        let (handle, editor, directory) = fixture(cx);
         let visual = &mut VisualTestContext::from_window(handle, cx);
         visual.run_until_parked();
-        if indexed {
+        if tag_filter {
+            editor.update(visual, |view, cx| {
+                view.add_sample_tag(&directory.0.join("samples/loop.wav"), "favorite", cx)
+                    .unwrap();
+                view.browser.samples.toggle_group_tag(0, "favorite");
+                cx.notify();
+            });
+            visual.run_until_parked();
+        }
+        if text_search {
             click(visual, "browser-search");
             visual.simulate_input("loop");
             visual.run_until_parked();

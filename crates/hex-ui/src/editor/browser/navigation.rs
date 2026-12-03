@@ -520,17 +520,13 @@ impl EditorView {
             .listing
             .as_ref()
             .filter(|listing| listing.directory == self.browser.directory);
-        let has_tag_filters = self.browser.samples.has_active_tags();
+        let mode = self.browser.samples.results_mode(&query);
         let base = match &self.browser.section {
-            BrowserSection::Samples
-                if !has_tag_filters
-                    && samples::ResultsMode::for_query(&query)
-                        == samples::ResultsMode::Hierarchy =>
-            {
+            BrowserSection::Samples if mode == samples::ResultsMode::Hierarchy => {
                 self.browser.tree.roots(self.sample_roots())
             }
             BrowserSection::Samples => self.browser.samples.visible(&query),
-            BrowserSection::Place(root) if !query.is_empty() || has_tag_filters => self
+            BrowserSection::Place(root) if mode == samples::ResultsMode::Indexed => self
                 .browser
                 .samples
                 .visible_with_listing(&query, Some(root), listing),
@@ -541,7 +537,7 @@ impl EditorView {
                 .collection_name(*index)
                 .map(|name| self.browser.samples.visible_collection(&query, name))
                 .unwrap_or_else(|| Arc::new(Vec::new())),
-            BrowserSection::All if query.is_empty() && !has_tag_filters => {
+            BrowserSection::All if mode == samples::ResultsMode::Hierarchy => {
                 let mut roots = self.sample_roots();
                 roots.push(self.browser.directory.clone());
                 self.browser.tree.roots(roots)

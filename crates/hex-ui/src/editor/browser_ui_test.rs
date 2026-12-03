@@ -1736,7 +1736,7 @@ fn browser_samples_count_tracks_hierarchy_items_and_flat_sample_matches(cx: &mut
     visual.run_until_parked();
     editor.read_with(&visual, |view, cx| {
         assert_eq!(view.browser_visible_entries(cx).len(), 1);
-        assert_eq!(view.sample_results_count_text(cx), "1 samples");
+        assert_eq!(view.sample_results_count_text(cx), "1 sample");
     });
     editor.update(&mut visual, |view, cx| {
         view.browser
@@ -1744,6 +1744,13 @@ fn browser_samples_count_tracks_hierarchy_items_and_flat_sample_matches(cx: &mut
             .update(cx, |input, cx| input.set_text("missing", cx));
         assert!(view.browser_visible_entries(cx).is_empty());
         assert_eq!(view.sample_results_count_text(cx), "0 samples");
+        view.add_sample_tag(&nested.join("kick.wav"), "favorite", cx)
+            .unwrap();
+        view.browser
+            .search
+            .update(cx, |input, cx| input.set_text("", cx));
+        view.browser.samples.toggle_group_tag(0, "favorite");
+        assert_eq!(view.sample_results_count_text(cx), "1 sample");
     });
 }
 
