@@ -23,6 +23,7 @@ pub struct TrackClipboard {
     assets: Vec<(AssetId, Asset)>,
     audio: Vec<AudioFeed>,
     midi: Vec<MidiRoute>,
+    sidechains: BTreeMap<DeviceId, TrackId>,
 }
 
 impl Project {
@@ -63,7 +64,18 @@ impl Project {
                 .collect()
         };
         let mut asset_ids = std::collections::BTreeSet::new();
+        let mut sidechains = BTreeMap::new();
         for track in &tracks {
+            if !self.sidechains().is_empty() {
+                for effect in track.devices() {
+                    if let Ok(index) = self
+                        .sidechains()
+                        .binary_search_by_key(&effect.id(), |route| route.device)
+                    {
+                        sidechains.insert(effect.id(), self.sidechains()[index].source);
+                    }
+                }
+            }
             if let Some(freeze) = track.frozen() {
                 asset_ids.insert(freeze.asset);
             }
@@ -105,6 +117,7 @@ impl Project {
             tempo: Arc::clone(&self.tempo_map),
             tracks,
             cells,
+            sidechains,
             assets,
             audio: self
                 .audio_feeds()
@@ -212,6 +225,7 @@ pub(crate) fn paste(
     }
     let mapped = |id: TrackId| remap.get(&id).copied().unwrap_or(id);
     let mut copies = clipboard.tracks.clone();
+    let mut sidechains = Vec::new();
     let retime = project.tempo_map != clipboard.tempo;
     for (track, original) in copies.iter_mut().zip(&clipboard.tracks) {
         track.id = mapped(track.id);
@@ -251,6 +265,9 @@ pub(crate) fn paste(
                 })
                 .transpose()?;
             let id = DeviceId(project.allocate_id()?);
+            if let Some(&key) = clipboard.sidechains.get(&device.id) {
+                sidechains.push((id, mapped(key)));
+            }
             device_ids.push((device.id, id));
             device.id = id;
             device.parent = parent;
@@ -304,6 +321,9 @@ pub(crate) fn paste(
             SessionCellContent::Stop => {}
         }
         project.session.cells.push(cell);
+    }
+    for (device, key) in sidechains {
+        project.set_sidechain(device, Some(key))?;
     }
     for route in &clipboard.audio {
         let source = match route.source() {
