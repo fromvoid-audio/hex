@@ -37,13 +37,6 @@ impl EditorView {
         &mut self,
         cx: &mut Context<Self>,
     ) -> Div {
-        let entry = if self.browser.section == BrowserSection::Instruments {
-            None
-        } else if let Some(random_entry) = self.browser.random_context_sample.clone() {
-            Some(random_entry)
-        } else {
-            self.browser_selected_entry(cx)
-        };
         let target_path = self.browser_tag_target_sample(cx);
         let assigned_tags: Vec<String> = target_path
             .as_deref()
@@ -255,6 +248,6 @@ impl EditorView {
                         cx,
                     )),
             )
-            .child(self.browser_audition_row(entry, cx))
+            .child(self.browser_audition_row(cx))
     }
 }

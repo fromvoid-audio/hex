@@ -495,6 +495,59 @@ fn browser_audition_volume_drag_preserves_playback_position_and_selection_level(
 }
 
 #[gpui::test]
+fn painted_play_and_scrub_refuse_a_file_replaced_before_dispatch(cx: &mut TestAppContext) {
+    let (handle, editor, _, directory, first) = browser_drag_fixture(cx);
+    let second = directory.0.join("second.wav");
+    std::fs::write(&second, mono_pcm_wav(32)).unwrap();
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    editor.update(&mut visual, |view, cx| {
+        view.browser.listing = Some(hex_library::scan_directory(&directory.0).unwrap());
+        view.browser.samples.invalidate_listing();
+        view.browser.auto_audition = false;
+        cx.notify();
+    });
+    for selector in ["browser-audition-transport", "browser-audition-waveform"] {
+        editor.update(&mut visual, |view, cx| {
+            view.browser.selected_index = 0;
+            view.browser.results_focused = false;
+            assert_eq!(view.browser_selected_entry(cx).unwrap().path, first);
+            cx.notify();
+        });
+        visual.run_until_parked();
+        let control = visual.debug_bounds(selector).unwrap();
+        let before = visual.update(|_, cx| {
+            editor.update(cx, |view, cx| {
+                // Dispatch the painted control before the new result can repaint.
+                view.browser.selected_index = 1;
+                assert_eq!(view.browser_selected_entry(cx).unwrap().path, second);
+                view.browser.playback_generation
+            })
+        });
+        visual.simulate_event(gpui::MouseDownEvent {
+            position: control.center(),
+            button: MouseButton::Left,
+            click_count: 1,
+            first_mouse: false,
+            modifiers: Modifiers::default(),
+        });
+        visual.simulate_mouse_up(control.center(), MouseButton::Left, Modifiers::default());
+        editor.read_with(&visual, |view, _| {
+            assert_eq!(
+                view.browser.playback_generation, before,
+                "{selector} admitted the old WAV"
+            );
+        });
+        visual.run_until_parked();
+        let current = visual.debug_bounds(selector).unwrap();
+        visual.simulate_click(current.center(), Modifiers::default());
+        editor.read_with(&visual, |view, _| {
+            assert_eq!(view.browser.playback_generation, before + 1);
+            assert_eq!(view.browser.playback_path.as_ref(), Some(&second));
+        });
+    }
+}
+
+#[gpui::test]
 fn browser_audition_toggle_keeps_manual_play_and_result_focus(cx: &mut TestAppContext) {
     cx.update(super::super::super::bind_editor_keys);
     let (handle, editor, _, _directory, _) = browser_drag_fixture(cx);
