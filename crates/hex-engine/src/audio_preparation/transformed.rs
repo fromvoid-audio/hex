@@ -437,7 +437,7 @@ fn nested_metadata_bound(roots: usize, depth: usize) -> Result<usize, AudioStora
     let per_level = crate::audio_transform::native_metadata_workspace_bytes()
         .ok_or(AudioStorageError::Overflow)?;
     let identities = mem::size_of::<GroupSource<'static>>()
-        .checked_add(mem::size_of::<(crate::Audio, u32, u32)>())
+        .checked_add(mem::size_of::<(crate::Audio, u64, u32, u32)>())
         .ok_or(AudioStorageError::Overflow)?;
     per_level
         .checked_mul(depth - 1)
@@ -544,7 +544,12 @@ pub(super) fn construct_origin(
             let SourceKind::Resident(audio) = &source.kind else {
                 return Err(AudioStorageError::UnsupportedGraph);
             };
-            sources.push(GroupSource { root, asset, audio });
+            sources.push(GroupSource {
+                root,
+                asset,
+                audio,
+                window_offset: 0,
+            });
         }
         Some(
             transforms

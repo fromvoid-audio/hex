@@ -52,6 +52,32 @@ impl<'a, 'definitions> AudioCandidateEffects<'a, 'definitions> {
             generation,
             table,
             previous,
+            None,
+            self.registry,
+        )
+    }
+
+    /// Compile the same editor revision using verified original/pitch metadata
+    /// and a caller-owned transform cache/window scope.
+    #[allow(clippy::too_many_arguments)] // Existing semantic source compiler inputs.
+    pub fn prepare_semantic_streamed_revision_with_audio_transforms(
+        &self,
+        project: &Project,
+        sources: &BTreeMap<AssetId, crate::compile::PreparedAudioSource>,
+        pitched: &BTreeMap<crate::StreamSourceKey, Arc<crate::StreamedSourceMetadata>>,
+        generation: u64,
+        table: Arc<crate::SineTable>,
+        previous: Option<&crate::PreparedSessionInventory>,
+        transforms: &crate::audio_transform::AudioTransformPreparation,
+    ) -> Result<crate::PreparedRevision, crate::Invalid> {
+        crate::PreparedRevision::prepare_with_prepared_pitch_sources_and_effects(
+            project,
+            sources,
+            pitched,
+            generation,
+            table,
+            previous,
+            Some(transforms),
             self.registry,
         )
     }

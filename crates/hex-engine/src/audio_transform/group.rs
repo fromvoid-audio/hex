@@ -10,6 +10,7 @@ pub(crate) struct GroupSource<'a> {
     pub root: &'a hex_project::RetainedAudioRoot,
     pub asset: &'a Asset,
     pub audio: &'a Audio,
+    pub window_offset: u64,
 }
 
 /// Shared selection law for semantic compilation and native storage quoting.
@@ -228,8 +229,10 @@ impl AudioTransformPreparation {
                 if *old_root_only == root_only && *sparse == packing.is_some() && same_group_program(old, edit, root_only)
                 && (root_only || *duration == clip.duration())
                 && old_sources.len() == sources.len()
-                && old_sources.iter().zip(sources).all(|((pcm, conversion, rate), source)|
-                    pcm.shares_pcm_with(source.audio) && pcm.sample_rate() == source.audio.sample_rate()
+                && old_sources.iter().zip(sources).all(|((pcm, offset, conversion, rate), source)|
+                    pcm.shares_pcm_with(source.audio)
+                    && *offset == source.window_offset
+                    && pcm.sample_rate() == source.audio.sample_rate()
                     && *conversion == source.asset.conversion_version()
                     && *rate == source.asset.source_sample_rate()))
         })? { return Ok(audio); }
@@ -282,11 +285,12 @@ impl AudioTransformPreparation {
             let compiled = if root.clip.has_retained_audio_roots() {
                 Some(self.compile_group(&root.clip, program.descendants)?)
             } else {
-                self.compile_clip_at_tempo(
+                self.compile_group_leaf_clip(
                     &root.tempo,
                     &root.clip,
                     source.asset,
-                    PreparedAudioSourceRef::Resident(source.audio),
+                    source.audio,
+                    source.window_offset,
                 )?
             };
             if let Some(table) = &mut event_sources {
@@ -428,6 +432,7 @@ impl AudioTransformPreparation {
         for source in sources {
             identities.push((
                 source.audio.clone(),
+                source.window_offset,
                 source.asset.conversion_version(),
                 source.asset.source_sample_rate(),
             ));

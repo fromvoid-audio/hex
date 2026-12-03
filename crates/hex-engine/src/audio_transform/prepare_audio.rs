@@ -19,6 +19,17 @@ impl AudioTransformPreparation {
         asset: &Asset,
         source: &Audio,
     ) -> Result<Audio, Invalid> {
+        self.prepare_audio_at_tempo_with_window(tempo_map, edit, asset, source, 0)
+    }
+
+    pub(super) fn prepare_audio_at_tempo_with_window(
+        &self,
+        tempo_map: &hex_project::TempoMap,
+        edit: &AudioClipEdit,
+        asset: &Asset,
+        source: &Audio,
+        window_offset: u64,
+    ) -> Result<Audio, Invalid> {
         if self.cancelled() {
             return Err(Invalid("audio preparation cancelled"));
         }
@@ -151,11 +162,21 @@ impl AudioTransformPreparation {
             gain_q16: p.gain_q16,
         }));
         let domain = &edit.domain;
+        let region_start = domain
+            .source_offset
+            .checked_sub(window_offset)
+            .ok_or(Invalid("grouped audio source window does not cover clip"))?;
+        if region_start
+            .checked_add(domain.source_length)
+            .is_none_or(|end| end > source.frames().len() as u64)
+        {
+            return Err(Invalid("grouped audio source window does not cover clip"));
+        }
         let mode = render_mode(domain)?;
         let input = hex_warp::Input {
             frames: source.frames(),
             sample_rate: source.sample_rate(),
-            region_start: domain.source_offset,
+            region_start,
             region_length: domain.source_length,
             phase: if domain.warp_enabled {
                 0

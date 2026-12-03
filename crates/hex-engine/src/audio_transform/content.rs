@@ -7,6 +7,7 @@ use hex_project::{AudioDomainClock, AudioViewProjection, MAX_AUDIO_DOMAIN_FRAMES
 mod read_map;
 const MAX_CONTENT_OCCURRENCES: u64 = 8_192;
 impl AudioTransformPreparation {
+    #[allow(dead_code)]
     pub(super) fn compile_content(
         &self,
         tempo_map: &hex_project::TempoMap,
@@ -15,13 +16,35 @@ impl AudioTransformPreparation {
         asset: &Asset,
         source: PreparedAudioSourceRef<'_>,
     ) -> Result<Clip, Invalid> {
+        self.compile_content_with_window(tempo_map, clip, edit, asset, source, 0)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn compile_content_with_window(
+        &self,
+        tempo_map: &hex_project::TempoMap,
+        clip: &hex_project::Clip,
+        edit: &AudioClipEdit,
+        asset: &Asset,
+        source: PreparedAudioSourceRef<'_>,
+        window_offset: u64,
+    ) -> Result<Clip, Invalid> {
         let projection = clip.projected_outer_fade(tempo_map)?;
         let fade = OuterPlaybackFade::projected(projection.as_ref(), edit.domain.clock)?;
-        self.compile_content_with_outer_fade(tempo_map, clip, edit, asset, source, fade)
+        self.compile_content_with_outer_fade_and_window(
+            tempo_map,
+            clip,
+            edit,
+            asset,
+            source,
+            fade,
+            window_offset,
+        )
     }
 
     /// The destination envelope belongs to the prepared clip, after reflection
     /// and crop. Directed PCM keeps the processing and retained event laws.
+    #[cfg(test)]
     pub(super) fn compile_content_with_outer_fade(
         &self,
         tempo_map: &hex_project::TempoMap,
@@ -30,6 +53,22 @@ impl AudioTransformPreparation {
         asset: &Asset,
         source: PreparedAudioSourceRef<'_>,
         fade: Option<OuterPlaybackFade<'_>>,
+    ) -> Result<Clip, Invalid> {
+        self.compile_content_with_outer_fade_and_window(
+            tempo_map, clip, edit, asset, source, fade, 0,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn compile_content_with_outer_fade_and_window(
+        &self,
+        tempo_map: &hex_project::TempoMap,
+        clip: &hex_project::Clip,
+        edit: &AudioClipEdit,
+        asset: &Asset,
+        source: PreparedAudioSourceRef<'_>,
+        fade: Option<OuterPlaybackFade<'_>>,
+        window_offset: u64,
     ) -> Result<Clip, Invalid> {
         if fade.is_some() != (edit.domain.fade_clock == hex_project::AudioClipFadeClock::Outer) {
             return Err(Invalid("directed fade differs from its processing clock"));
@@ -139,6 +178,7 @@ impl AudioTransformPreparation {
                 clip,
                 asset,
                 source,
+                window_offset,
                 &mut frames,
                 self.entry_limit > 0 && bytes <= self.cache_limit,
             )?
@@ -158,7 +198,13 @@ impl AudioTransformPreparation {
                     self,
                     tempo_map,
                 )?;
-                let root = self.prepare_audio_at_tempo(tempo_map, &root_edit, asset, source)?;
+                let root = self.prepare_audio_at_tempo_with_window(
+                    tempo_map,
+                    &root_edit,
+                    asset,
+                    source,
+                    window_offset,
+                )?;
                 self.copy_frame_content(clip, &projection, root.frames(), &mut frames)?;
             }
             None
@@ -314,12 +360,14 @@ impl AudioTransformPreparation {
     /// interpolation/filter rates at a crop boundary would alter retained PCM.
     /// Whole windows render directly; cropped windows charge one bounded full
     /// output scratch buffer to the existing control-side preparation budget.
+    #[allow(clippy::too_many_arguments)]
     fn render_musical_content(
         &self,
         tempo_map: &hex_project::TempoMap,
         clip: &hex_project::Clip,
         asset: &Asset,
         source: &Audio,
+        window_offset: u64,
         frames: &mut [crate::Frame],
         capture_sources: bool,
     ) -> Result<Option<PreparedEventOccurrences>, Invalid> {
@@ -399,7 +447,13 @@ impl AudioTransformPreparation {
             let occurrence = projection.occurrence(i)?;
             let root_edit =
                 super::view::occurrence_edit(&unfaded, occurrence.root_origin, self, tempo_map)?;
-            let root = self.prepare_audio_at_tempo(tempo_map, &root_edit, asset, source)?;
+            let root = self.prepare_audio_at_tempo_with_window(
+                tempo_map,
+                &root_edit,
+                asset,
+                source,
+                window_offset,
+            )?;
             if root.frames().len() as u64 != occurrence.root_frame_length {
                 return Err(Invalid("directed root differs from admitted pcm"));
             }
