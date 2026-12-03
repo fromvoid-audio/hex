@@ -381,14 +381,14 @@ impl AudioEvents {
                     .iter()
                     .position(|e| e.id == event)
                     .ok_or(Invalid("audio event no longer exists"))?;
+                if start == next.events[index].start {
+                    return Ok(next);
+                }
                 let mut moved = next.events.remove(index);
                 let end = start
                     .checked_add(moved.length())
                     .filter(|end| *end <= length)
                     .ok_or(Invalid("audio event move exceeds its container"))?;
-                if start == moved.start {
-                    return Ok(next);
-                }
                 next.carve(start, end)?;
                 moved.start = start;
                 moved.end = end;
@@ -401,6 +401,9 @@ impl AudioEvents {
                     .position(|e| e.id == event)
                     .ok_or(Invalid("audio event no longer exists"))?;
                 let original = next.events[index];
+                if (start, end) == (original.start, original.end) {
+                    return Ok(next);
+                }
                 if start >= end || end > length {
                     return Err(Invalid("invalid audio event trim"));
                 }
