@@ -5,13 +5,30 @@ use std::{
 };
 
 /// Move a regular file into an existing directory, preserving its native name.
-/// An exclusive rename leaves both paths intact on collision or across volumes.
-pub fn move_file(source: &Path, directory: &Path) -> io::Result<PathBuf> {
+/// Refuse the directory entry used by an open document or media reference,
+/// including a reference through a symbolic link. A separately named hard link
+/// can move without removing the referenced entry. All filesystem checks run on
+/// the control worker. An exclusive rename preserves both paths on collision.
+pub fn move_file(
+    source: &Path,
+    directory: &Path,
+    protected: impl IntoIterator<Item = PathBuf>,
+) -> io::Result<PathBuf> {
     let name = source
         .file_name()
         .ok_or_else(|| io::Error::other("missing file name"))?;
     if !fs::symlink_metadata(source)?.is_file() {
         return Err(io::Error::other("source is no longer a regular file"));
+    }
+    let mut protected = protected.into_iter().peekable();
+    if protected.peek().is_some() {
+        let source_entry = fs::canonicalize(source)?;
+        if protected.any(|reference| {
+            reference == source
+                || fs::canonicalize(reference).is_ok_and(|entry| entry == source_entry)
+        }) {
+            return Err(io::Error::other("the open project uses this file"));
+        }
     }
     let destination = directory.join(name);
     #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -38,6 +55,28 @@ mod tests {
     use crate::test_temp::TestTempDir;
 
     #[test]
+    fn protects_referenced_entries_through_links_and_allows_separate_hard_links() {
+        let root = TestTempDir::new("hex-browser-protected-file-move");
+        let source = root.join("Source.WAV");
+        let reference = root.join("project-media.wav");
+        let separate = root.join("separate.wav");
+        let folder = root.join("kits");
+        fs::create_dir(&folder).unwrap();
+        fs::write(&source, b"original").unwrap();
+        std::os::unix::fs::symlink(&source, &reference).unwrap();
+        fs::hard_link(&source, &separate).unwrap();
+        let error = move_file(&source, &folder, [reference.clone()]).unwrap_err();
+        assert_eq!(error.to_string(), "the open project uses this file");
+        assert!(!folder.join("Source.WAV").exists());
+        assert_eq!(fs::read(&reference).unwrap(), b"original");
+        assert_eq!(
+            move_file(&separate, &folder, [reference.clone()]).unwrap(),
+            folder.join("separate.wav")
+        );
+        assert_eq!(fs::read(reference).unwrap(), b"original");
+    }
+
+    #[test]
     fn moves_the_original_name_and_refuses_to_replace_other_entries() {
         let root = TestTempDir::new("hex-browser-file-move");
         let source = root.join("Kick.WAV");
@@ -45,15 +84,15 @@ mod tests {
         let destination = folder.join("Kick.WAV");
         fs::create_dir(&folder).unwrap();
         fs::write(&source, b"one").unwrap();
-        assert_eq!(move_file(&source, &folder).unwrap(), destination);
+        assert_eq!(move_file(&source, &folder, []).unwrap(), destination);
         assert!(!source.exists());
         fs::write(&source, b"two").unwrap();
         assert_eq!(
-            move_file(&source, &folder).unwrap_err().kind(),
+            move_file(&source, &folder, []).unwrap_err().kind(),
             io::ErrorKind::AlreadyExists
         );
         assert_eq!(fs::read(&source).unwrap(), b"two");
         assert_eq!(fs::read(destination).unwrap(), b"one");
-        assert!(move_file(&folder, &root).is_err());
+        assert!(move_file(&folder, &root, []).is_err());
     }
 }

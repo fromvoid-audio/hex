@@ -87,23 +87,11 @@ impl EditorView {
         {
             return;
         }
-        if self.state.as_ref().is_some_and(|state| {
-            state.document_path.as_deref() == Some(source)
-                || state.project.assets().any(|asset| {
-                    asset.path() == source
-                        || (asset.path().is_relative()
-                            && state
-                                .document_path
-                                .as_deref()
-                                .and_then(Path::parent)
-                                .is_some_and(|root| root.join(asset.path()) == source))
-                })
-        }) {
-            self.browser.tree.status =
-                Some("could not move file · the open project uses this file".into());
-            cx.notify();
-            return;
-        }
+        let project = self.state.as_ref().map(|state| Arc::clone(&state.project));
+        let document = self
+            .state
+            .as_ref()
+            .and_then(|state| state.document_path.clone());
         self.browser.file_move_pending = true;
         let source = source.to_owned();
         let directory = directory.to_owned();
@@ -115,7 +103,16 @@ impl EditorView {
                 .spawn(async move {
                     #[cfg(test)]
                     let _environment = environment;
-                    let result = hex_library::file_move::move_file(&source, &directory);
+                    let base = document
+                        .as_deref()
+                        .and_then(Path::parent)
+                        .unwrap_or(Path::new(""));
+                    let assets = project
+                        .iter()
+                        .flat_map(|project| project.assets())
+                        .map(|asset| base.join(asset.path()));
+                    let protected = document.iter().cloned().chain(assets);
+                    let result = hex_library::file_move::move_file(&source, &directory, protected);
                     (source, result)
                 })
                 .await;

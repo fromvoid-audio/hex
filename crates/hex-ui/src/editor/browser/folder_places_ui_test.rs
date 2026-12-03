@@ -253,6 +253,80 @@ fn file_moves_from_results_to_folder_and_place(cx: &mut TestAppContext) {
     });
 }
 
+#[cfg(unix)]
+#[gpui::test]
+fn browser_moves_keep_open_document_and_relative_media_through_a_directory_alias(
+    cx: &mut TestAppContext,
+) {
+    use hex_project::{Command, Editor, Project};
+    let (handle, editor, environment, samples) = fixture(cx);
+    let visual = &mut VisualTestContext::from_window(handle, cx);
+    let alias = environment.root().join("linked-samples");
+    std::os::unix::fs::symlink(&samples, &alias).unwrap();
+    let mut document = Editor::new(Project::new(48_000).unwrap(), 1).unwrap();
+    document
+        .execute(Command::ImportPreparedAudioTrackAt {
+            name: "kit".into(),
+            before_track: None,
+            start: 0,
+            path: "file.wav".into(),
+            source_sample_rate: 48_000,
+            source_frames: 24,
+            playback_frames: 24,
+            conversion_version: hex_project::IDENTITY_CONVERSION,
+        })
+        .unwrap();
+    let project_path = alias.join("set.hex");
+    hex_storage::save_new(&project_path, document.project()).unwrap();
+    settle_catalog(&editor, visual);
+    editor.update(visual, |view, _| {
+        assert!(view.enqueue(hex_session::service::Request::Open(project_path.clone())))
+    });
+    let deadline = crate::test_wait::hang_deadline();
+    loop {
+        settle(&editor, visual);
+        if editor.read_with(visual, |view, _| {
+            view.state
+                .as_ref()
+                .and_then(|state| state.document_path.as_ref())
+                == Some(&project_path)
+        }) {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "fixture project did not open"
+        );
+    }
+    editor.update(visual, |view, cx| {
+        view.select_browser_source(BrowserSection::Place(samples.clone()), cx)
+    });
+    settle_catalog(&editor, visual);
+    for name in ["file.wav", "set.hex"] {
+        let source = samples.join(name);
+        let bytes = std::fs::read(&source).unwrap();
+        let row = row_for(&editor, visual, &source);
+        let target = visual.debug_bounds("browser-entry-0").unwrap().center();
+        drag_row(visual, row, target);
+        settle(&editor, visual);
+        assert!(
+            source.is_file(),
+            "moved the open project's {name} through a directory alias"
+        );
+        assert_eq!(std::fs::read(alias.join(name)).unwrap(), bytes);
+        assert!(!samples.join("outer").join(name).exists());
+        editor.read_with(visual, |view, _| {
+            assert!(
+                view.browser
+                    .tree
+                    .status
+                    .as_deref()
+                    .is_some_and(|s| s.contains("open project uses this file"))
+            )
+        });
+    }
+}
+
 #[gpui::test]
 fn project_file_drop_reports_collision_and_can_be_retried(cx: &mut TestAppContext) {
     let (handle, editor, _environment, samples) = fixture(cx);
