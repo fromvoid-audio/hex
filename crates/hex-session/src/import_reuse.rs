@@ -32,6 +32,32 @@ use hex_project::{AssetId, Command, Created, ExistingAudioPlacement};
 use std::path::Path;
 
 impl Session {
+    /// Capacity preflight before I/O. Above the spare slot count, absolute paths
+    /// must account for enough possible resident matches. Relative paths can be
+    /// resolved on the worker. The transaction charges actual new residents.
+    pub(crate) fn can_stage_import_paths(&self, paths: &[std::path::PathBuf]) -> bool {
+        let available = hex_project::MAX_ASSETS.saturating_sub(self.media.len());
+        if paths.len() <= available {
+            return true;
+        }
+        if self.audio_mode() != DocumentAudioMode::Resident {
+            return false;
+        }
+        let known: std::collections::HashSet<_> = self
+            .media
+            .iter()
+            .filter(|(_, resident)| resident.file_identity.is_some())
+            .filter_map(|(id, _)| self.project().asset(*id))
+            .map(|asset| asset.path())
+            .collect();
+        !known.is_empty()
+            && paths
+                .iter()
+                .filter(|path| path.is_absolute() && !known.contains(path.as_path()))
+                .count()
+                <= available
+    }
+
     /// The resident asset this prepared member may reuse, if any. The lowest
     /// matching id wins so the choice never depends on map iteration order.
     pub(crate) fn reusable_import_asset(&self, member: &PreparedImport) -> Option<AssetId> {

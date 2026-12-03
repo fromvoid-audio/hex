@@ -310,14 +310,6 @@ impl Session {
                 "audio batch must contain 1..4096 members",
             ));
         }
-        if self
-            .media
-            .len()
-            .checked_add(count)
-            .is_none_or(|n| n > MAX_ASSETS)
-        {
-            return Err(SessionError::Invalid("resident asset limit reached"));
-        }
         match destination {
             AudioBatchDestination::Console(target) => {
                 console::validate(self.project(), target, count)?
@@ -364,9 +356,8 @@ impl Session {
         residents
             .try_reserve_exact(count)
             .map_err(|_| SessionError::Allocation)?;
-        self.media
-            .try_reserve(count)
-            .map_err(|_| SessionError::Allocation)?;
+        let available_assets = MAX_ASSETS.saturating_sub(self.media.len());
+        let mut new_assets = 0;
         let mut total_frames = self.resident_frames;
         let mut total_bins = self.resident_waveform_bins;
         let mut total_bytes = self.resident_waveform_bytes;
@@ -420,6 +411,10 @@ impl Session {
                 }
                 residents.push(None);
                 continue;
+            }
+            new_assets += 1;
+            if new_assets > available_assets {
+                return Err(SessionError::Invalid("resident asset limit reached"));
             }
             total_frames = total_frames
                 .checked_add(
@@ -517,6 +512,9 @@ impl Session {
                 file_identity: member.file_identity,
             }));
         }
+        self.media
+            .try_reserve(new_assets)
+            .map_err(|_| SessionError::Allocation)?;
         let mut candidate_media = self.media_bank();
         // Peak summaries retain their exact PCM owner. Keep all preparation
         // mutations private until the model/history/media transaction accepts;
