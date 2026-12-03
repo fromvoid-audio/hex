@@ -13,12 +13,14 @@ pub(super) struct Restore {
     result: Option<Result<(), String>>,
     submitted: Option<u64>,
 }
+#[derive(Debug, PartialEq, Eq)]
 enum Stage {
     Fence,
     Return {
         hold_release_deadline: std::time::Instant,
     },
     Renew(usize),
+    Reactivate(Binding),
     RefreshLatency(Binding),
     Prepare(usize),
     Ready,
@@ -26,6 +28,13 @@ enum Stage {
 impl Stage {
     fn is_returning_epoch(&self) -> bool {
         !matches!(self, Self::Fence | Self::Return { .. })
+    }
+}
+fn next_stage_after_reactivate(index: usize, binding: Binding, observes_latency: bool) -> Stage {
+    if observes_latency {
+        Stage::RefreshLatency(binding)
+    } else {
+        Stage::Renew(index + 1)
     }
 }
 impl Restore {
@@ -40,6 +49,23 @@ impl Restore {
     }
     pub(super) fn output_closed(&mut self) {
         self.result = Some(Err("stopped vst3 restore output changed".into()));
+    }
+}
+fn degrade_restore_source(
+    source: &mut Source,
+    degraded: &mut degraded::DegradedReport<Binding>,
+    degraded_changed: &mut Option<DegradedChange>,
+    output_id: u64,
+    project_generation: u64,
+    reason: &str,
+) {
+    let binding = source.binding;
+    let device = source.device;
+    source.accepted = false;
+    source.retiring = true;
+    source.edit_backlog = false;
+    if let Some(entries) = degraded.mark_degraded(output_id, binding, device, Some(reason)) {
+        *degraded_changed = Some((project_generation, output_id, entries));
     }
 }
 impl Plugins {
@@ -284,7 +310,6 @@ impl Plugins {
                             ) {
                                 Ok(binding) => {
                                     let previous = source.binding;
-                                    let observes_latency = source.observes_latency;
                                     source.binding = binding;
                                     source.queued = false;
                                     for pending in &mut self.sources {
@@ -294,10 +319,11 @@ impl Plugins {
                                             restore.context,
                                         );
                                     }
-                                    if observes_latency {
-                                        restore.stage = Stage::RefreshLatency(binding);
-                                        return Ok(false);
-                                    }
+                                    // Deactivate/reactivate the stopped component on
+                                    // the main lane so VST3 effects flush reverb/delay
+                                    // DSP buffers before the next transport start.
+                                    restore.stage = Stage::Reactivate(binding);
+                                    return Ok(false);
                                 }
                                 Err(
                                     "native preparation is busy"
@@ -311,32 +337,57 @@ impl Plugins {
                                 Err(reason) => {
                                     // Isolate this single failed/revoked plugin so healthy
                                     // plugins continue their stopped epoch renewal cleanly.
-                                    let binding = source.binding;
-                                    let device = source.device;
                                     let diagnostic = control
-                                        .take_native_source_failure_diagnostic(binding)
+                                        .take_native_source_failure_diagnostic(source.binding)
                                         .unwrap_or_else(|| reason.to_owned());
-                                    source.accepted = false;
-                                    source.retiring = true;
-                                    source.edit_backlog = false;
-                                    if let Some(entries) = self.degraded.mark_degraded(
+                                    degrade_restore_source(
+                                        source,
+                                        &mut self.degraded,
+                                        &mut self.degraded_changed,
                                         output_id,
-                                        binding,
-                                        device,
-                                        Some(diagnostic.as_str()),
-                                    ) {
-                                        self.degraded_changed = Some((
-                                            restore.context.project_generation,
-                                            output_id,
-                                            entries,
-                                        ));
-                                    }
+                                        restore.context.project_generation,
+                                        diagnostic.as_str(),
+                                    );
                                 }
                             }
                         }
                         restore.stage = Stage::Renew(index + 1);
                     } else {
                         restore.stage = Stage::Prepare(0);
+                    }
+                }
+                Stage::Reactivate(binding) => {
+                    let index = self
+                        .sources
+                        .iter()
+                        .position(|source| source.binding == binding && !source.retiring)
+                        .ok_or("vst3 reactivation source changed")?;
+                    match control.reactivate_native_source_on_control(binding) {
+                        Ok(Some(_)) => {
+                            restore.stage = next_stage_after_reactivate(
+                                index,
+                                binding,
+                                self.sources[index].observes_latency,
+                            );
+                        }
+                        Err("native preparation is busy") => {}
+                        Err("native reactivation output is closing") => {
+                            return Err("native reactivation output is closing".into());
+                        }
+                        Ok(None) | Err(_) => {
+                            let reason = control
+                                .native_source_preparation_error(binding)
+                                .unwrap_or_else(|| "vst3 reactivation refused".into());
+                            degrade_restore_source(
+                                &mut self.sources[index],
+                                &mut self.degraded,
+                                &mut self.degraded_changed,
+                                restore.source.output_identity,
+                                restore.context.project_generation,
+                                reason.as_str(),
+                            );
+                            restore.stage = Stage::Renew(index + 1);
+                        }
                     }
                 }
                 Stage::RefreshLatency(binding) => {
@@ -355,20 +406,14 @@ impl Plugins {
                             let reason = control
                                 .native_source_preparation_error(binding)
                                 .unwrap_or_else(|| "vst3 latency reactivation refused".into());
-                            let output_id = restore.source.output_identity;
-                            let device = self.sources[index].device;
-                            self.sources[index].accepted = false;
-                            self.sources[index].retiring = true;
-                            self.sources[index].edit_backlog = false;
-                            if let Some(entries) = self.degraded.mark_degraded(
-                                output_id,
-                                binding,
-                                device,
-                                Some(reason.as_str()),
-                            ) {
-                                self.degraded_changed =
-                                    Some((restore.context.project_generation, output_id, entries));
-                            }
+                            degrade_restore_source(
+                                &mut self.sources[index],
+                                &mut self.degraded,
+                                &mut self.degraded_changed,
+                                restore.source.output_identity,
+                                restore.context.project_generation,
+                                reason.as_str(),
+                            );
                             restore.stage = Stage::Renew(index + 1);
                         }
                     }
@@ -399,21 +444,14 @@ impl Plugins {
                             }
                             // Isolate this single plugin's renewal failure so healthy
                             // plugins finish restoring cleanly.
-                            let output_id = restore.source.output_identity;
-                            let binding = source.binding;
-                            let device = source.device;
-                            source.accepted = false;
-                            source.retiring = true;
-                            source.edit_backlog = false;
-                            if let Some(entries) = self.degraded.mark_degraded(
-                                output_id,
-                                binding,
-                                device,
-                                Some(reason.as_str()),
-                            ) {
-                                self.degraded_changed =
-                                    Some((restore.context.project_generation, output_id, entries));
-                            }
+                            degrade_restore_source(
+                                source,
+                                &mut self.degraded,
+                                &mut self.degraded_changed,
+                                restore.source.output_identity,
+                                restore.context.project_generation,
+                                reason.as_str(),
+                            );
                             restore.stage = Stage::Prepare(index + 1);
                         }
                     }
@@ -450,9 +488,85 @@ mod tests {
             .is_returning_epoch()
         );
         assert!(Stage::Renew(0).is_returning_epoch());
+        assert!(Stage::Reactivate(binding).is_returning_epoch());
         assert!(Stage::RefreshLatency(binding).is_returning_epoch());
         assert!(Stage::Prepare(0).is_returning_epoch());
         assert!(Stage::Ready.is_returning_epoch());
+    }
+
+    #[test]
+    fn reactivate_stage_routes_latency_observers_to_refresh_and_others_to_next_source() {
+        let binding = Binding {
+            root: 1,
+            instance: 449,
+            graph: 2,
+            epoch: 3,
+        };
+        assert_eq!(
+            next_stage_after_reactivate(0, binding, false),
+            Stage::Renew(1)
+        );
+        assert_eq!(
+            next_stage_after_reactivate(0, binding, true),
+            Stage::RefreshLatency(binding)
+        );
+    }
+
+    #[test]
+    fn degrade_restore_source_isolates_only_the_failed_plugin() {
+        let mut plugins = Plugins::default();
+        let make_source = |instance: u64, device: u64| Source {
+            binding: Binding {
+                root: 1,
+                instance,
+                graph: 1,
+                epoch: 2,
+            },
+            owner: ProcessorChainOwner::Main,
+            device,
+            project_generation: 7,
+            operation: SourceOperation::Reopen,
+            authored: None,
+            accepted: true,
+            retiring: false,
+            queued: false,
+            observes_latency: false,
+            editor_open: true,
+            editor_transfer: false,
+            editor_open_on_insert: false,
+            edit_backlog: true,
+            edit_recovery: None,
+            open_editor_group: None,
+            provider: None,
+            editor_retirement: Default::default(),
+            pending_touch: None,
+            #[cfg(feature = "allocation-probe")]
+            observed_latency_receipt: false,
+            #[cfg(feature = "allocation-probe")]
+            attempts: 0,
+        };
+        plugins.sources.push(make_source(10, 100));
+        plugins.sources.push(make_source(11, 101));
+
+        degrade_restore_source(
+            &mut plugins.sources[0],
+            &mut plugins.degraded,
+            &mut plugins.degraded_changed,
+            99,
+            7,
+            "vst3 reactivation refused",
+        );
+
+        assert!(!plugins.sources[0].accepted);
+        assert!(plugins.sources[0].retiring);
+        assert!(!plugins.sources[0].edit_backlog);
+        assert!(plugins.sources[1].accepted);
+        assert!(!plugins.sources[1].retiring);
+        assert!(plugins.sources[1].edit_backlog);
+        assert_eq!(
+            plugins.degraded_changed,
+            Some((7, 99, vec![(100, "vst3 reactivation refused".into())]))
+        );
     }
 
     #[test]
