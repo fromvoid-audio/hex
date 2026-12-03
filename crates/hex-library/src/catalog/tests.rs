@@ -915,6 +915,41 @@ fn hexsmp2_migrates_to_hexsmp3_and_preserves_audio_headers_tags_and_collections(
 }
 
 #[test]
+fn metadata_query_combines_structured_and_inline_audio_filters() {
+    let fixture = Fixture::new();
+    let wave = fixture.0.join("kick.wav");
+    write(&wave, &minimal_wav(44_100, 1, 16, 10));
+    let catalog = scan_samples(std::slice::from_ref(fixture.0.path_buf())).catalog;
+    for sort in [CatalogSort::NameAsc, CatalogSort::SampleRateDesc] {
+        let query = CatalogQuery {
+            sample_rate: Some(44_100),
+            channels: Some(1),
+            codec: Some(AudioCodec::WavPcm),
+            sort,
+            ..CatalogQuery::default()
+        };
+        for text in ["rate:48000", "ch:2", "codec:flac"] {
+            assert!(
+                catalog.query(&CatalogQuery { text, ..query }).is_empty(),
+                "{text}"
+            );
+        }
+        for text in ["", "rate:44100 ch:1 codec:wav"] {
+            let entries = catalog.query(&CatalogQuery { text, ..query });
+            assert_eq!(entries.len(), 1);
+            assert_eq!(entries[0].path, wave);
+        }
+        let inline_only = catalog.query(&CatalogQuery {
+            text: "rate:44100 ch:1 codec:wav",
+            sort,
+            ..CatalogQuery::default()
+        });
+        assert_eq!(inline_only.len(), 1);
+        assert_eq!(inline_only[0].path, wave);
+    }
+}
+
+#[test]
 fn metadata_query_tags_collections_and_sorting_accurate_across_10k_entries() {
     let count = 12_000_usize;
     let mut catalog = SampleCatalog::default();
