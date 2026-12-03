@@ -143,6 +143,11 @@ impl Callback {
                     target[0] += source[0];
                     target[1] += source[1];
                 }
+            } else if self.gain == target_gain {
+                for (target, source) in samples {
+                    target[0] += source[0] * target_gain;
+                    target[1] += source[1] * target_gain;
+                }
             } else {
                 for (target, source) in samples {
                     let delta = target_gain - self.gain;
