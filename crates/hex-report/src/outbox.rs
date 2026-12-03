@@ -7,7 +7,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::{
     env, fs,
-    io::{self, Write},
+    io::{self, Read, Write},
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -126,22 +126,7 @@ impl ReportOutbox {
             if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
                 continue;
             }
-            let Ok(meta) = fs::symlink_metadata(&path) else {
-                continue;
-            };
-            if meta.file_type().is_symlink()
-                || !meta.is_file()
-                || meta.len() > MAX_OUTBOX_FILE_BYTES
-            {
-                continue;
-            }
-            if let Ok(bytes) = fs::read(&path)
-                && let Ok(item) = serde_json::from_slice::<OutboxItem>(&bytes)
-                && item.schema == OUTBOX_SCHEMA
-                && validate_request_id(&item.envelope.request_id).is_ok()
-                && path.file_stem().and_then(|stem| stem.to_str())
-                    == Some(item.envelope.request_id.as_str())
-            {
+            if let Ok(item) = read_pending_item(&path) {
                 items.push(item);
             }
         }
@@ -160,15 +145,19 @@ impl ReportOutbox {
         }
     }
 
-    /// Record a failed delivery attempt on an existing item.
-    pub fn record_failure(&self, item: &OutboxItem, error: &str) -> io::Result<()> {
-        validate_request_id(&item.envelope.request_id)?;
-        let mut updated = item.clone();
-        updated.attempts = updated.attempts.saturating_add(1);
-        updated.last_error = Some(error.chars().take(512).collect());
-        updated.last_attempt_unix_secs = Some(now_unix_secs());
-        let target = self.item_path(&updated.envelope.request_id);
-        atomic_write(&target, &serde_json::to_vec(&updated)?)
+    /// Record a failed direct submission by reading only its matching on-disk item.
+    pub fn record_failure(&self, request_id: &str, error: &str) -> io::Result<()> {
+        validate_request_id(request_id)?;
+        let item = read_pending_item(&self.item_path(request_id))?;
+        self.write_failure(item, error)
+    }
+
+    fn write_failure(&self, mut item: OutboxItem, error: &str) -> io::Result<()> {
+        item.attempts = item.attempts.saturating_add(1);
+        item.last_error = Some(error.chars().take(512).collect());
+        item.last_attempt_unix_secs = Some(now_unix_secs());
+        let target = self.item_path(&item.envelope.request_id);
+        atomic_write(&target, &serde_json::to_vec(&item)?)
     }
 
     /// Flush all eligible pending items idempotently via `transport`.
@@ -188,10 +177,9 @@ impl ReportOutbox {
                 }
                 Err(error) => {
                     let message = error.to_string();
-                    let _ = self.record_failure(&item, &message);
-                    report
-                        .failed
-                        .push((item.envelope.request_id.clone(), message));
+                    let request_id = item.envelope.request_id.clone();
+                    let _ = self.write_failure(item, &message);
+                    report.failed.push((request_id, message));
                 }
             }
         }
@@ -201,6 +189,38 @@ impl ReportOutbox {
     fn item_path(&self, request_id: &str) -> PathBuf {
         self.root.join(format!("{request_id}.json"))
     }
+}
+
+fn read_pending_item(path: &Path) -> io::Result<OutboxItem> {
+    let meta = fs::symlink_metadata(path)?;
+    if !meta.is_file() || meta.len() > MAX_OUTBOX_FILE_BYTES {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "invalid outbox file",
+        ));
+    }
+    let mut bytes = Vec::with_capacity(meta.len() as usize);
+    fs::File::open(path)?
+        .take(MAX_OUTBOX_FILE_BYTES + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_OUTBOX_FILE_BYTES {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "outbox file exceeds size limit",
+        ));
+    }
+    let item: OutboxItem = serde_json::from_slice(&bytes)?;
+    validate_request_id(&item.envelope.request_id)?;
+    if item.schema != OUTBOX_SCHEMA
+        || path.file_stem().and_then(|stem| stem.to_str())
+            != Some(item.envelope.request_id.as_str())
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "invalid outbox record",
+        ));
+    }
+    Ok(item)
 }
 
 fn validate_request_id(request_id: &str) -> io::Result<()> {
@@ -394,6 +414,50 @@ mod tests {
         let second_pass = outbox.flush_pending(&healthy).unwrap();
         assert_eq!(second_pass.succeeded.len(), 1);
         assert!(outbox.list_pending().unwrap().is_empty());
+    }
+
+    #[test]
+    fn direct_failure_updates_the_matching_record_and_preserves_invalid_files() {
+        let (dir, outbox) = temp_outbox();
+        let envelope = ReportEnvelope::new(
+            2,
+            ReportKind::Bug,
+            "first".into(),
+            RuntimeSnapshot::default(),
+            None,
+        );
+        let canonical = outbox.enqueue(&envelope).unwrap();
+        let original = fs::read(&canonical).unwrap();
+        let other_id = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+        let other = dir.path().join(format!("{other_id}.json"));
+        assert_eq!(
+            outbox
+                .record_failure(other_id, "missing")
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::NotFound
+        );
+        assert!(!other.exists());
+        fs::write(&other, &original).unwrap();
+        assert!(outbox.record_failure(other_id, "wrong file").is_err());
+        assert_eq!(fs::read(&canonical).unwrap(), original);
+
+        outbox
+            .record_failure(&envelope.request_id, "first attempt")
+            .unwrap();
+        outbox
+            .record_failure(&envelope.request_id, "second attempt")
+            .unwrap();
+        let pending = outbox.list_pending().unwrap();
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].envelope, envelope);
+        assert_eq!(pending[0].attempts, 2);
+        assert_eq!(pending[0].last_error.as_deref(), Some("second attempt"));
+        assert_eq!(fs::read(&other).unwrap(), original);
+
+        fs::write(&other, b"unfinished").unwrap();
+        assert!(outbox.record_failure(other_id, "malformed").is_err());
+        assert_eq!(fs::read(&other).unwrap(), b"unfinished");
     }
 
     #[test]
