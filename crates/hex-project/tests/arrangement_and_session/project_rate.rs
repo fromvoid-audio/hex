@@ -159,3 +159,42 @@ fn collapsed_loop_refuses_and_same_rate_is_an_exact_no_op() {
     assert!(project.at_sample_rate(0).is_err());
     assert_eq!(project.loop_region().unwrap().end(), 1);
 }
+
+#[test]
+fn downsampling_wraps_the_last_looping_read_at_the_exclusive_end() {
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+    let Created::Imported { clip, .. } = editor
+        .execute(Command::ImportAudioTrack {
+            name: "loop".into(),
+            path: "loop.wav".into(),
+            sample_rate: 48_000,
+            frames: 48_000,
+        })
+        .unwrap()
+    else {
+        panic!("audio import")
+    };
+    editor
+        .execute(Command::SetClipLooping {
+            clip,
+            looping: true,
+        })
+        .unwrap();
+    for pitch in [0, 100] {
+        editor
+            .execute(Command::SetAudioClipPitch { clip, cents: pitch })
+            .unwrap();
+        for (phase, expected) in [(47_998, 23_999), (47_999, 0)] {
+            editor
+                .execute(Command::SetClipSourcePhase { clip, phase })
+                .unwrap();
+            let converted = editor.project().at_sample_rate(24_000).unwrap();
+            assert_eq!(converted.clip(clip).unwrap().source_phase(), expected);
+            assert_eq!(editor.project().clip(clip).unwrap().source_phase(), phase);
+            assert_eq!(
+                Project::from_snapshot(converted.snapshot()).unwrap(),
+                converted
+            );
+        }
+    }
+}
