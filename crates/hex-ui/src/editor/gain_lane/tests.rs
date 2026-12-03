@@ -1278,11 +1278,30 @@ pub(in crate::editor) mod native {
         let drag_to = pt_pos(2, 0.5);
         visual.simulate_mouse_down(p0_pos, MouseButton::Left, Modifiers::default());
         visual.simulate_mouse_move(drag_to, Some(MouseButton::Left), Modifiers::default());
+        visual.run_until_parked();
         entity.read_with(&visual, |view, _| {
             assert!(view.gain_lane.group_draft.is_some());
             assert_eq!(view.worker_requests_pending, 0);
+            assert_eq!(
+                view.automation_drag_status().as_deref(),
+                Some("gain · -6.0 db")
+            );
         });
+        assert!(
+            visual
+                .debug_bounds("editor-automation-drag-value")
+                .is_some()
+        );
         visual.simulate_mouse_up(drag_to, MouseButton::Left, Modifiers::default());
+        visual.run_until_parked();
+        entity.read_with(&visual, |view, _| {
+            assert_eq!(view.automation_drag_status(), None);
+        });
+        assert!(
+            visual
+                .debug_bounds("editor-automation-drag-value")
+                .is_none()
+        );
         let replaced_points = entity.read_with(&visual, |view, _| {
             assert_eq!(
                 view.worker_requests_pending, 1,
@@ -1499,8 +1518,24 @@ pub(in crate::editor) mod native {
         let p1_pos = pos_of(p1);
 
         // 1. Start dragging p0, press & hold S, hover p1 -> beat stays locked and gain snaps to p1.gain.
+        assert!(
+            visual
+                .debug_bounds("editor-automation-drag-value")
+                .is_none()
+        );
         visual.simulate_mouse_down(p0_pos, MouseButton::Left, Modifiers::default());
         visual.run_until_parked();
+        entity.read_with(&visual, |view, _| {
+            assert_eq!(
+                view.automation_drag_status().as_deref(),
+                Some(format!("gain · {}", format_gain_db(p0.gain)).as_str())
+            );
+        });
+        assert!(
+            visual
+                .debug_bounds("editor-automation-drag-value")
+                .is_some()
+        );
         visual.simulate_event(gpui::KeyDownEvent {
             keystroke: gpui::Keystroke::parse("s").unwrap(),
             is_held: false,
@@ -1509,6 +1544,10 @@ pub(in crate::editor) mod native {
         entity.read_with(&visual, |view, _| {
             let draft = view.gain_lane.draft.expect("active gain draft");
             assert!(draft.snap.is_some(), "holding S enters vertical snap mode");
+            assert_eq!(
+                view.automation_drag_status().as_deref(),
+                Some(format!("gain · {} · snap", format_gain_db(p0.gain)).as_str())
+            );
             assert!(
                 !view
                     .state
@@ -1533,6 +1572,10 @@ pub(in crate::editor) mod native {
                 draft.point.gain, p1.gain,
                 "gain snaps vertically to hovered node"
             );
+            assert_eq!(
+                view.automation_drag_status().as_deref(),
+                Some(format!("gain · {} · snapped", format_gain_db(p1.gain)).as_str())
+            );
         });
         // Release S then immediately release mouse -> commits snapped gain at locked beat.
         visual.simulate_event(gpui::KeyUpEvent {
@@ -1540,8 +1583,14 @@ pub(in crate::editor) mod native {
         });
         visual.simulate_mouse_up(p1_pos, MouseButton::Left, Modifiers::default());
         visual.run_until_parked();
+        assert!(
+            visual
+                .debug_bounds("editor-automation-drag-value")
+                .is_none()
+        );
         entity.update(&mut visual, |view, _| {
             assert!(view.gain_lane.draft.is_none());
+            assert_eq!(view.automation_drag_status(), None);
             assert!(view.gain_lane.pending.is_some(), "snapped gain pending");
             assert_eq!(
                 view.gain_lane.display_draft(track).map(|d| d.point.beat),

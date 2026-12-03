@@ -32,6 +32,24 @@ impl EditorView {
             .child(theme::text(title))
     }
 
+    /// Live readout for an active automation node drag (device parameter or
+    /// track gain), rendered in the bottom status bar in real time.
+    pub(in crate::editor) fn automation_drag_status(&self) -> Option<String> {
+        if let Some(status) = self.automation_view.devices.active_drag_status() {
+            return Some(status);
+        }
+        if let Some((gain, snap)) = self.gain_lane.active_drag_value() {
+            let value = super::super::gain_lane::format_gain_db(gain);
+            let suffix = match snap {
+                Some(snap) if snap.target.is_some() => " · snapped",
+                Some(_) => " · snap",
+                None => "",
+            };
+            return Some(format!("gain · {value}{suffix}"));
+        }
+        None
+    }
+
     pub(super) fn status_bar(&mut self, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let mut bar = div()
             .id("editor-status-bar")
@@ -55,8 +73,38 @@ impl EditorView {
             .as_ref()
             .map(|pending| pending.status.as_str())
             .or(scan_status.as_deref());
+        let drag_status = self.automation_drag_status();
         let mut showing_export_progress = false;
-        if let Some(error) = &self.error
+        if let Some(drag_status) = drag_status
+            && plugin_status.is_none()
+            && !self.persistence.export_pending
+        {
+            bar = bar.child(
+                div()
+                    .id("editor-status-message")
+                    .debug_selector(|| "editor-status-message".into())
+                    .flex_1()
+                    .min_w(px(50.0))
+                    .truncate()
+                    .tooltip({
+                        let message = drag_status.clone();
+                        move |_, cx| {
+                            cx.new(|_| super::super::transport::MiniTooltip {
+                                kind: crate::tooltips::Kind::Identification,
+                                description: theme::text(&message),
+                            })
+                            .into()
+                        }
+                    })
+                    .text_color(rgb(theme::color(theme::PaletteRole::Text)))
+                    .child(
+                        div()
+                            .debug_selector(|| "editor-automation-drag-value".into())
+                            .truncate()
+                            .child(theme::text(drag_status)),
+                    ),
+            );
+        } else if let Some(error) = &self.error
             && plugin_status.is_none()
         {
             bar = bar.child(
@@ -448,4 +496,21 @@ fn status_slot(
             .child(theme::text(label));
     }
     slot
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::super::gain_lane::format_gain_db;
+
+    #[test]
+    fn gain_db_formatting_covers_silence_unity_boost_and_non_finite() {
+        assert_eq!(format_gain_db(0.0), "-inf db");
+        assert_eq!(format_gain_db(-0.5), "-inf db");
+        assert_eq!(format_gain_db(f32::NAN), "-inf db");
+        assert_eq!(format_gain_db(f32::INFINITY), "-inf db");
+        assert_eq!(format_gain_db(1.0), "0.0 db");
+        assert_eq!(format_gain_db(0.9999), "0.0 db");
+        assert_eq!(format_gain_db(0.5), "-6.0 db");
+        assert_eq!(format_gain_db(2.0), "+6.0 db");
+    }
 }
