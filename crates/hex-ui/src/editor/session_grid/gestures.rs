@@ -313,7 +313,7 @@ impl EditorView {
         self.session_grid.selected_cell = Some((track, scene));
         self.selected_track = Some(track);
         self.selected_clip = Some(clip);
-        self.mode = EditorMode::Session;
+        self.apply_workspace_mode(EditorMode::Session);
         self.midi_editor.selection.clear();
         self.cancel_midi_note_gesture();
         self.cancel_midi_stroke();
@@ -344,7 +344,7 @@ impl EditorView {
         self.session_grid.selected_cell = None;
         self.selected_track = None;
         self.selected_clip = None;
-        self.mode = EditorMode::Session;
+        self.apply_workspace_mode(EditorMode::Session);
         self.midi_editor.selection.clear();
         self.cancel_midi_note_gesture();
         self.cancel_midi_stroke();
@@ -375,7 +375,7 @@ impl EditorView {
         self.session_grid.selected_cell = Some((track, scene));
         self.selected_track = Some(track);
         self.selected_clip = None;
-        self.mode = EditorMode::Session;
+        self.apply_workspace_mode(EditorMode::Session);
         self.midi_editor.selection.clear();
         self.cancel_midi_note_gesture();
         self.cancel_midi_stroke();
@@ -456,6 +456,15 @@ impl EditorView {
                 .is_some_and(|state| state.project.midi_clip(selected).is_some())
         {
             self.session_grid.copy_source = Some(selected);
+        }
+        self.apply_workspace_mode(mode);
+    }
+
+    fn apply_workspace_mode(&mut self, mode: EditorMode) {
+        if self.mode == EditorMode::Arrangement && mode == EditorMode::Session {
+            // The worker retains its in-flight import. Later Enter taps still
+            // belong to the Arrangement being left and must not replay on return.
+            self.browser.pending_insertions.clear();
         }
         self.mode = mode;
     }

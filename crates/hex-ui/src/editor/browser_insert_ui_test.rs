@@ -993,6 +993,55 @@ fn rapid_browser_enter_queues_follow_up_insertions_without_busy_refusal(cx: &mut
 }
 
 #[gpui::test]
+fn switching_to_console_discards_only_browser_insertions_waiting_to_submit(
+    cx: &mut TestAppContext,
+) {
+    use crate::editor::EditorMode;
+
+    let (handle, editor, _directory, _path) = fixture(cx);
+    let visual = &mut VisualTestContext::from_window(handle, cx);
+    let track = select_sample(&editor, visual);
+    editor.update(visual, |view, _| {
+        view.input_quantization = hex_project::InputQuantization::Off;
+        view.snap_grid = crate::editor::musical_time::SnapGrid::Off;
+        view.audio_pub.offline_cursor = 1_000;
+    });
+    visual.simulate_keystrokes("enter");
+    editor.update(visual, |view, _| view.audio_pub.offline_cursor = 2_000);
+    visual.simulate_keystrokes("enter");
+    editor.update(visual, |view, _| {
+        view.set_mode(EditorMode::Arrangement);
+        assert_eq!(view.browser.pending_insertions.len(), 1);
+    });
+    let toggle = visual
+        .debug_bounds("workspace-view-toggle")
+        .unwrap()
+        .center();
+    visual.simulate_click(toggle, Modifiers::default());
+    editor.read_with(visual, |view, _| {
+        assert_eq!(view.mode, EditorMode::Session);
+        assert!(view.browser.insertion_flight.is_some());
+        assert!(view.browser.pending_insertions.is_empty());
+    });
+    visual.simulate_keystrokes("tab");
+    receive_worker(&editor, visual, false);
+    editor.read_with(visual, |view, _| {
+        assert_eq!(view.mode, EditorMode::Arrangement);
+        assert!(view.error.is_none(), "{:?}", view.error);
+        let clips = view
+            .state
+            .as_ref()
+            .unwrap()
+            .project
+            .track(track)
+            .unwrap()
+            .clips();
+        assert_eq!(clips.len(), 1);
+        assert_eq!(clips[0].start(), 1_000);
+    });
+}
+
+#[gpui::test]
 fn escape_clears_queued_browser_insertions_and_hard_busy_still_refuses(cx: &mut TestAppContext) {
     let (handle, editor, _directory, _path) = fixture(cx);
     let visual = &mut VisualTestContext::from_window(handle, cx);
