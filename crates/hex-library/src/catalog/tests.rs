@@ -648,6 +648,15 @@ fn candidates_rank_fingerprint_then_name_and_size_then_name() {
     fixture.file("d/snare.wav");
     let catalog = scan_samples(std::slice::from_ref(fixture.0.path_buf())).catalog;
     let original = Fingerprint::of_file(&renamed).unwrap();
+    assert!(
+        catalog
+            .find_candidates(&MissingSample {
+                file_name: std::ffi::OsStr::new(""),
+                size: Some(13),
+                fingerprint: Some(original),
+            })
+            .is_empty()
+    );
     let matches = catalog.find_candidates(&MissingSample {
         file_name: std::ffi::OsStr::new("kick.wav"),
         size: Some(13),
