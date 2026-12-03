@@ -1,7 +1,7 @@
 //! Finite source bounce preparation off UI/audio threads. Commit only after the
 //! durable file, decoded media, waveform and replacement revision are prepared.
 use super::*;
-use hex_project::{ClipId, MidiClipSnapshot, SessionCellContent, TrackContentSnapshot};
+use hex_project::{ClipId, SessionCellContent, TrackContentSnapshot};
 use std::{
     fs,
     path::Path,
@@ -178,31 +178,9 @@ fn isolated_source(
     let mut source = if let Some(item) = project.session_midi_clip(clip) {
         let source = item.source();
         let end = source.effective_end();
-        MidiClipSnapshot {
-            content_view: None,
-            active: item.active(),
-            playback_offset_raw: item.playback_offset().raw(),
-            one_shot_boundary: item.source().one_shot_boundary(),
-            volume: item.volume().clone(),
-            name: item.name().to_owned(),
-            flavor: hex_project::ClipFlavor::default(),
-            id: clip.value(),
-            start_raw: 0,
-            length_raw: end.raw() - source.source_start().raw(),
-            source_length_raw: source.source_length().raw(),
-            source_start_raw: source.source_start().raw(),
-            loop_start_raw: source.loop_start().raw(),
-            loop_end_raw: source.loop_end().raw(),
-            // The finite bounce length remains one original first-pass width.
-            // Retain repeat law so elapsed windows project the same source phase.
-            looping: source.looping(),
-            expression_lanes: source.expression_lanes().to_vec(),
-            notes: source
-                .notes()
-                .iter()
-                .map(hex_project::MidiNoteSnapshot::from)
-                .collect(),
-        }
+        // Conversion prints one first pass, retaining source repeat phase.
+        let length = hex_project::BeatTime::from_raw(end.raw() - source.source_start().raw());
+        crate::arrangement_bounce::console_midi_clip(project, item, length)
     } else {
         snapshot
             .tracks

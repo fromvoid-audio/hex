@@ -4,6 +4,47 @@
 use super::*;
 use hex_project::{BounceSource, ClipSnapshot, MidiClipSnapshot, SessionCellContent};
 
+/// Linked MIDI keeps its events in the shared source inventory. A private
+/// Arrangement placement must carry either that link or inline events.
+pub(crate) fn console_midi_clip(
+    project: &Project,
+    clip: &hex_project::SessionMidiClip,
+    length: hex_project::BeatTime,
+) -> MidiClipSnapshot {
+    let source = clip.source();
+    let (notes, expression_lanes) = if project.clip_alias(clip.id()).is_some() {
+        (Vec::new(), Vec::new())
+    } else {
+        (
+            source
+                .notes()
+                .iter()
+                .map(hex_project::MidiNoteSnapshot::from)
+                .collect(),
+            source.expression_lanes().to_vec(),
+        )
+    };
+    MidiClipSnapshot {
+        active: true,
+        name: clip.name().to_owned(),
+        flavor: clip.flavor(),
+        id: clip.id().value(),
+        content_view: None,
+        one_shot_boundary: source.one_shot_boundary(),
+        playback_offset_raw: clip.playback_offset().raw(),
+        volume: clip.volume().clone(),
+        start_raw: 0,
+        length_raw: length.raw(),
+        source_length_raw: source.source_length().raw(),
+        source_start_raw: source.source_start().raw(),
+        loop_start_raw: source.loop_start().raw(),
+        loop_end_raw: source.loop_end().raw(),
+        looping: source.looping(),
+        notes,
+        expression_lanes,
+    }
+}
+
 pub(super) fn content(
     project: &Project,
     item: &BounceTrack,
@@ -26,45 +67,12 @@ pub(super) fn content(
         .ok_or("console bounce cell changed")?;
     match cell.content() {
         SessionCellContent::Midi(c) => {
-            let source = c.source();
             let length = project
                 .console_midi_bounce_length(clip)
                 .map_err(|e| e.to_string())?;
             Ok(TrackContentSnapshot::Hybrid {
                 audio_clips: Vec::new(),
-                midi_clips: vec![MidiClipSnapshot {
-                    active: true,
-                    name: c.name().to_owned(),
-                    flavor: c.flavor(),
-                    id: c.id().value(),
-                    content_view: None,
-                    one_shot_boundary: source.one_shot_boundary(),
-                    playback_offset_raw: c.playback_offset().raw(),
-                    volume: c.volume().clone(),
-                    start_raw: 0,
-                    length_raw: length.raw(),
-                    source_length_raw: source.source_length().raw(),
-                    source_start_raw: source.source_start().raw(),
-                    loop_start_raw: source.loop_start().raw(),
-                    loop_end_raw: source.loop_end().raw(),
-                    looping: source.looping(),
-                    expression_lanes: source.expression_lanes().to_vec(),
-                    notes: source
-                        .notes()
-                        .iter()
-                        .map(|n| hex_project::MidiNoteSnapshot {
-                            id: n.id().value(),
-                            active: n.active(),
-                            start_raw: n.start().raw(),
-                            duration_raw: n.duration().raw(),
-                            pitch: n.pitch(),
-                            velocity: n.velocity(),
-                            channel: n.channel(),
-                            expression: n.expression(),
-                            expression_points: n.expression_points().to_vec(),
-                        })
-                        .collect(),
-                }],
+                midi_clips: vec![console_midi_clip(project, c, length)],
             })
         }
         SessionCellContent::Audio(c) => {

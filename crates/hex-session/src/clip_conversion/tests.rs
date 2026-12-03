@@ -325,6 +325,32 @@ fn session_conversion_retains_cell_name_identity_and_source_window() {
             velocity: 100,
         })
         .unwrap();
+    session
+        .command(Command::DuplicateSessionCell {
+            track,
+            scene,
+            alias: true,
+        })
+        .unwrap();
+    let target = hex_project::BounceTarget::Track(track);
+    let plan = session
+        .project()
+        .plan_arrangement_bounce(&target, true)
+        .unwrap();
+    let item = plan.iter().find(|item| {
+        matches!(item.source, hex_project::BounceSource::Console { clip: id, .. } if id == clip)
+    }).unwrap();
+    let projected =
+        crate::arrangement_bounce::isolated(session.project(), &target, item, true).unwrap();
+    assert_eq!(
+        projected.midi_clip(clip).unwrap().notes(),
+        session
+            .project()
+            .session_midi_clip(clip)
+            .unwrap()
+            .source()
+            .notes()
+    );
     let original = session.project().clone();
     let (_, frames) = original.midi_bounce_range(clip).unwrap();
     session.bounce_midi_clip(clip, &folder.0, None).unwrap();
