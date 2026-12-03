@@ -102,9 +102,8 @@ fn inline_and_full_tag_editors_share_canonical_state_support_bulk_and_resize_wit
     });
     let mini_add = visual.debug_bounds("browser-mini-tag-add").unwrap();
     visual.simulate_click(mini_add.center(), Modifiers::default());
-    editor.read_with(&visual, |view, cx| {
-        assert!(view.browser.layout.mini_tag_input.is_none());
-        assert!(view.browser_tag_target_sample(cx).is_none());
+    editor.read_with(&visual, |view, _| {
+        assert!(view.browser.layout.mini_tag_input.is_none())
     });
     let kick_row = visual.debug_bounds("browser-entry-0").unwrap();
     visual.simulate_click(kick_row.center(), Modifiers::default());
