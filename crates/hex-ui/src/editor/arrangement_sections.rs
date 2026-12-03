@@ -73,7 +73,7 @@ impl From<&ArrangementSection> for Marker {
 #[derive(Clone)]
 struct Display {
     markers: Vec<Marker>,
-    tempo: TempoMap,
+    tempo: Arc<TempoMap>,
     // Owned gesture feedback, frozen with the exact released display. Ordinary
     // hover resumes elsewhere without repainting this receipt's final fill.
     pointer_hover: Option<BeatTime>,
@@ -89,7 +89,7 @@ struct DropDisplay {
     feedback: section_reorder::DropFeedback,
     // Earlier FIFO completions may install a different clock while this exact
     // receipt still owns paint. Never reproject its original target with it.
-    tempo: TempoMap,
+    tempo: Arc<TempoMap>,
 }
 impl Display {
     fn pointer_hover_at(

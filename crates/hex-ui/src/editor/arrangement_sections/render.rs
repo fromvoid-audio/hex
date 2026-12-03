@@ -69,7 +69,7 @@ impl EditorView {
             marker_offset = range.start;
             canonical = Display {
                 markers: sections[range].iter().map(Marker::from).collect(),
-                tempo: state.project.tempo_map().clone(),
+                tempo: state.project.shared_tempo_map(),
                 pointer_hover: None,
                 held: [None; 2],
                 marker_only: false,
