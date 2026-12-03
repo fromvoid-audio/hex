@@ -348,6 +348,39 @@ fn aggregate_budget_counts_retained_undo_media_and_converted_lengths() {
 }
 
 #[test]
+fn mixed_rate_import_charges_source_before_converting_and_accepts_exact_fits() {
+    let files = Files::new();
+    let mixed = files.wav("mixed.wav", 24_000, 32, 8192);
+    let same = files.wav("same.wav", 48_000, 32, 8192);
+    let mut s = session();
+    let before = s.project().clone();
+    let op = capture(&s, vec![mixed.clone()]).with_pcm_frame_allowance(95);
+    let control = op.control();
+    let mut converted = 0;
+    let refused = op.run(&mut s, None, || {
+        let progress = control.progress();
+        if progress.phase == AudioBatchPhase::Converting {
+            converted = converted.max(progress.member_progress);
+        }
+        context()
+    });
+    assert!(refused.is_err());
+    assert_eq!(converted, 0, "converted audio that could never fit");
+    unchanged(&s, &before, 0, 0);
+    assert!(!s.editor.can_undo());
+    assert_eq!(control.progress().phase, AudioBatchPhase::Failed);
+    for (path, allowance) in [(mixed, 96), (same, 32)] {
+        let initial = s.resident_frames();
+        capture(&s, vec![path])
+            .with_pcm_frame_allowance(allowance)
+            .run(&mut s, None, context)
+            .unwrap();
+        assert_eq!(s.resident_frames() - initial, allowance);
+        assert!(s.undo());
+    }
+}
+
+#[test]
 fn real_compile_failure_drops_staged_batch_and_preserves_history() {
     let files = Files::new();
     let good = files.wav("good.wav", 48_000, 3, 1);
