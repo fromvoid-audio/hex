@@ -414,9 +414,7 @@ impl Plugins {
         if !saved || generation != context.project_generation {
             return;
         }
-        for (binding, frontier) in staged {
-            self.record_saved_editor_frontier(binding, frontier);
-        }
+        self.record_saved_editor_frontiers(staged);
     }
 
     /// A normal idle worker can apply pending SDK editor callbacks without
