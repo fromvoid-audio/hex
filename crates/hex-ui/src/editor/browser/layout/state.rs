@@ -18,10 +18,25 @@ const SECTION_PREFS: [hex_preferences::BrowserSidebarSection; 5] = [
 pub(super) const DEFAULT_SECTION_ORDER: [usize; 5] = [3, 0, 1, 2, 4];
 pub(super) const DEFAULT_SECTION_ICONS: [usize; 5] = [0, 1, 2, 6, 3];
 
+pub(in crate::editor::browser) fn collection_device_key(
+    class: hex_engine::NativeDeviceClass,
+    type_id: hex_lattice_contract::DeviceTypeId,
+) -> Option<String> {
+    let prefix = match class {
+        hex_engine::NativeDeviceClass::MidiProcessor => "midi",
+        hex_engine::NativeDeviceClass::Instrument => "instrument",
+        hex_engine::NativeDeviceClass::Effect => "effect",
+    };
+    let raw = type_id.as_str().ok()?;
+    Some(format!("{prefix}:{raw}"))
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::editor::browser) struct CollectionItem {
     pub(in crate::editor::browser) name: String,
     pub(in crate::editor::browser) color: hex_project::ElementColor,
+    pub(in crate::editor::browser) devices: Vec<String>,
+    pub(in crate::editor::browser) plugins: Vec<hex_preferences::BrowserCollectionPlugin>,
 }
 
 fn default_collections() -> Vec<CollectionItem> {
@@ -29,14 +44,20 @@ fn default_collections() -> Vec<CollectionItem> {
         CollectionItem {
             name: "favorites".into(),
             color: hex_project::ElementColor::Red,
+            devices: Vec::new(),
+            plugins: Vec::new(),
         },
         CollectionItem {
             name: "inspiration".into(),
             color: hex_project::ElementColor::Cyan,
+            devices: Vec::new(),
+            plugins: Vec::new(),
         },
         CollectionItem {
             name: "recent finds".into(),
             color: hex_project::ElementColor::Rose,
+            devices: Vec::new(),
+            plugins: Vec::new(),
         },
     ]
 }
@@ -310,6 +331,8 @@ impl BrowserLayout {
                 .map(|item| CollectionItem {
                     name: item.name.clone(),
                     color: element_color_from_name(&item.color),
+                    devices: item.devices.clone(),
+                    plugins: item.plugins.clone(),
                 })
                 .collect();
         }
@@ -357,6 +380,8 @@ impl BrowserLayout {
                 .map(|item| hex_preferences::BrowserCollectionPreference {
                     name: item.name.clone(),
                     color: element_color_name(item.color).to_owned(),
+                    devices: item.devices.clone(),
+                    plugins: item.plugins.clone(),
                 })
                 .collect();
             places.set_collections(Some(stored))?;

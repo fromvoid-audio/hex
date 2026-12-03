@@ -415,6 +415,171 @@ impl EditorView {
         Ok(changed)
     }
 
+    pub(super) fn add_sample_to_collection(
+        &mut self,
+        path: &std::path::Path,
+        collection_index: usize,
+        cx: &mut Context<Self>,
+    ) -> Result<bool, &'static str> {
+        let Some(collection) = self
+            .browser
+            .layout
+            .collection_name(collection_index)
+            .map(str::to_owned)
+        else {
+            return Err("collection not found");
+        };
+        let changed = self
+            .browser
+            .samples
+            .catalog
+            .add_to_collection(&collection, path)?;
+        if changed {
+            self.browser.samples.invalidate_visible();
+            self.browser.samples.status = None;
+            self.persist_sample_catalog(cx);
+        }
+        Ok(changed)
+    }
+
+    pub(super) fn add_device_to_collection(
+        &mut self,
+        class: hex_engine::NativeDeviceClass,
+        type_id: hex_lattice_contract::DeviceTypeId,
+        collection_index: usize,
+        cx: &mut Context<Self>,
+    ) -> Result<bool, &'static str> {
+        let key =
+            layout::collection_device_key(class, type_id).ok_or("invalid device identifier")?;
+        let Some(item) = self.browser.layout.collections.get_mut(collection_index) else {
+            return Err("collection not found");
+        };
+        if item.devices.contains(&key) {
+            return Ok(false);
+        }
+        if item.devices.len() >= hex_preferences::MAX_COLLECTION_DEVICES {
+            return Err("collection device limit reached");
+        }
+        item.devices.push(key);
+        self.sync_sidebar_preferences_and_save(cx);
+        Ok(true)
+    }
+
+    pub(super) fn toggle_device_collection(
+        &mut self,
+        class: hex_engine::NativeDeviceClass,
+        type_id: hex_lattice_contract::DeviceTypeId,
+        collection_index: usize,
+        cx: &mut Context<Self>,
+    ) -> Result<bool, &'static str> {
+        let key =
+            layout::collection_device_key(class, type_id).ok_or("invalid device identifier")?;
+        let Some(item) = self.browser.layout.collections.get_mut(collection_index) else {
+            return Err("collection not found");
+        };
+        if let Some(pos) = item.devices.iter().position(|existing| existing == &key) {
+            item.devices.remove(pos);
+            self.sync_sidebar_preferences_and_save(cx);
+            return Ok(true);
+        }
+        if item.devices.len() >= hex_preferences::MAX_COLLECTION_DEVICES {
+            return Err("collection device limit reached");
+        }
+        item.devices.push(key);
+        self.sync_sidebar_preferences_and_save(cx);
+        Ok(true)
+    }
+
+    pub(super) fn add_plugin_to_collection(
+        &mut self,
+        module: PathBuf,
+        cid: [u8; 16],
+        collection_index: usize,
+        cx: &mut Context<Self>,
+    ) -> Result<bool, &'static str> {
+        let entry = hex_preferences::BrowserCollectionPlugin { module, cid };
+        let Some(item) = self.browser.layout.collections.get_mut(collection_index) else {
+            return Err("collection not found");
+        };
+        if item.plugins.contains(&entry) {
+            return Ok(false);
+        }
+        if item.plugins.len() >= hex_preferences::MAX_COLLECTION_DEVICES {
+            return Err("collection plugin limit reached");
+        }
+        item.plugins.push(entry);
+        self.sync_sidebar_preferences_and_save(cx);
+        Ok(true)
+    }
+
+    pub(super) fn toggle_plugin_collection(
+        &mut self,
+        module: PathBuf,
+        cid: [u8; 16],
+        collection_index: usize,
+        cx: &mut Context<Self>,
+    ) -> Result<bool, &'static str> {
+        let entry = hex_preferences::BrowserCollectionPlugin { module, cid };
+        let Some(item) = self.browser.layout.collections.get_mut(collection_index) else {
+            return Err("collection not found");
+        };
+        if let Some(pos) = item.plugins.iter().position(|existing| existing == &entry) {
+            item.plugins.remove(pos);
+            self.sync_sidebar_preferences_and_save(cx);
+            return Ok(true);
+        }
+        if item.plugins.len() >= hex_preferences::MAX_COLLECTION_DEVICES {
+            return Err("collection plugin limit reached");
+        }
+        item.plugins.push(entry);
+        self.sync_sidebar_preferences_and_save(cx);
+        Ok(true)
+    }
+
+    /// Returns `(available, missing)` counts across samples, native devices,
+    /// and scanned VST3 plugins in the collection at `index`.
+    pub(super) fn collection_item_counts(&self, index: usize) -> (usize, usize) {
+        let Some(item) = self.browser.layout.collections.get(index) else {
+            return (0, 0);
+        };
+        let (sample_avail, sample_miss) = self.browser.samples.collection_counts(&item.name);
+        let (device_avail, device_miss) = if item.devices.is_empty() {
+            (0, 0)
+        } else if let Some(Ok(catalog)) = self.browser.device_catalog.as_ref() {
+            let avail = item
+                .devices
+                .iter()
+                .filter(|key| {
+                    catalog.iter().any(|(class, entry)| {
+                        layout::collection_device_key(*class, entry.type_id).as_deref()
+                            == Some(key.as_str())
+                    })
+                })
+                .count();
+            (avail, item.devices.len().saturating_sub(avail))
+        } else {
+            (0, item.devices.len())
+        };
+        let (plugin_avail, plugin_miss) = if item.plugins.is_empty() {
+            (0, 0)
+        } else {
+            let rows = self.browser.plugins.all_rows();
+            let avail = item
+                .plugins
+                .iter()
+                .filter(|saved| {
+                    rows.iter()
+                        .any(|row| row.module == saved.module && row.cid == Some(saved.cid))
+                })
+                .count();
+            (avail, item.plugins.len().saturating_sub(avail))
+        };
+        (
+            sample_avail + device_avail + plugin_avail,
+            sample_miss + device_miss + plugin_miss,
+        )
+    }
+
     pub(super) fn create_browser_collection(
         &mut self,
         name: &str,
@@ -450,6 +615,8 @@ impl EditorView {
             .push(layout::CollectionItem {
                 name: normalized,
                 color,
+                devices: Vec::new(),
+                plugins: Vec::new(),
             });
         let index = self.browser.layout.collections.len() - 1;
         self.browser.samples.invalidate_visible();

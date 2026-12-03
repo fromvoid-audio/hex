@@ -286,3 +286,195 @@ fn sidebar_section_visibility_accessible_icon_picker_order_and_last_section_pers
     // Keep compiler happy about editor binding used earlier.
     let _ = editor;
 }
+
+fn settle_browser_window(editor: &gpui::Entity<EditorView>, visual: &mut VisualTestContext) {
+    let deadline = crate::test_wait::hang_deadline();
+    loop {
+        visual.run_until_parked();
+        let ready = editor.update(visual, |view, cx| {
+            view.tick(cx);
+            view.state.is_some()
+                && !view.browser.preferences_loading
+                && !view.browser.places_save_in_flight
+                && view.browser.pending_places_save.is_none()
+        });
+        if ready {
+            return;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "browser window did not settle"
+        );
+        std::thread::yield_now();
+    }
+}
+
+#[gpui::test]
+fn drag_dropping_samples_and_devices_onto_collection_adds_displays_and_persists(
+    cx: &mut TestAppContext,
+) {
+    cx.update(crate::editor::bind_editor_keys);
+    let dir = PreferencesTestDirectory::new();
+    let config = dir.0.join("browser.json");
+    let recent = dir.0.join("recent.json");
+    let samples = dir.0.join("icon-home").join("Music");
+    std::fs::create_dir_all(&samples).unwrap();
+    let kick = samples.join("kick.wav");
+    std::fs::write(&kick, minimal_wav()).unwrap();
+
+    let (handle, editor) = place_icon_preferences_window(cx, &dir, &config, &recent);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    settle_browser_window(&editor, &mut visual);
+
+    // 1. Load sample catalog and place listing, then drag `kick.wav` onto collection 0 (`favorites`).
+    let catalog = scan_samples(std::slice::from_ref(&samples)).catalog;
+    let listing = hex_library::scan_directory(&samples).unwrap();
+    let kick_index = listing
+        .entries
+        .iter()
+        .position(|entry| entry.path == kick)
+        .expect("kick in listing");
+    editor.update(&mut visual, |view, cx| {
+        view.browser.directory = samples.clone();
+        view.browser.listing = Some(listing);
+        view.browser.section = BrowserSection::Place(samples.clone());
+        view.browser.samples.replace(catalog);
+        view.browser.samples.invalidate_listing();
+        cx.notify();
+    });
+    visual.run_until_parked();
+
+    let entry_selector: &'static str =
+        Box::leak(format!("browser-entry-{kick_index}").into_boxed_str());
+    let sample_row = visual
+        .debug_bounds(entry_selector)
+        .expect("rendered sample row");
+    let fav_row = visual
+        .debug_bounds("browser-collection-0")
+        .expect("favorites collection row");
+    let start = sample_row.center();
+    let target = fav_row.center();
+    visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(
+        start + gpui::point(px(12.0), px(0.0)),
+        Some(MouseButton::Left),
+        Modifiers::default(),
+    );
+    visual.simulate_mouse_move(target, Some(MouseButton::Left), Modifiers::default());
+    visual.simulate_mouse_up(target, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+
+    editor.read_with(&visual, |view, _| {
+        assert!(view.browser.active_audio_drag.is_none());
+        assert_eq!(view.collection_item_counts(0), (1, 0));
+        assert_eq!(view.status.as_str(), "added to favorites");
+    });
+
+    // Dropping the same sample again is idempotent.
+    let sample_row = visual.debug_bounds(entry_selector).unwrap();
+    let fav_row = visual.debug_bounds("browser-collection-0").unwrap();
+    let start = sample_row.center();
+    let target = fav_row.center();
+    visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(
+        start + gpui::point(px(12.0), px(0.0)),
+        Some(MouseButton::Left),
+        Modifiers::default(),
+    );
+    visual.simulate_mouse_move(target, Some(MouseButton::Left), Modifiers::default());
+    visual.simulate_mouse_up(target, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(view.collection_item_counts(0), (1, 0));
+        assert_eq!(view.status.as_str(), "already in favorites");
+    });
+
+    // 2. Switch to Devices and drag the first native device onto collection 0 (`favorites`).
+    editor.update(&mut visual, |view, cx| {
+        view.select_browser_source(BrowserSection::Instruments, cx);
+        cx.notify();
+    });
+    visual.run_until_parked();
+
+    let (first_class, first_entry) = editor.read_with(&visual, |view, cx| {
+        view.browser_visible_devices(cx)
+            .into_iter()
+            .next()
+            .expect("at least one native browser device")
+    });
+    let class_label = match first_class {
+        hex_engine::NativeDeviceClass::MidiProcessor => "midi",
+        hex_engine::NativeDeviceClass::Instrument => "instrument",
+        hex_engine::NativeDeviceClass::Effect => "effect",
+    };
+    let device_selector: &'static str = Box::leak(
+        format!(
+            "browser-device-{class_label}-{}",
+            first_entry.type_id.as_str().unwrap()
+        )
+        .into_boxed_str(),
+    );
+    let device_row = visual
+        .debug_bounds(device_selector)
+        .expect("rendered browser device row");
+    let fav_row = visual.debug_bounds("browser-collection-0").unwrap();
+    let start = device_row.center();
+    let target = fav_row.center();
+    visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(
+        start + gpui::point(px(12.0), px(0.0)),
+        Some(MouseButton::Left),
+        Modifiers::default(),
+    );
+    visual.simulate_mouse_move(target, Some(MouseButton::Left), Modifiers::default());
+    visual.simulate_mouse_up(target, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+
+    editor.read_with(&visual, |view, _| {
+        assert!(view.device_panel.active_native_drag.is_none());
+        assert_eq!(view.collection_item_counts(0), (2, 0));
+        assert_eq!(view.status.as_str(), "added to favorites");
+    });
+
+    // 3. Open `favorites` and verify both the sample and the device appear together.
+    let fav_row = visual.debug_bounds("browser-collection-0").unwrap();
+    visual.simulate_mouse_down(fav_row.center(), MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+
+    assert!(visual.debug_bounds("browser-collection-empty").is_none());
+    assert!(
+        visual.debug_bounds(device_selector).is_some(),
+        "dropped native device must render inside the collection results"
+    );
+    editor.read_with(&visual, |view, cx| {
+        let entries = view.browser_visible_entries(cx);
+        let devices = view.browser_visible_devices(cx);
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].path, kick);
+        assert_eq!(devices.len(), 1);
+        assert_eq!(devices[0].0, first_class);
+        assert_eq!(devices[0].1.type_id, first_entry.type_id);
+    });
+
+    // 4. Wait for browser.json save, then restart and verify persisted device membership renders.
+    settle_browser_window(&editor, &mut visual);
+    let (reopened_handle, reopened) = place_icon_preferences_window(cx, &dir, &config, &recent);
+    let reopened_visual = &mut VisualTestContext::from_window(reopened_handle, cx);
+    settle_browser_window(&reopened, reopened_visual);
+    reopened.update(reopened_visual, |view, cx| {
+        view.select_browser_source(BrowserSection::Collection(0), cx);
+        cx.notify();
+    });
+    reopened_visual.run_until_parked();
+    assert!(
+        reopened_visual.debug_bounds(device_selector).is_some(),
+        "persisted native device must render in collection after restart"
+    );
+    reopened.read_with(reopened_visual, |view, cx| {
+        let devices = view.browser_visible_devices(cx);
+        assert_eq!(devices.len(), 1);
+        assert_eq!(devices[0].0, first_class);
+        assert_eq!(devices[0].1.type_id, first_entry.type_id);
+    });
+}

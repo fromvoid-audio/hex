@@ -13,7 +13,9 @@ use std::{
 
 pub const MAX_USER_PLACES: usize = 14;
 pub const MAX_BROWSER_COLLECTIONS: usize = 32;
+pub const MAX_COLLECTION_DEVICES: usize = 512;
 pub const MAX_COLLECTION_NAME_BYTES: usize = 64;
+const MAX_COLLECTION_DEVICE_KEY_BYTES: usize = 128;
 pub const MIN_SIDEBAR_WIDTH: u32 = 23;
 pub const MAX_SIDEBAR_WIDTH: u32 = 640;
 const MAX_PLACE_ICON_ID_BYTES: usize = 64;
@@ -56,12 +58,20 @@ impl BrowserSidebarSection {
     ];
 }
 
-/// Persisted quick-collection identity and color swatch name.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+/// Persisted VST3 plugin membership inside a browser quick collection.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct BrowserCollectionPlugin {
+    pub module: PathBuf,
+    pub cid: [u8; 16],
+}
+
+/// Persisted quick-collection identity, color swatch name, and non-sample members.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BrowserCollectionPreference {
     pub name: String,
     pub color: String,
+    pub devices: Vec<String>,
+    pub plugins: Vec<BrowserCollectionPlugin>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -433,9 +443,94 @@ fn validate_collections(
                 "duplicate browser collection name".into(),
             ));
         }
-        out.push(BrowserCollectionPreference { name, color });
+        if item.devices.len() > MAX_COLLECTION_DEVICES {
+            return Err(PreferencesError::InvalidDocument(
+                "too many devices in browser collection".into(),
+            ));
+        }
+        let mut seen_devices = HashSet::new();
+        let mut devices = Vec::with_capacity(item.devices.len());
+        for raw in item.devices {
+            let key = raw.trim().to_owned();
+            if key.is_empty()
+                || key.len() > MAX_COLLECTION_DEVICE_KEY_BYTES
+                || key.chars().any(char::is_control)
+            {
+                return Err(PreferencesError::InvalidDocument(
+                    "invalid browser collection device id".into(),
+                ));
+            }
+            if seen_devices.insert(key.clone()) {
+                devices.push(key);
+            }
+        }
+        if item.plugins.len() > MAX_COLLECTION_DEVICES {
+            return Err(PreferencesError::InvalidDocument(
+                "too many plugins in browser collection".into(),
+            ));
+        }
+        let mut seen_plugins = HashSet::new();
+        let mut plugins = Vec::with_capacity(item.plugins.len());
+        for plugin in item.plugins {
+            validate_saved_path(&plugin.module)?;
+            if seen_plugins.insert(plugin.clone()) {
+                plugins.push(plugin);
+            }
+        }
+        out.push(BrowserCollectionPreference {
+            name,
+            color,
+            devices,
+            plugins,
+        });
     }
     Ok(out)
+}
+
+fn encode_cid_hex(cid: [u8; 16]) -> String {
+    let mut out = String::with_capacity(32);
+    for byte in cid {
+        use std::fmt::Write;
+        let _ = write!(&mut out, "{byte:02x}");
+    }
+    out
+}
+
+fn decode_cid_hex(raw: &str) -> Result<[u8; 16], PreferencesError> {
+    let bytes = raw.as_bytes();
+    if bytes.len() != 32 {
+        return Err(PreferencesError::InvalidDocument(
+            "invalid browser collection plugin cid".into(),
+        ));
+    }
+    let mut cid = [0u8; 16];
+    for (slot, pair) in cid.iter_mut().zip(bytes.chunks_exact(2)) {
+        let text = std::str::from_utf8(pair).map_err(|_| {
+            PreferencesError::InvalidDocument("invalid browser collection plugin cid".into())
+        })?;
+        *slot = u8::from_str_radix(text, 16).map_err(|_| {
+            PreferencesError::InvalidDocument("invalid browser collection plugin cid".into())
+        })?;
+    }
+    Ok(cid)
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StoredCollectionPlugin {
+    module: StoredPath,
+    cid: String,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StoredCollectionPreference {
+    name: String,
+    color: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    devices: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    plugins: Vec<StoredCollectionPlugin>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -456,7 +551,7 @@ struct Document {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     sidebar_order: Vec<BrowserSidebarSection>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    collections: Option<Vec<BrowserCollectionPreference>>,
+    collections: Option<Vec<StoredCollectionPreference>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     sidebar_width: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -606,7 +701,33 @@ pub fn load(path: &Path) -> Result<BrowserPlaces, PreferencesError> {
             ));
         }
         places.set_sidebar_order(document.sidebar_order)?;
-        places.set_collections(document.collections)?;
+        let decoded_collections = document
+            .collections
+            .map(|items| {
+                items
+                    .into_iter()
+                    .map(|item| {
+                        let plugins = item
+                            .plugins
+                            .into_iter()
+                            .map(|plugin| {
+                                Ok(BrowserCollectionPlugin {
+                                    module: plugin.module.into_path()?,
+                                    cid: decode_cid_hex(&plugin.cid)?,
+                                })
+                            })
+                            .collect::<Result<Vec<_>, PreferencesError>>()?;
+                        Ok(BrowserCollectionPreference {
+                            name: item.name,
+                            color: item.color,
+                            devices: item.devices,
+                            plugins,
+                        })
+                    })
+                    .collect::<Result<Vec<_>, PreferencesError>>()
+            })
+            .transpose()?;
+        places.set_collections(decoded_collections)?;
         places.set_sidebar_width(document.sidebar_width)?;
         places.set_tags_visible(document.tags_visible);
         Ok(places)
@@ -655,6 +776,30 @@ pub fn save(path: &Path, places: &BrowserPlaces) -> Result<(), PreferencesError>
         .collections
         .clone()
         .map(validate_collections)
+        .transpose()?
+        .map(|items| {
+            items
+                .into_iter()
+                .map(|item| {
+                    let plugins = item
+                        .plugins
+                        .into_iter()
+                        .map(|plugin| {
+                            Ok(StoredCollectionPlugin {
+                                module: StoredPath::from_path(&plugin.module)?,
+                                cid: encode_cid_hex(plugin.cid),
+                            })
+                        })
+                        .collect::<Result<Vec<_>, PreferencesError>>()?;
+                    Ok(StoredCollectionPreference {
+                        name: item.name,
+                        color: item.color,
+                        devices: item.devices,
+                        plugins,
+                    })
+                })
+                .collect::<Result<Vec<_>, PreferencesError>>()
+        })
         .transpose()?;
     let sidebar_sections = places
         .sidebar_sections
@@ -1108,15 +1253,36 @@ mod tests {
                 BrowserSidebarSection::Projects,
             ])
             .unwrap();
+        let vst_path = directory.0.join("MyPlugin.vst3");
+        let cid = [
+            0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 0xfe, 0xdc, 0xba, 0x98, 0x76, 0x54,
+            0x32, 0x10,
+        ];
         places
             .set_collections(Some(vec![
                 BrowserCollectionPreference {
                     name: "  Drums ".into(),
                     color: "Amber".into(),
+                    devices: vec![
+                        "instrument:hex.synth.basic".into(),
+                        "instrument:hex.synth.basic".into(),
+                    ],
+                    plugins: vec![
+                        BrowserCollectionPlugin {
+                            module: vst_path.clone(),
+                            cid,
+                        },
+                        BrowserCollectionPlugin {
+                            module: vst_path.clone(),
+                            cid,
+                        },
+                    ],
                 },
                 BrowserCollectionPreference {
                     name: "synths".into(),
                     color: "cyan".into(),
+                    devices: Vec::new(),
+                    plugins: Vec::new(),
                 },
             ]))
             .unwrap();
@@ -1141,10 +1307,17 @@ mod tests {
                     BrowserCollectionPreference {
                         name: "drums".into(),
                         color: "amber".into(),
+                        devices: vec!["instrument:hex.synth.basic".into()],
+                        plugins: vec![BrowserCollectionPlugin {
+                            module: vst_path,
+                            cid,
+                        }],
                     },
                     BrowserCollectionPreference {
                         name: "synths".into(),
                         color: "cyan".into(),
+                        devices: Vec::new(),
+                        plugins: Vec::new(),
                     },
                 ]
                 .as_slice()
@@ -1152,6 +1325,28 @@ mod tests {
         );
         assert_eq!(loaded.sidebar_width(), Some(148));
         assert_eq!(loaded.tags_visible(), Some(false));
+
+        // Older collection entries without `devices`/`plugins` still load cleanly.
+        let legacy = serde_json::json!({
+            "version": 1,
+            "additional_places": [],
+            "collections": [{"name": "legacy", "color": "blue"}]
+        });
+        let legacy_path = directory.0.join("legacy-browser.json");
+        fs::write(&legacy_path, serde_json::to_vec(&legacy).unwrap()).unwrap();
+        let legacy_loaded = load(&legacy_path).unwrap();
+        assert_eq!(
+            legacy_loaded.collections(),
+            Some(
+                [BrowserCollectionPreference {
+                    name: "legacy".into(),
+                    color: "blue".into(),
+                    devices: Vec::new(),
+                    plugins: Vec::new(),
+                }]
+                .as_slice()
+            )
+        );
 
         // Hiding the last remaining visible section is refused.
         let mut guarded = BrowserPlaces::default();
@@ -1209,7 +1404,29 @@ mod tests {
             "additional_places": [],
             "sidebar_width": 5
         });
-        for doc in [all_hidden, dup_collection, bad_color, bad_order, bad_width] {
+        let bad_device = serde_json::json!({
+            "version": 1,
+            "additional_places": [],
+            "collections": [{"name": "drums", "color": "red", "devices": ["   "]}]
+        });
+        let bad_plugin_cid = serde_json::json!({
+            "version": 1,
+            "additional_places": [],
+            "collections": [{
+                "name": "drums",
+                "color": "red",
+                "plugins": [{"module": {"utf8": "/tmp/a.vst3"}, "cid": "not-hex"}]
+            }]
+        });
+        for doc in [
+            all_hidden,
+            dup_collection,
+            bad_color,
+            bad_order,
+            bad_width,
+            bad_device,
+            bad_plugin_cid,
+        ] {
             let bytes = serde_json::to_vec(&doc).unwrap();
             fs::write(&config, &bytes).unwrap();
             assert!(load(&config).is_err());

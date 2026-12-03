@@ -204,19 +204,40 @@ impl EditorView {
             .min_h_0()
             .overflow_y_scroll();
         if !self.browser.layout.collections.is_empty() {
+            let selected_item = self.browser_selected_item(cx);
+            let target_device = match selected_item {
+                Some(BrowserItemKey::Device(class, type_id)) => Some((class, type_id)),
+                _ => None,
+            };
+            let target_plugin = match selected_item {
+                Some(BrowserItemKey::Plugin(module, Some(cid))) => Some((module, cid)),
+                _ => None,
+            };
             let mut col_section = browser_divider().child(browser_heading("collections"));
             for (idx, item) in self.browser.layout.collections.iter().enumerate() {
                 let col_name = item.name.clone();
                 let col_color = item.color;
-                let assigned = target_path.as_deref().is_some_and(|path| {
+                let assigned = if let Some(path) = target_path.as_deref() {
                     self.browser
                         .samples
                         .catalog
                         .collection_members(&col_name)
                         .is_some_and(|members| members.contains(path))
-                });
+                } else if let Some((class, type_id)) = target_device {
+                    collection_device_key(class, type_id)
+                        .is_some_and(|key| item.devices.contains(&key))
+                } else if let Some((ref module, cid)) = target_plugin {
+                    item.plugins
+                        .iter()
+                        .any(|saved| &saved.module == module && saved.cid == cid)
+                } else {
+                    false
+                };
                 let path_for_click = target_path.clone();
-                let enabled = path_for_click.is_some();
+                let plugin_for_click = target_plugin.clone();
+                let enabled = path_for_click.is_some()
+                    || target_device.is_some()
+                    || plugin_for_click.is_some();
                 let label = format!("{} {col_name}", if assigned { "☑" } else { "☐" });
                 col_section = col_section.child(
                     div()
@@ -244,10 +265,16 @@ impl EditorView {
                             cx.listener(move |view, _, window, cx| {
                                 window.prevent_default();
                                 cx.stop_propagation();
-                                if let Some(ref path) = path_for_click
-                                    && let Err(err) =
-                                        view.toggle_sample_collection(path, &col_name, cx)
-                                {
+                                let outcome = if let Some(ref path) = path_for_click {
+                                    view.toggle_sample_collection(path, &col_name, cx)
+                                } else if let Some((class, type_id)) = target_device {
+                                    view.toggle_device_collection(class, type_id, idx, cx)
+                                } else if let Some((ref module, cid)) = plugin_for_click {
+                                    view.toggle_plugin_collection(module.clone(), cid, idx, cx)
+                                } else {
+                                    Ok(false)
+                                };
+                                if let Err(err) = outcome {
                                     view.browser.layout.mini_tag_error = Some(err.into());
                                 }
                                 cx.notify();
