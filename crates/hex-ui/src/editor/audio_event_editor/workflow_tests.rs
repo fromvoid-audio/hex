@@ -3243,7 +3243,7 @@ fn held_f_keeps_authored_fade_knots_aligned_in_an_offset_loop(cx: &mut TestAppCo
 }
 
 #[gpui::test]
-fn cmd_f_fits_the_focused_event_selection_without_opening_browser(cx: &mut TestAppContext) {
+fn cmd_alt_f_fits_the_focused_event_selection_and_cmd_f_always_searches(cx: &mut TestAppContext) {
     let (_files, mut visual, editor, clip) = open(cx);
     editor.update(&mut visual, |v, _| {
         v.audio_detail.event.grid = SnapGrid::Off
@@ -3256,7 +3256,28 @@ fn cmd_f_fits_the_focused_event_selection_without_opening_browser(cx: &mut TestA
         assert!(end > 0 && end < 96_000);
         (start, end, v.state.as_ref().unwrap().project.snapshot())
     });
+    // Global Cmd+F always opens browser search even when an audio-event selection is active.
     visual.simulate_keystrokes("cmd-f");
+    visual.run_until_parked();
+    visual.update(|window, cx| {
+        assert!(
+            editor
+                .read(cx)
+                .browser
+                .search
+                .read(cx)
+                .focus_handle()
+                .is_focused(window),
+            "cmd-f must focus browser search from audio event selection"
+        );
+    });
+    editor.read_with(&visual, |v, _| {
+        assert!(v.test_probes.last_enqueued_edit.is_none());
+        assert_eq!(v.state.as_ref().unwrap().project.snapshot(), before);
+    });
+    visual.update(|window, cx| editor.read(cx).audio_detail.focus.focus(window));
+    visual.run_until_parked();
+    visual.simulate_keystrokes("cmd-alt-f");
     editor.read_with(&visual, |v, _| assert!(matches!(v.test_probes.last_enqueued_edit,
         Some(Command::CreateAudioEventFades { clip: id, start: a, end: b }) if id == clip && (a,b) == (start,end))));
     for _ in 0..3 {

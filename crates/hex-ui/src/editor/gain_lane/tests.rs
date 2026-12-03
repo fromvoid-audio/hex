@@ -399,7 +399,7 @@ pub(in crate::editor) mod native {
     }
 
     #[gpui::test]
-    fn command_f_preserves_invalid_gain_focus_until_draft_is_cancelled(cx: &mut TestAppContext) {
+    fn command_f_cancels_invalid_gain_draft_and_focuses_search(cx: &mut TestAppContext) {
         let (handle, entity, _) = window(cx);
         let visual = &mut VisualTestContext::from_window(handle, cx);
         visual.run_until_parked();
@@ -410,24 +410,19 @@ pub(in crate::editor) mod native {
         visual.simulate_input("invalid");
         visual.simulate_keystrokes("enter");
         visual.run_until_parked();
-        let focus = visual.update(|window, cx| window.focused(cx).unwrap());
         visual.simulate_keystrokes("cmd-f");
         visual.run_until_parked();
-        visual.update(|window, _| {
-            assert!(focus.is_focused(window), "invalid gain must retain focus")
-        });
         entity.update(visual, |view, cx| {
-            assert!(view.gain_numeric_editing(cx));
-            assert!(view.error.as_ref().unwrap().contains("finish or cancel"));
+            assert!(!view.gain_numeric_editing(cx));
             assert_eq!(view.worker_requests_pending, 0);
+            assert!(view.browser.open);
         });
-        visual.simulate_keystrokes("escape cmd-f");
         visual.simulate_input("mix");
         visual.simulate_keystrokes("down escape");
         entity.read_with(visual, |view, cx| {
             assert!(
                 view.browser.search.read(cx).text().is_empty(),
-                "browser escape must resolve after cancelling gain edit"
+                "browser escape must resolve after cmd-f cancels invalid gain edit"
             )
         });
     }

@@ -32,6 +32,14 @@ impl EditorView {
         })
     }
 
+    pub(in crate::editor) fn cancel_project_tempo_draft(&mut self, cx: &mut Context<Self>) {
+        if let Some(binding) = &self.project_tempo_control
+            && binding.entity.read(cx).is_editing()
+        {
+            binding.entity.update(cx, |numeric, cx| numeric.cancel(cx));
+        }
+    }
+
     pub(super) fn project_tempo_input(&mut self, cx: &mut Context<Self>) -> Div {
         let Some(state) = self.state.as_ref() else {
             return div();

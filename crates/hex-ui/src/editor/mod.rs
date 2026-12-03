@@ -424,7 +424,7 @@ actions!(
         ToggleBrowser,
         ToggleTrackPerformance,
         SearchBrowser,
-        CreateFadesOrSearch,
+        CreateSelectionFades,
         ToggleSnapGrid,
         CoarserGrid,
         FinerGrid,

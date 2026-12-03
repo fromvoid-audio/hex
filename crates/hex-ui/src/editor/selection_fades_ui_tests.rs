@@ -50,7 +50,7 @@ fn actual_cmd_f_uses_arranger_range_before_browser_search_and_one_undo(cx: &mut 
         )
     });
     visual.simulate_mouse_move(to, MouseButton::Left, Modifiers::default());
-    visual.simulate_keystrokes("cmd-f");
+    visual.simulate_keystrokes("cmd-alt-f");
     editor.read_with(&visual, |v, _| {
         assert!(
             v.interaction.time_selection_gesture.is_some(),
@@ -69,9 +69,9 @@ fn actual_cmd_f_uses_arranger_range_before_browser_search_and_one_undo(cx: &mut 
     let range = editor.read_with(&visual, |v, _| v.normalized_time_selection().unwrap());
     assert_eq!(range.start(), 0);
     assert!(range.end() > 4_000 && range.end() < 12_000);
-    visual.simulate_keystrokes("cmd-f");
+    visual.simulate_keystrokes("cmd-alt-f");
     editor.read_with(&visual, |v, _| {
-        assert!(matches!(&v.test_probes.last_enqueued_edit, Some(Command::CreateArrangementFades { range: queued }) if queued == &range), "Command-F must dispatch the canonical fade intent");
+        assert!(matches!(&v.test_probes.last_enqueued_edit, Some(Command::CreateArrangementFades { range: queued }) if queued == &range), "Command-Option-F must dispatch the canonical fade intent");
         assert_eq!(v.state.as_ref().unwrap().project.snapshot(), before);
     });
     pump(&editor, &mut visual);
@@ -193,45 +193,33 @@ fn cmd_f_respects_focused_context_and_explicit_search_intent(cx: &mut TestAppCon
         }
         visual.run_until_parked();
         editor.read_with(&visual, |v, _| {
-            if context == "header" {
-                assert!(matches!(
-                    v.test_probes.last_enqueued_edit,
-                    Some(Command::CreateArrangementFades { .. })
-                ));
-            } else {
-                assert!(
-                    v.test_probes.last_enqueued_edit.is_none(),
-                    "context {context}"
-                );
-                assert_eq!(v.state.as_ref().unwrap().project.snapshot(), before);
-            }
+            assert!(
+                v.test_probes.last_enqueued_edit.is_none(),
+                "cmd-f must always search without editing fades; context={context}"
+            );
+            assert_eq!(v.state.as_ref().unwrap().project.snapshot(), before);
         });
-        if context != "header" {
-            visual.update(|window, cx| {
-                assert!(
-                    editor
-                        .read(cx)
-                        .browser
-                        .search
-                        .read(cx)
-                        .focus_handle()
-                        .is_focused(window),
-                    "search must acquire input focus; context={context}"
-                )
-            });
-            visual.simulate_input("filter");
-            visual.run_until_parked();
-            editor.read_with(&visual, |v, cx| {
-                assert_eq!(
-                    v.browser.search.read(cx).text(),
-                    "filter",
-                    "context={context}"
-                )
-            });
-        } else {
-            pump(&editor, &mut visual);
-            editor.read_with(&visual, |v, _| assert!(v.error.is_none(), "{:?}", v.error));
-        }
+        visual.update(|window, cx| {
+            assert!(
+                editor
+                    .read(cx)
+                    .browser
+                    .search
+                    .read(cx)
+                    .focus_handle()
+                    .is_focused(window),
+                "search must acquire input focus; context={context}"
+            )
+        });
+        visual.simulate_input("filter");
+        visual.run_until_parked();
+        editor.read_with(&visual, |v, cx| {
+            assert_eq!(
+                v.browser.search.read(cx).text(),
+                "filter",
+                "context={context}"
+            )
+        });
     }
 }
 

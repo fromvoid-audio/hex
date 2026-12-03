@@ -56,36 +56,61 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.gain_numeric_editing(cx) {
-            self.error = Some(GAIN_SEARCH_ERROR.into());
-            cx.notify();
-            return;
+        if self.settings.changelog.is_open() {
+            self.close_changelog(window, cx);
         }
-        if self
-            .error
-            .as_ref()
-            .is_some_and(|error| error.as_ref() == GAIN_SEARCH_ERROR)
-        {
-            self.error = None;
+        if self.settings.issue_report.is_open() {
+            self.close_issue_report(window, cx);
         }
-        if !super::super::device_panel::finalize_controls(self, cx) {
-            cx.notify();
-            return;
-        }
-        if self.clip_name_edit.is_some() {
-            self.finish_clip_name(true, window, cx);
+        if self.settings.tuning.open {
+            self.close_tuning(window, cx);
         }
         if self.settings.theme.open {
             self.cancel_theme_settings(window, cx);
-            if self.settings.theme.open {
-                return;
-            }
+        }
+        if super::super::device_panel::picker_is_open(self) {
+            super::super::device_panel::close_picker(self, window, cx);
+        }
+        if super::super::device_panel::source_naming(self) {
+            super::super::device_panel::cancel_source_name(self, window, cx);
         }
         if self.context_menu.is_some() {
             self.dismiss_context_menu(window, cx);
         }
         if self.controller_input_is_open() {
             self.close_controller_input_menu(window, cx);
+        }
+        self.session_grid.send_menu_track = None;
+        self.track_io.menu = None;
+        if self.gain_numeric_editing(cx) {
+            self.cancel_gain_draft(cx);
+        }
+        self.cancel_project_tempo_draft(cx);
+        self.cancel_sample_bpm_draft(cx);
+        super::super::device_panel::finalize_or_cancel_controls(self, cx);
+        if self.track_name.is_editing() {
+            self.finish_track_name(true, window, cx);
+            if self.track_name.is_editing() {
+                self.finish_track_name(false, window, cx);
+            }
+        }
+        if self.locators.naming() {
+            self.finish_locator_name(true, window, cx);
+            if self.locators.naming() {
+                self.finish_locator_name(false, window, cx);
+            }
+        }
+        if self.sections.naming() {
+            self.section_name_finish(true, window, cx);
+            if self.sections.naming() {
+                self.section_name_finish(false, window, cx);
+            }
+        }
+        if self.clip_name_edit.is_some() {
+            self.finish_clip_name(true, window, cx);
+            if self.clip_name_edit.is_some() {
+                self.finish_clip_name(false, window, cx);
+            }
         }
         self.browser.open = true;
         self.select_browser_source(BrowserSection::All, cx);

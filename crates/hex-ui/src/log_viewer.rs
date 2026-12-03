@@ -68,6 +68,11 @@ impl gpui::Global for LogInputBindings {}
 pub(crate) fn open(path: PathBuf, cx: &mut App) -> Result<(), String> {
     if cx.try_global::<LogInputBindings>().is_none() {
         hex_widgets::bind_text_input_keys(cx);
+        cx.bind_keys([gpui::KeyBinding::new(
+            "cmd-f",
+            crate::editor::SearchBrowser,
+            None,
+        )]);
         cx.set_global(LogInputBindings);
     }
     let bounds = Bounds::centered(None, size(px(1000.0), px(650.0)), cx);
@@ -88,7 +93,7 @@ pub(crate) fn open(path: PathBuf, cx: &mut App) -> Result<(), String> {
     .map_err(|error| format!("could not open log viewer: {error}"))
 }
 
-struct Viewer {
+pub(crate) struct Viewer {
     path: PathBuf,
     sessions: Vec<PathBuf>,
     snapshot: Option<Arc<LogSnapshot>>,
@@ -114,6 +119,13 @@ struct Viewer {
     scrollbar: scrollbar::State,
 }
 impl Viewer {
+    pub(crate) fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.query.update(cx, |input, cx| {
+            input.focus_and_select_all(window, cx);
+        });
+        cx.notify();
+    }
+
     fn new(path: PathBuf, cx: &mut Context<Self>) -> Self {
         let query = cx.new(|cx| {
             TextInput::new(
@@ -666,6 +678,12 @@ impl Render for Viewer {
             .size_full()
             .flex()
             .flex_col()
+            .capture_action(
+                cx.listener(|view, _: &crate::editor::SearchBrowser, window, cx| {
+                    view.focus_search(window, cx);
+                    cx.stop_propagation();
+                }),
+            )
             .font_family(theme::FONT_FAMILY)
             .text_size(px(11.0))
             .text_color(rgb(theme::color(theme::PaletteRole::Text)))
