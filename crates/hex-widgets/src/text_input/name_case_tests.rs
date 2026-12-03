@@ -288,6 +288,39 @@ fn name_case_double_click_and_composition_keep_raw_unicode_selection(cx: &mut Te
 }
 
 #[gpui::test]
+fn native_search_edits_keep_committed_and_marked_text_single_line(cx: &mut TestAppContext) {
+    let (handle, input, _) = capture_fixture(cx, TextInputKind::Search);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.update(|window, cx| {
+        input.update(cx, |input, cx| {
+            input.select_all_text(cx);
+            input.replace_text_in_range(None, "A\r\nB", window, cx);
+            assert_eq!(input.text(), "a  b");
+            input.select_all_text(cx);
+            cx.write_to_clipboard(ClipboardItem::new_string("A\r\nB".to_owned()));
+            input.paste(&TextPaste, window, cx);
+            assert_eq!(input.text(), "a  b");
+            input.replace_and_mark_text_in_range(Some(1..3), "İ", Some(0..1), window, cx);
+            for invalid in ["X\rY", "X\nY"] {
+                input.replace_and_mark_text_in_range(None, invalid, Some(0..1), window, cx);
+                assert_eq!(input.text(), "ai\u{307}b");
+                assert_eq!(input.marked_text_range(window, cx), Some(1..3));
+                assert_eq!(
+                    input.selected_text_range(false, window, cx).unwrap().range,
+                    1..3
+                );
+            }
+            input.replace_text_in_range(None, "🎹", window, cx);
+        });
+    });
+    visual.run_until_parked();
+    input.read_with(&visual, |input, _| {
+        assert_eq!(input.text(), "a🎹b");
+        assert_eq!(input.painted_text(), Some("a🎹b"));
+    });
+}
+
+#[gpui::test]
 fn search_limits_invalid_ranges_and_disabled_input_preserve_text(cx: &mut TestAppContext) {
     cx.update(super::bind_text_input_keys);
     let handle = cx.add_window(|window, cx| {
