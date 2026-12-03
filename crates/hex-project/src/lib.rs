@@ -1150,6 +1150,25 @@ impl Project {
         self.assets.get(&id)
     }
 
+    /// Relocate media in a document image. Only paths change, so asset
+    /// identities, source facts, and offline status remain valid.
+    pub fn with_asset_paths(
+        mut self,
+        paths: impl IntoIterator<Item = (AssetId, PathBuf)>,
+    ) -> Result<Self, Invalid> {
+        for (id, path) in paths {
+            if path.as_os_str().is_empty() {
+                return Err(Invalid("media needs a path"));
+            }
+            let asset = self
+                .assets
+                .get_mut(&id)
+                .ok_or(Invalid("media path refers to an unknown asset"))?;
+            asset.path = path;
+        }
+        Ok(self)
+    }
+
     /// Whether the asset's media was missing at open; its clips play silence.
     pub fn asset_offline(&self, id: AssetId) -> bool {
         self.offline_assets.contains(&id)
