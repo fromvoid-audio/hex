@@ -268,7 +268,22 @@ fn isolated_source(
             .devices
             .get_mut(source.instrument_index)
             .ok_or("clip instrument no longer exists")?;
-        *definition = instrument.clone();
+        // The track projection omits the instrument's authored lanes.
+        // Normalize its trims without discarding source-owned synthesis.
+        definition.state = instrument.state.clone();
+        definition.comparison = instrument.comparison.clone();
+        definition.automation.retain(|lane| !lane.target.is_host());
+        // Host gains are applied by the live slot after conversion.
+        let host_gain = |route: &hex_project::DeviceModulationRoute| matches!(route.destination, hex_project::ModulationDestination::Device { target, .. } if target.is_host());
+        if definition.modulation.routes().iter().any(host_gain) {
+            let mut routes = definition.modulation.routes().to_vec();
+            routes.retain(|route| !host_gain(route));
+            definition.modulation = hex_project::DeviceModulation::new(
+                definition.modulation.sources().to_vec(),
+                routes,
+            )
+            .map_err(|error| error.to_string())?;
+        }
     }
     track.instrument_position = track.instrument.as_ref().map(|_| 0);
     track.gain = 1.0;

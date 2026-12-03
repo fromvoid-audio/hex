@@ -648,3 +648,53 @@ fn shared_contributor_conversion_renders_its_notes_without_moving_the_receiver()
     expected_song.next_id = restored.next_id;
     assert_eq!(restored, expected_song);
 }
+
+#[test]
+fn clip_conversion_prints_instrument_parameter_automation() {
+    let folder = Folder::new();
+    let (mut session, track, clip) = fixture();
+    let device = session
+        .project()
+        .track(track)
+        .unwrap()
+        .instrument()
+        .unwrap()
+        .id();
+    let state = hex_engine::default_native_device_state_for_class(
+        hex_engine::NativeDeviceClass::Instrument,
+        hex_lattice_contract::DeviceTypeId::from_static("hex.instrument.fm4"),
+    )
+    .unwrap();
+    session
+        .command(Command::ReplaceDeviceState { device, state })
+        .unwrap();
+    session
+        .command(Command::ReplaceDeviceAutomation {
+            device,
+            parameter: hex_lattice_contract::ParameterId::from_static(29), // FM4 carrier 1
+            points: vec![hex_project::AutomationPoint {
+                beat: BeatTime::ZERO,
+                value: hex_project::AutomationValue::new(0.37).unwrap(),
+                outgoing: hex_project::AutomationInterpolation::Step,
+            }],
+        })
+        .unwrap();
+    let (start, frames) = session.project().midi_bounce_range(clip).unwrap();
+    let before = session.compile_prepared_revision(None).unwrap();
+    let expected = pcm(Arc::clone(&before), (start + frames) as usize);
+    let (_, after) = session
+        .bounce_midi_clip(clip, &folder.0, Some(&before))
+        .unwrap();
+    let actual = pcm(after, expected.len());
+    let error = actual
+        .iter()
+        .flatten()
+        .zip(expected.iter().flatten())
+        .map(|(a, b)| (a - b).abs())
+        .fold(0.0_f32, f32::max);
+    assert!(expected.iter().flatten().any(|s| s.abs() > 0.001));
+    assert!(
+        error < 1e-6,
+        "automated instrument conversion changed PCM: {error}"
+    );
+}
