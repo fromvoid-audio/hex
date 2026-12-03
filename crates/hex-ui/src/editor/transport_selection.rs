@@ -74,6 +74,8 @@ impl EditorView {
             .is_some_and(|status| status.playing.load(std::sync::atomic::Ordering::Acquire));
         if self.settings.playback.pending.take().is_some()
             || self.audio_pub.deferred_toggle_play.take().is_some()
+            || (self.audio_pub.stopped_playback_restore.is_some()
+                && self.audio_pub.deferred_play.take().is_some())
         {
             self.status = "playback start cancelled".into();
             if self.desired_playing(device_playing) {

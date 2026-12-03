@@ -810,7 +810,7 @@ impl EditorView {
                 .as_ref()
                 .and_then(|audio| audio.control.output_identity())
                 != Some(output)
-            || !self.has_resident_vst3()
+            || (!self.has_resident_vst3() && !self.has_live_vst3_for_restore())
         {
             self.audio_pub.stopped_playback_restore = None;
             return true;
