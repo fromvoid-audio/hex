@@ -405,4 +405,32 @@ fn off_grid_group_events_preserve_their_retained_source_spans() {
             converted
         );
     }
+    editor
+        .execute(Command::EditAudioEvents {
+            clip: group,
+            operation: hex_project::AudioEventEdit::Move {
+                event: 2,
+                start: 49_997,
+            },
+        })
+        .unwrap();
+    let converted = editor.project().at_sample_rate(24_000).unwrap();
+    let group = converted.clip(group).unwrap();
+    let events = &group
+        .audio_edit()
+        .unwrap()
+        .domain
+        .events
+        .as_ref()
+        .unwrap()
+        .events;
+    assert_eq!(events[1].start, 24_999);
+    for (event, root) in events.iter().zip(group.retained_audio_roots()) {
+        assert_eq!(event.source_start, 0);
+        assert!(event.end - event.start <= root.clip.duration());
+    }
+    assert_eq!(
+        Project::from_snapshot(converted.snapshot()).unwrap(),
+        converted
+    );
 }
