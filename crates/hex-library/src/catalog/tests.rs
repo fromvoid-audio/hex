@@ -603,6 +603,30 @@ fn candidates_rank_fingerprint_then_name_and_size_then_name() {
 }
 
 #[test]
+fn relocating_into_a_nested_path_preserves_both_original_sample_records() {
+    let fixture = Fixture::new();
+    let old = fixture.0.join("samples");
+    let new = old.join("z");
+    let first = old.join("kick.wav");
+    let second = new.join("kick.wav");
+    let moved_second = new.join("z/kick.wav");
+    write(&first, &minimal_wav(44_100, 1, 16, 10));
+    write(&second, &minimal_wav(48_000, 2, 24, 20));
+    let mut catalog = scan_samples(std::slice::from_ref(&old)).catalog;
+    let first_record = *catalog.record(&first).unwrap();
+    let second_record = *catalog.record(&second).unwrap();
+    assert_ne!(first_record.fingerprint, second_record.fingerprint);
+
+    catalog.relocate_root(&old, &new);
+    assert_eq!(catalog.record(&second), Some(&first_record));
+    assert_eq!(catalog.record(&moved_second), Some(&second_record));
+    assert!(catalog.record(&first).is_none());
+    let path = fixture.0.join("relocated.db");
+    catalog.save(&path).unwrap();
+    assert_eq!(SampleCatalog::load(&path).unwrap(), catalog);
+}
+
+#[test]
 fn relocating_a_root_remaps_records_by_relative_path_for_incremental_reuse() {
     let fixture = Fixture::new();
     let old_root = fixture.0.join("old");
