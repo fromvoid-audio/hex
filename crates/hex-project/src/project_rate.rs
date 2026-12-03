@@ -246,6 +246,28 @@ impl RateChange<'_> {
             if let Some(view) = &mut edit.content_view {
                 self.directed_view(view, old_start, start)?;
                 edit.sync_content_length()?;
+            } else if let Some(placement) = &mut edit.placement {
+                placement.outer_length = AudioDomainClock::Frames(clip.duration);
+            } else {
+                // Unslipped splits share a processing root. Round each cut
+                // on the timeline, then express it relative to that root.
+                let root = self.signed_frame(i128::from(old_start) - i128::from(origin));
+                let relative = |frame: u64| {
+                    u64::try_from(i128::from(frame) - root)
+                        .map_err(|_| Invalid("projected audio crop exceeds the frame range"))
+                };
+                edit.view_start = relative(start)?;
+                edit.view_end = relative(end)?.min(edit.domain.clock.length());
+                let readable = span(edit.view_start, edit.view_end)?;
+                if readable < clip.duration {
+                    // The media root can round one frame shorter than the
+                    // gate. Keep the gate with a finite read and silent tail.
+                    edit.placement = Some(AudioViewPlacement {
+                        mode: crate::AudioViewMode::Once,
+                        outer_length: AudioDomainClock::Frames(clip.duration),
+                        cycle_phase: 0,
+                    });
+                }
             }
         }
         if let AudioClipTiming::Frozen { tempo, .. } = &mut edit.timing {
