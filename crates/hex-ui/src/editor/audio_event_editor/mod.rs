@@ -378,7 +378,7 @@ impl EditorView {
         let state = self.state.as_ref()?;
         let clip = state.project.clip(self.detail_clip_id()?)?;
         let selected = self.audio_detail.event.selected?;
-        clip.editable_audio_events()
+        clip.editable_audio_events_view()
             .ok()?
             .events
             .iter()
@@ -406,7 +406,7 @@ impl EditorView {
         let Some(clip) = self.detail_clip_id().and_then(|id| state.project.clip(id)) else {
             return false;
         };
-        let Ok(events) = clip.editable_audio_events() else {
+        let Ok(events) = clip.editable_audio_events_view() else {
             return false;
         };
         let Some(event) = events.events.iter().find(|event| event.id == selected) else {
@@ -452,7 +452,7 @@ impl EditorView {
         let Some(clip) = self.detail_clip_id().and_then(|id| state.project.clip(id)) else {
             return;
         };
-        let Ok(events) = clip.editable_audio_events() else {
+        let Ok(events) = clip.editable_audio_events_view() else {
             return;
         };
         let Some(outer) = events
@@ -603,7 +603,7 @@ impl EditorView {
             waveform: waveform_preview::Source::capture(clip, &root, state, start, end),
             root,
             length: end - start,
-            events: match source.editable_audio_events() {
+            events: match source.editable_audio_events_view() {
                 Ok(events) => events.copy_range(start, end),
                 Err(error) => {
                     self.error = Some(error.0.into());
@@ -1058,7 +1058,7 @@ impl EditorView {
         let Some(clip) = state.project.clip(clip_id) else {
             return;
         };
-        let Ok(events) = clip.editable_audio_events() else {
+        let Ok(events) = clip.editable_audio_events_view() else {
             return;
         };
         let Some(event) = events
@@ -1156,11 +1156,13 @@ impl EditorView {
         else {
             return;
         };
-        let Some(event) = source
-            .editable_audio_events()
-            .ok()
-            .and_then(|events| events.events.into_iter().find(|event| event.id == selected))
-        else {
+        let Some(event) = source.editable_audio_events_view().ok().and_then(|events| {
+            events
+                .events
+                .iter()
+                .find(|event| event.id == selected)
+                .copied()
+        }) else {
             return;
         };
         let Ok(start) = i64::try_from(event.end) else {
@@ -1189,7 +1191,7 @@ impl EditorView {
         let Some(clip) = state.project.clip(clip) else {
             return;
         };
-        let events = match clip.editable_audio_events() {
+        let events = match clip.editable_audio_events_view() {
             Ok(events) => events.copy_range(start, end),
             Err(error) => {
                 self.error = Some(error.0.into());
