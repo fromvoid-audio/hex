@@ -132,6 +132,8 @@ impl ReportOutbox {
                 && let Ok(item) = serde_json::from_slice::<OutboxItem>(&bytes)
                 && item.schema == OUTBOX_SCHEMA
                 && validate_request_id(&item.envelope.request_id).is_ok()
+                && path.file_stem().and_then(|stem| stem.to_str())
+                    == Some(item.envelope.request_id.as_str())
             {
                 items.push(item);
             }
@@ -340,6 +342,37 @@ mod tests {
         let second_pass = outbox.flush_pending(&healthy).unwrap();
         assert_eq!(second_pass.succeeded.len(), 1);
         assert!(outbox.list_pending().unwrap().is_empty());
+    }
+
+    #[test]
+    fn replay_leaves_a_misnamed_copy_alone_and_sends_the_canonical_item_once() {
+        let (dir, outbox) = temp_outbox();
+        let envelope = ReportEnvelope::with_request_id(
+            "11111111-1111-4111-8111-111111111111".into(),
+            2,
+            ReportKind::Bug,
+            "queued report".into(),
+            RuntimeSnapshot::default(),
+            None,
+        );
+        let canonical = outbox.enqueue(&envelope).unwrap();
+        let bytes = fs::read(&canonical).unwrap();
+        let misnamed = dir.path().join("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee.json");
+        fs::write(&misnamed, &bytes).unwrap();
+
+        let transport = StubTransport { fail_id: None };
+        let first = outbox.flush_pending(&transport).unwrap();
+        assert_eq!(first.succeeded.len(), 1);
+        assert_eq!(first.succeeded[0].request_id, envelope.request_id);
+        assert!(!canonical.exists());
+        assert!(
+            outbox
+                .flush_pending(&transport)
+                .unwrap()
+                .succeeded
+                .is_empty()
+        );
+        assert_eq!(fs::read(misnamed).unwrap(), bytes);
     }
 
     #[test]
