@@ -383,3 +383,110 @@ fn browser_stale_unavailable_row_click_leaves_query_focus_without_action(cx: &mu
         }
     }
 }
+
+#[gpui::test]
+fn cmd_f_works_globally_from_sibling_overlay_modals_and_unfocused_window(cx: &mut TestAppContext) {
+    cx.update(crate::editor::bind_editor_keys);
+    cx.update(crate::editor::dialogs::install_project_actions);
+    let directory = PreferencesTestDirectory::new();
+    let samples = directory.0.join("samples");
+    std::fs::create_dir_all(&samples).unwrap();
+    std::fs::write(samples.join("loop.wav"), mono_pcm_wav(24)).unwrap();
+    let mut editor_slot = None;
+    let handle = cx.add_window(|window, cx| {
+        let view = cx.new(|cx| {
+            let mut view = EditorView::new_for_test_with_browser_directory(
+                window,
+                cx,
+                Service::new(48_000, 32, 8_000_000).unwrap(),
+                &directory.0,
+            );
+            view.browser.open = false;
+            view
+        });
+        editor_slot = Some(view.clone());
+        crate::editor::playback_subviews::EditorWindowRoot::new(view, cx)
+    });
+    let editor = editor_slot.expect("editor entity");
+    let visual = &mut VisualTestContext::from_window(*handle, cx);
+    visual.run_until_parked();
+
+    let assert_cmd_f_opens_search = |visual: &mut VisualTestContext, label: &str| {
+        visual.simulate_keystrokes("cmd-f");
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            editor.read_with(cx, |view, cx| {
+                assert!(view.browser.open, "{label}: browser must open");
+                assert!(
+                    view.browser
+                        .search
+                        .read(cx)
+                        .focus_handle()
+                        .is_focused(window),
+                    "{label}: browser search must be focused"
+                );
+            });
+        });
+    };
+
+    // 1. Focus inside sibling DeviceOverlaysView (hosted under EditorWindowRoot, outside EditorView).
+    visual.update(|window, cx| {
+        window.activate_window();
+        let overlay_focus = editor
+            .read(cx)
+            .playback_subviews
+            .device_overlays_focus
+            .clone();
+        overlay_focus.focus(window);
+    });
+    visual.run_until_parked();
+    assert_cmd_f_opens_search(visual, "sibling DeviceOverlaysView");
+
+    // 2. Open Changelog modal (previously blocked cmd-f via NoAction).
+    visual.update(|window, cx| {
+        editor.update(cx, |view, cx| {
+            view.browser.open = false;
+            view.open_changelog(window, cx);
+        });
+    });
+    visual.run_until_parked();
+    assert_cmd_f_opens_search(visual, "changelog modal");
+    editor.read_with(visual, |view, _| {
+        assert!(!view.settings.changelog.is_open())
+    });
+
+    // 3. Open Issue Report modal (previously blocked cmd-f via NoAction).
+    visual.update(|window, cx| {
+        editor.update(cx, |view, cx| {
+            view.browser.open = false;
+            view.open_issue_report(window, cx);
+        });
+    });
+    visual.run_until_parked();
+    assert_cmd_f_opens_search(visual, "issue report modal");
+    editor.read_with(visual, |view, _| {
+        assert!(!view.settings.issue_report.is_open())
+    });
+
+    // 4. Open Tuning overlay.
+    visual.update(|window, cx| {
+        editor.update(cx, |view, cx| {
+            view.browser.open = false;
+            view.open_tuning(window, cx);
+        });
+    });
+    visual.run_until_parked();
+    assert_cmd_f_opens_search(visual, "tuning overlay");
+    editor.read_with(visual, |view, _| assert!(!view.settings.tuning.open));
+
+    // 5. No element focused inside the active window (window.blur()).
+    visual.update(|window, cx| {
+        editor.update(cx, |view, cx| {
+            view.browser.open = false;
+            cx.notify();
+        });
+        window.blur();
+    });
+    visual.run_until_parked();
+    assert_cmd_f_opens_search(visual, "unfocused window");
+}

@@ -74,7 +74,6 @@ const DEFAULT_PLACE_COUNT: usize = 2;
 /// Uniform virtual height, including plugin groups and history scroll restoration.
 const ROW_HEIGHT: f32 = 18.0;
 const PREVIEW_CACHE_CAPACITY: usize = 16;
-const GAIN_SEARCH_ERROR: &str = "finish or cancel the gain value edit before search";
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
 struct PreviewKey {

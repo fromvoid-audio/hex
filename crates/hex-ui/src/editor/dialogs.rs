@@ -40,7 +40,13 @@ pub(super) fn install_project_actions(cx: &mut gpui::App) {
             // root once that dispatch completes, keeping this exact window ID.
             cx.defer(move |cx| {
                 let _ = window.update(cx, |_, window, cx| {
-                    if let Some(Some(view)) = window.root::<EditorView>() {
+                    let editor = window.root::<EditorView>().flatten().or_else(|| {
+                        window
+                            .root::<super::playback_subviews::EditorWindowRoot>()
+                            .flatten()
+                            .map(|root| root.read(cx).editor_entity())
+                    });
+                    if let Some(view) = editor {
                         view.update(cx, |view, cx| {
                             let _scope = crate::diagnostics::action_scope(cx, A::name_for_type());
                             handler(view, window, cx);
@@ -51,6 +57,31 @@ pub(super) fn install_project_actions(cx: &mut gpui::App) {
             cx.stop_propagation();
         });
     }
+    cx.on_action(|_: &super::SearchBrowser, cx| {
+        let Some(window) = cx.active_window() else {
+            cx.propagate();
+            return;
+        };
+        cx.defer(move |cx| {
+            let _ = window.update(cx, |_, window, cx| {
+                if let Some(view) = window.root::<EditorView>().flatten().or_else(|| {
+                    window
+                        .root::<super::playback_subviews::EditorWindowRoot>()
+                        .flatten()
+                        .map(|root| root.read(cx).editor_entity())
+                }) {
+                    view.update(cx, |view, cx| {
+                        let _scope =
+                            crate::diagnostics::action_scope(cx, "hex_editor::SearchBrowser");
+                        view.search_browser(window, cx);
+                    });
+                } else if let Some(Some(viewer)) = window.root::<crate::log_viewer::Viewer>() {
+                    viewer.update(cx, |viewer, cx| viewer.focus_search(window, cx));
+                }
+            });
+        });
+        cx.stop_propagation();
+    });
     register::<super::NewProject>(cx, |view, window, cx| {
         view.new_project(hex_session::DocumentAudioMode::Resident, window, cx);
         cx.notify();

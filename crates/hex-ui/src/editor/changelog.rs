@@ -187,7 +187,6 @@ pub(super) fn bind_keys(cx: &mut App) {
     // remains the editor-wide transport shortcut.
     cx.bind_keys(
         [
-            "cmd-f",
             "cmd-alt-b",
             "cmd-alt-t",
             "cmd-,",

@@ -21,13 +21,12 @@ impl EditorView {
         .capture_action(
             cx.trace(|view, _: &super::super::SearchBrowser, window, cx| {
                 view.search_browser(window, cx);
+                cx.stop_propagation();
             }),
         )
         .capture_action(
-            cx.trace(|view, _: &super::super::CreateFadesOrSearch, window, cx| {
-                if !view.create_selection_fades(window, cx) {
-                    view.search_browser(window, cx);
-                }
+            cx.trace(|view, _: &super::super::CreateSelectionFades, window, cx| {
+                view.create_selection_fades(window, cx);
                 cx.notify();
             }),
         )

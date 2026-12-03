@@ -570,6 +570,14 @@ fn begin_name(
     cx.notify();
 }
 
+pub(in crate::editor) fn cancel_name(
+    view: &mut EditorView,
+    window: &mut Window,
+    cx: &mut Context<EditorView>,
+) {
+    finish_name(view, false, window, cx);
+}
+
 fn finish_name(
     view: &mut EditorView,
     commit: bool,

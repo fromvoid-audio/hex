@@ -88,7 +88,11 @@ pub(super) fn open(view: &mut EditorView, window: &mut Window, cx: &mut Context<
     view.device_panel.add_menu_open = true;
     cx.notify();
 }
-fn close(view: &mut EditorView, window: &mut Window, cx: &mut Context<EditorView>) {
+pub(in crate::editor) fn close(
+    view: &mut EditorView,
+    window: &mut Window,
+    cx: &mut Context<EditorView>,
+) {
     view.device_panel.add_menu_open = false;
     view.focus.focus(window);
     cx.notify();

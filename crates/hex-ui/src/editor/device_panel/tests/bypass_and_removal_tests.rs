@@ -871,28 +871,26 @@ fn command_f_preserves_invalid_device_draft_then_finalizes_repaired_value(cx: &m
     visual.simulate_keystrokes("cmd-f");
     visual.run_until_parked();
     visual.update(|window, cx| {
-        assert!(
-            focus.is_focused(window),
-            "invalid device draft must retain focus"
-        );
         editor.read_with(cx, |view, cx| {
-            assert!(!view.browser.open);
-            assert_eq!(view.state.as_ref().unwrap().revision, initial_revision);
+            assert!(view.browser.open);
             assert!(
-                view.error
-                    .as_ref()
-                    .unwrap()
-                    .contains("finish the device value edit")
+                view.browser
+                    .search
+                    .read(cx)
+                    .focus_handle()
+                    .is_focused(window),
+                "cmd-f must cancel invalid device draft and focus browser search"
             );
+            assert_eq!(view.state.as_ref().unwrap().revision, initial_revision);
+            assert!(view.error.is_none());
             let ParameterControl::Float { entity, .. } =
                 &view.device_panel.controls[&ParameterKey { device, parameter }]
             else {
                 panic!("numeric control")
             };
-            assert!(entity.read(cx).is_editing());
+            assert!(!entity.read(cx).is_editing());
         });
     });
-    visual.simulate_keystrokes("escape");
     enter_typed_value(&mut visual, device, parameter, "250%");
     visual.simulate_keystrokes("cmd-f");
     visual.run_until_parked();
@@ -913,7 +911,7 @@ fn command_f_preserves_invalid_device_draft_then_finalizes_repaired_value(cx: &m
 }
 
 #[gpui::test]
-fn command_f_preserves_invalid_return_send_draft(cx: &mut TestAppContext) {
+fn command_f_cancels_invalid_return_send_draft_and_focuses_search(cx: &mut TestAppContext) {
     cx.update(super::super::super::bind_editor_keys);
     cx.update(hex_widgets::bind_numeric_control_keys);
     let (service, state, track, return_track, _, _) = actor_return_utility_fixture();
@@ -940,25 +938,24 @@ fn command_f_preserves_invalid_return_send_draft(cx: &mut TestAppContext) {
     visual.simulate_mouse_up(value.center(), MouseButton::Left, Modifiers::default());
     visual.simulate_keystrokes("cmd-a");
     visual.simulate_input("7 db");
-    let focus = visual.update(|window, cx| window.focused(cx).unwrap());
     visual.simulate_keystrokes("cmd-f");
     visual.run_until_parked();
     visual.update(|window, cx| {
-        assert!(
-            focus.is_focused(window),
-            "invalid return send must retain focus"
-        );
         editor.read_with(cx, |view, cx| {
-            assert!(!view.browser.open);
-            assert_eq!(view.state.as_ref().unwrap().revision, initial_revision);
+            assert!(view.browser.open);
             assert!(
-                view.error
-                    .as_ref()
-                    .unwrap()
-                    .contains("finish the device value edit")
+                view.browser
+                    .search
+                    .read(cx)
+                    .focus_handle()
+                    .is_focused(window),
+                "cmd-f must cancel invalid return send draft and focus search"
             );
+            assert_eq!(view.state.as_ref().unwrap().revision, initial_revision);
+            assert!(view.error.is_none());
+            assert!(view.session_grid.send_menu_track.is_none());
             assert!(
-                view.device_panel.send_controls[&SendControlKey {
+                !view.device_panel.send_controls[&SendControlKey {
                     track,
                     return_track
                 }]
@@ -968,7 +965,6 @@ fn command_f_preserves_invalid_return_send_draft(cx: &mut TestAppContext) {
             );
         });
     });
-    visual.simulate_keystrokes("escape cmd-f");
     visual.simulate_input("utility");
     editor.read_with(cx, |view, cx| {
         assert_eq!(view.browser.search.read(cx).text(), "utility")

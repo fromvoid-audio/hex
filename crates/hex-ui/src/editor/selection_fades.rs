@@ -1,5 +1,6 @@
-//! Contextual Command-F dispatch. Canonical project commands own fade fitting,
-//! source-handle eligibility and atomic history; other focus retains search.
+//! Contextual Command-Option-F fade dispatch. Canonical project commands own
+//! fade fitting, source-handle eligibility and atomic history; Command-F is
+//! reserved globally for browser search.
 use super::{EditorMode, EditorView};
 use gpui::{Context, Window};
 use hex_project::Command;

@@ -31,6 +31,14 @@ impl EditorView {
                         && binding.entity.read(cx).is_editing()
                 })
     }
+
+    pub(in crate::editor) fn cancel_sample_bpm_draft(&mut self, cx: &mut Context<Self>) {
+        if let Some(binding) = &self.audio_detail.sample_bpm_control
+            && binding.entity.read(cx).is_editing()
+        {
+            binding.entity.update(cx, |numeric, cx| numeric.cancel(cx));
+        }
+    }
 }
 pub(super) fn field(view: &mut EditorView, id: ClipId, cx: &mut Context<EditorView>) -> Div {
     let Some(state) = view.state.as_ref() else {
