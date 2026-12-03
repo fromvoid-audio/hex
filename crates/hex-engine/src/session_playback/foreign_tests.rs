@@ -739,26 +739,28 @@ fn foreign_export_applies_authored_parameter_values_to_audio(linear: bool) {
 }
 
 #[test]
-fn hosted_track_batches_the_rest_of_the_callback_after_latency_preroll() {
-    for block in [32, 128, 256] {
-        let (revision, mut effect, samples) = prepared(0, false);
-        let mut runtime = SessionPlayback::new(revision).unwrap();
-        runtime.apply(SessionPlaybackCommand::Play).unwrap();
-        let mut output = vec![[0.0; 2]; block];
-        runtime
-            .render_with_foreign_processors(&mut output, None, None, None, &mut effect)
-            .unwrap();
-        let latency = effect.ring.len();
-        for (frame, actual) in output.iter().enumerate() {
-            let source = frame.checked_sub(latency).and_then(|i| samples.get(i));
-            assert_eq!(*actual, source.map_or([0.0; 2], |s| s.map(|x| x * 0.25)));
+fn hosted_track_and_main_batch_the_rest_of_the_callback_after_latency_preroll() {
+    for location in [0, 2] {
+        for block in [32, 128, 256] {
+            let (revision, mut effect, samples) = prepared(location, false);
+            let mut runtime = SessionPlayback::new(revision).unwrap();
+            runtime.apply(SessionPlaybackCommand::Play).unwrap();
+            let mut output = vec![[0.0; 2]; block];
+            runtime
+                .render_with_foreign_processors(&mut output, None, None, None, &mut effect)
+                .unwrap();
+            let latency = effect.ring.len();
+            for (frame, actual) in output.iter().enumerate() {
+                let source = frame.checked_sub(latency).and_then(|i| samples.get(i));
+                assert_eq!(*actual, source.map_or([0.0; 2], |s| s.map(|x| x * 0.25)));
+            }
+            assert_eq!(effect.next_offset, block);
+            assert!(
+                effect.segments <= latency + 1,
+                "{} segments for {block} frames at location {location}",
+                effect.segments
+            );
         }
-        assert_eq!(effect.next_offset, block);
-        assert!(
-            effect.segments <= latency + 1,
-            "{} segments for {block} frames",
-            effect.segments
-        );
     }
 }
 

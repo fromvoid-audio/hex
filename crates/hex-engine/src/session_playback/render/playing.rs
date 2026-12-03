@@ -370,18 +370,8 @@ impl SessionPlayback {
                 && !self.current_sampler_console
                 && live_source_batch_safe;
             if use_resident_sources && resident_source_index == resident_source_end {
-                let mut count = (output.len() - output_offset).min(256);
-                // Recheck block routing as soon as the scalar preroll has
-                // supplied the missing running stamps. Staging past that point
-                // would keep every hosted track effect on one-frame calls.
-                if let Some(runtime) = &self.compensation {
-                    let missing = runtime
-                        .horizon()
-                        .saturating_sub(runtime.delays.running_stamp_streak());
-                    if missing != 0 {
-                        count = count.min(missing as usize);
-                    }
-                }
+                let mut count =
+                    self.span_before_block_routing((output.len() - output_offset).min(256));
                 if let Some(next) = next_route.filter(|next| *next > performance_frame) {
                     count =
                         count.min(usize::try_from(next - performance_frame).unwrap_or(usize::MAX));
@@ -496,9 +486,10 @@ impl SessionPlayback {
             let mut chunk_frames = if upstream_frame_routing {
                 1
             } else {
-                self.browser_audition
-                    .voices
-                    .block_span(performance_frame, (output.len() - output_offset).min(256))
+                self.browser_audition.voices.block_span(
+                    performance_frame,
+                    self.span_before_block_routing((output.len() - output_offset).min(256)),
+                )
             };
             if let Some(keyboard) = self.computer_keyboard.as_ref() {
                 chunk_frames = keyboard.source_input_span(chunk_frames);
@@ -823,6 +814,21 @@ impl SessionPlayback {
             self.advance_route_state_generation();
         }
         Ok(())
+    }
+
+    /// Reconsider block routing as soon as the scalar preroll has supplied
+    /// the missing running stamps, for both upstream and Main-only effects.
+    fn span_before_block_routing(&self, frames: usize) -> usize {
+        let Some(runtime) = &self.compensation else {
+            return frames;
+        };
+        match runtime
+            .horizon()
+            .saturating_sub(runtime.delays.running_stamp_streak())
+        {
+            0 => frames,
+            missing => frames.min(missing as usize),
+        }
     }
 
     /// Stage a due deterministic next-scene follow action into `self.route_scratch`
