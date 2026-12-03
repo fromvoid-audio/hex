@@ -532,6 +532,57 @@ fn cancel_request_is_observed_after_decode_and_conversion_boundaries() {
 mod console;
 
 #[test]
+fn unchanged_single_file_reuses_the_waveform_and_pcm_at_zero_spare_frames() {
+    let files = Files::new();
+    let path = files.wav("Snare.WAV", 24_000, 32, 8192);
+    let mut s = session();
+    let first = capture(&s, vec![path.clone()])
+        .run(&mut s, None, context)
+        .unwrap();
+    let Created::Imported { track, asset, .. } = first.0[0] else {
+        panic!("import");
+    };
+    let original = s.project().clone();
+    let frames = s.resident_frames();
+    let waveform = s.waveform(asset).unwrap();
+    let repeat = |s: &Session| {
+        AudioBatchImport::capture(
+            vec![path.clone()],
+            AudioBatchDestination::Track { track, start: 100 },
+            s,
+            context(),
+        )
+        .unwrap()
+        .with_pcm_frame_allowance(0)
+    };
+    let job = repeat(&s);
+    let control = job.control();
+    let (created, _) = job
+        .run_with_storage_admission(&mut s, Some(&first.1), context, |session, staged| {
+            assert_eq!(staged.len(), 1);
+            assert!(
+                staged[0]
+                    .audio
+                    .shares_pcm_with(session.audio(asset).unwrap())
+            );
+            assert!(Arc::ptr_eq(&staged[0].waveform, &waveform));
+            Ok(())
+        })
+        .unwrap();
+    assert!(matches!(created[0], Created::Imported { asset: reused, .. } if reused == asset));
+    assert_eq!(s.resident_frames(), frames);
+    assert_eq!(s.project().track(track).unwrap().clips().len(), 2);
+    assert_eq!(control.live_waveform().unwrap().total_frames, 64);
+    assert_eq!(control.progress().phase, AudioBatchPhase::Completed);
+    assert!(s.undo());
+    assert_eq!(s.project().track(track), original.track(track));
+    files.wav("Snare.WAV", 24_000, 33, -8192);
+    let before = s.project().clone();
+    assert!(repeat(&s).run(&mut s, None, context).is_err());
+    unchanged(&s, &before, 1, frames);
+}
+
+#[test]
 fn captured_new_track_gain_survives_decode_reuse_and_leaves_existing_tracks_unchanged() {
     let files = Files::new();
     let path = files.wav("gain.wav", 48_000, 64, 8192);
