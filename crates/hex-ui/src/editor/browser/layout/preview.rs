@@ -3,7 +3,7 @@ use super::*;
 
 impl EditorView {
     pub(in crate::editor::browser) fn browser_selected_label(&self, cx: &App) -> String {
-        match self.browser_item_at(self.browser.selected_index, cx) {
+        match self.browser_selected_item(cx) {
             Some(key @ BrowserItemKey::ProjectSample(..)) => self
                 .browser_history_index(&key, cx)
                 .and_then(|index| {

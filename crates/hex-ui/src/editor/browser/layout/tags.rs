@@ -141,12 +141,7 @@ impl EditorView {
         if self.browser.section == BrowserSection::Instruments {
             return None;
         }
-        if let Some(entry) = &self.browser.random_context_sample {
-            return Some(entry.path.clone());
-        }
-        self.browser_selected_entry(cx)
-            .filter(|entry| entry.kind == EntryKind::WaveAudio)
-            .map(|entry| entry.path)
+        self.browser_selected_sample(cx)
     }
 
     pub(in crate::editor::browser) fn browser_tag_editor(

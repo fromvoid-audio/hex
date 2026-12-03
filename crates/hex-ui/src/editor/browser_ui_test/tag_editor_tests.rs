@@ -72,6 +72,43 @@ fn inline_and_full_tag_editors_share_canonical_state_support_bulk_and_resize_wit
     visual.run_until_parked();
     assert!(visual.debug_bounds("browser-tag-editor").is_some());
 
+    let kick_row = visual.debug_bounds("browser-entry-0").unwrap();
+    visual.simulate_click(kick_row.center(), Modifiers::default());
+    visual.simulate_keystrokes("escape");
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, cx| {
+        assert!(view.browser_selected_item(cx).is_none())
+    });
+    let loop_checkbox = visual
+        .debug_bounds("browser-tag-editor-toggle-1-loop")
+        .expect("loop checkbox in full tag editor");
+    visual.simulate_mouse_down(
+        loop_checkbox.center(),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    visual.run_until_parked();
+
+    editor.read_with(&visual, |view, _| {
+        assert!(
+            !view
+                .browser
+                .samples
+                .catalog
+                .tags_for(&kick)
+                .is_some_and(|tags| tags.contains("loop")),
+            "a deselected sample received a tag"
+        );
+    });
+    let mini_add = visual.debug_bounds("browser-mini-tag-add").unwrap();
+    visual.simulate_click(mini_add.center(), Modifiers::default());
+    editor.read_with(&visual, |view, cx| {
+        assert!(view.browser.layout.mini_tag_input.is_none());
+        assert_eq!(view.browser_selected_label(cx), "no item selected");
+    });
+    let kick_row = visual.debug_bounds("browser-entry-0").unwrap();
+    visual.simulate_click(kick_row.center(), Modifiers::default());
+    visual.run_until_parked();
     let loop_checkbox = visual
         .debug_bounds("browser-tag-editor-toggle-1-loop")
         .expect("loop checkbox in full tag editor");
