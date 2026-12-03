@@ -658,12 +658,15 @@ impl SampleCatalog {
 
     /// Discard cached records outside the current configured roots.
     pub fn retain_roots(&mut self, roots: &[PathBuf]) {
+        let keep_entry = |entry: &LibraryEntry| {
+            let keep = roots.iter().any(|root| entry.path.starts_with(root));
+            if !keep {
+                self.records.remove(&entry.path);
+            }
+            keep
+        };
         if self.folded_paths.len() == self.entries.len() {
-            let keep: Vec<bool> = self
-                .entries
-                .iter()
-                .map(|entry| roots.iter().any(|root| entry.path.starts_with(root)))
-                .collect();
+            let keep: Vec<bool> = self.entries.iter().map(keep_entry).collect();
             let mut keep_entries = keep.iter().copied();
             self.entries
                 .retain(|_| keep_entries.next().unwrap_or(false));
@@ -671,14 +674,8 @@ impl SampleCatalog {
             self.folded_paths
                 .retain(|_| keep_folded.next().unwrap_or(false));
         } else {
-            self.entries
-                .retain(|entry| roots.iter().any(|root| entry.path.starts_with(root)));
+            self.entries.retain(keep_entry);
             self.rebuild_search_index();
-        }
-        let entries = &self.entries;
-        if self.records.len() > entries.len() {
-            let kept: BTreeSet<_> = entries.iter().map(|entry| entry.path.as_path()).collect();
-            self.records.retain(|path, _| kept.contains(path.as_path()));
         }
     }
 
