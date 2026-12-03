@@ -858,7 +858,7 @@ fn grouped_sidechain_fixture() -> (
 fn active_browser_insert_blocks_match_single_frames_through_launch_finish_and_wrap() {
     use hex_project::{BeatTime, Command, ResolvedInputGrid, TrackSelectionIds};
 
-    for looped in [false, true] {
+    for (grouped, looped) in [(true, false), (true, true), (false, false), (false, true)] {
         let mut f = crate::signal_graph::tests::fixture_at_rate(&[&[], &[]], 137, 44_100);
         let track = f.tracks[0];
         let clip = f.editor.project().track(track).unwrap().clips()[0].id();
@@ -869,12 +869,14 @@ fn active_browser_insert_blocks_match_single_frames_through_launch_finish_and_wr
                 start: 247,
             })
             .unwrap();
-        f.editor
-            .execute(Command::GroupTracks {
-                tracks: TrackSelectionIds::new(&f.tracks).unwrap(),
-                name: "bus".into(),
-            })
-            .unwrap();
+        if grouped {
+            f.editor
+                .execute(Command::GroupTracks {
+                    tracks: TrackSelectionIds::new(&f.tracks).unwrap(),
+                    name: "bus".into(),
+                })
+                .unwrap();
+        }
         if looped {
             f.editor
                 .execute(Command::SetLoopRegion {
@@ -908,10 +910,12 @@ fn active_browser_insert_blocks_match_single_frames_through_launch_finish_and_wr
             playback.bind_browser_audition_transport(1);
             playback.inherit_browser_audition(&previous);
         }
-        assert!(
-            batched.can_block_compensated_route(128),
-            "active audition forced the whole graph onto single frames"
-        );
+        if grouped {
+            assert!(
+                batched.can_block_compensated_route(128),
+                "active audition forced the whole graph onto single frames"
+            );
+        }
         let mut actual = [[0.0; 2]; 640];
         let mut expected = actual;
         for block in actual.chunks_mut(128) {
@@ -926,7 +930,12 @@ fn active_browser_insert_blocks_match_single_frames_through_launch_finish_and_wr
             assert_ne!(
                 expected[frame - 32],
                 [0.0; 2],
-                "frame {frame}, looped={looped}"
+                "frame {frame}, grouped={grouped}, looped={looped}"
+            );
+            assert_eq!(
+                actual[frame - 32],
+                expected[frame - 32],
+                "frame {frame}, grouped={grouped}, looped={looped}"
             );
         }
         assert_eq!(actual, expected);
