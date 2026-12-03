@@ -1,6 +1,16 @@
 //! Export cancellation, progress accounting, storage allowance, and range sizing.
 use super::*;
 
+/// Maximum offline causal preroll duration permitted for a single export or
+/// bounce job (1 hour). Interactive seek retains its smaller engine budget;
+/// offline renders also seek past dead leading silence before this check.
+pub const MAX_EXPORT_PREROLL_SECONDS: u64 = 3_600;
+
+/// Maximum offline causal preroll frames for `sample_rate`.
+pub fn max_export_preroll_frames(sample_rate: u32) -> u64 {
+    u64::from(sample_rate).saturating_mul(MAX_EXPORT_PREROLL_SECONDS)
+}
+
 /// A cancellation/progress handle belonging to one admitted job. Never reuse it.
 #[derive(Clone, Debug, Default)]
 pub struct ExportControl {

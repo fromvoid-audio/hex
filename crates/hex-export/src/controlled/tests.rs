@@ -216,7 +216,7 @@ fn preroll_progress_cancel_and_budget_refusal_never_return_partial_history() {
         prepare_runtime(
             revision,
             None,
-            hex_engine::MAX_ARRANGEMENT_PREROLL_FRAMES + 1,
+            max_export_preroll_frames(48_000) + 1,
             1,
             &ExportControl::default()
         ),
@@ -224,6 +224,112 @@ fn preroll_progress_cancel_and_budget_refusal_never_return_partial_history() {
             "export preroll exceeds its frame budget"
         ))
     ));
+}
+
+#[test]
+fn late_clip_bounce_past_interactive_preroll_budget_skips_empty_leading_silence() {
+    let mut editor = Editor::new(hex_project::Project::new(48_000).unwrap(), 8).unwrap();
+    let start = hex_engine::MAX_ARRANGEMENT_PREROLL_FRAMES + 48_000;
+    let Created::Imported { track, asset, .. } = editor
+        .execute(Command::ImportPreparedAudioTrackAt {
+            name: "late stateful".into(),
+            before_track: None,
+            start,
+            path: "late-clip.wav".into(),
+            source_sample_rate: 48_000,
+            source_frames: 640,
+            playback_frames: 640,
+            conversion_version: hex_project::IDENTITY_CONVERSION,
+        })
+        .unwrap()
+    else {
+        panic!("imported track")
+    };
+    let dc_filter = hex_engine::patch_native_device_parameter(
+        &hex_engine::default_native_device_state(DeviceTypeId::from_static("hex.utility")).unwrap(),
+        ParameterId::from_static(11),
+        ParameterValue::Bool(true),
+    )
+    .unwrap();
+    editor
+        .execute(Command::InsertDevice {
+            track,
+            before: None,
+            state: dc_filter,
+        })
+        .unwrap();
+    let pcm_in: Vec<[f32; 2]> = (0..640)
+        .map(|i| {
+            let v = ((i as f32) * 0.05).sin() * 0.5 + 0.1;
+            [v, -v * 0.5]
+        })
+        .collect();
+    let media = std::collections::BTreeMap::from([(
+        asset,
+        hex_engine::Audio::new(48_000, pcm_in).unwrap(),
+    )]);
+    let revision = Arc::new(
+        PreparedRevision::prepare(
+            editor.project(),
+            &media,
+            Arc::new(hex_engine::SineTable::new()),
+            None,
+        )
+        .unwrap(),
+    );
+    assert!(revision.arrangement_export_requires_preroll());
+    assert_eq!(revision.arrangement_earliest_content_frame(), Some(start));
+
+    let dir = crate::test_temp::TempDir::new("hex-late-clip-bounce");
+    let path = dir.join("late-bounce.wav");
+    let control = ExportControl::default();
+    let report = crate::render_arrangement_bounce_new(crate::BounceSpec {
+        path: &path,
+        revision: Arc::clone(&revision),
+        resources: None,
+        start,
+        frames: 640,
+        include_tails: false,
+        control: &control,
+    })
+    .expect("late clip bounce must succeed without replaying empty leading silence");
+    assert_eq!(report.frames, 640);
+    assert_eq!(
+        control.progress(),
+        ExportProgress {
+            processed_frames: 640,
+            total_frames: 640,
+        }
+    );
+
+    // Causal range starting after the clip onset replays only from `earliest`
+    // (513 frames) rather than from frame 0 (> 8M frames) and matches direct
+    // uninterrupted rendering from `earliest`.
+    let range_control = ExportControl::default();
+    let mut from_earliest = prepare_runtime(
+        Arc::clone(&revision),
+        None,
+        start,
+        640,
+        &ExportControl::default(),
+    )
+    .unwrap();
+    let mut prefix = [[0.0; 2]; 513];
+    from_earliest.render(&mut prefix).unwrap();
+    let mut expected = [[0.0; 2]; 64];
+    from_earliest.render(&mut expected).unwrap();
+
+    let mut late_range = prepare_runtime(revision, None, start + 513, 64, &range_control).unwrap();
+    let mut actual = [[0.0; 2]; 64];
+    late_range.render(&mut actual).unwrap();
+    assert_eq!(actual, expected);
+    assert_eq!(
+        range_control.progress(),
+        ExportProgress {
+            processed_frames: 513,
+            total_frames: 513 + 64,
+        }
+    );
 }
 
 #[test]

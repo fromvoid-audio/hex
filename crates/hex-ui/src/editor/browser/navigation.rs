@@ -409,14 +409,13 @@ impl EditorView {
         }
     }
 
-    /// The current sample catalog for relink lookups, and whether a scan is
-    /// still running (so results may be incomplete). Callers search a clone on a
-    /// background worker.
+    /// Relink workers search the captured catalog version. During a scan,
+    /// its results may be incomplete.
     pub(in crate::editor) fn sample_catalog_snapshot(
         &self,
-    ) -> (hex_library::catalog::SampleCatalog, bool) {
+    ) -> (Arc<hex_library::catalog::SampleCatalog>, bool) {
         (
-            self.browser.samples.catalog.clone(),
+            Arc::clone(&self.browser.samples.catalog),
             self.browser.samples.history_loading(),
         )
     }

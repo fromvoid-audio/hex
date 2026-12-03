@@ -270,9 +270,9 @@ impl EditorView {
     pub(super) fn reconcile_browser_source(&mut self, cx: &mut Context<Self>) {
         if matches!(&self.browser.section, BrowserSection::Place(path) if !self.browser.places.contains(path))
         {
-            let mut catalog = self.browser.samples.catalog.clone();
-            catalog.retain_roots(&self.sample_roots());
-            self.browser.samples.replace(catalog);
+            let roots = self.sample_roots();
+            self.browser.samples.catalog_mut().retain_roots(&roots);
+            self.browser.samples.invalidate_visible();
             self.select_browser_source(BrowserSection::Samples, cx);
             self.refresh_sample_catalog(cx);
             self.browser.places_status = Some("selected place removed · showing samples".into());

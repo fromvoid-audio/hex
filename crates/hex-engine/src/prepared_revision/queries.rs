@@ -214,6 +214,32 @@ impl PreparedRevision {
             })
     }
 
+    /// Earliest timeline frame where any compiled Arrangement audio clip, MIDI
+    /// note onset, or MIDI expression event begins (`None` when the Arrangement
+    /// contains no audio or MIDI content). Offline export and bounce preroll
+    /// use this lower bound to seek past dead leading silence instead of
+    /// replaying silent prefixes from frame zero.
+    pub fn arrangement_earliest_content_frame(&self) -> Option<u64> {
+        let mut earliest: Option<u64> = None;
+        let mut consider = |frame: u64| {
+            earliest = Some(earliest.map_or(frame, |current| current.min(frame)));
+        };
+        for track in self.arrangement.tracks() {
+            for clip in &track.clips {
+                consider(clip.start);
+            }
+            if let Some(instrument) = &track.instrument {
+                for span in &instrument.spans {
+                    consider(span.start);
+                }
+                for event in &instrument.expression_events {
+                    consider(event.frame);
+                }
+            }
+        }
+        earliest
+    }
+
     /// Source identity/configuration is independent of receiver position and
     /// every contributor's local effects. Reuse existing exact canonical device
     /// descriptors; this query creates no competing source/resource owner.
@@ -849,4 +875,87 @@ fn chain_requires_history(devices: &[hex_lattice::PreparedRuntimeInstance]) -> b
             || device.modulation.is_some()
             || !device.automation.is_empty()
     })
+}
+
+#[cfg(test)]
+mod earliest_content_tests {
+    use super::*;
+    use crate::{Audio, SineTable};
+    use hex_project::{BeatTime, Command, Created, Editor, Project};
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn arrangement_earliest_content_frame_tracks_audio_and_midi_across_tracks() {
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+        let empty = PreparedRevision::prepare(
+            editor.project(),
+            &BTreeMap::new(),
+            Arc::new(SineTable::new()),
+            None,
+        )
+        .unwrap();
+        assert_eq!(empty.arrangement_earliest_content_frame(), None);
+
+        let late_audio_start = crate::MAX_ARRANGEMENT_PREROLL_FRAMES + 48_000;
+        let Created::Imported { asset, .. } = editor
+            .execute(Command::ImportPreparedAudioTrackAt {
+                name: "audio".into(),
+                before_track: None,
+                start: late_audio_start,
+                path: "late.wav".into(),
+                source_sample_rate: 48_000,
+                source_frames: 480,
+                playback_frames: 480,
+                conversion_version: hex_project::IDENTITY_CONVERSION,
+            })
+            .unwrap()
+        else {
+            panic!("imported audio track")
+        };
+        let media = BTreeMap::from([(asset, Audio::new(48_000, vec![[0.25; 2]; 480]).unwrap())]);
+        let audio_only =
+            PreparedRevision::prepare(editor.project(), &media, Arc::new(SineTable::new()), None)
+                .unwrap();
+        assert_eq!(
+            audio_only.arrangement_earliest_content_frame(),
+            Some(late_audio_start)
+        );
+
+        let Created::Track(midi_track) = editor
+            .execute(Command::InsertTrackWithDevice {
+                name: "midi".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().unwrap(),
+            })
+            .unwrap()
+        else {
+            panic!("midi track")
+        };
+        let Created::Clip(midi_clip) = editor
+            .execute(Command::PlaceMidiClip {
+                track: midi_track,
+                start: BeatTime::from_quarters(4).unwrap(),
+                length: BeatTime::from_quarters(4).unwrap(),
+            })
+            .unwrap()
+        else {
+            panic!("midi clip")
+        };
+        editor
+            .execute(Command::AddMidiNote {
+                clip: midi_clip,
+                start: BeatTime::from_quarters(1).unwrap(),
+                duration: BeatTime::ONE,
+                pitch: 60,
+                channel: 0,
+                velocity: 100,
+            })
+            .unwrap();
+        let mixed =
+            PreparedRevision::prepare(editor.project(), &media, Arc::new(SineTable::new()), None)
+                .unwrap();
+        // Default 120 BPM at 48 kHz = 24_000 frames/beat; clip at beat 4 + note at beat 1 = beat 5 = 120_000 frames.
+        assert_eq!(mixed.arrangement_earliest_content_frame(), Some(120_000));
+    }
 }
