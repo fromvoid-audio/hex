@@ -30,10 +30,29 @@ impl Project {
         if self.device_asset_ids().any(|id| self.asset(id).is_none()) {
             return Err(Invalid("device references missing project media"));
         }
+        self.validate_offline_references(&self.offline_assets)
+    }
+
+    /// Editing and loading must agree about which missing sources can play silence.
+    pub(crate) fn validate_offline_references(
+        &self,
+        missing: &std::collections::BTreeSet<AssetId>,
+    ) -> Result<(), Invalid> {
+        if missing.is_empty() {
+            return Ok(());
+        }
+        if self.device_asset_ids().any(|id| missing.contains(&id)) {
+            return Err(Invalid("device media cannot be offline"));
+        }
+        if self.session.cells.iter().any(
+            |cell| matches!(&cell.content, crate::SessionCellContent::Audio(clip) if missing.contains(&clip.asset())),
+        ) {
+            return Err(Invalid("relink missing media before using it in the console"));
+        }
         Ok(())
     }
 
-    pub(crate) fn device_asset_ids(&self) -> impl Iterator<Item = AssetId> + '_ {
+    fn device_asset_ids(&self) -> impl Iterator<Item = AssetId> + '_ {
         self.devices()
             .flat_map(|device| device.authored_states())
             .flat_map(|state| state.asset_references())
