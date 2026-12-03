@@ -451,11 +451,7 @@ impl NumericControl {
             });
         }
         self.text = self.spec.format(value)?;
-        self.editing.0.set(false);
-        self.text_modified = false;
-        self.invalid_text = false;
-        self.selected = 0..0;
-        self.marked = None;
+        self.end_text_edit();
         cx.notify();
         Ok(true)
     }
@@ -541,12 +537,8 @@ impl NumericControl {
         }
         self.active_gesture = None;
         if self.editing.is_editing() {
-            self.editing.0.set(false);
-            self.text_modified = false;
-            self.invalid_text = false;
+            self.end_text_edit();
             self.text = self.spec.format(self.value).unwrap_or_default();
-            self.selected = 0..0;
-            self.marked = None;
         }
         cx.notify();
     }
@@ -613,11 +605,7 @@ impl NumericControl {
         // or pointer capture and block later keyboard/external updates.
         self.press = None;
         self.active_gesture = None;
-        self.editing.0.set(false);
-        self.invalid_text = false;
-        self.selected = 0..0;
-        self.reversed = false;
-        self.marked = None;
+        self.end_text_edit();
         self.text = self.spec.format(value).unwrap_or_default();
         if start != value {
             cx.emit(NumericControlEvent {
@@ -848,10 +836,8 @@ impl NumericControl {
             self.active_gesture = Some(NumericGestureId(Rc::new(())));
             // Cursor visibility changes even at a value bound or on horizontal motion.
             cx.notify();
-            self.editing.0.set(false);
-            self.invalid_text = false;
+            self.end_text_edit();
             self.text = self.spec.format(press.start_value).unwrap_or_default();
-            self.selected = 0..0;
             cx.emit(NumericControlEvent {
                 phase: NumericEventPhase::Begin,
                 value: press.start_value,

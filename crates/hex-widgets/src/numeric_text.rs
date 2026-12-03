@@ -441,6 +441,48 @@ mod tests {
     use gpui::EntityInputHandler;
 
     #[gpui::test]
+    fn closing_a_selected_numeric_draft_clears_its_painted_selection(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (handle, control) =
+            crate::tests::open_numeric_control(cx, crate::NumericControlKind::Knob);
+        let mut visual = gpui::VisualTestContext::from_window(handle, cx);
+        visual.run_until_parked();
+        let field = visual.debug_bounds("test-control-value").unwrap().center();
+        let tint = gpui::Background::from(gpui::rgb(selection_tint(crate::tests::STYLE)));
+        let highlighted = |visual: &mut gpui::VisualTestContext| {
+            visual
+                .rendered_filled_quads("test-control-value")
+                .iter()
+                .any(|(_, fill)| *fill == tint)
+        };
+        for deferred in [false, true] {
+            control.update(cx, |control, cx| {
+                control.set_external_value(0.1234, cx).unwrap();
+                control.set_deferred_text(deferred, cx);
+                if deferred {
+                    control
+                        .set_external_display(0.1234, "Mixed dB", cx)
+                        .unwrap();
+                }
+            });
+            visual.simulate_click(field, gpui::Modifiers::default());
+            visual.run_until_parked();
+            assert!(highlighted(&mut visual));
+            visual.simulate_keystrokes("enter");
+            visual.run_until_parked();
+            assert!(
+                !highlighted(&mut visual),
+                "closed draft is still highlighted"
+            );
+            control.read_with(cx, |control, _| {
+                assert!(!control.is_editing());
+                assert_eq!(control.value(), 0.1234);
+            });
+        }
+    }
+
+    #[gpui::test]
     fn line_breaks_separate_digits_and_preserve_marked_selection(cx: &mut gpui::TestAppContext) {
         let (handle, control) =
             crate::tests::open_numeric_control(cx, crate::NumericControlKind::Knob);
