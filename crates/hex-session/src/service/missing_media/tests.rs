@@ -169,6 +169,33 @@ fn folder_search_reports_unique_ambiguous_and_mismatched_candidates() {
     assert!(!outcome.candidates.contains_key(&missing[3].asset));
 }
 
+#[cfg(unix)]
+#[test]
+fn relink_matching_keeps_distinct_native_filenames_separate() {
+    use std::{ffi::OsString, os::unix::ffi::OsStringExt};
+    let files = Files::new();
+    let shown = files.wav("k�ck.wav", 48000, 10);
+    let native = OsString::from_vec(vec![b'k', 0xff, b'c', b'k', b'.', b'w', b'a', b'v']);
+    let missing = item(1, PathBuf::from("old").join(native), 10);
+    let catalog = check_candidate_lists(
+        std::slice::from_ref(&missing),
+        &BTreeMap::from([(missing.asset, vec![shown])]),
+        8,
+        &AtomicBool::new(false),
+    );
+    let folder = search(
+        std::slice::from_ref(&missing),
+        std::slice::from_ref(&files.0),
+        SearchLimits::default(),
+    );
+    for result in [catalog, folder] {
+        assert!(
+            result.candidates.is_empty(),
+            "distinct native filenames were treated as the same sample"
+        );
+    }
+}
+
 #[test]
 fn proposed_candidate_lists_resolve_exact_ambiguous_mismatched_and_none() {
     let files = Files::new();
