@@ -334,6 +334,17 @@ fn pitched_and_raw_file_pages_case() {
     assert!(!file.has_unchanged_source_stamp());
     assert!(pages.finish_fresh_seek(&cancelled).is_err());
     assert!(pages.finish_pages(&cancelled).is_err());
+    // A verified variant sharing the same asset and path cannot vouch for
+    // another binding with a different captured fingerprint.
+    let replacement = VerifiedAudioFile::inspect(path, 48_000, limits, || false).unwrap();
+    pages.files = vec![(raw.key(), replacement), (pitched.key(), file)];
+    assert!(pages.finish_fresh_seek(&cancelled).is_err());
+    assert!(pages.finish_pages(&cancelled).is_err());
+    cancelled.store(true, std::sync::atomic::Ordering::Release);
+    assert!(matches!(
+        pages.finish_pages(&cancelled),
+        Err(ExportError::Cancelled)
+    ));
 }
 
 #[test]
