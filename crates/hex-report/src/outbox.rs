@@ -297,8 +297,8 @@ mod tests {
             .map(|entry| entry.unwrap().path())
             .collect();
         assert_eq!(
-            files,
-            [target.clone()],
+            files.as_slice(),
+            std::slice::from_ref(&target),
             "failed publication left staging data"
         );
 
