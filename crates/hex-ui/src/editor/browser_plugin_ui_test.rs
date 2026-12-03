@@ -1230,6 +1230,47 @@ fn browser_vst3_sidebar_visibility_selects_real_source_and_preserves_search_hist
 }
 
 #[gpui::test]
+fn collection_plugin_counts_follow_rescans_without_discarding_the_filtered_catalog(
+    cx: &mut TestAppContext,
+) {
+    let (handle, editor, _, directory, _) = browser_drag_fixture(cx);
+    let visual = &mut VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+    let first = directory.0.join("first.vst3");
+    let second = directory.0.join("second.vst3");
+    editor.update(visual, |view, cx| {
+        view.select_browser_source(BrowserSection::All, cx);
+        view.browser
+            .search
+            .update(cx, |input, cx| input.set_text("Original", cx));
+        view.browser.layout.collections[0].plugins = [first.clone(), second.clone()]
+            .into_iter()
+            .map(|module| hex_preferences::BrowserCollectionPlugin {
+                module,
+                cid: [1; 16],
+            })
+            .collect();
+        let mut both = original_plugin_catalog(first.clone());
+        both.entries
+            .extend(original_plugin_catalog(second.clone()).entries);
+        for (catalog, expected) in [
+            (original_plugin_catalog(first), (1, 1)),
+            (both, (2, 0)),
+            (hex_plugin_catalog::Catalog::default(), (0, 2)),
+        ] {
+            view.apply_plugin_catalog(catalog, cx);
+            let visible = view.browser_visible_plugins(cx);
+            assert_eq!(visible.len(), expected.0);
+            assert_eq!(view.collection_item_counts(0), expected);
+            assert!(
+                std::sync::Arc::ptr_eq(&visible, &view.browser_visible_plugins(cx)),
+                "collection count evicted live search results"
+            );
+        }
+    });
+}
+
+#[gpui::test]
 fn all_search_devices_precede_samples_and_refresh_keeps_activation_identity(
     cx: &mut TestAppContext,
 ) {
