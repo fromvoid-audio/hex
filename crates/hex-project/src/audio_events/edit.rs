@@ -210,32 +210,22 @@ impl AudioEvents {
                 events,
                 active,
             } => {
-                if sources.is_empty()
-                    || sources.len() > crate::retained_audio::MAX_RETAINED_AUDIO_DEPTH
-                {
+                if sources.len() > crate::MAX_RETAINED_AUDIO_DEPTH {
                     return Err(Invalid("invalid retained audio source path"));
                 }
-                let root = next
-                    .sources
-                    .iter_mut()
-                    .find(|root| root.id == sources[0])
-                    .ok_or(Invalid("retained audio source no longer exists"))?;
-                let mut edit = root.clip.audio_event_root();
-                let original = root.clip.editable_audio_events_view()?;
-                let operation = if sources.len() == 1 {
+                let Some((&source, rest)) = sources.split_first() else {
+                    return Err(Invalid("invalid retained audio source path"));
+                };
+                let operation = if rest.is_empty() {
                     AudioEventEdit::SetActive { events, active }
                 } else {
                     AudioEventEdit::SetRetainedPathActive {
-                        sources: sources[1..].to_vec(),
+                        sources: rest.to_vec(),
                         events,
                         active,
                     }
                 };
-                let changed = original.edited(operation, edit.domain.clock.length())?;
-                if changed != *original {
-                    Arc::make_mut(&mut edit.domain).events = Some(Arc::new(changed));
-                    root.clip.edit = Some(Arc::new(edit));
-                }
+                next.edit_retained(source, operation)?;
             }
             AudioEventEdit::SetRetainedActive {
                 source,
