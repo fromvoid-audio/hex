@@ -315,7 +315,11 @@ impl EditorView {
         self.clip_selection = selection;
         self.fit_clip_editor_to_selected_clip();
         let count = self.selected_clip_ids().len();
-        self.status = format!("{count} clips selected");
+        self.status = if count == 1 {
+            "1 clip selected".into()
+        } else {
+            format!("{count} clips selected")
+        };
         cx.notify();
     }
 }
@@ -459,7 +463,13 @@ mod tests {
             ..Modifiers::default()
         };
         click(&mut visual, clips[1], Modifiers::default());
+        editor.read_with(&visual, |view, _| {
+            assert_eq!(view.status, "1 clip selected")
+        });
         click(&mut visual, clips[4], command);
+        editor.read_with(&visual, |view, _| {
+            assert_eq!(view.status, "2 clips selected")
+        });
         assert_eq!(
             selected(&editor, &mut visual),
             BTreeSet::from([clips[1], clips[4]])
@@ -492,6 +502,9 @@ mod tests {
         assert_eq!(selected(&editor, &mut visual), BTreeSet::from([other]));
         click(&mut visual, other, command);
         assert!(selected(&editor, &mut visual).is_empty());
+        editor.read_with(&visual, |view, _| {
+            assert_eq!(view.status, "0 clips selected")
+        });
         click(&mut visual, clips[0], Modifiers::default());
         click(
             &mut visual,
