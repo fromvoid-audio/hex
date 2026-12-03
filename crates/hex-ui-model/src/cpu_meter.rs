@@ -1,4 +1,5 @@
 //! UI-side smoothing and overload hold for the audio callback load meter.
+use crate::cpu_profiler::{LoadHistory, LoadHistoryPoint};
 use std::time::{Duration, Instant};
 
 const INTERVAL: Duration = Duration::from_millis(100);
@@ -22,12 +23,27 @@ pub struct CpuMeter {
     sample: CpuSample,
     baseline: u64,
     count: u64,
+    window_start_count: u64,
     lit_until: Option<Instant>,
     shown: bool,
+    history: LoadHistory,
 }
 
 impl CpuMeter {
     pub fn observe(&mut self, input: Option<(u64, CpuSample, u64)>, now: Instant) -> bool {
+        self.observe_with_window_peak(input, None, now)
+    }
+
+    /// Observe callback timing counters alongside an optional drained per-window
+    /// spike peak (in hundredths of a percent). The `drain_window_peak` closure
+    /// is invoked only when a 100 ms sample window completes so faster 60 Hz
+    /// ticks never lose intra-window spikes.
+    pub fn observe_with_window_peak(
+        &mut self,
+        input: Option<(u64, CpuSample, u64)>,
+        window_peak_hundredths: Option<&dyn Fn() -> u32>,
+        now: Instant,
+    ) -> bool {
         let Some((source, sample, misses)) = input else {
             let changed = self.source.is_some();
             *self = Self::default();
@@ -61,8 +77,23 @@ impl CpuMeter {
         let elapsed = sample.elapsed.wrapping_sub(previous_sample.elapsed);
         let budget = sample.budget.wrapping_sub(previous_sample.budget);
         self.sample = if sample.frames != 0 && sample.rate != 0 && budget != 0 {
+            let drained_peak = window_peak_hundredths.map(|drain| drain());
+            let missed_in_window = self
+                .count
+                .saturating_sub(self.window_start_count)
+                .min(u64::from(u32::MAX)) as u32;
+            self.window_start_count = self.count;
             let value = elapsed as f64 * 100.0 / budget as f64;
             self.average = Some(self.average.map_or(value, |old| old * 0.7 + value * 0.3));
+            let spike_pct = drained_peak
+                .map(|raw| f64::from(raw) / 100.0)
+                .unwrap_or(value)
+                .max(value);
+            self.history.push(LoadHistoryPoint {
+                average_pct: value.min(9999.0) as f32,
+                spike_pct: spike_pct.min(9999.0) as f32,
+                missed_callbacks: missed_in_window,
+            });
             sample
         } else {
             // Callback counters are read independently. Keep both baselines
@@ -85,9 +116,42 @@ impl CpuMeter {
     pub fn reset(&mut self, misses: u64) {
         self.baseline = misses;
         self.count = 0;
+        self.window_start_count = 0;
         self.sample.peak = 0;
         self.lit_until = None;
         self.shown = false;
+        self.history.clear();
+    }
+
+    pub fn average_percent(&self) -> Option<f64> {
+        self.average
+    }
+
+    pub fn peak_percent(&self) -> f64 {
+        f64::from(self.sample.peak) / 100.0
+    }
+
+    pub fn frames(&self) -> u32 {
+        self.sample.frames
+    }
+
+    pub fn sample_rate(&self) -> u32 {
+        self.sample.rate
+    }
+
+    pub fn over_budget_count(&self) -> u64 {
+        self.count
+    }
+
+    pub fn buffer_budget_ms(&self) -> Option<f64> {
+        if self.sample.frames == 0 || self.sample.rate == 0 {
+            return None;
+        }
+        Some(f64::from(self.sample.frames) * 1000.0 / f64::from(self.sample.rate))
+    }
+
+    pub fn history(&self) -> &LoadHistory {
+        &self.history
     }
 
     pub fn label(&self) -> String {
@@ -120,7 +184,7 @@ impl CpuMeter {
             "callbacks"
         };
         format!(
-            "audio callback load · peak {:.1}% · {} {frame_unit} · {} hz · {} {callback_unit} over budget · click to reset peak and count",
+            "audio callback load · peak {:.1}% · {} {frame_unit} · {} hz · {} {callback_unit} over budget · click to open performance profiler",
             f64::from(self.sample.peak) / 100.0,
             self.sample.frames,
             self.sample.rate,
@@ -214,5 +278,60 @@ mod tests {
         assert_eq!(meter.label(), "cpu 5%");
         assert!(!meter.warning());
         assert!(meter.description().contains("0 callbacks over budget"));
+    }
+
+    #[test]
+    fn window_peak_and_history_drain_only_on_interval_and_reset_cleanly() {
+        use std::cell::Cell;
+        let now = Instant::now();
+        let mut meter = CpuMeter::default();
+        let drains = Cell::new(0_u32);
+        let drain_95 = || {
+            drains.set(drains.get() + 1);
+            9500_u32
+        };
+
+        meter.observe_with_window_peak(Some((1, sample(20, 100, 9500), 0)), Some(&drain_95), now);
+        assert_eq!(drains.get(), 1);
+        assert_eq!(meter.history().samples().len(), 1);
+        let first = meter.history().samples().next().unwrap();
+        assert!((first.average_pct - 20.0).abs() < 0.01);
+        assert!((first.spike_pct - 95.0).abs() < 0.01);
+        assert_eq!(first.missed_callbacks, 0);
+
+        // Sub-interval tick must not drain the window peak.
+        meter.observe_with_window_peak(
+            Some((1, sample(40, 200, 12_000), 1)),
+            Some(&drain_95),
+            now + Duration::from_millis(20),
+        );
+        assert_eq!(drains.get(), 1);
+
+        // Next 100ms interval records spike and missed callbacks in that window.
+        let drain_120 = || {
+            drains.set(drains.get() + 1);
+            12_000_u32
+        };
+        meter.observe_with_window_peak(
+            Some((1, sample(40, 200, 12_000), 2)),
+            Some(&drain_120),
+            now + INTERVAL,
+        );
+        assert_eq!(drains.get(), 2);
+        assert_eq!(meter.history().samples().len(), 2);
+        let second = meter.history().samples().nth(1).unwrap();
+        assert!((second.spike_pct - 120.0).abs() < 0.01);
+        assert_eq!(second.missed_callbacks, 2);
+        assert!(meter.buffer_budget_ms().is_some());
+        assert!(
+            meter
+                .description()
+                .contains("click to open performance profiler")
+        );
+
+        meter.reset(2);
+        assert!(meter.history().is_empty());
+        assert_eq!(meter.over_budget_count(), 0);
+        assert_eq!(meter.peak_percent(), 0.0);
     }
 }

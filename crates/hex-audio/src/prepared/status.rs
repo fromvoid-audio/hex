@@ -138,6 +138,11 @@ impl Status {
     pub fn interface_sample_rate(&self) -> Option<u32> {
         self.interface_sample_rate
     }
+
+    /// Reset the latched maximum callback duration counter for UI profiler resets.
+    pub fn reset_callback_max_ns(&self) {
+        self.callback_max_ns.swap(0, Relaxed);
+    }
     /// Configured hardware buffer size in frames when fixed by the output open.
     pub fn buffer_size_frames(&self) -> Option<u32> {
         self.buffer_size_frames
