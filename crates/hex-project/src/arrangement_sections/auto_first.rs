@@ -106,34 +106,31 @@ impl Project {
     /// full bar boundary under the project's meter map. Returns `None` when
     /// no Arrangement audio or MIDI clips exist.
     pub fn arrangement_content_bar_end(&self) -> Result<Option<BeatTime>, Invalid> {
+        let mut latest_audio_frame = 0;
         let mut latest = BeatTime::ZERO;
-        let mut found = false;
         for track in &self.tracks {
             for clip in track.clips() {
-                let end_frame = clip
+                let end = clip
                     .start()
                     .checked_add(clip.duration())
                     .ok_or(Invalid("arrangement audio clip end overflow"))?;
-                let end_beat = self.tempo_map.frame_to_beat(end_frame)?;
-                if end_beat > latest {
-                    latest = end_beat;
-                }
-                found = true;
+                latest_audio_frame = latest_audio_frame.max(end);
             }
             for clip in track.midi_clips() {
-                let end_raw = clip
+                let end = clip
                     .start()
                     .raw()
                     .checked_add(clip.length().raw())
                     .ok_or(Invalid("arrangement midi clip end overflow"))?;
-                let end_beat = BeatTime::from_raw(end_raw);
-                if end_beat > latest {
-                    latest = end_beat;
-                }
-                found = true;
+                latest = latest.max(BeatTime::from_raw(end));
             }
         }
-        if !found || latest == BeatTime::ZERO {
+        // The tempo map is monotonic. Only the last audio endpoint can
+        // extend the section past the latest MIDI beat.
+        if latest_audio_frame != 0 {
+            latest = latest.max(self.tempo_map.frame_to_beat(latest_audio_frame)?);
+        }
+        if latest == BeatTime::ZERO {
             return Ok(None);
         }
         let pos = self.meter_map.position(latest)?;
