@@ -610,7 +610,14 @@ fn stale_browser_audition_cannot_cancel_a_replacement_output_or_request(cx: &mut
             .unwrap();
         view.browser.playback_output = Some((identity, first));
         view.browser.playback_phase = Phase::Playing;
+        view.error = None;
         assert!(view.poll_browser_sample_playback());
+        assert_eq!(
+            view.error, None,
+            "taking over a working output is not an output fault"
+        );
+        assert_eq!(view.browser.playback_phase, Phase::Idle);
+        assert!(view.browser.playback_output.is_none());
     });
     backend.render(&mut frame).unwrap();
     assert_eq!(
