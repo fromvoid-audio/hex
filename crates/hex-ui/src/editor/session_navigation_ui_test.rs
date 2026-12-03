@@ -778,3 +778,50 @@ fn computer_keyboard_preserves_text_focus_and_cancels_on_focus_loss(cx: &mut Tes
         )
     });
 }
+
+#[gpui::test]
+fn returning_to_session_copies_the_latest_arrangement_audio_selection(cx: &mut TestAppContext) {
+    use super::drag::group_drag_ui_test::{click, fixture, pump};
+    let (_files, handle, editor, clips) = fixture(cx);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    editor.update(&mut visual, |view, _| {
+        assert!(view.enqueue(Request::Edit(Command::AddScene {
+            name: "destination".into(),
+        })));
+    });
+    pump(&editor, &mut visual);
+    let (track, scene) = editor.read_with(&visual, |view, _| {
+        let project = &view.state.as_ref().unwrap().project;
+        (project.tracks()[0].id(), project.scenes()[0].id())
+    });
+    click(&mut visual, clips[0], false);
+    editor.update(&mut visual, |view, cx| {
+        view.select_session_cell(track, scene);
+        view.set_mode(EditorMode::Arrangement);
+        cx.notify();
+    });
+    click(&mut visual, clips[1], false);
+    editor.update(&mut visual, |view, cx| {
+        view.set_mode(EditorMode::Session);
+        cx.notify();
+    });
+    visual.run_until_parked();
+    let copy = visual
+        .debug_bounds("copy audio source from arrange view · one-shot source only")
+        .unwrap();
+    visual.simulate_click(copy.center(), gpui::Modifiers::default());
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        let project = &view.state.as_ref().unwrap().project;
+        let Some(SessionCellContent::Audio(copied)) = project.session_cell(track, scene) else {
+            panic!("expected the toolbar to copy an audio clip into the retained cell");
+        };
+        let selected = project.clip(clips[1]).unwrap();
+        assert_eq!(copied.asset(), selected.asset());
+        assert_eq!(copied.source_start(), selected.source_offset());
+        assert_eq!(
+            copied.source_end(),
+            selected.source_offset() + selected.source_length()
+        );
+    });
+}

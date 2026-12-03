@@ -286,6 +286,17 @@ impl EditorView {
         })
     }
 
+    fn remember_arrangement_copy_source(&mut self) {
+        if let Some(selected) = self.selected_clip
+            && self.state.as_ref().is_some_and(|state| {
+                state.project.clip(selected).is_some()
+                    || state.project.midi_clip(selected).is_some()
+            })
+        {
+            self.session_grid.copy_source = Some(selected);
+        }
+    }
+
     pub(in crate::editor) fn select_session_midi(
         &mut self,
         track: TrackId,
@@ -297,18 +308,7 @@ impl EditorView {
             self.zoom_fit.clear_clip();
         }
         self.cancel_scene_duplicate_selection();
-        if let Some(selected) = self.selected_clip
-            && self.state.as_ref().is_some_and(|state| {
-                state.project.midi_clip(selected).is_some()
-                    || state
-                        .project
-                        .tracks()
-                        .iter()
-                        .any(|track| track.clips().iter().any(|clip| clip.id() == selected))
-            })
-        {
-            self.session_grid.copy_source = Some(selected);
-        }
+        self.remember_arrangement_copy_source();
         self.session_grid.selected_scene = Some(scene);
         self.session_grid.selected_cell = Some((track, scene));
         self.selected_track = Some(track);
@@ -328,18 +328,7 @@ impl EditorView {
         self.cancel_duplicate_chain();
         self.zoom_fit.clear_clip();
         self.cancel_scene_duplicate_selection();
-        if let Some(selected) = self.selected_clip
-            && self.state.as_ref().is_some_and(|state| {
-                state.project.midi_clip(selected).is_some()
-                    || state
-                        .project
-                        .tracks()
-                        .iter()
-                        .any(|track| track.clips().iter().any(|clip| clip.id() == selected))
-            })
-        {
-            self.session_grid.copy_source = Some(selected);
-        }
+        self.remember_arrangement_copy_source();
         self.session_grid.selected_scene = Some(scene);
         self.session_grid.selected_cell = None;
         self.selected_track = None;
@@ -359,18 +348,7 @@ impl EditorView {
             self.zoom_fit.clear_clip();
         }
         self.cancel_scene_duplicate_selection();
-        if let Some(selected) = self.selected_clip
-            && self.state.as_ref().is_some_and(|state| {
-                state.project.midi_clip(selected).is_some()
-                    || state
-                        .project
-                        .tracks()
-                        .iter()
-                        .any(|track| track.clips().iter().any(|clip| clip.id() == selected))
-            })
-        {
-            self.session_grid.copy_source = Some(selected);
-        }
+        self.remember_arrangement_copy_source();
         self.session_grid.selected_scene = Some(scene);
         self.session_grid.selected_cell = Some((track, scene));
         self.selected_track = Some(track);
@@ -448,14 +426,8 @@ impl EditorView {
             self.cancel_locked_play_start_drag();
             self.cancel_scene_duplicate_selection();
         }
-        if mode == EditorMode::Session
-            && let Some(selected) = self.selected_clip
-            && self
-                .state
-                .as_ref()
-                .is_some_and(|state| state.project.midi_clip(selected).is_some())
-        {
-            self.session_grid.copy_source = Some(selected);
+        if mode == EditorMode::Session {
+            self.remember_arrangement_copy_source();
         }
         self.apply_workspace_mode(mode);
     }
