@@ -28,6 +28,11 @@ impl Waveform {
         &self.bins
     }
 
+    /// Immutable per-bin mean-square values when RMS summary data is present.
+    pub fn rms_bins(&self) -> Option<&[[f32; 2]]> {
+        self.rms_bins.as_deref()
+    }
+
     /// Transfer leaf storage on control, retiring the rest of this summary there.
     pub fn into_bins(self) -> Vec<[Peak; 2]> {
         self.bins
@@ -151,6 +156,24 @@ impl Waveform {
         Ok(waveform)
     }
 
+    /// Keep the original peak-and-RMS bin geometry when displaying a preview
+    /// across a converted playback extent. No source PCM is retained.
+    pub fn from_preview_peaks_and_mean_squares(
+        original_frames: usize,
+        playback_frames: usize,
+        bins: Vec<[Peak; 2]>,
+        mean_squares: Vec<[f32; 2]>,
+    ) -> Result<Self, ImportError> {
+        if bins.len() > playback_frames {
+            return Err(ImportError::LimitExceeded(
+                "invalid preview waveform extent",
+            ));
+        }
+        let mut waveform = Self::from_peaks_and_mean_squares(original_frames, bins, mean_squares)?;
+        waveform.source_frames = playback_frames;
+        Ok(waveform)
+    }
+
     fn build_peaks_unchecked(
         source_frames: usize,
         bins: Vec<[Peak; 2]>,
@@ -232,7 +255,8 @@ impl Waveform {
         Ok(waveform)
     }
 
-    pub(super) fn from_peaks_and_mean_squares(
+    /// Construct immutable cached peak and RMS bins without resident PCM.
+    pub fn from_peaks_and_mean_squares(
         source_frames: usize,
         bins: Vec<[Peak; 2]>,
         mean_squares: Vec<[f32; 2]>,

@@ -1,5 +1,8 @@
-//! Version-one Finder WAV analysis. The source verifier owns all audio facts.
-//! The packet contains a verified page manifest and its project-rate peak bins.
+//! Finder WAV analysis cache. The source verifier owns all audio facts.
+//! The v2 packet contains a verified page manifest plus project-rate peak and
+//! per-bin mean-square (RMS) bins (`count * 24` payload bytes). Legacy v1
+//! peak-only packets (`count * 16` bytes) still restore the verified manifest
+//! while leaving `waveform = None` so the caller rebuilds peaks + RMS once.
 //! Invalid, changed or unauthenticated data is simply prepared again.
 use super::*;
 use hex_media::waveform::{Peak, Waveform};
@@ -7,6 +10,9 @@ use hex_storage::wav_analysis;
 
 const MAX_BINS: usize = hex_media::waveform::MAX_BINS;
 const HEADER: usize = 32 + 1 + 4 + 4 + 4 + 8 + 1 + 4;
+const PEAK_BIN_BYTES: usize = 16;
+const RMS_BIN_BYTES: usize = 8;
+const PEAK_AND_RMS_BIN_BYTES: usize = PEAK_BIN_BYTES + RMS_BIN_BYTES;
 
 fn wav_path(path: &Path) -> bool {
     path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
@@ -38,7 +44,7 @@ impl VerifiedAudioFile {
         let stamp = identity.analysis_stamp()?;
         let limit = limits
             .max_manifest_bytes
-            .checked_add(HEADER + MAX_BINS * 16)?;
+            .checked_add(HEADER + MAX_BINS * PEAK_AND_RMS_BIN_BYTES)?;
         let bytes = wav_analysis::load(dir, path, &stamp, limit)?;
         let mut input = bytes.as_slice();
         let fingerprint = take(&mut input)?;
@@ -86,11 +92,26 @@ impl VerifiedAudioFile {
             _ => return None,
         };
         let count = u32::from_le_bytes(take(&mut input)?) as usize;
-        if count > MAX_BINS || count.checked_mul(16)? != input.len() {
+        if count > MAX_BINS {
             return None;
         }
+        let has_rms = if count == 0 {
+            if !input.is_empty() {
+                return None;
+            }
+            false
+        } else if count.checked_mul(PEAK_AND_RMS_BIN_BYTES)? == input.len() {
+            true
+        } else if count.checked_mul(PEAK_BIN_BYTES)? == input.len() {
+            // Legacy v1 peak-only sidecar: preserve the verified manifest and
+            // let the caller rebuild peak + RMS bins once without re-verifying.
+            false
+        } else {
+            return None;
+        };
         let expected_bins = usize::try_from(frames).ok()?.min(MAX_BINS);
-        if rate == project_rate
+        if has_rms
+            && rate == project_rate
             && law == source.conversion_version()
             && frames == source.playback_frames()
             && count == expected_bins
@@ -107,7 +128,19 @@ impl VerifiedAudioFile {
                 };
                 bins.push([peak()?, peak()?]);
             }
-            let mut wf = Waveform::from_peaks(usize::try_from(frames).ok()?, bins).ok()?;
+            let mut mean_squares = Vec::new();
+            mean_squares.try_reserve_exact(count).ok()?;
+            for _ in 0..count {
+                let left = f32::from_le_bytes(take(&mut input)?);
+                let right = f32::from_le_bytes(take(&mut input)?);
+                mean_squares.push([left, right]);
+            }
+            let mut wf = Waveform::from_peaks_and_mean_squares(
+                usize::try_from(frames).ok()?,
+                bins,
+                mean_squares,
+            )
+            .ok()?;
             if identical {
                 wf = wf.with_identical_channels().ok()?;
             }
@@ -159,9 +192,19 @@ impl VerifiedAudioFile {
         if bins.len() > MAX_BINS {
             return None;
         }
+        let rms_bins = self
+            .waveform
+            .as_ref()
+            .and_then(|w| w.rms_bins())
+            .filter(|rms| rms.len() == bins.len());
+        let bin_stride = if rms_bins.is_some() {
+            PEAK_AND_RMS_BIN_BYTES
+        } else {
+            PEAK_BIN_BYTES
+        };
         let capacity = HEADER
             .checked_add(pages.len().checked_mul(32)?)?
-            .checked_add(bins.len() * 16)?;
+            .checked_add(bins.len().checked_mul(bin_stride)?)?;
         let mut out = Vec::new();
         out.try_reserve_exact(capacity).ok()?;
         out.extend(manifest.fingerprint());
@@ -183,6 +226,12 @@ impl VerifiedAudioFile {
             for p in bin {
                 out.extend(p.min.to_le_bytes());
                 out.extend(p.max.to_le_bytes());
+            }
+        }
+        if let Some(rms_bins) = rms_bins {
+            for rms in rms_bins {
+                out.extend(rms[0].to_le_bytes());
+                out.extend(rms[1].to_le_bytes());
             }
         }
         wav_analysis::publish(dir, self.path(), &stamp, &out).ok()
@@ -339,6 +388,14 @@ mod tests {
         assert_eq!(
             reopened.cached_waveform().unwrap().bins(),
             first.cached_waveform().unwrap().bins()
+        );
+        assert!(
+            first.cached_waveform().unwrap().rms_bins().is_some(),
+            "prepared file waveform must populate rms_bins"
+        );
+        assert_eq!(
+            reopened.cached_waveform().unwrap().rms_bins(),
+            first.cached_waveform().unwrap().rms_bins()
         );
         assert_eq!(
             reopened.cached_waveform().unwrap().has_identical_channels(),
@@ -515,5 +572,92 @@ mod tests {
                 .expect("fresh high-res analysis restored");
         assert!(fresh.was_analysis_restored());
         assert_eq!(fresh.cached_waveform().unwrap().bins().len(), MAX_BINS);
+        assert_eq!(
+            fresh.cached_waveform().unwrap().rms_bins().map(<[_]>::len),
+            Some(MAX_BINS)
+        );
+    }
+
+    #[test]
+    fn legacy_v1_peak_only_sidecar_keeps_manifest_and_rebuilds_with_rms() {
+        let temp = crate::test_temp::TempDir::new("analysis-v1-upgrade");
+        let wav_path = temp.join("v1-stem.wav");
+        let cache_dir = temp.join("receipts");
+        let frames = 8_192_u32;
+        let data_bytes = frames * 4; // 16-bit stereo
+        let mut bytes = Vec::with_capacity(44 + data_bytes as usize);
+        bytes.extend(b"RIFF");
+        bytes.extend((36 + data_bytes).to_le_bytes());
+        bytes.extend(b"WAVEfmt ");
+        bytes.extend(16u32.to_le_bytes());
+        bytes.extend(1u16.to_le_bytes());
+        bytes.extend(2u16.to_le_bytes());
+        bytes.extend(48_000u32.to_le_bytes());
+        bytes.extend((48_000u32 * 4).to_le_bytes());
+        bytes.extend(4u16.to_le_bytes());
+        bytes.extend(16u16.to_le_bytes());
+        bytes.extend(b"data");
+        bytes.extend(data_bytes.to_le_bytes());
+        for i in 0..frames {
+            let l = (((i as f32) * 0.04).sin() * 20_000.0) as i16;
+            let r = (((i as f32) * 0.02).cos() * 10_000.0) as i16;
+            bytes.extend(l.to_le_bytes());
+            bytes.extend(r.to_le_bytes());
+        }
+        std::fs::write(&wav_path, &bytes).unwrap();
+
+        let limits = VerifiedWavReaderLimits::new(
+            hex_media::WavReaderLimits::new(1 << 20, 100_000, 20, 4096),
+            64 * 1024,
+        );
+        let mut source = VerifiedAudioFile::inspect_with_waveform_inner(
+            wav_path.clone(),
+            48_000,
+            None,
+            limits,
+            true,
+            false,
+            || false,
+            |_, _| {},
+        )
+        .unwrap();
+        let expected_bins = source.cached_waveform().unwrap().bins().to_vec();
+        let expected_rms = source
+            .cached_waveform()
+            .unwrap()
+            .rms_bins()
+            .expect("single-pass waveform must have RMS")
+            .to_vec();
+
+        // Publish a peak-only waveform (no RMS) matching expected bin count to simulate a v1 sidecar.
+        source.waveform = Some(Arc::new(
+            Waveform::from_peaks(frames as usize, expected_bins.clone()).unwrap(),
+        ));
+        source.publish_analysis(&cache_dir, || false).unwrap();
+
+        // Loading v1 preserves the verified manifest while requesting a one-time RMS rebuild.
+        let mut restored =
+            VerifiedAudioFile::load_analysis(&cache_dir, &wav_path, 48_000, None, limits, || false)
+                .expect("manifest must still restore from v1 sidecar");
+        assert!(restored.cached_waveform().is_none());
+        assert!(!restored.was_analysis_restored());
+
+        // Rebuilding populates peaks + RMS and publishes v2, which restores directly next time.
+        restored
+            .prepare_waveform_with_progress(false, || false, |_, _| {})
+            .unwrap();
+        restored.publish_analysis(&cache_dir, || false).unwrap();
+
+        let upgraded =
+            VerifiedAudioFile::load_analysis(&cache_dir, &wav_path, 48_000, None, limits, || false)
+                .expect("v2 sidecar must restore");
+        assert!(upgraded.was_analysis_restored());
+        let wf = upgraded.cached_waveform().expect("v2 waveform restored");
+        assert_eq!(wf.bins(), expected_bins.as_slice());
+        assert_eq!(wf.rms_bins(), Some(expected_rms.as_slice()));
+        let rms = wf
+            .rms_for_frames(0, frames as usize)
+            .expect("rms query works");
+        assert!(rms[0] > 0.3 && rms[1] > 0.15);
     }
 }

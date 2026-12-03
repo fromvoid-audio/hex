@@ -311,14 +311,16 @@ pub fn summarize_peaks_cancellable(
     summarize_slice_with_check(audio.frames(), requested_bins, || crate::cancelled(cancel))
 }
 
-/// Incremental, peak-only waveform for bounded recorder and file reads.
+/// Incremental peak and RMS waveform summary for bounded recorder and file reads.
 pub struct PeakBuilder {
     original: usize,
     playback: usize,
     processed: usize,
     layout: BinLayout,
     bins: Vec<[Peak; 2]>,
+    mean_squares: Vec<[f32; 2]>,
     partial: Option<[Peak; 2]>,
+    partial_sum_sq: [f64; 2],
     identical: bool,
 }
 
@@ -337,13 +339,19 @@ impl PeakBuilder {
         let mut bins = Vec::new();
         bins.try_reserve_exact(count)
             .map_err(|_| ImportError::AllocationFailed)?;
+        let mut mean_squares = Vec::new();
+        mean_squares
+            .try_reserve_exact(count)
+            .map_err(|_| ImportError::AllocationFailed)?;
         Ok(Self {
             original,
             playback,
             processed: 0,
             layout: BinLayout::new(original, count),
             bins,
+            mean_squares,
             partial: None,
+            partial_sum_sq: [0.0; 2],
             identical: true,
         })
     }
@@ -391,15 +399,27 @@ impl PeakBuilder {
                 == 0;
         }
         while !frames.is_empty() {
-            let end = self.layout.boundary(self.bins.len() + 1);
+            let bin_idx = self.bins.len();
+            let bin_start = self.layout.boundary(bin_idx);
+            let end = self.layout.boundary(bin_idx + 1);
             let (part, rest) = frames.split_at(frames.len().min(end - self.processed));
-            include(
-                &mut self.partial,
-                scan_peaks_slice(part).expect("nonempty partial bin"),
-            );
+            if let Some(peaks) = scan_peaks_slice(part) {
+                include(&mut self.partial, peaks);
+            }
+            let sq = scan_sum_sq_slice(part);
+            self.partial_sum_sq[0] += sq[0];
+            self.partial_sum_sq[1] += sq[1];
             self.processed += part.len();
-            if self.processed == end {
-                self.bins.push(self.partial.take().expect("completed bin"));
+            if self.processed == end
+                && let Some(completed) = self.partial.take()
+            {
+                let len = (end - bin_start) as f64;
+                self.bins.push(completed);
+                self.mean_squares.push([
+                    (self.partial_sum_sq[0] / len) as f32,
+                    (self.partial_sum_sq[1] / len) as f32,
+                ]);
+                self.partial_sum_sq = [0.0; 2];
             }
             frames = rest;
         }
@@ -409,7 +429,12 @@ impl PeakBuilder {
         if self.processed != self.original {
             return Err(ImportError::Invalid("incomplete peak summary"));
         }
-        let mut waveform = Waveform::from_preview_peaks(self.original, self.playback, self.bins)?;
+        let mut waveform = Waveform::from_preview_peaks_and_mean_squares(
+            self.original,
+            self.playback,
+            self.bins,
+            self.mean_squares,
+        )?;
         waveform.identical_channels = self.identical;
         Ok(waveform)
     }
