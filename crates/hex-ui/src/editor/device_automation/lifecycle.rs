@@ -111,6 +111,15 @@ impl EditorView {
         }) {
             lanes.draft = None;
         }
+        if lanes.curve_draft.as_ref().is_some_and(|draft| {
+            draft.revision != state.revision
+                || draft
+                    .target
+                    .current(&state.project, self.project_generation)
+                    .is_none()
+        }) {
+            lanes.curve_draft = None;
+        }
         if lanes.marquee.as_ref().is_some_and(|marquee| {
             marquee.revision != state.revision
                 || marquee
@@ -249,7 +258,7 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) -> bool {
         let lanes = &mut self.automation_view.devices;
-        let mut changed = lanes.draft.take().is_some();
+        let mut changed = lanes.draft.take().is_some() | lanes.curve_draft.take().is_some();
         if let Some(marquee) = lanes.marquee.take() {
             lanes.selected = marquee.base;
             lanes.range = marquee.base_range;

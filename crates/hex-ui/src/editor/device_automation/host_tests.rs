@@ -2782,3 +2782,204 @@ fn automation_mode_blank_click_and_range_drag_place_edit_cursor(cx: &mut TestApp
         assert_eq!(view.interaction.time_selection, Some(background_range));
     });
 }
+
+#[gpui::test]
+fn option_drag_bends_rising_and_falling_curves_and_option_double_click_straightens_with_pending_ack_and_undo(
+    cx: &mut TestAppContext,
+) {
+    let (mut visual, editor, owner, _, device) = window(cx, "hex.saturator", Slot::Track);
+    let target = DeviceAutomationTarget::HostOutputGain;
+    header_assign(&mut visual, &editor, owner, target);
+    editor.update(&mut visual, |view, cx| {
+        view.automation_view.enabled = true;
+        cx.notify();
+    });
+    visual.run_until_parked();
+
+    let beat = |q| BeatTime::from_quarters(q).unwrap();
+    let val = |v| AutomationValue::new(v).unwrap();
+    let alt = Modifiers {
+        alt: true,
+        ..Modifiers::default()
+    };
+
+    // 1. Rising segment [beat 0 = 0.2 -> beat 4 = 0.8] followed by falling segment [beat 4 = 0.8 -> beat 8 = 0.2].
+    let seed = vec![
+        AutomationPoint {
+            beat: beat(0),
+            value: val(0.2),
+            outgoing: AutomationInterpolation::Linear,
+        },
+        AutomationPoint {
+            beat: beat(4),
+            value: val(0.8),
+            outgoing: AutomationInterpolation::Linear,
+        },
+        AutomationPoint {
+            beat: beat(8),
+            value: val(0.2),
+            outgoing: AutomationInterpolation::Step,
+        },
+    ];
+    editor.update(&mut visual, |view, _| {
+        assert!(view.enqueue(Request::Edit(
+            hex_project::Command::ReplaceDeviceAutomationTarget {
+                device,
+                target,
+                points: seed.clone(),
+            }
+        )));
+    });
+    pump(&mut visual, &editor);
+
+    let segment_mid_pos = |visual: &mut VisualTestContext, seg_index: usize| {
+        let bounds = plot(visual, device, target);
+        editor.read_with(visual, |view, _| {
+            let state = view.state.as_ref().unwrap();
+            let entry = view
+                .automation_view
+                .devices
+                .main
+                .iter()
+                .find(|entry| entry.target.device == device && entry.target.kind == target)
+                .expect("assigned main automation entry");
+            let pts = view
+                .automation_view
+                .devices
+                .points_ref(&state.project, entry.target);
+            let rect = [
+                f32::from(bounds.origin.x),
+                f32::from(bounds.origin.y),
+                f32::from(bounds.size.width),
+                f32::from(bounds.size.height),
+            ];
+            let viewport = view.visible_viewport(state.timeline_frames);
+            let left = pts[seg_index];
+            let right = pts[seg_index + 1];
+            let mid_beat = BeatTime::from_raw((left.beat.raw() + right.beat.raw()) / 2);
+            let mid_frame = state.project.tempo_map().beat_to_frame(mid_beat).unwrap();
+            let x = rect[0] + viewport.fraction(mid_frame).unwrap() * rect[2];
+            let mid_val = left.outgoing.interpolate(
+                f64::from(left.value.get()),
+                f64::from(right.value.get()),
+                0.5,
+            ) as f32;
+            let y = rect[1] + (1.0 - entry.display_position(mid_val)) * (rect[3] - 8.0) + 4.0;
+            point(px(x), px(y))
+        })
+    };
+
+    // Option-drag rising segment UP by 24px -> curve bows UPWARD on screen (midpoint > 0.5).
+    let start_pos = segment_mid_pos(&mut visual, 0);
+    let drag_up = point(start_pos.x, start_pos.y - px(24.0));
+    visual.simulate_mouse_down(start_pos, MouseButton::Left, alt);
+    visual.simulate_mouse_move(drag_up, MouseButton::Left, alt);
+    visual.run_until_parked();
+
+    let live_rising_up = editor.read_with(&visual, |view, _| {
+        let draft = view
+            .automation_view
+            .devices
+            .curve_draft
+            .as_ref()
+            .expect("Option-drag should start curve_draft");
+        draft.points[0].outgoing
+    });
+    assert!(
+        matches!(live_rising_up, AutomationInterpolation::Curve(t) if t.millis() < 0),
+        "dragging rising segment UP should produce negative tension (upward bow), got {live_rising_up:?}"
+    );
+    assert!(
+        live_rising_up.interpolate(0.2, 0.8, 0.5) > 0.55,
+        "rising segment dragged UP should bow above linear midpoint 0.5"
+    );
+
+    // Release and repaint BEFORE draining worker ACK: pending receipt retains bent curve (zero flicker).
+    visual.simulate_mouse_up(drag_up, MouseButton::Left, alt);
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert!(view.automation_view.devices.curve_draft.is_none());
+        let pending = view
+            .automation_view
+            .devices
+            .pending
+            .as_ref()
+            .expect("released curve drag should hold pending preview until worker ACK");
+        assert_eq!(pending.points[0].outgoing, live_rising_up);
+    });
+
+    pump(&mut visual, &editor);
+    assert_eq!(
+        lane_points(&visual, &editor, device, target)[0].outgoing,
+        live_rising_up
+    );
+
+    // Undo restores linear, Redo restores curved.
+    visual.simulate_keystrokes("cmd-z");
+    pump(&mut visual, &editor);
+    assert_eq!(
+        lane_points(&visual, &editor, device, target)[0].outgoing,
+        AutomationInterpolation::Linear
+    );
+    visual.simulate_keystrokes("cmd-shift-z");
+    pump(&mut visual, &editor);
+    assert_eq!(
+        lane_points(&visual, &editor, device, target)[0].outgoing,
+        live_rising_up
+    );
+
+    // Option-double-click curved segment resets it to Linear in one undoable step.
+    let bent_pos = segment_mid_pos(&mut visual, 0);
+    visual.simulate_event(gpui::MouseDownEvent {
+        position: bent_pos,
+        button: MouseButton::Left,
+        modifiers: alt,
+        click_count: 2,
+        first_mouse: false,
+    });
+    visual.simulate_event(gpui::MouseUpEvent {
+        position: bent_pos,
+        button: MouseButton::Left,
+        modifiers: alt,
+        click_count: 2,
+    });
+    pump(&mut visual, &editor);
+    assert_eq!(
+        lane_points(&visual, &editor, device, target)[0].outgoing,
+        AutomationInterpolation::Linear
+    );
+
+    // Option-drag falling segment [4..8] UP by 24px -> curve MUST STILL bow UPWARD on screen (midpoint > 0.5).
+    let fall_pos = segment_mid_pos(&mut visual, 1);
+    let fall_up = point(fall_pos.x, fall_pos.y - px(24.0));
+    visual.simulate_mouse_down(fall_pos, MouseButton::Left, alt);
+    visual.simulate_mouse_move(fall_up, MouseButton::Left, alt);
+    visual.simulate_mouse_up(fall_up, MouseButton::Left, alt);
+    pump(&mut visual, &editor);
+    let fall_up_interp = lane_points(&visual, &editor, device, target)[1].outgoing;
+    assert!(
+        matches!(fall_up_interp, AutomationInterpolation::Curve(t) if t.millis() > 0),
+        "dragging falling segment UP should produce positive tension (upward bow), got {fall_up_interp:?}"
+    );
+    assert!(
+        fall_up_interp.interpolate(0.8, 0.2, 0.5) > 0.55,
+        "falling segment dragged UP should bow above linear midpoint 0.5"
+    );
+
+    // Option-drag falling segment DOWN by 48px -> curve bows DOWNWARD on screen (midpoint < 0.5).
+    let fall_bent_pos = segment_mid_pos(&mut visual, 1);
+    let fall_down = point(fall_bent_pos.x, fall_bent_pos.y + px(48.0));
+    visual.simulate_mouse_down(fall_bent_pos, MouseButton::Left, alt);
+    visual.simulate_mouse_move(fall_down, MouseButton::Left, alt);
+    visual.simulate_mouse_up(fall_down, MouseButton::Left, alt);
+    pump(&mut visual, &editor);
+    let fall_down_interp = lane_points(&visual, &editor, device, target)[1].outgoing;
+    assert!(
+        matches!(fall_down_interp, AutomationInterpolation::Curve(t) if t.millis() < 0),
+        "dragging falling segment DOWN should produce negative tension (downward bow), got {fall_down_interp:?}"
+    );
+    assert!(
+        fall_down_interp.interpolate(0.8, 0.2, 0.5) < 0.45,
+        "falling segment dragged DOWN should bow below linear midpoint 0.5"
+    );
+}

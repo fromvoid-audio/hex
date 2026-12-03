@@ -500,33 +500,65 @@ fn plot(
                         }
                         let mouse = window.mouse_position();
                         let pos = [f32::from(mouse.x), f32::from(mouse.y)];
+                        let alt_held = window.modifiers().alt;
                         if bounds.contains(&mouse)
                             && recorded.is_empty()
                             && !view.edit_pending()
                             && !lanes.pointer_active()
                             && lanes.pending.is_none()
-                            && all_points.len() < hex_project::MAX_DEVICE_AUTOMATION_POINTS_PER_LANE
-                            && let Some(preview) = curve_insertion(
-                                &project,
-                                &entry,
-                                all_points,
-                                view.snap_grid
-                                    .with_platform_modifier(window.modifiers().platform),
-                                viewport,
-                                rect,
-                                pos,
-                            )
-                            && let Some(position) = xy(preview.beat, preview.value.get())
-                            && bounds.contains(&position)
                         {
-                            let radius = px(2.5);
-                            let dot = Bounds::new(
-                                point(position.x - radius, position.y - radius),
-                                size(radius * 2.0, radius * 2.0),
-                            );
-                            window.paint_quad(gpui::fill(dot, color).corner_radii(radius));
+                            if alt_held {
+                                if let Some((_, position)) = curve_segment_hit(
+                                    &project, &entry, all_points, viewport, rect, pos,
+                                ) && bounds.contains(&position)
+                                {
+                                    let radius = px(3.5);
+                                    let ring = Bounds::new(
+                                        point(position.x - radius, position.y - radius),
+                                        size(radius * 2.0, radius * 2.0),
+                                    );
+                                    window.paint_quad(gpui::quad(
+                                        ring,
+                                        radius,
+                                        gpui::transparent_black(),
+                                        px(1.5),
+                                        color,
+                                        gpui::BorderStyle::Solid,
+                                    ));
+                                }
+                            } else if all_points.len()
+                                < hex_project::MAX_DEVICE_AUTOMATION_POINTS_PER_LANE
+                                && let Some(preview) = curve_insertion(
+                                    &project,
+                                    &entry,
+                                    all_points,
+                                    view.snap_grid
+                                        .with_platform_modifier(window.modifiers().platform),
+                                    viewport,
+                                    rect,
+                                    pos,
+                                )
+                                && let Some(position) = xy(preview.beat, preview.value.get())
+                                && bounds.contains(&position)
+                            {
+                                let radius = px(2.5);
+                                let dot = Bounds::new(
+                                    point(position.x - radius, position.y - radius),
+                                    size(radius * 2.0, radius * 2.0),
+                                );
+                                window.paint_quad(gpui::fill(dot, color).corner_radii(radius));
+                            }
                         }
+                        let active_curve_draft = view
+                            .automation_view
+                            .devices
+                            .curve_draft
+                            .as_ref()
+                            .is_some_and(|draft| {
+                                draft.target == target && draft.revision == revision
+                            });
                         if (marquee.is_some()
+                            || active_curve_draft
                             || view
                                 .automation_view
                                 .devices
@@ -541,7 +573,11 @@ fn plot(
                         {
                             window.renew_pointer_capture(
                                 entity.entity_id(),
-                                gpui::CursorStyle::Arrow,
+                                if active_curve_draft {
+                                    gpui::CursorStyle::ResizeUpDown
+                                } else {
+                                    gpui::CursorStyle::Arrow
+                                },
                             );
                         }
                     }
@@ -715,6 +751,7 @@ impl EditorView {
         if self.edit_pending()
             || lanes.pending.is_some()
             || lanes.draft.is_some()
+            || lanes.curve_draft.is_some()
             || lanes.marquee.is_some()
             || !self.arrangement_view_change_available(cx)
         {
@@ -775,7 +812,8 @@ impl EditorView {
                 });
             let collapse = !event.modifiers.shift && selection.keys.len() > 1;
             let points = points.to_vec();
-            if !self.capture_device_automation_pointer(target, window, cx) {
+            if !self.capture_device_automation_pointer(target, gpui::CursorStyle::Arrow, window, cx)
+            {
                 return false;
             }
             self.automation_view.devices.range = None;
@@ -795,6 +833,45 @@ impl EditorView {
                 rect,
                 origin: pos,
             });
+        } else if event.modifiers.alt
+            && let Some((segment_index, _)) =
+                curve_segment_hit(&state.project, entry, points, viewport, rect, pos)
+        {
+            let initial_points = points.to_vec();
+            if event.click_count == 2 {
+                if initial_points[segment_index].outgoing != AutomationInterpolation::Linear {
+                    let mut next = initial_points;
+                    next[segment_index].outgoing = AutomationInterpolation::Linear;
+                    self.commit_device_automation(target, next, cx);
+                }
+            } else {
+                let start_val = initial_points[segment_index].value.get();
+                let end_val = initial_points[segment_index + 1].value.get();
+                let direction = if end_val > start_val { -1.0 } else { 1.0 };
+                let initial_tension_millis = initial_points[segment_index]
+                    .outgoing
+                    .curve_tension_millis();
+                if !self.capture_device_automation_pointer(
+                    target,
+                    gpui::CursorStyle::ResizeUpDown,
+                    window,
+                    cx,
+                ) {
+                    return false;
+                }
+                self.automation_view.devices.range = None;
+                self.automation_view.devices.curve_draft = Some(CurveDraft {
+                    target,
+                    revision,
+                    segment_index,
+                    points: initial_points.clone(),
+                    initial_points,
+                    initial_tension_millis,
+                    direction,
+                    origin_y: pos[1],
+                    lane_height: (rect[3] - 8.0).max(40.0),
+                });
+            }
         } else if let Some(value) =
             curve_insertion(&state.project, entry, points, grid, viewport, rect, pos)
         {
@@ -811,7 +888,8 @@ impl EditorView {
                 .enumerate()
                 .filter(|(other, _)| *other != index)
                 .collect();
-            if !self.capture_device_automation_pointer(target, window, cx) {
+            if !self.capture_device_automation_pointer(target, gpui::CursorStyle::Arrow, window, cx)
+            {
                 return false;
             }
             self.automation_view.devices.range = None;
@@ -837,7 +915,8 @@ impl EditorView {
             };
             let cursor_frame = state.project.tempo_map().beat_to_frame(beat).ok();
             let base_cursor = self.interaction.edit_cursor;
-            if !self.capture_device_automation_pointer(target, window, cx) {
+            if !self.capture_device_automation_pointer(target, gpui::CursorStyle::Arrow, window, cx)
+            {
                 return false;
             }
             self.automation_view.devices.selected = None;
@@ -869,6 +948,7 @@ impl EditorView {
     fn capture_device_automation_pointer(
         &mut self,
         target: Target,
+        cursor: gpui::CursorStyle,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
@@ -877,7 +957,7 @@ impl EditorView {
         window.capture_pointer(
             cx.entity_id(),
             MouseButton::Left,
-            gpui::CursorStyle::Arrow,
+            cursor,
             move |event, window, cx| {
                 let moved = event.downcast_ref::<MouseMoveEvent>();
                 let released = event
@@ -919,6 +999,14 @@ impl EditorView {
                         changed = true;
                     }
                     if lanes
+                        .curve_draft
+                        .as_ref()
+                        .is_some_and(|draft| draft.target == target)
+                    {
+                        lanes.curve_draft = None;
+                        changed = true;
+                    }
+                    if lanes
                         .marquee
                         .as_ref()
                         .is_some_and(|marquee| marquee.target == target)
@@ -939,7 +1027,7 @@ impl EditorView {
         )
     }
 
-    /// Routes one captured move/release to the held point drag or blank press.
+    /// Routes one captured move/release to the held point drag, curve drag, or blank press.
     fn device_automation_pointer(
         &mut self,
         target: Target,
@@ -949,6 +1037,20 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) -> bool {
         let lanes = &self.automation_view.devices;
+        if lanes
+            .curve_draft
+            .as_ref()
+            .is_some_and(|draft| draft.target == target)
+        {
+            self.move_device_automation_curve(pos[1]);
+            if released
+                && let Some(draft) = self.automation_view.devices.curve_draft.take()
+                && draft.points != draft.initial_points
+            {
+                self.commit_device_automation(draft.target, draft.points, cx);
+            }
+            return true;
+        }
         if lanes
             .marquee
             .as_ref()
@@ -976,6 +1078,48 @@ impl EditorView {
             self.commit_device_automation(draft.target, draft.points, cx);
         }
         true
+    }
+
+    fn move_device_automation_curve(&mut self, y: f32) {
+        if !y.is_finite() {
+            return;
+        }
+        let Some(state) = &self.state else {
+            return;
+        };
+        let Some(draft) = self.automation_view.devices.curve_draft.as_mut() else {
+            return;
+        };
+        if draft.revision != state.revision
+            || draft
+                .target
+                .identity_current(&state.project, self.project_generation)
+                .is_none()
+        {
+            self.automation_view.devices.curve_draft = None;
+            return;
+        }
+        let delta_up = draft.origin_y - y;
+        let next_millis = if delta_up.abs() < 2.0 {
+            draft.initial_tension_millis
+        } else {
+            let millis_per_px = 1_200.0 / draft.lane_height.max(60.0);
+            let delta = (delta_up * draft.direction * millis_per_px).round() as i32;
+            (i32::from(draft.initial_tension_millis) + delta).clamp(
+                i32::from(hex_project::CurveTension::MIN_MILLIS),
+                i32::from(hex_project::CurveTension::MAX_MILLIS),
+            ) as i16
+        };
+        let outgoing = if next_millis == 0 {
+            AutomationInterpolation::Linear
+        } else if let Ok(tension) = hex_project::CurveTension::from_millis(next_millis) {
+            AutomationInterpolation::Curve(tension)
+        } else {
+            return;
+        };
+        if let Some(point) = draft.points.get_mut(draft.segment_index) {
+            point.outgoing = outgoing;
+        }
     }
 
     fn move_device_automation_marquee(&mut self, x: f32, free: bool) {
@@ -1148,6 +1292,42 @@ fn pointer_beat(
         viewport,
         rect[2],
     )
+}
+
+/// Hit-test a bendable (non-discrete, non-Step, non-flat) segment between two
+/// consecutive points for Option-drag curve-tension editing.
+pub(super) fn curve_segment_hit(
+    project: &Project,
+    entry: &Entry,
+    points: &[AutomationPoint],
+    viewport: Viewport,
+    rect: [f32; 4],
+    pos: [f32; 2],
+) -> Option<(usize, Point<Pixels>)> {
+    if entry.is_discrete() || points.len() < 2 || rect[2] <= 0.0 || rect[3] <= 8.0 {
+        return None;
+    }
+    let tempo = project.tempo_map();
+    let to_frame = |beat| tempo.beat_to_frame(beat).ok();
+    let frame = super::super::seek::pointer_to_frame(pos[0], rect[0], rect[2], viewport)?;
+    let right_idx =
+        points.partition_point(|point| to_frame(point.beat).is_some_and(|f| f <= frame));
+    let left_idx = right_idx.checked_sub(1)?;
+    let left = points.get(left_idx)?;
+    let right = points.get(right_idx)?;
+    if left.beat >= right.beat
+        || left.outgoing == AutomationInterpolation::Step
+        || left.value == right.value
+    {
+        return None;
+    }
+    let (at_pointer, _) =
+        super::plot_geometry::value_at_frame(points, frame, to_frame, false, entry.base)?;
+    let y = rect[1] + (1.0 - entry.display_position(at_pointer)) * (rect[3] - 8.0) + 4.0;
+    if (y - pos[1]).abs() > 7.0 {
+        return None;
+    }
+    Some((left_idx, point(px(pos[0]), px(y))))
 }
 
 pub(super) fn curve_insertion(

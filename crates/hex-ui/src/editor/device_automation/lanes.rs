@@ -129,6 +129,22 @@ impl RangeSelection {
     }
 }
 
+/// Held Option-drag on a bendable automation segment adjusting its curve tension.
+#[derive(Clone)]
+pub(in crate::editor) struct CurveDraft {
+    pub(super) target: Target,
+    pub(super) revision: u64,
+    pub(super) segment_index: usize,
+    pub(super) initial_points: Vec<AutomationPoint>,
+    pub(super) points: Vec<AutomationPoint>,
+    pub(super) initial_tension_millis: i16,
+    /// Sign so dragging upward on screen always bows the curve upward (`-1.0`
+    /// for rising segments, `+1.0` for falling segments).
+    pub(super) direction: f32,
+    pub(super) origin_y: f32,
+    pub(super) lane_height: f32,
+}
+
 #[derive(Clone)]
 pub(in crate::editor) struct MarqueeDraft {
     pub(super) target: Target,
@@ -159,6 +175,7 @@ pub(in crate::editor) struct Lanes {
     pub(super) range: Option<RangeSelection>,
     pub(super) clipboard: Option<range_edit::Clipboard>,
     pub(super) draft: Option<Draft>,
+    pub(super) curve_draft: Option<CurveDraft>,
     pub(super) marquee: Option<MarqueeDraft>,
     pub(super) pending: Option<Pending>,
     pub(super) read_pending: Option<read_selection::PendingRead>,
@@ -248,6 +265,12 @@ impl Lanes {
                     .map(|point| point.beat),
             )
             .chain(
+                self.curve_draft
+                    .as_ref()
+                    .and_then(|draft| draft.points.last())
+                    .map(|point| point.beat),
+            )
+            .chain(
                 self.pending
                     .as_ref()
                     .and_then(|pending| pending.points.last())
@@ -258,11 +281,11 @@ impl Lanes {
     }
 
     pub(in crate::editor) fn pointer_active(&self) -> bool {
-        self.draft.is_some() || self.marquee.is_some()
+        self.draft.is_some() || self.curve_draft.is_some() || self.marquee.is_some()
     }
 
     pub(in crate::editor) fn point_draft_active(&self) -> bool {
-        self.draft.is_some()
+        self.draft.is_some() || self.curve_draft.is_some()
     }
 
     pub(in crate::editor) fn extra_height(&self, owner: Owner) -> f32 {
@@ -301,6 +324,13 @@ impl Lanes {
         target: Target,
     ) -> &'a [AutomationPoint] {
         if let Some(draft) = self.draft.as_ref().filter(|draft| draft.target == target) {
+            return &draft.points;
+        }
+        if let Some(draft) = self
+            .curve_draft
+            .as_ref()
+            .filter(|draft| draft.target == target)
+        {
             return &draft.points;
         }
         if let Some(pending) = self
