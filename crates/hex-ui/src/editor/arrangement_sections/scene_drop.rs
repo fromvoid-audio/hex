@@ -162,7 +162,7 @@ impl EditorView {
         markers.sort_by_key(|m| m.start);
         Some(Display {
             markers,
-            tempo: state.project.tempo_map().clone(),
+            tempo: state.project.shared_tempo_map(),
             pointer_hover: None,
             held: [None; 2],
             marker_only: false,

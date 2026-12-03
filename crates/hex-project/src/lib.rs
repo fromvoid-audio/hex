@@ -1139,6 +1139,10 @@ impl Project {
     pub fn tempo_map(&self) -> &TempoMap {
         &self.tempo_map
     }
+    /// Retain the current tempo map for control-side views across project edits.
+    pub fn shared_tempo_map(&self) -> Arc<TempoMap> {
+        Arc::clone(&self.tempo_map)
+    }
     /// Canonical meter map used for bar/beat display and snapping.
     pub fn meter_map(&self) -> &MeterMap {
         &self.meter_map

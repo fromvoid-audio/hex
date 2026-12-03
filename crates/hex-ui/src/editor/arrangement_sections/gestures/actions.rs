@@ -301,7 +301,7 @@ impl EditorView {
                 .iter()
                 .map(Marker::from)
                 .collect(),
-            tempo: state.project.tempo_map().clone(),
+            tempo: state.project.shared_tempo_map(),
             pointer_hover: None,
             held: [None; 2],
             marker_only: false,
@@ -357,7 +357,7 @@ impl EditorView {
                 match state.project.preview_arrangement_section_edit(&command) {
                     Ok(preview) => {
                         display.markers = preview.sections().iter().map(Marker::from).collect();
-                        display.tempo = preview.tempo_map().clone();
+                        display.tempo = Arc::new(preview.tempo_map().clone());
                     }
                     Err(error) => {
                         self.error = Some(error.to_string().into());

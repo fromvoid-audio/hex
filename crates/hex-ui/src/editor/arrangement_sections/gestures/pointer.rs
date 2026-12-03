@@ -302,7 +302,7 @@ impl EditorView {
                 marker
             })
             .collect();
-        pending.display.tempo = state.project.tempo_map().clone();
+        pending.display.tempo = state.project.shared_tempo_map();
         pending.copied = Some(copy);
         pending.layout = Some(state);
         self.start_ahead_section_duplicate();
@@ -832,7 +832,7 @@ impl EditorView {
                 .iter()
                 .map(Marker::from)
                 .collect(),
-            tempo: state.project.tempo_map().clone(),
+            tempo: state.project.shared_tempo_map(),
             pointer_hover: None,
             held: [None; 2],
             marker_only: mode.marker_only(),
@@ -938,7 +938,7 @@ impl EditorView {
                 .iter()
                 .map(Marker::from)
                 .collect(),
-            tempo: state.project.tempo_map().clone(),
+            tempo: state.project.shared_tempo_map(),
             pointer_hover: None,
             held: [None; 2],
             marker_only: g.mode.marker_only(),
@@ -967,11 +967,11 @@ impl EditorView {
                         Ok(Some(preview)) => {
                             g.display.markers =
                                 preview.sections().iter().map(Marker::from).collect();
-                            g.display.tempo = preview.tempo_map().clone();
+                            g.display.tempo = Arc::new(preview.tempo_map().clone());
                             g.display.drop_feedback =
                                 preview.feedback().map(|feedback| DropDisplay {
                                     feedback,
-                                    tempo: state.project.tempo_map().clone(),
+                                    tempo: state.project.shared_tempo_map(),
                                 });
                             g.command = Some(preview.command);
                         }
@@ -996,7 +996,7 @@ impl EditorView {
                             Ok(preview) => {
                                 g.display.markers =
                                     preview.sections().iter().map(Marker::from).collect();
-                                g.display.tempo = preview.tempo_map().clone();
+                                g.display.tempo = Arc::new(preview.tempo_map().clone());
                                 g.command = Some(command);
                             }
                             Err(error) => self.error = Some(error.to_string().into()),
@@ -1020,7 +1020,7 @@ impl EditorView {
                         Ok(preview) => {
                             g.display.markers =
                                 preview.sections().iter().map(Marker::from).collect();
-                            g.display.tempo = preview.tempo_map().clone();
+                            g.display.tempo = Arc::new(preview.tempo_map().clone());
                             g.command = Some(preview.command);
                         }
                         Err(error) => self.error = Some(error.to_string().into()),
@@ -1051,7 +1051,7 @@ impl EditorView {
                             Ok(preview) => {
                                 g.display.markers =
                                     preview.sections().iter().map(Marker::from).collect();
-                                g.display.tempo = preview.tempo_map().clone();
+                                g.display.tempo = Arc::new(preview.tempo_map().clone());
                                 g.command = Some(preview.command);
                             }
                             Err(error) => self.error = Some(error.to_string().into()),
