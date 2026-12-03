@@ -54,6 +54,24 @@ python3 scripts/manual.py build --version 0.1.0-beta.1 --source FULL_SHA \
 python3 scripts/manual.py verify --output artifacts/manual-preview
 ```
 
+For `ship` releases configured in `release.toml`, the `[docs]` stage is
+mandatory (and cannot be bypassed with `--skip-tests`). Before checks, version
+bumping, and packaging, `ship` runs `scripts/sync-manual.py update` (invoking
+Antigravity CLI `agy` headless mode when installed, falling back to `codex` or
+`claude`) to keep `docs/manual/manual.md`—including versioned `what's new`
+entries, standout features, and `[early / underdeveloped]` notices—synchronized
+with `HEAD`, verifies the result via `scripts/sync-manual.py verify`, and renders
+offline HTML and PDF manuals into `target/ship-manual` for sealing into `hex.app`
+and uploading alongside the release archive. You can also run these steps
+independently:
+
+```sh
+ship docs                # run AI manual sync + strict verification
+ship docs check          # verify manual structure and HEAD sync without calling AI
+ship docs build          # render offline HTML and PDF manual into target/ship-manual
+python3 scripts/sync-manual.py status
+```
+
 Full exact-source local CI runs after all release inputs are frozen, with those
 same embedded notes and release label. It is followed by a guarded optimized
 build, secure timestamp/hardened-runtime signing, notarization, stapling, and

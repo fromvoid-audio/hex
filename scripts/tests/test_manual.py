@@ -121,6 +121,42 @@ class ManualTests(unittest.TestCase):
         with self.assertRaisesRegex(manual.Refusal, "exact manual source"):
             manual.build(self.root, self.root / "out", "0.1.0-beta.1", source)
 
+    def test_render_allows_dirty_working_tree_and_overwrites_staging_dir(self):
+        source = self.root / "repo"
+        (source / "docs/manual").mkdir(parents=True)
+        (source / "assets/fonts/ioskeley-mono").mkdir(parents=True)
+        (source / "docs/manual/manual.md").write_text("# welcome to hex\n")
+        (source / "docs/manual/style.css").write_text("body { font-family: 'Ioskeley Mono'; }\n")
+        (source / "docs/manual/template.typ").write_text("$body$\n")
+        (source / "assets/fonts/ioskeley-mono/ioskeley-mono-regular.ttf").write_bytes(b"font")
+        (source / "assets/fonts/ioskeley-mono/OFL.txt").write_text("license")
+        out_dir = self.root / "ship-manual"
+        out_dir.mkdir()
+        (out_dir / "stale.txt").write_text("old")
+
+        def fake_run(argv, directory):
+            if "--output" in argv:
+                target = Path(argv[argv.index("--output") + 1])
+                resolved = target if target.is_absolute() else directory / target
+                if target.name == "hex-manual.html":
+                    resolved.write_text("<html><body>0.1.2</body></html>")
+                else:
+                    resolved.write_text("$body$")
+            elif argv[0] == "/fake/typst":
+                Path(argv[-1]).write_bytes(b"%PDF-1.7\n/BaseFont /AAAAAA+Ioskeley-Mono\n%%EOF\n")
+            return ""
+
+        fake_tools = {
+            "pandoc": {"path": "/fake/pandoc", "sha256": "a" * 64, "version": "3.12"},
+            "typst": {"path": "/fake/typst", "sha256": "b" * 64, "version": "0.15.1"},
+        }
+        with patch.object(manual, "run", side_effect=fake_run):
+            manifest = manual.render(source, out_dir, "0.1.2", "c" * 40, tools=fake_tools)
+        self.assertEqual(manifest["version"], "0.1.2")
+        self.assertFalse((out_dir / "stale.txt").exists())
+        self.assertTrue((out_dir / "hex-manual.pdf").is_file())
+        self.assertTrue((out_dir / "hex-manual.html").is_file())
+
 
 if __name__ == "__main__":
     unittest.main()
