@@ -360,7 +360,9 @@ impl EditorView {
             }
         }))
         .on_key_down(cx.listener(|view, event: &gpui::KeyDownEvent, window, cx| {
-            if super::super::device_panel::picker_is_open(view) {
+            if super::super::device_panel::picker_is_open(view)
+                || view.browser_inline_text_focused(window, cx)
+            {
                 return;
             }
             if view.workspace_tab(event, window, cx) {

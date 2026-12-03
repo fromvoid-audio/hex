@@ -109,6 +109,8 @@ impl Render for EditorView {
         } else if self.clip_name_edit.is_some() || self.sections.naming() || self.locators.naming()
         {
             "hex_clip_name hex_text_editing"
+        } else if self.browser_inline_text_focused(window, cx) {
+            "hex_browser_inline_edit hex_text_editing"
         } else if self.settings.tuning.open {
             "hex_tuning"
         } else if self.settings.theme.open {

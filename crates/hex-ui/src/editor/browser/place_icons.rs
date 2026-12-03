@@ -463,6 +463,7 @@ impl EditorView {
     pub(in crate::editor) fn perform_browser_collection_action(
         &mut self,
         action: CollectionMenuAction,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if !self.browser_collection_action_valid(action) {
@@ -479,12 +480,11 @@ impl EditorView {
                     .collection_name(index)
                     .map(str::to_owned)
                 {
-                    let input = cx.new(|cx| {
-                        let mut field = browser_input::tag_input(cx);
-                        field.set_text(&current, cx);
-                        field
-                    });
+                    let input =
+                        cx.new(|cx| browser_input::collection_name_input(Some(&current), cx));
+                    let focus = input.read(cx).focus_handle().clone();
                     self.browser.layout.collection_rename_input = Some((index, input));
+                    focus.focus(window);
                 }
             }
             CollectionMenuAction::MoveUp { index } => {

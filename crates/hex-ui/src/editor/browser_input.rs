@@ -51,6 +51,21 @@ pub(super) fn tag_input(cx: &mut Context<TextInput>) -> TextInput {
     settings.max_bytes = hex_library::catalog::MAX_TAG_BYTES;
     TextInput::new(cx, settings)
 }
+pub(super) fn collection_name_input(
+    initial: Option<&str>,
+    cx: &mut Context<TextInput>,
+) -> TextInput {
+    let mut settings = config(TextInputKind::Value);
+    settings.id = "browser-collection-name-text".into();
+    settings.placeholder = theme::text("collection");
+    settings.max_bytes = hex_preferences::MAX_COLLECTION_NAME_BYTES;
+    let mut input = TextInput::new(cx, settings);
+    if let Some(text) = initial {
+        input.set_text(text, cx);
+        input.select_all_text(cx);
+    }
+    input
+}
 pub(super) fn device_search(cx: &mut Context<TextInput>) -> TextInput {
     let mut settings = config(TextInputKind::Search);
     settings.id = "device-picker-search".into();

@@ -141,7 +141,7 @@ pub(in crate::editor::browser) struct BrowserLayout {
     pub(super) settings_visible: bool,
     pub(super) group_open: [bool; 6],
     pub(super) editor_group_open: [bool; 6],
-    pub(super) mini_tag_input: Option<gpui::Entity<TextInput>>,
+    pub(in crate::editor::browser) mini_tag_input: Option<gpui::Entity<TextInput>>,
     pub(super) mini_tag_error: Option<String>,
     pub(in crate::editor::browser) collection_add_input: Option<gpui::Entity<TextInput>>,
     pub(in crate::editor::browser) collection_rename_input:
