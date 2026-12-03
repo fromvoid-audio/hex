@@ -254,7 +254,11 @@ impl PreparedImport {
             cancel,
             progress,
         )?;
-        let waveform = Arc::new(waveform::summarize(&audio, waveform::MAX_BINS)?);
+        let waveform = Arc::new(waveform::summarize_cancellable(
+            &audio,
+            waveform::MAX_BINS,
+            cancel,
+        )?);
         Ok(Self {
             file_identity: decoded.file_identity(),
             path: decoded.path().to_path_buf(),

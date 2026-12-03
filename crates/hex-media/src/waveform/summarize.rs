@@ -2,7 +2,25 @@ use super::*;
 
 /// Summary for editor deep zoom: shares resident PCM for exact sub-bin queries.
 pub fn summarize(audio: &Audio, requested_bins: usize) -> Result<Waveform, ImportError> {
-    let mut waveform = summarize_peaks(audio, requested_bins)?;
+    summarize_resident_with_check(audio, requested_bins, || Ok(()))
+}
+
+/// Resident summary that checks for cancellation while scanning PCM and retains
+/// the original samples for exact editor range queries on success.
+pub fn summarize_cancellable(
+    audio: &Audio,
+    requested_bins: usize,
+    cancel: &AtomicBool,
+) -> Result<Waveform, ImportError> {
+    summarize_resident_with_check(audio, requested_bins, || crate::cancelled(cancel))
+}
+
+fn summarize_resident_with_check(
+    audio: &Audio,
+    requested_bins: usize,
+    check: impl FnMut() -> Result<(), ImportError>,
+) -> Result<Waveform, ImportError> {
+    let mut waveform = summarize_slice_with_check(audio.frames(), requested_bins, check)?;
     waveform.samples = Some(audio.clone());
     Ok(waveform)
 }
