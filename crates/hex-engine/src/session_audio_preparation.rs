@@ -94,15 +94,22 @@ impl SessionAudioBinding {
 impl SessionSourceConstruction {
     pub(super) fn binding_for(
         &self,
+        ordinal: usize,
         track: hex_project::TrackId,
         scene: hex_project::SceneId,
         clip: hex_project::ClipId,
     ) -> Result<SessionAudioBinding, AudioStorageError> {
-        let index = self
-            .cells
-            .iter()
-            .position(|row| row.track == track && row.scene == scene && row.clip == clip)
-            .ok_or(AudioStorageError::SourceMismatch)?;
+        // Source reservation filters the same cell traversal to audio. Verify
+        // all three identities even when its ordinal matches.
+        let matches = |row: &CellSlot| row.track == track && row.scene == scene && row.clip == clip;
+        let index = if self.cells.get(ordinal).is_some_and(matches) {
+            ordinal
+        } else {
+            self.cells
+                .iter()
+                .position(matches)
+                .ok_or(AudioStorageError::SourceMismatch)?
+        };
         Ok(SessionAudioBinding {
             index,
             handle: self.cells[index].handle,

@@ -185,6 +185,20 @@ fn structural_source_binding_requires_exact_handle_owner_not_identical_project_o
     let first_token = begin(&mut first, &project, bank);
     let mut other = AudioPreparationCustody::try_new_on_control().unwrap();
     let other_token = begin(&mut other, &other_project, other_bank);
+    for cell in project.session_cells() {
+        if let hex_project::SessionCellContent::Audio(clip) = cell.content() {
+            let binding = first
+                .session
+                .binding_for(0, cell.track(), cell.scene(), clip.id())
+                .unwrap();
+            assert_eq!(binding.clip_id(), clip.id());
+            assert!(
+                first
+                    .session
+                    .binding_matches(&binding, cell.track(), cell.scene(), true)
+            );
+        }
+    }
     assert!(first.structure.validate(&other.session, true).is_err());
     assert_eq!(first.installed_session_source_bindings(), (2, 1));
     assert_eq!(other.installed_session_source_bindings(), (2, 1));
