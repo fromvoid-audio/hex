@@ -602,6 +602,45 @@ fn real_lane_batch_and_duplicate_payload_preserve_existing_placement_contract() 
 }
 
 #[test]
+fn interrupted_resampling_stops_between_windows_without_committing_the_batch() {
+    let files = Files::new();
+    let path = files.wav("long.wav", 24_000, 80_000, 0);
+    for cancel in [true, false] {
+        let mut s = session();
+        let before = s.project().clone();
+        let op = capture(&s, vec![path.clone()]);
+        let control = op.control();
+        let mut observed = None;
+        let result = op.run(&mut s, None, || {
+            let progress = control.progress();
+            let mut active = context();
+            if progress.phase == AudioBatchPhase::Converting && progress.member_progress > 0 {
+                observed.get_or_insert(progress.member_progress);
+                if cancel {
+                    control.request_cancel();
+                } else {
+                    active.project_generation += 1;
+                }
+            }
+            active
+        });
+        assert!(matches!(
+            (cancel, result),
+            (true, Err(AudioBatchError::Canceled)) | (false, Err(AudioBatchError::ContextChanged))
+        ));
+        let stopped_at = observed.expect("observed mixed-rate conversion");
+        assert!(
+            stopped_at < 950,
+            "completed all output windows before checking: {stopped_at}"
+        );
+        assert_eq!(control.progress().member_progress, stopped_at);
+        unchanged(&s, &before, 0, 0);
+        assert!(!s.editor.can_undo());
+        assert!(control.live_waveform().is_none());
+    }
+}
+
+#[test]
 fn cancel_request_is_observed_after_decode_and_conversion_boundaries() {
     let files = Files::new();
     let path = files.wav("good.wav", 24_000, 6, 1);
