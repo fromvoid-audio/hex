@@ -12,6 +12,16 @@ use std::{
 #[test]
 #[ignore = "explicit source-bound native instance and original SDK fixtures required"]
 fn actual_effect_data_limit_precedes_allocations_and_retains_original_disposal() {
+    // Exercise preparation with the production worker's stack budget.
+    std::thread::Builder::new()
+        .stack_size(8 * 1024 * 1024)
+        .spawn(check_effect_data_limit_on_control)
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+fn check_effect_data_limit_on_control() {
     let binding = Binding {
         root: 1,
         instance: 2,
