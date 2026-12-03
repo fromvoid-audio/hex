@@ -341,27 +341,6 @@ impl Project {
             let mut clips = Vec::new();
             let mut start = u64::MAX;
             let mut end = 0;
-            for (id, first, last) in track
-                .clips()
-                .iter()
-                .map(|c| (c.id(), c.start(), c.start().checked_add(c.duration())))
-                .chain(track.midi_clips().iter().map(|c| {
-                    let range = midi_frames(self, c);
-                    (
-                        c.id(),
-                        range.as_ref().map_or(0, |r| r.0),
-                        range.ok().map(|r| r.1),
-                    )
-                }))
-            {
-                let last = last.ok_or(Invalid("bounce source interval overflows"))?;
-                if selected.contains(&id) {
-                    found += 1;
-                    start = start.min(first);
-                    end = end.max(last);
-                    clips.push(id);
-                }
-            }
             if let BounceTarget::Range(range) = target {
                 if !range.tracks().contains(&track.id()) {
                     continue;
@@ -371,8 +350,36 @@ impl Project {
                 }
                 start = range.start();
                 end = range.end();
-            } else if clips.is_empty() {
-                continue;
+            } else {
+                let mut include = |id, first, last| {
+                    start = start.min(first);
+                    end = end.max(last);
+                    clips.push(id);
+                };
+                for clip in track
+                    .clips()
+                    .iter()
+                    .filter(|clip| selected.contains(&clip.id()))
+                {
+                    let last = clip
+                        .start()
+                        .checked_add(clip.duration())
+                        .ok_or(Invalid("bounce source interval overflows"))?;
+                    include(clip.id(), clip.start(), last);
+                }
+                for clip in track
+                    .midi_clips()
+                    .iter()
+                    .filter(|clip| selected.contains(&clip.id()))
+                {
+                    let (first, last) = midi_frames(self, clip)
+                        .map_err(|_| Invalid("bounce source interval overflows"))?;
+                    include(clip.id(), first, last);
+                }
+                if clips.is_empty() {
+                    continue;
+                }
+                found += clips.len();
             }
             if end
                 .checked_sub(start)
