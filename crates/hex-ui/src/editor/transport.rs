@@ -351,6 +351,7 @@ impl EditorView {
                 .debug_selector(|| "automation-view-toggle".into()),
             )
             .child(self.automation_lock_control(cx))
+            .child(self.automation_step_control(cx))
             .children(self.has_overridden_device_automation().then(|| {
                 self.control_icon(
                     "↻",
@@ -765,6 +766,41 @@ impl EditorView {
             })
             .on_click(cx.listener(|view, _, _, cx| {
                 view.toggle_automation_lock(cx);
+            }))
+    }
+
+    fn automation_step_control(&self, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
+        let step_mode = self.automation_view.step_mode;
+        let mut style = theme::action_style();
+        style.text = theme::color(theme::PaletteRole::Muted);
+        if step_mode {
+            let accent = theme::control_style();
+            style.background = accent.accent;
+            style.text = accent.accent_text;
+            style.hover_background = accent.accent;
+            style.hover_text = Some(accent.accent_text);
+        }
+        let tooltip_description: gpui::SharedString = if step_mode {
+            "step automation · drawing 90° step corners · click for smooth curves".into()
+        } else {
+            "step automation · click to draw 90° step corners instead of smooth curves".into()
+        };
+        hex_widgets::action(theme::text("step"), style)
+            .id("automation step toggle")
+            .debug_selector(|| "automation-step-toggle".to_owned())
+            .px(px(6.0))
+            .h(px(header::CONTROL_SIZE))
+            .text_xs()
+            .rounded(px(hex_widgets::TOGGLE_CORNER_RADIUS))
+            .tooltip(move |_, cx| {
+                cx.new(|_| MiniTooltip {
+                    kind: crate::tooltips::Kind::control("step automation"),
+                    description: tooltip_description.clone(),
+                })
+                .into()
+            })
+            .on_click(cx.listener(|view, _, _, cx| {
+                view.toggle_automation_step_mode(cx);
             }))
     }
 

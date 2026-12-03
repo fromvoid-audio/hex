@@ -217,7 +217,7 @@ fn option_wheel_main_and_overview_share_existing_heights_and_held_resize_exclude
 }
 
 #[gpui::test]
-fn option_wheel_centers_hovered_track_as_it_resizes(cx: &mut TestAppContext) {
+fn option_wheel_keeps_hovered_track_top_stable_as_it_resizes(cx: &mut TestAppContext) {
     let (mut visual, editor, tracks) = fixture(cx, 40);
     editor.update(&mut visual, |view, cx| {
         view.track_scroll
@@ -226,6 +226,7 @@ fn option_wheel_centers_hovered_track_as_it_resizes(cx: &mut TestAppContext) {
     });
     visual.run_until_parked();
     let track = tracks[12];
+    let initial_top = bounds(&mut visual, "arrangement-track-header", track).top();
     for delta in [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, -1.0, -1.0] {
         let row = bounds(&mut visual, "arrangement-track-header", track);
         wheel(&mut visual, row.center(), line(delta), option());
@@ -233,8 +234,15 @@ fn option_wheel_centers_hovered_track_as_it_resizes(cx: &mut TestAppContext) {
         let viewport =
             editor.read_with(&visual, |view, _| view.track_scroll.list.viewport_bounds());
         assert!(
-            (f32::from(row.center().y - viewport.center().y)).abs() <= 1.0,
-            "resized row center {:?} must stay at viewport center {:?}",
+            (f32::from(row.top() - initial_top)).abs() <= 1.0,
+            "resized row top {:?} must stay anchored at initial top {:?} (viewport {:?})",
+            row,
+            initial_top,
+            viewport
+        );
+        assert!(
+            row.top() >= viewport.top() && row.top() < viewport.bottom(),
+            "resized row top {:?} must remain in view {:?}",
             row,
             viewport
         );
@@ -250,7 +258,7 @@ fn option_wheel_centers_hovered_track_as_it_resizes(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn option_wheel_centering_respects_scroll_endpoints(cx: &mut TestAppContext) {
+fn option_wheel_top_anchor_respects_scroll_endpoints(cx: &mut TestAppContext) {
     let (mut visual, editor, tracks) = fixture(cx, 40);
     for (track, strategy) in [
         (tracks[0], gpui::ScrollStrategy::Top),
@@ -266,6 +274,7 @@ fn option_wheel_centering_respects_scroll_endpoints(cx: &mut TestAppContext) {
             cx.notify();
         });
         visual.run_until_parked();
+        let initial_top = bounds(&mut visual, "arrangement-track-header", track).top();
         for delta in [1.0, 1.0, -1.0] {
             let row = bounds(&mut visual, "arrangement-track-header", track);
             wheel(&mut visual, row.center(), line(delta), option());
@@ -279,13 +288,21 @@ fn option_wheel_centering_respects_scroll_endpoints(cx: &mut TestAppContext) {
                     "offset={offset}, max={maximum}"
                 );
                 assert!(row.bottom() > viewport.top() && row.top() < viewport.bottom());
+                if delta > 0.0 || track == tracks[0] {
+                    assert!(
+                        (f32::from(row.top() - initial_top)).abs() <= 1.0,
+                        "row top {:?} drifted from initial top {:?}",
+                        row.top(),
+                        initial_top
+                    );
+                }
             });
         }
     }
 }
 
 #[gpui::test]
-fn option_wheel_centers_track_taller_than_viewport(cx: &mut TestAppContext) {
+fn option_wheel_keeps_clipped_and_taller_track_top_in_view(cx: &mut TestAppContext) {
     let (mut visual, editor, tracks) = fixture(cx, 40);
     editor.update(&mut visual, |view, cx| {
         view.track_scroll
@@ -295,9 +312,18 @@ fn option_wheel_centers_track_taller_than_viewport(cx: &mut TestAppContext) {
     visual.run_until_parked();
     let track = tracks[12];
     for _ in 0..8 {
-        let at = bounds(&mut visual, "arrangement-track-header", track).center();
+        let at = bounds(&mut visual, "track-name", track).center();
         wheel(&mut visual, at, line(1.0), option());
     }
+    // Scroll partially past the top of the tall track so its top is clipped above the viewport.
+    editor.update(&mut visual, |view, cx| {
+        view.track_scroll.list.scroll_to(gpui::ListOffset {
+            item_ix: 12,
+            offset_in_item: px(40.0),
+        });
+        cx.notify();
+    });
+    visual.run_until_parked();
     visual.simulate_resize(size(px(1_280.0), px(620.0)));
     visual.run_until_parked();
     let viewport = editor.read_with(&visual, |view, _| view.track_scroll.list.viewport_bounds());
@@ -306,26 +332,37 @@ fn option_wheel_centers_track_taller_than_viewport(cx: &mut TestAppContext) {
         row.size.height > viewport.size.height,
         "fixture needs a taller row: {row:?} {viewport:?}"
     );
-    let previous_height = row.size.height;
-    // The full-height name plate can extend under an adjacent pane after a
-    // window shrink. Use the visible title's hit position for the wheel input.
-    let at = bounds(&mut visual, "track-name", track).center();
     assert!(
-        visual
-            .debug_bounds("arrangement-content")
-            .unwrap()
-            .contains(&at)
+        row.top() < viewport.top(),
+        "fixture needs clipped top: {row:?} {viewport:?}"
+    );
+    let previous_height = row.size.height;
+    let content = visual.debug_bounds("arrangement-content").unwrap();
+    let lane = bounds(&mut visual, "arrangement-lane", track);
+    let at = point(lane.center().x, content.center().y);
+    assert!(
+        content.contains(&at) && lane.contains(&at),
+        "wheel hit {at:?} must lie inside content {content:?} and lane {lane:?}"
     );
     wheel(&mut visual, at, line(-1.0), option());
     let viewport = editor.read_with(&visual, |view, _| view.track_scroll.list.viewport_bounds());
     let row = bounds(&mut visual, "arrangement-track-header", track);
-    // The existing height limit can clamp the row to the smaller viewport.
     assert!(
         row.size.height < previous_height,
         "row {row:?} did not shrink from {previous_height:?} at {at:?}"
     );
     assert!(
-        (f32::from(row.center().y - viewport.center().y)).abs() <= 1.0,
-        "row {row:?}, viewport {viewport:?}"
+        (f32::from(row.top() - viewport.top())).abs() <= 1.0,
+        "clipped track top {:?} should snap into view at viewport top {:?}",
+        row,
+        viewport
+    );
+    // Subsequent shrinks keep the track top pinned cleanly at the viewport top.
+    let at = bounds(&mut visual, "track-name", track).center();
+    wheel(&mut visual, at, line(-1.0), option());
+    let row = bounds(&mut visual, "arrangement-track-header", track);
+    assert!(
+        (f32::from(row.top() - viewport.top())).abs() <= 1.0,
+        "subsequent shrink should keep top at viewport top: {row:?} {viewport:?}"
     );
 }

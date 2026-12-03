@@ -124,9 +124,20 @@ def require_calls(stream: list[Token], calls: tuple[str, ...], label: str) -> li
     return [f"{label}: missing shared call {call}" for call in calls if call + "(" not in code]
 
 
+TRACK_EFFECT = PANEL / "chain_render/effect.rs"
+TRACK_INSTRUMENT = PANEL / "chain_render/instrument.rs"
+SPLIT_PANEL_BODIES = {
+    "eq_panel": PANEL / "eq_panel/render_body.rs",
+    "operator_panel": PANEL / "operator_panel/body.rs",
+    "package_panel": PANEL / "package_panel/render.rs",
+}
+
 ENTRY_POINTS = {
-    PANEL / "chain_render.rs": {
+    PANEL / "chain_render.rs": {},  # The host still owns chain navigation chrome.
+    TRACK_EFFECT: {
         "render_effect": ("device_frame", "theme::device_frame_style", "parameter_rows::body", "device_composition::unsupported_body"),
+    },
+    TRACK_INSTRUMENT: {
         "render_instrument": ("device_frame", "theme::device_frame_style", "parameter_rows::body", "device_composition::unsupported_body"),
     },
     PANEL / "actions.rs": {
@@ -183,24 +194,27 @@ def analyze(root: Path, *, gallery: bool = True) -> list[str]:
         errors.append(f"{PANEL}: no device panels found")
     for absolute in paths:
         path = absolute.relative_to(root)
-        stream = read(path)
+        module = path.stem
+        body_path = SPLIT_PANEL_BODIES.get(module, path)
+        stream = read(body_path)
+        if body_path != path:
+            errors.extend(chrome_errors(read(path), str(path)))
         bodies = functions(stream)
         if "render_body" not in bodies:
-            errors.append(f"{path}: missing render_body composition entry point")
+            errors.append(f"{body_path}: missing render_body composition entry point")
             continue
-        errors.extend(chrome_errors(stream, str(path)))
+        errors.extend(chrome_errors(stream, str(body_path)))
         code = "".join(token.text for token in bodies["render_body"])
         if "device_composition::" not in code:
-            errors.append(f"{path}::render_body: use the shared production composition seam")
+            errors.append(f"{body_path}::render_body: use the shared production composition seam")
         # Every effect consumer must be reachable through both owner dispatches.
-        module = path.stem
         if module == "operator_panel":
-            owner = PANEL / "chain_render.rs"
+            owner = TRACK_INSTRUMENT
             body = functions(read(owner)).get("render_instrument", [])
             errors.extend(require_calls(body, ("operator_panel::render_body",), f"{owner}::render_instrument"))
         else:
-            for owner in [PANEL / "chain_render.rs", PANEL / "return_view.rs"]:
-                fn = "render_effect" if owner.name == "chain_render.rs" else "render_return_effect"
+            for owner in [TRACK_EFFECT, PANEL / "return_view.rs"]:
+                fn = "render_effect" if owner == TRACK_EFFECT else "render_return_effect"
                 body = functions(read(owner)).get(fn, [])
                 errors.extend(require_calls(body, (f"{module}::render_body",), f"{owner}::{fn}"))
 

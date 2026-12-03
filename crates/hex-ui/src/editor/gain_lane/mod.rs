@@ -725,7 +725,11 @@ impl EditorView {
                 incoming_gain: None,
                 beat,
                 gain: pointer_gain(rect, pos[1]),
-                outgoing: hex_project::GainInterpolation::Linear,
+                outgoing: if self.automation_view.step_mode {
+                    hex_project::GainInterpolation::Step
+                } else {
+                    hex_project::GainInterpolation::Linear
+                },
             };
             if !self.begin_gain_draft(None, point) {
                 return false;

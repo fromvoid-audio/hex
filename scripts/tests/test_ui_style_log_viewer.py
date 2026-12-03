@@ -17,7 +17,8 @@ class LogViewerStyleGuardTests(unittest.TestCase):
             shutil.copy2(ROOT / "scripts/check-ui-style.py", root / "scripts/check-ui-style.py")
             files = {
                 "crates/hex-ui/src/app.rs": ".font_family(theme::FONT_FAMILY)",
-                "crates/hex-ui/src/editor/render.rs": '.child(error.display_text()) ErrorTooltip(message.clone()) .font_family(theme::FONT_FAMILY) self.transport(window, cx)',
+                "crates/hex-ui/src/editor/render/status_bar.rs": '.child(error.display_text()) ErrorTooltip(message.clone())',
+                "crates/hex-ui/src/editor/render.rs": '.font_family(theme::FONT_FAMILY) self.transport(window, cx)',
                 "crates/hex-ui/src/editor/display_error.rs": '.child(self.display_text()) self.0.display_text()',
                 "crates/hex-ui/src/editor/header.rs": '.pl(px(theme::TITLEBAR_LEADING_INSET))',
                 "crates/hex-ui/src/layout/transport.rs": '.pl(px(theme::TITLEBAR_LEADING_INSET))',
