@@ -90,13 +90,15 @@ fn mixed_reverse_prepare_refusal_preserves_project_history_and_accepted_pcm() {
 #[test]
 fn bounded_audio_placement_refusal_preserves_session_project_history_and_audio() {
     let (mut session, clip, previous) = fixture();
-    let before_repeat = session.project().snapshot();
+    let before_resize = session.project().snapshot();
     let (_, previous) = session
         .command_prepared_revision(
             Command::ResizeAudioClipView {
                 clip,
-                operation: hex_project::AudioViewResizeOperation::RepeatOuterEnd {
-                    project_frame: 12_000,
+                operation: hex_project::AudioViewResizeOperation::CycleRange {
+                    start: 0,
+                    end: 2_000,
+                    looping: false,
                 },
             },
             Some(&previous),
@@ -105,16 +107,24 @@ fn bounded_audio_placement_refusal_preserves_session_project_history_and_audio()
     let before = session.project().snapshot();
     let history = (session.can_undo(), session.can_redo());
     let resident_frames = session.resident_frames;
+    // A once-only gate with a silent tail still needs a bounded materialized placement.
+    let long_end = hex_project::MAX_AUDIO_DOMAIN_FRAMES + 1;
     let result = session.command_prepared_revision(
         Command::ResizeAudioClipView {
             clip,
             operation: hex_project::AudioViewResizeOperation::OuterEnd {
-                project_frame: hex_project::MAX_AUDIO_DOMAIN_FRAMES + 1,
+                project_frame: long_end,
             },
         },
         Some(&previous),
     );
-    assert!(result.is_err());
+    let error = result.unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("audio placement exceeds bounded preparation frames or occurrences"),
+        "{error}"
+    );
     assert_eq!(session.project().snapshot(), before);
     assert_eq!((session.can_undo(), session.can_redo()), history);
     assert_eq!(session.resident_frames, resident_frames);
@@ -122,18 +132,44 @@ fn bounded_audio_placement_refusal_preserves_session_project_history_and_audio()
         .undo_prepared_revision(Some(&previous))
         .unwrap()
         .unwrap();
-    assert_eq!(session.project().snapshot(), before_repeat);
+    assert_eq!(session.project().snapshot(), before_resize);
     let redone = session
         .redo_prepared_revision(Some(&undone))
         .unwrap()
         .unwrap();
     assert_eq!(session.project().snapshot(), before);
     let mut playback =
-        hex_engine::playback::Playback::try_from_prepared_with_session(redone).unwrap();
+        hex_engine::playback::Playback::try_from_prepared_with_session(Arc::clone(&redone))
+            .unwrap();
     playback.apply(hex_engine::playback::PlaybackCommand::Play);
     let mut output = [[0.0; 2]; 257];
     playback.render(&mut output).unwrap();
     assert!(output.iter().flatten().any(|sample| *sample != 0.0));
+
+    // The same outer span can repeat one shared root without materializing its copies.
+    let (_, repeated) = session
+        .command_prepared_revision(
+            Command::ResizeAudioClipView {
+                clip,
+                operation: hex_project::AudioViewResizeOperation::RepeatOuterEnd {
+                    project_frame: long_end,
+                },
+            },
+            Some(&redone),
+        )
+        .unwrap();
+    let placed = session.project().clip(clip).unwrap();
+    assert_eq!(placed.duration(), long_end);
+    assert_eq!(session.resident_frames, resident_frames);
+    let source = session.media[&placed.asset()].audio.frames();
+    let start = long_end - 257;
+    let mut renderer = hex_engine::Renderer::new(repeated.arrangement());
+    renderer.seek(start);
+    renderer.play();
+    renderer.render(&mut output).unwrap();
+    for (offset, frame) in output.iter().enumerate() {
+        assert_eq!(*frame, source[(start as usize + offset) % 2_000]);
+    }
 }
 
 #[test]
