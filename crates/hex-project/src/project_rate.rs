@@ -143,8 +143,17 @@ struct RateChange<'a> {
 
 impl RateChange<'_> {
     fn frame(&self, frame: u64) -> Result<u64, Invalid> {
-        let numerator = u128::from(frame) * u128::from(self.to) + u128::from(self.from / 2);
-        u64::try_from(numerator / u128::from(self.from))
+        self.relative_frame(0, frame)
+    }
+
+    // Project both endpoints in the same clock. Widen before adding so a
+    // silent repeat period or exhausted finite read can extend past its root.
+    fn relative_frame(&self, origin: u64, offset: u64) -> Result<u64, Invalid> {
+        let project = |frame: u128| {
+            (frame * u128::from(self.to) + u128::from(self.from / 2)) / u128::from(self.from)
+        };
+        let origin = u128::from(origin);
+        u64::try_from(project(origin + u128::from(offset)) - project(origin))
             .map_err(|_| Invalid("position exceeds the target sample rate's frame range"))
     }
 
@@ -223,17 +232,26 @@ impl RateChange<'_> {
             projection.tempo = self.tempo(&projection.tempo)?;
         } else {
             domain.fade_start = self.frame(domain.fade_start)?;
-            edit.view_start = self.frame(edit.view_start)?;
+            let origin = edit.view_start;
+            edit.view_start = self.frame(origin)?;
             edit.view_end = self.frame(edit.view_end)?;
             edit.repeat_period = edit
                 .repeat_period
-                .map(|period| self.frame(period))
+                .map(|period| self.relative_frame(origin, period))
                 .transpose()?;
-            self.placement(&mut edit.placement)?;
+            let cycle = edit
+                .repeat_period
+                .unwrap_or(edit.view_end - edit.view_start);
+            self.placement(&mut edit.placement, origin, cycle)?;
             if let Some(view) = &mut edit.content_view {
-                view.base_view_start = self.frame(view.base_view_start)?;
+                let origin = view.base_view_start;
+                view.base_view_start = self.frame(origin)?;
                 view.base_view_end = self.frame(view.base_view_end)?;
-                self.placement(&mut view.base_placement)?;
+                self.placement(
+                    &mut view.base_placement,
+                    origin,
+                    view.base_view_end - view.base_view_start,
+                )?;
                 let magnitude = u64::try_from(view.base_start_delta.unsigned_abs())
                     .map_err(|_| Invalid("audio read displacement exceeds the frame range"))?;
                 view.base_start_delta =
@@ -290,12 +308,20 @@ impl RateChange<'_> {
         Ok(())
     }
 
-    fn placement(&self, placement: &mut Option<AudioViewPlacement>) -> Result<(), Invalid> {
+    fn placement(
+        &self,
+        placement: &mut Option<AudioViewPlacement>,
+        origin: u64,
+        cycle: u64,
+    ) -> Result<(), Invalid> {
         if let Some(placement) = placement
             && let AudioDomainClock::Frames(length) = &mut placement.outer_length
         {
             *length = self.frame(*length)?;
-            placement.cycle_phase = self.frame(placement.cycle_phase)?;
+            placement.cycle_phase = self.relative_frame(origin, placement.cycle_phase)?;
+            if placement.mode == crate::AudioViewMode::Repeat && placement.cycle_phase == cycle {
+                placement.cycle_phase = 0;
+            }
         }
         Ok(())
     }
