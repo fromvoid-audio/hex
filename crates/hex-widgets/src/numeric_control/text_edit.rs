@@ -30,13 +30,11 @@ impl NumericControl {
         self.text_mouse = None;
         self.text_click.clear();
         cx.stop_propagation();
-        if !self.editing.is_editing() {
+        if !self.editing.is_editing() || self.marked.is_some() {
             return;
         }
         if self.deferred_text {
-            if self.marked.is_some() {
-                return;
-            } else if self.text_modified {
+            if self.text_modified {
                 self.request_deferred_text(cx);
             } else {
                 self.end_text_edit();
@@ -84,8 +82,8 @@ impl NumericControl {
     }
 
     /// Commit a typed value or finish an active pointer gesture before its
-    /// owner hides or removes the control. Invalid text remains visible and
-    /// editing so the owner can refuse that lifecycle change.
+    /// owner hides or removes the control. Provisional IME text and invalid
+    /// drafts stay editable so the owner can refuse that lifecycle change.
     pub fn finish_edit(&mut self, cx: &mut Context<Self>) -> Result<(), NumericError> {
         self.text_mouse = None;
         self.text_click.clear();
@@ -103,10 +101,11 @@ impl NumericControl {
         if !self.editing.is_editing() {
             return Ok(());
         }
+        if self.marked.is_some() {
+            return Err(NumericError::InvalidText);
+        }
         if self.deferred_text {
-            if self.marked.is_some() {
-                return Err(NumericError::InvalidText);
-            } else if self.text_modified {
+            if self.text_modified {
                 self.request_deferred_text(cx);
                 return Err(NumericError::InvalidText);
             }
@@ -182,8 +181,11 @@ impl NumericControl {
         if !self.editing.is_editing() {
             return Ok(None);
         }
+        if self.marked.is_some() {
+            return Err(NumericError::InvalidText);
+        }
         if self.deferred_text {
-            if self.text_modified || self.marked.is_some() {
+            if self.text_modified {
                 return Err(NumericError::InvalidText);
             }
             return Ok(Some(NumericControlFinalValue {

@@ -441,6 +441,38 @@ mod tests {
     use gpui::EntityInputHandler;
 
     #[gpui::test]
+    fn numeric_composition_remains_provisional_until_confirmed(cx: &mut gpui::TestAppContext) {
+        let (handle, control) =
+            crate::tests::open_numeric_control(cx, crate::NumericControlKind::Knob);
+        let mut visual = gpui::VisualTestContext::from_window(handle, cx);
+        visual.run_until_parked();
+        let field = visual.debug_bounds("test-control-value").unwrap().center();
+        visual.simulate_click(field, gpui::Modifiers::default());
+        visual.update(|window, cx| {
+            control.update(cx, |control, cx| {
+                control.replace_and_mark_text_in_range(None, "0.5", None, window, cx);
+            })
+        });
+        visual.simulate_keystrokes("enter");
+        visual.update(|window, cx| {
+            control.update(cx, |control, cx| {
+                assert_eq!(control.value(), 0.0, "Enter committed provisional text");
+                assert!(control.prepare_finish_edit_for_owner(cx).is_err());
+                assert!(control.finish_edit(cx).is_err());
+                assert!(control.is_editing());
+                assert_eq!(control.marked_text_range(window, cx), Some(0..3));
+                assert_eq!(control.display_text(), "0.5");
+                control.replace_text_in_range(None, "0.6", window, cx);
+            })
+        });
+        visual.simulate_keystrokes("enter");
+        control.read_with(cx, |control, _| {
+            assert_eq!(control.value(), 0.6);
+            assert!(!control.is_editing());
+        });
+    }
+
+    #[gpui::test]
     fn closing_a_selected_numeric_draft_clears_its_painted_selection(
         cx: &mut gpui::TestAppContext,
     ) {
