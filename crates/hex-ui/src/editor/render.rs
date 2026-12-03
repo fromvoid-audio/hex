@@ -40,6 +40,7 @@ impl Render for EditorView {
         self.reconcile_leftover_recovery(window, cx);
         self.reconcile_truncated_import_offer(window, cx);
         self.reconcile_track_resize(window, cx);
+        self.reconcile_console_mixer_resize(window, cx);
         self.reconcile_track_reorder(window);
         super::browser_input::restyle(&self.browser.search, cx);
         if let Some(input) = &self.settings.tuning.name {
@@ -176,6 +177,7 @@ impl Render for EditorView {
             .child(self.fade_pointer_events(cx))
             .child(self.project_spectrum_pointer_events(cx))
             .child(self.clip_detail_pointer_events(cx))
+            .child(self.console_mixer_pointer_events(cx))
             .track_focus(&self.focus)
             .key_context(key_context);
         let root = Self::attach_root_pointer_and_key_handlers(root, cx);

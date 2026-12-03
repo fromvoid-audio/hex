@@ -13,7 +13,7 @@ fn edge(visual: &mut VisualTestContext) -> gpui::Point<Pixels> {
 fn main_shrinks_to_header_only_expands_and_keeps_pin_alignment_and_controls(
     cx: &mut TestAppContext,
 ) {
-    let (mut visual, editor, _tracks) = fixture(cx, 2);
+    let (mut visual, editor, tracks) = fixture(cx, 2);
     let before = editor.read_with(&visual, |v, _| v.state.as_ref().unwrap().project.snapshot());
     let original = main(&mut visual);
     let from = edge(&mut visual);
@@ -29,8 +29,15 @@ fn main_shrinks_to_header_only_expands_and_keeps_pin_alignment_and_controls(
     let lane = visual.debug_bounds("main-track-lane").unwrap();
     assert_eq!(header.size.height, lane.size.height);
     assert_eq!(header.top(), lane.top());
-    let meter = visual.debug_bounds("main-output-meter").unwrap();
-    assert!(meter.top() >= header.top() && meter.bottom() <= header.bottom());
+    let compact_meter = visual.debug_bounds("main-output-meter").unwrap();
+    assert!(compact_meter.top() >= header.top() && compact_meter.bottom() <= header.bottom());
+    let track_meter = visual
+        .debug_bounds(Box::leak(
+            format!("track-output-meter-{}", tracks[0].value()).into_boxed_str(),
+        ))
+        .unwrap();
+    assert_eq!(compact_meter.left(), track_meter.left());
+    assert_eq!(compact_meter.right(), track_meter.right());
     assert!(
         visual.debug_bounds("main-track-controls").is_none(),
         "compact controls have no hidden hits"
@@ -42,8 +49,17 @@ fn main_shrinks_to_header_only_expands_and_keeps_pin_alignment_and_controls(
     assert_eq!(expanded.bottom(), original.bottom());
     let controls = visual.debug_bounds("main-track-controls").unwrap();
     let handle = visual.debug_bounds("main-track-height-resize").unwrap();
+    let expanded_meter = visual.debug_bounds("main-output-meter").unwrap();
     assert!(controls.top() >= handle.bottom());
     assert!(controls.bottom() <= expanded.bottom());
+    assert!(
+        controls.right() <= expanded_meter.left(),
+        "main meter stays to the right of main controls: controls={controls:?}, meter={expanded_meter:?}"
+    );
+    assert_eq!(expanded_meter.left(), track_meter.left());
+    assert_eq!(expanded_meter.right(), track_meter.right());
+    assert_eq!(expanded_meter.size.height, expanded.size.height - px(6.0));
+    assert!(expanded_meter.size.height > compact_meter.size.height + px(50.0));
     editor.read_with(&visual, |v, _| {
         assert_eq!(v.state.as_ref().unwrap().project.snapshot(), before);
         assert_eq!(v.worker_requests_pending, 0);

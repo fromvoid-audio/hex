@@ -113,7 +113,7 @@ impl EditorView {
             label
         );
         let description = format!(
-            "clip scope · looping {} · {} · drag either end or move scope bar · hold cmd/control to invert snapping",
+            "clip scope · looping {} · {} · drag either end or move scope bar · [/] sets start/end · hold cmd/control to invert snapping",
             if values.looping {
                 "on"
             } else {
@@ -156,6 +156,9 @@ impl EditorView {
                 canvas(
                     |bounds, window, _| window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal),
                     move |bounds, hitbox, window, cx| {
+                        entity.update(cx, |view, _| {
+                            view.midi_editor.ruler.loop_bounds = Some(bounds);
+                        });
                         let b = bounds_of(bounds);
                         if !b.is_valid() || span == 0 {
                             return;

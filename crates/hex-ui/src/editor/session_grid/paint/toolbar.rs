@@ -340,6 +340,72 @@ impl EditorView {
                     .child(theme::text(message)),
             );
         }
+        let show_io = self.session_grid.mixer_show_io;
+        let show_sends = self.session_grid.mixer_show_sends;
+        let has_returns = self
+            .state
+            .as_ref()
+            .is_some_and(|state| !state.project.return_tracks().is_empty());
+        let (io_bg, io_fg) = crate::editor::track_gain::activator_colors(show_io);
+        let (sends_bg, sends_fg) =
+            crate::editor::track_gain::activator_colors(show_sends && has_returns);
+        row = row
+            .child(div().flex_1())
+            .child(
+                crate::editor::waveform::toggle_button_with_style(
+                    "i·o",
+                    if show_io {
+                        "hide mixer in/out section"
+                    } else {
+                        "show mixer in/out section"
+                    },
+                    ("console-toggle-io", 0),
+                    theme::action_style().with_state_colors(io_bg, io_fg),
+                )
+                .debug_selector(|| "console-toggle-io".into())
+                .px(px(5.0))
+                .h(px(18.0))
+                .rounded(px(2.0))
+                .border_1()
+                .border_color(rgb(theme::control_style().border))
+                .text_size(px(9.5))
+                .on_click(cx.listener(|view, _, _, cx| {
+                    view.session_grid.mixer_show_io = !view.session_grid.mixer_show_io;
+                    if !view.session_grid.mixer_show_io {
+                        view.track_io.menu = None;
+                    }
+                    cx.notify();
+                })),
+            )
+            .child(
+                crate::editor::waveform::toggle_button_with_style(
+                    "s",
+                    if show_sends {
+                        "hide mixer sends section"
+                    } else {
+                        "show mixer sends section"
+                    },
+                    ("console-toggle-sends", 0),
+                    theme::action_style().with_state_colors(sends_bg, sends_fg),
+                )
+                .debug_selector(|| "console-toggle-sends".into())
+                .w(px(20.0))
+                .h(px(18.0))
+                .rounded(px(2.0))
+                .border_1()
+                .border_color(rgb(theme::control_style().border))
+                .text_size(px(9.5))
+                .opacity(if has_returns { 1.0 } else { 0.45 })
+                .on_click(cx.listener(|view, _, _, cx| {
+                    if view.session_grid.mixer_show_sends
+                        && crate::editor::device_panel::pending_send(view, cx).is_some()
+                    {
+                        return;
+                    }
+                    view.session_grid.mixer_show_sends = !view.session_grid.mixer_show_sends;
+                    cx.notify();
+                })),
+            );
         row
     }
 }

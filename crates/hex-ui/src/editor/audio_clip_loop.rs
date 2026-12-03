@@ -392,7 +392,7 @@ impl EditorView {
             .debug_selector(|| "audio-loop-ruler".into())
             .w_full()
             .track_focus(&self.audio_detail.focus);
-        let description=refusal.unwrap_or_else(||format!("clip scope · looping {} · drag scope bar or its ends · w/l uses time selection · hold cmd/control to invert snap",if looping {"on"} else {"off"}));
+        let description=refusal.unwrap_or_else(||format!("clip scope · looping {} · drag scope bar or its ends · [/] sets start/end · w/l uses time selection · hold cmd/control to invert snap",if looping {"on"} else {"off"}));
         ruler = ruler.tooltip(move |_, cx| {
             cx.new(|_| crate::editor::transport::MiniTooltip {
                 kind: crate::tooltips::Kind::control("scope bar"),

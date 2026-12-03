@@ -28,6 +28,7 @@ fn upgraded_project_name(path: &Path) -> String {
 enum SaveAdmission {
     Current,
     ChoosePath,
+    AlreadySaving,
     Reject(&'static str),
 }
 
@@ -40,7 +41,7 @@ fn save_admission(
     if editor_blocked {
         SaveAdmission::Reject("finish the current dialog before saving")
     } else if saving {
-        SaveAdmission::Reject("save already pending")
+        SaveAdmission::AlreadySaving
     } else if dialog_open {
         SaveAdmission::Reject("save dialog already open")
     } else if has_document {
@@ -90,6 +91,9 @@ impl EditorView {
                 }
             }
             SaveAdmission::ChoosePath => self.save_as_dialog(cx),
+            SaveAdmission::AlreadySaving => {
+                self.status = "saving project".into();
+            }
             SaveAdmission::Reject(message) => self.error = Some(message.into()),
         }
     }
@@ -218,6 +222,10 @@ impl EditorView {
         }
         match self.save_admission() {
             SaveAdmission::Current | SaveAdmission::ChoosePath => {}
+            SaveAdmission::AlreadySaving => {
+                self.status = "saving project".into();
+                return;
+            }
             SaveAdmission::Reject(message) => {
                 self.error = Some(message.into());
                 return;
@@ -357,7 +365,7 @@ mod tests {
     fn active_dialog_save_or_project_operation_blocks_reentry() {
         assert_eq!(
             save_admission(true, true, false, false),
-            SaveAdmission::Reject("save already pending")
+            SaveAdmission::AlreadySaving
         );
         assert_eq!(
             save_admission(false, false, true, false),

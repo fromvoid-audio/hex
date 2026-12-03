@@ -50,8 +50,24 @@ pub(super) struct PianoRollPlayheadSlot {
 pub(super) enum MeterTarget {
     ArrangementTrack { id: TrackId, height: f32 },
     ConsoleTrack { id: TrackId, height: f32 },
+    ConsoleReturn { id: ReturnId, height: f32 },
+    ConsoleMain { height: f32 },
     Return { id: ReturnId, height: f32 },
     Main { height: f32 },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) enum PeakReadoutTarget {
+    Track(TrackId),
+    Return(ReturnId),
+    Main,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(super) struct PeakReadoutSlot {
+    pub(super) target: PeakReadoutTarget,
+    pub(super) bounds: Bounds<Pixels>,
+    pub(super) clip_mask: Bounds<Pixels>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -110,6 +126,7 @@ pub(super) struct PlaybackOverlaySlots {
     pub(super) piano_roll_playhead: Option<PianoRollPlayheadSlot>,
     pub(super) audio_detail_playhead: Option<AudioDetailPlayheadSlot>,
     pub(super) meters: Vec<MeterSlot>,
+    pub(super) peak_readouts: Vec<PeakReadoutSlot>,
     pub(super) focal_headers: Vec<FocalHeaderSlot>,
     pub(super) device_overlays: Vec<DeviceOverlaySlot>,
     pub(super) edit_cursor_lines: Vec<EditCursorLineSlot>,
@@ -127,6 +144,7 @@ impl PlaybackOverlaySlots {
         self.piano_roll_playhead = None;
         self.audio_detail_playhead = None;
         self.meters.clear();
+        self.peak_readouts.clear();
         self.focal_headers.clear();
         self.device_overlays.clear();
         self.edit_cursor_lines.clear();

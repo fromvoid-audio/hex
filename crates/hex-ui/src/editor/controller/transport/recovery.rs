@@ -44,7 +44,7 @@ impl EditorView {
 
     /// Starting the callback with a stopped VST3 terminal in flight can
     /// invalidate its transport fence before the original source commits.
-    pub(in super::super) fn stopped_plugin_parameter_terminal_pending(&self) -> bool {
+    pub(in crate::editor) fn stopped_plugin_parameter_terminal_pending(&self) -> bool {
         self.device_panel.gesture.has_pending_terminal()
             && self.device_panel.gesture.snapshot().is_some_and(|gesture| {
                 matches!(
@@ -66,6 +66,7 @@ impl EditorView {
             || self.track_gain_controls.has_committed_recovery()
             || self.stopped_plugin_parameter_terminal_pending()
             || self.paused_republish_blocks_play()
+            || self.section_install_pending()
         {
             return false;
         }

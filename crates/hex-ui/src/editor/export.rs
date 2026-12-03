@@ -10,6 +10,80 @@ use hex_session::service::{
 };
 use std::sync::mpsc::TryRecvError;
 
+fn has_unbounded_export_tail(project: &hex_project::Project) -> bool {
+    project.devices().any(|device| {
+        !device.bypassed()
+            && (device.state().type_id() == hex_lattice_contract::VST3_DEVICE_TYPE_ID
+                || matches!(
+                    device.state().type_id().as_str(),
+                    Ok("hex.utility" | "hex.eq" | "hex.eq8" | "hex.delay" | "hex.reverb")
+                ))
+    })
+}
+
+fn arrangement_export_end_frame(project: &hex_project::Project) -> u64 {
+    let audio_end = project
+        .tracks()
+        .iter()
+        .flat_map(|track| track.clips())
+        .filter_map(|clip| clip.start().checked_add(clip.duration()))
+        .max()
+        .unwrap_or(0);
+    let frozen_end = project
+        .tracks()
+        .iter()
+        .filter_map(|track| track.frozen())
+        .filter_map(|frozen| frozen.start.checked_add(frozen.duration))
+        .max()
+        .unwrap_or(0);
+    let tempo = project.tempo_map();
+    let midi_beats = project
+        .tracks()
+        .iter()
+        .flat_map(|track| track.midi_clips())
+        .filter_map(|clip| clip.start().raw().checked_add(clip.length().raw()))
+        .map(hex_project::BeatTime::from_raw);
+    let midi_end = midi_beats
+        .clone()
+        .max()
+        .and_then(|last| {
+            tempo.beat_to_frame(last).ok().or_else(|| {
+                midi_beats
+                    .filter_map(|beat| tempo.beat_to_frame(beat).ok())
+                    .max()
+            })
+        })
+        .unwrap_or(0);
+    let content_end = audio_end.max(frozen_end).max(midi_end);
+    if content_end > 0 {
+        content_end
+    } else {
+        project.loop_region().map_or(0, |region| region.end())
+    }
+}
+
+/// Resolve the export `(start, frames)` range from the active time selection or project.
+/// Explicit time selections always win. When no time selection is active and an active
+/// device has an unbounded tail (EQ, Utility, Delay, Reverb, VST3), use the explicit
+/// full-arrangement content range so whole-project export succeeds cleanly.
+fn resolve_export_range(
+    project: Option<&hex_project::Project>,
+    selection: Option<&hex_project::TimeRange>,
+) -> (u64, Option<u64>) {
+    if let Some(range) = selection {
+        return (range.start(), Some(range.end() - range.start()));
+    }
+    if let Some(project) = project
+        && has_unbounded_export_tail(project)
+    {
+        let end = arrangement_export_end_frame(project);
+        if end > 0 {
+            return (0, Some(end));
+        }
+    }
+    (0, None)
+}
+
 impl EditorView {
     pub(super) fn selected_export_tracks(&self) -> Vec<Stem> {
         self.state().map_or_else(Vec::new, |state| {
@@ -55,8 +129,17 @@ impl EditorView {
         // The selection is canonical frame timing, captured when requesting
         // the dialog. A time highlight never silently changes output scope.
         let range = self.normalized_time_selection();
-        let start = range.as_ref().map_or(0, |range| range.start());
-        let frames = range.as_ref().map(|range| range.end() - range.start());
+        let (start, frames) = resolve_export_range(
+            self.state().map(|state| state.project.as_ref()),
+            range.as_ref(),
+        );
+        let detail = if range.is_some() {
+            "exporting time selection · choose output scope explicitly."
+        } else if frames.is_some() {
+            "exporting full arrangement · drag a time selection for a custom range."
+        } else {
+            "time selection sets the range. choose output scope explicitly."
+        };
         let selected = self.selected_track_ids();
         let returns: Vec<_> = self
             .state()
@@ -83,7 +166,7 @@ impl EditorView {
         let scope = window.prompt(
             PromptLevel::Info,
             "export output",
-            Some("time selection sets the range. choose output scope explicitly."),
+            Some(detail),
             &[
                 PromptButton::cancel("cancel"),
                 PromptButton::new("main mix"),
@@ -545,7 +628,60 @@ fn export_status(
 
 #[cfg(all(test, not(feature = "ui-test-support")))]
 mod status_tests {
-    use super::{ExportFormat, export_status, format_choice, format_label};
+    use super::{ExportFormat, export_status, format_choice, format_label, resolve_export_range};
+
+    #[test]
+    fn resolve_export_range_uses_explicit_arrangement_end_for_unbounded_tail_devices() {
+        let mut model =
+            hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 8).unwrap();
+        let hex_project::Created::Track(track) = model
+            .execute(hex_project::Command::AddMidiTrack { name: "pad".into() })
+            .unwrap()
+        else {
+            panic!("expected midi track");
+        };
+        model
+            .execute(hex_project::Command::PlaceMidiClip {
+                track,
+                start: hex_project::BeatTime::ZERO,
+                length: hex_project::BeatTime::from_quarters(4).unwrap(),
+            })
+            .unwrap();
+        // Without unbounded-tail devices, no time selection keeps automatic range `(0, None)`.
+        assert_eq!(resolve_export_range(Some(model.project()), None), (0, None));
+
+        // Explicit time selection always wins.
+        let sel = hex_project::TimeRange::new(vec![track], 12_000, 36_000).unwrap();
+        assert_eq!(
+            resolve_export_range(Some(model.project()), Some(&sel)),
+            (12_000, Some(24_000))
+        );
+
+        // Adding an active unbounded-tail device (e.g. Reverb) switches whole-project
+        // export to the explicit arrangement content range (4 beats @ 120 BPM = 96_000 frames).
+        let reverb =
+            hex_engine::default_native_device_state(hex_devices::reverb::REVERB_TYPE_ID).unwrap();
+        let hex_project::Created::Device(device) = model
+            .execute(hex_project::Command::InsertDevice {
+                track,
+                before: None,
+                state: reverb,
+            })
+            .unwrap()
+        else {
+            panic!("expected device");
+        };
+        assert_eq!(
+            resolve_export_range(Some(model.project()), None),
+            (0, Some(96_000))
+        );
+
+        // Bypassing the unbounded-tail device restores automatic finite-tail sizing.
+        model
+            .execute(hex_project::Command::ToggleDeviceBypass { device })
+            .unwrap();
+        assert_eq!(resolve_export_range(Some(model.project()), None), (0, None));
+    }
 
     #[test]
     fn format_prompt_answers_map_to_lowercase_labelled_formats_and_cancel() {

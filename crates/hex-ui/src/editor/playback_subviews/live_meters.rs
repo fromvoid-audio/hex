@@ -30,6 +30,7 @@ pub(in crate::editor) struct LiveMetersView {
     returns: BTreeMap<ReturnId, MeterReading>,
     main: MeterReading,
     clip_latches: std::collections::HashMap<MeterLatchKey, [MeterClipLatch; 2]>,
+    held_peaks: std::collections::HashMap<MeterLatchKey, f32>,
     palette: ThemePreferences,
     slots: Rc<RefCell<PlaybackOverlaySlots>>,
     #[cfg(all(test, feature = "ui-test-support"))]
@@ -43,6 +44,7 @@ impl LiveMetersView {
             returns: BTreeMap::new(),
             main: MeterReading::default(),
             clip_latches: std::collections::HashMap::new(),
+            held_peaks: std::collections::HashMap::new(),
             palette: theme::preferences(),
             slots,
             #[cfg(all(test, feature = "ui-test-support"))]
@@ -56,6 +58,27 @@ impl LiveMetersView {
         {
             latch.latched = false;
         }
+    }
+
+    fn reset_peak_and_latch(&mut self, key: MeterLatchKey) {
+        self.held_peaks.insert(key, 0.0);
+        if let Some(latches) = self.clip_latches.get_mut(&key) {
+            for latch in latches.iter_mut() {
+                latch.latched = false;
+            }
+        }
+    }
+
+    fn observe_peak(&mut self, key: MeterLatchKey, reading: MeterReading) -> f32 {
+        let sample = reading.peak_hold[0]
+            .max(reading.peak_hold[1])
+            .max(reading.level[0])
+            .max(reading.level[1]);
+        let entry = self.held_peaks.entry(key).or_insert(0.0);
+        if sample.is_finite() && sample > *entry {
+            *entry = sample;
+        }
+        *entry
     }
 
     fn observe_latch(&mut self, key: MeterLatchKey, reading: MeterReading) -> [bool; 2] {
@@ -109,6 +132,13 @@ impl LiveMetersView {
             MeterLatchKey::Return(id) => live_returns.contains_key(id),
             MeterLatchKey::Main => true,
         });
+        self.held_peaks.retain(|key, _| match key {
+            MeterLatchKey::ArrangementTrack(id) | MeterLatchKey::ConsoleTrack(id) => {
+                live_tracks.contains_key(id)
+            }
+            MeterLatchKey::Return(id) => live_returns.contains_key(id),
+            MeterLatchKey::Main => true,
+        });
         true
     }
 }
@@ -128,10 +158,11 @@ impl Render for LiveMetersView {
         {
             self.render_count = self.render_count.saturating_add(1);
         }
-        let meter_slots: Vec<MeterSlot> = match self.slots.try_borrow() {
-            Ok(slots) => slots.meters.clone(),
-            Err(_) => return div().absolute().inset_0(),
-        };
+        let (meter_slots, peak_slots): (Vec<MeterSlot>, Vec<PeakReadoutSlot>) =
+            match self.slots.try_borrow() {
+                Ok(slots) => (slots.meters.clone(), slots.peak_readouts.clone()),
+                Err(_) => return div().absolute().inset_0(),
+            };
         let style = theme::track_meter_style();
         let colors = theme::meter_colors();
         let bar_w = hex_widgets::STEREO_PEAK_BAR_WIDTH;
@@ -171,11 +202,13 @@ impl Render for LiveMetersView {
                     MeterLatchKey::ConsoleTrack(id),
                     self.tracks.get(&id).copied().unwrap_or_default(),
                 ),
-                MeterTarget::Return { id, .. } => (
+                MeterTarget::Return { id, .. } | MeterTarget::ConsoleReturn { id, .. } => (
                     MeterLatchKey::Return(id),
                     self.returns.get(&id).copied().unwrap_or_default(),
                 ),
-                MeterTarget::Main { .. } => (MeterLatchKey::Main, self.main),
+                MeterTarget::Main { .. } | MeterTarget::ConsoleMain { .. } => {
+                    (MeterLatchKey::Main, self.main)
+                }
             };
             let latched = self.observe_latch(latch_key, reading);
             for (ch, &is_latched) in latched.iter().enumerate() {
@@ -219,10 +252,12 @@ impl Render for LiveMetersView {
                             );
                             format!("track-output-meter-{}", id.value())
                         }
-                        MeterTarget::Return { id, .. } => {
+                        MeterTarget::Return { id, .. } | MeterTarget::ConsoleReturn { id, .. } => {
                             format!("return-output-meter-{}", id.value())
                         }
-                        MeterTarget::Main { .. } => "main-output-meter".to_string(),
+                        MeterTarget::Main { .. } | MeterTarget::ConsoleMain { .. } => {
+                            "main-output-meter".to_string()
+                        }
                     };
                     #[cfg(feature = "ui-test-support")]
                     window.record_debug_bounds(base_id.clone(), well_bounds);
@@ -367,6 +402,85 @@ impl Render for LiveMetersView {
                         view.clear_clip_latch(key, ch);
                         cx.notify();
                     })),
+            );
+        }
+        let control_style = theme::control_style();
+        for (index, slot) in peak_slots.into_iter().enumerate() {
+            let visible = slot.bounds.intersect(&slot.clip_mask);
+            if visible.is_empty() {
+                continue;
+            }
+            let (key, reading, selector) = match slot.target {
+                PeakReadoutTarget::Track(id) => (
+                    MeterLatchKey::ConsoleTrack(id),
+                    self.tracks.get(&id).copied().unwrap_or_default(),
+                    format!("console-track-peak-{}", id.value()),
+                ),
+                PeakReadoutTarget::Return(id) => (
+                    MeterLatchKey::Return(id),
+                    self.returns.get(&id).copied().unwrap_or_default(),
+                    format!("console-return-peak-{}", id.value()),
+                ),
+                PeakReadoutTarget::Main => (
+                    MeterLatchKey::Main,
+                    self.main,
+                    "console-main-peak".to_string(),
+                ),
+            };
+            let latched = self.observe_latch(key, reading);
+            let held = self.observe_peak(key, reading);
+            let clipped = latched[0] || latched[1] || (held.is_finite() && held > 1.0);
+            let label = hex_ui_model::track_meter_scale::compact_peak_readout(held);
+            container = container.child(
+                div()
+                    .id(("live-peak-readout", index))
+                    .debug_selector(move || selector.clone())
+                    .absolute()
+                    .left(slot.bounds.origin.x)
+                    .top(slot.bounds.origin.y)
+                    .w(slot.bounds.size.width)
+                    .h(slot.bounds.size.height)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(2.0))
+                    .border_1()
+                    .border_color(rgb(if clipped {
+                        colors.clipping
+                    } else {
+                        control_style.border
+                    }))
+                    .bg(rgb(if clipped {
+                        colors.clipping
+                    } else {
+                        control_style.background
+                    }))
+                    .text_size(px(8.5))
+                    .text_color(rgb(if clipped {
+                        theme::readable_text(colors.clipping, control_style.text)
+                    } else if held > hex_ui_model::track_meter_scale::FLOOR_AMPLITUDE {
+                        control_style.text
+                    } else {
+                        control_style.muted
+                    }))
+                    .cursor_pointer()
+                    .tooltip(|_, cx| {
+                        cx.new(|_| crate::editor::transport::MiniTooltip {
+                            kind: crate::tooltips::Kind::Identification,
+                            description: theme::text("peak hold · click to reset"),
+                        })
+                        .into()
+                    })
+                    .on_mouse_down(MouseButton::Left, |_, window, cx| {
+                        window.prevent_default();
+                        cx.stop_propagation();
+                    })
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        cx.stop_propagation();
+                        view.reset_peak_and_latch(key);
+                        cx.notify();
+                    }))
+                    .child(theme::text(label)),
             );
         }
         container
