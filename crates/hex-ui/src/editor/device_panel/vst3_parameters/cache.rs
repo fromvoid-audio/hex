@@ -442,9 +442,9 @@ mod tests {
     fn linked_cache_path_is_refused() {
         use std::os::unix::fs::symlink;
         let directory = TestDir::new();
-        let target = directory.0.join("target.json");
+        let target = directory.canonical.join("target.json");
         fs::write(&target, b"{}").unwrap();
-        let linked = directory.0.join("linked.json");
+        let linked = directory.canonical.join("linked.json");
         symlink(&target, &linked).unwrap();
         assert!(load(&linked, "key").is_err());
         assert!(save(&linked, "key", &[4; 32], &[row(1, "gain", 0)]).is_err());
