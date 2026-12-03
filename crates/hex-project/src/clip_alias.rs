@@ -203,21 +203,7 @@ impl ClipAliases {
                         },
                         Content::Midi(content) => AliasContentSnapshot::Midi {
                             source_length_raw: content.source_length.raw(),
-                            notes: content
-                                .notes
-                                .iter()
-                                .map(|note| MidiNoteSnapshot {
-                                    id: note.id.value(),
-                                    active: note.active,
-                                    start_raw: note.start.raw(),
-                                    duration_raw: note.duration.raw(),
-                                    pitch: note.pitch,
-                                    channel: note.channel,
-                                    velocity: note.velocity,
-                                    expression: note.expression,
-                                    expression_points: note.expression_points.clone(),
-                                })
-                                .collect(),
+                            notes: content.notes.iter().map(MidiNoteSnapshot::from).collect(),
                             expression_lanes: content.expression_lanes.clone(),
                         },
                         Content::ConsoleAudio(asset) => AliasContentSnapshot::ConsoleAudio {

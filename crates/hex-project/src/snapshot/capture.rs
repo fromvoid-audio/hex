@@ -3,7 +3,38 @@
 use super::*;
 use crate::{Project, TrackId};
 
+impl From<&crate::MidiNote> for MidiNoteSnapshot {
+    fn from(note: &crate::MidiNote) -> Self {
+        Self {
+            id: note.id.value(),
+            active: note.active,
+            start_raw: note.start.raw(),
+            duration_raw: note.duration.raw(),
+            pitch: note.pitch,
+            channel: note.channel,
+            velocity: note.velocity,
+            expression: note.expression,
+            expression_points: note.expression_points.clone(),
+        }
+    }
+}
+
 impl Project {
+    fn snapshot_midi_events(
+        &self,
+        id: crate::ClipId,
+        source: &crate::MidiSource,
+    ) -> (Vec<MidiNoteSnapshot>, Vec<crate::MidiExpressionLane>) {
+        // The alias inventory owns these events for every linked placement.
+        if self.clip_alias(id).is_some() {
+            return (Vec::new(), Vec::new());
+        }
+        (
+            source.notes.iter().map(MidiNoteSnapshot::from).collect(),
+            source.expression_lanes.clone(),
+        )
+    }
+
     /// Copy editable metadata for a control-side storage or interchange adapter.
     pub fn snapshot(&self) -> Snapshot {
         Snapshot {
@@ -280,44 +311,28 @@ impl Project {
                             .content
                             .midi_clips
                             .iter()
-                            .map(|clip| MidiClipSnapshot {
-                                content_view: clip.content_view,
-                                active: clip.active,
-                                playback_offset_raw: clip.playback_offset.raw(),
-                                one_shot_boundary: clip.source.one_shot_boundary,
-                                volume: clip.volume.clone(),
-                                name: clip.name().to_owned(),
-                                flavor: clip.flavor,
-                                id: clip.id.0,
-                                start_raw: clip.start.raw(),
-                                length_raw: clip.length.raw(),
-                                source_length_raw: clip.source.source_length.raw(),
-                                source_start_raw: clip.source.source_start.raw(),
-                                loop_start_raw: clip.source.loop_start.raw(),
-                                loop_end_raw: clip.source.loop_end.raw(),
-                                looping: clip.source.looping,
-                                notes: clip
-                                    .source
-                                    .notes
-                                    .iter()
-                                    .filter(|_| self.clip_alias(clip.id).is_none())
-                                    .map(|note| MidiNoteSnapshot {
-                                        id: note.id.0,
-                                        active: note.active,
-                                        start_raw: note.start.raw(),
-                                        duration_raw: note.duration.raw(),
-                                        pitch: note.pitch,
-                                        channel: note.channel,
-                                        velocity: note.velocity,
-                                        expression: note.expression,
-                                        expression_points: note.expression_points.clone(),
-                                    })
-                                    .collect(),
-                                expression_lanes: if self.clip_alias(clip.id).is_none() {
-                                    clip.source.expression_lanes.clone()
-                                } else {
-                                    Vec::new()
-                                },
+                            .map(|clip| {
+                                let (notes, expression_lanes) =
+                                    self.snapshot_midi_events(clip.id, &clip.source);
+                                MidiClipSnapshot {
+                                    content_view: clip.content_view,
+                                    active: clip.active,
+                                    playback_offset_raw: clip.playback_offset.raw(),
+                                    one_shot_boundary: clip.source.one_shot_boundary,
+                                    volume: clip.volume.clone(),
+                                    name: clip.name().to_owned(),
+                                    flavor: clip.flavor,
+                                    id: clip.id.0,
+                                    start_raw: clip.start.raw(),
+                                    length_raw: clip.length.raw(),
+                                    source_length_raw: clip.source.source_length.raw(),
+                                    source_start_raw: clip.source.source_start.raw(),
+                                    loop_start_raw: clip.source.loop_start.raw(),
+                                    loop_end_raw: clip.source.loop_end.raw(),
+                                    looping: clip.source.looping,
+                                    notes,
+                                    expression_lanes,
+                                }
                             })
                             .collect(),
                     },
@@ -374,6 +389,8 @@ impl Project {
                         content: match &cell.content {
                             crate::SessionCellContent::Stop => SessionCellContentSnapshot::Stop,
                             crate::SessionCellContent::Midi(clip) => {
+                                let (notes, expression_lanes) =
+                                    self.snapshot_midi_events(clip.id, &clip.source);
                                 SessionCellContentSnapshot::Midi(SessionMidiClipSnapshot {
                                     active: clip.active,
                                     playback_offset_raw: clip.playback_offset.raw(),
@@ -388,28 +405,8 @@ impl Project {
                                         loop_start_raw: clip.source.loop_start.raw(),
                                         loop_end_raw: clip.source.loop_end.raw(),
                                         looping: clip.source.looping,
-                                        notes: clip
-                                            .source
-                                            .notes
-                                            .iter()
-                                            .filter(|_| self.clip_alias(clip.id).is_none())
-                                            .map(|note| MidiNoteSnapshot {
-                                                id: note.id.value(),
-                                                active: note.active,
-                                                start_raw: note.start.raw(),
-                                                duration_raw: note.duration.raw(),
-                                                pitch: note.pitch,
-                                                channel: note.channel,
-                                                velocity: note.velocity,
-                                                expression: note.expression,
-                                                expression_points: note.expression_points.clone(),
-                                            })
-                                            .collect(),
-                                        expression_lanes: if self.clip_alias(clip.id).is_none() {
-                                            clip.source.expression_lanes.clone()
-                                        } else {
-                                            Vec::new()
-                                        },
+                                        notes,
+                                        expression_lanes,
                                     },
                                 })
                             }

@@ -200,17 +200,7 @@ fn isolated_source(
             notes: source
                 .notes()
                 .iter()
-                .map(|note| hex_project::MidiNoteSnapshot {
-                    id: note.id().value(),
-                    active: note.active(),
-                    start_raw: note.start().raw(),
-                    duration_raw: note.duration().raw(),
-                    pitch: note.pitch(),
-                    velocity: note.velocity(),
-                    channel: note.channel(),
-                    expression: note.expression(),
-                    expression_points: note.expression_points().to_vec(),
-                })
+                .map(hex_project::MidiNoteSnapshot::from)
                 .collect(),
         }
     } else {
