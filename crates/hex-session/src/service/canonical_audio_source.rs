@@ -13,6 +13,7 @@ pub struct CanonicalAudioSourceSnapshot {
     context: hex_engine::AudioSourceContext,
     mode: crate::DocumentAudioMode,
     sources: BTreeMap<hex_project::AssetId, crate::AudioSourceBinding>,
+    required_assets: std::sync::OnceLock<Box<[hex_project::AssetId]>>,
 }
 impl CanonicalAudioSourceSnapshot {
     pub(super) fn capture(
@@ -25,6 +26,7 @@ impl CanonicalAudioSourceSnapshot {
             project: Arc::clone(project),
             mode: session.audio_mode(),
             sources: session.source_bindings(),
+            required_assets: Default::default(),
             context: hex_engine::AudioSourceContext {
                 project_generation,
                 editor_revision,
@@ -81,19 +83,35 @@ impl CanonicalAudioSourceSnapshot {
     pub fn required_sources(
         &self,
     ) -> impl Iterator<Item = (hex_project::AssetId, &crate::AudioSourceBinding)> {
-        self.sources.iter().filter_map(|(id, binding)| {
-            let arrangement = self.project.tracks().iter()
-                .any(|track| {
-                    track
-                        .clips()
+        let required = self.required_assets.get_or_init(|| {
+            let mut ids = std::collections::BTreeSet::new();
+            if !self.sources.is_empty() {
+                let arrangement = self
+                    .project
+                    .tracks()
+                    .iter()
+                    .flat_map(|track| track.clips())
+                    .flat_map(hex_project::Clip::referenced_assets);
+                let console =
+                    self.project
+                        .session_cells()
                         .iter()
-                        .any(|clip| clip.referenced_assets().any(|asset| asset == *id))
-                });
-            let session = self.project.session_cells().iter().any(|cell| {
-                matches!(cell.content(), hex_project::SessionCellContent::Audio(clip) if clip.asset() == *id)
-            });
-            (arrangement || session).then_some((*id, binding))
-        })
+                        .filter_map(|cell| match cell.content() {
+                            hex_project::SessionCellContent::Audio(clip) => Some(clip.asset()),
+                            _ => None,
+                        });
+                for id in arrangement.chain(console) {
+                    if self.sources.contains_key(&id) {
+                        ids.insert(id);
+                        if ids.len() == self.sources.len() {
+                            break;
+                        }
+                    }
+                }
+            }
+            ids.into_iter().collect()
+        });
+        required.iter().map(|id| (*id, &self.sources[id]))
     }
     /// Full-source plain-pitch streams required by verified Arrangement clips.
     /// Repeated clips may yield the same requirement. These are immutable facts,
@@ -392,6 +410,108 @@ mod granular_tests;
 mod tests {
     use super::*;
     #[test]
+    fn required_assets_include_group_children_and_console_only_sources_in_asset_order() {
+        use hex_project::{Command, Created};
+        let mut editor = hex_project::Editor::new(Project::new(48_000).unwrap(), 1).unwrap();
+        let Created::Imported {
+            track,
+            asset: first,
+            clip,
+            ..
+        } = editor
+            .execute(Command::ImportAudioTrack {
+                name: "track".into(),
+                path: "first.wav".into(),
+                sample_rate: 48_000,
+                frames: 128,
+            })
+            .unwrap()
+        else {
+            panic!("import")
+        };
+        let mut add_asset = |name: &str| {
+            let Created::Asset(id) = editor
+                .execute(Command::AddAsset {
+                    path: name.into(),
+                    sample_rate: 48_000,
+                    frames: 128,
+                })
+                .unwrap()
+            else {
+                panic!("asset")
+            };
+            id
+        };
+        let console = add_asset("console.wav");
+        let _unused = add_asset("unused.wav");
+        let child = add_asset("child.wav");
+        let Created::Clip(other) = editor
+            .execute(Command::PlaceClip {
+                track,
+                asset: child,
+                start: 256,
+                duration: 128,
+                source_offset: 0,
+                source_length: 128,
+                looping: false,
+            })
+            .unwrap()
+        else {
+            panic!("clip")
+        };
+        editor
+            .execute(Command::GroupClips(vec![clip, other]))
+            .unwrap();
+        let Created::Scene(scene) = editor
+            .execute(Command::AddScene {
+                name: "scene".into(),
+            })
+            .unwrap()
+        else {
+            panic!("scene")
+        };
+        editor
+            .execute(Command::CreateSessionAudioClip {
+                track,
+                scene,
+                name: "cell".into(),
+                asset: console,
+                source_start: 0,
+                source_end: 128,
+            })
+            .unwrap();
+        let audio = hex_engine::Audio::new(48_000, vec![[0.0; 2]; 128]).unwrap();
+        let snapshot = CanonicalAudioSourceSnapshot {
+            project: Arc::new(editor.project().clone()),
+            context: hex_engine::AudioSourceContext {
+                project_generation: 1,
+                editor_revision: 1,
+            },
+            mode: crate::DocumentAudioMode::Resident,
+            required_assets: Default::default(),
+            sources: editor
+                .project()
+                .assets()
+                .map(|asset| {
+                    (
+                        asset.id(),
+                        crate::AudioSourceBinding::Resident(audio.clone()),
+                    )
+                })
+                .collect(),
+        };
+        for _ in 0..2 {
+            assert_eq!(
+                snapshot
+                    .required_sources()
+                    .map(|(id, _)| id)
+                    .collect::<Vec<_>>(),
+                [first, console, child]
+            );
+        }
+    }
+
+    #[test]
     fn pitch_requirements_include_only_complete_verified_file_clips() {
         let files = super::super::verified_source_tests::Files::new();
         let path = files.wav("pitch.wav", 48_000, 32, 1000);
@@ -529,6 +649,7 @@ mod tests {
                 editor_revision: 1,
             },
             mode: crate::DocumentAudioMode::Resident,
+            required_assets: Default::default(),
             sources: BTreeMap::from([
                 (asset, crate::AudioSourceBinding::VerifiedFile(file)),
                 (

@@ -10,6 +10,7 @@ fn snapshot(fixture: &Fixture) -> CanonicalAudioSourceSnapshot {
             editor_revision: 3,
         },
         mode: crate::DocumentAudioMode::VerifiedStreaming,
+        required_assets: Default::default(),
         sources: BTreeMap::from([(
             fixture.asset,
             crate::AudioSourceBinding::VerifiedFile(fixture.file.clone()),
