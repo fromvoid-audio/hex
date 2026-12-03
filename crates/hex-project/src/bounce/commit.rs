@@ -157,34 +157,27 @@ pub(super) fn commit_planned(
             project.tracks.insert(index, track);
             (id, file.start)
         } else {
-            let name = format!("{} bounce", original.name);
-            let id = if original.is_group() {
+            let name = bounce_track_name(original.name());
+            let index = if original.is_group() {
                 let selection = crate::TrackSelectionIds::new(&[item.track])?;
                 let destination = project.track_destination_after_selection(&selection)?;
-                let index = project.track_hierarchy()?.insertion(destination)?;
-                let track = crate::edit::new_track(
-                    project,
-                    name,
-                    crate::TrackKind::Ordinary,
-                    destination.parent_group,
-                )?;
-                let id = track.id();
-                project.tracks.insert(index, track);
-                id
+                project.track_hierarchy()?.insertion(destination)?
             } else {
-                let index = project
+                project
                     .tracks
                     .iter()
-                    .position(|t| t.id == item.track)
-                    .ok_or(Invalid("bounce track changed"))?;
-                let before_track = project.tracks.get(index + 1).map(|t| t.id);
-                crate::edit::insert_track_before(project, name, before_track)?
+                    .position(|track| track.id == item.track)
+                    .ok_or(Invalid("bounce track changed"))?
+                    + 1
             };
-            let owner = project
-                .tracks
-                .iter_mut()
-                .find(|t| t.id == id)
-                .ok_or(Invalid("bounce track missing"))?;
+            // A sibling follows the source subtree, even at the end of a
+            // group where the next row would belong to a different bus.
+            let mut owner = crate::edit::new_track(
+                project,
+                name,
+                crate::TrackKind::Ordinary,
+                original.parent_group(),
+            )?;
             owner.color = original.color;
             owner.gain = original.gain;
             owner.balance = original.balance;
@@ -195,6 +188,8 @@ pub(super) fn commit_planned(
             owner.sends = original.sends.clone();
             owner.muted = original.muted;
             owner.soloed = original.soloed;
+            let id = owner.id();
+            project.tracks.insert(index, owner);
             (id, file.start)
         };
         // No overwrite: a release tail intersecting unselected material refuses the
@@ -297,12 +292,18 @@ pub(super) fn commit_planned(
     }
 }
 
+fn bounce_track_name(source: &str) -> String {
+    const SUFFIX: &str = " bounce";
+    let end = source.floor_char_boundary(crate::MAX_NAME_BYTES - SUFFIX.len());
+    format!("{}{SUFFIX}", &source[..end])
+}
+
 fn adopt_group_playback_child(project: &mut Project, group: TrackId) -> Result<TrackId, Invalid> {
     let members = project.group_bounce_tracks(group)?;
     let (root, children) = members
         .split_first()
         .ok_or(Invalid("bounce group is missing"))?;
-    let name = format!("{} bounce", root.name());
+    let name = bounce_track_name(root.name());
     let color = root.color();
     let children: Vec<_> = children.iter().map(crate::Track::id).collect();
     let destination = crate::TrackDestination {
