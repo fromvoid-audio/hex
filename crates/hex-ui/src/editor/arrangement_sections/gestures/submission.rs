@@ -410,31 +410,37 @@ impl EditorView {
         if let Some(edit) = &self.sections.name {
             crate::editor::browser_input::restyle(&edit.input, cx);
         }
-        let removed_focus = self
-            .sections
-            .launch_focus
-            .borrow()
-            .iter()
-            .any(|(id, focus)| {
-                focus.is_focused(window)
-                    && self
-                        .state
-                        .as_ref()
-                        .is_none_or(|state| state.project.arrangement_section(*id).is_none())
+        let focuses = self.sections.launch_focus.get_mut();
+        if !focuses.is_empty() || !self.sections.selection.is_empty() {
+            let project = self.state.as_ref().map(|state| &state.project);
+            if let Some(project) = project {
+                let current = Arc::downgrade(project);
+                if !current.ptr_eq(&self.sections.live_ids_project) {
+                    self.sections.live_ids.clear();
+                    self.sections.live_ids.extend(
+                        project
+                            .arrangement_sections()
+                            .iter()
+                            .map(ArrangementSection::id),
+                    );
+                    self.sections.live_ids.sort_unstable();
+                    self.sections.live_ids_project = current;
+                }
+            }
+            let live = |id: &SectionId| {
+                project.is_some() && self.sections.live_ids.binary_search(id).is_ok()
+            };
+            let mut removed_focus = false;
+            focuses.retain(|id, focus| {
+                let keep = live(id);
+                removed_focus |= !keep && focus.is_focused(window);
+                keep
             });
-        if removed_focus {
-            self.focus.focus(window);
+            if removed_focus {
+                self.focus.focus(window);
+            }
+            self.sections.selection.retain(live);
         }
-        self.sections.launch_focus.borrow_mut().retain(|id, _| {
-            self.state
-                .as_ref()
-                .is_some_and(|s| s.project.arrangement_section(*id).is_some())
-        });
-        self.sections.selection.retain(|id| {
-            self.state
-                .as_ref()
-                .is_some_and(|s| s.project.arrangement_section(*id).is_some())
-        });
 
         if self
             .sections
