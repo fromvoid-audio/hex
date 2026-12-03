@@ -316,12 +316,14 @@ pub(crate) fn apply(
     let selected = selection_ids(&clips)?;
     let mut found = 0_usize;
     let mut audio = 0_usize;
-    for track in project.tracks() {
+    let mut audio_rows = [false; crate::MAX_TRACKS];
+    for (index, track) in project.tracks().iter().enumerate() {
         let audio_in_track = track
             .clips()
             .iter()
             .filter(|clip| selected.contains(&clip.id()))
             .count();
+        audio_rows[index] = audio_in_track != 0;
         audio += audio_in_track;
         found += audio_in_track;
         found += track
@@ -437,6 +439,10 @@ pub(crate) fn apply(
         rows.push(std::mem::take(&mut track.content));
     }
     for (index, original) in rows.iter_mut().enumerate() {
+        // Avoid detaching shared clip vectors on tracks with no audio edits.
+        if !audio_rows[index] {
+            continue;
+        }
         for source in &mut original.audio_clips {
             if !selected.contains(&source.id()) {
                 continue;
