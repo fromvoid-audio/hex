@@ -1266,7 +1266,7 @@ fn nonadjacent_merge_keeps_earliest_identity_and_music_through_history() {
     let middle = section(&mut e, "bridge", 4, 6);
     let before = e.project().snapshot();
     let music = e.project().tracks().to_vec();
-    e.execute(Command::MergeArrangementSections(vec![last, first]))
+    e.execute(Command::MergeArrangementSections(vec![last, first, last]))
         .unwrap();
     assert_eq!(e.project().arrangement_sections().len(), 1);
     let merged = e.project().arrangement_section(first).unwrap();
@@ -1275,6 +1275,13 @@ fn nonadjacent_merge_keeps_earliest_identity_and_music_through_history() {
         (b(2), b(10), "intro", ElementColor::Cyan)
     );
     assert!(e.project().arrangement_section(middle).is_none());
+    assert!(
+        e.project()
+            .preview_arrangement_section_edit(&Command::MergeArrangementSections(vec![
+                first, middle
+            ]))
+            .is_err()
+    );
     assert_eq!(e.project().tracks(), music);
     assert!(e.undo());
     assert_eq!(e.project().snapshot(), before);
