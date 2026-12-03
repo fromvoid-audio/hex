@@ -492,16 +492,19 @@ impl SampleCatalog {
             return;
         }
         let mut moved = false;
+        // A destination can also be another entry's original path.
+        let mut moved_records = Vec::new();
         for entry in &mut self.entries {
             let Some(path) = remap_under_root(&entry.path, old, new) else {
                 continue;
             };
             if let Some(record) = self.records.remove(&entry.path) {
-                self.records.insert(path.clone(), record);
+                moved_records.push((path.clone(), record));
             }
             entry.path = path;
             moved = true;
         }
+        self.records.extend(moved_records);
         // Remap persistent user tags and collection memberships under `old`, keeping
         // merged tag sets bounded by MAX_TAGS_PER_SAMPLE and deterministic.
         let mut remapped_tags: Vec<(PathBuf, BTreeSet<String>)> = self
