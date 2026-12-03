@@ -17,6 +17,7 @@
 //! composed markup, not raw user data. Consumers lowercase only outside spans
 //! with [`lowercase_outside_verbatim`]; [`plain`] removes markup at the final
 //! display or terminal boundary and restores escaped literal characters.
+//! [`lowercase_plain`] combines both operations for final display.
 //!
 //! An unmatched start mark keeps the rest of the message verbatim; a stray end
 //! mark is ordinary text. The escape mark has protocol meaning only inside a
@@ -93,6 +94,25 @@ pub fn lowercase_outside_verbatim(value: &str) -> String {
 
 /// Removes span markup at the final display boundary and restores literal marks.
 pub fn plain(value: &str) -> String {
+    plain_with_case_policy(value, false)
+}
+
+/// Removes span markup and lowercases unmarked characters for final display.
+pub fn lowercase_plain(value: &str) -> String {
+    if value.is_ascii() {
+        return value.to_ascii_lowercase();
+    }
+    if let Some(raw) = value
+        .strip_prefix(START)
+        .and_then(|text| text.strip_suffix(END))
+        && raw.is_ascii()
+    {
+        return raw.to_owned();
+    }
+    plain_with_case_policy(value, true)
+}
+
+fn plain_with_case_policy(value: &str, lowercase: bool) -> String {
     let mut out = String::with_capacity(value.len());
     let mut depth = 0usize;
     let mut characters = value.chars().peekable();
@@ -105,6 +125,7 @@ pub fn plain(value: &str) -> String {
                     out.push(escaped);
                 }
             }
+            _ if lowercase && depth == 0 => out.extend(character.to_lowercase()),
             _ => out.push(character),
         }
     }
@@ -158,6 +179,25 @@ mod tests {
             assert_eq!(lowercase_outside_verbatim(&lowered), lowered);
             assert_eq!(plain(&marked), value);
         }
+    }
+
+    #[test]
+    fn final_lowercase_display_matches_both_protocol_steps() {
+        fn check(value: &mut String, remaining: usize) {
+            assert_eq!(
+                lowercase_plain(value),
+                plain(&lowercase_outside_verbatim(value)),
+                "input {value:?}"
+            );
+            if remaining > 0 {
+                for character in ['A', 'İ', 'Σ', START, END, ESCAPE] {
+                    value.push(character);
+                    check(value, remaining - 1);
+                    value.pop();
+                }
+            }
+        }
+        check(&mut String::new(), 4);
     }
 
     #[test]

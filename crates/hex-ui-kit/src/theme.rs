@@ -452,12 +452,7 @@ pub fn load_fonts(cx: &App) -> Result<(), String> {
 /// then removes the marks. Pass bare paths, project IDs or saved names unmarked
 /// only through `verbatim`, never as plain text.
 pub fn text(value: impl AsRef<str>) -> SharedString {
-    let value = value.as_ref();
-    // All verbatim span markers are non-ASCII.
-    if value.is_ascii() {
-        return value.to_ascii_lowercase().into();
-    }
-    hex_text::plain(&hex_text::lowercase_outside_verbatim(value)).into()
+    hex_text::lowercase_plain(value.as_ref()).into()
 }
 
 /// Reusable element palette for tracks, collections and other semantic markers.
