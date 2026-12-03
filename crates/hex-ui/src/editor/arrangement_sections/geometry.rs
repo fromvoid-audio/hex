@@ -144,6 +144,14 @@ impl EditorView {
         let state = self.state.as_ref()?;
         let viewport = self.visible_viewport(state.timeline_frames);
         let [left, _, width, _] = geometry;
+        if !x.is_finite()
+            || !left.is_finite()
+            || !width.is_finite()
+            || width <= 0.0
+            || viewport.length == 0
+        {
+            return None;
+        }
         let position = |beat| {
             state
                 .project
@@ -155,9 +163,17 @@ impl EditorView {
                         * width
                 })
         };
-        let sections = state
-            .project
-            .arrangement_sections()
+        let sections = state.project.arrangement_sections();
+        // Inner edge hits stay inside their section. Only a shared seam can
+        // reach past an endpoint, by the same radius used by the hit policy.
+        let radius = section_hit::SHARED_EDGE_RADIUS;
+        let first = sections
+            .partition_point(|section| position(section.end()).is_some_and(|end| x - end > radius));
+        let near = &sections[first..];
+        let count = near.partition_point(|section| {
+            position(section.start()).is_some_and(|start| start - x <= radius)
+        });
+        let sections = near[..count]
             .iter()
             .map(|section| (section.id(), section.start(), section.end()));
         section_hit::hit(sections, x, position).map(|hit| match hit {
