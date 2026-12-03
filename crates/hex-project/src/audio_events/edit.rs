@@ -545,17 +545,22 @@ impl AudioEvents {
         Ok(next)
     }
     pub fn copy_range(&self, start: u64, end: u64) -> Vec<AudioEvent> {
-        self.events
+        if start >= end {
+            return Vec::new();
+        }
+        let first = self.events.partition_point(|event| event.end <= start);
+        self.events[first..]
             .iter()
-            .filter_map(|event| {
+            .take_while(|event| event.start < end)
+            .map(|event| {
                 let a = start.max(event.start);
                 let b = end.min(event.end);
-                (a < b).then(|| AudioEvent {
+                AudioEvent {
                     start: a - start,
                     end: b - start,
                     source_start: event.source_start + (a - event.start),
                     ..*event
-                })
+                }
             })
             .collect()
     }
