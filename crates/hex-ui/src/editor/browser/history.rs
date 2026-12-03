@@ -257,7 +257,9 @@ impl EditorView {
         let Some(mut entry) = self.browser.history.step(forward) else {
             return;
         };
-        self.accept_browser_sample_phase(Phase::Idle);
+        if self.browser.playback_phase != Phase::Idle {
+            self.status = "sample preview stopped".into();
+        }
         self.cancel_browser_sample_playback();
         let removed = matches!(&entry.location.section, BrowserSection::Place(path)
             if !self.browser.places.contains(path) || !self.browser_place_visible(path));
