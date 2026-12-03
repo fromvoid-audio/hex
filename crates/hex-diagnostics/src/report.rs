@@ -94,7 +94,7 @@ pub fn build_report_bundle(
     let mut dedup_index: HashMap<String, usize> = HashMap::new();
     let mut omitted_dedup_lines = 0usize;
 
-    let mut segment_texts: Vec<Vec<String>> = Vec::new();
+    let mut segment_texts = Vec::new();
 
     let mut previous_sequence: Option<u64> = None;
     let mut previous_segment: Option<u64> = None;
@@ -107,11 +107,12 @@ pub fn build_report_bundle(
         };
         let mut first_line = true;
         let mut malformed = false;
-        let mut seg_lines: Vec<String> = Vec::new();
+        let mut segment = String::new();
 
         let stats = stream_segment_lines(file, &path, &mut raw_line, |line| {
             total_lines = total_lines.saturating_add(1);
-            seg_lines.push(line.to_owned());
+            segment.push_str(line);
+            segment.push('\n');
 
             if first_line {
                 first_line = false;
@@ -216,8 +217,8 @@ pub fn build_report_bundle(
         if malformed {
             warnings.push(format!("{}: malformed events retained", path.display()));
         }
-        if !seg_lines.is_empty() {
-            segment_texts.push(seg_lines);
+        if !segment.is_empty() {
+            segment_texts.push(segment);
         }
     }
 
@@ -315,81 +316,53 @@ fn dedup_key(line: &str, level_category: Option<(&str, &str)>) -> String {
     normalized
 }
 
-fn gzip_segments(
-    segments: &[Vec<String>],
-    start_segment: usize,
-    start_line_in_first: usize,
-) -> io::Result<Vec<u8>> {
+fn gzip_segments<'a>(segments: impl IntoIterator<Item = &'a str>) -> io::Result<Vec<u8>> {
     let mut encoder = GzEncoder::new(Vec::new(), Compression::fast());
-    for (seg_offset, lines) in segments[start_segment..].iter().enumerate() {
-        let skip = if seg_offset == 0 {
-            start_line_in_first
-        } else {
-            0
-        };
-        for line in lines.iter().skip(skip) {
-            encoder.write_all(line.as_bytes())?;
-            encoder.write_all(b"\n")?;
-        }
+    for text in segments {
+        encoder.write_all(text.as_bytes())?;
     }
     encoder.finish()
 }
 
 fn compress_bounded_segments(
-    segments: &[Vec<String>],
+    segments: &[String],
     max_gzip_bytes: usize,
 ) -> io::Result<(Vec<u8>, bool)> {
-    if segments.is_empty() {
-        let empty = gzip_segments(segments, 0, 0)?;
-        if empty.len() > max_gzip_bytes {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "max_gzip_bytes is smaller than an empty gzip stream",
-            ));
-        }
-        return Ok((empty, false));
-    }
-
-    // Try oldest-to-newest dropping whole oldest segments first.
-    for start_segment in 0..segments.len() {
-        let gz = gzip_segments(segments, start_segment, 0)?;
+    // Drop whole older segments before clipping individual lines from the newest.
+    for start in 0..segments.len() {
+        let gz = gzip_segments(segments[start..].iter().map(String::as_str))?;
         if gz.len() <= max_gzip_bytes {
-            return Ok((gz, start_segment > 0));
+            return Ok((gz, start > 0));
         }
     }
 
-    // Even the newest single segment exceeded `max_gzip_bytes`: binary-search the
-    // longest newest suffix of lines in the active segment that fits within budget.
-    let last_idx = segments.len() - 1;
-    let line_count = segments[last_idx].len();
-    let mut lo = 1usize;
-    let mut hi = line_count;
-    let mut best: Option<Vec<u8>> = None;
-    while lo <= hi {
-        let mid = lo + (hi - lo) / 2;
-        let gz = gzip_segments(segments, last_idx, mid)?;
-        if gz.len() <= max_gzip_bytes {
-            best = Some(gz);
-            if mid == 0 {
-                break;
+    if let Some(newest) = segments.last() {
+        // Only a clipped final segment needs an index of complete line boundaries.
+        let line_ends: Vec<_> = newest.match_indices('\n').map(|(i, _)| i + 1).collect();
+        let mut candidates = line_ends.as_slice();
+        let mut best = None;
+        while !candidates.is_empty() {
+            let mid = (candidates.len() - 1) / 2;
+            let gz = gzip_segments([&newest[candidates[mid]..]])?;
+            if gz.len() <= max_gzip_bytes {
+                best = Some(gz);
+                candidates = &candidates[..mid];
+            } else {
+                candidates = &candidates[mid + 1..];
             }
-            hi = mid - 1;
-        } else {
-            lo = mid + 1;
+        }
+        if let Some(gz) = best {
+            return Ok((gz, true));
         }
     }
-    if let Some(gz) = best {
-        Ok((gz, true))
+    let empty = gzip_segments([])?;
+    if empty.len() <= max_gzip_bytes {
+        Ok((empty, !segments.is_empty()))
     } else {
-        let empty = gzip_segments(&[], 0, 0)?;
-        if empty.len() <= max_gzip_bytes {
-            Ok((empty, true))
-        } else {
-            Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "max_gzip_bytes is smaller than an empty gzip stream",
-            ))
-        }
+        Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "max_gzip_bytes is smaller than an empty gzip stream",
+        ))
     }
 }
 
@@ -677,6 +650,34 @@ mod tests {
         assert!(bundle.digest_text.len() <= 1024);
         assert!(bundle.omitted_digest_lines > 0);
         assert!(bundle.digest_text.contains("[digest truncated:"));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn clipped_single_segment_keeps_a_suffix_of_complete_lines() {
+        let dir = crate::tests::fixture();
+        let path = dir.join("session.log");
+        let mut source = String::new();
+        for i in 0..96 {
+            source.push_str(&event_line("info", "ui", i, i, &format!("opened clip {i}")));
+        }
+        let tail = "\nlast 🎹\n";
+        source.push_str(tail);
+        fs::write(&path, &source).unwrap();
+        let config = ReportSliceConfig {
+            max_gzip_bytes: 100,
+            ..Default::default()
+        };
+        let report = build_report_bundle(&path, 100, &config).unwrap();
+        assert!(report.clipped_segments);
+        assert!(report.log_gz_bytes.len() <= config.max_gzip_bytes);
+        let mut decoded = String::new();
+        GzDecoder::new(report.log_gz_bytes.as_slice())
+            .read_to_string(&mut decoded)
+            .unwrap();
+        assert!(decoded.ends_with(tail));
+        let dropped = source.strip_suffix(&decoded).unwrap();
+        assert!(dropped.ends_with('\n'));
         fs::remove_dir_all(dir).unwrap();
     }
 
