@@ -153,18 +153,18 @@ pub(in crate::service) fn prepare_project(
     // A plain asset past the per-file resident decode caps was imported as a
     // streamed file; reopening must keep it file-backed even when the total
     // working set would otherwise fit (Pulse #3949).
-    let oversized_plain_asset = online_assets(&project).any(|asset| {
-        asset.original_source().is_none()
-            && !asset_requires_resident_processing(&project, asset.id())
-            && crate::verified_import::exceeds_resident_decode(
-                &asset_media_path(project_dir, asset),
-                asset.source_frames(),
-            )
-            .unwrap_or(false)
-    });
     let ordinary_file_backed = mode == DocumentAudioMode::Resident
         && reservation.is_some()
-        && (required_pcm > frame_allowance || oversized_plain_asset);
+        && (required_pcm > frame_allowance
+            || online_assets(&project).any(|asset| {
+                asset.original_source().is_none()
+                    && crate::verified_import::exceeds_resident_decode(
+                        &asset_media_path(project_dir, asset),
+                        asset.source_frames(),
+                    )
+                    .unwrap_or(false)
+                    && !asset_requires_resident_processing(&project, asset.id())
+            }));
     if mode == DocumentAudioMode::VerifiedStreaming && !has_originals && !private_sampler {
         let reservation = reservation
             .ok_or("verified source reservation is required")?
@@ -230,9 +230,9 @@ pub(in crate::service) fn prepare_project(
         if current.shutdown.load(Ordering::Acquire) {
             return Err("project open cancelled".into());
         }
-        if asset.original_source().is_none()
+        if let Some(candidate) = file_candidate.as_mut()
+            && asset.original_source().is_none()
             && !asset_requires_resident_processing(&project, asset.id())
-            && let Some(candidate) = file_candidate.as_mut()
         {
             let file = candidate
                 .verify_asset(media_path, asset, current.verified_sources.get(&asset.id()))
