@@ -582,3 +582,63 @@ fn missing_arrangement_audio_cannot_become_a_console_source() {
         assert!(!editor.can_undo());
     }
 }
+
+#[test]
+fn importable_assets_follow_placement_rules_for_both_device_variants() {
+    use hex_lattice_contract::{DeviceAssetKey, DeviceAssetReference, DeviceAssetSlot};
+
+    let (editor, track, online) = fixture();
+    let mut project = editor.project().clone();
+    let [offline, active, inactive] = ["offline.wav", "active.wav", "inactive.wav"].map(|name| {
+        project
+            .add_prepared_asset(name.into(), 48_000, 32, 32, 0)
+            .unwrap()
+    });
+    project
+        .add_prepared_original_asset(
+            "original.wav".into(),
+            48_000,
+            32,
+            32,
+            0,
+            OriginalSourceFacts::new(OriginalSourceFacts::LAW_VERSION, [1; 32]).unwrap(),
+        )
+        .unwrap();
+    let state = |asset: AssetId| {
+        crate::default_instrument_state()
+            .unwrap()
+            .with_asset_references(vec![DeviceAssetReference {
+                slot: DeviceAssetSlot::new(1).unwrap(),
+                asset: DeviceAssetKey::new(asset.value()).unwrap(),
+            }])
+            .unwrap()
+    };
+    let mut editor = Editor::new(project, 1).unwrap();
+    editor
+        .execute(Command::InsertDevice {
+            track,
+            before: None,
+            state: state(active),
+        })
+        .unwrap();
+    let mut snapshot = editor.project().snapshot();
+    snapshot.tracks[0].devices[0].comparison = Some(crate::DeviceComparison::new(
+        crate::DeviceVariant::A,
+        state(inactive),
+    ));
+    let project = Project::from_snapshot(snapshot)
+        .unwrap()
+        .with_offline_assets([offline])
+        .unwrap();
+    let listed: Vec<_> = project
+        .importable_assets()
+        .map(|asset| asset.id())
+        .collect();
+    assert_eq!(listed, [online]);
+    for asset in project.assets() {
+        assert_eq!(
+            listed.contains(&asset.id()),
+            project.existing_import_frames(asset.id()).is_ok()
+        );
+    }
+}

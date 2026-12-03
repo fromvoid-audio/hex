@@ -52,7 +52,7 @@ impl Project {
         Ok(())
     }
 
-    fn device_asset_ids(&self) -> impl Iterator<Item = AssetId> + '_ {
+    pub(crate) fn device_asset_ids(&self) -> impl Iterator<Item = AssetId> + '_ {
         self.devices()
             .flat_map(|device| device.authored_states())
             .flat_map(|state| state.asset_references())

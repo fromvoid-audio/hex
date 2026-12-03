@@ -14,7 +14,7 @@
 //! Only ordinary, online file assets may be reused. Missing, offline and device
 //! assets (device-original sources or assets referenced by a device) are refused,
 //! and refusal inside a batch leaves the project and history untouched.
-use crate::{AssetId, Command, Created, Invalid, Project, SceneId, TrackId};
+use crate::{Asset, AssetId, Command, Created, Invalid, Project, SceneId, TrackId};
 
 /// Destination of an import member that reuses an existing project asset.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -70,10 +70,35 @@ impl Project {
         let media = self
             .asset(asset)
             .ok_or(Invalid("imported media no longer exists"))?;
-        if self.asset_offline(asset) {
+        self.importable_frames(media, |id| self.device_uses_asset(id))
+    }
+
+    /// Online file assets eligible for existing-asset placement, in asset ID order.
+    /// Enumerate device references once for a control-side browser listing.
+    pub fn importable_assets(&self) -> impl Iterator<Item = &Asset> {
+        let mut device_assets = None;
+        self.assets().filter(move |asset| {
+            self.importable_frames(asset, |id| {
+                device_assets
+                    .get_or_insert_with(|| {
+                        self.device_asset_ids()
+                            .collect::<std::collections::BTreeSet<_>>()
+                    })
+                    .contains(&id)
+            })
+            .is_ok()
+        })
+    }
+
+    fn importable_frames(
+        &self,
+        media: &Asset,
+        device_uses: impl FnOnce(AssetId) -> bool,
+    ) -> Result<u64, Invalid> {
+        if self.asset_offline(media.id()) {
             return Err(Invalid("missing media cannot be placed by an import"));
         }
-        if media.original_source().is_some() || self.device_uses_asset(asset) {
+        if media.original_source().is_some() || device_uses(media.id()) {
             return Err(Invalid("device media cannot be placed by an import"));
         }
         Ok(media.playback_frames)
