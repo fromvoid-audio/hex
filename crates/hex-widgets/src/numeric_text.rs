@@ -15,6 +15,55 @@ pub(crate) struct NumericTextElement {
     pub(crate) input: Entity<NumericControl>,
 }
 
+impl NumericControl {
+    /// Apply a single-line draft replacement and return its inserted byte range.
+    fn replace_draft(
+        &mut self,
+        range: Option<Range<usize>>,
+        new_text: &str,
+        cx: &mut Context<Self>,
+    ) -> Option<Range<usize>> {
+        self.caret_activity = self.caret_activity.wrapping_add(1);
+        cx.notify();
+        self.invalidate_text_pointer_selection();
+        let range = range
+            .map(|range| range_utf16_to_bytes(&self.text, range))
+            .or(self.marked.clone())
+            .unwrap_or_else(|| self.selected.clone());
+        let selected = self.text.get(range.clone())?;
+        let limit = if self.deferred_text_enabled() {
+            MAX_DEFERRED_TEXT_BYTES
+        } else {
+            MAX_NUMERIC_TEXT_BYTES
+        };
+        if self
+            .text
+            .len()
+            .saturating_sub(selected.len())
+            .checked_add(new_text.len())
+            .is_none_or(|length| length > limit)
+        {
+            self.invalid_text = true;
+            return None;
+        }
+        let changed = !selected.is_empty() || !new_text.is_empty();
+        if changed {
+            self.invalidate_pending_text();
+        }
+        self.text_modified |= changed;
+        let inserted = range.start..range.start + new_text.len();
+        if new_text.contains(['\n', '\r']) {
+            self.text
+                .replace_range(range, &new_text.replace(['\n', '\r'], " "));
+        } else {
+            self.text.replace_range(range, new_text);
+        }
+        self.reversed = false;
+        self.invalid_text = false;
+        Some(inserted)
+    }
+}
+
 impl EntityInputHandler for NumericControl {
     fn text_for_range(
         &mut self,
@@ -60,47 +109,10 @@ impl EntityInputHandler for NumericControl {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.caret_activity = self.caret_activity.wrapping_add(1);
-        cx.notify();
-        self.invalidate_text_pointer_selection();
-        let new_text = new_text.replace(['\n', '\r'], "");
-        let range = range
-            .map(|range| range_utf16_to_bytes(&self.text, range))
-            .or(self.marked.clone())
-            .unwrap_or_else(|| self.selected.clone());
-        let Some(selected) = self.text.get(range.clone()) else {
-            return;
-        };
-        if self
-            .text
-            .len()
-            .saturating_sub(selected.len())
-            .checked_add(new_text.len())
-            .is_none_or(|length| {
-                length
-                    > if self.deferred_text_enabled() {
-                        MAX_DEFERRED_TEXT_BYTES
-                    } else {
-                        MAX_NUMERIC_TEXT_BYTES
-                    }
-            })
-        {
-            self.invalid_text = true;
-            cx.notify();
-            return;
+        if let Some(inserted) = self.replace_draft(range, new_text, cx) {
+            self.selected = inserted.end..inserted.end;
+            self.marked = None;
         }
-        let changed = !selected.is_empty() || !new_text.is_empty();
-        if changed {
-            self.invalidate_pending_text();
-        }
-        self.text_modified |= changed;
-        self.text.replace_range(range.clone(), &new_text);
-        let cursor = range.start + new_text.len();
-        self.selected = cursor..cursor;
-        self.reversed = false;
-        self.marked = None;
-        self.invalid_text = false;
-        cx.notify();
     }
 
     fn replace_and_mark_text_in_range(
@@ -111,49 +123,15 @@ impl EntityInputHandler for NumericControl {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.caret_activity = self.caret_activity.wrapping_add(1);
-        cx.notify();
-        self.invalidate_text_pointer_selection();
-        let new_text = new_text.replace(['\n', '\r'], "");
-        let range = range
-            .map(|range| range_utf16_to_bytes(&self.text, range))
-            .or(self.marked.clone())
-            .unwrap_or_else(|| self.selected.clone());
-        let Some(selected) = self.text.get(range.clone()) else {
+        let Some(inserted) = self.replace_draft(range, new_text, cx) else {
             return;
         };
-        if self
-            .text
-            .len()
-            .saturating_sub(selected.len())
-            .checked_add(new_text.len())
-            .is_none_or(|length| {
-                length
-                    > if self.deferred_text_enabled() {
-                        MAX_DEFERRED_TEXT_BYTES
-                    } else {
-                        MAX_NUMERIC_TEXT_BYTES
-                    }
-            })
-        {
-            self.invalid_text = true;
-            cx.notify();
-            return;
-        }
-        let changed = !selected.is_empty() || !new_text.is_empty();
-        if changed {
-            self.invalidate_pending_text();
-        }
-        self.text_modified |= changed;
-        self.text.replace_range(range.clone(), &new_text);
-        self.marked = (!new_text.is_empty()).then_some(range.start..range.start + new_text.len());
+        // Replacing each CR/LF with one space preserves both UTF-16 and UTF-8 offsets.
         self.selected = new_selected
-            .map(|selected| range_utf16_to_bytes(&new_text, selected))
-            .map(|selected| range.start + selected.start..range.start + selected.end)
-            .unwrap_or_else(|| range.start + new_text.len()..range.start + new_text.len());
-        self.reversed = false;
-        self.invalid_text = false;
-        cx.notify();
+            .map(|selected| range_utf16_to_bytes(new_text, selected))
+            .map(|selected| inserted.start + selected.start..inserted.start + selected.end)
+            .unwrap_or(inserted.end..inserted.end);
+        self.marked = (!inserted.is_empty()).then_some(inserted);
     }
 
     fn bounds_for_range(
@@ -460,6 +438,49 @@ fn byte_offset_to_utf16(text: &str, offset: usize) -> usize {
 mod tests {
     use super::selection_tint;
     use crate::ControlStyle;
+    use gpui::{AppContext, EntityInputHandler};
+
+    #[gpui::test]
+    fn line_breaks_separate_digits_and_preserve_marked_selection(cx: &mut gpui::TestAppContext) {
+        let (handle, control) =
+            crate::tests::open_numeric_control(cx, crate::NumericControlKind::Knob);
+        let mut visual = gpui::VisualTestContext::from_window(handle, cx);
+        visual.run_until_parked();
+        let field = visual.debug_bounds("test-control-value").unwrap().center();
+        visual.simulate_click(field, gpui::Modifiers::default());
+        visual.update(|window, cx| {
+            control.update(cx, |control, cx| {
+                control.replace_text_in_range(None, "0.\r\n5", window, cx);
+                assert_eq!(control.display_text(), "0.  5");
+            })
+        });
+        visual.simulate_keystrokes("enter");
+        control.read_with(cx, |control, _| {
+            assert!(control.is_editing());
+            assert_eq!(control.value(), 0.0);
+        });
+        visual.simulate_keystrokes("cmd-a");
+        visual.update(|window, cx| {
+            control.update(cx, |control, cx| {
+                control.replace_and_mark_text_in_range(None, "🎹\r\n5", Some(4..5), window, cx);
+                assert_eq!(control.display_text(), "🎹  5");
+                assert_eq!(
+                    control
+                        .selected_text_range(false, window, cx)
+                        .unwrap()
+                        .range,
+                    4..5
+                );
+                assert_eq!(control.marked_text_range(window, cx), Some(0..5));
+                control.replace_text_in_range(None, &"\n".repeat(300), window, cx);
+                assert_eq!(control.display_text(), "🎹  5");
+                assert_eq!(control.marked_text_range(window, cx), Some(0..5));
+                control.replace_text_in_range(None, "0.5", window, cx);
+            })
+        });
+        visual.simulate_keystrokes("enter");
+        assert_eq!(control.read_with(cx, |control, _| control.value()), 0.5);
+    }
 
     fn style(accent: u32) -> ControlStyle {
         ControlStyle {
