@@ -250,7 +250,7 @@ impl PreparedPlaybackObservation {
                 output_meter: Arc::clone(&track.instrument_meter),
                 latency: graph
                     .and_then(|graph| graph.track_latency(index, track.instrument_position())),
-                route: revision.midi_activity_route_track(id)?,
+                route: revision.midi_activity_route_for(track)?,
                 spans,
                 nodes,
                 root,
