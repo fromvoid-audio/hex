@@ -3,6 +3,29 @@ use gpui::{AppContext, Modifiers, TestAppContext, VisualTestContext};
 use std::{cell::RefCell, rc::Rc};
 
 #[gpui::test]
+fn plain_arrows_collapse_numeric_text_selections_before_typing(cx: &mut TestAppContext) {
+    let (handle, control) =
+        crate::tests::open_numeric_control(cx, NumericControlKind::HorizontalSlider);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+    let field = visual.debug_bounds("test-control-value").unwrap().center();
+    visual.simulate_click(field, Modifiers::default());
+    visual.simulate_input("12345");
+    visual.simulate_keystrokes("cmd-a left");
+    visual.simulate_input("0");
+    assert_eq!(
+        control.read_with(cx, |c, _| c.display_text().to_owned()),
+        "012345"
+    );
+    visual.simulate_keystrokes("right right shift-left shift-left right");
+    visual.simulate_input("9");
+    assert_eq!(
+        control.read_with(cx, |c, _| c.display_text().to_owned()),
+        "0129345"
+    );
+}
+
+#[gpui::test]
 fn enter_only_applies_rounded_digits_after_explicit_input(cx: &mut TestAppContext) {
     let (handle, control) =
         crate::tests::open_numeric_control(cx, NumericControlKind::HorizontalSlider);
