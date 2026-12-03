@@ -199,15 +199,25 @@ pub trait NativeParameterAutomation {
         Ok(())
     }
 }
-/// Monotonic normalized curve shaping matching `hex_project::CurveTension::shape`.
+/// Symmetric, inflection-free C-curve shaping matching `hex_project::CurveTension::shape`.
+///
+/// Automation supports pure monotonic C-curves only (no S-curves). Uses basic
+/// arithmetic with bounded denominator (`>= 0.10`) so per-sample callback
+/// evaluation is branch-light and transcendental-free.
 #[inline]
 pub fn curve_shape(fraction: f64, tension_millis: i16) -> f64 {
+    const MAX_BOW: f64 = 0.90;
+    if !fraction.is_finite() {
+        return if fraction == f64::INFINITY { 1.0 } else { 0.0 };
+    }
     let t = fraction.clamp(0.0, 1.0);
-    if tension_millis == 0 || t <= 0.0 || t >= 1.0 {
+    let clamped = tension_millis.clamp(-1_000, 1_000);
+    if clamped == 0 || t <= 0.0 || t >= 1.0 {
         return t;
     }
-    let exponent = 2.0_f64.powf((f64::from(tension_millis) / 1_000.0) * 3.0);
-    t.powf(exponent).clamp(0.0, 1.0)
+    let c = (f64::from(clamped) / 1_000.0) * MAX_BOW;
+    let denom = 1.0 + c * (1.0 - 2.0 * t);
+    ((t * (1.0 - c)) / denom).clamp(0.0, 1.0)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

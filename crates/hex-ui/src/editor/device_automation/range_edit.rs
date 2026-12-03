@@ -187,7 +187,7 @@ impl EditorView {
         Ok(())
     }
 
-    fn commit_automation_range(
+    pub(super) fn commit_automation_range(
         &mut self,
         range: RangeSelection,
         points: Vec<AutomationPoint>,

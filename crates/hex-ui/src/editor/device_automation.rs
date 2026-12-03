@@ -18,6 +18,7 @@ mod range_edit;
 mod read_selection;
 #[cfg(test)]
 mod tests;
+mod transform_box;
 #[cfg(all(test, not(feature = "ui-test-support")))]
 #[path = "device_automation/unit_tests.rs"]
 mod unit_tests;

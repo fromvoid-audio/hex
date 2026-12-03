@@ -237,8 +237,74 @@ mod tests {
         assert!(concave.shape(0.5) > 0.5);
         assert_eq!(convex.shape(0.0), 0.0);
         assert_eq!(convex.shape(1.0), 1.0);
-        assert!(convex.shape(0.25) < convex.shape(0.5));
-        assert!(convex.shape(0.5) < convex.shape(0.75));
+        assert_eq!(concave.shape(0.0), 0.0);
+        assert_eq!(concave.shape(1.0), 1.0);
+        assert_eq!(convex.shape(f64::NAN), 0.0);
+        assert_eq!(convex.shape(f64::NEG_INFINITY), 0.0);
+        assert_eq!(convex.shape(f64::INFINITY), 1.0);
+
+        // Pure symmetric C-curve invariants across the full tension range:
+        // 1. Exact opposite-sign reflection: f(t; -u) == 1 - f(1 - t; u).
+        // 2. Exact anti-diagonal self-symmetry: f(1 - f(t; u); u) == 1 - t.
+        // 3. Linear midpoint response: f(0.5; u) == 0.5 * (1 - u * MAX_BOW).
+        // 4. Strictly monotonic and inflection-free (no S-curves): second
+        //    differences keep a single strict sign across the entire interval.
+        // 5. Finite endpoint slopes (no vertical cliff at extreme tension).
+        for millis in [100_i16, 400, 600, 900, 1_000] {
+            let pos = CurveTension::from_millis(millis).unwrap();
+            let neg = CurveTension::from_millis(-millis).unwrap();
+            let expected_mid = 0.5 * (1.0 - (f64::from(millis) / 1_000.0) * CurveTension::MAX_BOW);
+            assert!((pos.shape(0.5) - expected_mid).abs() < 1e-12);
+            assert!((neg.shape(0.5) - (1.0 - expected_mid)).abs() < 1e-12);
+
+            let steps = 64;
+            let pos_samples: Vec<f64> = (0..=steps)
+                .map(|i| pos.shape(i as f64 / steps as f64))
+                .collect();
+            let neg_samples: Vec<f64> = (0..=steps)
+                .map(|i| neg.shape(i as f64 / steps as f64))
+                .collect();
+            for i in 0..=steps {
+                let t = i as f64 / steps as f64;
+                let mirror = 1.0 - pos_samples[steps - i];
+                assert!(
+                    (neg_samples[i] - mirror).abs() < 1e-12,
+                    "opposite tension must mirror exactly at t={t}, millis={millis}"
+                );
+                let anti = pos.shape(1.0 - pos_samples[i]);
+                assert!(
+                    (anti - (1.0 - t)).abs() < 1e-11,
+                    "C-curve must be self-symmetric across anti-diagonal at t={t}, millis={millis}"
+                );
+            }
+            for w in pos_samples.windows(2) {
+                assert!(w[1] > w[0], "convex C-curve must be strictly increasing");
+            }
+            for w in neg_samples.windows(2) {
+                assert!(w[1] > w[0], "concave C-curve must be strictly increasing");
+            }
+            // Constant-sign curvature (zero inflection points -> never an S-curve).
+            for w in pos_samples.windows(3) {
+                let second_diff = w[2] - 2.0 * w[1] + w[0];
+                assert!(
+                    second_diff > 0.0,
+                    "positive tension must be strictly convex everywhere (no S-curve)"
+                );
+            }
+            for w in neg_samples.windows(3) {
+                let second_diff = w[2] - 2.0 * w[1] + w[0];
+                assert!(
+                    second_diff < 0.0,
+                    "negative tension must be strictly concave everywhere (no S-curve)"
+                );
+            }
+            // No vertical cliff at t=0 for extreme concave tension.
+            let tiny = neg.shape(0.001);
+            assert!(
+                tiny < 0.03,
+                "concave C-curve must have finite slope at t=0 (got {tiny} at t=0.001)"
+            );
+        }
     }
 
     #[test]

@@ -314,6 +314,14 @@ mod tests {
         assert!((convex[0][0] - linear[0][0]).abs() < 1e-4);
         assert!((convex[48_000][0] - linear[48_000][0]).abs() < 1e-4);
         assert!((concave[48_000][0] - linear[48_000][0]).abs() < 1e-4);
+        // Project and lattice C-curve shaping agree identically across tensions.
+        for millis in [-1_000_i16, -700, -300, 0, 300, 700, 1_000] {
+            let tension = CurveTension::from_millis(millis).unwrap();
+            for step in 0..=16 {
+                let t = step as f64 / 16.0;
+                assert_eq!(tension.shape(t), hex_lattice::curve_shape(t, millis));
+            }
+        }
     }
 
     #[test]

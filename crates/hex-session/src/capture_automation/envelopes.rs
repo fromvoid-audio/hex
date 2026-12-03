@@ -274,7 +274,7 @@ pub(super) fn build_spliced_envelope<P: CapturePoint>(
     };
     let previous = before.last().map(|p| p.raw_point());
     let outgoing = previous.map_or(AutomationInterpolation::Step, |p| p.outgoing);
-    // Restarting a power curve even one frame later changes its shape.
+    // Restarting a curved segment even one frame later changes its shape.
     // A matching breakpoint can carry the original segment directly.
     let matches_end =
         previous.is_some_and(|p| p.beat == span_end && p.value == samples[samples.len() - 1].1);

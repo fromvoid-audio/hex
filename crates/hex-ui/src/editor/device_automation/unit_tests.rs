@@ -358,3 +358,63 @@ fn utility_gain_pointer_position_and_curve_insertion_agree_on_curved_ramps() {
     let dragged_pos = paint::point_position(&project, &entry, viewport, rect, &dragged).unwrap();
     assert!((dragged_pos[1] - 56.0).abs() < 0.5);
 }
+
+#[test]
+fn curve_segment_hit_uses_2d_distance_for_steep_segments() {
+    let (project, track, device, _) = project();
+    let entry = Entry::read(
+        &project,
+        1,
+        Owner::Track(track),
+        device,
+        DeviceAutomationTarget::HostOutputGain,
+    )
+    .unwrap();
+    let viewport = super::super::viewport::Viewport {
+        start: 0,
+        length: 96_000,
+    };
+    let rect = [0.0, 10.0, 400.0, 120.0];
+    // Very steep segment: 0 -> 1 over 1/8th beat (~12.5 px wide, 112 px tall -> ~9 px vertical per 1 px horizontal).
+    let p0 = AutomationPoint {
+        beat: BeatTime::from_quarters(1).unwrap(),
+        value: AutomationValue::new(0.0).unwrap(),
+        outgoing: AutomationInterpolation::Linear,
+    };
+    let p1 = AutomationPoint {
+        beat: BeatTime::from_raw(BeatTime::ONE.raw() + BeatTime::ONE.raw() / 8),
+        value: AutomationValue::new(1.0).unwrap(),
+        outgoing: AutomationInterpolation::Linear,
+    };
+    let points = [p0, p1];
+    let pos0 = paint::point_position(&project, &entry, viewport, rect, &p0).unwrap();
+    let pos1 = paint::point_position(&project, &entry, viewport, rect, &p1).unwrap();
+    let mid_x = 0.5 * (pos0[0] + pos1[0]);
+    let mid_y = 0.5 * (pos0[1] + pos1[1]);
+    // Pointer 3px horizontally beside the steep line has >25px vertical error,
+    // so vertical-only hit-testing would miss, whereas 2D Euclidean hit-testing succeeds.
+    let hit = paint::curve_segment_hit(
+        &project,
+        &entry,
+        &points,
+        viewport,
+        rect,
+        [mid_x + 3.0, mid_y],
+    );
+    assert!(
+        matches!(hit, Some((0, _))),
+        "2D hit test should grab steep segment 3px to its side, got {hit:?}"
+    );
+    // Pointer far from the segment still misses cleanly.
+    assert!(
+        paint::curve_segment_hit(
+            &project,
+            &entry,
+            &points,
+            viewport,
+            rect,
+            [mid_x + 25.0, mid_y],
+        )
+        .is_none()
+    );
+}
