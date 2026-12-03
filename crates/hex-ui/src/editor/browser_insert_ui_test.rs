@@ -1085,6 +1085,75 @@ fn rapid_browser_enter_queues_follow_up_insertions_without_busy_refusal(cx: &mut
 }
 
 #[gpui::test]
+fn rapid_enter_waits_behind_its_own_deferred_request_only(cx: &mut TestAppContext) {
+    let (handle, editor, _directory, _path) = fixture(cx);
+    let visual = &mut VisualTestContext::from_window(handle, cx);
+    let track = select_sample(&editor, visual);
+    let mut expected = Vec::new();
+    for start in [1_000, 3_000] {
+        if start == 3_000 {
+            let places = visual.debug_bounds("browser-project-samples").unwrap();
+            visual.simulate_click(places.center(), Modifiers::default());
+            let row = visual.debug_bounds("browser-project-sample-0").unwrap();
+            visual.simulate_click(row.center(), Modifiers::default());
+        }
+        editor.update(visual, |view, _| {
+            view.selected_track = Some(track);
+            view.input_quantization = hex_project::InputQuantization::Off;
+            view.snap_grid = crate::editor::musical_time::SnapGrid::Off;
+            view.audio_pub.offline_cursor = start;
+            let tuning = view.state.as_ref().unwrap().project.tuning();
+            let client = &mut view.settings.tuning.client;
+            client.begin(view.project_generation, tuning).unwrap();
+            client.cancel().unwrap();
+        });
+        visual.dispatch_keystroke(handle, gpui::Keystroke::parse("enter").unwrap());
+        editor.update(visual, |view, _| {
+            assert_eq!(
+                view.pending_requests.len(),
+                1,
+                "first Enter awaits submission"
+            );
+            assert!(view.browser.insertion_flight.is_some());
+            view.audio_pub.offline_cursor = start + 1_000;
+        });
+        visual.dispatch_keystroke(handle, gpui::Keystroke::parse("enter").unwrap());
+        editor.update(visual, |view, _| {
+            assert!(view.error.is_none(), "{:?}", view.error);
+            assert_eq!(view.browser.pending_insertions.len(), 1);
+            assert!(view.enqueue(Request::Edit(Command::AddTrack {
+                name: "unrelated".into()
+            })));
+            assert_eq!(view.pending_requests.len(), 2);
+            view.audio_pub.offline_cursor = start + 500;
+        });
+        visual.dispatch_keystroke(handle, gpui::Keystroke::parse("enter").unwrap());
+        editor.read_with(visual, |view, _| {
+            assert_eq!(
+                view.error.as_deref(),
+                Some("sample insertion refused · arrangement is busy")
+            );
+            assert_eq!(view.browser.pending_insertions.len(), 1);
+        });
+        receive_worker(&editor, visual, false);
+        expected.extend([start, start + 1_000]);
+        editor.read_with(visual, |view, _| {
+            let project = &view.state.as_ref().unwrap().project;
+            let starts: Vec<_> = project
+                .track(track)
+                .unwrap()
+                .clips()
+                .iter()
+                .map(|clip| clip.start())
+                .collect();
+            assert_eq!(starts, expected);
+            assert_eq!(project.assets().count(), 1);
+            assert!(view.browser.insertion_flight.is_none());
+        });
+    }
+}
+
+#[gpui::test]
 fn switching_to_console_discards_only_browser_insertions_waiting_to_submit(
     cx: &mut TestAppContext,
 ) {

@@ -255,6 +255,16 @@ impl EditorView {
     }
 
     fn browser_insertion_hard_busy(&self, cx: &gpui::App) -> bool {
+        // A sole deferred request can be the Enter insertion we are queuing
+        // behind. Other editor requests still keep their ordering barrier.
+        let unrelated_request = self.pending_requests.front().is_some_and(|request| {
+            self.pending_requests.len() != 1
+                || !self
+                    .browser
+                    .insertion_flight
+                    .as_ref()
+                    .is_some_and(|flight| flight.matches(request))
+        });
         self.persistence.opening_project
             || self.persistence.close_prompt_open
             || self.persistence.save_dialog_open
@@ -263,7 +273,7 @@ impl EditorView {
             || self.device_panel.gesture.has_pending_terminal()
             || !self.device_panel.gesture_barriers.is_empty()
             || self.device_panel.has_pending_draft(cx)
-            || !self.pending_requests.is_empty()
+            || unrelated_request
             || self.interaction.active_clip_drag.is_some()
             || self.browser.active_audio_drag.is_some()
             || self.device_panel.active_native_drag.is_some()
