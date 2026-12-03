@@ -533,7 +533,11 @@ impl EditorView {
             crate::EditorPublicationState::VerifiedClipMoveRefused(reason) => {
                 self.status = format!("clip preview unavailable · {}", reason.to_lowercase());
             }
-            crate::EditorPublicationState::Preparing => self.status = "preparing audio".into(),
+            crate::EditorPublicationState::Preparing => {
+                if !self.active_preview_gesture() {
+                    self.status = "preparing audio".into();
+                }
+            }
             crate::EditorPublicationState::Busy => {
                 self.status = "audio busy · waiting to publish".into()
             }
@@ -690,10 +694,18 @@ impl EditorView {
                 {
                     self.audio_pub.recovery.restored(generation);
                 }
-                let applied_revision = self
-                    .audio_status()
-                    .map_or(0, |status| status.applied_revision.load(Acquire));
-                record_submitted_audio_status(&mut self.status, audio_revision, applied_revision);
+                if metadata.is_none_or(|metadata| {
+                    metadata.device_preview.is_none() && metadata.tuning_preview.is_none()
+                }) {
+                    let applied_revision = self
+                        .audio_status()
+                        .map_or(0, |status| status.applied_revision.load(Acquire));
+                    record_submitted_audio_status(
+                        &mut self.status,
+                        audio_revision,
+                        applied_revision,
+                    );
+                }
             }
             crate::EditorPublicationState::Refused(reason) => {
                 self.audio_pub.audio_admission.unpublished_refusal(
@@ -1163,10 +1175,18 @@ impl EditorView {
                     self.invalidate_prepared_seek();
                     self.audio_pub.latched_seek_intent = latest;
                 }
-                let applied_revision = self
-                    .audio_status()
-                    .map_or(0, |status| status.applied_revision.load(Acquire));
-                record_submitted_audio_status(&mut self.status, audio_revision, applied_revision);
+                if pending.device_preview_identity.is_none()
+                    && pending.tuning_preview_identity.is_none()
+                {
+                    let applied_revision = self
+                        .audio_status()
+                        .map_or(0, |status| status.applied_revision.load(Acquire));
+                    record_submitted_audio_status(
+                        &mut self.status,
+                        audio_revision,
+                        applied_revision,
+                    );
+                }
             }
             Err(rejected) => {
                 self.audio_pub.pending_playback = Some(PendingPlayback {

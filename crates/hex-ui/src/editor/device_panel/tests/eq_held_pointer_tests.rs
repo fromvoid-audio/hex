@@ -1689,3 +1689,194 @@ fn eq_command_drag_previews_while_held_and_escape_cancels(cx: &mut TestAppContex
         assert_eq!(view.state.as_ref().unwrap().project.snapshot(), before);
     });
 }
+
+#[gpui::test]
+fn active_eq_node_drag_promotes_superseded_preview_for_live_meters_and_keeps_status_steady(
+    cx: &mut TestAppContext,
+) {
+    use std::sync::atomic::Ordering::{Acquire, Release};
+
+    cx.update(crate::editor::bind_editor_keys);
+    let mut fixture = crate::editor::worker_ui_fixture::open_with_section_support(
+        cx,
+        vec![Command::InsertTrackWithDevice {
+            name: "held EQ".into(),
+            before_track: None,
+            slot: hex_project::TrackDeviceSlot::Effect,
+            state: EqState::default().encode().unwrap(),
+        }],
+        false,
+        true,
+    );
+    let editor = fixture.editor.clone();
+    let (track, device) = editor.update(cx, |view, cx| {
+        let track = &view.state.as_ref().unwrap().project.tracks()[0];
+        let track_id = track.id();
+        let device_id = track.devices()[0].id();
+        view.selected_track = Some(track_id);
+        view.device_panel.active = true;
+        view.audio_detail.clip_view_open = true;
+        view.mode = crate::editor::EditorMode::Arrangement;
+        cx.notify();
+        (track_id, device_id)
+    });
+    let mut visual = VisualTestContext::from_window(fixture.handle, cx);
+    visual.update(|window, _| window.activate_window());
+    visual.simulate_resize(size(px(1500.0), px(800.0)));
+    visual.run_until_parked();
+
+    let start = plot(&mut visual, device, 0.5, 0.5);
+    eq_double_click(&mut visual, start);
+    let deadline = crate::test_wait::hang_deadline();
+    while !editor.read_with(cx, |view, _| {
+        settled(view)
+            && read(view, device).nodes.len() == 1
+            && view.applied_project_revision() == Some(view.state.as_ref().unwrap().revision)
+    }) {
+        pump_device_playback(&mut fixture, cx);
+        visual.run_until_parked();
+        assert!(
+            std::time::Instant::now() < deadline,
+            "authored EQ node did not apply"
+        );
+    }
+
+    // Mark playback active and establish steady "audio ready" status before dragging.
+    fixture
+        .backend
+        .status()
+        .unwrap()
+        .playing
+        .store(true, Release);
+    let initial_rev = fixture
+        .backend
+        .status()
+        .unwrap()
+        .applied_revision
+        .load(Acquire);
+    editor.update(&mut visual, |view, _| {
+        view.status = "audio ready".into();
+    });
+
+    let start = plot(&mut visual, device, 0.5, 0.5);
+    let mid = plot(&mut visual, device, 0.58, 0.62);
+    let later = plot(&mut visual, device, 0.66, 0.72);
+    visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(mid, Some(MouseButton::Left), Modifiers::default());
+
+    // Wait until the first preview candidate is submitted to the audio control
+    // queue, without letting the audio callback install it yet.
+    let deadline = crate::test_wait::hang_deadline();
+    let submitted_rev = loop {
+        editor.update(cx, |view, cx| {
+            view.tick(cx);
+            assert!(
+                !view.status.contains("preparing audio")
+                    && !view.status.contains("submitted · waiting for playback")
+                    && !view.status.contains("audio publication queued"),
+                "live EQ preview must not flicker status bar text: {:?}",
+                view.status
+            );
+        });
+        if let Some(rev) = editor.read_with(cx, |view, _| {
+            view.audio_pub
+                .playback_candidates
+                .iter()
+                .find(|candidate| {
+                    candidate.audio_revision > initial_rev
+                        && candidate.device_preview_identity.is_some()
+                })
+                .map(|candidate| candidate.audio_revision)
+        }) {
+            break rev;
+        }
+        visual.run_until_parked();
+        std::thread::yield_now();
+        assert!(
+            std::time::Instant::now() < deadline,
+            "first EQ preview candidate was not submitted"
+        );
+    };
+
+    // Advance the drag pointer so the local gesture sequence is strictly ahead
+    // of the queued preview revision, then let the audio callback install the
+    // earlier preview revision — reproducing continuous pointer motion mid-drag.
+    visual.simulate_mouse_move(later, Some(MouseButton::Left), Modifiers::default());
+    let deadline = crate::test_wait::hang_deadline();
+    while fixture
+        .backend
+        .status()
+        .unwrap()
+        .applied_revision
+        .load(Acquire)
+        < submitted_rev
+    {
+        fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
+        assert!(
+            std::time::Instant::now() < deadline,
+            "audio callback did not install submitted EQ preview revision"
+        );
+    }
+
+    // Reconciling must promote the superseded-but-audible preview observation so
+    // track/device meters stay live instead of freezing behind applied_revision.
+    editor.update(cx, |view, cx| {
+        view.tick(cx);
+        assert!(
+            !view.status.contains("preparing audio")
+                && !view.status.contains("submitted · waiting for playback")
+                && !view.status.contains("audio publication queued"),
+            "live EQ preview must not flicker status bar text: {:?}",
+            view.status
+        );
+        let active_seq = view
+            .device_panel
+            .gesture
+            .snapshot()
+            .expect("active EQ gesture")
+            .sequence;
+        let audible = view
+            .audio_pub
+            .audible_playback
+            .as_ref()
+            .expect("audible playback");
+        assert_eq!(
+            audible.audio_revision, submitted_rev,
+            "audible playback must follow the callback's applied preview revision"
+        );
+        let preview_identity = audible
+            .device_preview_identity
+            .expect("audible preview identity");
+        assert!(
+            preview_identity.sequence < active_seq,
+            "expected superseded sequence {} < active sequence {}",
+            preview_identity.sequence,
+            active_seq
+        );
+        let obs = audible
+            .observation
+            .as_ref()
+            .expect("promoted preview must retain live observation");
+        let track_meter = obs
+            .track_output_meter(track)
+            .expect("track output meter on promoted observation");
+        track_meter.observe_track_output(&[[0.4, 0.3]]);
+        let _ = view.tick_track_meters(std::time::Instant::now());
+        assert!(
+            view.track_meters.reading(track).level[0] >= 0.35,
+            "track meter must read live peaks from promoted preview observation"
+        );
+    });
+
+    visual.simulate_mouse_up(later, MouseButton::Left, Modifiers::default());
+    let deadline = crate::test_wait::hang_deadline();
+    loop {
+        pump_device_playback(&mut fixture, cx);
+        visual.run_until_parked();
+        if editor.read_with(cx, |view, _| settled(view)) {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "drag did not settle");
+    }
+    fixture.finish(cx);
+}

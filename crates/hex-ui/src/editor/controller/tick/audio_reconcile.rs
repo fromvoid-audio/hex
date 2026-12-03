@@ -234,6 +234,25 @@ impl EditorView {
                     }
                 }
                 self.audio_pub.audible_playback = Some(candidate);
+            } else if source == AppliedCandidateSource::SupersededPreview
+                && applied_superseded_preview_is_audible(
+                    &candidate,
+                    applied,
+                    self.project_generation,
+                    self.state.as_ref().map(|state| state.revision),
+                    self.device_panel
+                        .gesture
+                        .snapshot()
+                        .map(|snapshot| (snapshot.key, snapshot.sequence)),
+                    self.settings
+                        .tuning
+                        .client
+                        .snapshot()
+                        .map(|snapshot| (snapshot.key, snapshot.sequence)),
+                )
+            {
+                visible_change |= self.applied_clip_preview.take().is_some();
+                self.audio_pub.audible_playback = Some(candidate);
             } else if source == AppliedCandidateSource::InvalidPreview {
                 visible_change |= replace_error(
                     &mut self.error,

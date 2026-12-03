@@ -326,6 +326,14 @@ pub(in crate::editor) fn set_hovered_meter_for_test(
 }
 
 #[cfg(all(test, feature = "ui-test-support"))]
+pub(in crate::editor) fn meter_levels_for_test(
+    view: &EditorView,
+    device: DeviceId,
+) -> Option<([f32; 2], [f32; 2])> {
+    device_meter::meter_levels_for_test(view, device)
+}
+
+#[cfg(all(test, feature = "ui-test-support"))]
 pub(in crate::editor) fn has_mounted_eq8_and_meter_for_test(
     view: &EditorView,
     device: DeviceId,
