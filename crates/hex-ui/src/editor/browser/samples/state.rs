@@ -5,7 +5,7 @@ use hex_library::{
 };
 use std::{
     cell::RefCell,
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     path::PathBuf,
     sync::{
         Arc,
@@ -85,6 +85,8 @@ pub(in crate::editor::browser) struct SampleBrowser {
     pub(in crate::editor::browser) active_tag_groups: [BTreeSet<String>; 6],
     pub(in crate::editor::browser) collection_filter: Option<String>,
     pub(in crate::editor::browser) sort: CatalogSort,
+    /// Current catalog membership and availability, populated on demand.
+    collection_counts: RefCell<BTreeMap<String, (usize, usize)>>,
     visible: RefCell<Option<VisibleCache>>,
     folder_visible: RefCell<Option<FolderCache>>,
 }
@@ -220,7 +222,11 @@ impl SampleBrowser {
 
     /// Returns `(available, missing)` sample counts for a named collection.
     pub(in crate::editor::browser) fn collection_counts(&self, collection: &str) -> (usize, usize) {
-        let Some(members) = self.catalog.collection_members(collection) else {
+        let name = collection.trim().to_lowercase();
+        if let Some(&counts) = self.collection_counts.borrow().get(&name) {
+            return counts;
+        }
+        let Some(members) = self.catalog.collection_members(&name) else {
             return (0, 0);
         };
         let available = self
@@ -230,7 +236,14 @@ impl SampleBrowser {
             .filter(|entry| members.contains(&entry.path))
             .count();
         let missing = members.len().saturating_sub(available);
-        (available, missing)
+        let counts = (available, missing);
+        self.collection_counts.borrow_mut().insert(name, counts);
+        counts
+    }
+
+    #[cfg(all(test, feature = "ui-test-support"))]
+    pub(in crate::editor::browser) fn has_cached_collection_counts(&self, name: &str) -> bool {
+        self.collection_counts.borrow().contains_key(name)
     }
 
     /// Global search passes no source filter and the current bounded listing.
@@ -333,6 +346,7 @@ impl SampleBrowser {
 
     /// Workers retain immutable versions while the editor can continue editing.
     pub(in crate::editor::browser) fn catalog_mut(&mut self) -> &mut SampleCatalog {
+        self.collection_counts.get_mut().clear();
         Arc::make_mut(&mut self.catalog)
     }
 
@@ -341,6 +355,7 @@ impl SampleBrowser {
             return false;
         }
         self.catalog = Arc::new(catalog);
+        self.collection_counts.get_mut().clear();
         *self.visible.borrow_mut() = None;
         true
     }

@@ -159,6 +159,24 @@ impl EditorView {
             )
     }
 
+    fn collection_tooltip_label(&self, index: usize) -> String {
+        let name = self
+            .browser
+            .layout
+            .collection_name(index)
+            .unwrap_or("collection");
+        let (available, missing) = self.collection_item_counts(index);
+        if missing > 0 {
+            format!("{name} · {available} items · {missing} missing")
+        } else if available == 0 {
+            format!("{name} · empty")
+        } else if available == 1 {
+            format!("{name} · 1 item")
+        } else {
+            format!("{name} · {available} items")
+        }
+    }
+
     fn browser_collections(&self, compact: bool, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
         let editing = self.browser.layout.collections_editing;
         let heading = picker_group_heading("collections", compact).when(!compact, |row| {
@@ -462,16 +480,6 @@ impl EditorView {
             let active = self.browser.section == BrowserSection::Collection(index);
             let color = item.color;
             let name = item.name.clone();
-            let (available, missing) = self.collection_item_counts(index);
-            let tooltip = if missing > 0 {
-                format!("{name} · {available} items · {missing} missing")
-            } else if available == 0 {
-                format!("{name} · empty")
-            } else if available == 1 {
-                format!("{name} · 1 item")
-            } else {
-                format!("{name} · {available} items")
-            };
             let icon = picker_icon(
                 div()
                     .size(px(8.0))
@@ -529,13 +537,17 @@ impl EditorView {
             }
             let accent = theme::element_colors(color).accent;
             let drop_entity = cx.entity();
+            let tooltip_entity = drop_entity.clone();
             let drop_name_audio = name.clone();
             let drop_name_device = name.clone();
             collections = collections.child(
                 picker_row(active, false)
                     .id(("browser-collection", index))
                     .debug_selector(move || format!("browser-collection-{index}"))
-                    .tooltip(move |_, cx| browser_label_tooltip(&tooltip, cx))
+                    .tooltip(move |_, cx| {
+                        let label = tooltip_entity.read(cx).collection_tooltip_label(index);
+                        browser_label_tooltip(label, cx)
+                    })
                     .cursor_pointer()
                     .can_drop(move |payload, _, cx| {
                         let view = drop_entity.read(cx);
