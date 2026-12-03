@@ -280,17 +280,9 @@ impl EditorView {
         x: f32,
         platform: bool,
     ) {
-        if matches!(
-            gesture.kind,
-            Kind::Move {
-                duplicate: true,
-                ..
-            }
-        ) {
-            // An invalid final drop cannot admit an earlier valid preview.
-            gesture.operation = None;
-            gesture.placement = None;
-        }
+        // Only the current destination may be displayed or committed on release.
+        gesture.operation = None;
+        gesture.placement = None;
         let (origin, limits) = match gesture.kind {
             Kind::Move {
                 event,

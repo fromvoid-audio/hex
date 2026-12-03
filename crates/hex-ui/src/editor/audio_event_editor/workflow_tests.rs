@@ -1128,6 +1128,93 @@ fn whole_event_duplicate_key_selects_each_independent_copy(cx: &mut TestAppConte
 }
 
 #[gpui::test]
+fn invalid_final_event_move_discards_the_earlier_gap_preview(cx: &mut TestAppContext) {
+    let (_files, mut visual, editor, clip) = open(cx);
+    let first = hex_project::AudioEvents::identity(96000).events[0];
+    let row = |start, end| hex_project::AudioEvent {
+        start,
+        end,
+        source_start: start,
+        ..first
+    };
+    let mut rows = vec![row(0, 4000), row(16000, 32000)];
+    rows.extend((0..1022).map(|i| row(48000 + i * 32, 48016 + i * 32)));
+    editor.update(&mut visual, |v, _| {
+        v.audio_detail.event.viewport = Some(Viewport {
+            start: 0,
+            length: 32000,
+        });
+    });
+    edit(
+        &mut visual,
+        &editor,
+        clip,
+        AudioEventEdit::Paste {
+            at: 0,
+            length: 96000,
+            events: rows,
+        },
+    );
+    let (id, original) = editor.update(&mut visual, |v, cx| {
+        let project = Arc::clone(&v.state.as_ref().unwrap().project);
+        let id = project.clip(clip).unwrap().audio_events().events[0].id;
+        assert!(
+            v.placement_preview(&AudioEventEdit::Place {
+                event: id,
+                start: 8000
+            })
+            .is_some()
+        );
+        assert!(
+            v.placement_preview(&AudioEventEdit::Place {
+                event: id,
+                start: 20000
+            })
+            .is_none()
+        );
+        v.audio_detail.event.grid = SnapGrid::Off;
+        v.audio_detail.event.viewport = Some(Viewport {
+            start: 0,
+            length: 32000,
+        });
+        cx.notify();
+        (id, project)
+    });
+    visual.run_until_parked();
+    let lane = visual.debug_bounds("audio-events-waveform").unwrap();
+    assert_eq!(id, 2);
+    let event = visual.debug_bounds("audio-event-2").unwrap();
+    let down = point(event.center().x, event.top() + px(8.0));
+    let gap = point(down.x + lane.size.width * 0.25, down.y);
+    let invalid = point(down.x + lane.size.width * 0.625, down.y);
+    let plain = Modifiers::default();
+    visual.simulate_mouse_down(down, MouseButton::Left, plain);
+    visual.simulate_mouse_move(gap, Some(MouseButton::Left), plain);
+    editor.read_with(&visual, |v, _| {
+        assert!(
+            v.audio_detail
+                .event
+                .gesture
+                .as_ref()
+                .unwrap()
+                .placement
+                .is_some()
+        )
+    });
+    visual.simulate_mouse_up(invalid, MouseButton::Left, plain);
+    editor.read_with(&visual, |v, _| {
+        assert!(
+            v.audio_detail.event.pending.is_none(),
+            "invalid drop committed the earlier gap"
+        )
+    });
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |v, _| {
+        assert_eq!(v.state.as_ref().unwrap().project, original)
+    });
+}
+
+#[gpui::test]
 fn option_drag_copies_audio_with_exact_release_history_and_saved_source(cx: &mut TestAppContext) {
     use hex_project::{AudioEventFade, ClipFade, ClipGain};
 
