@@ -281,8 +281,11 @@ impl NumericControl {
 
     pub(super) fn edit_left(&mut self, extend: bool, cx: &mut Context<Self>) {
         if self.editing.is_editing() {
-            let cursor = self.cursor();
-            let target = previous_boundary(&self.text, cursor);
+            let target = if extend || self.selected.is_empty() {
+                previous_boundary(&self.text, self.cursor())
+            } else {
+                self.selected.start
+            };
             if extend {
                 self.select_to(target);
             } else {
@@ -296,8 +299,11 @@ impl NumericControl {
 
     pub(super) fn edit_right(&mut self, extend: bool, cx: &mut Context<Self>) {
         if self.editing.is_editing() {
-            let cursor = self.cursor();
-            let target = next_boundary(&self.text, cursor);
+            let target = if extend || self.selected.is_empty() {
+                next_boundary(&self.text, self.cursor())
+            } else {
+                self.selected.end
+            };
             if extend {
                 self.select_to(target);
             } else {
