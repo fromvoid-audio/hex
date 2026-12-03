@@ -43,6 +43,16 @@ impl Session {
         if self.audio_mode() != DocumentAudioMode::Resident {
             return false;
         }
+        if let [path] = paths {
+            let relative = path.is_relative();
+            return self.project().assets().any(|asset| {
+                (relative || asset.path() == path)
+                    && self
+                        .media
+                        .get(&asset.id())
+                        .is_some_and(|resident| resident.file_identity.is_some())
+            });
+        }
         let known: std::collections::HashSet<_> = self
             .media
             .iter()
