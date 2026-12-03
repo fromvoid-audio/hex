@@ -7,6 +7,9 @@
 //! canonical edit acknowledgements. Input loss clears only the held anchor;
 //! newer text/IME drafts and the last valid selection remain owned by this field.
 use crate::text_grapheme;
+use crate::text_utf16::{
+    byte_offset_to_utf16, map_range, range_bytes_to_utf16, range_utf16_to_bytes,
+};
 use crate::{ActionStyle, ControlStyle, TextCase, TextClickSelection, action};
 use gpui::{
     App, Bounds, ClipboardItem, Context, CursorStyle, Element, ElementId, ElementInputHandler,
@@ -500,33 +503,6 @@ impl TextInput {
         }
     }
 
-    fn offset_from_utf16(&self, offset: usize) -> usize {
-        let mut utf16 = 0;
-        let mut utf8 = 0;
-        for ch in self.content.chars() {
-            if utf16 >= offset {
-                break;
-            }
-            utf16 += ch.len_utf16();
-            utf8 += ch.len_utf8();
-        }
-        utf8
-    }
-
-    fn offset_to_utf16(&self, offset: usize) -> usize {
-        self.content[..offset.min(self.content.len())]
-            .encode_utf16()
-            .count()
-    }
-
-    fn range_from_utf16(&self, range: &Range<usize>) -> Range<usize> {
-        self.offset_from_utf16(range.start)..self.offset_from_utf16(range.end)
-    }
-
-    fn range_to_utf16(&self, range: &Range<usize>) -> Range<usize> {
-        self.offset_to_utf16(range.start)..self.offset_to_utf16(range.end)
-    }
-
     fn index_for_point(&self, point: Point<Pixels>) -> usize {
         let (Some(bounds), Some(line)) = (self.last_bounds, self.last_layout.as_ref()) else {
             return 0;
@@ -680,8 +656,8 @@ impl EntityInputHandler for TextInput {
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<String> {
-        let range = self.range_from_utf16(&range);
-        actual.replace(self.range_to_utf16(&range));
+        let range = range_utf16_to_bytes(&self.content, range);
+        actual.replace(range_bytes_to_utf16(&self.content, range.clone()));
         self.content.get(range).map(str::to_owned)
     }
 
@@ -692,13 +668,15 @@ impl EntityInputHandler for TextInput {
         _: &mut Context<Self>,
     ) -> Option<UTF16Selection> {
         Some(UTF16Selection {
-            range: self.range_to_utf16(&self.selected),
+            range: range_bytes_to_utf16(&self.content, self.selected.clone()),
             reversed: self.reversed,
         })
     }
 
     fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
-        self.marked.as_ref().map(|range| self.range_to_utf16(range))
+        self.marked
+            .as_ref()
+            .map(|range| range_bytes_to_utf16(&self.content, range.clone()))
     }
 
     fn unmark_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
@@ -729,8 +707,7 @@ impl EntityInputHandler for TextInput {
         self.mouse_selection = None;
         self.text_click.clear();
         let range = range
-            .as_ref()
-            .map(|range| self.range_from_utf16(range))
+            .map(|range| range_utf16_to_bytes(&self.content, range))
             .or_else(|| self.marked.clone())
             .unwrap_or_else(|| self.selected.clone());
         let mut text = if self.preserve_source {
@@ -780,8 +757,7 @@ impl EntityInputHandler for TextInput {
         self.mouse_selection = None;
         self.text_click.clear();
         let range = range
-            .as_ref()
-            .map(|range| self.range_from_utf16(range))
+            .map(|range| range_utf16_to_bytes(&self.content, range))
             .or_else(|| self.marked.clone())
             .unwrap_or_else(|| self.selected.clone());
         let normalized = if self.preserve_source {
@@ -798,22 +774,14 @@ impl EntityInputHandler for TextInput {
         self.marked =
             (!normalized.is_empty()).then_some(range.start..range.start + normalized.len());
         self.selected = selected
-            .as_ref()
-            .map(|selected| {
-                range.start
-                    + if self.preserve_source || self.config.style.text_case == TextCase::Preserve {
-                        utf16_offset(text, selected.start)
+            .map(|selection| {
+                let offsets =
+                    if self.preserve_source || self.config.style.text_case == TextCase::Preserve {
+                        range_utf16_to_bytes(text, selection)
                     } else {
-                        lowercase_utf16_offset(text, selected.start)
-                    }
-                    ..range.start
-                        + if self.preserve_source
-                            || self.config.style.text_case == TextCase::Preserve
-                        {
-                            utf16_offset(text, selected.end)
-                        } else {
-                            lowercase_utf16_offset(text, selected.end)
-                        }
+                        map_range(selection, |offset| lowercase_utf16_offset(text, offset))
+                    };
+                range.start + offsets.start..range.start + offsets.end
             })
             .unwrap_or_else(|| range.start + normalized.len()..range.start + normalized.len());
         self.reversed = false;
@@ -830,7 +798,7 @@ impl EntityInputHandler for TextInput {
     ) -> Option<Bounds<Pixels>> {
         let line = self.last_layout.as_ref()?;
         let origin_x = self.last_origin_x.unwrap_or(bounds.left());
-        let range = self.range_from_utf16(&range);
+        let range = range_utf16_to_bytes(&self.content, range);
         Some(Bounds::from_corners(
             point(
                 origin_x
@@ -864,33 +832,22 @@ impl EntityInputHandler for TextInput {
         let bounds = self.last_bounds?;
         let origin_x = self.last_origin_x.unwrap_or(bounds.left());
         let index = self.last_layout.as_ref()?.index_for_x(point.x - origin_x)?;
-        Some(
-            self.offset_to_utf16(
-                self.config
-                    .style
-                    .text_case
-                    .source_offset(&self.content, index),
-            ),
-        )
+        Some(byte_offset_to_utf16(
+            &self.content,
+            self.config
+                .style
+                .text_case
+                .source_offset(&self.content, index),
+        ))
     }
 }
 
-fn utf16_offset(text: &str, offset: usize) -> usize {
-    let mut remaining = offset;
-    text.chars()
-        .take_while(|ch| {
-            if remaining == 0 {
-                false
-            } else {
-                remaining = remaining.saturating_sub(ch.len_utf16());
-                true
-            }
-        })
-        .map(char::len_utf8)
-        .sum()
-}
-
 fn lowercase_utf16_offset(text: &str, offset: usize) -> usize {
+    let limit = offset.min(text.len());
+    if text.as_bytes()[..limit].is_ascii() {
+        return limit;
+    }
+
     let mut remaining = offset;
     let mut normalized_offset = 0;
     for character in text.chars() {
