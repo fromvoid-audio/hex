@@ -96,23 +96,32 @@ impl EditorView {
             return None;
         }
         let state = self.state.as_ref()?;
-        let frame = crate::editor::seek::pointer_to_frame(
-            x,
-            left,
-            width,
-            self.visible_viewport(state.timeline_frames),
-        )?;
-        // Painting rounds each beat boundary to a frame. Inverting the
-        // rounded frame can land just before the section the user sees.
+        let viewport = self.visible_viewport(state.timeline_frames);
+        if !x.is_finite()
+            || !y.is_finite()
+            || !width.is_finite()
+            || width <= 0.0
+            || viewport.length == 0
+        {
+            return None;
+        }
+        let limit = viewport.end()?;
+        let x = x.max(left);
         let tempo = state.project.tempo_map();
+        // Compare with the painted boundary in pixels. Nearest-frame seeking
+        // changes section half a frame early when a frame spans several pixels.
+        let reached = |beat| {
+            tempo.beat_to_frame(beat).is_ok_and(|frame| {
+                frame <= viewport.start
+                    || (frame <= limit
+                        && left + (frame - viewport.start) as f32 / viewport.length as f32 * width
+                            <= x)
+            })
+        };
         let sections = state.project.arrangement_sections();
-        let next = sections.partition_point(|section| {
-            tempo
-                .beat_to_frame(section.end())
-                .is_ok_and(|end| end <= frame)
-        });
+        let next = sections.partition_point(|section| reached(section.end()));
         let section = sections.get(next)?;
-        (tempo.beat_to_frame(section.start()).ok()? <= frame).then_some(section.id())
+        reached(section.start()).then_some(section.id())
     }
     /// Sections from `anchor` through `clicked` in song order, inclusive.
     pub(super) fn section_range(&self, anchor: SectionId, clicked: SectionId) -> Vec<SectionId> {
