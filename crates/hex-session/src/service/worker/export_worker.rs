@@ -68,24 +68,31 @@ pub(crate) fn latest_timeline_content_end(project: &Project) -> u64 {
         .filter_map(|frozen| frozen.start.checked_add(frozen.duration))
         .max()
         .unwrap_or(0);
-    let midi_end = project
+    let midi_beats = project
         .tracks()
         .iter()
         .flat_map(|track| track.midi_clips())
         .filter_map(|clip| clip.start().raw().checked_add(clip.length().raw()))
-        .filter_map(|raw| {
-            project
-                .tempo_map()
-                .beat_to_frame(hex_project::BeatTime::from_raw(raw))
-                .ok()
-        })
+        .map(hex_project::BeatTime::from_raw);
+    let tempo = project.tempo_map();
+    // Projection is monotonic. Keep the last representable endpoint if an
+    // out-of-range beat cannot be converted.
+    let midi_end = midi_beats
+        .clone()
         .max()
+        .and_then(|last| {
+            tempo.beat_to_frame(last).ok().or_else(|| {
+                midi_beats
+                    .filter_map(|beat| tempo.beat_to_frame(beat).ok())
+                    .max()
+            })
+        })
         .unwrap_or(0);
     let section_end = project
         .arrangement_sections()
         .iter()
-        .filter_map(|section| project.tempo_map().beat_to_frame(section.end()).ok())
-        .max()
+        .rev()
+        .find_map(|section| tempo.beat_to_frame(section.end()).ok())
         .unwrap_or(0);
     let locator_end = project
         .arrangement_locators()
@@ -318,6 +325,48 @@ mod tests {
     fn latest_timeline_content_end_is_zero_for_empty_project() {
         let project = Project::new(48_000).expect("project");
         assert_eq!(latest_timeline_content_end(&project), 0);
+    }
+
+    #[test]
+    fn latest_timeline_content_end_tracks_midi_and_section_beats_across_tempo_changes() {
+        use hex_project::{BeatTime, Command, Created, Editor, Tempo, TempoPoint};
+        let beat = |n| BeatTime::from_quarters(n).unwrap();
+        let mut editor = Editor::new(Project::new(48000).unwrap(), 4).unwrap();
+        let Created::Track(track) = editor
+            .execute(Command::AddTrack {
+                name: "midi".into(),
+            })
+            .unwrap()
+        else {
+            panic!("track")
+        };
+        editor
+            .execute(Command::PlaceMidiClip {
+                track,
+                start: beat(2),
+                length: beat(5),
+            })
+            .unwrap();
+        let mut snapshot = editor.project().snapshot();
+        snapshot
+            .tempo_points
+            .push(TempoPoint::new(beat(3), Tempo::new(90_000_000).unwrap()));
+        let mut editor = Editor::new(Project::from_snapshot(snapshot).unwrap(), 4).unwrap();
+        for (start, end, latest) in [(0, 2, 7), (8, 12, 12)] {
+            editor
+                .execute(Command::AddArrangementSection {
+                    name: "section".into(),
+                    color: hex_project::ElementColor::Blue,
+                    start: beat(start),
+                    end: beat(end),
+                })
+                .unwrap();
+            let project = editor.project();
+            assert_eq!(
+                latest_timeline_content_end(project),
+                project.tempo_map().beat_to_frame(beat(latest)).unwrap()
+            );
+        }
     }
 
     #[test]
