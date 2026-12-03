@@ -171,8 +171,10 @@ impl ResolvedInputGrid {
         if let Some(visible) = &self.visible
             && (visible.start..visible.end).contains(&tempo.beat_to_frame(candidate)?)
         {
-            return visible
-                .beats
+            let upper = visible.beats.partition_point(|landmark| *landmark < beat);
+            let start = upper.saturating_sub(1);
+            let end = (upper + 1).min(visible.beats.len());
+            return visible.beats[start..end]
                 .iter()
                 .copied()
                 .min_by_key(|candidate| {
@@ -265,6 +267,36 @@ impl ResolvedInputGrid {
 mod tests {
     use super::*;
     use crate::{Meter, MeterPoint};
+    #[test]
+    fn visible_nearest_matches_all_landmarks_and_uses_the_canonical_window() {
+        let tempo = TempoMap::constant(44_100, super::super::Tempo::DEFAULT).unwrap();
+        let beat = |ticks| BeatTime::from_ratio(ticks, 32).unwrap();
+        let marks = [3, 5, 13, 14, 22, 40].map(beat);
+        let base = ResolvedInputGrid::new(vec![
+            MusicalGridSegment::new(BeatTime::ZERO, None, beat(4)).unwrap(),
+        ])
+        .unwrap();
+        let start = tempo.beat_to_frame(beat(4)).unwrap();
+        let end = tempo.beat_to_frame(beat(48)).unwrap();
+        let grid = base
+            .clone()
+            .with_visible_landmarks(start, end, marks.to_vec())
+            .unwrap();
+        for input in 0..=50 {
+            let input = beat(input);
+            let canonical = base.snap_beat(&tempo, input).unwrap();
+            let expected = if (start..end).contains(&tempo.beat_to_frame(canonical).unwrap()) {
+                *marks
+                    .iter()
+                    .min_by_key(|mark| (mark.raw().abs_diff(input.raw()), u64::MAX - mark.raw()))
+                    .unwrap()
+            } else {
+                canonical
+            };
+            assert_eq!(grid.snap_beat(&tempo, input).unwrap(), expected);
+        }
+    }
+
     #[test]
     fn nearest_meter_landmarks_include_fragmentary_seams_and_forward_ties() {
         let meter = MeterMap::new(vec![
