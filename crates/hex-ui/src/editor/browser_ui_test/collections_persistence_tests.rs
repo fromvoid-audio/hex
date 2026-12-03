@@ -571,3 +571,122 @@ fn collection_rename_and_add_accept_all_shortcut_characters_and_submit_with_ente
         assert_eq!(view.browser.layout.collection_name(3), Some("std fx"));
     });
 }
+
+#[gpui::test]
+fn collections_edit_mode_caps_at_eight_toggles_visibility_and_persists(cx: &mut TestAppContext) {
+    cx.update(crate::editor::bind_editor_keys);
+    let dir = PreferencesTestDirectory::new();
+    let config = dir.0.join("browser.json");
+    let recent = dir.0.join("recent.json");
+    let (handle, editor) = place_icon_preferences_window(cx, &dir, &config, &recent);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    settle_browser_window(&editor, &mut visual);
+
+    // Select collection 0 (`favorites`) so we verify disabling the active collection reconciles cleanly.
+    let fav_row = visual.debug_bounds("browser-collection-0").unwrap();
+    visual.simulate_mouse_down(fav_row.center(), MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(view.browser.section, BrowserSection::Collection(0));
+    });
+
+    // 1. Enter edit mode: 3 existing toggles + 5 preset slots = 8 total.
+    let edit_btn = visual
+        .debug_bounds("browser-collections-edit")
+        .expect("collections edit toggle");
+    visual.simulate_mouse_down(edit_btn.center(), MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+
+    for idx in 0..3 {
+        let sel: &'static str =
+            Box::leak(format!("browser-collection-toggle-{idx}").into_boxed_str());
+        assert!(visual.debug_bounds(sel).is_some(), "missing toggle {idx}");
+    }
+    for slot in 0..5 {
+        let sel: &'static str =
+            Box::leak(format!("browser-collection-preset-{slot}").into_boxed_str());
+        assert!(
+            visual.debug_bounds(sel).is_some(),
+            "missing preset slot {slot}"
+        );
+    }
+    assert!(visual.debug_bounds("browser-collection-preset-5").is_none());
+
+    // 2. Enable preset slot 0, then click its name in edit mode to rename it to "drums".
+    let preset_0 = visual.debug_bounds("browser-collection-preset-0").unwrap();
+    visual.simulate_mouse_down(preset_0.center(), MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(view.browser.layout.collections.len(), 4);
+        assert!(view.browser.layout.collections[3].enabled);
+    });
+    assert!(visual.debug_bounds("browser-collection-preset-4").is_none());
+
+    let rename_3 = visual.debug_bounds("browser-collection-rename-3").unwrap();
+    visual.simulate_mouse_down(rename_3.center(), MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    visual.simulate_keystrokes("d r u m s enter");
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(view.browser.layout.collection_name(3), Some("drums"));
+    });
+
+    // 3. Disable active collection 0 (`favorites`); active section must fall back cleanly.
+    let toggle_0 = visual.debug_bounds("browser-collection-toggle-0").unwrap();
+    visual.simulate_mouse_down(toggle_0.center(), MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert!(!view.browser.layout.collections[0].enabled);
+        assert_ne!(view.browser.section, BrowserSection::Collection(0));
+    });
+
+    // 4. Exit edit mode: disabled collection 0 is hidden, enabled collections stay visible.
+    let done_btn = visual.debug_bounds("browser-collections-edit").unwrap();
+    visual.simulate_mouse_down(done_btn.center(), MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("browser-collection-0").is_none());
+    assert!(visual.debug_bounds("browser-collection-1").is_some());
+    assert!(visual.debug_bounds("browser-collection-2").is_some());
+    assert!(visual.debug_bounds("browser-collection-3").is_some());
+
+    // 5. Creating up to 8 collections succeeds, and the 9th is refused.
+    editor.update(&mut visual, |view, cx| {
+        for i in 4..8 {
+            assert!(
+                view.create_browser_collection(
+                    &format!("slot {i}"),
+                    hex_project::ElementColor::Blue,
+                    cx
+                )
+                .is_ok()
+            );
+        }
+        assert!(
+            view.create_browser_collection("ninth", hex_project::ElementColor::Gray, cx)
+                .is_err()
+        );
+        cx.notify();
+    });
+    settle_browser_window(&editor, &mut visual);
+
+    // 6. Restart preserves enabled/disabled flags and collection names from browser.json.
+    let (reopened_handle, reopened) = place_icon_preferences_window(cx, &dir, &config, &recent);
+    let reopened_visual = &mut VisualTestContext::from_window(reopened_handle, cx);
+    settle_browser_window(&reopened, reopened_visual);
+    assert!(
+        reopened_visual
+            .debug_bounds("browser-collection-0")
+            .is_none()
+    );
+    assert!(
+        reopened_visual
+            .debug_bounds("browser-collection-3")
+            .is_some()
+    );
+    reopened.read_with(reopened_visual, |view, _| {
+        assert_eq!(view.browser.layout.collections.len(), 8);
+        assert!(!view.browser.layout.collections[0].enabled);
+        assert!(view.browser.layout.collections[3].enabled);
+        assert_eq!(view.browser.layout.collection_name(3), Some("drums"));
+    });
+}

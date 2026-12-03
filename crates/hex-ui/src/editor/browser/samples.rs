@@ -602,8 +602,8 @@ impl EditorView {
         {
             return Err("collection already exists");
         }
-        if self.browser.layout.collections.len() >= hex_preferences::MAX_BROWSER_COLLECTIONS {
-            return Err("collection limit reached");
+        if self.browser.layout.collections.len() >= layout::MAX_EDITABLE_COLLECTIONS {
+            return Err("maximum of 8 collections reached");
         }
         self.browser
             .samples
@@ -615,6 +615,7 @@ impl EditorView {
             .push(layout::CollectionItem {
                 name: normalized,
                 color,
+                enabled: true,
                 devices: Vec::new(),
                 plugins: Vec::new(),
             });
@@ -623,6 +624,24 @@ impl EditorView {
         self.persist_sample_catalog(cx);
         self.sync_sidebar_preferences_and_save(cx);
         Ok(index)
+    }
+
+    pub(super) fn set_browser_collection_enabled(
+        &mut self,
+        index: usize,
+        enabled: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(item) = self.browser.layout.collections.get_mut(index) else {
+            return false;
+        };
+        if item.enabled == enabled {
+            return false;
+        }
+        item.enabled = enabled;
+        self.reconcile_browser_source_visibility(cx);
+        self.sync_sidebar_preferences_and_save(cx);
+        true
     }
 
     pub(super) fn rename_browser_collection(

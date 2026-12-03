@@ -264,7 +264,12 @@ impl EditorView {
                 .browser
                 .layout
                 .history_source_available(&self.browser.section),
-            BrowserSection::Collection(index) => *index >= self.browser.layout.collections.len(),
+            BrowserSection::Collection(index) => self
+                .browser
+                .layout
+                .collections
+                .get(*index)
+                .is_none_or(|item| !item.enabled),
             BrowserSection::ProjectSamples => false,
         };
         if hidden {
