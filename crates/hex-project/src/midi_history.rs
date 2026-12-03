@@ -574,7 +574,14 @@ impl MidiHistoryEffect {
                 }
             }
         }
+        // A shared row or grid has identical placements. The filters also
+        // depend on alias membership when this is a linked edit.
+        let same_filter =
+            self.alias_source.is_none() || std::sync::Arc::ptr_eq(&source.aliases, &target.aliases);
         for (a, b) in source.tracks.iter().zip(&target.tracks) {
+            if same_filter && std::sync::Arc::ptr_eq(&a.content.0, &b.content.0) {
+                continue;
+            }
             if a.content
                 .midi_clips
                 .iter()
@@ -594,7 +601,8 @@ impl MidiHistoryEffect {
                 return false;
             }
         }
-        if source
+        let same_grid = std::sync::Arc::ptr_eq(&source.session.0, &target.session.0);
+        if !(same_grid && same_filter) && source
             .session
             .cells
             .iter()
@@ -616,7 +624,7 @@ impl MidiHistoryEffect {
                     && !target.session.cells.iter().any(|c| c.scene == scene)
             }
             kind => {
-                if source.session.scenes != target.session.scenes {
+                if !same_grid && source.session.scenes != target.session.scenes {
                     return false;
                 }
                 match kind {
