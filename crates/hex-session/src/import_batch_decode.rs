@@ -624,8 +624,16 @@ impl AudioBatchImport {
         {
             return Err(AudioBatchError::ContextChanged);
         }
+        // A repeated browser insert can share the original PCM and its waveform.
+        let reused = match (&self.inputs, self.paths.as_slice()) {
+            (None, [path]) if self.resident_assets != 0 => std::path::absolute(path)
+                .ok()
+                .and_then(|path| session.unchanged_resident_import(&path)),
+            _ => None,
+        };
         if matches!(&self.inputs, Some(Inputs::Verified(_)))
             || self.inputs.is_none()
+                && reused.is_none()
                 && (session.audio_mode() == crate::DocumentAudioMode::VerifiedStreaming
                     || self.requires_file_backing(session.source_plan_reservation(), current)?)
         {
@@ -638,18 +646,26 @@ impl AudioBatchImport {
             storage(session, &[])?;
             return self.run_verified(session, previous, current, prepare, claim_commit);
         }
-        let prepared = match self.inputs.take() {
-            Some(Inputs::Resident(members)) => members,
-            Some(Inputs::Verified(_)) => return Err(AudioBatchError::ContextChanged),
-            None => self.read_resident(current)?,
+        let prepared = match (self.inputs.take(), reused) {
+            (Some(Inputs::Resident(members)), _) => {
+                let retained = members.iter().try_fold(0u64, |sum, member| {
+                    sum.checked_add(member.retained_pcm_frames()?)
+                        .ok_or(SessionError::Invalid("import frame count overflow"))
+                })?;
+                if retained > self.pcm_frame_allowance {
+                    return Err(SessionError::Invalid("resident import no longer fits").into());
+                }
+                members
+            }
+            (Some(Inputs::Verified(_)), _) => return Err(AudioBatchError::ContextChanged),
+            (None, Some(member)) => {
+                self.control
+                    .publish_live_waveform_summary(0, member.waveform());
+                self.control.publish(3, 1, 1);
+                vec![member]
+            }
+            (None, None) => self.read_resident(current)?,
         };
-        let retained = prepared.iter().try_fold(0u64, |sum, member| {
-            sum.checked_add(member.retained_pcm_frames()?)
-                .ok_or(SessionError::Invalid("import frame count overflow"))
-        })?;
-        if retained > self.pcm_frame_allowance {
-            return Err(SessionError::Invalid("resident import no longer fits").into());
-        }
         self.check(current)?;
         storage(session, &prepared)?;
         self.control.publish(4, self.paths.len(), self.paths.len());
