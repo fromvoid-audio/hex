@@ -9,7 +9,9 @@
 //! fixed-frame WAV audition instead uses [`PreviewWindowSource`] and can open a
 //! separate descriptor while waveform preparation is still running. The
 //! waveform never resamples: its bins summarise the source at its own rate and
-//! span the converted playback length.
+//! span the converted playback length. Each retained PCM source also keeps its
+//! most recently prepared waveform at one project rate, bounded by the same
+//! four entries and 4,096 requested peak bins per waveform.
 //!
 //! Every job takes a cooperative cancellation flag. Resident decoding polls it every
 //! 16 KiB read and 65,536 PCM frames, conversion every 65,536 output frames and
@@ -129,6 +131,7 @@ struct Entry {
     path: PathBuf,
     identity: SourceFileIdentity,
     audio: Audio,
+    waveform: Option<AudioPreview>,
 }
 
 impl Entry {
@@ -149,8 +152,30 @@ impl PreviewSources {
         project_sample_rate: u32,
         cancel: &AtomicBool,
     ) -> Result<AudioPreview, PreviewFailure> {
-        let source = self.source(path.as_ref(), cancel)?;
-        waveform_from_source(source, project_sample_rate, cancel)
+        let path = path.as_ref();
+        let source = self.source(path, cancel)?;
+        if let Some(preview) = self
+            .lock()
+            .entry_for_source(path, &source)
+            .and_then(|entry| entry.waveform.as_ref())
+            .filter(|preview| preview.sample_rate == project_sample_rate)
+            .cloned()
+        {
+            return if cancel.load(Ordering::Relaxed) {
+                Err(PreviewFailure::Cancelled)
+            } else {
+                Ok(preview)
+            };
+        }
+        let preview = waveform_from_source(&source, project_sample_rate, cancel)?;
+        // A replacement may have been decoded while we scanned. Publish only to
+        // the same PCM owner and release the old summary after unlocking.
+        let retired = self
+            .lock()
+            .entry_for_source(path, &source)
+            .and_then(|entry| entry.waveform.replace(preview.clone()));
+        drop(retired);
+        Ok(preview)
     }
 
     /// Finite stereo PCM at the actual output rate for a browser one-shot.
@@ -242,6 +267,7 @@ impl PreviewSources {
                     path: path.to_path_buf(),
                     identity: *identity,
                     audio: audio.clone(),
+                    waveform: None,
                 },
                 SOURCE_CACHE_BYTES,
             );
@@ -264,7 +290,7 @@ impl PreviewSources {
 
 /// Post-decode waveform work shares the job's cancellation flag.
 fn waveform_from_source(
-    source: Audio,
+    source: &Audio,
     project_sample_rate: u32,
     cancel: &AtomicBool,
 ) -> Result<AudioPreview, PreviewFailure> {
@@ -281,7 +307,7 @@ fn waveform_from_source(
         .ok()
         .filter(|frames| *frames <= BROWSER_PREVIEW_FRAME_LIMIT)
         .ok_or_else(|| PreviewFailure::from_import(ImportError::LimitExceeded("output frames")))?;
-    let waveform = summarize_preview(&source, playback_len, BROWSER_PREVIEW_BINS, cancel)
+    let waveform = summarize_preview(source, playback_len, BROWSER_PREVIEW_BINS, cancel)
         .map_err(PreviewFailure::from_import)?;
     Ok(AudioPreview {
         playback_frames,
@@ -291,6 +317,12 @@ fn waveform_from_source(
 }
 
 impl Cache {
+    fn entry_for_source(&mut self, path: &Path, source: &Audio) -> Option<&mut Entry> {
+        self.entries
+            .iter_mut()
+            .find(|entry| entry.path == path && entry.audio.shares_pcm_with(source))
+    }
+
     fn take_hit(&mut self, path: &Path, identity: SourceFileIdentity) -> Option<Audio> {
         let index = self
             .entries
