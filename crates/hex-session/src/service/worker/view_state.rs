@@ -140,6 +140,48 @@ mod tests {
     use hex_project::{BeatTime, Command, Created, GainInterpolation, GainPoint};
 
     #[test]
+    fn playback_plugin_profile_follows_the_instrument_receiver() {
+        let mut session = Session::new(48_000, 4, 1024).unwrap();
+        let Created::Track(track) = session
+            .editor
+            .execute(Command::InsertTrackWithDevice {
+                name: "instrument".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_lattice_contract::NativeDeviceState::new(
+                    hex_lattice_contract::VST3_DEVICE_TYPE_ID,
+                    1,
+                    vec![0],
+                )
+                .unwrap(),
+            })
+            .unwrap()
+        else {
+            panic!("expected track")
+        };
+        let source = session.project().track(track).unwrap().source_id().unwrap();
+        let needs_profile = |session: &Session| {
+            view_state(session, Arc::default(), 0, 0, false, None)
+                .playback_requires_plugin_profile()
+        };
+        assert!(needs_profile(&session));
+        for receiver in [None, Some(track)] {
+            session
+                .editor
+                .execute(Command::SetNativeSourceReceiver {
+                    source,
+                    track: receiver,
+                })
+                .unwrap();
+            assert_eq!(
+                session.project().track(track).unwrap().source_id(),
+                Some(source)
+            );
+            assert_eq!(needs_profile(&session), receiver.is_some());
+        }
+    }
+
+    #[test]
     fn preview_view_state_arc_shares_waveforms_and_reuses_unchanged_gain_preview() {
         let mut session = Session::new(48_000, 16, 1024).expect("session");
         let Created::Track(track) = session

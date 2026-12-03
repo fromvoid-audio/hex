@@ -117,3 +117,11 @@ pub struct ViewState {
     /// Lexical absolute path associated with the current document, if saved.
     pub document_path: Option<PathBuf>,
 }
+
+impl ViewState {
+    /// Whether this project's playback routes include a hosted plugin. Retained
+    /// instruments without a receiving track do not own a playback endpoint.
+    pub fn playback_requires_plugin_profile(&self) -> bool {
+        crate::service::audio_sink::requires_plugin_profile(&self.project)
+    }
+}

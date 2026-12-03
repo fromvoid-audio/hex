@@ -1318,6 +1318,55 @@ fn non_vst3_restart_after_pause_never_triggers_stopped_restore(cx: &mut TestAppC
 }
 
 #[gpui::test]
+fn unrouted_vst3_source_keeps_pause_and_restart_on_the_normal_transport(cx: &mut TestAppContext) {
+    use hex_lattice_contract::{NativeDeviceState, VST3_DEVICE_TYPE_ID};
+    use hex_project::Command;
+
+    let plugin = NativeDeviceState::new(VST3_DEVICE_TYPE_ID, 1, vec![0]).unwrap();
+    let mut fixture = open_applied_source(
+        cx,
+        vec![
+            Command::AddTrack {
+                name: "audio".into(),
+            },
+            Command::CreateNativeSource {
+                name: "library instrument".into(),
+                devices: vec![plugin],
+                instrument_index: 0,
+            },
+        ],
+    );
+    let editor = &fixture.editor;
+    editor.read_with(cx, |view, _| {
+        let project = &view.state.as_ref().unwrap().project;
+        assert_eq!(project.native_sources().len(), 1);
+        assert!(
+            project
+                .tracks()
+                .iter()
+                .all(|track| track.source_id().is_none())
+        );
+    });
+    for playing in [true, false, true] {
+        editor.update(cx, |view, _| view.toggle_play());
+        for _ in 0..4 {
+            fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
+        }
+        let frame = editor.read_with(cx, |view, _| {
+            super::super::refresh::capture_audio_frame(view.audio_status().unwrap())
+        });
+        assert_eq!(frame.playing, playing);
+        if !playing {
+            let reset = editor.update(cx, |view, _| {
+                view.tick_paused_vst3_buffer_reset(Some(&frame))
+            });
+            assert!(!reset, "no endpoint exists to reset");
+        }
+    }
+    fixture.finish(cx);
+}
+
+#[gpui::test]
 fn vst3_pause_proactively_flushes_buffers_so_next_spacebar_play_starts_immediately(
     cx: &mut TestAppContext,
 ) {
