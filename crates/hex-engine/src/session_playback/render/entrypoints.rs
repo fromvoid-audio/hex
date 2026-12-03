@@ -148,23 +148,28 @@ impl SessionPlayback {
         arrangement_frame: u64,
         playing: bool,
     ) -> bool {
-        let clip_playing = playing
+        let mode = track.input_monitoring();
+        let clip_playing = mode == hex_project::InputMonitoring::Auto
+            && playing
             && match route_owner {
                 RouteOwner::Arrangement => {
-                    let has_audio = track.clips.iter().any(|clip| {
-                        clip.start <= arrangement_frame && arrangement_frame < clip.end
-                    });
-                    let has_midi = track.instrument.as_ref().is_some_and(|inst| {
-                        inst.spans.iter().any(|span| {
-                            span.start <= arrangement_frame && arrangement_frame < span.gate_end
+                    let has_audio = crate::clip_index::covers_frame(
+                        &track.clip_index,
+                        &track.clips,
+                        arrangement_frame,
+                        |clip| (clip.start, clip.end),
+                    );
+                    has_audio
+                        || track.instrument.as_ref().is_some_and(|inst| {
+                            inst.spans.iter().any(|span| {
+                                span.start <= arrangement_frame && arrangement_frame < span.gate_end
+                            })
                         })
-                    });
-                    has_audio || has_midi
                 }
                 RouteOwner::Session { .. } | RouteOwner::SessionAudio { .. } => true,
                 RouteOwner::Silence => false,
             };
-        crate::monitoring_passes_input(track.input_monitoring(), true, clip_playing)
+        crate::monitoring_passes_input(mode, true, clip_playing)
     }
 
     /// Whether live audio input supplied to track `index` should be mixed into its

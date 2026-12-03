@@ -117,6 +117,26 @@ pub(crate) fn all_end_by(index: &[ClipIndexEntry], count: usize, frame: u64) -> 
     index.len() == count && index.last().is_none_or(|entry| entry.cluster_end <= frame)
 }
 
+/// Whether any clip covers this frame. Overlapping ranges in a cluster form
+/// one continuous half-open interval. A partial index falls back to the clips.
+pub(crate) fn covers_frame<T>(
+    index: &[ClipIndexEntry],
+    items: &[T],
+    frame: u64,
+    bounds: impl Fn(&T) -> (u64, u64),
+) -> bool {
+    if index.len() != items.len() {
+        return items.iter().any(|item| {
+            let (start, end) = bounds(item);
+            (start..end).contains(&frame)
+        });
+    }
+    let next = index.partition_point(|entry| entry.cluster_end <= frame);
+    index
+        .get(next)
+        .is_some_and(|entry| entry.cluster_start <= frame)
+}
+
 /// Exact greatest clip end from a complete index in O(1), or `None` when the
 /// index is incomplete or empty.
 pub(crate) fn max_end(index: &[ClipIndexEntry], count: usize) -> Option<u64> {
@@ -164,6 +184,33 @@ mod tests {
             out.push(ordinal);
         });
         out
+    }
+
+    #[test]
+    fn frame_coverage_matches_unsorted_intervals_at_cluster_edges_and_gaps() {
+        let clips = [
+            (17, 26),
+            (3, 10),
+            (8, 18),
+            (30, 30),
+            (32, 34),
+            (34, 36),
+            (u64::MAX - 2, u64::MAX),
+        ];
+        let index = build(&clips, |clip| *clip);
+        for frame in (0..40).chain(u64::MAX - 3..=u64::MAX) {
+            let expected = clips
+                .iter()
+                .any(|&(start, end)| start <= frame && frame < end);
+            for rows in [index.as_slice(), &index[1..]] {
+                assert_eq!(
+                    covers_frame(rows, &clips, frame, |clip| *clip),
+                    expected,
+                    "{frame}"
+                );
+            }
+        }
+        assert!(!covers_frame(&[], &clips[..0], 0, |clip| *clip));
     }
 
     #[test]
