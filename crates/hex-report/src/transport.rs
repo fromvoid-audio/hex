@@ -65,7 +65,7 @@ impl fmt::Display for TransportError {
 
 impl std::error::Error for TransportError {}
 
-/// Injectable transport contract for submitting one report envelope.
+/// A successful submission acknowledges the exact request and project in the envelope.
 pub trait ReportTransport: Send + Sync {
     fn submit(&self, envelope: &ReportEnvelope) -> Result<IntakeReceipt, TransportError>;
 }
@@ -225,6 +225,13 @@ impl ReportTransport for CurlTransport {
         let parsed: IntakeResponseEnvelope = serde_json::from_str(body_part).map_err(|error| {
             TransportError::InvalidResponse(format!("could not parse receipt json: {error}"))
         })?;
+        if parsed.data.request_id != envelope.request_id
+            || parsed.data.project_id != envelope.project_id
+        {
+            return Err(TransportError::InvalidResponse(
+                "receipt does not match the submitted report".into(),
+            ));
+        }
         Ok(parsed.data)
     }
 }
@@ -342,6 +349,40 @@ mod tests {
         );
         let decoded: ReportEnvelope = serde_json::from_str(&captured.body).unwrap();
         assert_eq!(decoded, env);
+    }
+
+    #[test]
+    fn outbox_waits_for_a_receipt_matching_the_submitted_report() {
+        let dir = crate::test_temp::TestTempDir::new("hex-report-ack");
+        let outbox = crate::ReportOutbox::new(dir.path().to_owned());
+        let envelope = sample_envelope();
+        outbox.enqueue(&envelope).unwrap();
+
+        for (request_id, project_id) in [
+            ("11111111-1111-4111-8111-111111111111", envelope.project_id),
+            (envelope.request_id.as_str(), envelope.project_id + 1),
+            (envelope.request_id.as_str(), envelope.project_id),
+        ] {
+            let response = serde_json::json!({"data": {
+                "report_id": 42, "project_id": project_id, "request_id": request_id,
+                "status": "new", "deduplicated": true
+            }});
+            let (base_url, server) = spawn_mock_server("200 OK", response.to_string());
+            let config = IntakeConfig::new(base_url, envelope.project_id, "test-token").unwrap();
+            let result = outbox.flush_pending(&CurlTransport::new(config)).unwrap();
+            server.join().unwrap();
+            let pending = outbox.list_pending().unwrap();
+            if request_id == envelope.request_id && project_id == envelope.project_id {
+                assert!(pending.is_empty());
+                assert_eq!(result.succeeded.len(), 1);
+                assert!(result.succeeded[0].deduplicated);
+            } else {
+                assert!(result.succeeded.is_empty());
+                assert_eq!(result.failed.len(), 1);
+                assert_eq!(pending.len(), 1);
+                assert_eq!(pending[0].envelope, envelope);
+            }
+        }
     }
 
     #[test]
