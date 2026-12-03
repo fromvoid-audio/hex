@@ -51,6 +51,9 @@ pub(super) fn waveform_panel(
             .id("audio-source-tab")
             .w(px(56.0))
             .h(px(20.0))
+            .flex()
+            .items_center()
+            .justify_center()
             .text_xs()
             .text_color(rgb(theme::color(theme::PaletteRole::SecondaryText)))
             .tooltip(|_, cx| {
@@ -69,6 +72,21 @@ pub(super) fn waveform_panel(
             ("audio-source-tab", 0),
         )
         .w(px(56.0))
+        .bg(rgb(theme::color(if source_view {
+            theme::PaletteRole::Raised
+        } else {
+            theme::PaletteRole::Surface
+        })))
+        .border_color(rgb(theme::color(if source_view {
+            theme::PaletteRole::Primary
+        } else {
+            theme::PaletteRole::Border
+        })))
+        .text_color(rgb(theme::color(if source_view {
+            theme::PaletteRole::Text
+        } else {
+            theme::PaletteRole::SecondaryText
+        })))
         .debug_selector(|| "audio-source-tab".into())
         .on_click(cx.listener(|view, _, window, cx| {
             view.audio_detail.event.gesture = None;
@@ -77,15 +95,39 @@ pub(super) fn waveform_panel(
             cx.notify();
         }))
     };
+    let divider = || {
+        div()
+            .w(px(1.0))
+            .h(px(12.0))
+            .mx(px(2.0))
+            .flex_shrink_0()
+            .bg(rgb(theme::color(theme::PaletteRole::Border)))
+    };
     panel = panel.child(
         div()
-            .h(px(20.0))
+            .h(px(22.0))
             .flex_shrink_0()
             .flex()
-            .gap_1()
+            .items_center()
+            .gap(px(3.0))
             .child(
                 waveform::button("events", "edit audio events", ("audio-events-tab", 0))
                     .w(px(56.0))
+                    .bg(rgb(theme::color(if !source_view {
+                        theme::PaletteRole::Raised
+                    } else {
+                        theme::PaletteRole::Surface
+                    })))
+                    .border_color(rgb(theme::color(if !source_view {
+                        theme::PaletteRole::Primary
+                    } else {
+                        theme::PaletteRole::Border
+                    })))
+                    .text_color(rgb(theme::color(if !source_view {
+                        theme::PaletteRole::Text
+                    } else {
+                        theme::PaletteRole::SecondaryText
+                    })))
                     .debug_selector(|| "audio-events-tab".into())
                     .on_click(cx.listener(|view, _, window, cx| {
                         view.audio_detail.event.source_view = false;
@@ -94,6 +136,7 @@ pub(super) fn waveform_panel(
                     })),
             )
             .child(control)
+            .child(divider())
             .child(
                 waveform::button(
                     if decibels { "db" } else { "linear" },
@@ -104,7 +147,7 @@ pub(super) fn waveform_panel(
                     },
                     ("audio-waveform-scale", 0),
                 )
-                .w(px(56.0))
+                .w(px(52.0))
                 .debug_selector(|| "audio-waveform-scale".into())
                 .on_click(cx.listener(|view, _, _, cx| {
                     let decibels = view.audio_detail.waveform_geometry_cache.amplitude_scale()
@@ -117,6 +160,7 @@ pub(super) fn waveform_panel(
                     cx.notify();
                 })),
             )
+            .when(source_view, |row| row.child(divider()))
             .children(source_view.then(|| source_navigation(view, cx))),
     );
     if !source_view {

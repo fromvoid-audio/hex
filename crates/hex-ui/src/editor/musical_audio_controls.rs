@@ -5,16 +5,20 @@ use gpui::{Context, Div, div, prelude::*, px, rgb};
 use hex_project::{BeatTime, BeatsPreserve, BeatsTail, ClipId, WarpMode};
 mod actions;
 pub(crate) mod sample_bpm;
+pub(crate) mod sliders;
 use actions::{Action, command, mode_name, modes};
 #[cfg(test)]
 use hex_project::Command;
+
 const PAGE: usize = 8;
+
 #[derive(Clone, Copy)]
 struct Capture {
     clip: ClipId,
     revision: u64,
     generation: u64,
 }
+
 pub(super) fn warp_command(
     view: &EditorView,
     clip: ClipId,
@@ -29,6 +33,7 @@ pub(super) fn warp_command(
         command(&state.project, clip, Action::Warp)
     }
 }
+
 /// A numeric pitch draft preserves the former relative selected-clip semantics.
 /// Project/session retain canonical validation and audio preparation; this UI
 /// constructs their existing commands without owning a separate pitch model.
@@ -58,13 +63,73 @@ pub(super) fn pitch_command(
         command(project, clip, Action::Pitch(delta))
     }
 }
-/// Selected-clip stretch controls stay above the scrollable source fields.
+
+/// Compact anchor mode pill (`beats` or `frames`) for the pinned clip header.
+pub(super) fn anchor_toggle(
+    view: &EditorView,
+    clip_id: ClipId,
+    cx: &mut Context<EditorView>,
+) -> Div {
+    let Some(state) = view.state.as_ref() else {
+        return div();
+    };
+    let Some(clip) = state.project.clip(clip_id) else {
+        return div();
+    };
+    let capture = Capture {
+        clip: clip_id,
+        revision: state.revision,
+        generation: view.project_generation,
+    };
+    let musical = clip
+        .audio_edit()
+        .is_some_and(|e| e.live_musical_start().is_some());
+    let tooltip = if musical {
+        "anchor: beats · clip follows tempo changes · click for frames"
+    } else {
+        "anchor: frames · clip stays fixed in samples · click for beats"
+    };
+    div().flex_1().min_w_0().child(
+        button(
+            capture,
+            if musical { "beats" } else { "frames" },
+            Action::Anchor,
+            false,
+            cx,
+        )
+        .h(px(20.0))
+        .w_full()
+        .justify_center()
+        .border_1()
+        .border_color(rgb(theme::color(if musical {
+            theme::PaletteRole::Primary
+        } else {
+            theme::PaletteRole::Border
+        })))
+        .text_color(rgb(theme::color(if musical {
+            theme::PaletteRole::Text
+        } else {
+            theme::PaletteRole::SecondaryText
+        })))
+        .tooltip(move |_, cx| {
+            cx.new(|_| super::transport::MiniTooltip {
+                kind: crate::tooltips::Kind::Identification,
+                description: theme::text(tooltip),
+            })
+            .into()
+        })
+        .debug_selector(|| "audio-clip-anchor-toggle".into()),
+    )
+}
+
+/// Selected-clip warp section: `bpm`, algorithm picker, and active algorithm
+/// parameters grouped together directly above tone/level and timing controls.
 pub(super) fn warp_header(
     view: &mut EditorView,
     clip_id: ClipId,
     cx: &mut Context<EditorView>,
 ) -> Div {
-    let mut controls = div().flex().flex_col().gap(px(2.0)).flex_shrink_0();
+    let mut controls = div().flex().flex_col().gap(px(3.0)).flex_shrink_0();
     let Some(state) = view.state.as_ref() else {
         return controls;
     };
@@ -82,52 +147,101 @@ pub(super) fn warp_header(
         .and_then(|domain| domain.warp.as_ref())
         .map_or(modes()[0], |warp| warp.mode);
     controls = controls.child(sample_bpm::field(view, clip_id, cx));
-    if active {
-        if let WarpMode::Beats {
+    if !active {
+        return controls;
+    }
+
+    // Direct 2x3 algorithm picker backed by existing worker modes.
+    let mut grid = div().flex().flex_col().gap(px(2.0)).flex_shrink_0();
+    for (row_index, choices) in modes().chunks(2).enumerate() {
+        let mut row = div().flex().gap(px(2.0));
+        for (column, choice) in choices.iter().enumerate() {
+            let index = (row_index * 2 + column) as u8;
+            let selected = std::mem::discriminant(choice) == std::mem::discriminant(&mode);
+            row = row.child(
+                button(
+                    capture,
+                    mode_name(*choice),
+                    Action::SelectMode(index),
+                    false,
+                    cx,
+                )
+                .h(px(18.0))
+                .min_h(px(18.0))
+                .flex_1()
+                .justify_center()
+                .border_1()
+                .bg(rgb(theme::color(if selected {
+                    theme::PaletteRole::Surface
+                } else {
+                    theme::PaletteRole::Raised
+                })))
+                .border_color(rgb(theme::color(if selected {
+                    theme::PaletteRole::Primary
+                } else {
+                    theme::PaletteRole::Border
+                })))
+                .text_color(rgb(theme::color(if selected {
+                    theme::PaletteRole::Text
+                } else {
+                    theme::PaletteRole::SecondaryText
+                })))
+                .debug_selector(move || format!("audio-clip-warp-mode-{index}")),
+            );
+        }
+        grid = grid.child(row);
+    }
+    controls = controls.child(grid);
+
+    // Active algorithm parameters live directly underneath the picker.
+    match mode {
+        WarpMode::Beats {
             preserve,
             tail,
             decay,
-        } = mode
-        {
-            controls = controls.child(beats_controls(capture, preserve, tail, decay, false, cx));
-        } else {
-            controls = controls.child(musical_control_label(&format!(
-                "algorithm · {}",
-                mode_name(mode)
-            )));
+        } => {
+            controls = controls.child(beats_controls(
+                view, clip_id, capture, preserve, tail, decay, cx,
+            ));
         }
-        // Direct choices expose only algorithms backed by the existing worker.
-        for (row_index, choices) in modes().chunks(2).enumerate() {
-            let mut row = div().flex().gap(px(2.0));
-            for (column, choice) in choices.iter().enumerate() {
-                let index = (row_index * 2 + column) as u8;
-                let selected = std::mem::discriminant(choice) == std::mem::discriminant(&mode);
-                row = row.child(
-                    button(
-                        capture,
-                        mode_name(*choice),
-                        Action::SelectMode(index),
-                        false,
-                        cx,
-                    )
-                    .flex_1()
-                    .border_1()
-                    .border_color(rgb(theme::color(if selected {
-                        theme::PaletteRole::Text
-                    } else {
-                        theme::PaletteRole::Border
-                    })))
-                    .debug_selector(move || format!("audio-clip-warp-mode-{index}")),
-                );
-            }
-            controls = controls.child(row);
+        WarpMode::RePitch => {
+            controls = controls.child(
+                div()
+                    .h(px(18.0))
+                    .flex()
+                    .items_center()
+                    .text_xs()
+                    .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                    .child(theme::text("tempo controls pitch")),
+            );
+        }
+        WarpMode::Tones { grain_ms } => {
+            controls = controls.child(sliders::grain_row(view, clip_id, grain_ms, cx));
+        }
+        WarpMode::Texture {
+            grain_ms,
+            fluctuation,
+            seed,
+        } => {
+            controls = controls
+                .child(sliders::grain_row(view, clip_id, grain_ms, cx))
+                .child(sliders::jitter_row(view, clip_id, fluctuation, cx))
+                .child(seed_row(capture, seed, cx));
+        }
+        WarpMode::Complex => {}
+        WarpMode::ComplexPro { formants, envelope } => {
+            controls = controls
+                .child(sliders::formants_row(view, clip_id, formants, cx))
+                .child(sliders::complex_envelope_row(view, clip_id, envelope, cx));
         }
     }
     controls
 }
-pub(super) fn view(view: &EditorView, clip_id: ClipId, cx: &mut Context<EditorView>) -> Div {
-    let mut controls = div().flex().flex_col().gap(px(2.0));
-    let Some(state) = view.state.as_ref() else {
+
+/// Collapsible advanced sections for warp markers and source gain envelope.
+pub(super) fn view(view: &mut EditorView, clip_id: ClipId, cx: &mut Context<EditorView>) -> Div {
+    let mut controls = div().flex().flex_col().gap(px(5.0)).flex_shrink_0();
+    let Some(state) = view.state.as_ref().cloned() else {
         return controls;
     };
     let Some(clip) = state.project.clip(clip_id) else {
@@ -138,210 +252,362 @@ pub(super) fn view(view: &EditorView, clip_id: ClipId, cx: &mut Context<EditorVi
         revision: state.revision,
         generation: view.project_generation,
     };
-    let edit = clip.audio_edit();
-    let domain = edit.map(|e| e.domain.as_ref());
+    let asset_frames = state
+        .project
+        .asset(clip.asset())
+        .map_or(0, |asset| asset.playback_frames());
+    let domain = clip.audio_edit().map(|e| e.domain.as_ref());
     let active = domain.is_some_and(|d| d.warp_enabled);
-    let mode = domain
-        .and_then(|d| d.warp.as_ref())
-        .map_or(modes()[0], |w| w.mode);
-    controls = controls.child(musical_control_label("musical audio"));
-    controls = controls.child(button(
-        capture,
-        if edit.is_some_and(|e| e.live_musical_start().is_some()) {
-            "anchor · beats"
-        } else {
-            "anchor · frames"
-        },
-        Action::Anchor,
-        false,
-        cx,
-    ));
-    if active {
-        match mode {
-            WarpMode::RePitch => {
-                controls =
-                    controls.child(musical_control_label("transpose stored; tempo sets pitch"))
-            }
-            WarpMode::Beats { .. } => {}
-            WarpMode::Tones { grain_ms } => {
-                controls = controls.child(musical_control_row(
-                    capture,
-                    format!("grain {grain_ms} ms"),
-                    Action::Grain(-5),
-                    Action::Grain(5),
-                    false,
-                    cx,
-                ))
-            }
-            WarpMode::Texture {
-                grain_ms,
-                fluctuation,
-                seed,
-            } => {
-                controls = controls.child(musical_control_row(
-                    capture,
-                    format!("grain {grain_ms} ms"),
-                    Action::Grain(-5),
-                    Action::Grain(5),
-                    false,
-                    cx,
-                ));
-                controls = controls.child(musical_control_row(
-                    capture,
-                    format!("jitter {fluctuation}%"),
-                    Action::Fluctuation(-10),
-                    Action::Fluctuation(10),
-                    false,
-                    cx,
-                ));
-                controls = controls.child(button(
-                    capture,
-                    &format!("seed {seed} · next"),
-                    Action::Seed,
-                    false,
-                    cx,
-                ));
-            }
-            WarpMode::Complex => {}
-            WarpMode::ComplexPro { formants, envelope } => {
-                controls = controls.child(musical_control_row(
-                    capture,
-                    format!("formants {formants}%"),
-                    Action::Formants(-10),
-                    Action::Formants(10),
-                    false,
-                    cx,
-                ));
-                controls = controls.child(musical_control_row(
-                    capture,
-                    format!("envelope {envelope}"),
-                    Action::Resolution(-32),
-                    Action::Resolution(32),
-                    false,
-                    cx,
-                ));
-            }
-        }
-    }
-    let point_count = domain.map_or(0, |d| {
-        d.source_gain.len().max(if active {
-            d.warp.as_ref().map_or(0, |w| w.markers.len())
-        } else {
-            0
-        })
-    });
+    let markers: Vec<hex_project::WarpMarker> = if active {
+        domain
+            .and_then(|d| d.warp.as_ref())
+            .map_or_else(Vec::new, |w| w.markers.clone())
+    } else {
+        Vec::new()
+    };
+    let source_gain: Vec<hex_project::SourceGainPoint> =
+        domain.map_or_else(Vec::new, |d| d.source_gain.clone());
+
+    let point_count = source_gain.len().max(markers.len());
     let page = clamped_page(view.audio_detail.point_page, point_count);
     let first = page.saturating_mul(PAGE);
-    controls = controls.child(musical_control_row(
-        capture,
-        format!("points · page {}", page + 1),
-        Action::Page(-1),
-        Action::Page(1),
-        false,
-        cx,
+
+    if active && !markers.is_empty() {
+        let open = view.audio_detail.markers_open;
+        let marker_count = markers.len();
+        controls = controls.child(disclosure_header(
+            "audio-warp-markers-toggle",
+            open,
+            format!("warp markers ({marker_count})"),
+            cx.listener(|view, _, _, cx| {
+                view.audio_detail.markers_open = !view.audio_detail.markers_open;
+                cx.notify();
+            }),
+        ));
+        if open {
+            let mut body = div().flex().flex_col().gap(px(4.0));
+            body = body.child(point_toolbar(
+                capture,
+                "+ add marker",
+                Action::MarkerAdd,
+                marker_count,
+                page,
+                cx,
+            ));
+            for (offset, marker) in markers.iter().enumerate().skip(first).take(PAGE) {
+                let index = offset;
+                let interior = index > 0 && index + 1 < markers.len();
+                let mut card = div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.0))
+                    .p(px(4.0))
+                    .rounded(px(3.0))
+                    .bg(rgb(theme::color(theme::PaletteRole::Surface)))
+                    .border_1()
+                    .border_color(rgb(theme::color(theme::PaletteRole::Border)));
+                let mut header = div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(4.0))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(theme::color(theme::PaletteRole::SecondaryText)))
+                            .child(theme::text(if interior {
+                                format!("#{index}")
+                            } else if index == 0 {
+                                format!("#0 · start · {} f", marker.source_frame)
+                            } else {
+                                format!("#{index} · end · {} f", marker.source_frame)
+                            })),
+                    );
+                if interior {
+                    header = header.child(
+                        button(capture, "×", Action::MarkerRemove(index), false, cx)
+                            .h(px(16.0))
+                            .min_h(px(16.0))
+                            .px(px(4.0))
+                            .tooltip(|_, cx| {
+                                cx.new(|_| super::transport::MiniTooltip {
+                                    kind: crate::tooltips::Kind::Identification,
+                                    description: theme::text("remove warp marker"),
+                                })
+                                .into()
+                            }),
+                    );
+                }
+                card = card.child(header);
+                if interior {
+                    let min = markers[index - 1].source_frame.saturating_add(1);
+                    let max = markers[index + 1].source_frame.saturating_sub(1);
+                    card = card.child(sliders::marker_frame_row(
+                        view,
+                        clip_id,
+                        index,
+                        marker.source_frame,
+                        min,
+                        max,
+                        cx,
+                    ));
+                }
+                if index > 0 {
+                    let prev_beat = markers[index - 1].beat;
+                    let next_beat = markers.get(index + 1).map(|next| next.beat);
+                    card = card.child(sliders::marker_beat_row(
+                        view,
+                        clip_id,
+                        index,
+                        marker.beat,
+                        prev_beat,
+                        next_beat,
+                        cx,
+                    ));
+                }
+                body = body.child(card);
+            }
+            controls = controls.child(body);
+        }
+    }
+
+    let gain_open = view.audio_detail.source_gain_open;
+    let gain_count = source_gain.len();
+    controls = controls.child(disclosure_header(
+        "audio-source-gain-toggle",
+        gain_open,
+        if gain_count == 0 {
+            "gain envelope".into()
+        } else {
+            format!("gain envelope ({gain_count})")
+        },
+        cx.listener(|view, _, _, cx| {
+            view.audio_detail.source_gain_open = !view.audio_detail.source_gain_open;
+            cx.notify();
+        }),
     ));
-    if active && let Some(warp) = domain.and_then(|d| d.warp.as_ref()) {
-        controls = controls.child(button(
+    if gain_open {
+        let mut body = div().flex().flex_col().gap(px(4.0));
+        body = body.child(point_toolbar(
             capture,
-            "add warp marker",
-            Action::MarkerAdd,
-            false,
+            "+ add point",
+            Action::EnvelopeAdd,
+            gain_count,
+            page,
             cx,
         ));
-        for (index, marker) in warp.markers.iter().enumerate().skip(first).take(PAGE) {
-            controls = controls.child(musical_control_label(&format!(
-                "marker {index} · source {}",
-                marker.source_frame
-            )));
-            if index > 0 && index + 1 < warp.markers.len() {
-                controls = controls.child(musical_control_row(
-                    capture,
-                    "source frame".into(),
-                    Action::MarkerFrame(index, -1),
-                    Action::MarkerFrame(index, 1),
-                    false,
+        for (index, point) in source_gain.iter().enumerate().skip(first).take(PAGE) {
+            let min = index
+                .checked_sub(1)
+                .and_then(|prev| source_gain.get(prev))
+                .map_or(0, |prev| prev.frame.saturating_add(1));
+            let max = source_gain
+                .get(index + 1)
+                .map_or(asset_frames, |next| next.frame.saturating_sub(1))
+                .min(asset_frames);
+            let card = div()
+                .flex()
+                .flex_col()
+                .gap(px(2.0))
+                .p(px(4.0))
+                .rounded(px(3.0))
+                .bg(rgb(theme::color(theme::PaletteRole::Surface)))
+                .border_1()
+                .border_color(rgb(theme::color(theme::PaletteRole::Border)))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(4.0))
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(theme::color(theme::PaletteRole::SecondaryText)))
+                                .child(theme::text(format!("point {index}"))),
+                        )
+                        .child(
+                            button(capture, "×", Action::EnvelopeRemove(index), false, cx)
+                                .h(px(16.0))
+                                .min_h(px(16.0))
+                                .px(px(4.0))
+                                .tooltip(|_, cx| {
+                                    cx.new(|_| super::transport::MiniTooltip {
+                                        kind: crate::tooltips::Kind::Identification,
+                                        description: theme::text("remove gain point"),
+                                    })
+                                    .into()
+                                }),
+                        ),
+                )
+                .child(sliders::envelope_frame_row(
+                    view,
+                    clip_id,
+                    index,
+                    point.frame,
+                    min,
+                    max,
+                    cx,
+                ))
+                .child(sliders::envelope_gain_row(
+                    view,
+                    clip_id,
+                    index,
+                    point.gain_q16,
                     cx,
                 ));
-            }
-            if index > 0 {
-                controls = controls.child(musical_control_row(
-                    capture,
-                    format!(
-                        "beat {:.4}",
-                        marker.beat.raw() as f64 / BeatTime::ONE.raw() as f64
-                    ),
-                    Action::MarkerBeat(index, -1),
-                    Action::MarkerBeat(index, 1),
-                    false,
-                    cx,
-                ));
-            }
-            if index > 0 && index + 1 < warp.markers.len() {
-                controls = controls.child(button(
-                    capture,
-                    "remove marker",
-                    Action::MarkerRemove(index),
-                    false,
-                    cx,
-                ));
-            }
+            body = body.child(card);
         }
+        controls = controls.child(body);
     }
-    controls = controls.child(musical_control_label("source gain envelope"));
-    controls = controls.child(button(
-        capture,
-        "add source gain point",
-        Action::EnvelopeAdd,
-        false,
-        cx,
-    ));
-    if let Some(domain) = domain {
-        for (index, point) in domain.source_gain.iter().enumerate().skip(first).take(PAGE) {
-            controls = controls.child(musical_control_row(
-                capture,
-                format!("src {}", point.frame),
-                Action::EnvelopeFrame(index, -1),
-                Action::EnvelopeFrame(index, 1),
-                false,
-                cx,
-            ));
-            controls = controls.child(musical_control_row(
-                capture,
-                format!("gain {:.2}×", f64::from(point.gain_q16) / 65_536.0),
-                Action::EnvelopeGain(index, -1),
-                Action::EnvelopeGain(index, 1),
-                false,
-                cx,
-            ));
-            controls = controls.child(button(
-                capture,
-                "remove gain point",
-                Action::EnvelopeRemove(index),
-                false,
-                cx,
-            ));
-        }
-    }
+
     controls
 }
-/// The existing canonical Beats bindings live beside the visible mode picker,
-/// above source/marker fields; no second state or DSP path.
+
+fn disclosure_header(
+    id: &'static str,
+    open: bool,
+    label: String,
+    on_click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
+) -> gpui::Stateful<Div> {
+    let arrow = if open { "▾" } else { "▸" };
+    div()
+        .id(id)
+        .h(px(20.0))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .gap(px(4.0))
+        .px(px(2.0))
+        .rounded(px(3.0))
+        .cursor_pointer()
+        .text_xs()
+        .text_color(rgb(theme::color(if open {
+            theme::PaletteRole::Text
+        } else {
+            theme::PaletteRole::SecondaryText
+        })))
+        .hover(|s| s.bg(rgb(theme::color(theme::PaletteRole::Surface))))
+        .on_click(on_click)
+        .debug_selector(move || id.into())
+        .child(theme::text(format!("{arrow} {label}")))
+}
+
+fn point_toolbar(
+    capture: Capture,
+    add_label: &str,
+    add_action: Action,
+    count: usize,
+    page: usize,
+    cx: &mut Context<EditorView>,
+) -> Div {
+    let pages = count.saturating_sub(1) / PAGE + 1;
+    let mut row = div()
+        .flex()
+        .items_center()
+        .gap(px(4.0))
+        .flex_shrink_0()
+        .child(
+            button(capture, add_label, add_action, false, cx)
+                .h(px(18.0))
+                .min_h(px(18.0))
+                .flex_1()
+                .justify_center()
+                .border_1()
+                .border_color(rgb(theme::color(theme::PaletteRole::Border))),
+        );
+    if pages > 1 {
+        row = row
+            .child(
+                button(capture, "‹", Action::Page(-1), page == 0, cx)
+                    .h(px(18.0))
+                    .min_h(px(18.0))
+                    .px(px(4.0)),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                    .child(theme::text(format!("{}/{pages}", page + 1))),
+            )
+            .child(
+                button(capture, "›", Action::Page(1), page + 1 >= pages, cx)
+                    .h(px(18.0))
+                    .min_h(px(18.0))
+                    .px(px(4.0)),
+            );
+    }
+    row
+}
+
+fn seed_row(capture: Capture, seed: u64, cx: &mut Context<EditorView>) -> Div {
+    div()
+        .h(px(20.0))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .gap(px(4.0))
+        .child(
+            div()
+                .w(px(54.0))
+                .flex_shrink_0()
+                .text_xs()
+                .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                .child(theme::text("seed")),
+        )
+        .child(
+            button(capture, &format!("{seed} · next"), Action::Seed, false, cx)
+                .h(px(18.0))
+                .min_h(px(18.0))
+                .flex_1()
+                .justify_center()
+                .border_1()
+                .border_color(rgb(theme::color(theme::PaletteRole::Border)))
+                .tooltip(|_, cx| {
+                    cx.new(|_| super::transport::MiniTooltip {
+                        kind: crate::tooltips::Kind::Identification,
+                        description: theme::text("advance texture grain randomization seed"),
+                    })
+                    .into()
+                })
+                .debug_selector(|| "audio-clip-warp-seed".into()),
+        )
+}
+
+fn format_preserve(preserve: BeatsPreserve) -> String {
+    match preserve {
+        BeatsPreserve::Transients => "transients".into(),
+        BeatsPreserve::Division(beat) => {
+            let one = BeatTime::ONE.raw();
+            let raw = beat.raw();
+            if raw == one / 4 {
+                "1/4 beat".into()
+            } else if raw == one / 2 {
+                "1/2 beat".into()
+            } else if raw == one {
+                "1 beat".into()
+            } else if raw == one * 2 {
+                "2 beats".into()
+            } else {
+                format!("{:.3} beats", raw as f64 / one as f64)
+            }
+        }
+    }
+}
+
+/// The existing canonical Beats bindings live directly below the mode picker,
+/// above tone/level and timing fields; no second state or DSP path.
 fn beats_controls(
+    view: &mut EditorView,
+    clip_id: ClipId,
     capture: Capture,
     preserve: BeatsPreserve,
     selected: BeatsTail,
     envelope: u8,
-    disabled: bool,
     cx: &mut Context<EditorView>,
 ) -> Div {
-    let preserve = match preserve {
-        BeatsPreserve::Transients => "transients".into(),
-        BeatsPreserve::Division(beat) => format!(
-            "{:.3} beats",
-            beat.raw() as f64 / BeatTime::ONE.raw() as f64
-        ),
-    };
-    let mut choices = div().flex().gap(px(2.0));
+    let preserve_label = format_preserve(preserve);
+    let mut choices = div().flex().gap(px(2.0)).flex_shrink_0();
     for (tail, label, selector) in [
         (BeatsTail::Off, "stop", "audio-clip-beats-stop"),
         (BeatsTail::Forward, "forward", "audio-clip-beats-forward"),
@@ -351,15 +617,29 @@ fn beats_controls(
             "audio-clip-beats-alternating",
         ),
     ] {
+        let active = tail == selected;
         choices = choices.child(
-            button(capture, label, Action::SelectTail(tail), disabled, cx)
+            button(capture, label, Action::SelectTail(tail), false, cx)
+                .h(px(18.0))
+                .min_h(px(18.0))
                 .flex_grow()
                 .flex_shrink_0()
+                .justify_center()
                 .border_1()
-                .border_color(rgb(theme::color(if tail == selected {
-                    theme::PaletteRole::Text
+                .bg(rgb(theme::color(if active {
+                    theme::PaletteRole::Surface
+                } else {
+                    theme::PaletteRole::Raised
+                })))
+                .border_color(rgb(theme::color(if active {
+                    theme::PaletteRole::Primary
                 } else {
                     theme::PaletteRole::Border
+                })))
+                .text_color(rgb(theme::color(if active {
+                    theme::PaletteRole::Text
+                } else {
+                    theme::PaletteRole::SecondaryText
                 })))
                 .debug_selector(move || selector.into()),
         );
@@ -370,61 +650,39 @@ fn beats_controls(
         .gap(px(2.0))
         .flex_shrink_0()
         .child(
-            button(
-                capture,
-                &format!("preserve · {preserve}"),
-                Action::Preserve,
-                disabled,
-                cx,
-            )
-            .debug_selector(|| "audio-clip-beats-preserve".into()),
-        )
-        .child(choices)
-        .child(
             div()
+                .h(px(20.0))
+                .flex_shrink_0()
                 .flex()
                 .items_center()
-                .gap(px(2.0))
+                .gap(px(4.0))
                 .child(
-                    button(capture, "−", Action::Decay(-10), disabled, cx)
-                        .debug_selector(|| "audio-clip-beats-envelope-less".into()),
+                    div()
+                        .w(px(54.0))
+                        .flex_shrink_0()
+                        .text_xs()
+                        .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                        .child(theme::text("preserve")),
                 )
-                .child(musical_control_label(&format!("envelope {envelope}")).flex_1())
                 .child(
-                    button(capture, "+", Action::Decay(10), disabled, cx)
-                        .debug_selector(|| "audio-clip-beats-envelope-more".into()),
-                )
-                .debug_selector(|| "audio-clip-beats-envelope".into()),
+                    button(capture, &preserve_label, Action::Preserve, false, cx)
+                        .h(px(18.0))
+                        .min_h(px(18.0))
+                        .flex_1()
+                        .justify_center()
+                        .border_1()
+                        .border_color(rgb(theme::color(theme::PaletteRole::Border)))
+                        .debug_selector(|| "audio-clip-beats-preserve".into()),
+                ),
         )
+        .child(choices)
+        .child(sliders::beats_envelope_row(view, clip_id, envelope, cx))
 }
 
 fn clamped_page(page: usize, count: usize) -> usize {
     page.min(count.saturating_sub(1) / PAGE)
 }
 
-fn musical_control_label(value: &str) -> Div {
-    div()
-        .min_h(px(18.0))
-        .text_xs()
-        .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
-        .child(theme::text(value))
-}
-fn musical_control_row(
-    capture: Capture,
-    value: String,
-    minus: Action,
-    plus: Action,
-    disabled: bool,
-    cx: &mut Context<EditorView>,
-) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .gap(px(2.0))
-        .child(button(capture, "−", minus, disabled, cx))
-        .child(musical_control_label(&value).flex_1())
-        .child(button(capture, "+", plus, disabled, cx))
-}
 // Busy admission is checked at input time; only semantic unavailability dims.
 fn button(
     capture: Capture,
@@ -501,12 +759,8 @@ fn button(
                     if matches!(
                         action,
                         Action::MarkerAdd
-                            | Action::MarkerFrame(..)
-                            | Action::MarkerBeat(..)
                             | Action::MarkerRemove(_)
                             | Action::EnvelopeAdd
-                            | Action::EnvelopeFrame(..)
-                            | Action::EnvelopeGain(..)
                             | Action::EnvelopeRemove(_)
                     ) {
                         view.enqueue_focused_source_edit(command);
@@ -519,6 +773,7 @@ fn button(
             cx.notify();
         }))
 }
+
 fn action_key(action: Action) -> String {
     match action {
         Action::SelectMode(index) => format!("mode-{index}"),
@@ -530,11 +785,7 @@ fn action_key(action: Action) -> String {
                 BeatsTail::Alternating => 2,
             }
         ),
-        Action::MarkerFrame(i, d) => format!("marker-frame-{i}-{d}"),
-        Action::MarkerBeat(i, d) => format!("marker-beat-{i}-{d}"),
         Action::MarkerRemove(i) => format!("marker-remove-{i}"),
-        Action::EnvelopeFrame(i, d) => format!("env-frame-{i}-{d}"),
-        Action::EnvelopeGain(i, d) => format!("env-gain-{i}-{d}"),
         Action::EnvelopeRemove(i) => format!("env-remove-{i}"),
         _ => format!(
             "{}",
@@ -592,6 +843,7 @@ fn action_key(action: Action) -> String {
         ),
     }
 }
+
 #[cfg(all(test, not(feature = "ui-test-support")))]
 mod tests;
 #[cfg(all(test, feature = "ui-test-support"))]

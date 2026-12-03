@@ -177,12 +177,11 @@ fn prepare_beats_fixture(editor: &gpui::Entity<EditorView>, clip: ClipId, cx: &m
 fn selected_clip_beats_controls_are_visible_and_dispatch_existing_loop_envelope_bindings(
     cx: &mut TestAppContext,
 ) {
+    cx.update(hex_widgets::bind_numeric_control_keys);
     for (selector, expected_tail, expected_decay) in [
         ("audio-clip-beats-stop", BeatsTail::Off, 60),
         ("audio-clip-beats-forward", BeatsTail::Forward, 60),
         ("audio-clip-beats-alternating", BeatsTail::Alternating, 60),
-        ("audio-clip-beats-envelope-less", BeatsTail::Forward, 50),
-        ("audio-clip-beats-envelope-more", BeatsTail::Forward, 70),
     ] {
         let (handle, editor, _, clip, paths) = bounded_audio_detail_fixture(cx);
         prepare_beats_fixture(&editor, clip, cx);
@@ -196,6 +195,7 @@ fn selected_clip_beats_controls_are_visible_and_dispatch_existing_loop_envelope_
             "audio-clip-beats-forward",
             "audio-clip-beats-alternating",
             "audio-clip-beats-envelope",
+            "audio-clip-beats-envelope-bar-fill",
         ] {
             let bounds = visual.debug_bounds(name).expect("visible Beats binding");
             assert!(
@@ -215,6 +215,167 @@ fn selected_clip_beats_controls_are_visible_and_dispatch_existing_loop_envelope_
                 Some(Command::SetAudioClipWarp { clip: id, settings: Some(settings) })
                 if *id == clip && matches!(settings.mode, WarpMode::Beats { tail, decay, .. } if tail == expected_tail && decay == expected_decay)));
         });
+    }
+
+    // Beats envelope uses a FilledSlider and commits typed numeric edits directly.
+    let (handle, editor, _, clip, paths) = bounded_audio_detail_fixture(cx);
+    prepare_beats_fixture(&editor, clip, cx);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+    paths.assert_bounded(&editor, cx);
+    let value = visual
+        .debug_bounds("audio-clip-beats-envelope-value")
+        .expect("beats envelope FilledSlider value");
+    visual.simulate_event(gpui::MouseDownEvent {
+        position: value.center(),
+        button: MouseButton::Left,
+        click_count: 2,
+        modifiers: Modifiers::default(),
+        first_mouse: false,
+    });
+    visual.simulate_mouse_up(value.center(), MouseButton::Left, Modifiers::default());
+    visual.simulate_keystrokes("cmd-a");
+    visual.simulate_input("85");
+    visual.simulate_keystrokes("enter");
+    visual.run_until_parked();
+    editor.read_with(cx, |view, _| {
+        assert!(matches!(
+            &view.test_probes.last_enqueued_edit,
+            Some(Command::SetAudioClipWarp {
+                clip: id,
+                settings: Some(settings),
+            }) if *id == clip && matches!(settings.mode, WarpMode::Beats { decay: 85, .. })
+        ));
+    });
+}
+
+#[gpui::test]
+fn texture_and_complex_pro_warp_controls_render_as_visible_filled_sliders(cx: &mut TestAppContext) {
+    cx.update(hex_widgets::bind_numeric_control_keys);
+    let (handle, editor, _, clip, paths) = bounded_audio_detail_fixture(cx);
+    editor.update(cx, |view, cx| {
+        let old = view.state.as_ref().unwrap();
+        let mut model = hex_project::Editor::new((*old.project).clone(), 8).unwrap();
+        model
+            .execute(command(model.project(), clip, Action::Warp).unwrap())
+            .unwrap();
+        model
+            .execute(command(model.project(), clip, Action::SelectMode(3)).unwrap())
+            .unwrap();
+        view.state = Some(Arc::new(ViewState {
+            canonical_audio_source: None,
+            comparison_audio: None,
+            project: Arc::new(model.project().clone()),
+            waveforms: old.waveforms.clone(),
+            source_overviews: old.source_overviews.clone(),
+            audio_clip_waveforms: old.audio_clip_waveforms.clone(),
+            midi_preview: old.midi_preview.clone(),
+            gain_preview: old.gain_preview.clone(),
+            timeline_frames: old.timeline_frames,
+            can_undo: true,
+            can_redo: false,
+            revision: old.revision + 1,
+            unsaved: true,
+            document_path: None,
+        }));
+        cx.notify();
+    });
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+    paths.assert_bounded(&editor, cx);
+    let sidebar = visual.debug_bounds("arrangement-audio-controls").unwrap();
+    for name in [
+        "audio-clip-warp-grain",
+        "audio-clip-warp-grain-bar-fill",
+        "audio-clip-warp-jitter",
+        "audio-clip-warp-jitter-bar-fill",
+        "audio-clip-warp-seed",
+    ] {
+        let bounds = visual.debug_bounds(name).expect("visible Texture control");
+        assert!(
+            bounds.origin.y >= sidebar.origin.y && bounds.bottom() <= sidebar.bottom(),
+            "{name} must stay visible beside the warp mode picker"
+        );
+        assert!(
+            bounds.origin.x >= sidebar.origin.x && bounds.right() <= sidebar.right(),
+            "{name} must fit the sidebar"
+        );
+    }
+    let grain_value = visual
+        .debug_bounds("audio-clip-warp-grain-value")
+        .expect("grain FilledSlider value");
+    visual.simulate_event(gpui::MouseDownEvent {
+        position: grain_value.center(),
+        button: MouseButton::Left,
+        click_count: 2,
+        modifiers: Modifiers::default(),
+        first_mouse: false,
+    });
+    visual.simulate_mouse_up(
+        grain_value.center(),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    visual.simulate_keystrokes("cmd-a");
+    visual.simulate_input("120");
+    visual.simulate_keystrokes("enter");
+    visual.run_until_parked();
+    editor.read_with(cx, |view, _| {
+        assert!(matches!(
+            &view.test_probes.last_enqueued_edit,
+            Some(Command::SetAudioClipWarp {
+                clip: id,
+                settings: Some(settings),
+            }) if *id == clip && matches!(settings.mode, WarpMode::Texture { grain_ms: 120, .. })
+        ));
+    });
+
+    // Switch to ComplexPro and verify formants + envelope FilledSliders fit without scrolling.
+    editor.update(&mut visual, |view, cx| {
+        let old = view.state.as_ref().unwrap().clone();
+        let mut model = hex_project::Editor::new((*old.project).clone(), 8).unwrap();
+        model
+            .execute(command(model.project(), clip, Action::SelectMode(5)).unwrap())
+            .unwrap();
+        view.audio_detail.clip_controls.reset();
+        view.retire_warp_sliders();
+        view.state = Some(Arc::new(ViewState {
+            canonical_audio_source: None,
+            comparison_audio: None,
+            project: Arc::new(model.project().clone()),
+            waveforms: old.waveforms.clone(),
+            source_overviews: old.source_overviews.clone(),
+            audio_clip_waveforms: old.audio_clip_waveforms.clone(),
+            midi_preview: old.midi_preview.clone(),
+            gain_preview: old.gain_preview.clone(),
+            timeline_frames: old.timeline_frames,
+            can_undo: true,
+            can_redo: false,
+            revision: old.revision + 1,
+            unsaved: true,
+            document_path: None,
+        }));
+        cx.notify();
+    });
+    visual.run_until_parked();
+    let sidebar = visual.debug_bounds("arrangement-audio-controls").unwrap();
+    for name in [
+        "audio-clip-warp-formants",
+        "audio-clip-warp-formants-bar-fill",
+        "audio-clip-warp-envelope",
+        "audio-clip-warp-envelope-bar-fill",
+    ] {
+        let bounds = visual
+            .debug_bounds(name)
+            .expect("visible ComplexPro control");
+        assert!(
+            bounds.origin.y >= sidebar.origin.y && bounds.bottom() <= sidebar.bottom(),
+            "{name} must stay visible beside the warp mode picker"
+        );
+        assert!(
+            bounds.origin.x >= sidebar.origin.x && bounds.right() <= sidebar.right(),
+            "{name} must fit the sidebar"
+        );
     }
 }
 

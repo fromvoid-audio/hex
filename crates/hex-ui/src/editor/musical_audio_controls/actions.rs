@@ -17,12 +17,8 @@ pub(super) enum Action {
     Formants(i8),
     Resolution(i16),
     MarkerAdd,
-    MarkerFrame(usize, i8),
-    MarkerBeat(usize, i8),
     MarkerRemove(usize),
     EnvelopeAdd,
-    EnvelopeFrame(usize, i8),
-    EnvelopeGain(usize, i8),
     EnvelopeRemove(usize),
     Page(i8),
 }
@@ -95,10 +91,7 @@ pub(super) fn command(
                 },
             });
         }
-        Action::EnvelopeAdd
-        | Action::EnvelopeFrame(..)
-        | Action::EnvelopeGain(..)
-        | Action::EnvelopeRemove(..) => {
+        Action::EnvelopeAdd | Action::EnvelopeRemove(..) => {
             let mut points = domain.map_or_else(Vec::new, |d| d.source_gain.clone());
             let frames = project
                 .asset(clip.asset())
@@ -142,29 +135,6 @@ pub(super) fn command(
                         });
                         points.sort_unstable_by_key(|p| p.frame);
                     }
-                }
-                Action::EnvelopeFrame(index, direction) => {
-                    let point = points
-                        .get_mut(index)
-                        .ok_or(Invalid("source gain point missing"))?;
-                    point.frame = if direction < 0 {
-                        point.frame.saturating_sub(1)
-                    } else {
-                        point.frame.saturating_add(1).min(frames)
-                    };
-                }
-                Action::EnvelopeGain(index, direction) => {
-                    let point = points
-                        .get_mut(index)
-                        .ok_or(Invalid("source gain point missing"))?;
-                    point.gain_q16 = if direction < 0 {
-                        point.gain_q16.saturating_sub(6_554)
-                    } else {
-                        point
-                            .gain_q16
-                            .saturating_add(6_554)
-                            .min(hex_project::MAX_SOURCE_GAIN)
-                    };
                 }
                 Action::EnvelopeRemove(index) => {
                     if index >= points.len() {
@@ -261,32 +231,6 @@ pub(super) fn command(
             settings.markers.push(marker);
             settings.markers.sort_unstable_by_key(|m| m.source_frame);
         }
-        Action::MarkerFrame(index, direction) => {
-            if index == 0 || index + 1 >= settings.markers.len() {
-                return Err(Invalid("source endpoints stay fixed"));
-            }
-            let marker = &mut settings.markers[index];
-            marker.source_frame = if direction < 0 {
-                marker.source_frame.saturating_sub(1)
-            } else {
-                marker.source_frame.saturating_add(1)
-            };
-        }
-        Action::MarkerBeat(index, direction) => {
-            if index == 0 {
-                return Err(Invalid("first warp beat stays zero"));
-            }
-            let marker = settings
-                .markers
-                .get_mut(index)
-                .ok_or(Invalid("warp marker missing"))?;
-            let step = BeatTime::ONE.raw() / 64;
-            marker.beat = BeatTime::from_raw(if direction < 0 {
-                marker.beat.raw().saturating_sub(step)
-            } else {
-                marker.beat.raw().saturating_add(step)
-            });
-        }
         Action::MarkerRemove(index) => {
             if index == 0 || index + 1 >= settings.markers.len() {
                 return Err(Invalid("warp endpoints cannot be removed"));
@@ -349,12 +293,8 @@ pub(super) fn selection_command(
         },
         Action::Anchor
         | Action::MarkerAdd
-        | Action::MarkerFrame(..)
-        | Action::MarkerBeat(..)
         | Action::MarkerRemove(_)
         | Action::EnvelopeAdd
-        | Action::EnvelopeFrame(..)
-        | Action::EnvelopeGain(..)
         | Action::EnvelopeRemove(_)
         | Action::Page(_) => {
             // Scalar commands are widened by the central property resolver.
@@ -366,4 +306,133 @@ pub(super) fn selection_command(
         clips: vec![id],
         edit,
     })
+}
+
+pub(super) fn set_marker_frame(
+    project: &hex_project::Project,
+    id: ClipId,
+    index: usize,
+    frame: u64,
+) -> Result<Command, hex_project::Invalid> {
+    use hex_project::Invalid;
+    let clip = project
+        .clip(id)
+        .ok_or(Invalid("audio clip no longer exists"))?;
+    let mut settings = clip
+        .audio_edit()
+        .and_then(|edit| edit.domain.warp.as_ref())
+        .ok_or(Invalid("enable warp to edit its mode or markers"))?
+        .clone();
+    if index == 0 || index + 1 >= settings.markers.len() {
+        return Err(Invalid("source endpoints stay fixed"));
+    }
+    let min = settings.markers[index - 1].source_frame.saturating_add(1);
+    let max = settings.markers[index + 1].source_frame.saturating_sub(1);
+    if min > max || !(min..=max).contains(&frame) {
+        return Err(Invalid(
+            "marker source frame must stay between neighboring markers",
+        ));
+    }
+    settings.markers[index].source_frame = frame;
+    Ok(Command::SetAudioClipWarp {
+        clip: id,
+        settings: Some(settings),
+    })
+}
+
+pub(super) fn set_marker_beat(
+    project: &hex_project::Project,
+    id: ClipId,
+    index: usize,
+    beat: BeatTime,
+) -> Result<Command, hex_project::Invalid> {
+    use hex_project::Invalid;
+    let clip = project
+        .clip(id)
+        .ok_or(Invalid("audio clip no longer exists"))?;
+    let mut settings = clip
+        .audio_edit()
+        .and_then(|edit| edit.domain.warp.as_ref())
+        .ok_or(Invalid("enable warp to edit its mode or markers"))?
+        .clone();
+    if index == 0 {
+        return Err(Invalid("first warp beat stays zero"));
+    }
+    if index >= settings.markers.len() {
+        return Err(Invalid("warp marker missing"));
+    }
+    let prev = settings.markers[index - 1].beat.raw();
+    if beat.raw() <= prev {
+        return Err(Invalid("marker beat must stay after previous marker"));
+    }
+    if let Some(next) = settings.markers.get(index + 1)
+        && beat.raw() >= next.beat.raw()
+    {
+        return Err(Invalid("marker beat must stay before next marker"));
+    }
+    settings.markers[index].beat = beat;
+    Ok(Command::SetAudioClipWarp {
+        clip: id,
+        settings: Some(settings),
+    })
+}
+
+pub(super) fn set_envelope_frame(
+    project: &hex_project::Project,
+    id: ClipId,
+    index: usize,
+    frame: u64,
+) -> Result<Command, hex_project::Invalid> {
+    use hex_project::Invalid;
+    let clip = project
+        .clip(id)
+        .ok_or(Invalid("audio clip no longer exists"))?;
+    let frames = project
+        .asset(clip.asset())
+        .ok_or(Invalid("audio asset missing"))?
+        .playback_frames();
+    let mut points = clip
+        .audio_edit()
+        .map_or_else(Vec::new, |edit| edit.domain.source_gain.clone());
+    if index >= points.len() {
+        return Err(Invalid("source gain point missing"));
+    }
+    let min = index
+        .checked_sub(1)
+        .and_then(|prev| points.get(prev))
+        .map_or(0, |point| point.frame.saturating_add(1));
+    let max = points
+        .get(index + 1)
+        .map_or(frames, |point| point.frame.saturating_sub(1))
+        .min(frames);
+    if min > max || !(min..=max).contains(&frame) {
+        return Err(Invalid(
+            "source gain frame must stay sorted within the media range",
+        ));
+    }
+    points[index].frame = frame;
+    Ok(Command::SetAudioClipSourceGain { clip: id, points })
+}
+
+pub(super) fn set_envelope_gain(
+    project: &hex_project::Project,
+    id: ClipId,
+    index: usize,
+    gain_q16: u32,
+) -> Result<Command, hex_project::Invalid> {
+    use hex_project::Invalid;
+    let clip = project
+        .clip(id)
+        .ok_or(Invalid("audio clip no longer exists"))?;
+    let mut points = clip
+        .audio_edit()
+        .map_or_else(Vec::new, |edit| edit.domain.source_gain.clone());
+    let point = points
+        .get_mut(index)
+        .ok_or(Invalid("source gain point missing"))?;
+    if gain_q16 > hex_project::MAX_SOURCE_GAIN {
+        return Err(Invalid("source gain exceeds maximum range"));
+    }
+    point.gain_q16 = gain_q16;
+    Ok(Command::SetAudioClipSourceGain { clip: id, points })
 }
