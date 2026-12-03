@@ -512,6 +512,10 @@ impl EditorView {
             {
                 return;
             }
+            if view.enter_automation_snap_from_window(window) {
+                cx.notify();
+                return;
+            }
             if let Some(track) = view.selected_track {
                 view.toggle_solo(track, true);
             }
@@ -531,6 +535,10 @@ impl EditorView {
                 .iter()
                 .any(|context| context.contains("hex_text_editing"))
             {
+                return;
+            }
+            if view.enter_automation_snap_from_window(window) {
+                cx.notify();
                 return;
             }
             if let Some(track) = view.selected_track {

@@ -18,6 +18,20 @@ use hex_session::service::{GainLaneEdit, Request};
 use hex_widgets::NumericControl;
 pub(super) use paint::{inline, view};
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct GainSnapTarget {
+    pub(super) beat: BeatTime,
+    pub(super) gain: f32,
+    pub(super) position: [f32; 2],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct GainSnapState {
+    pub(super) locked_beat: BeatTime,
+    pub(super) cursor: [f32; 2],
+    pub(super) target: Option<GainSnapTarget>,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Draft {
     generation: u64,
@@ -26,6 +40,8 @@ pub(super) struct Draft {
     from: Option<BeatTime>,
     pub(super) point: GainPoint,
     pointer: Option<([f32; 2], Viewport, [f32; 4])>,
+    pub(super) snap: Option<GainSnapState>,
+    snap_release_pos: Option<[f32; 2]>,
 }
 #[derive(Clone, Debug)]
 pub(super) struct MarqueeDraft {
@@ -54,6 +70,8 @@ pub(super) struct GroupDraft {
     pub(super) origin: [f32; 2],
     pub(super) viewport: Viewport,
     pub(super) rect: [f32; 4],
+    pub(super) snap: Option<GainSnapState>,
+    snap_release_pos: Option<[f32; 2]>,
 }
 struct NumericBinding {
     entity: Entity<NumericControl>,
@@ -422,6 +440,8 @@ impl EditorView {
             from,
             point,
             pointer: None,
+            snap: None,
+            snap_release_pos: None,
         });
         self.gain_lane.error = None;
         true
@@ -591,9 +611,12 @@ impl EditorView {
         state: &ViewState,
         viewport: Viewport,
         rect: [f32; 4],
-        pos: [f32; 2],
-        modifiers: gpui::Modifiers,
+        event: &gpui::MouseDownEvent,
+        cx: &Context<Self>,
     ) -> bool {
+        let pos = [f32::from(event.position.x), f32::from(event.position.y)];
+        let click_count = event.click_count;
+        let modifiers = event.modifiers;
         let Some(track_id) = self.gain_lane.track else {
             return false;
         };
@@ -623,6 +646,28 @@ impl EditorView {
             .min_by_key(|point| if Some(point.beat) == selected { 0 } else { 1 });
 
         if let Some(hit_point) = hit {
+            if click_count == 2 && !modifiers.shift && !modifiers.platform && !modifiers.alt {
+                if !track.gain_lane().spans().is_empty() {
+                    self.gain_lane.error = Some(
+                        "recorded touch spans are read-only · clear lane before editing the base curve"
+                            .into(),
+                    );
+                    return false;
+                }
+                if self.edit_pending()
+                    || self.gain_lane.pending.is_some()
+                    || self.persistence.opening_project
+                    || self.persistence.close_prompt_open
+                    || self.device_panel.gesture.snapshot().is_some()
+                {
+                    return false;
+                }
+                self.gain_lane.clear_selection();
+                self.gain_lane.gain = None;
+                self.gain_lane.error = None;
+                self.gain_edit(GainLaneEdit::Remove(hit_point.beat), cx);
+                return true;
+            }
             if modifiers.shift || modifiers.platform {
                 let mode = if modifiers.platform {
                     hex_widgets::MarqueeMode::Toggle
@@ -680,6 +725,8 @@ impl EditorView {
                     origin: pos,
                     viewport,
                     rect,
+                    snap: None,
+                    snap_release_pos: None,
                 });
                 self.gain_lane.gain = None;
                 self.gain_lane.error = None;
@@ -755,6 +802,77 @@ impl EditorView {
         true
     }
 
+    /// Enters vertical value-snap mode while dragging a track gain automation node or group.
+    pub(in crate::editor) fn begin_gain_automation_snap(&mut self, pos: [f32; 2]) -> bool {
+        if self.gain_lane.marquee.is_some() {
+            return false;
+        }
+        if let Some(group_draft) = self.gain_lane.group_draft.as_mut() {
+            if group_draft.snap.is_some() {
+                return true;
+            }
+            let cursor = if pos.iter().all(|v| v.is_finite()) {
+                pos
+            } else {
+                group_draft.origin
+            };
+            group_draft.snap = Some(GainSnapState {
+                locked_beat: group_draft.primary_after,
+                cursor,
+                target: None,
+            });
+            group_draft.snap_release_pos = None;
+            self.move_gain_pointer(cursor, false);
+            return true;
+        }
+        if let Some(draft) = self.gain_lane.draft.as_mut()
+            && let Some((origin, _, _)) = draft.pointer
+        {
+            if draft.snap.is_some() {
+                return true;
+            }
+            let cursor = if pos.iter().all(|v| v.is_finite()) {
+                pos
+            } else {
+                origin
+            };
+            draft.snap = Some(GainSnapState {
+                locked_beat: draft.point.beat,
+                cursor,
+                target: None,
+            });
+            draft.snap_release_pos = None;
+            self.move_gain_pointer(cursor, false);
+            return true;
+        }
+        false
+    }
+
+    /// Exits vertical value-snap mode while preserving the snapped position until further drag motion.
+    pub(in crate::editor) fn end_gain_automation_snap(&mut self, pos: [f32; 2]) -> bool {
+        if let Some(group_draft) = self.gain_lane.group_draft.as_mut()
+            && let Some(snap) = group_draft.snap.take()
+        {
+            group_draft.snap_release_pos = Some(if pos.iter().all(|v| v.is_finite()) {
+                pos
+            } else {
+                snap.cursor
+            });
+            return true;
+        }
+        if let Some(draft) = self.gain_lane.draft.as_mut()
+            && let Some(snap) = draft.snap.take()
+        {
+            draft.snap_release_pos = Some(if pos.iter().all(|v| v.is_finite()) {
+                pos
+            } else {
+                snap.cursor
+            });
+            return true;
+        }
+        false
+    }
+
     fn move_gain_pointer(&mut self, pos: [f32; 2], free: bool) -> bool {
         if pos.iter().any(|value| !value.is_finite()) {
             return false;
@@ -793,25 +911,54 @@ impl EditorView {
             let viewport = group_draft.viewport;
             let rect = group_draft.rect;
             let grabbed = group_draft.grabbed;
-            let new_beat = if (pos[0] - origin[0]).abs() > 2.0 {
-                let Some(beat) = pointer_beat(
-                    &state.project,
-                    self.snap_grid.with_platform_modifier(free),
-                    viewport,
-                    rect,
-                    pos[0],
-                ) else {
-                    return false;
+            let (new_beat, new_display, exact_grabbed_gain) =
+                if let Some(mut snap) = group_draft.snap {
+                    snap.cursor = pos;
+                    let hovered = find_gain_snap_target(
+                        &state.project,
+                        group_draft.rest.iter(),
+                        viewport,
+                        rect,
+                        pos,
+                    );
+                    snap.target = hovered;
+                    group_draft.snap = Some(snap);
+                    let Some(hovered) = hovered else {
+                        return true;
+                    };
+                    (
+                        snap.locked_beat,
+                        gain_display_position(hovered.gain),
+                        Some(hovered.gain),
+                    )
+                } else {
+                    if let Some(release_pos) = group_draft.snap_release_pos {
+                        if (pos[0] - release_pos[0]).hypot(pos[1] - release_pos[1]) <= 2.0 {
+                            return true;
+                        }
+                        group_draft.snap_release_pos = None;
+                    }
+                    let new_beat = if (pos[0] - origin[0]).abs() > 2.0 {
+                        let Some(beat) = pointer_beat(
+                            &state.project,
+                            self.snap_grid.with_platform_modifier(free),
+                            viewport,
+                            rect,
+                            pos[0],
+                        ) else {
+                            return false;
+                        };
+                        beat
+                    } else {
+                        grabbed.beat
+                    };
+                    let new_display = if (pos[1] - origin[1]).abs() > 2.0 {
+                        (1.0 - (pos[1] - rect[1]) / rect[3]).clamp(0.0, 1.0)
+                    } else {
+                        gain_display_position(grabbed.gain)
+                    };
+                    (new_beat, new_display, None)
                 };
-                beat
-            } else {
-                grabbed.beat
-            };
-            let new_display = if (pos[1] - origin[1]).abs() > 2.0 {
-                (1.0 - (pos[1] - rect[1]) / rect[3]).clamp(0.0, 1.0)
-            } else {
-                gain_display_position(grabbed.gain)
-            };
             let beat_delta = i128::from(new_beat.raw()) - i128::from(grabbed.beat.raw());
             let display_delta = new_display - gain_display_position(grabbed.gain);
 
@@ -826,9 +973,15 @@ impl EditorView {
                     return true;
                 };
                 let beat = BeatTime::from_raw(raw);
-                let display =
-                    (gain_display_position(original.gain) + display_delta).clamp(0.0, 1.0);
-                let gain = gain_from_display_position(display);
+                let gain = if original.beat == grabbed.beat
+                    && let Some(exact) = exact_grabbed_gain
+                {
+                    exact
+                } else {
+                    let display =
+                        (gain_display_position(original.gain) + display_delta).clamp(0.0, 1.0);
+                    gain_from_display_position(display)
+                };
                 moved_beats.push(beat);
                 moved_group.push(GainPoint {
                     beat,
@@ -863,21 +1016,49 @@ impl EditorView {
         let Some((origin, viewport, rect)) = draft.pointer else {
             return false;
         };
-        // A click preserves the exact authored BeatTime, even when several beats share a frame.
-        if (pos[0] - origin[0]).abs() > 2.0 {
-            let Some(beat) = pointer_beat(
-                &state.project,
-                self.snap_grid.with_platform_modifier(free),
-                viewport,
-                rect,
-                pos[0],
-            ) else {
-                return false;
-            };
-            draft.point.beat = beat;
-        }
-        if (pos[1] - origin[1]).abs() > 2.0 {
-            draft.point.gain = pointer_gain(rect, pos[1]);
+        if let Some(mut snap) = draft.snap {
+            snap.cursor = pos;
+            let hovered = state.project.track(draft.track).and_then(|track| {
+                find_gain_snap_target(
+                    &state.project,
+                    track
+                        .gain_envelope()
+                        .iter()
+                        .filter(|p| draft.from != Some(p.beat)),
+                    viewport,
+                    rect,
+                    pos,
+                )
+            });
+            snap.target = hovered;
+            draft.snap = Some(snap);
+            if let Some(hovered) = hovered {
+                draft.point.beat = snap.locked_beat;
+                draft.point.gain = hovered.gain;
+            }
+        } else {
+            if let Some(release_pos) = draft.snap_release_pos {
+                if (pos[0] - release_pos[0]).hypot(pos[1] - release_pos[1]) <= 2.0 {
+                    return true;
+                }
+                draft.snap_release_pos = None;
+            }
+            // A click preserves the exact authored BeatTime, even when several beats share a frame.
+            if (pos[0] - origin[0]).abs() > 2.0 {
+                let Some(beat) = pointer_beat(
+                    &state.project,
+                    self.snap_grid.with_platform_modifier(free),
+                    viewport,
+                    rect,
+                    pos[0],
+                ) else {
+                    return false;
+                };
+                draft.point.beat = beat;
+            }
+            if (pos[1] - origin[1]).abs() > 2.0 {
+                draft.point.gain = pointer_gain(rect, pos[1]);
+            }
         }
         self.gain_lane.error = state
             .project
@@ -970,6 +1151,34 @@ impl EditorView {
         true
     }
 }
+fn find_gain_snap_target<'a>(
+    project: &hex_project::Project,
+    candidates: impl IntoIterator<Item = &'a GainPoint>,
+    viewport: Viewport,
+    rect: [f32; 4],
+    cursor: [f32; 2],
+) -> Option<GainSnapTarget> {
+    let radius_sq =
+        super::device_automation::SNAP_HOVER_RADIUS * super::device_automation::SNAP_HOVER_RADIUS;
+    candidates
+        .into_iter()
+        .filter_map(|point| {
+            let frame = project.tempo_map().beat_to_frame(point.beat).ok()?;
+            let x = rect[0] + viewport.fraction(frame)? * rect[2];
+            let y = rect[1] + rect[3] * (1.0 - gain_display_position(point.gain));
+            let dx = x - cursor[0];
+            let dy = y - cursor[1];
+            let dist_sq = dx * dx + dy * dy;
+            (dist_sq <= radius_sq).then_some((point, [x, y], dist_sq))
+        })
+        .min_by(|a, b| a.2.total_cmp(&b.2))
+        .map(|(point, position, _)| GainSnapTarget {
+            beat: point.beat,
+            gain: point.gain,
+            position,
+        })
+}
+
 fn pointer_beat(
     project: &hex_project::Project,
     grid: super::musical_time::SnapGrid,

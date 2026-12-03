@@ -114,6 +114,8 @@ mod unit_tests {
             from: Some(BeatTime::from_raw(1)),
             point: point(1, 0.75),
             pointer: None,
+            snap: None,
+            snap_release_pos: None,
         };
         for (generation, revision, replaced) in [(1, 1, false), (0, 2, false), (0, 1, true)] {
             let mut lane = GainLane {
@@ -216,6 +218,8 @@ pub(in crate::editor) mod native {
                 from: None,
                 point: point(2, 0.75),
                 pointer: None,
+                snap: None,
+                snap_release_pos: None,
             });
             let request = Request::RebindNativeSource {
                 project_generation: 0,
@@ -1413,5 +1417,170 @@ pub(in crate::editor) mod native {
             model.project().track(track).unwrap().gain_envelope(),
             initial_envelope.as_slice()
         );
+    }
+
+    #[gpui::test]
+    fn inline_gain_lane_double_click_delete_and_hold_s_vertical_snap(cx: &mut TestAppContext) {
+        use hex_project::{Command, Created, Editor, GainInterpolation, GainPoint, Project};
+        use std::sync::Arc;
+
+        cx.update(crate::editor::bind_editor_keys);
+        let p0 = GainPoint {
+            incoming_gain: None,
+            beat: BeatTime::from_quarters(1).unwrap(),
+            gain: 0.5,
+            outgoing: GainInterpolation::Linear,
+        };
+        let p1 = GainPoint {
+            incoming_gain: None,
+            beat: BeatTime::from_quarters(2).unwrap(),
+            gain: 1.5,
+            outgoing: GainInterpolation::Linear,
+        };
+        let p2 = GainPoint {
+            incoming_gain: None,
+            beat: BeatTime::from_quarters(4).unwrap(),
+            gain: 0.8,
+            outgoing: GainInterpolation::Linear,
+        };
+        let mut model = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+        let Created::Track(track) = model
+            .execute(Command::AddTrack { name: "g".into() })
+            .unwrap()
+        else {
+            panic!("track")
+        };
+        model
+            .execute(Command::ReplaceTrackGainEnvelope {
+                track,
+                points: vec![p0, p1, p2],
+            })
+            .unwrap();
+        let (handle, entity) = crate::editor::clip_drag_ui_test::editor_window(
+            cx,
+            model.project().clone(),
+            Arc::default(),
+        );
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(880.0), px(540.0)));
+        let viewport = Viewport {
+            start: 0,
+            length: 144_000,
+        };
+        visual.update(|window, cx| {
+            entity.update(cx, |view, cx| {
+                view.gain_lane.track = Some(track);
+                view.toggle_automation_view(cx);
+                view.viewport = Some(viewport);
+                view.focus.focus(window);
+                cx.notify();
+            });
+        });
+        visual.run_until_parked();
+
+        let selector =
+            Box::leak(format!("arrangement-automation-plot-{}", track.value()).into_boxed_str());
+        let bounds = visual
+            .debug_bounds(selector)
+            .expect("inline gain lane plot");
+        let rect = [
+            f32::from(bounds.origin.x),
+            f32::from(bounds.origin.y),
+            f32::from(bounds.size.width),
+            f32::from(bounds.size.height),
+        ];
+        let pos_of = |pt: GainPoint| {
+            let frame = model.project().tempo_map().beat_to_frame(pt.beat).unwrap();
+            let x = rect[0] + viewport.fraction(frame).unwrap() * rect[2];
+            let y = rect[1] + rect[3] * (1.0 - gain_display_position(pt.gain));
+            gpui_point(px(x), px(y))
+        };
+        let p0_pos = pos_of(p0);
+        let p1_pos = pos_of(p1);
+
+        // 1. Start dragging p0, press & hold S, hover p1 -> beat stays locked and gain snaps to p1.gain.
+        visual.simulate_mouse_down(p0_pos, MouseButton::Left, Modifiers::default());
+        visual.run_until_parked();
+        visual.simulate_event(gpui::KeyDownEvent {
+            keystroke: gpui::Keystroke::parse("s").unwrap(),
+            is_held: false,
+        });
+        visual.run_until_parked();
+        entity.read_with(&visual, |view, _| {
+            let draft = view.gain_lane.draft.expect("active gain draft");
+            assert!(draft.snap.is_some(), "holding S enters vertical snap mode");
+            assert!(
+                !view
+                    .state
+                    .as_ref()
+                    .unwrap()
+                    .project
+                    .track(track)
+                    .unwrap()
+                    .soloed(),
+                "holding S during gain node drag does not toggle track solo"
+            );
+            assert_eq!(view.worker_requests_pending, 0);
+        });
+        visual.simulate_mouse_move(p1_pos, Some(MouseButton::Left), Modifiers::default());
+        visual.run_until_parked();
+        entity.read_with(&visual, |view, _| {
+            let draft = view.gain_lane.draft.expect("active gain draft");
+            let snap = draft.snap.expect("snap active");
+            assert_eq!(snap.target.map(|t| t.beat), Some(p1.beat));
+            assert_eq!(draft.point.beat, p0.beat, "horizontal beat stays locked");
+            assert_eq!(
+                draft.point.gain, p1.gain,
+                "gain snaps vertically to hovered node"
+            );
+        });
+        // Release S then immediately release mouse -> commits snapped gain at locked beat.
+        visual.simulate_event(gpui::KeyUpEvent {
+            keystroke: gpui::Keystroke::parse("s").unwrap(),
+        });
+        visual.simulate_mouse_up(p1_pos, MouseButton::Left, Modifiers::default());
+        visual.run_until_parked();
+        entity.update(&mut visual, |view, _| {
+            assert!(view.gain_lane.draft.is_none());
+            assert!(view.gain_lane.pending.is_some(), "snapped gain pending");
+            assert_eq!(
+                view.gain_lane.display_draft(track).map(|d| d.point.beat),
+                Some(p0.beat)
+            );
+            assert_eq!(
+                view.gain_lane.display_draft(track).map(|d| d.point.gain),
+                Some(p1.gain)
+            );
+            view.retire_pending_gain();
+            view.worker_requests_pending = 0;
+        });
+        visual.run_until_parked();
+
+        // 2. Double-clicking p1 deletes p1 immediately without starting a drag.
+        visual.simulate_event(gpui::MouseDownEvent {
+            button: MouseButton::Left,
+            position: p1_pos,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+            first_mouse: false,
+        });
+        visual.simulate_mouse_up(p1_pos, MouseButton::Left, Modifiers::default());
+        visual.simulate_event(gpui::MouseDownEvent {
+            button: MouseButton::Left,
+            position: p1_pos,
+            modifiers: Modifiers::default(),
+            click_count: 2,
+            first_mouse: false,
+        });
+        visual.simulate_mouse_up(p1_pos, MouseButton::Left, Modifiers::default());
+        visual.run_until_parked();
+        entity.read_with(&visual, |view, _| {
+            assert!(
+                view.gain_lane.draft.is_none(),
+                "double-click delete does not start a draft"
+            );
+            assert_eq!(view.worker_requests_pending, 1);
+            assert!(view.gain_lane.effective_selected().is_empty());
+        });
     }
 }
