@@ -143,7 +143,7 @@ impl EditorView {
                     let gate = test_environment.before_catalog_save().await;
                     // A cancelled scan is partial; keep the last complete cache.
                     // An unchanged catalog is not rewritten or synced.
-                    let saved = if scan.cancelled {
+                    let saved = if scan.cancelled || cancel.load(Ordering::Relaxed) {
                         Ok(false)
                     } else if let Some(path) = database.as_deref() {
                         scan.catalog.save(path)
@@ -159,9 +159,14 @@ impl EditorView {
                 .await;
             let _ = this.update(cx, |view, cx| {
                 view.browser.samples.in_flight = false;
-                view.browser.samples.scanning = None;
-                // Changes to roots while a scan runs must not publish old results.
-                if roots == view.sample_roots() && !scan.cancelled {
+                let superseded = view
+                    .browser
+                    .samples
+                    .scanning
+                    .take()
+                    .is_some_and(|(_, cancel)| cancel.load(Ordering::Relaxed));
+                // A move or root change can supersede even a fully enumerated scan.
+                if roots == view.sample_roots() && !scan.cancelled && !superseded {
                     view.browser.samples.missing_roots =
                         scan.missing_roots.iter().cloned().collect();
                     let mut status = Vec::new();
@@ -191,6 +196,23 @@ impl EditorView {
             });
         })
         .detach();
+    }
+
+    /// Re-key the sample's metadata before rescanning. A scan already in flight
+    /// captured the old paths and must not publish over the move.
+    pub(super) fn relocate_catalog_file(
+        &mut self,
+        source: &std::path::Path,
+        destination: &std::path::Path,
+    ) {
+        if let Some((_, cancel)) = &self.browser.samples.scanning {
+            cancel.store(true, Ordering::Relaxed);
+        }
+        self.browser
+            .samples
+            .catalog
+            .relocate_root(source, destination);
+        self.browser.samples.invalidate_visible();
     }
 
     /// Redraw the progress count a few times a second while a scan runs. The

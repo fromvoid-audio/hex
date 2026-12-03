@@ -11,6 +11,7 @@ fn settle(editor: &gpui::Entity<EditorView>, visual: &mut VisualTestContext) {
             view.state.is_some()
                 && !view.browser.preferences_loading
                 && !view.browser.loading
+                && !view.browser.file_move_pending
                 && !view.browser.folder_bookmark_pending
                 && !view.browser.places_save_in_flight
                 && view.browser.pending_places_save.is_none()
@@ -157,6 +158,117 @@ fn folders_drag_to_places_persists_without_import_or_navigation(cx: &mut TestApp
         assert!(view.pending_requests.is_empty());
         assert!(view.audio_pub.pending_audio_commands.is_empty());
     });
+}
+
+#[gpui::test]
+fn file_moves_from_results_to_folder_and_place(cx: &mut TestAppContext) {
+    let (handle, editor, environment, samples) = fixture(cx);
+    let visual = &mut VisualTestContext::from_window(handle, cx);
+    let source = samples.join("file.wav");
+    let folder = samples.join("outer");
+    let moved = folder.join("file.wav");
+    let bytes = std::fs::read(&source).unwrap();
+    settle_catalog(&editor, visual);
+    editor.update(visual, |view, cx| {
+        view.select_browser_source(BrowserSection::Place(samples.clone()), cx);
+        view.browser
+            .samples
+            .catalog
+            .add_tag(&source, "kick")
+            .unwrap();
+    });
+    settle(&editor, visual);
+
+    let gate = environment.gate_next_catalog_save();
+    editor.update(visual, |view, cx| view.refresh_sample_catalog(cx));
+    visual.run_until_parked();
+    assert!(gate.reached.load(Ordering::Acquire));
+
+    let row = row_for(&editor, visual, &source);
+    let target = visual.debug_bounds("browser-entry-0").unwrap().center();
+    drag_row(visual, row, target);
+    settle(&editor, visual);
+    gate.release();
+    settle_catalog(&editor, visual);
+    assert!(!source.exists());
+    assert_eq!(std::fs::read(&moved).unwrap(), bytes);
+    editor.update(visual, |view, cx| {
+        assert!(
+            view.browser
+                .samples
+                .catalog
+                .tags_for(&moved)
+                .unwrap()
+                .contains("kick")
+        );
+        assert!(
+            !view
+                .browser_visible_entries(cx)
+                .iter()
+                .any(|entry| entry.path == source)
+        );
+        view.toggle_browser_folder(folder.clone(), false, cx);
+    });
+    settle_catalog(&editor, visual);
+    let row = row_for(&editor, visual, &moved);
+    let target = visual.debug_bounds("browser-place-0").unwrap().center();
+    drag_row(visual, row, target);
+    settle_catalog(&editor, visual);
+    assert!(!moved.exists());
+    assert_eq!(std::fs::read(&source).unwrap(), bytes);
+    editor.read_with(visual, |view, cx| {
+        assert_eq!(view.browser.section, BrowserSection::Place(samples.clone()));
+        assert!(
+            view.browser_visible_entries(cx)
+                .iter()
+                .any(|entry| entry.path == source)
+        );
+        assert!(
+            view.browser
+                .samples
+                .catalog
+                .tags_for(&source)
+                .unwrap()
+                .contains("kick")
+        );
+        assert!(view.browser.active_audio_drag.is_none());
+    });
+}
+
+#[gpui::test]
+fn project_file_drop_reports_collision_and_can_be_retried(cx: &mut TestAppContext) {
+    let (handle, editor, _environment, samples) = fixture(cx);
+    let visual = &mut VisualTestContext::from_window(handle, cx);
+    let source = samples.join("set.hex");
+    let destination = samples.join("outer/set.hex");
+    std::fs::write(&source, b"source").unwrap();
+    std::fs::write(&destination, b"existing").unwrap();
+    settle_catalog(&editor, visual);
+    editor.update(visual, |view, cx| {
+        view.select_browser_source(BrowserSection::Place(samples.clone()), cx)
+    });
+    settle(&editor, visual);
+    let row = row_for(&editor, visual, &source);
+    let target = visual.debug_bounds("browser-entry-0").unwrap().center();
+    drag_row(visual, row, target);
+    settle(&editor, visual);
+    assert_eq!(std::fs::read(&source).unwrap(), b"source");
+    assert_eq!(std::fs::read(&destination).unwrap(), b"existing");
+    editor.read_with(visual, |view, _| {
+        assert!(
+            view.browser
+                .tree
+                .status
+                .as_ref()
+                .unwrap()
+                .contains("already exists")
+        )
+    });
+    std::fs::remove_file(&destination).unwrap();
+    drag_row(visual, row, target);
+    settle(&editor, visual);
+    assert!(!source.exists());
+    assert_eq!(std::fs::read(destination).unwrap(), b"source");
 }
 
 fn row_for(

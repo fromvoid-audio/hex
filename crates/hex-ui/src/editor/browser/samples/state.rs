@@ -67,7 +67,7 @@ pub(in crate::editor::browser) struct SampleBrowser {
     pub(super) progress: Arc<AtomicUsize>,
     pub(super) in_flight: bool,
     pub(super) pending: bool,
-    pub(super) loaded: bool,
+    pub(in crate::editor::browser) loaded: bool,
     /// Periodic rescan cadence; scans run on control workers, never the UI.
     pub(super) rescan: RescanBackoff,
     pub(in crate::editor::browser) status: Option<String>,

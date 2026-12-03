@@ -801,6 +801,12 @@ folder stays in its original location; bookmarking keeps the current browser
 source and search. dragging the same folder again preserves its existing place
 and icon. press **escape** or drop outside places to cancel.
 
+drag a file from the results onto a named place or a folder row to move it on
+disk. choose a destination on the same volume. the file keeps its name. if that
+name is already taken, hex leaves both files in place. other projects that use
+the old path may need to relink the file. keep sets with their relative media
+when moving a whole project.
+
 adding a sample folder starts a background scan; the samples count shows its
 progress. the scan records each sample's size and a content fingerprint so hex
 can later find moved files. it only reads your samples; it never moves or
