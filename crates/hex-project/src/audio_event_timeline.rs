@@ -226,7 +226,7 @@ fn placement_timeline(
     let root = project.restore_retained_audio_root(
         1,
         root.retained_snapshot(),
-        Arc::new(project.tempo_map().clone()),
+        Arc::clone(&project.tempo_map),
     )?;
     events.sources = vec![root];
     for event in &mut events.events {

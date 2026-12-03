@@ -353,7 +353,7 @@ fn audio(
     }
     let mut sources = Vec::new();
     let mut events = Vec::new();
-    let tempo = Arc::new(project.tempo_map().clone());
+    let tempo = Arc::clone(&project.tempo_map);
     for clip in &clips {
         let offset = clip.start() - start;
         let neutral_group = clip.has_retained_audio_roots()
