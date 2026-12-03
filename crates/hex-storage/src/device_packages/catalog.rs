@@ -26,6 +26,25 @@ struct CatalogFile {
     selected_defaults: BTreeMap<String, String>,
 }
 
+impl CatalogFile {
+    fn default_index(&self, type_id: &str) -> Option<usize> {
+        let pinned = self.selected_defaults.get(type_id);
+        self.packages
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| r.type_id == type_id && !r.removal_pending && !r.quarantined)
+            .max_by_key(|(_, r)| {
+                (
+                    pinned == Some(&r.package_sha256),
+                    r.package_major,
+                    r.package_minor,
+                    r.package_patch,
+                )
+            })
+            .map(|(index, _)| index)
+    }
+}
+
 #[cfg(target_os = "macos")]
 fn read_quarantine_xattr(path: &Path) -> Option<Vec<u8>> {
     const QUARANTINE: &str = "com.apple.quarantine";
@@ -108,22 +127,10 @@ impl DevicePackageCatalog {
         type_id: &str,
     ) -> Result<Option<InstalledPackageRecord>, PackageInstallError> {
         let _lock = self.lock_exclusive()?;
-        let catalog = self.read_catalog_unlocked()?;
-        if let Some(pinned_sha) = catalog.selected_defaults.get(type_id)
-            && let Some(rec) = catalog.packages.iter().find(|r| {
-                r.type_id == type_id
-                    && &r.package_sha256 == pinned_sha
-                    && !r.removal_pending
-                    && !r.quarantined
-            })
-        {
-            return Ok(Some(rec.clone()));
-        }
+        let mut catalog = self.read_catalog_unlocked()?;
         Ok(catalog
-            .packages
-            .into_iter()
-            .filter(|r| r.type_id == type_id && !r.removal_pending && !r.quarantined)
-            .max_by_key(|r| (r.package_major, r.package_minor, r.package_patch)))
+            .default_index(type_id)
+            .map(|index| catalog.packages.swap_remove(index)))
     }
 
     /// Explicitly pin the default generation for new insertions of `type_id`.
@@ -137,11 +144,14 @@ impl DevicePackageCatalog {
     ) -> Result<InstalledPackageRecord, PackageInstallError> {
         let _lock = self.lock_exclusive()?;
         let mut catalog = self.read_catalog_unlocked()?;
-        let current_ver = catalog
-            .selected_defaults
-            .get(type_id)
-            .and_then(|sha| catalog.packages.iter().find(|r| &r.package_sha256 == sha))
-            .map(|r| (r.package_major, r.package_minor, r.package_patch));
+        let current_ver = catalog.default_index(type_id).map(|index| {
+            let current = &catalog.packages[index];
+            (
+                current.package_major,
+                current.package_minor,
+                current.package_patch,
+            )
+        });
         let Some(target) = catalog
             .packages
             .iter()
