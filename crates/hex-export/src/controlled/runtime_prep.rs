@@ -193,7 +193,7 @@ pub(super) fn prepare_runtime_with_inputs(
         && if inputs.foreign.is_some() {
             revision.arrangement_bounce_requires_preroll()
         } else {
-            revision.arrangement_seek_requires_preroll()
+            revision.arrangement_export_requires_preroll()
         };
     if replay && start > hex_engine::MAX_ARRANGEMENT_PREROLL_FRAMES {
         return Err(ExportError::Invalid(

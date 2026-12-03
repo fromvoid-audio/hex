@@ -92,6 +92,81 @@ fn control_storage_quote_counts_owned_capacity_and_rejects_unbounded_selection()
 }
 
 #[test]
+fn shared_instrument_effect_range_matches_the_uninterrupted_export() {
+    let mut editor = Editor::new(hex_project::Project::new(48_000).unwrap(), 1).unwrap();
+    let Created::Track(track) = editor
+        .execute(Command::InsertTrackWithDevice {
+            name: "source".into(),
+            before_track: None,
+            slot: hex_project::TrackDeviceSlot::Instrument,
+            state: hex_project::default_instrument_state().unwrap(),
+        })
+        .unwrap()
+    else {
+        panic!("source track")
+    };
+    let instrument = editor
+        .project()
+        .track(track)
+        .unwrap()
+        .instrument()
+        .unwrap()
+        .id();
+    let filter = hex_engine::patch_native_device_parameter(
+        &hex_engine::default_native_device_state(DeviceTypeId::from_static("hex.utility")).unwrap(),
+        ParameterId::from_static(11),
+        ParameterValue::Bool(true),
+    )
+    .unwrap();
+    editor
+        .execute(Command::InsertNestedDevice {
+            parent: instrument,
+            state: filter,
+        })
+        .unwrap();
+    let Created::Clip(clip) = editor
+        .execute(Command::PlaceMidiClip {
+            track,
+            start: hex_project::BeatTime::ZERO,
+            length: hex_project::BeatTime::ONE,
+        })
+        .unwrap()
+    else {
+        panic!("note clip")
+    };
+    editor
+        .execute(Command::AddMidiNote {
+            clip,
+            start: hex_project::BeatTime::ZERO,
+            duration: hex_project::BeatTime::ONE,
+            pitch: 62,
+            channel: 0,
+            velocity: 100,
+        })
+        .unwrap();
+    let revision = Arc::new(
+        PreparedRevision::prepare(
+            editor.project(),
+            &Default::default(),
+            Arc::new(hex_engine::SineTable::new()),
+            None,
+        )
+        .unwrap(),
+    );
+    let control = ExportControl::default();
+    let mut full = prepare_runtime(Arc::clone(&revision), None, 0, 577, &control).unwrap();
+    let mut prefix = [[0.0; 2]; 513];
+    full.render(&mut prefix).unwrap();
+    let mut expected = [[0.0; 2]; 64];
+    full.render(&mut expected).unwrap();
+    assert!(expected.iter().flatten().any(|sample| sample.abs() > 0.001));
+    let mut range = prepare_runtime(revision, None, 513, 64, &control).unwrap();
+    let mut actual = [[0.0; 2]; 64];
+    range.render(&mut actual).unwrap();
+    assert_eq!(actual, expected);
+}
+
+#[test]
 fn preroll_progress_cancel_and_budget_refusal_never_return_partial_history() {
     let mut editor = Editor::new(hex_project::Project::new(48000).unwrap(), 8).unwrap();
     let Created::Track(track) = editor
