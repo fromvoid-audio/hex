@@ -332,7 +332,7 @@ impl AudioEvents {
                 if at > length || span == 0 {
                     return Err(Invalid("invalid audio event insert range"));
                 }
-                next = next.edited_inner(AudioEventEdit::Split { at }, length)?;
+                next.split_at(at)?;
                 for event in &mut next.events {
                     if event.start >= at {
                         event.end = event
@@ -348,14 +348,7 @@ impl AudioEvents {
                             .ok_or(Invalid("audio event insert position overflow"))?;
                     }
                 }
-                next = next.edited_inner(
-                    AudioEventEdit::Paste {
-                        at,
-                        length: span,
-                        events,
-                    },
-                    length,
-                )?;
+                next.paste(at, span, events, length)?;
             }
             AudioEventEdit::Duplicate { event, start } => {
                 let source = next
@@ -394,7 +387,7 @@ impl AudioEvents {
                     .filter(|end| *end <= length)
                     .ok_or(Invalid("audio event move exceeds its container"))?;
                 if start == moved.start {
-                    return Ok(self.clone());
+                    return Ok(next);
                 }
                 next.carve(start, end)?;
                 moved.start = start;
@@ -440,22 +433,15 @@ impl AudioEvents {
                 }
                 let span = end - start;
                 if destination == start {
-                    return Ok(self.clone());
+                    return Ok(next);
                 }
                 destination
                     .checked_add(span)
                     .filter(|end| *end <= length)
                     .ok_or(Invalid("audio event range move exceeds its container"))?;
                 let copied = next.copy_range(start, end);
-                next = next.edited_inner(AudioEventEdit::Delete { start, end }, length)?;
-                next = next.edited_inner(
-                    AudioEventEdit::Paste {
-                        at: destination,
-                        length: span,
-                        events: copied,
-                    },
-                    length,
-                )?;
+                next.carve(start, end)?;
+                next.paste(destination, span, copied, length)?;
             }
             AudioEventEdit::Delete { start, end } => {
                 if start >= end || end > length {
@@ -468,46 +454,55 @@ impl AudioEvents {
                 length: span,
                 events,
             } => {
-                let end = at
-                    .checked_add(span)
-                    .filter(|end| *end <= length && span > 0)
-                    .ok_or(Invalid("audio event paste exceeds its container"))?;
-                if events.len() > MAX_AUDIO_EVENTS {
-                    return Err(Invalid("audio event clipboard limit reached"));
-                }
-                // Validate untrusted clipboard geometry before carving anything.
-                let mut prior = 0;
-                for event in &events {
-                    if event.start < prior
-                        || event.start >= event.end
-                        || event.end > span
-                        || event
-                            .source_start
-                            .checked_add(event.length())
-                            .is_none_or(|end| {
-                                end > self.source_length(event.source, length).unwrap_or(0)
-                            })
-                    {
-                        return Err(Invalid("invalid audio event clipboard"));
-                    }
-                    prior = event.end;
-                }
-                next.carve(at, end)?;
-                for event in events {
-                    let id = next.id()?;
-                    next.events.push(AudioEvent {
-                        id,
-                        start: at + event.start,
-                        end: at + event.end,
-                        ..event
-                    });
-                }
+                next.paste(at, span, events, length)?;
             }
         }
         next.events.sort_by_key(|e| e.start);
         next.validate_geometry(length)?;
         Ok(next)
     }
+    fn paste(
+        &mut self,
+        at: u64,
+        span: u64,
+        events: Vec<AudioEvent>,
+        length: u64,
+    ) -> Result<(), Invalid> {
+        let end = at
+            .checked_add(span)
+            .filter(|end| *end <= length && span > 0)
+            .ok_or(Invalid("audio event paste exceeds its container"))?;
+        if events.len() > MAX_AUDIO_EVENTS {
+            return Err(Invalid("audio event clipboard limit reached"));
+        }
+        // Validate untrusted clipboard geometry before carving anything.
+        let mut prior = 0;
+        for event in &events {
+            if event.start < prior
+                || event.start >= event.end
+                || event.end > span
+                || event
+                    .source_start
+                    .checked_add(event.length())
+                    .is_none_or(|end| end > self.source_length(event.source, length).unwrap_or(0))
+            {
+                return Err(Invalid("invalid audio event clipboard"));
+            }
+            prior = event.end;
+        }
+        self.carve(at, end)?;
+        for event in events {
+            let id = self.id()?;
+            self.events.push(AudioEvent {
+                id,
+                start: at + event.start,
+                end: at + event.end,
+                ..event
+            });
+        }
+        Ok(())
+    }
+
     /// The caller has validated the ordered, non-overlapping event geometry.
     fn split_at(&mut self, at: u64) -> Result<(), Invalid> {
         let index = self.events.partition_point(|event| event.end <= at);
