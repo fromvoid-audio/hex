@@ -215,6 +215,7 @@ impl EditorView {
                     window.mouse_position(),
                     event.modifiers.platform,
                     event.modifiers.shift,
+                    event.modifiers.alt,
                     cx,
                 );
                 view.refresh_trim_snap_modifier(

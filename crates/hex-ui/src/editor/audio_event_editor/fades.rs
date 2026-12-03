@@ -22,6 +22,8 @@ pub(super) struct FadeGesture {
     original: ClipFade,
     source_frame_start: u64,
     precision: fade_handles::FadeDragPrecision,
+    vertical_unlocked: bool,
+    vertical_dy: f64,
     // Source-frame displacement between the authored knot and its shown handle.
     source_adjustment: i128,
     origin_y: f32,
@@ -105,6 +107,8 @@ fn retain_unchanged_knots(
     )
     .ok()?
     .with_curve_positions(edited.in_position(), edited.out_position())
+    .ok()?
+    .with_endpoint_floors(edited.in_floor(), edited.out_floor())
     .ok()
     .map(|fade| fade.with_curve_laws(edited.curve_laws()))
 }
@@ -350,6 +354,7 @@ impl EditorView {
         y: f32,
         platform: bool,
         fine: bool,
+        unlock_vertical: bool,
     ) -> bool {
         if !x.is_finite() || !y.is_finite() || !self.event_context_current() || self.edit_pending()
         {
@@ -373,11 +378,13 @@ impl EditorView {
             self.audio_detail.event.fade_handle_hover = None;
             return true;
         };
+        let prev_dy = fade.precision.delta().1;
         let Some((delta, dy)) = fade.precision.update(pointer, f64::from(y), fine) else {
             self.audio_detail.event.gesture = None;
             self.audio_detail.event.fade_handle_hover = None;
             return true;
         };
+        let step_dy = dy - prev_dy;
         let raw_dy = y - fade.origin_y;
         let height = self
             .audio_detail
@@ -392,7 +399,9 @@ impl EditorView {
         gesture.pointer_x = x;
         fade.last_y = y;
         gesture.moved |= (x - gesture.origin_x).abs() >= 1.0 || raw_dy.abs() >= 1.0;
-        gesture.operation = if matches!(fade.handle, Handle::InBottom | Handle::OutBottom) {
+        let is_bottom = matches!(fade.handle, Handle::InBottom | Handle::OutBottom);
+        let vertical_floor_mode = is_bottom && (unlock_vertical || fade.vertical_unlocked);
+        gesture.operation = if is_bottom && !vertical_floor_mode {
             if delta.round() == 0.0 {
                 None
             } else {
@@ -450,12 +459,23 @@ impl EditorView {
                 )
             }
         } else {
-            let delta = if delta.round() != 0.0 {
-                delta + fade.source_adjustment as f64
+            let next = if vertical_floor_mode {
+                fade.vertical_unlocked = true;
+                if unlock_vertical && step_dy.is_finite() {
+                    fade.vertical_dy += step_dy;
+                }
+                let floor_delta = (-fade.vertical_dy * 1000.0 / f64::from(height))
+                    .round()
+                    .clamp(-1000.0, 1000.0) as i16;
+                fade_handles::edited_bottom_floor(fade.original, fade.handle, floor_delta)
             } else {
-                delta
+                let delta = if delta.round() != 0.0 {
+                    delta + fade.source_adjustment as f64
+                } else {
+                    delta
+                };
+                fade_handles::edited_fade(fade.original, fade.handle, delta, bend)
             };
-            let next = fade_handles::edited_fade(fade.original, fade.handle, delta, bend);
             next.filter(|next| *next != fade.original).and_then(|next| {
                 let tempo = state.project.tempo_map();
                 let (first, end) = if let Some(original) = fade.event.fade {
@@ -515,6 +535,7 @@ impl EditorView {
         position: Point<gpui::Pixels>,
         platform: bool,
         fine: bool,
+        unlock_vertical: bool,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> bool {
@@ -541,6 +562,7 @@ impl EditorView {
             f32::from(position.y),
             platform,
             fine,
+            unlock_vertical,
         ) {
             cx.notify();
         }
@@ -551,10 +573,18 @@ impl EditorView {
         position: Point<gpui::Pixels>,
         platform: bool,
         fine: bool,
+        unlock_vertical: bool,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if !self.update_audio_event_fade_pointer(position, platform, fine, window, cx) {
+        if !self.update_audio_event_fade_pointer(
+            position,
+            platform,
+            fine,
+            unlock_vertical,
+            window,
+            cx,
+        ) {
             return false;
         }
         if let Some(operation) = self
@@ -763,16 +793,28 @@ impl EditorView {
             .is_some_and(|((_, in_x, ..), (_, out_x, ..))| (in_x - out_x).abs() < size);
         let narrow = width < 16.0 || controls.span() == 1;
         for (handle, x, knot_offset_x, gain, source_adjustment) in placed.into_iter().flatten() {
-            let y = match handle {
-                Handle::InTop => 20.0,
-                Handle::OutTop if top_overlap => 28.0,
-                Handle::OutTop => 20.0,
-                Handle::InBottom => height - inset - 2.0,
-                Handle::OutBottom if narrow => height - inset - 10.0,
-                Handle::OutBottom => height - inset - 2.0,
-                _ => 16.0 + (height - 16.0) * (1.0 - gain).clamp(0.1, 0.9),
-            }
-            .clamp(inset, height - inset - 2.0);
+            let bottom_body_height = (height - CONTENT_TOP - 2.0).max(8.0);
+            let bottom_knot_y = CONTENT_TOP + bottom_body_height * (1.0 - gain.clamp(0.0, 1.0));
+            let bottom_min_y = (CONTENT_TOP + inset).min(height - inset - 2.0);
+            let bottom_max_y = height - inset - 2.0;
+            let (y, knot_offset_y) = match handle {
+                Handle::InTop => (20.0, -4.0),
+                Handle::OutTop if top_overlap => (28.0, -4.0),
+                Handle::OutTop => (20.0, -4.0),
+                Handle::InBottom if gain > 0.0 => {
+                    let target = bottom_knot_y.clamp(bottom_min_y, bottom_max_y);
+                    (target, bottom_knot_y - target)
+                }
+                Handle::OutBottom if gain > 0.0 => {
+                    let target = bottom_knot_y.clamp(bottom_min_y, bottom_max_y);
+                    (target, bottom_knot_y - target)
+                }
+                Handle::InBottom => (bottom_max_y, 4.0),
+                Handle::OutBottom if narrow => (height - inset - 10.0, 4.0),
+                Handle::OutBottom => (bottom_max_y, 4.0),
+                _ => (16.0 + (height - 16.0) * (1.0 - gain).clamp(0.1, 0.9), 0.0),
+            };
+            let y = y.clamp(inset, height - inset - 2.0);
             let selector = format!("audio-event-{}-{}", handle.name(), event.id);
             let paint_state = if captured == Some((event.id, handle)) {
                 theme::FadeHandleState::Active
@@ -797,6 +839,7 @@ impl EditorView {
                     .children([fade_handles::handle_shape(
                         handle,
                         knot_offset_x,
+                        knot_offset_y,
                         paint_state,
                     )])
                     .cursor(gpui::CursorStyle::Arrow)
@@ -827,8 +870,21 @@ impl EditorView {
                             Handle::OutCurve if controls.ramp_is_curved(true) => {
                                 " · double click to straighten"
                             }
-                            Handle::InTop if controls.fade_in() > 0 => " · double click to reset",
-                            Handle::OutTop if controls.fade_out() > 0 => " · double click to reset",
+                            Handle::InTop if controls.fade_in() > 0 || controls.in_floor() > 0 => {
+                                " · double click to reset"
+                            }
+                            Handle::OutTop
+                                if controls.fade_out() > 0 || controls.out_floor() > 0 =>
+                            {
+                                " · double click to reset"
+                            }
+                            Handle::InBottom if controls.in_floor() > 0 => {
+                                " · opt-drag for vertical · double click to reset"
+                            }
+                            Handle::OutBottom if controls.out_floor() > 0 => {
+                                " · opt-drag for vertical · double click to reset"
+                            }
+                            Handle::InBottom | Handle::OutBottom => " · opt-drag for vertical",
                             _ => "",
                         };
                         cx.new(|_| crate::editor::waveform::ClipTooltip {
@@ -888,6 +944,12 @@ impl EditorView {
                                             anchor,
                                             f64::from(f32::from(e.position.y)),
                                         ),
+                                        vertical_unlocked: e.modifiers.alt
+                                            && matches!(
+                                                handle,
+                                                Handle::InBottom | Handle::OutBottom
+                                            ),
+                                        vertical_dy: 0.0,
                                         source_adjustment,
                                         origin_y: f32::from(e.position.y),
                                         last_y: f32::from(e.position.y),

@@ -2362,3 +2362,101 @@ fn os_capture_loss_cancels_clip_fade_drag_without_committing(cx: &mut TestAppCon
         assert!(v.test_probes.last_enqueued_edit.is_none());
     });
 }
+
+#[gpui::test]
+fn opt_drag_unlocks_bottom_fade_handle_vertically_without_trimming_and_double_click_resets(
+    cx: &mut TestAppContext,
+) {
+    let (mut project, _, _, clip) = super::super::clip_drag_ui_test::audio_project();
+    let mut model = hex_project::Editor::new(project, 8).unwrap();
+    model
+        .execute(Command::SetClipFades {
+            clip,
+            fade_in: 16_000,
+            fade_out: 0,
+        })
+        .unwrap();
+    project = model.project().clone();
+    let (handle, editor) =
+        super::super::clip_drag_ui_test::editor_window(cx, project, Arc::default());
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+    key(&mut visual, true, "f");
+
+    let bottom_sel: &'static str =
+        Box::leak(format!("fade-in-bottom-{}", clip.value()).into_boxed_str());
+    let before = visual
+        .debug_bounds(bottom_sel)
+        .expect("bottom fade-in handle")
+        .center();
+
+    let opt = Modifiers {
+        alt: true,
+        ..Modifiers::default()
+    };
+    visual.simulate_mouse_down(before, MouseButton::Left, opt);
+    let dragged = point(before.x + px(30.0), before.y - px(24.0));
+    visual.simulate_mouse_move(dragged, MouseButton::Left, opt);
+    visual.run_until_parked();
+
+    let lifted_y = visual
+        .debug_bounds(bottom_sel)
+        .expect("lifted bottom fade-in handle")
+        .center()
+        .y;
+    assert!(
+        lifted_y < before.y - px(5.0),
+        "opt-drag should visually lift bottom fade handle: before={:?}, after={:?}",
+        before.y,
+        lifted_y
+    );
+    let lifted_floor = editor.read_with(&visual, |v, _| {
+        assert!(
+            v.fade_trim_preview(clip).is_none(),
+            "opt-drag vertical unlock must not trim clip edge horizontally"
+        );
+        let preview = v.fade_preview(clip).expect("vertical floor preview");
+        assert!(preview.in_floor() > 0);
+        preview.in_floor()
+    });
+
+    // Releasing Opt slightly before mouse-up must still commit the lifted floor.
+    visual.simulate_mouse_up(dragged, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    let committed_fade = editor.read_with(&visual, |v, _| match v.test_probes.last_enqueued_edit {
+        Some(Command::SetClipFadeEnvelope { clip: id, fade }) if id == clip => fade,
+        ref other => panic!("expected SetClipFadeEnvelope, got {other:?}"),
+    });
+    assert_eq!(committed_fade.in_floor(), lifted_floor);
+
+    // Commit to project state and double-click the lifted bottom handle to re-lock it to 0.
+    model
+        .execute(Command::SetClipFadeEnvelope {
+            clip,
+            fade: committed_fade,
+        })
+        .unwrap();
+    let (handle2, editor2) =
+        super::super::clip_drag_ui_test::editor_window(cx, model.project().clone(), Arc::default());
+    let mut visual2 = VisualTestContext::from_window(handle2, cx);
+    visual2.run_until_parked();
+    key(&mut visual2, true, "f");
+    let lifted_center = visual2
+        .debug_bounds(bottom_sel)
+        .expect("committed lifted bottom handle")
+        .center();
+    visual2.simulate_event(gpui::MouseDownEvent {
+        button: MouseButton::Left,
+        position: lifted_center,
+        modifiers: Modifiers::default(),
+        click_count: 2,
+        first_mouse: false,
+    });
+    visual2.run_until_parked();
+    editor2.read_with(&visual2, |v, _| match v.test_probes.last_enqueued_edit {
+        Some(Command::SetClipFadeEnvelope { clip: id, fade }) if id == clip => {
+            assert_eq!(fade.in_floor(), 0, "double-click must re-lock floor to 0");
+        }
+        ref other => panic!("expected reset SetClipFadeEnvelope, got {other:?}"),
+    });
+}

@@ -108,11 +108,39 @@ pub fn edited_fade(fade: ClipFade, handle: Handle, frames: f64, bend: i16) -> Op
         .with_shape(0, 0, in_curve, out_curve)
         .ok()?
         .with_curve_positions(in_position, out_position)
+        .ok()?
+        .with_endpoint_floors(fade.in_floor(), fade.out_floor())
         .ok()
         .map(|next| {
             next.with_curve_laws(fade.curve_laws())
                 .with_new_ramp_defaults(fade)
         })
+}
+
+/// Adjust a bottom fade handle's vertical gain floor (`0..=1000` thousandths of
+/// unity) without moving clip/event horizontal edges.
+pub fn edited_bottom_floor(fade: ClipFade, handle: Handle, floor_delta: i16) -> Option<ClipFade> {
+    let (in_floor, out_floor) = match handle {
+        Handle::InBottom => (
+            (i32::from(fade.in_floor()) + i32::from(floor_delta)).clamp(0, 1000) as u16,
+            fade.out_floor(),
+        ),
+        Handle::OutBottom => (
+            fade.in_floor(),
+            (i32::from(fade.out_floor()) + i32::from(floor_delta)).clamp(0, 1000) as u16,
+        ),
+        _ => return None,
+    };
+    let span = fade.span();
+    ClipFade::new(span, 0, fade.fade_in().min(span), fade.fade_out().min(span))
+        .ok()?
+        .with_shape(0, 0, fade.in_curve(), fade.out_curve())
+        .ok()?
+        .with_curve_positions(fade.in_position(), fade.out_position())
+        .ok()?
+        .with_endpoint_floors(in_floor, out_floor)
+        .ok()
+        .map(|next| next.with_curve_laws(fade.curve_laws()))
 }
 
 /// Sensitivity multiplier when `Shift` fine-adjustment is held during a fade drag.
@@ -173,9 +201,10 @@ impl FadeDragPrecision {
 /// Canonical double-click reset for a corner-anchored clip or event fade handle:
 /// - `InCurve` / `OutCurve`: straightens that ramp to linear (`curve = 0`, `position = 500`,
 ///   `Linear` law) whenever the ramp is curved (either default S-curve or user-bent).
-/// - `InTop` / `OutTop`: resets only that ramp's length to `0` while preserving the opposite
-///   ramp and its curve shape.
-/// - `InBottom` / `OutBottom`: no-op (`None`).
+/// - `InTop` / `OutTop`: resets only that ramp's length and vertical floor to `0` while
+///   preserving the opposite ramp and its curve shape.
+/// - `InBottom` / `OutBottom`: resets that bottom handle's lifted vertical floor back to `0`
+///   (re-locking it to the bottom edge), or returns `None` when already at `0`.
 pub fn double_click_fade(fade: ClipFade, handle: Handle) -> Option<ClipFade> {
     let span = fade.span();
     match handle {
@@ -190,7 +219,12 @@ pub fn double_click_fade(fade: ClipFade, handle: Handle) -> Option<ClipFade> {
         Handle::InTop | Handle::OutTop => {
             let out = handle == Handle::OutTop;
             let current_len = if out { fade.fade_out() } else { fade.fade_in() };
-            if current_len == 0 && !fade.ramp_is_curved(out) {
+            let current_floor = if out {
+                fade.out_floor()
+            } else {
+                fade.in_floor()
+            };
+            if current_len == 0 && current_floor == 0 && !fade.ramp_is_curved(out) {
                 return None;
             }
             let (fade_in, fade_out) = if out {
@@ -198,17 +232,41 @@ pub fn double_click_fade(fade: ClipFade, handle: Handle) -> Option<ClipFade> {
             } else {
                 (0, fade.fade_out().min(span))
             };
+            let (in_floor, out_floor) = if out {
+                (fade.in_floor(), 0)
+            } else {
+                (0, fade.out_floor())
+            };
             let next = ClipFade::new(span, 0, fade_in, fade_out)
                 .ok()?
                 .with_shape(0, 0, fade.in_curve(), fade.out_curve())
                 .ok()?
                 .with_curve_positions(fade.in_position(), fade.out_position())
                 .ok()?
+                .with_endpoint_floors(in_floor, out_floor)
+                .ok()?
                 .with_curve_laws(fade.curve_laws())
                 .straighten_ramp(out);
             (next != fade).then_some(next)
         }
-        Handle::InBottom | Handle::OutBottom => None,
+        Handle::InBottom | Handle::OutBottom => {
+            let out = handle == Handle::OutBottom;
+            let current_floor = if out {
+                fade.out_floor()
+            } else {
+                fade.in_floor()
+            };
+            if current_floor == 0 {
+                return None;
+            }
+            let (in_floor, out_floor) = if out {
+                (fade.in_floor(), 0)
+            } else {
+                (0, fade.out_floor())
+            };
+            let next = fade.with_endpoint_floors(in_floor, out_floor).ok()?;
+            (next != fade).then_some(next)
+        }
     }
 }
 
@@ -237,18 +295,26 @@ pub fn knots(fade: ClipFade) -> [(Handle, (u64, f64), f32); 6] {
     };
     [
         (Handle::InTop, (in_top, 0.0), 1.0),
-        (Handle::InBottom, (0, 0.0), 0.0),
+        (
+            Handle::InBottom,
+            (0, 0.0),
+            f32::from(fade.in_floor()) / 1000.0,
+        ),
         (
             Handle::InCurve,
             interior(0, in_top, false),
-            curve_handle_gain(fade, false) as f32,
+            fade.ramp_gain_from_unit(false, curve_handle_gain(fade, false)) as f32,
         ),
         (Handle::OutTop, (out_top, 0.0), 1.0),
-        (Handle::OutBottom, (end, 0.0), 0.0),
+        (
+            Handle::OutBottom,
+            (end, 0.0),
+            f32::from(fade.out_floor()) / 1000.0,
+        ),
         (
             Handle::OutCurve,
             interior(out_top, end, true),
-            curve_handle_gain(fade, true) as f32,
+            fade.ramp_gain_from_unit(true, curve_handle_gain(fade, true)) as f32,
         ),
     ]
 }
@@ -478,5 +544,50 @@ mod tests {
         assert!(both_cleared.is_neutral());
         assert_eq!(double_click_fade(base, Handle::InBottom), None);
         assert_eq!(double_click_fade(base, Handle::OutBottom), None);
+    }
+
+    #[test]
+    fn bottom_floor_edits_position_knots_and_double_click_relocks_to_bottom() {
+        let base = ClipFade::new(10_000, 0, 2_000, 2_000)
+            .unwrap()
+            .with_shape(0, 0, 200, -150)
+            .unwrap()
+            .with_curve_positions(400, 650)
+            .unwrap()
+            .with_curve_laws([ClipFade::DEFAULT_S_CURVE; 2]);
+
+        let lifted_in = edited_bottom_floor(base, Handle::InBottom, 400).unwrap();
+        assert_eq!(lifted_in.endpoint_floors(), [400, 0]);
+        assert_eq!((lifted_in.fade_in(), lifted_in.fade_out()), (2_000, 2_000));
+        assert_eq!((lifted_in.in_curve(), lifted_in.out_curve()), (200, -150));
+
+        // Clamps safely to [0, 1000] and rejects non-bottom handles.
+        let maxed = edited_bottom_floor(lifted_in, Handle::OutBottom, 2_000).unwrap();
+        assert_eq!(maxed.endpoint_floors(), [400, 1_000]);
+        assert_eq!(edited_bottom_floor(base, Handle::InTop, 200), None);
+        assert_eq!(edited_bottom_floor(base, Handle::InCurve, 200), None);
+
+        // Knots place InBottom/OutBottom at their floors and scale curve diamonds onto [floor, 1.0].
+        let placed = knots(maxed);
+        assert_eq!(placed[1].0, Handle::InBottom);
+        assert!((placed[1].2 - 0.4).abs() < 1e-6);
+        assert_eq!(placed[4].0, Handle::OutBottom);
+        assert!((placed[4].2 - 1.0).abs() < 1e-6);
+        assert!(placed[2].2 > 0.4 && placed[2].2 < 1.0);
+        assert!((placed[5].2 - 1.0).abs() < 1e-6);
+
+        // Ordinary top/curve edits preserve existing endpoint floors.
+        let lengthened = edited_fade(maxed, Handle::InTop, 500.0, 0).unwrap();
+        assert_eq!(lengthened.endpoint_floors(), [400, 1_000]);
+
+        // Double-clicking a lifted bottom handle resets only that floor back to 0.
+        let relocked_in = double_click_fade(maxed, Handle::InBottom).unwrap();
+        assert_eq!(relocked_in.endpoint_floors(), [0, 1_000]);
+        assert_eq!(double_click_fade(relocked_in, Handle::InBottom), None);
+
+        // Double-clicking OutTop clears length, curve, and lifted floor on the out side.
+        let cleared_out = double_click_fade(relocked_in, Handle::OutTop).unwrap();
+        assert_eq!(cleared_out.fade_out(), 0);
+        assert_eq!(cleared_out.out_floor(), 0);
     }
 }

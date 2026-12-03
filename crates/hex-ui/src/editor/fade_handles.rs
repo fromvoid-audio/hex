@@ -16,7 +16,7 @@ pub(in crate::editor) mod paint_probe;
 #[cfg(all(test, feature = "ui-test-support"))]
 use super::fade_handle_geometry::curve_handle_gain;
 pub(super) use super::fade_handle_geometry::{
-    FadeDragPrecision, Handle, double_click_fade, edited_fade, knots,
+    FadeDragPrecision, Handle, double_click_fade, edited_bottom_floor, edited_fade, knots,
 };
 
 // Two 8 px endpoints plus an 8 px gap in each dimension. The body starts
@@ -34,7 +34,7 @@ struct FadeControls {
     lane: LaneBounds,
     local_fade: ClipFade,
     reanchors: bool,
-    positions: Vec<(Handle, Point<f32>, f32)>,
+    positions: Vec<(Handle, Point<f32>, f32, f32)>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -54,6 +54,7 @@ fn marker_vertices(
     bounds: gpui::Bounds<Pixels>,
     handle: Handle,
     knot_offset_x: f32,
+    knot_offset_y: f32,
 ) -> [(f32, f32); 4] {
     let center = bounds.center();
     let (x, y) = (f32::from(center.x), f32::from(center.y));
@@ -65,9 +66,10 @@ fn marker_vertices(
     let room_y = (f32::from(bounds.size.height) / 2.0 - half_height - 0.5).max(0.0);
     let (x, y) = match handle {
         Handle::InTop | Handle::OutTop => (x + knot_offset_x.clamp(-room_x, room_x), y - room_y),
-        Handle::InBottom | Handle::OutBottom => {
-            (x + knot_offset_x.clamp(-room_x, room_x), y + room_y)
-        }
+        Handle::InBottom | Handle::OutBottom => (
+            x + knot_offset_x.clamp(-room_x, room_x),
+            y + knot_offset_y.clamp(-room_y, room_y),
+        ),
         Handle::InCurve | Handle::OutCurve => (x, y),
     };
     let (left, right) = (x - half_width, x + half_width);
@@ -83,13 +85,14 @@ fn marker_vertices(
 pub(super) fn handle_shape(
     handle: Handle,
     knot_offset_x: f32,
+    knot_offset_y: f32,
     state: theme::FadeHandleState,
 ) -> impl gpui::IntoElement {
     let style = theme::fade_handle_style(state);
     canvas(
         |_, _, _| (),
         move |bounds, _, window, _| {
-            let vertices = marker_vertices(bounds, handle, knot_offset_x);
+            let vertices = marker_vertices(bounds, handle, knot_offset_x, knot_offset_y);
             for fill in [true, false] {
                 let mut path = if fill {
                     PathBuilder::fill()
@@ -127,6 +130,8 @@ pub(super) struct FadeDrag {
     handle: Handle,
     pointer: Point<Pixels>,
     precision: FadeDragPrecision,
+    vertical_unlocked: bool,
+    vertical_dy: f64,
     original: ClipFade,
     pub(super) preview: ClipFade,
     moved: bool,
@@ -157,12 +162,13 @@ impl EditorView {
                 let released = event
                     .downcast_ref::<MouseUpEvent>()
                     .filter(|event| event.button == MouseButton::Left);
-                let Some((position, snap_modifier, fine)) = moved
+                let Some((position, snap_modifier, fine, unlock_vertical)) = moved
                     .map(|event| {
                         (
                             event.position,
                             event.modifiers.platform,
                             event.modifiers.shift,
+                            event.modifiers.alt,
                         )
                     })
                     .or_else(|| {
@@ -171,6 +177,7 @@ impl EditorView {
                                 event.position,
                                 event.modifiers.platform,
                                 event.modifiers.shift,
+                                event.modifiers.alt,
                             )
                         })
                     })
@@ -185,7 +192,7 @@ impl EditorView {
                     if view.interaction.active_fade_drag.is_none() {
                         return;
                     }
-                    view.update_fade_gesture(position, snap_modifier, fine, cx);
+                    view.update_fade_gesture(position, snap_modifier, fine, unlock_vertical, cx);
                     if released.is_some() {
                         view.finish_fade_gesture(window, cx);
                     }
@@ -401,6 +408,7 @@ impl EditorView {
         position: Point<Pixels>,
         snap_modifier: bool,
         fine: bool,
+        unlock_vertical: bool,
         cx: &mut Context<Self>,
     ) {
         let Some(drag) = self.interaction.active_fade_drag.as_ref() else {
@@ -416,6 +424,7 @@ impl EditorView {
         if !raw_dx.is_finite() || !raw_dy.is_finite() || drag.lane.width <= 0.0 {
             return;
         }
+        let prev_dy = drag.precision.delta().1;
         let mut next_precision = drag.precision;
         let Some((dx, dy)) = next_precision.update(
             f64::from(f32::from(position.x)),
@@ -424,62 +433,80 @@ impl EditorView {
         ) else {
             return;
         };
+        let step_dy = dy - prev_dy;
+        let body_height =
+            f64::from((drag.lane.height - super::clip_name::CLIP_NAME_HEIGHT).max(8.0));
         let frame_delta = dx / f64::from(drag.lane.width) * drag.viewport.length as f64;
         let frames = frame_delta.round() as i128;
-        let bend = (dy * 2002.0
-            / f64::from((drag.lane.height - super::clip_name::CLIP_NAME_HEIGHT).max(8.0)))
-        .round()
-        .clamp(-2000.0, 2000.0) as i16;
+        let bend = (dy * 2002.0 / body_height).round().clamp(-2000.0, 2000.0) as i16;
         let lower_edge = match drag.handle {
             Handle::InBottom => Some(hex_project::TrimEdge::Left),
             Handle::OutBottom => Some(hex_project::TrimEdge::Right),
             _ => None,
         };
+        let mut next_vertical_unlocked = drag.vertical_unlocked;
+        let mut next_vertical_dy = drag.vertical_dy;
         let (next, preview_clip, trim_frame) = if let Some(edge) = lower_edge {
-            let Some(state) = self.state.as_ref() else {
-                return;
-            };
-            let Some(asset) = state.project.asset(drag.clip.asset()) else {
-                return;
-            };
-            // Delta is measured from the actual lower knot, including authored
-            // inward offsets. Zero horizontal displacement is a true no-op.
-            if frames == 0 {
-                (drag.original, None, None)
-            } else {
-                let endpoint = match edge {
-                    TrimEdge::Left => drag.clip.start() + drag.original.in_start(),
-                    TrimEdge::Right => {
-                        drag.clip.start() + drag.clip.duration() - drag.original.out_end_offset()
-                    }
-                };
-                let frame = i128::from(endpoint)
-                    .saturating_add(frames)
-                    .clamp(0, i128::from(u64::MAX)) as u64;
-                // Lower knots resize freely by default. Command opts into the
-                // configured grid; Off uses the ordinary modifier's adaptive grid.
-                let grid = if snap_modifier {
-                    match drag.snap_grid {
-                        grid if grid.is_off() => grid.toggled(),
-                        grid => grid,
-                    }
-                } else {
-                    super::musical_time::SnapGrid::Off
-                };
-                let Some(frame) =
-                    grid.snap_frame(&state.project, frame, drag.viewport, drag.lane.width)
+            if unlock_vertical || next_vertical_unlocked {
+                next_vertical_unlocked = true;
+                if unlock_vertical && step_dy.is_finite() {
+                    next_vertical_dy += step_dy;
+                }
+                let floor_delta = (-next_vertical_dy * 1000.0 / body_height)
+                    .round()
+                    .clamp(-1000.0, 1000.0) as i16;
+                let Some(next) = edited_bottom_floor(drag.original, drag.handle, floor_delta)
                 else {
                     return;
                 };
-                match drag.clip.preview_fade_edge_trim(
-                    edge,
-                    frame,
-                    asset.playback_frames(),
-                    state.project.tempo_map(),
-                ) {
-                    Ok(clip) if clip == *drag.clip => (drag.original, None, None),
-                    Ok(clip) => (clip.retained_fade(), Some(clip), Some(frame)),
-                    Err(_) => (drag.original, None, None),
+                (next, None, None)
+            } else {
+                let Some(state) = self.state.as_ref() else {
+                    return;
+                };
+                let Some(asset) = state.project.asset(drag.clip.asset()) else {
+                    return;
+                };
+                // Delta is measured from the actual lower knot, including authored
+                // inward offsets. Zero horizontal displacement is a true no-op.
+                if frames == 0 {
+                    (drag.original, None, None)
+                } else {
+                    let endpoint = match edge {
+                        TrimEdge::Left => drag.clip.start() + drag.original.in_start(),
+                        TrimEdge::Right => {
+                            drag.clip.start() + drag.clip.duration()
+                                - drag.original.out_end_offset()
+                        }
+                    };
+                    let frame = i128::from(endpoint)
+                        .saturating_add(frames)
+                        .clamp(0, i128::from(u64::MAX)) as u64;
+                    // Lower knots resize freely by default. Command opts into the
+                    // configured grid; Off uses the ordinary modifier's adaptive grid.
+                    let grid = if snap_modifier {
+                        match drag.snap_grid {
+                            grid if grid.is_off() => grid.toggled(),
+                            grid => grid,
+                        }
+                    } else {
+                        super::musical_time::SnapGrid::Off
+                    };
+                    let Some(frame) =
+                        grid.snap_frame(&state.project, frame, drag.viewport, drag.lane.width)
+                    else {
+                        return;
+                    };
+                    match drag.clip.preview_fade_edge_trim(
+                        edge,
+                        frame,
+                        asset.playback_frames(),
+                        state.project.tempo_map(),
+                    ) {
+                        Ok(clip) if clip == *drag.clip => (drag.original, None, None),
+                        Ok(clip) => (clip.retained_fade(), Some(clip), Some(frame)),
+                        Err(_) => (drag.original, None, None),
+                    }
                 }
             }
         } else {
@@ -510,6 +537,8 @@ impl EditorView {
         };
         if let Some(drag) = self.interaction.active_fade_drag.as_mut() {
             drag.precision = next_precision;
+            drag.vertical_unlocked = next_vertical_unlocked;
+            drag.vertical_dy = next_vertical_dy;
             drag.moved |= raw_dx.abs() >= 1.0 || raw_dy.abs() >= 1.0;
             drag.trim_frame = trim_frame;
             if drag.preview != next || drag.preview_clip != preview_clip {
@@ -702,15 +731,23 @@ impl EditorView {
             let curve_y = (name_height
                 + body_height * (1.0 - gain).clamp(vertical_inset, 1.0 - vertical_inset))
                 / lane.height.max(1.0);
-            let center_y = match handle {
-                Handle::InTop | Handle::OutTop => (name_height + 4.0) / lane.height,
-                Handle::InBottom | Handle::OutBottom => (lane.height - 4.0) / lane.height,
-                Handle::InCurve | Handle::OutCurve => curve_y,
+            let bottom_knot_y = name_height + body_height * (1.0 - gain.clamp(0.0, 1.0));
+            let min_y = name_height + 4.0;
+            let max_y = lane.height - 4.0;
+            let bottom_target_y = bottom_knot_y.clamp(min_y.min(max_y), max_y);
+            let (center_y, knot_offset_y) = match handle {
+                Handle::InTop | Handle::OutTop => ((name_height + 4.0) / lane.height, -4.0),
+                Handle::InBottom | Handle::OutBottom => (
+                    bottom_target_y / lane.height,
+                    bottom_knot_y - bottom_target_y,
+                ),
+                Handle::InCurve | Handle::OutCurve => (curve_y, 0.0),
             };
             positions.push((
                 handle,
                 gpui::point(target_x / pixel_width, center_y),
                 knot_x - target_x,
+                knot_offset_y,
             ));
         }
         Some(FadeControls {
@@ -744,7 +781,7 @@ impl EditorView {
         let width = (controls.lane.width
             * ((visible.1 - visible.0) as f32 / viewport.length as f32))
             .max(3.0);
-        controls.positions.iter().any(|(_, point, _)| {
+        controls.positions.iter().any(|(_, point, _, _)| {
             let center_x = left + point.x * width;
             let center_y = controls.lane.top + point.y * controls.lane.height;
             // Account for the clip's one-pixel border without reserving its body.
@@ -777,12 +814,12 @@ impl EditorView {
             && let Some(index) = controls
                 .positions
                 .iter()
-                .position(|(handle, _, _)| *handle == drag.handle)
+                .position(|(handle, _, _, _)| *handle == drag.handle)
         {
             let captured = controls.positions.remove(index);
             controls.positions.push(captured);
         }
-        for (handle, position, knot_offset_x) in controls.positions {
+        for (handle, position, knot_offset_x, knot_offset_y) in controls.positions {
             let clip_id = clip.id();
             let hover = Hover {
                 generation: self.project_generation,
@@ -810,6 +847,8 @@ impl EditorView {
                 handle,
                 pointer: gpui::point(px(0.0), px(0.0)),
                 precision: FadeDragPrecision::new(0.0, 0.0),
+                vertical_unlocked: false,
+                vertical_dy: 0.0,
                 original: local_fade,
                 preview: local_fade,
                 moved: false,
@@ -828,7 +867,12 @@ impl EditorView {
                     .h(px(8.0))
                     .top(relative(position.y))
                     .mt(px(-4.0))
-                    .children([handle_shape(handle, knot_offset_x, paint_state)])
+                    .children([handle_shape(
+                        handle,
+                        knot_offset_x,
+                        knot_offset_y,
+                        paint_state,
+                    )])
                     .cursor(gpui::CursorStyle::Arrow)
                     .on_hover(cx.listener(move |view, hovered: &bool, _, cx| {
                         if hover.generation != view.project_generation {
@@ -854,10 +898,23 @@ impl EditorView {
                             Handle::OutCurve if local_fade.ramp_is_curved(true) => {
                                 " · double click to straighten"
                             }
-                            Handle::InTop if local_fade.fade_in() > 0 => " · double click to reset",
-                            Handle::OutTop if local_fade.fade_out() > 0 => {
+                            Handle::InTop
+                                if local_fade.fade_in() > 0 || local_fade.in_floor() > 0 =>
+                            {
                                 " · double click to reset"
                             }
+                            Handle::OutTop
+                                if local_fade.fade_out() > 0 || local_fade.out_floor() > 0 =>
+                            {
+                                " · double click to reset"
+                            }
+                            Handle::InBottom if local_fade.in_floor() > 0 => {
+                                " · opt-drag for vertical · double click to reset"
+                            }
+                            Handle::OutBottom if local_fade.out_floor() > 0 => {
+                                " · opt-drag for vertical · double click to reset"
+                            }
+                            Handle::InBottom | Handle::OutBottom => " · opt-drag for vertical",
                             _ => "",
                         };
                         cx.new(|_| super::waveform::ClipTooltip {
@@ -902,6 +959,12 @@ impl EditorView {
                                     view.interaction.active_fade_drag = Some(FadeDrag {
                                         pointer: event.position,
                                         precision,
+                                        vertical_unlocked: event.modifiers.alt
+                                            && matches!(
+                                                handle,
+                                                Handle::InBottom | Handle::OutBottom
+                                            ),
+                                        vertical_dy: 0.0,
                                         preview: drag.original,
                                         moved: false,
                                         ..drag.clone()
@@ -997,19 +1060,29 @@ mod tests {
     fn endpoint_outline_touches_each_corner_inside_its_drag_target() {
         let bounds =
             gpui::Bounds::from_corners(point(px(10.0), px(20.0)), point(px(18.0), px(28.0)));
-        for (handle, offset, corner, vertex) in [
-            (Handle::InTop, -4.0, (10.5, 20.5), 0),
-            (Handle::OutTop, 4.0, (17.5, 20.5), 1),
-            (Handle::InBottom, -4.0, (10.5, 27.5), 3),
-            (Handle::OutBottom, 4.0, (17.5, 27.5), 2),
+        for (handle, offset_x, offset_y, corner, vertex) in [
+            (Handle::InTop, -4.0, -4.0, (10.5, 20.5), 0),
+            (Handle::OutTop, 4.0, -4.0, (17.5, 20.5), 1),
+            (Handle::InBottom, -4.0, 4.0, (10.5, 27.5), 3),
+            (Handle::OutBottom, 4.0, 4.0, (17.5, 27.5), 2),
         ] {
-            assert_eq!(marker_vertices(bounds, handle, offset)[vertex], corner);
+            assert_eq!(
+                marker_vertices(bounds, handle, offset_x, offset_y)[vertex],
+                corner
+            );
         }
-        let [left, right, ..] = marker_vertices(bounds, Handle::InTop, 0.0);
+        let [left, right, ..] = marker_vertices(bounds, Handle::InTop, 0.0, -4.0);
         assert_eq!(
             (left.0 + right.0) / 2.0,
             14.0,
             "interior knot stays centered"
+        );
+        // Lifted interior bottom handle centers vertically inside its hit box.
+        let [top_left, _, bottom_right, _] = marker_vertices(bounds, Handle::InBottom, -4.0, 0.0);
+        assert_eq!(
+            (top_left.1 + bottom_right.1) / 2.0,
+            24.0,
+            "lifted bottom handle stays vertically centered on its curve knot"
         );
     }
 

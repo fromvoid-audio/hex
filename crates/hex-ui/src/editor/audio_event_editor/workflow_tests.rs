@@ -1901,6 +1901,7 @@ fn event_fade_escape_blur_stale_and_nonfinite_capture_never_commit(cx: &mut Test
                         point(px(f32::NAN), target.y),
                         false,
                         false,
+                        false,
                         window,
                         cx
                     ));
@@ -2578,6 +2579,7 @@ fn event_fade_lower_pointer_extremes_clamp_and_recover_without_canonical_edits(
             editor.update(cx, |v, cx| {
                 assert!(v.update_audio_event_fade_pointer(
                     point(px(x), down.y),
+                    false,
                     false,
                     false,
                     window,
@@ -3919,4 +3921,66 @@ fn event_fade_adaptive_curve_samples_resolve_short_curved_fade_on_long_event() {
             .all(|w| w[0].0 < w[1].0 && w[0].1 <= w[1].1),
         "adaptive ramp samples must be strictly ordered in x and monotonic in gain"
     );
+}
+
+#[gpui::test]
+fn opt_drag_unlocks_event_bottom_fade_handle_vertically_without_trimming(cx: &mut TestAppContext) {
+    let (_files, mut visual, editor, clip) = open(cx);
+    focus_events(&mut visual);
+    fade_key(&mut visual, true);
+    let original_event = editor.read_with(&visual, |v, _| {
+        v.state
+            .as_ref()
+            .unwrap()
+            .project
+            .clip(clip)
+            .unwrap()
+            .audio_events()
+            .events[0]
+    });
+    let down = visual
+        .debug_bounds("audio-event-fade-in-bottom-1")
+        .expect("event bottom fade-in handle")
+        .center();
+    let opt = Modifiers {
+        alt: true,
+        ..Modifiers::default()
+    };
+    visual.simulate_mouse_down(down, MouseButton::Left, opt);
+    let dragged = point(down.x + px(40.0), down.y - px(24.0));
+    visual.simulate_mouse_move(dragged, MouseButton::Left, opt);
+    visual.run_until_parked();
+    let lifted_y = visual
+        .debug_bounds("audio-event-fade-in-bottom-1")
+        .expect("lifted event bottom fade-in handle")
+        .center()
+        .y;
+    assert!(
+        lifted_y < down.y - px(5.0),
+        "opt-drag should lift event bottom fade handle vertically: before={:?}, after={:?}",
+        down.y,
+        lifted_y
+    );
+    // Release Opt slightly before mouse-up; event edge must remain untrimmed and floor committed.
+    visual.simulate_mouse_up(dragged, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |v, _| {
+        let updated = v
+            .state
+            .as_ref()
+            .unwrap()
+            .project
+            .clip(clip)
+            .unwrap()
+            .audio_events()
+            .events[0];
+        assert_eq!(
+            (updated.start, updated.end),
+            (original_event.start, original_event.end),
+            "opt-drag vertical unlock must not trim event bounds"
+        );
+        let fade = updated.fade.expect("committed event floor fade").shape();
+        assert!(fade.in_floor() > 0);
+    });
 }
