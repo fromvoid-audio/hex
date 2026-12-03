@@ -572,6 +572,7 @@ impl SessionPlayback {
                 pending: None,
                 current_incarnation: 0,
                 current_first_frame: false,
+                retired_browser_start: None,
                 audio_release: None,
             });
         }

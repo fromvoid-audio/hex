@@ -73,7 +73,7 @@ impl SessionPlayback {
             let audition = self
                 .browser_audition
                 .voices
-                .for_track(self.route_scratch[index].id);
+                .for_track(&self.route_scratch[index]);
             let live_target = self.computer_keyboard.as_ref().is_some_and(|keyboard| {
                 !keyboard.is_source_input() && keyboard.track() == self.route_scratch[index].id
             }) || self.source_input_receiver() == Some(index)

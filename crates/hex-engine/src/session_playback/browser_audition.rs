@@ -1,7 +1,7 @@
 //! One resident browser-triggered clip. The immutable clip and its PCM stay
 //! with the prepared revision. Only source timing moves onto the performance
 //! clock, so an Arrangement loop or late publication cannot shorten the read.
-use super::SessionPlayback;
+use super::{SessionPlayback, TrackRoute};
 use crate::{Clip, Frame, Invalid, MediaPages, Project, Track, playback::BrowserAuditionTiming};
 use hex_project::TrackId;
 
@@ -24,14 +24,23 @@ struct Voice {
 #[derive(Clone, Copy, Default)]
 pub(super) struct Voices {
     active: Option<Voice>,
-    retired: Option<Voice>,
+    retired_start: Option<u64>,
+}
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct VoiceState {
+    active: Option<Voice>,
+    // Retired occurrences belong to their track routes. They all expire on
+    // loop wrap; this limit restores the ordinary render path on a linear pass.
+    retired_until: u64,
+    retired_pass: u64,
 }
 
 #[derive(Default)]
 pub(super) struct BrowserAudition {
     pending: Option<Pending>,
     output_epoch: u64,
-    pub(super) voices: Voices,
+    pub(super) voices: VoiceState,
 }
 
 impl BrowserAudition {
@@ -74,35 +83,46 @@ impl SessionPlayback {
         }
         let project = self.revision.arrangement();
         let old = previous.revision.arrangement();
-        let retain = |voice: Voice| {
-            let clip = audition_clip(project, voice.track, voice.start)?;
+        let prior = previous.browser_audition.voices;
+        let mut voices = VoiceState {
+            retired_pass: self.arrangement_loop_pass,
+            ..Default::default()
+        };
+        if !prior.is_empty() || self.browser_audition.voices.retired_until != 0 {
+            for route in &mut self.routes {
+                route.retired_browser_start = None;
+            }
+        }
+        if prior.retired_until > previous.arrangement_frame
+            && prior.retired_pass == self.arrangement_loop_pass
+        {
+            for (route, old_track) in previous.routes.iter().zip(old.tracks()) {
+                let Some(start) = route.retired_browser_start else {
+                    continue;
+                };
+                let Some(original) = clip_at(old_track, start) else {
+                    continue;
+                };
+                if !(start..original.end).contains(&previous.arrangement_frame) {
+                    continue;
+                }
+                if let Some((index, clip)) = retained_clip(project, route.id, start, original)
+                    && let Some(target) = self.routes.get_mut(index)
+                {
+                    voices.retire(target, start, clip.end, self.arrangement_frame);
+                }
+            }
+        }
+        voices.active = prior.active.and_then(|mut voice| {
             let original = audition_clip(old, voice.track, voice.start)?;
-            let same_source = clip
-                .audio
-                .as_ref()?
-                .shares_pcm_with(original.audio.as_ref()?)
-                && clip.source_offset == original.source_offset;
-            same_source.then_some(Voice {
-                end: clip.end,
-                ..voice
-            })
-        };
-        let mut voices = Voices {
-            active: previous
-                .browser_audition
-                .voices
-                .active
-                .and_then(retain)
-                .and_then(|mut voice| {
-                    // A trim changes the sounding gate. A voice held only to suppress
-                    // an already monitored occurrence must never be relaunched.
-                    if self.performance_frame < voice.finish {
-                        voice.finish = voice.launch.checked_add(voice.end - voice.start)?;
-                    }
-                    Some(voice)
-                }),
-            retired: previous.browser_audition.voices.retired.and_then(retain),
-        };
+            let (_, clip) = retained_clip(project, voice.track, voice.start, original)?;
+            voice.end = clip.end;
+            // Editing a sounding gate cannot restart an already finished audition.
+            if self.performance_frame < voice.finish {
+                voice.finish = voice.launch.checked_add(voice.end - voice.start)?;
+            }
+            Some(voice)
+        });
         if let Some(pending) = &self.browser_audition.pending
             && pending.timing.transport_epoch != 0
             && pending.timing.transport_epoch == self.browser_audition.output_epoch
@@ -137,13 +157,14 @@ impl SessionPlayback {
             if let Some(launch) = delay.and_then(|delay| self.performance_frame.checked_add(delay))
                 && let Some(finish) = launch.checked_add(clip.end - clip.start)
             {
-                voices.retired = voices
-                    .active
-                    .filter(|old| (old.track, old.start) != (pending.track, pending.start))
-                    .map(|old| Voice {
-                        finish: self.performance_frame,
-                        ..old
-                    });
+                if let Some(old) = voices.active
+                    && (old.track, old.start) != (pending.track, pending.start)
+                    && let Some(index) = track_index(project, old.track)
+                    && let Some(route) = self.routes.get_mut(index)
+                    && old.pass == self.arrangement_loop_pass
+                {
+                    voices.retire(route, old.start, old.end, self.arrangement_frame);
+                }
                 voices.active = Some(Voice {
                     track: pending.track,
                     start: clip.start,
@@ -158,42 +179,62 @@ impl SessionPlayback {
     }
 }
 
-impl Voices {
+impl VoiceState {
+    fn retire(&mut self, route: &mut TrackRoute, start: u64, end: u64, arrangement: u64) {
+        // Arrangement clips cannot overlap on one track, so one slot per
+        // route covers every replaced occurrence still crossing the playhead.
+        if (start..end).contains(&arrangement) {
+            route.retired_browser_start = Some(start);
+            self.retired_until = self.retired_until.max(end);
+        }
+    }
+
     pub(super) fn settle(&mut self, performance: u64, arrangement: u64, pass: u64) {
-        for slot in [&mut self.active, &mut self.retired] {
-            if let Some(voice) = slot {
-                if performance >= voice.finish
-                    && (pass != voice.pass || !(voice.start..voice.end).contains(&arrangement))
-                {
-                    *slot = None;
-                } else {
-                    voice.pass = pass;
-                }
+        if let Some(voice) = &mut self.active {
+            if performance >= voice.finish
+                && (pass != voice.pass || !(voice.start..voice.end).contains(&arrangement))
+            {
+                self.active = None;
+            } else {
+                voice.pass = pass;
             }
+        }
+        if pass != self.retired_pass || arrangement >= self.retired_until {
+            self.retired_until = 0;
         }
     }
 
     /// Re-evaluate authored-clip suppression as soon as a voice finishes.
     /// The caller already ends each block at the next Arrangement loop wrap.
-    pub(super) fn block_span(self, performance: u64, mut frames: usize) -> usize {
-        for voice in [self.active, self.retired].into_iter().flatten() {
-            if voice.finish > performance {
-                let remaining = usize::try_from(voice.finish - performance).unwrap_or(usize::MAX);
-                frames = frames.min(remaining);
-            }
+    pub(super) fn block_span(self, performance: u64, frames: usize) -> usize {
+        if let Some(voice) = self.active
+            && voice.finish > performance
+        {
+            frames.min(usize::try_from(voice.finish - performance).unwrap_or(usize::MAX))
+        } else {
+            frames
         }
-        frames
     }
 
-    pub(super) fn for_track(self, track: TrackId) -> Self {
-        Self {
-            active: self.active.filter(|voice| voice.track == track),
-            retired: self.retired.filter(|voice| voice.track == track),
+    pub(super) fn for_track(self, route: &TrackRoute) -> Voices {
+        Voices {
+            active: self.active.filter(|voice| voice.track == route.id),
+            retired_start: if self.retired_until != 0 {
+                route.retired_browser_start
+            } else {
+                None
+            },
         }
     }
 
     pub(super) fn is_empty(self) -> bool {
-        self.active.is_none() && self.retired.is_none()
+        self.active.is_none() && self.retired_until == 0
+    }
+}
+
+impl Voices {
+    pub(super) fn is_empty(self) -> bool {
+        self.active.is_none() && self.retired_start.is_none()
     }
 
     /// Replace the authored occurrence only in the live render. The caller
@@ -211,10 +252,7 @@ impl Voices {
             arrangement,
             output,
             pages,
-            [
-                self.active.map(|voice| voice.start),
-                self.retired.map(|voice| voice.start),
-            ],
+            [self.active.map(|voice| voice.start), self.retired_start],
         )?;
         if let Some(fade) = fade {
             fade.apply(arrangement, output);
@@ -253,13 +291,33 @@ impl Voices {
 }
 
 fn audition_clip(project: &Project, track: TrackId, start: u64) -> Option<&Clip> {
-    clip_at(
-        project
+    clip_at(project.tracks().get(track_index(project, track)?)?, start)
+}
+
+fn track_index(project: &Project, track: TrackId) -> Option<usize> {
+    match &project.signal_graph {
+        Some(graph) => graph.track_index(track),
+        None => project
             .tracks()
             .iter()
-            .find(|row| row.canonical_track_id() == Some(track))?,
-        start,
-    )
+            .position(|row| row.canonical_track_id() == Some(track)),
+    }
+}
+
+fn retained_clip<'a>(
+    project: &'a Project,
+    track: TrackId,
+    start: u64,
+    original: &Clip,
+) -> Option<(usize, &'a Clip)> {
+    let index = track_index(project, track)?;
+    let clip = clip_at(project.tracks().get(index)?, start)?;
+    (clip.source_offset == original.source_offset
+        && clip
+            .audio
+            .as_ref()?
+            .shares_pcm_with(original.audio.as_ref()?))
+    .then_some((index, clip))
 }
 
 fn clip_at(track: &Track, start: u64) -> Option<&Clip> {
