@@ -111,6 +111,13 @@ impl EditorView {
         self.interaction.time_selection_project_scope = false;
     }
 
+    /// Place the Arrangement edit cursor from an automation-mode lane click
+    /// without clearing retained background clip or time selections.
+    pub(in crate::editor) fn place_automation_edit_cursor(&mut self, frame: u64) {
+        self.set_point_cursor(None, frame);
+        self.interaction.edit_cursor_in_selected_clip = None;
+    }
+
     /// A held or released drag only paints a point. Commit its placement in
     /// the same receive as the canonical destination, so refusal or Escape
     /// naturally restores the original cursor. A later choice or lock wins.

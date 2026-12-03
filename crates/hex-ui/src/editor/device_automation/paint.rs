@@ -835,6 +835,8 @@ impl EditorView {
             let Some(beat) = pointer_beat(&state.project, grid, viewport, rect, pos[0]) else {
                 return false;
             };
+            let cursor_frame = state.project.tempo_map().beat_to_frame(beat).ok();
+            let base_cursor = self.interaction.edit_cursor;
             if !self.capture_device_automation_pointer(target, window, cx) {
                 return false;
             }
@@ -850,9 +852,13 @@ impl EditorView {
                 anchor: beat,
                 base: previous,
                 base_range: previous_range,
+                base_cursor,
                 viewport,
                 rect,
             });
+            if let Some(frame) = cursor_frame {
+                self.place_automation_edit_cursor(frame);
+            }
         }
         self.gain_lane.selected = None;
         self.focus.focus(window);
@@ -920,6 +926,7 @@ impl EditorView {
                     {
                         lanes.selected = marquee.base;
                         lanes.range = marquee.base_range;
+                        view.interaction.edit_cursor = marquee.base_cursor;
                         changed = true;
                     }
                     if changed {
@@ -997,8 +1004,12 @@ impl EditorView {
             start: marquee.anchor.min(current),
             end: marquee.anchor.max(current),
         };
+        let cursor_frame = state.project.tempo_map().beat_to_frame(range.start).ok();
         lanes.range = Some(range);
         lanes.selected = range.selection(lanes.points_ref(&state.project, range.target));
+        if let Some(frame) = cursor_frame {
+            self.place_automation_edit_cursor(frame);
+        }
     }
 
     /// Moves the pressed point to the pointer and the rest of its group by the

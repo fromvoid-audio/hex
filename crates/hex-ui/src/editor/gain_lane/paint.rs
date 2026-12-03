@@ -484,13 +484,33 @@ fn plot(
                                     view.gain_lane.error = None;
                                 }
                             }
-                            view.start_gain_pointer(
+                            let started = view.start_gain_pointer(
                                 &state,
                                 viewport,
                                 rect,
                                 [f32::from(event.position.x), f32::from(event.position.y)],
                                 event.modifiers,
-                            )
+                            );
+                            if started && inline && view.gain_lane.marquee.is_some() {
+                                let grid = view
+                                    .snap_grid
+                                    .with_platform_modifier(event.modifiers.platform);
+                                if let Some(frame) = super::super::seek::pointer_to_frame(
+                                    f32::from(event.position.x),
+                                    rect[0],
+                                    rect[2],
+                                    viewport,
+                                )
+                                .and_then(|raw| state.project.tempo_map().frame_to_beat(raw).ok())
+                                .and_then(|beat| {
+                                    grid.snap_beat(&state.project, beat, viewport, rect[2])
+                                })
+                                .and_then(|beat| state.project.tempo_map().beat_to_frame(beat).ok())
+                                {
+                                    view.place_automation_edit_cursor(frame);
+                                }
+                            }
+                            started
                         });
                         if accepted {
                             cx.stop_propagation();
