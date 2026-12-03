@@ -1,3 +1,4 @@
+use crate::text_utf16::{byte_offset_to_utf16, range_bytes_to_utf16, range_utf16_to_bytes};
 use crate::{ControlStyle, numeric_control::NumericControl};
 use gpui::{
     App, Bounds, Context, Element, ElementId, ElementInputHandler, Entity, EntityInputHandler,
@@ -415,32 +416,6 @@ fn selection_tint(style: ControlStyle) -> u32 {
     (blend(style.accent, style.surface, 16) << 16)
         | (blend(style.accent, style.surface, 8) << 8)
         | blend(style.accent, style.surface, 0)
-}
-
-fn range_utf16_to_bytes(text: &str, range: Range<usize>) -> Range<usize> {
-    utf16_to_byte(text, range.start)..utf16_to_byte(text, range.end)
-}
-
-fn range_bytes_to_utf16(text: &str, range: Range<usize>) -> Range<usize> {
-    byte_offset_to_utf16(text, range.start)..byte_offset_to_utf16(text, range.end)
-}
-
-fn utf16_to_byte(text: &str, offset: usize) -> usize {
-    let mut units = 0;
-    for (index, character) in text.char_indices() {
-        if units >= offset {
-            return index;
-        }
-        units += character.len_utf16();
-    }
-    text.len()
-}
-
-fn byte_offset_to_utf16(text: &str, offset: usize) -> usize {
-    text.char_indices()
-        .take_while(|(index, _)| *index < offset)
-        .map(|(_, character)| character.len_utf16())
-        .sum()
 }
 
 #[cfg(test)]
