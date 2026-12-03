@@ -214,13 +214,7 @@ fn start_with(
                                 }
                                 Err(error) => {
                                     let reason = error.to_string();
-                                    if let Ok(items) = outbox.list_pending()
-                                        && let Some(item) = items.iter().find(|item| {
-                                            item.envelope.request_id == redacted.request_id
-                                        })
-                                    {
-                                        let _ = outbox.record_failure(item, &reason);
-                                    }
+                                    let _ = outbox.record_failure(&redacted.request_id, &reason);
                                     worker.publish(ReportStatus::QueuedOffline {
                                         id: req.id,
                                         reason,
@@ -391,6 +385,7 @@ mod tests {
             .list_pending()
             .unwrap();
         assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].attempts, 1);
         assert!(!pending[0].envelope.user_summary.contains("/Users/alice"));
         assert!(!pending[0].envelope.digest_text.contains("plsr_secret123"));
 
