@@ -1,7 +1,7 @@
 //! Read-only replacement accents for already validated event previews. Positions
 //! stay in the retained root clock until the view projects visible intersections.
-//! At most four endpoints per admitted event plus one destination interval; reuse
-//! Arrangement's scalar sweep rather than comparing every pair of events.
+//! Canonical event intervals are ordered and disjoint. Only occupied spans
+//! intersecting the single replacement destination contribute an accent.
 use hex_project::{AudioEventEdit, AudioEvents};
 
 pub(super) fn replacement_spans(
@@ -53,31 +53,72 @@ pub(super) fn replacement_spans(
     let Some((start, end)) = target.filter(|(a, b)| a < b) else {
         return Vec::new();
     };
-    let mut endpoints = Vec::with_capacity(events.events.len() * 4 + 2);
-    endpoints.extend([(start, 1, 0), (end, -1, 0)]);
-    for event in &events.events {
+    let mut spans: Vec<(u64, u64)> = Vec::new();
+    let mut include = |a: u64, b: u64| {
+        if a >= b {
+            return;
+        }
+        if let Some(last) = spans.last_mut()
+            && last.1 == a
+        {
+            last.1 = b;
+        } else {
+            spans.push((a, b));
+        }
+    };
+    let first = events.events.partition_point(|event| event.end <= start);
+    for event in events.events[first..]
+        .iter()
+        .take_while(|event| event.start < end)
+    {
         if excluded_id == Some(event.id) {
             continue;
         }
-        let mut victim = |a: u64, b: u64| {
-            if a < b {
-                endpoints.extend([(a, 0, 1), (b, 0, -1)]);
-            }
-        };
-        if let Some((a, b)) = excluded_range {
-            victim(event.start, event.end.min(a));
-            victim(event.start.max(b), event.end);
+        let a = event.start.max(start);
+        let b = event.end.min(end);
+        if let Some((cut_start, cut_end)) = excluded_range {
+            include(a, b.min(cut_start));
+            include(a.max(cut_end), b);
         } else {
-            victim(event.start, event.end);
+            include(a, b);
         }
     }
-    super::super::tracks::group_overlap_spans(endpoints)
+    spans
 }
 
 #[cfg(all(test, not(feature = "ui-test-support")))]
 mod tests {
     use super::*;
     use hex_project::AudioEvent;
+
+    #[test]
+    fn adjoining_victims_merge_but_the_range_move_source_stays_excluded() {
+        let mut events = AudioEvents::identity(12);
+        let original = events.events[0];
+        events.events = [0, 4, 8]
+            .into_iter()
+            .map(|start| AudioEvent {
+                id: start + 1,
+                start,
+                end: start + 4,
+                ..original
+            })
+            .collect();
+        events.next_id = 10;
+        events.validate(12).unwrap();
+        let paste = AudioEventEdit::Paste {
+            at: 2,
+            length: 8,
+            events: vec![],
+        };
+        assert_eq!(replacement_spans(&events, &paste), [(2, 10)]);
+        let moved = AudioEventEdit::MoveRange {
+            start: 3,
+            end: 9,
+            destination: 0,
+        };
+        assert_eq!(replacement_spans(&events, &moved), [(0, 3)]);
+    }
 
     #[test]
     fn replacement_accents_follow_occupied_victims_and_range_overwrite_semantics() {
