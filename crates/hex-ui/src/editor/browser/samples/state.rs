@@ -58,6 +58,7 @@ struct FolderCache {
 
 #[derive(Default)]
 pub(in crate::editor::browser) struct SampleBrowser {
+    pub(super) writes: super::persistence::CatalogWrites,
     pub(in crate::editor::browser) catalog: SampleCatalog,
     /// Configured roots the last completed scan found missing.
     pub(in crate::editor::browser) missing_roots: BTreeSet<PathBuf>,

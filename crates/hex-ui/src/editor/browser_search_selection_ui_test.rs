@@ -600,6 +600,51 @@ fn search_invalidated_pair_drag(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn same_root_scan_cannot_discard_a_tag_edited_while_it_waits_to_save(cx: &mut TestAppContext) {
+    use hex_library::catalog::SampleCatalog;
+    use std::sync::atomic::Ordering;
+
+    let (handle, editor, directory, samples) = toggle_fixture(cx);
+    let sample = samples.join("loop.wav");
+    let database = directory.root().join("config/browser.samples-v1.db");
+    let gate = directory.gate_next_catalog_save();
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+    assert!(gate.reached.load(Ordering::Acquire));
+
+    editor.update(&mut visual, |view, cx| {
+        assert!(view.add_sample_tag(&sample, "favorite", cx).unwrap());
+    });
+    visual.run_until_parked();
+    let has_tag = |catalog: &SampleCatalog| {
+        catalog
+            .tags_for(&sample)
+            .is_some_and(|tags| tags.contains("favorite"))
+    };
+    assert!(has_tag(&SampleCatalog::load(&database).unwrap()));
+    gate.release();
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert!(
+            has_tag(&view.browser.samples.catalog),
+            "stale scan reverted the visible edit"
+        );
+        assert!(
+            view.browser
+                .samples
+                .catalog
+                .entries()
+                .iter()
+                .any(|entry| entry.path == sample)
+        );
+    });
+    assert!(
+        has_tag(&SampleCatalog::load(&database).unwrap()),
+        "stale scan replaced the saved edit"
+    );
+}
+
+#[gpui::test]
 fn toggle_fixture_same_root_retains_actual_catalog_job_after_view_and_caller_drop(
     cx: &mut TestAppContext,
 ) {
