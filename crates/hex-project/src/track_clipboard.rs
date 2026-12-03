@@ -24,6 +24,7 @@ pub struct TrackClipboard {
     audio: Vec<AudioFeed>,
     midi: Vec<MidiRoute>,
     outputs: Vec<crate::DeviceOutputRoute>,
+    external_outputs: Vec<crate::DeviceOutputRoute>,
     sidechains: BTreeMap<DeviceId, TrackId>,
     external_sidechains: Vec<crate::SidechainRoute>,
 }
@@ -115,21 +116,26 @@ impl Project {
                     .ok_or(Invalid("copied track references missing media"))
             })
             .collect::<Result<_, _>>()?;
-        let outputs = if self.device_output_routes().is_empty() {
-            Vec::new()
-        } else {
+        let mut outputs = Vec::new();
+        let mut external_outputs = Vec::new();
+        if !self.device_output_routes().is_empty() {
             let devices: std::collections::BTreeSet<_> = tracks
                 .iter()
                 .flat_map(|track| track.devices().iter().chain(track.instrument()))
                 .map(|device| device.id())
                 .collect();
-            self.device_output_routes()
-                .iter()
-                .filter(|route| devices.contains(&route.device))
-                .copied()
-                .collect()
-        };
+            for route in self.device_output_routes() {
+                if devices.contains(&route.device) {
+                    outputs.push(*route);
+                } else if let crate::DeviceOutputDestination::Track(id) = route.destination
+                    && ids.contains(&id)
+                {
+                    external_outputs.push(*route);
+                }
+            }
+        }
         Ok(TrackClipboard {
+            external_outputs,
             outputs,
             tempo: Arc::clone(&self.tempo_map),
             tracks,
@@ -373,6 +379,28 @@ pub(crate) fn paste(
     }
     for (device, bus, dest) in outputs {
         project.set_device_output_route(device, bus, Some(dest))?;
+    }
+    // A cut deletes a bus routed into the removed destination. Restore it
+    // only if the surviving device hasn't been rerouted since capture.
+    for route in &clipboard.external_outputs {
+        let crate::DeviceOutputDestination::Track(old) = route.destination else {
+            continue;
+        };
+        if project.track(old).is_none()
+            && project.device_output_source_owner(route.device).is_ok()
+            && project
+                .device_output_routes()
+                .binary_search_by_key(&(route.device, route.bus_index), |r| {
+                    (r.device, r.bus_index)
+                })
+                .is_err()
+        {
+            project.set_device_output_route(
+                route.device,
+                route.bus_index,
+                Some(crate::DeviceOutputDestination::Track(mapped(old))),
+            )?;
+        }
     }
     for (device, key) in sidechains {
         project.set_sidechain(device, Some(key))?;
