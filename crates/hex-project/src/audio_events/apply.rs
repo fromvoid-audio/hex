@@ -15,8 +15,10 @@ impl Clip {
     }
     /// Borrow an existing complete sequence. Cropped views own their virtual boundary fragments.
     pub fn editable_audio_events_view(&self) -> Result<Cow<'_, AudioEvents>, Invalid> {
-        let root = self.audio_event_root();
         let events = self.audio_events_view();
+        let Some(root) = self.audio_edit() else {
+            return Ok(events);
+        };
         if root.view_start == 0 && root.view_end == root.domain.clock.length() {
             return Ok(events);
         }
@@ -37,7 +39,7 @@ impl Clip {
         operation: AudioEventEdit,
     ) -> Result<AudioEvents, Invalid> {
         let root = self.audio_event_root();
-        self.editable_audio_events()?
+        self.editable_audio_events_view()?
             .edited_in_root(operation, &root)
     }
     /// The implicit initial event keeps legacy clips allocation-free until edited.
@@ -84,7 +86,7 @@ pub(crate) fn apply(
         .audio_edit()
         .cloned()
         .unwrap_or_else(|| AudioClipEdit::capture(original));
-    let events = original.editable_audio_events()?;
+    let events = original.editable_audio_events_view()?;
     let retained_source = match &operation {
         AudioEventEdit::SetRetainedActive { source, .. } => Some(*source),
         AudioEventEdit::SetRetainedPathActive { sources, .. }
@@ -96,7 +98,7 @@ pub(crate) fn apply(
         _ => None,
     };
     let next = events.edited_in_root(operation, &edit)?;
-    if next == events {
+    if next == *events {
         return Ok(());
     }
     let changed_source = retained_source.or_else(|| {
