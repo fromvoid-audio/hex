@@ -171,6 +171,9 @@ impl ResolvedInputGrid {
         if let Some(visible) = &self.visible
             && (visible.start..visible.end).contains(&tempo.beat_to_frame(candidate)?)
         {
+            if let [only] = visible.beats.as_slice() {
+                return Ok(*only);
+            }
             let upper = visible.beats.partition_point(|landmark| *landmark < beat);
             let start = upper.saturating_sub(1);
             let end = (upper + 1).min(visible.beats.len());
