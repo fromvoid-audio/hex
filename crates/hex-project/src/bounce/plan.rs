@@ -80,6 +80,15 @@ impl Project {
         let mut start = u64::MAX;
         let mut end = 0;
         for track in children {
+            if let Some(freeze) = track.frozen() {
+                let last = freeze
+                    .start
+                    .checked_add(freeze.duration)
+                    .ok_or(Invalid("frozen track render interval overflow"))?;
+                start = start.min(freeze.start);
+                end = end.max(last);
+                continue;
+            }
             for clip in track.clips().iter().filter(|clip| clip.active()) {
                 let last = clip
                     .start()
@@ -96,7 +105,7 @@ impl Project {
                 clips.push(clip.id());
             }
         }
-        if clips.is_empty() {
+        if start == u64::MAX {
             return Err(Invalid(
                 "group has no active arrangement material to bounce",
             ));
