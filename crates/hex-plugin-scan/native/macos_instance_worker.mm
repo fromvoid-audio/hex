@@ -683,8 +683,8 @@ int main(int argc,char** argv) {
                 ~WakePipe() { close(); }
             } wake_pipe;
             if(!wake_pipe.open()) { failure=HostControl;throw Refusal{}; }
-            std::atomic<uint64_t> blocks_atomic{0},frames_atomic{0};
-            std::atomic<uint64_t> live_graph{config->binding[2]},live_epoch{config->binding[3]};
+            std::atomic<uint64_t> blocks_atomic{0};
+            wire::LiveBinding live_binding{config->binding[2],config->binding[3]};
             uint64_t audio_edit_query_operation=0,audio_page_operation=0,audio_live_operation=0;
             uint64_t control_edit_query_operation=0,control_page_operation=0,control_live_operation=0;
             std::atomic<bool> parameter_feedback_pending{false};
@@ -698,11 +698,18 @@ int main(int argc,char** argv) {
                 std::array<CompletedEdit,hex_instance::HOST_EDIT_COUNT> batch{};
                 const size_t count=completed_edits_ring.drain(batch);
                 const uint64_t stamped_blocks=reply_fd==control_channel?blocks_atomic.load(std::memory_order_acquire):reply_blocks;
-                const uint64_t stamped_frames=reply_fd==control_channel?frames_atomic.load(std::memory_order_acquire):reply_frames;
-                if(reply_fd==control_channel && stamped_blocks<packet.request_sequence) return false;
+                if(reply_fd==control_channel && (stamped_blocks<packet.request_sequence || !reply_config.maximum ||
+                    stamped_blocks>std::numeric_limits<uint64_t>::max()/reply_config.maximum)) return false;
+                const uint64_t stamped_frames=reply_fd==control_channel
+                    ? stamped_blocks*static_cast<uint64_t>(reply_config.maximum)
+                    : reply_frames;
                 wire::Bytes body;reply_config.stamp(body);wire::number(body,stamped_blocks,8);wire::number(body,stamped_frames,8);
+                auto pending=instance.pending_parameter_edits();
                 const auto ready=instance.ready_parameter_edits();
-                const auto pending=instance.pending_parameter_edits();
+                if(reply_fd==control_channel) {
+                    if(pending<ready) pending=ready;
+                    if(pending>hex_instance::HOST_REQUEST_COUNT) pending=hex_instance::HOST_REQUEST_COUNT;
+                }
                 wire::number(body,packet.capture_operation,8);wire::number(body,pending,2);wire::number(body,ready,2);wire::number(body,count,2);
                 for(size_t n=0;n<count;++n) {
                     const auto& record=batch[n];const auto& value=record.edit;
@@ -1188,7 +1195,7 @@ int main(int argc,char** argv) {
                         }
                         worker_in_poll.store(false,std::memory_order_release);
                         const auto* active_shm=shm_ring.active()?&shm_ring:nullptr;
-                        const auto received=packet.read(channel,*config,blocks,frames,true,nullptr,nullptr,active_shm);
+                        const auto received=packet.read(channel,*config,blocks,frames,true,nullptr,active_shm);
                         if(received==2 || received==3) { deadline.end_stream(); deadline.leave(); }
                         if(worker_failure.load()) break;
                         // A late End is not DSP work. Retire its pending
@@ -1556,14 +1563,13 @@ int main(int argc,char** argv) {
                         }
                         for(size_t n=0;n<applying_edit_count;++n) complete_edit(applying_edits[n]);
                         flush_pending_feedback_to_main();
+                        blocks_atomic.store(blocks+1,std::memory_order_release);
                         if(!packet.write(channel,active_shm)) { worker_failure.store(Cancelled);break; }
                         deadline.pcm_replied();
 #if defined(HEX_ORIGINAL_SLICE_CLOCK_OBSERVATION)
                         slice_clock.replied(blocks);
 #endif
                         ++blocks;frames+=packet.frames;
-                        blocks_atomic.store(blocks,std::memory_order_release);
-                        frames_atomic.store(frames,std::memory_order_release);
                         pcm_since_main_pump.store(true,std::memory_order_relaxed);
                         if(trace_messages) {
                             diagnostic_pcm_blocks.store(blocks,std::memory_order_relaxed);
@@ -1605,9 +1611,9 @@ int main(int argc,char** argv) {
                     if(!control_packet) { control_failure(HostControl); return; }
                     wire::Config control_config=*config;
                     while(!done.load(std::memory_order_acquire)) {
-                        const auto received=control_packet->read(control_channel,control_config,0,0,false,&live_graph,&live_epoch);
-                        control_config.binding[2]=live_graph.load(std::memory_order_acquire);
-                        control_config.binding[3]=live_epoch.load(std::memory_order_acquire);
+                        const auto received=control_packet->read(control_channel,control_config,0,0,false,&live_binding);
+                        control_config.binding[2]=control_packet->request_graph;
+                        control_config.binding[3]=control_packet->request_epoch;
                         if(received==0) break;
                         const bool pending_page_fail=received==11 && page_stage.load(std::memory_order_acquire)==PageFailed;
                         const bool pending_live_fail=received==7 && live_stage.load(std::memory_order_acquire)==LiveFailed;
@@ -1973,8 +1979,7 @@ int main(int argc,char** argv) {
                         // acknowledged transition changes its wire binding;
                         // no old queued request is accepted under the new one.
                         config->binding[2]=next_graph;config->binding[3]=next_epoch;
-                        live_graph.store(next_graph,std::memory_order_release);
-                        live_epoch.store(next_epoch,std::memory_order_release);
+                        live_binding.store(next_graph,next_epoch);
                         std::lock_guard<std::mutex> lock(startup_mutex);
                         epoch_stage=ResumeConfigured;startup_changed.notify_all();
                     } else if(stage==Restarted) {
