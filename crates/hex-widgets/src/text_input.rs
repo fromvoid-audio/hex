@@ -14,7 +14,7 @@ use gpui::{
     UnderlineStyle, Window, div, fill, point, prelude::*, px, relative, size,
 };
 use std::ops::Range;
-use unicode_segmentation::UnicodeSegmentation;
+use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation};
 
 /// Search queries and case-preserving source values share one input implementation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -360,11 +360,14 @@ impl TextInput {
     }
 
     fn next_boundary(&self, offset: usize) -> usize {
-        let offset = offset.min(self.content.len());
-        self.content
-            .grapheme_indices(true)
-            .find(|(index, _)| *index > offset)
-            .map_or(self.content.len(), |(index, _)| index)
+        let offset = self.content.floor_char_boundary(offset);
+        // The entire string supplies the context for flags and joined clusters.
+        // At EOF there is no further boundary, so forward delete stays put.
+        GraphemeCursor::new(offset, self.content.len(), true)
+            .next_boundary(&self.content, 0)
+            .ok()
+            .flatten()
+            .unwrap_or(offset)
     }
 
     fn select_to(&mut self, offset: usize, cx: &mut Context<Self>) {
