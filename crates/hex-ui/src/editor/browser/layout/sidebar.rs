@@ -203,7 +203,10 @@ impl EditorView {
                                 .flex_1()
                                 .min_w_0()
                                 .on_key_down(cx.listener(
-                                    move |view, event: &gpui::KeyDownEvent, _, cx| {
+                                    move |view, event: &gpui::KeyDownEvent, window, cx| {
+                                        if event.keystroke.modifiers.modified() {
+                                            return;
+                                        }
                                         match event.keystroke.key.as_str() {
                                             "enter" => {
                                                 let raw = input_for_keys.read(cx).text().to_owned();
@@ -212,14 +215,17 @@ impl EditorView {
                                                 {
                                                     view.browser.places_status = Some(err.into());
                                                 } else {
+                                                    view.browser.places_status = None;
                                                     view.browser.layout.collection_rename_input =
                                                         None;
+                                                    view.browser.results_focus.focus(window);
                                                 }
                                                 cx.stop_propagation();
                                                 cx.notify();
                                             }
                                             "escape" => {
                                                 view.browser.layout.collection_rename_input = None;
+                                                view.browser.results_focus.focus(window);
                                                 cx.stop_propagation();
                                                 cx.notify();
                                             }
