@@ -4,6 +4,73 @@ use super::*;
 use gpui::{Modifiers, MouseButton, TestAppContext, point, px};
 
 #[gpui::test]
+fn copied_event_pastes_into_exposed_group_time_beyond_the_arrangement_window(
+    cx: &mut TestAppContext,
+) {
+    let (_files, mut visual, editor, clip) = open(cx);
+    let duration = editor.read_with(&visual, |v, _| {
+        v.state
+            .as_ref()
+            .unwrap()
+            .project
+            .clip(clip)
+            .unwrap()
+            .duration()
+    });
+    edit(
+        &mut visual,
+        &editor,
+        clip,
+        AudioEventEdit::Split { at: duration / 4 },
+    );
+    edit(
+        &mut visual,
+        &editor,
+        clip,
+        AudioEventEdit::Place {
+            event: 1,
+            start: (duration * 2) as i64,
+        },
+    );
+    let destination = editor.update(&mut visual, |v, _| {
+        let (_, root, _) = v.event_context().unwrap();
+        let event = root
+            .domain
+            .events
+            .as_ref()
+            .unwrap()
+            .events
+            .iter()
+            .find(|event| event.id == 1)
+            .unwrap();
+        let at = root.view_end + 1;
+        assert!(at + 8 < event.start && event.end <= editor_bounds(&root).1);
+        v.audio_detail.event.range = Some((event.start, event.start + 8));
+        v.event_copy(false);
+        assert!(v.audio_detail.event.clipboard.is_some());
+        v.audio_detail.event.cursor = at;
+        v.event_paste(false);
+        assert!(
+            v.audio_detail.event.pending.is_some(),
+            "group paste was refused: {:?}",
+            v.error
+        );
+        at
+    });
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |v, _| {
+        let clip = v.state.as_ref().unwrap().project.clip(clip).unwrap();
+        assert_eq!(clip.duration(), duration);
+        assert!(
+            clip.audio_events()
+                .events
+                .iter()
+                .any(|e| e.start == destination && e.end == destination + 8)
+        );
+    });
+}
+
+#[gpui::test]
 fn dragging_blank_space_left_of_the_root_cannot_move_its_first_event(cx: &mut TestAppContext) {
     let (_files, mut visual, editor, _) = open(cx);
     let before = editor.update(&mut visual, |v, cx| {
