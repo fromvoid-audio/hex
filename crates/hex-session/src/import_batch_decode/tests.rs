@@ -628,7 +628,13 @@ fn refused_import_ignores_late_background_waveform_publication() {
     assert!(control.live_waveform().is_some());
     control.refuse();
     let revision = control.live_waveform_revision();
+    let refused_progress = control.progress();
     drop(pending.read());
+    assert_eq!(
+        control.progress(),
+        refused_progress,
+        "retired read advanced member progress"
+    );
     // An in-flight prefix can also reach the publisher after terminal cleanup.
     control.publish_live_waveform(0, 1, 64, &bins, true);
     assert!(
