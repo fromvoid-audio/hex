@@ -432,6 +432,23 @@ impl DevicePackageCatalog {
         target: &InstalledPackageRecord,
         allow_downgrade: bool,
     ) -> Result<NativeDeviceState, PackageInstallError> {
+        let version = (
+            target.package_major,
+            target.package_minor,
+            target.package_patch,
+        );
+        let installed = self
+            .find_exact(&target.type_id, version)?
+            .filter(|record| record.package_sha256 == target.package_sha256)
+            .ok_or(PackageInstallError::InvalidManifest(
+                "selected rebind generation is no longer installed",
+            ))?;
+        if installed.removal_pending {
+            return Err(PackageInstallError::InvalidManifest(
+                "selected rebind generation is pending removal",
+            ));
+        }
+        let target = &installed;
         if target.quarantined {
             return Err(PackageInstallError::UntrustedProvenance(
                 "cannot rebind to a quarantined package generation",

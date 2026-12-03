@@ -626,6 +626,28 @@ fn exact_version_pinning_save_reopen_undo_quarantine_reinstall_and_rebind() {
     assert_eq!(editor.project().device(dev_a).unwrap().state(), &upgraded);
     // Second copied instance remained pinned to v1.0.0 throughout!
     assert_eq!(editor.project().device(dev_b).unwrap().state(), &state_v1);
+    // A generation selected before it was uninstalled cannot be a new rebind target.
+    assert!(
+        cat_a
+            .request_uninstall(&rec_v1_1.type_id, (1, 1, 0))
+            .unwrap()
+    );
+    assert!(
+        cat_a
+            .rebind_compatible_state(&state_v1, &rec_v1_1, false)
+            .is_err(),
+        "rebind accepted an uninstalled selection"
+    );
+    assert_eq!(cat_a.reclaim_pending_removals(|_| false).unwrap(), 1);
+    assert!(
+        cat_a
+            .rebind_compatible_state(&state_v1, &rec_v1_1, false)
+            .is_err()
+    );
+    assert_eq!(
+        cat_a.resolve_exact_state(&state_v1).unwrap(),
+        PackageResolution::Available(Box::new(rec_v1.clone()))
+    );
 }
 
 #[test]
