@@ -159,19 +159,26 @@ impl Session {
                                 20_000_000,
                                 cancel,
                             )?;
-                        let prepared = media.prepare_with_device_resources_and_catalog(
+                        let prepared = crate::prepare_with_waveforms_using(
                             candidate,
-                            table,
-                            previous.map(|p| p.session().as_ref()),
+                            media,
                             transforms,
-                            &resources,
-                            max_scan,
-                            cancel,
-                            None,
-                            None,
-                            None,
+                            waveforms,
+                            || {
+                                media.prepare_with_device_resources_and_catalog(
+                                    candidate,
+                                    table,
+                                    previous.map(|p| p.session().as_ref()),
+                                    transforms,
+                                    &resources,
+                                    max_scan,
+                                    cancel,
+                                    None,
+                                    None,
+                                    None,
+                                )
+                            },
                         )?;
-                        let _ = waveforms;
                         Ok((Arc::new(prepared), resources))
                     },
                     |_, _, _| Ok(()),
@@ -236,17 +243,25 @@ impl Session {
                             20_000_000,
                             cancel,
                         )?;
-                    let prepared = media.prepare_with_device_resources_and_catalog(
+                    let prepared = crate::prepare_with_waveforms_using(
                         candidate,
-                        table,
-                        previous.map(|p| p.session().as_ref()),
+                        &media,
                         transforms,
-                        &resources,
-                        max_scan,
-                        cancel,
-                        None,
-                        None,
-                        None,
+                        waveforms,
+                        || {
+                            media.prepare_with_device_resources_and_catalog(
+                                candidate,
+                                table,
+                                previous.map(|p| p.session().as_ref()),
+                                transforms,
+                                &resources,
+                                max_scan,
+                                cancel,
+                                None,
+                                None,
+                                None,
+                            )
+                        },
                     )?;
                     Ok((Arc::new(prepared), Some(resources)))
                 } else {

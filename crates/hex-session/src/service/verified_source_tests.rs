@@ -2452,3 +2452,194 @@ fn ordinary_file_backed_clip_supports_audio_events_pitch_warp_fades_undo_and_reo
         refused.error
     );
 }
+
+#[test]
+fn file_backed_clip_pitch_warp_and_device_resource_prepare_succeed_in_resident_mode() {
+    let files = Files::new();
+    let media = files.wav("pitched-warped-stem.wav", 48_000, 8_000, 4_096);
+    let pad_sample = files.wav("pad-hit.wav", 48_000, 256, 4_096);
+
+    // Small resident frame allowance forces the 8000-frame stem to remain file-backed in Resident mode.
+    let service = Service::new(48_000, 16, 16).unwrap();
+    next(&service);
+    run(
+        &service,
+        Request::NewWithAudioMode {
+            mode: DocumentAudioMode::Resident,
+            reservation: Some(reservation(4)),
+        },
+    );
+    let imported = run(&service, Request::Import(media.clone()));
+    assert!(imported.error.is_none(), "{:?}", imported.error);
+    let clip = imported.state.project.tracks()[0].clips()[0].id();
+
+    // 1. Split a slice, then pitch -> enable warp -> pitch again (matching the real session log sequence).
+    let split = run(
+        &service,
+        Request::Edit(Command::SplitClip { clip, frame: 2_000 }),
+    );
+    assert!(split.error.is_none(), "{:?}", split.error);
+    let Created::Clip(slice) = split.created.unwrap() else {
+        panic!("split clip");
+    };
+    let pitched = run(
+        &service,
+        Request::Edit(Command::SetAudioClipPitch {
+            clip: slice,
+            cents: -1_186,
+        }),
+    );
+    assert!(pitched.error.is_none(), "{:?}", pitched.error);
+    let warp = hex_project::default_audio_warp(
+        pitched.state.project.clip(slice).unwrap(),
+        pitched.state.project.tempo_map(),
+        hex_project::WarpMode::Complex,
+    )
+    .unwrap();
+    let warped = run(
+        &service,
+        Request::Edit(Command::SetAudioClipWarp {
+            clip: slice,
+            settings: Some(warp),
+        }),
+    );
+    assert!(warped.error.is_none(), "{:?}", warped.error);
+    let repitched = run(
+        &service,
+        Request::Edit(Command::SetAudioClipPitch {
+            clip: slice,
+            cents: -1_463,
+        }),
+    );
+    assert!(repitched.error.is_none(), "{:?}", repitched.error);
+
+    // 2. Also verify Session::drop_onto_drum_rack_pad succeeds when a Resident project has
+    //    both a split pitched+warped file-backed clip (bounded source window) and an untrimmed
+    //    pitched file-backed clip (derived pitch metadata without a native catalog).
+    let mut session = crate::Session::new_with_audio_mode(
+        48_000,
+        16,
+        1_024,
+        DocumentAudioMode::Resident,
+        Some(reservation(4)),
+    )
+    .unwrap()
+    .with_native_reservation(crate::ResidentNativeReservation {
+        storage: hex_engine::AudioStorageLedgerReservation {
+            data_rows: 512,
+            handle_rows: 128,
+            root_rows: 64,
+            max_retained_bytes: 20_000_000,
+            max_construction_peak_bytes: 20_000_000,
+        },
+        max_scan_frames: 2_000_000,
+    })
+    .unwrap();
+    let verified_a = session.verify_import(media.clone()).unwrap();
+    let _ = session
+        .import_verified_revision(
+            verified_a,
+            crate::verified_import::VerifiedImportDestination::NewTrack {
+                before: None,
+                start: 0,
+            },
+            None,
+        )
+        .unwrap();
+    let clip_a = session.project().tracks()[0].clips()[0].id();
+    let Created::Clip(slice_a) = session
+        .editor
+        .execute(Command::SplitClip {
+            clip: clip_a,
+            frame: 2_000,
+        })
+        .unwrap()
+    else {
+        panic!("split clip");
+    };
+    session
+        .editor
+        .execute(Command::SetAudioClipPitch {
+            clip: slice_a,
+            cents: -1_186,
+        })
+        .unwrap();
+    let slice_warp = hex_project::default_audio_warp(
+        session.project().clip(slice_a).unwrap(),
+        session.project().tempo_map(),
+        hex_project::WarpMode::Complex,
+    )
+    .unwrap();
+    session
+        .editor
+        .execute(Command::SetAudioClipWarp {
+            clip: slice_a,
+            settings: Some(slice_warp),
+        })
+        .unwrap();
+
+    let verified_b = session.verify_import(media).unwrap();
+    let _ = session
+        .import_verified_revision(
+            verified_b,
+            crate::verified_import::VerifiedImportDestination::NewTrack {
+                before: None,
+                start: 0,
+            },
+            None,
+        )
+        .unwrap();
+    let clip_b = session.project().tracks().last().unwrap().clips()[0].id();
+    session
+        .editor
+        .execute(Command::SetAudioClipPitch {
+            clip: clip_b,
+            cents: -500,
+        })
+        .unwrap();
+
+    let empty_rack = hex_engine::drum_rack_drop::default_drum_rack_with_empty_pads(
+        std::num::NonZeroU64::new(10).unwrap(),
+        36,
+        4,
+    )
+    .unwrap();
+    let Created::Track(drum_track) = session
+        .editor
+        .execute(Command::InsertTrackWithDevice {
+            name: "drums".into(),
+            before_track: None,
+            slot: hex_project::TrackDeviceSlot::Instrument,
+            state: empty_rack,
+        })
+        .unwrap()
+    else {
+        panic!("drum track");
+    };
+    let drum_device = session
+        .project()
+        .track(drum_track)
+        .unwrap()
+        .instrument()
+        .unwrap()
+        .id();
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    let receipt = session
+        .drop_onto_drum_rack_pad(
+            1,
+            crate::drum_rack_drop::DrumRackPadDropRequest {
+                project_generation: 1,
+                expected_revision: session.history_revision(),
+                device: drum_device,
+                pad_id: std::num::NonZeroU64::new(1).unwrap(),
+                input: crate::drum_rack_drop::DrumRackPadDropInput::SampleFile {
+                    path: pad_sample,
+                    pad_name: Some("kick".into()),
+                },
+            },
+            &cancel,
+            None,
+        )
+        .expect("drum rack drop must scope bounded source windows and derived pitch metadata");
+    assert!(receipt.imported_asset.is_some());
+}
