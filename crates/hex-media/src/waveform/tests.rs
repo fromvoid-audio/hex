@@ -395,6 +395,27 @@ fn cached_range_tree_matches_direct_signed_extrema_for_odd_leaf_counts() {
 }
 
 #[test]
+fn evenly_grouped_peaks_match_disjoint_base_bins() {
+    let frames: Vec<_> = (0..24).map(|i| [(i % 7) as f32, -(i as f32)]).collect();
+    let audio = Audio::new(48_000, frames).unwrap();
+    let waveform = summarize(&audio, 24).unwrap();
+    for count in [24, 12, 6, 3] {
+        let cached = waveform.evenly_grouped_peaks(count).unwrap();
+        assert_eq!(cached.len(), count);
+        for (peak, range) in cached.iter().zip(waveform.bins().chunks_exact(24 / count)) {
+            let mut expected = range[0];
+            for &bin in &range[1..] {
+                merge(&mut expected, bin);
+            }
+            assert_eq!(*peak, expected);
+        }
+    }
+    for count in [0, 1, 5, 8, 25, usize::MAX] {
+        assert!(waveform.evenly_grouped_peaks(count).is_none());
+    }
+}
+
+#[test]
 fn deep_zoom_reads_real_samples_without_bleeding_neighboring_transients() {
     let mut frames = vec![[0.0; 2]; 257];
     frames[10] = [-1.0, 0.75];

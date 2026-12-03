@@ -28,6 +28,22 @@ impl Waveform {
         &self.bins
     }
 
+    /// Borrow a cached resolution whose peaks each cover the same power-of-two
+    /// number of base bins. Uneven groups need their own range reduction.
+    pub fn evenly_grouped_peaks(&self, count: usize) -> Option<&[[Peak; 2]]> {
+        let width = self.bins.len().checked_div(count)?;
+        if !width.is_power_of_two() || !self.bins.len().is_multiple_of(count) {
+            return None;
+        }
+        if width == 1 {
+            return Some(self.bins());
+        }
+        let level = width.ilog2() as usize;
+        let start = *self.level_offsets.get(level - 1)?;
+        let end = *self.level_offsets.get(level)?;
+        self.levels.get(start..end)
+    }
+
     /// Immutable per-bin mean-square values when RMS summary data is present.
     pub fn rms_bins(&self) -> Option<&[[f32; 2]]> {
         self.rms_bins.as_deref()
