@@ -61,6 +61,10 @@ fn top_tag_selector_combines_within_group_or_across_group_and_descendants_query_
     catalog.add_tag(&snare_oneshot, "sample").unwrap();
     catalog.add_tag(&snare_oneshot, "one shot").unwrap();
     catalog.add_tag(&pad_loop, "loop").unwrap();
+    catalog.add_to_collection("favorites", &kick_loop).unwrap();
+    catalog
+        .add_to_collection("favorites", &snare_oneshot)
+        .unwrap();
 
     editor.update(&mut visual, |view, cx| {
         view.browser.section = BrowserSection::Samples;
@@ -133,5 +137,15 @@ fn top_tag_selector_combines_within_group_or_across_group_and_descendants_query_
     editor.read_with(&visual, |view, _| {
         assert_eq!(view.browser.samples.active_tag_count(), 0);
         assert!(!view.browser.samples.has_active_tags());
+    });
+    editor.update(&mut visual, |view, _| {
+        let samples = &mut view.browser.samples;
+        assert_eq!(samples.visible_collection("", "favorites").len(), 2);
+        samples.toggle_group_tag(1, "loop");
+        let filtered = samples.visible_collection("", "favorites");
+        assert_eq!(filtered.len(), 1);
+        assert_eq!(filtered[0].path, kick_loop);
+        samples.clear_active_tags();
+        assert_eq!(samples.visible_collection("", "favorites").len(), 2);
     });
 }
