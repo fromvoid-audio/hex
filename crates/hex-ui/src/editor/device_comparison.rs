@@ -104,8 +104,9 @@ pub(super) fn source_title(
         )
 }
 
-/// Only the directly focused card consumes comparison shortcuts;
-/// text/numeric/graph descendants and the musical keyboard keep their own routes.
+/// Focused device cards and their non-text-editing parameter/graph descendants
+/// consume comparison shortcuts; text inputs, active numeric drafts, modals,
+/// and focus outside the card keep their own routes.
 pub(super) fn card(
     view: &EditorView,
     cx: &Context<EditorView>,
@@ -122,7 +123,15 @@ pub(super) fn card(
     }
     card.on_key_down(
         cx.listener(move |view, event: &gpui::KeyDownEvent, window, cx| {
-            if !focus.is_focused(window) {
+            let directly_focused = focus.is_focused(window);
+            if !directly_focused && !focus.contains_focused(window, cx) {
+                return;
+            }
+            if !directly_focused
+                && window.context_stack().iter().any(|context| {
+                    context.contains("hex_text_input") || context.contains("hex_text_editing")
+                })
+            {
                 return;
             }
             let slot = match event.keystroke.key.as_str() {
@@ -131,36 +140,37 @@ pub(super) fn card(
                 _ => return,
             };
             let modifiers = event.keystroke.modifiers;
+            let live = match intent(view, device, class, Action::Switch) {
+                Some(live)
+                    if live.owner.project_generation == target.owner.project_generation
+                        && live.panel == target.panel
+                        && live.owner.type_id == target.owner.type_id =>
+                {
+                    live
+                }
+                _ => return,
+            };
             let action = if modifiers == gpui::Modifiers::alt() {
                 Some(Action::CopyFrom(slot))
             } else if !modifiers.modified() {
-                (slot != target.expected).then_some(Action::Switch)
+                (slot != live.expected).then_some(Action::Switch)
             } else {
                 return;
             };
             cx.stop_propagation();
-            if event.is_held
-                || view.device_panel.selected_device != Some(device)
-                || !view.audio_detail.clip_view_open
-                || !view.device_panel.active
-            {
+            if event.is_held || !view.audio_detail.clip_view_open || !view.device_panel.active {
                 return;
             }
             if let Some(action) = action {
-                view.perform_device_comparison(Intent { action, ..target }, cx);
+                view.perform_device_comparison(Intent { action, ..live }, cx);
             }
         }),
     )
 }
 
 impl EditorView {
-    fn comparison_ready(&mut self, target: Intent, cx: &mut Context<Self>) -> bool {
-        if !current(self, &target) {
-            self.error = Some("device comparison changed · retry from the current device".into());
-            cx.notify();
-            return false;
-        }
-        if self.persistence.opening_project
+    fn comparison_blocked_by_modal_or_recording(&self) -> bool {
+        self.persistence.opening_project
             || self.persistence.close_prompt_open
             || self.persistence.save_dialog_open
             || self.persistence.export_dialog_open
@@ -168,20 +178,61 @@ impl EditorView {
             || self.settings.theme.open
             || self.settings.tuning.open
             || (self.gain_recorder.blocks_edits() || self.midi_editor.recorder.blocks_edits())
-        {
+    }
+
+    fn comparison_ready(
+        &mut self,
+        target: Intent,
+        allow_active_gesture: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !current(self, &target) {
+            self.error = Some("device comparison changed · retry from the current device".into());
+            cx.notify();
+            return false;
+        }
+        if self.comparison_blocked_by_modal_or_recording() {
             self.error = Some("finish the current action before comparing device settings".into());
+            cx.notify();
+            return false;
+        }
+        let has_unrelated_pending = !self.pending_requests.is_empty()
+            || !self.device_panel.gesture_barriers.is_empty()
+            || self.settings.tuning.client.has_pending_requests()
+            || self.settings.tuning.client.snapshot().is_some()
+            || if allow_active_gesture {
+                self.worker_requests_pending > 1
+                    || (self.worker_requests_pending != 0
+                        && self.device_panel.gesture.snapshot().is_none())
+            } else {
+                self.worker_requests_pending != 0 || self.device_panel.gesture.snapshot().is_some()
+            };
+        if has_unrelated_pending {
+            self.error =
+                Some("device edit is still applying · retry comparison when finished".into());
             cx.notify();
             return false;
         }
         if !device_panel::finalize_controls(self, cx) {
             return false;
         }
-        if self.worker_requests_pending != 0
+        if allow_active_gesture {
+            // Finalizing a live parameter drag leaves its terminal in `device_panel.gesture`
+            // so `enqueue_device_barrier` can serialize `CompareDevice` directly behind it.
+            if self.device_panel.gesture.snapshot().is_none()
+                && (self.worker_requests_pending != 0
+                    || !self.pending_requests.is_empty()
+                    || !self.device_panel.gesture_barriers.is_empty())
+            {
+                self.error =
+                    Some("device edit is still applying · retry comparison when finished".into());
+                cx.notify();
+                return false;
+            }
+        } else if self.worker_requests_pending != 0
             || !self.pending_requests.is_empty()
             || !self.device_panel.gesture_barriers.is_empty()
             || self.device_panel.gesture.snapshot().is_some()
-            || self.settings.tuning.client.has_pending_requests()
-            || self.settings.tuning.client.snapshot().is_some()
         {
             self.error =
                 Some("device edit is still applying · retry comparison when finished".into());
@@ -192,12 +243,17 @@ impl EditorView {
     }
 
     pub(super) fn perform_device_comparison(&mut self, target: Intent, cx: &mut Context<Self>) {
-        if self.comparison_ready(target, cx) {
-            self.enqueue(Request::CompareDevice {
+        if self.comparison_ready(target, true, cx) {
+            let request = Request::CompareDevice {
                 owner: target.owner,
                 expected: target.expected,
                 action: target.action,
-            });
+            };
+            if self.device_panel.gesture.snapshot().is_some() {
+                self.enqueue_device_barrier(request);
+            } else {
+                self.enqueue(request);
+            }
             cx.notify();
         }
     }
@@ -209,7 +265,7 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.comparison_ready(target, cx) {
+        if !self.comparison_ready(target, false, cx) {
             return;
         }
         let card_focus = self

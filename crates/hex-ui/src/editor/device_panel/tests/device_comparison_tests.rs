@@ -765,7 +765,9 @@ fn device_comparison_stale_menu_removal_preserves_real_keyboard_undo(cx: &mut Te
 }
 
 #[gpui::test]
-fn device_comparison_numeric_draft_and_eq_graph_own_period(cx: &mut TestAppContext) {
+fn device_comparison_numeric_draft_owns_period_while_focused_parameter_and_eq_graph_switch(
+    cx: &mut TestAppContext,
+) {
     let directory = Directory::new();
     let (service, state, track, device, _, _) = actor_utility_fixture();
     let original = state.project.clone();
@@ -792,7 +794,17 @@ fn device_comparison_numeric_draft_and_eq_graph_own_period(cx: &mut TestAppConte
         assert!(entity.read(cx).is_editing());
         assert_eq!(view.state.as_ref().unwrap().project, original);
     });
+    // Exiting the text draft leaves the parameter control focused; `.` and `,`
+    // immediately switch A/B without clicking the device header.
     visual.simulate_keystrokes("escape");
+    visual.run_until_parked();
+    visual.simulate_keystrokes(".");
+    pump_until(&editor, cx, settled);
+    assert_eq!(slot(&editor, cx, device), DeviceVariant::B);
+    visual.simulate_keystrokes(",");
+    pump_until(&editor, cx, settled);
+    assert_eq!(slot(&editor, cx, device), DeviceVariant::A);
+
     let directory_eq = Directory::new();
     let (service, state, track, bus, device) =
         catalog_fixture(NativeDeviceClass::Effect, hex_engine::eq::EQ_TYPE_ID, false);
@@ -800,7 +812,6 @@ fn device_comparison_numeric_draft_and_eq_graph_own_period(cx: &mut TestAppConte
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.simulate_resize(size(px(1600.0), px(700.0)));
     visual.run_until_parked();
-    title(&mut visual, device);
     let graph = visual
         .debug_bounds(Box::leak(
             format!("eq-response-{}", device.value()).into_boxed_str(),
@@ -808,11 +819,98 @@ fn device_comparison_numeric_draft_and_eq_graph_own_period(cx: &mut TestAppConte
         .unwrap();
     eq_ui_tests::eq_double_click(&mut visual, graph.center());
     pump_until(&editor, cx, settled);
-    let before = editor.read_with(cx, |view, _| view.state.as_ref().unwrap().project.clone());
     visual.simulate_keystrokes(".");
-    editor.read_with(cx, |view, _| {
-        assert_eq!(view.state.as_ref().unwrap().project, before)
+    pump_until(&editor, cx, settled);
+    assert_eq!(slot(&editor, cx, device), DeviceVariant::B);
+    visual.simulate_keystrokes(",");
+    pump_until(&editor, cx, settled);
+    assert_eq!(slot(&editor, cx, device), DeviceVariant::A);
+}
+
+#[gpui::test]
+fn device_comparison_works_mid_drag_on_parameter_knob_without_header_selection(
+    cx: &mut TestAppContext,
+) {
+    let directory = Directory::new();
+    let (service, state, track, device, _, _) = actor_utility_fixture();
+    let instrument = state
+        .project
+        .track(track)
+        .unwrap()
+        .instrument()
+        .unwrap()
+        .id();
+    let (handle, editor) = directory.window(cx, service, state, track, None);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(1600.0), px(700.0)));
+    visual.run_until_parked();
+
+    // Initialize Slot B at 0.0 so Slot A and Slot B hold distinct values.
+    title(&mut visual, device);
+    for key in [".", ","] {
+        visual.simulate_keystrokes(key);
+        pump_until(&editor, cx, settled);
+        visual.run_until_parked();
+    }
+
+    // Select a different device's header so Utility's header is NOT selected.
+    title(&mut visual, instrument);
+    let knob = visual
+        .debug_bounds(Box::leak(
+            format!("device-{}-parameter-2-knob", device.value()).into_boxed_str(),
+        ))
+        .expect("balance knob");
+    let start = knob.center();
+    let dragged = gpui::point(start.x, start.y - px(40.0));
+    visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(dragged, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+
+    // Press `.` while STILL actively dragging the knob (mouse button held down).
+    visual.simulate_keystrokes(".");
+    pump_until(&editor, cx, |view| {
+        settled(view)
+            && view
+                .state
+                .as_ref()
+                .and_then(|state| state.project.device(device))
+                .is_some_and(|entry| entry.active_variant() == DeviceVariant::B)
     });
+    assert_eq!(slot(&editor, cx, device), DeviceVariant::B);
+    assert_eq!(slot(&editor, cx, instrument), DeviceVariant::A);
+    assert_eq!(balance(&editor, cx, device), 0.0);
+
+    // Further pointer movement and release from the terminated drag must not alter Slot B.
+    visual.simulate_mouse_move(
+        gpui::point(start.x, start.y - px(80.0)),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    visual.simulate_mouse_up(
+        gpui::point(start.x, start.y - px(80.0)),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    visual.run_until_parked();
+    assert_eq!(balance(&editor, cx, device), 0.0);
+
+    // Switching back to A from the still-focused knob reveals the committed drag value.
+    visual.simulate_keystrokes(",");
+    pump_until(&editor, cx, settled);
+    assert_eq!(slot(&editor, cx, device), DeviceVariant::A);
+    let committed_a = balance(&editor, cx, device);
+    assert!(
+        committed_a > 0.0,
+        "dragged balance must be committed to Slot A before switching, got {committed_a}"
+    );
+
+    // Option-, from the focused knob copies Slot A to Slot B.
+    visual.simulate_keystrokes("alt-,");
+    pump_until(&editor, cx, settled);
+    visual.simulate_keystrokes(".");
+    pump_until(&editor, cx, settled);
+    assert_eq!(slot(&editor, cx, device), DeviceVariant::B);
+    assert_eq!(balance(&editor, cx, device), committed_a);
 }
 
 #[gpui::test]
