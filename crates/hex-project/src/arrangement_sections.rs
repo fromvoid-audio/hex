@@ -154,7 +154,7 @@ pub struct SectionReorderPreview {
     insertion_beat: BeatTime,
     destination_start: BeatTime,
     sections: Vec<ArrangementSection>,
-    tempo_map: crate::TempoMap,
+    tempo_map: std::sync::Arc<crate::TempoMap>,
 }
 impl SectionReorderPreview {
     pub fn source_start(&self) -> BeatTime {
@@ -175,6 +175,10 @@ impl SectionReorderPreview {
     pub fn tempo_map(&self) -> &crate::TempoMap {
         &self.tempo_map
     }
+    pub fn shared_tempo_map(&self) -> std::sync::Arc<crate::TempoMap> {
+        std::sync::Arc::clone(&self.tempo_map)
+    }
+
     pub fn is_noop(&self) -> bool {
         self.source_start == self.destination_start
     }
@@ -431,7 +435,7 @@ fn preview_reorder_at(
     source: &ArrangementSection,
     insertion: BeatTime,
     sections: &[ArrangementSection],
-    tempo: &crate::TempoMap,
+    tempo: &std::sync::Arc<crate::TempoMap>,
 ) -> Result<SectionReorderPreview, Invalid> {
     let destination = if insertion >= source.end {
         BeatTime::from_raw(insertion.raw() - (source.end.raw() - source.start.raw()))
@@ -444,7 +448,7 @@ fn preview_reorder_at(
         insertion_beat: insertion,
         destination_start: destination,
         sections: Vec::new(),
-        tempo_map: tempo.clone(),
+        tempo_map: std::sync::Arc::clone(tempo),
     };
     result
         .sections
@@ -462,7 +466,7 @@ fn preview_reorder_at(
         result.sections.push(new);
     }
     result.sections.sort_by_key(|s| s.start);
-    result.tempo_map = reorder::tempo_map(tempo, &result)?;
+    result.tempo_map = reorder::tempo_map(tempo, &result)?.into();
     validate(&result.sections, &result.tempo_map)?;
     Ok(result)
 }
@@ -799,7 +803,7 @@ impl Project {
                 let (_, sections) = self.preview_section_split(*section, *at)?;
                 Ok(SectionSplicePreview {
                     sections,
-                    tempo_map: self.tempo_map().clone(),
+                    tempo_map: self.shared_tempo_map(),
                 })
             }
             Command::MergeArrangementSections(selected) => self.preview_section_merge(selected),
@@ -888,7 +892,7 @@ impl Project {
         validate(&sections, &self.tempo_map)?;
         Ok(SectionSplicePreview {
             sections,
-            tempo_map: self.tempo_map().clone(),
+            tempo_map: self.shared_tempo_map(),
         })
     }
 }

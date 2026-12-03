@@ -14,7 +14,7 @@ use crate::{TempoMap, TrimEdge};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SectionSplicePreview {
     pub(in crate::arrangement_sections) sections: Vec<ArrangementSection>,
-    pub(in crate::arrangement_sections) tempo_map: TempoMap,
+    pub(in crate::arrangement_sections) tempo_map: std::sync::Arc<TempoMap>,
 }
 
 impl SectionSplicePreview {
@@ -24,6 +24,9 @@ impl SectionSplicePreview {
 
     pub fn tempo_map(&self) -> &TempoMap {
         &self.tempo_map
+    }
+    pub fn shared_tempo_map(&self) -> std::sync::Arc<TempoMap> {
+        std::sync::Arc::clone(&self.tempo_map)
     }
 }
 
@@ -88,7 +91,7 @@ pub(in crate::arrangement_sections) fn preview_resize(
 
 pub(in crate::arrangement_sections) fn preview_resize_parts(
     source: &[ArrangementSection],
-    tempo: &TempoMap,
+    tempo: &std::sync::Arc<TempoMap>,
     section: SectionId,
     edge: TrimEdge,
     length: BeatTime,
@@ -116,7 +119,7 @@ pub(in crate::arrangement_sections) fn preview_resize_parts(
         sections.extend(source.iter().cloned());
         return Ok(SectionSplicePreview {
             sections,
-            tempo_map: tempo.clone(),
+            tempo_map: std::sync::Arc::clone(tempo),
         });
     }
     let transform = resize_transform(marker, edge, length.raw(), old_len, end)?;
@@ -297,7 +300,7 @@ pub(super) fn layout_preview(
     validate(&sections, &tempo_map)?;
     Ok(SectionSplicePreview {
         sections,
-        tempo_map,
+        tempo_map: tempo_map.into(),
     })
 }
 

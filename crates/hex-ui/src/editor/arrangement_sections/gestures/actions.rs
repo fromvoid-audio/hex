@@ -357,7 +357,7 @@ impl EditorView {
                 match state.project.preview_arrangement_section_edit(&command) {
                     Ok(preview) => {
                         display.markers = preview.sections().iter().map(Marker::from).collect();
-                        display.tempo = Arc::new(preview.tempo_map().clone());
+                        display.tempo = preview.shared_tempo_map();
                     }
                     Err(error) => {
                         self.error = Some(error.to_string().into());

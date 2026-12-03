@@ -846,7 +846,7 @@ pub(super) fn preview(
     let plan = plan_layout(project, clipboard, at, gap_name, gap_color, None)?;
     Ok(SectionSplicePreview {
         sections: plan.sections,
-        tempo_map: plan.tempo_map,
+        tempo_map: plan.tempo_map.into(),
     })
 }
 

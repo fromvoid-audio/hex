@@ -961,7 +961,7 @@ impl EditorView {
                         Ok(Some(preview)) => {
                             g.display.markers =
                                 preview.sections().iter().map(Marker::from).collect();
-                            g.display.tempo = Arc::new(preview.tempo_map().clone());
+                            g.display.tempo = preview.shared_tempo_map();
                             g.display.drop_feedback =
                                 preview.feedback().map(|feedback| DropDisplay {
                                     feedback,
@@ -990,7 +990,7 @@ impl EditorView {
                             Ok(preview) => {
                                 g.display.markers =
                                     preview.sections().iter().map(Marker::from).collect();
-                                g.display.tempo = Arc::new(preview.tempo_map().clone());
+                                g.display.tempo = preview.shared_tempo_map();
                                 g.command = Some(command);
                             }
                             Err(error) => self.error = Some(error.to_string().into()),
@@ -1014,7 +1014,7 @@ impl EditorView {
                         Ok(preview) => {
                             g.display.markers =
                                 preview.sections().iter().map(Marker::from).collect();
-                            g.display.tempo = Arc::new(preview.tempo_map().clone());
+                            g.display.tempo = preview.shared_tempo_map();
                             g.command = Some(preview.command);
                         }
                         Err(error) => self.error = Some(error.to_string().into()),
@@ -1045,7 +1045,7 @@ impl EditorView {
                             Ok(preview) => {
                                 g.display.markers =
                                     preview.sections().iter().map(Marker::from).collect();
-                                g.display.tempo = Arc::new(preview.tempo_map().clone());
+                                g.display.tempo = preview.shared_tempo_map();
                                 g.command = Some(preview.command);
                             }
                             Err(error) => self.error = Some(error.to_string().into()),

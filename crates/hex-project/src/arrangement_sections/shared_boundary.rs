@@ -87,7 +87,7 @@ pub(super) fn preview(
         super::validate(&result, &project.tempo_map)?;
         return Ok(splice::SectionSplicePreview {
             sections: result,
-            tempo_map: project.tempo_map().clone(),
+            tempo_map: project.shared_tempo_map(),
         });
     }
     let left_length = BeatTime::from_raw(boundary.raw() - sections[a].start.raw());
