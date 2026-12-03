@@ -543,7 +543,7 @@ fn plot(
                         if !phase.capture() || event.pressed_button != Some(MouseButton::Left) {
                             return;
                         }
-                        if moved.update(cx, |view, _| {
+                        if moved.update(cx, |view, cx| {
                             let owns_pointer = view
                                 .gain_lane
                                 .draft
@@ -561,10 +561,14 @@ fn plot(
                             if !owns_pointer {
                                 return false;
                             }
-                            view.move_gain_pointer(
+                            let changed = view.move_gain_pointer(
                                 [f32::from(event.position.x), f32::from(event.position.y)],
                                 event.modifiers.platform,
-                            )
+                            );
+                            if changed {
+                                cx.notify();
+                            }
+                            changed
                         }) {
                             cx.stop_propagation();
                             window.refresh();
@@ -575,7 +579,7 @@ fn plot(
                         if !phase.capture() || event.button != MouseButton::Left {
                             return;
                         }
-                        if up.update(cx, |view, _| {
+                        if up.update(cx, |view, cx| {
                             let owns_pointer = view
                                 .gain_lane
                                 .draft
@@ -593,10 +597,14 @@ fn plot(
                             if !owns_pointer {
                                 return false;
                             }
-                            view.finish_gain_pointer(
+                            let finished = view.finish_gain_pointer(
                                 [f32::from(event.position.x), f32::from(event.position.y)],
                                 event.modifiers.platform,
-                            )
+                            );
+                            if finished {
+                                cx.notify();
+                            }
+                            finished
                         }) {
                             cx.stop_propagation();
                             window.refresh();
