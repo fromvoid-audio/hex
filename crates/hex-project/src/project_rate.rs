@@ -502,24 +502,50 @@ impl RateChange<'_> {
             let origin = group_start.unwrap_or(0);
             *length = self.relative_frame(origin, *length)?;
             if let Some(events) = &mut content.events {
-                let events = Arc::make_mut(events);
-                for root in &mut events.sources {
-                    root.tempo = self.shared_tempo(&root.tempo)?;
-                    self.clip(&mut root.clip, &root.tempo)?;
-                }
-                for event in &mut events.events {
-                    let source_origin =
-                        group_start.map_or(0, |start| start + event.start - event.source_start);
-                    event.start = self.relative_frame(origin, event.start)?;
-                    event.end = self.relative_frame(origin, event.end)?;
-                    event.source_start = self.relative_frame(source_origin, event.source_start)?;
-                    event.fade = event
-                        .fade
-                        .map(|fade| {
-                            fade.reproject(|frame| self.relative_frame(source_origin, frame))
-                        })
-                        .transpose()?;
-                }
+                self.events(Arc::make_mut(events), origin, *length)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn events(
+        &mut self,
+        events: &mut crate::AudioEvents,
+        origin: u64,
+        length: u64,
+    ) -> Result<(), Invalid> {
+        // Event placement follows the group. Its read and fade follow the
+        // retained root, even after an event has moved independently.
+        for index in 0..events.events.len() {
+            let source_origin = events
+                .retained_source(events.events[index].source)
+                .map_or(0, |root| root.clip.start());
+            let event = &mut events.events[index];
+            event.start = self.relative_frame(origin, event.start)?;
+            event.end = self.relative_frame(origin, event.end)?;
+            event.source_start = self.relative_frame(source_origin, event.source_start)?;
+            event.fade = event
+                .fade
+                .map(|fade| fade.reproject(|frame| self.relative_frame(source_origin, frame)))
+                .transpose()?;
+        }
+        for root in &mut events.sources {
+            root.tempo = self.shared_tempo(&root.tempo)?;
+            self.clip(&mut root.clip, &root.tempo)?;
+        }
+        for index in 0..events.events.len() {
+            let limit = events
+                .source_length(events.events[index].source, length)
+                .ok_or(Invalid("retained audio event source is missing"))?;
+            let event = &mut events.events[index];
+            let end = event.fade.map_or(limit, |fade| {
+                limit.min(fade.source_start() + fade.shape().span())
+            });
+            // Two independently rounded spans can disagree by one frame.
+            // Preserve the onset and stop at the final readable sample.
+            let available = end.saturating_sub(event.source_start);
+            if available > 0 && event.length().checked_sub(available) == Some(1) {
+                event.end -= 1;
             }
         }
         Ok(())
