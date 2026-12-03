@@ -394,15 +394,6 @@ impl SessionStructureConstruction {
         }
         self.track_index.sort_unstable_by_key(|&(id, _)| id);
         for cell in project.session_cells() {
-            if !self.tracks.iter().any(|t| t.value.id == cell.track())
-                || !self.scenes.iter().any(|s| s.value.id == cell.scene())
-                || self
-                    .cells
-                    .iter()
-                    .any(|c| c.track == cell.track() && c.scene == cell.scene())
-            {
-                return Err(AudioStorageError::SourceMismatch);
-            }
             let audio = match cell.content() {
                 SessionCellContent::Stop => None,
                 SessionCellContent::Audio(clip) => {
@@ -456,7 +447,8 @@ impl SessionStructureConstruction {
         sources: &SessionSourceConstruction,
         installed: bool,
     ) -> Result<(), AudioStorageError> {
-        if self.track_index.len() != self.tracks.len()
+        if self.tracks.len() > hex_project::MAX_TRACKS
+            || self.track_index.len() != self.tracks.len()
             || self.scene_index.len() != self.cells.len()
             || self.ranges.len() != self.scenes.len()
         {
@@ -479,11 +471,6 @@ impl SessionStructureConstruction {
                 return Err(AudioStorageError::SourceMismatch);
             }
         }
-        for (position, &index) in self.scene_index.iter().enumerate() {
-            if index >= self.cells.len() || self.scene_index[..position].contains(&index) {
-                return Err(AudioStorageError::SourceMismatch);
-            }
-        }
         let mut boundary = 0;
         for (position, range) in self.ranges.iter().enumerate() {
             if range.start != boundary
@@ -494,11 +481,28 @@ impl SessionStructureConstruction {
             {
                 return Err(AudioStorageError::SourceMismatch);
             }
-            if self.scene_index[range.start..range.end]
-                .iter()
-                .any(|&i| self.cells.get(i).is_none_or(|c| c.scene != range.id))
-            {
-                return Err(AudioStorageError::SourceMismatch);
+            // Each cell belongs to exactly one scene. Strictly increasing
+            // indices within disjoint scenes prove a permutation when the
+            // ranges cover the full index. Check placement keys independently.
+            let mut occupied = [false; hex_project::MAX_TRACKS];
+            let mut previous = None;
+            for &index in &self.scene_index[range.start..range.end] {
+                let cell = self
+                    .cells
+                    .get(index)
+                    .ok_or(AudioStorageError::SourceMismatch)?;
+                if cell.scene != range.id || previous.is_some_and(|last| last >= index) {
+                    return Err(AudioStorageError::SourceMismatch);
+                }
+                previous = Some(index);
+                let track = self
+                    .track_index
+                    .binary_search_by_key(&cell.track, |&(id, _)| id)
+                    .map_err(|_| AudioStorageError::SourceMismatch)?;
+                if occupied[track] {
+                    return Err(AudioStorageError::SourceMismatch);
+                }
+                occupied[track] = true;
             }
             boundary = range.end;
         }
@@ -628,4 +632,53 @@ impl SessionStructureConstruction {
         }
         l.growth(capacity.previous_growth_backing_bytes)
     }
+}
+
+#[test]
+fn interleaved_scenes_require_unique_track_keys_and_ordered_indices() {
+    use hex_project::{Command, Created, Editor};
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+    let mut scenes = Vec::new();
+    for _ in 0..2 {
+        let Created::Scene(scene) = editor
+            .execute(Command::AddScene {
+                name: "scene".into(),
+            })
+            .unwrap()
+        else {
+            panic!("scene")
+        };
+        scenes.push(scene);
+    }
+    for _ in 0..3 {
+        let Created::Track(track) = editor
+            .execute(Command::AddTrack {
+                name: "track".into(),
+            })
+            .unwrap()
+        else {
+            panic!("track")
+        };
+        for &scene in &scenes {
+            editor
+                .execute(Command::SetSessionStopCell { track, scene })
+                .unwrap();
+        }
+    }
+    let mut structure = SessionStructureConstruction::default();
+    let sources = SessionSourceConstruction::default();
+    structure.reserve(editor.project(), &sources).unwrap();
+    structure.scene_index.swap(0, 2);
+    assert_eq!(
+        structure.validate(&sources, false),
+        Err(AudioStorageError::SourceMismatch)
+    );
+    structure.scene_index.swap(0, 2);
+    let first = structure.scene_index[0];
+    let last = structure.scene_index[2];
+    structure.cells[last].track = structure.cells[first].track;
+    assert_eq!(
+        structure.validate(&sources, false),
+        Err(AudioStorageError::SourceMismatch)
+    );
 }
