@@ -547,3 +547,38 @@ fn relocating_document_media_is_isolated_and_keeps_offline_status() {
     assert!(empty.with_asset_paths([(id, "new.wav".into())]).is_err());
     assert!(project.with_asset_paths([(id, "".into())]).is_err());
 }
+
+#[test]
+fn missing_arrangement_audio_cannot_become_a_console_source() {
+    let (mut editor, track, asset) = fixture();
+    let source = editor.project().track(track).unwrap().clips()[0].id();
+    let Created::Scene(scene) = editor
+        .execute(Command::AddScene {
+            name: "scene".into(),
+        })
+        .unwrap()
+    else {
+        panic!("scene")
+    };
+    let offline = editor
+        .project()
+        .clone()
+        .with_offline_assets([asset])
+        .unwrap();
+    let mut editor = Editor::new(offline.clone(), 8).unwrap();
+    for command in [
+        Command::CreateSessionAudioClip {
+            track,
+            scene,
+            name: "clip".into(),
+            asset,
+            source_start: 0,
+            source_end: 100,
+        },
+        Command::CopyArrangementAudioClipToSession { source, scene },
+    ] {
+        assert!(editor.execute(command).is_err());
+        assert_eq!(editor.project(), &offline);
+        assert!(!editor.can_undo());
+    }
+}

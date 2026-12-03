@@ -1197,17 +1197,7 @@ impl Project {
             }
             missing.insert(id);
         }
-        if missing.is_empty() {
-            return Ok(self);
-        }
-        if self.device_asset_ids().any(|id| missing.contains(&id)) {
-            return Err(Invalid("device media cannot be offline"));
-        }
-        if self.session.cells.iter().any(
-            |cell| matches!(&cell.content, SessionCellContent::Audio(clip) if missing.contains(&clip.asset)),
-        ) {
-            return Err(Invalid("session clip media cannot be offline yet"));
-        }
+        self.validate_offline_references(&missing)?;
         self.offline_assets.append(&mut missing);
         Ok(self)
     }
