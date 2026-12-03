@@ -19,13 +19,7 @@ impl TextCase {
     /// expansions. Native selection and clipboard offsets remain source-based.
     pub fn display_offset(self, source: &str, offset: usize) -> usize {
         if self == Self::Preserve {
-            return source
-                .char_indices()
-                .map(|(index, _)| index)
-                .chain([source.len()])
-                .take_while(|index| *index <= offset)
-                .last()
-                .unwrap_or(0);
+            return source.floor_char_boundary(offset);
         }
         source
             .char_indices()
@@ -38,13 +32,7 @@ impl TextCase {
     /// expansion resolves to its nearest source endpoint, never an invalid byte.
     pub fn source_offset(self, source: &str, offset: usize) -> usize {
         if self == Self::Preserve {
-            return source
-                .char_indices()
-                .map(|(index, _)| index)
-                .chain([source.len()])
-                .take_while(|index| *index <= offset)
-                .last()
-                .unwrap_or(0);
+            return source.floor_char_boundary(offset);
         }
         let mut display_start = 0;
         for (index, character) in source.char_indices() {
@@ -68,6 +56,20 @@ impl TextCase {
 #[cfg(test)]
 mod tests {
     use super::TextCase;
+
+    #[test]
+    fn preserved_offsets_round_down_inside_scalars_and_clamp_at_the_end() {
+        let case = TextCase::Preserve;
+        let source = "Aé🎹Z";
+        for (offset, expected) in [0, 1, 1, 3, 3, 3, 3, 7, 8, 8].into_iter().enumerate() {
+            assert_eq!(case.display_offset(source, offset), expected);
+            assert_eq!(case.source_offset(source, offset), expected);
+        }
+        for source in ["", "abc", source] {
+            assert_eq!(case.display_offset(source, usize::MAX), source.len());
+            assert_eq!(case.source_offset(source, usize::MAX), source.len());
+        }
+    }
 
     #[test]
     fn lowercase_presentation_maps_source_boundaries_without_changing_values() {
