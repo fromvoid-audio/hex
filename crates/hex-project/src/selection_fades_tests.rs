@@ -637,3 +637,40 @@ fn later_tempo_edit_preserves_crossfade_and_crops_new_collisions_on_the_same_tra
     assert_eq!(project.clip(left).unwrap().duration(), 100_000);
     assert!((92_001..100_000).contains(&project.clip(right).unwrap().start()));
 }
+
+#[test]
+fn processed_crossfade_ramps_keep_their_shared_edges_at_a_new_sample_rate() {
+    for (origin, end) in [(0, 100_101), (7, 100_093)] {
+        let (mut editor, track, ids) = adjacent_looping_clips();
+        editor
+            .execute(Command::MoveClipsWithOverwrite {
+                clips: ids.to_vec(),
+                anchor: ids[0],
+                track,
+                position: ClipGroupPosition::Audio(origin),
+                copy: false,
+            })
+            .unwrap();
+        editor
+            .execute(Command::CreateArrangementFades {
+                range: TimeRange::new(vec![track], origin + 92_103, origin + end).unwrap(),
+            })
+            .unwrap();
+        for clip in ids {
+            editor
+                .execute(Command::SetAudioClipPitch { clip, cents: 100 })
+                .unwrap();
+        }
+        for rate in [24_000, 44_100, 88_200] {
+            let converted = editor.project().at_sample_rate(rate).unwrap();
+            let [left, right] = ids.map(|id| converted.clip(id).unwrap());
+            let overlap = left.start() + left.duration() - right.start();
+            assert_eq!(left.retained_fade().fade_out(), overlap);
+            assert_eq!(right.retained_fade().fade_in(), overlap);
+            assert_eq!(
+                Project::from_snapshot(converted.snapshot()).unwrap(),
+                converted
+            );
+        }
+    }
+}

@@ -285,15 +285,25 @@ impl RateChange<'_> {
             return Ok(());
         };
         let edit = Arc::make_mut(edit);
+        let fade_base = edit.linear_frame_fade_base(old_start);
         let domain = Arc::make_mut(&mut edit.domain);
         domain.source_phase = clip.source_phase;
         let group_start = self.content(clip.asset, &mut domain.content)?;
-        domain.fade = self.fade(domain.fade, 1, i128::from(group_start))?;
         if let Some(projection) = &mut domain.fade_projection {
+            domain.fade = self.fade(domain.fade, 1, 0)?;
             projection.tempo = self.tempo(&projection.tempo)?;
         } else {
-            domain.fade_start = self.relative_frame(group_start, domain.fade_start)?;
             let origin = edit.view_start;
+            let fade_base = fade_base.unwrap_or(i128::from(group_start));
+            let fade_start = fade_base + i128::from(domain.fade_start);
+            domain.fade = self.fade(
+                domain.fade,
+                1,
+                fade_start - i128::from(domain.fade.offset()),
+            )?;
+            domain.fade_start =
+                u64::try_from(self.signed_frame(fade_start) - self.signed_frame(fade_base))
+                    .map_err(|_| Invalid("fade start exceeds the target frame range"))?;
             let cycle_origin = group_start.checked_add(origin).ok_or(Invalid(
                 "grouped audio cycle origin exceeds the frame range",
             ))?;
