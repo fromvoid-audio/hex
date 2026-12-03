@@ -160,6 +160,11 @@ impl VerifiedAudioFile {
                         .map(|cache| (identity, cache));
             }
         }
+        // The optional playback cache can stop for cancellation or an ordinary
+        // cache miss. Recheck the request and original path before exposing the analysis.
+        if cancel() || hex_media::SourceFileIdentity::observe(path).ok()? != Some(identity) {
+            return None;
+        }
         Some(source)
     }
 
@@ -423,6 +428,71 @@ mod tests {
         let mut side = path.as_os_str().to_os_string();
         side.push(".hex-analysis");
         std::fs::remove_file(side).unwrap();
+    }
+
+    #[test]
+    fn cached_analysis_checks_late_cancellation_and_the_original_path_before_return() {
+        let temp = crate::test_temp::TempDir::new("analysis-handoff");
+        let path = temp.join("original.wav");
+        let replacement = temp.join("replacement.wav");
+        let cache = temp.join("receipts");
+        let write_wav = |path: &Path, sample: f32| {
+            hex_export::write_float_wav_new(
+                path,
+                48_000,
+                256,
+                &std::sync::atomic::AtomicBool::new(false),
+                |out| {
+                    out.fill([sample; 2]);
+                    Ok(())
+                },
+            )
+            .unwrap()
+        };
+        write_wav(&path, 0.25);
+        write_wav(&replacement, -0.5);
+        let limits = VerifiedWavReaderLimits::new(
+            hex_media::WavReaderLimits::new(1 << 20, 8192, 32, 4096),
+            1 << 16,
+        );
+        let mut file = VerifiedAudioFile::inspect(path.clone(), 48_000, limits, || false).unwrap();
+        file.prepare_waveform_on_control(|| false).unwrap();
+        file.publish_analysis(&cache, || false).unwrap();
+        // Locate the final cancellation opportunity on this platform without
+        // depending on a particular page count or persistent-cache implementation.
+        let mut total = 0;
+        let clean = VerifiedAudioFile::load_analysis(&cache, &path, 48_000, None, limits, || {
+            total += 1;
+            false
+        })
+        .unwrap();
+        assert!(clean.cached_waveform().is_some() && total > 0);
+        let mut polls = 0;
+        let cancelled =
+            VerifiedAudioFile::load_analysis(&cache, &path, 48_000, None, limits, || {
+                polls += 1;
+                polls >= total
+            });
+        let mut polls = 0;
+        let swapped = VerifiedAudioFile::load_analysis(&cache, &path, 48_000, None, limits, || {
+            polls += 1;
+            if polls == total {
+                std::fs::rename(&replacement, &path).unwrap();
+            }
+            false
+        });
+        assert!(
+            !replacement.exists(),
+            "the original path was replaced during restore"
+        );
+        assert!(
+            swapped.is_none(),
+            "a replaced original must not publish the captured waveform"
+        );
+        assert!(
+            cancelled.is_none(),
+            "cancelling an optional playback-cache reopen must still cancel the analysis restore"
+        );
     }
 
     #[test]
