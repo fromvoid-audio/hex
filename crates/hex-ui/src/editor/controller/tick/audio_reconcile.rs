@@ -47,6 +47,7 @@ impl EditorView {
             self.audio_pub.applied_project_revision = Some(project.revision);
             self.audio_pub.stopped_playback_restore = None;
             self.audio_pub.vst3_dsp_dirty = false;
+            self.audio_pub.vst3_pause_reset_attempted = false;
         }
         let awaiting_native_restore = matches!(
             self.audio_pub.latency_rebuild,
@@ -75,6 +76,7 @@ impl EditorView {
         {
             self.audio_pub.stopped_playback_restore = None;
             self.audio_pub.vst3_dsp_dirty = false;
+            self.audio_pub.vst3_pause_reset_attempted = false;
             visible_change = true;
         }
         let (reconciled, current_applied) = reconcile_verified_source_binding(
@@ -233,6 +235,7 @@ impl EditorView {
                     ) {
                         self.audio_pub.stopped_playback_restore = None;
                         self.audio_pub.vst3_dsp_dirty = false;
+                        self.audio_pub.vst3_pause_reset_attempted = false;
                         visible_change = true;
                     }
                 }

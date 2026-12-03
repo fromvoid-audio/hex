@@ -213,6 +213,7 @@ impl EditorView {
         });
         if frame.as_ref().is_some_and(|frame| frame.playing) && self.has_live_vst3_for_restore() {
             self.audio_pub.vst3_dsp_dirty = true;
+            self.audio_pub.vst3_pause_reset_attempted = false;
         }
         if outcome_failure.is_some() {
             self.clear_recovery();
@@ -230,6 +231,7 @@ impl EditorView {
         visible_change |= self.tick_cpu_profiler(now);
         visible_change |= self.tick_latency_rebuild();
         visible_change |= self.tick_paused_republish();
+        visible_change |= self.tick_paused_vst3_buffer_reset(frame.as_ref());
         visible_change |= self.tick_sampler_edit_resume();
         visible_change |= self.tick_deferred_play();
         visible_change |= self.tick_deferred_toggle_play_and_metadata_seek();

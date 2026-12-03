@@ -185,6 +185,7 @@ impl EditorView {
         if event.project_replaced {
             self.audio_pub.stopped_playback_restore = None;
             self.audio_pub.vst3_dsp_dirty = false;
+            self.audio_pub.vst3_pause_reset_attempted = false;
             self.browser.pending_insertions.clear();
         }
         if event.request_complete
