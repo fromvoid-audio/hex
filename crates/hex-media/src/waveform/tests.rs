@@ -22,6 +22,10 @@ fn peak_scan_cancellation_interrupts_one_large_bin() {
         summarize_peaks_cancellable(&audio, 1, &cancel),
         Err(ImportError::Cancelled)
     ));
+    assert!(matches!(
+        summarize_cancellable(&audio, 1, &cancel),
+        Err(ImportError::Cancelled)
+    ));
 }
 
 #[test]
@@ -58,6 +62,30 @@ fn uninterrupted_cancellable_peaks_preserve_bits_and_range_queries() {
             );
         }
     }
+}
+
+#[test]
+fn cancellable_resident_summary_retains_exact_pcm_and_stereo_energy() {
+    let audio = Audio::new(44_100, vec![[0.0, 0.0], [0.125, -0.5], [-0.75, 1.0]]).unwrap();
+    let result = summarize_cancellable(&audio, 1, &AtomicBool::new(false)).unwrap();
+    let expected = summarize(&audio, 1).unwrap();
+    assert!(result.shares_audio_with(&audio));
+    assert!(!result.has_identical_channels());
+    assert_eq!(result.bins, expected.bins);
+    assert_eq!(result.rms_for_frames(0, 3), expected.rms_for_frames(0, 3));
+    assert_eq!(
+        result.bounded_exact_peaks_for_frames(1, 2, 1),
+        Some([
+            Peak {
+                min: 0.125,
+                max: 0.125
+            },
+            Peak {
+                min: -0.5,
+                max: -0.5
+            }
+        ])
+    );
 }
 
 #[test]

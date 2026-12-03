@@ -535,9 +535,9 @@ impl AudioBatchImport {
 
     /// Run on the canonical control worker. `current` supplies actual current
     /// generation/revision/gesture state, not an optimistic UI projection.
-    /// The media reader and resampler poll cancellation during their bounded
-    /// work. Project context is rechecked between phases and at mixed-rate
-    /// output windows. Waveform construction finishes before its phase check.
+    /// The media reader, resampler and waveform scan poll cancellation during
+    /// bounded work. Project context is rechecked between phases and at
+    /// mixed-rate output windows.
     /// The state machine arbitrates cancellation immediately before commit.
     pub fn run(
         self,
