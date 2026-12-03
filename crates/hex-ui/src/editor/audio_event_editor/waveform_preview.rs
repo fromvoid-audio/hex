@@ -54,17 +54,21 @@ impl Source {
         if prepared.is_none() && (clip_data.audio_edit().is_some() || original.is_none()) {
             return None;
         }
+        // Clipboard coordinates are relative to the event root. A cropped or
+        // repeated Arrangement window can contain different samples at the same offset.
+        let prepared = prepared.map(|view| {
+            view.preview_root
+                .as_ref()
+                .filter(|_| matches!(root.domain.clock, hex_project::AudioDomainClock::Frames(_)))
+                .map_or(&view.waveform, |root| &root.waveform)
+        });
         let boundary = bin_boundaries(frames, count);
         let mut bins = Vec::with_capacity(count);
         for i in 0..count {
             let a = frame_origin.checked_add(boundary(i))?;
             let b = frame_origin.checked_add(boundary(i + 1))?;
             let peaks = if let Some(prepared) = prepared {
-                aggregate_peaks(
-                    &prepared.waveform,
-                    usize::try_from(a).ok()?,
-                    usize::try_from(b).ok()?,
-                )
+                aggregate_peaks(prepared, usize::try_from(a).ok()?, usize::try_from(b).ok()?)
             } else {
                 let original = original?;
                 let a = clip_data.start().checked_add(a)?;

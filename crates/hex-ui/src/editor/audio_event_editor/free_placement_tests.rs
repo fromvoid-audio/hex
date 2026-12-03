@@ -4,6 +4,71 @@ use super::*;
 use gpui::{Modifiers, MouseButton, TestAppContext, point, px};
 
 #[gpui::test]
+fn copied_event_waveform_uses_the_forward_root_of_a_reversed_clip(cx: &mut TestAppContext) {
+    let (_files, mut visual, editor, clip) = open(cx);
+    edit(
+        &mut visual,
+        &editor,
+        clip,
+        AudioEventEdit::Split { at: 48000 },
+    );
+    edit(
+        &mut visual,
+        &editor,
+        clip,
+        AudioEventEdit::SetGain {
+            event: 1,
+            gain: hex_project::ClipGain::new(-12000).unwrap(),
+        },
+    );
+    editor.update(&mut visual, |v, _| {
+        assert!(v.enqueue(hex_session::service::Request::Edit(
+            hex_project::Command::ReverseClips(vec![clip])
+        )));
+    });
+    pump(&editor, &mut visual);
+    editor.update(&mut visual, |v, _| {
+        let (_, root, _) = v.event_context().unwrap();
+        let state = v.state.as_ref().unwrap();
+        let source = &state.audio_clip_waveforms[&clip];
+        let first = 16000;
+        let end = first + 8;
+        let expected = source
+            .preview_root
+            .as_ref()
+            .unwrap()
+            .waveform
+            .peaks_for_frames(first, end)
+            .unwrap();
+        let outer = source.waveform.peaks_for_frames(first, end).unwrap();
+        assert_ne!(
+            expected, outer,
+            "fixture must distinguish the two time coordinates"
+        );
+        let (first, end) = (first as u64, end as u64);
+        v.audio_detail.event.range = Some((first, end));
+        v.event_copy(false);
+        let clipboard = v.audio_detail.event.clipboard.as_ref().unwrap();
+        let preview = clipboard
+            .waveform
+            .as_ref()
+            .unwrap()
+            .preview(
+                &root,
+                v.state.as_ref().unwrap().project.tempo_map(),
+                first,
+                end - first,
+            )
+            .unwrap();
+        assert_eq!(
+            preview.waveform.peaks_for_frames(0, 8).unwrap(),
+            expected,
+            "copied waveform used the reversed Arrangement window"
+        );
+    });
+}
+
+#[gpui::test]
 fn pasting_an_event_after_its_retained_source_changes_refuses_the_stale_clipboard(
     cx: &mut TestAppContext,
 ) {
@@ -140,6 +205,20 @@ fn copied_event_pastes_into_exposed_group_time_beyond_the_arrangement_window(
             v.audio_detail.event.pending.is_some(),
             "group paste was refused: {:?}",
             v.error
+        );
+        let preview = v
+            .audio_detail
+            .event
+            .pending
+            .as_ref()
+            .unwrap()
+            .waveform
+            .as_ref()
+            .expect("copied group root has a waveform");
+        let peaks = preview.waveform.peaks_for_frames(0, 8).unwrap();
+        assert_eq!(
+            peaks[0].max, 0.25,
+            "clipboard showed silence for audible material beyond the arrangement window"
         );
         at
     });
