@@ -181,11 +181,33 @@ impl EditorView {
         cx.notify();
     }
 
-    pub(super) fn browser_audition_row(
+    fn browser_audition_entry(&self, cx: &App) -> Option<LibraryEntry> {
+        if self.browser.section == BrowserSection::Instruments {
+            None
+        } else {
+            self.browser
+                .random_context_sample
+                .clone()
+                .or_else(|| self.browser_selected_entry(cx))
+        }
+    }
+
+    fn play_painted_browser_file(
         &mut self,
-        entry: Option<LibraryEntry>,
+        path: &std::path::Path,
+        fraction: f64,
         cx: &mut Context<Self>,
-    ) -> Div {
+    ) {
+        if let Some(entry) = self.browser_audition_entry(cx)
+            && entry.kind == EntryKind::WaveAudio
+            && entry.path == path
+        {
+            self.play_browser_sample_from(entry.path, fraction, cx);
+        }
+    }
+
+    pub(super) fn browser_audition_row(&mut self, cx: &mut Context<Self>) -> Div {
+        let entry = self.browser_audition_entry(cx);
         let fallback = entry.as_ref().map_or_else(
             || self.browser_selected_label(cx),
             |entry| hex_session::service::text::verbatim(&entry.name),
@@ -245,7 +267,7 @@ impl EditorView {
                         view.play_browser_project_sample_from(key, 0.0, cx);
                     }
                 } else if let Some(path) = &path {
-                    view.play_browser_sample(path.clone(), cx);
+                    view.play_painted_browser_file(path, 0.0, cx);
                 }
             },
             cx,
@@ -296,7 +318,7 @@ impl EditorView {
                                 cx.notify();
                             }
                         } else if let Some(path) = &click_path {
-                            view.play_browser_sample_from(path.clone(), fraction, cx);
+                            view.play_painted_browser_file(path, fraction, cx);
                             cx.notify();
                         }
                     }
