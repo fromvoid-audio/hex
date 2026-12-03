@@ -196,6 +196,9 @@ pub(crate) fn prepare_with_waveforms_using_options(
     let run = || {
         transforms.transaction(|| {
             let prepared = prepare()?;
+            if prepared.arrangement().audio_clip_views().is_empty() {
+                return Ok((prepared, BTreeMap::new()));
+            }
             // At most 262144 leaf bins per accepted revision (plus bounded pyramid
             // and per-root metadata). Dense projects receive coarser truthful peaks.
             // Only placed or directed clips can request a separate preview root.

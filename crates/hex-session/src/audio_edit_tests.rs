@@ -1270,6 +1270,34 @@ fn grouped_repeat_transaction_prepares_complete_multi_source_waveform_root() {
 }
 
 #[test]
+fn returning_to_unprocessed_audio_retires_the_last_clip_waveform() {
+    let (mut session, clip, original) = fixture();
+    let (_, pitched) = session
+        .command_prepared_revision(
+            Command::SetAudioClipPitch { clip, cents: 100 },
+            Some(&original),
+        )
+        .unwrap();
+    assert!(session.audio_clip_waveforms.borrow().contains_key(&clip));
+    let restored = session
+        .undo_prepared_revision(Some(&pitched))
+        .unwrap()
+        .unwrap();
+    assert!(restored.arrangement().audio_clip_views().is_empty());
+    assert!(session.audio_clip_waveforms.borrow().is_empty());
+    let render = |revision: &hex_engine::PreparedRevision, block| {
+        let mut renderer = hex_engine::Renderer::new(revision.arrangement());
+        renderer.play();
+        let mut output = vec![[0.0; 2]; 8_000];
+        for chunk in output.chunks_mut(block) {
+            renderer.render(chunk).unwrap();
+        }
+        output
+    };
+    assert_eq!(render(&restored, 127), render(&original, 257));
+}
+
+#[test]
 fn directed_clip_previews_share_the_total_waveform_leaf_budget() {
     let (session, first, _) = fixture();
     let source = session.project().clip(first).unwrap();
