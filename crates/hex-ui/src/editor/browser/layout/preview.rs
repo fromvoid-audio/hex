@@ -9,7 +9,7 @@ impl EditorView {
                 .and_then(|index| {
                     self.browser_project_samples(cx)
                         .get(index)
-                        .map(|row| row.name.clone())
+                        .map(|row| hex_session::service::text::verbatim(&row.name))
                 })
                 .unwrap_or_else(|| "no item selected".into()),
             Some(BrowserItemKey::Plugin(path, id)) => self
@@ -19,7 +19,7 @@ impl EditorView {
                 .map_or_else(|| "no item selected".into(), |row| row.name.clone()),
             Some(BrowserItemKey::File(path)) => path.file_name().map_or_else(
                 || "no item selected".into(),
-                |name| name.to_string_lossy().into_owned(),
+                |name| hex_session::service::text::verbatim(name.to_string_lossy()),
             ),
             Some(BrowserItemKey::Device(class, id)) => self
                 .browser_visible_devices(cx)

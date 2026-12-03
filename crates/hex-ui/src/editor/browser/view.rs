@@ -952,7 +952,11 @@ impl EditorView {
                     cx.notify();
                 }),
             )
-            .child(result_label(row.name, selected, theme::PaletteRole::Text));
+            .child(result_label(
+                hex_session::service::text::verbatim(row.name),
+                selected,
+                theme::PaletteRole::Text,
+            ));
         if let Some(payload) = payload {
             Self::with_browser_audio_drag(row, payload, cx)
         } else {
@@ -1145,8 +1149,12 @@ impl EditorView {
             )
             .child(control)
             .child(
-                result_label(entry.name, selected, theme::PaletteRole::Text)
-                    .debug_selector(move || format!("browser-entry-label-{index}")),
+                result_label(
+                    hex_session::service::text::verbatim(entry.name),
+                    selected,
+                    theme::PaletteRole::Text,
+                )
+                .debug_selector(move || format!("browser-entry-label-{index}")),
             )
     }
 

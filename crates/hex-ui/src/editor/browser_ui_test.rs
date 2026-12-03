@@ -1613,8 +1613,8 @@ fn browser_tree_same_name_files_keep_distinct_preview_paths_and_bounded_labels(
     let b = directory.0.join("b");
     std::fs::create_dir(&a).unwrap();
     std::fs::create_dir(&b).unwrap();
-    let first = a.join("kick.wav");
-    let second = b.join("kick.wav");
+    let first = a.join("Kick.WAV");
+    let second = b.join("Kick.WAV");
     std::fs::write(&first, mono_pcm_wav(32)).unwrap();
     std::fs::write(&second, mono_pcm_wav(64)).unwrap();
     editor.update(cx, |view, cx| {
@@ -1651,7 +1651,11 @@ fn browser_tree_same_name_files_keep_distinct_preview_paths_and_bounded_labels(
         editor.read_with(&visual, |view, cx| {
             assert_eq!(view.browser.playback_path.as_ref(), Some(&path));
             let entries = view.browser_visible_entries(cx);
-            assert_eq!(entries[index].name, "kick.wav");
+            assert_eq!(entries[index].name, "Kick.WAV");
+            assert_eq!(
+                crate::theme::text(view.browser_selected_label(cx)).as_ref(),
+                "Kick.WAV"
+            );
             assert_eq!(entries[index].path, path);
             let key = super::PreviewKey {
                 path: path.clone(),

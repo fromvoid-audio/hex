@@ -317,6 +317,10 @@ fn project_sample_enter_reuses_asset_and_undoes_placement(cx: &mut TestAppContex
     editor.read_with(visual, |view, cx| {
         assert_eq!(view.browser_selected_item(cx).as_ref(), Some(&key));
         assert!(view.project_sample_waveform(&key).is_some());
+        assert_eq!(
+            crate::theme::text(view.browser_selected_label(cx)).as_ref(),
+            "Loop.WAV"
+        );
     });
     for selector in ["browser-section-devices", "browser-history-back"] {
         let bounds = visual.debug_bounds(selector).unwrap();
