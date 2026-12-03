@@ -108,7 +108,7 @@ impl EditorView {
                 },
                 cx,
             ).size(px(18.0)).rounded(px(hex_widgets::TOGGLE_CORNER_RADIUS)))
-            .child(self.browser_icon(
+            .child(self.browser_selection_icon(
                 "⋮",
                 "show or hide tag editor",
                 |view, _, cx| {

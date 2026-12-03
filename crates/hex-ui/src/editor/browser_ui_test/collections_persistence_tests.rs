@@ -102,7 +102,12 @@ fn collections_membership_filtering_crud_and_missing_media_round_trip(cx: &mut T
     // 2. Select kick in Samples and assign it to "favorites" via the tag editor checkbox.
     let catalog = scan_samples(std::slice::from_ref(&samples)).catalog;
     let listing = hex_library::scan_directory(&samples).unwrap();
-    assert_eq!(listing.entries[0].path, kick);
+    let kick_index = listing
+        .entries
+        .iter()
+        .position(|entry| entry.path == kick)
+        .unwrap();
+    let kick_row = Box::leak(format!("browser-entry-{kick_index}").into_boxed_str());
     editor.update(&mut visual, |view, cx| {
         view.browser.directory = samples.clone();
         view.browser.listing = Some(listing);
@@ -113,7 +118,7 @@ fn collections_membership_filtering_crud_and_missing_media_round_trip(cx: &mut T
     });
     visual.run_until_parked();
 
-    let kick_row = visual.debug_bounds("browser-entry-0").unwrap();
+    let kick_row = visual.debug_bounds(kick_row).unwrap();
     visual.simulate_click(kick_row.center(), Modifiers::default());
     visual.run_until_parked();
 

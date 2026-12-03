@@ -1284,6 +1284,25 @@ impl EditorView {
         action: impl Fn(&mut EditorView, &mut Window, &mut Context<EditorView>) + 'static,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<Div> {
+        self.browser_selection_icon(
+            label,
+            tooltip,
+            move |view, window, cx| {
+                view.browser.results_focused = false;
+                action(view, window, cx);
+            },
+            cx,
+        )
+    }
+
+    /// Controls that act on the current result keep its selection intact.
+    pub(super) fn browser_selection_icon(
+        &self,
+        label: &'static str,
+        tooltip: &'static str,
+        action: impl Fn(&mut EditorView, &mut Window, &mut Context<EditorView>) + 'static,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<Div> {
         let description = theme::text(tooltip);
         hex_widgets::action(theme::text(label), theme::action_style())
             .id(label)
@@ -1301,10 +1320,7 @@ impl EditorView {
             })
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(move |view, _, window, cx| {
-                    view.browser.results_focused = false;
-                    action(view, window, cx);
-                }),
+                cx.listener(move |view, _, window, cx| action(view, window, cx)),
             )
     }
 

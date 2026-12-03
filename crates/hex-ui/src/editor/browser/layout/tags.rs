@@ -181,7 +181,7 @@ impl EditorView {
                     .items_center()
                     .bg(rgb(theme::color(theme::PaletteRole::Hover)))
                     .child(browser_caption("tag editor").px_1().flex_1())
-                    .child(self.browser_icon(
+                    .child(self.browser_selection_icon(
                         "⊗",
                         "close tag editor",
                         |view, _, cx| {
