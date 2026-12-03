@@ -1395,3 +1395,77 @@ fn streaming_save_compare_handles_multi_chunk_noop_mutation_truncation_and_growt
     assert!(catalog.save(&db).unwrap());
     assert_eq!(fs::read(&db).unwrap(), encoded);
 }
+
+#[test]
+fn skips_protected_home_media_containers_and_bundle_directories() {
+    let fixture = Fixture::new();
+    let music = fixture.0.join("Music");
+    let movies = fixture.0.join("Movies");
+    let kick = fixture.file("Music/Samples/kick.wav");
+    let foley = fixture.file("Movies/Foley/rain.wav");
+    fixture.file("Music/Music/AppleMedia.wav");
+    fixture.file("Music/TV/Show.wav");
+    fixture.file("Music/Podcasts/Episode.wav");
+    fixture.file("Music/Library.musiclibrary/Track.wav");
+    fixture.file("Music/Tool.app/Contents/click.wav");
+    fixture.file("Music/Plugin.vst3/Contents/ping.wav");
+    fixture.file("Movies/TV/Clip.wav");
+
+    let scan = scan_samples_with(
+        &[music, movies],
+        ScanControl {
+            home: Some(fixture.0.as_path()),
+            ..ScanControl::default()
+        },
+    );
+    assert!(scan.errors.is_empty());
+    assert!(scan.permission_denied_roots.is_empty());
+    assert!(scan.permission_denied_subdirs.is_empty());
+    let paths: Vec<&Path> = scan
+        .catalog
+        .entries()
+        .iter()
+        .map(|entry| entry.path.as_path())
+        .collect();
+    assert_eq!(paths, [kick.as_path(), foley.as_path()]);
+}
+
+#[cfg(unix)]
+#[test]
+fn permission_denied_roots_and_subdirs_are_separated_from_errors() {
+    use std::os::unix::fs::PermissionsExt;
+
+    struct UnlockGuard(Vec<PathBuf>);
+    impl Drop for UnlockGuard {
+        fn drop(&mut self) {
+            for path in &self.0 {
+                let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o755));
+            }
+        }
+    }
+
+    let fixture = Fixture::new();
+    let denied_root = fixture.0.join("DeniedRoot");
+    let readable_root = fixture.0.join("ReadableRoot");
+    let denied_subdir = readable_root.join("LockedSubdir");
+    let sibling = fixture.file("ReadableRoot/Open/kick.wav");
+    fs::create_dir_all(&denied_root).unwrap();
+    fs::create_dir_all(&denied_subdir).unwrap();
+    let _unlock = UnlockGuard(vec![denied_root.clone(), denied_subdir.clone()]);
+    fs::set_permissions(&denied_root, fs::Permissions::from_mode(0o000)).unwrap();
+    fs::set_permissions(&denied_subdir, fs::Permissions::from_mode(0o000)).unwrap();
+
+    // Only assert permission bucketing when the OS enforces mode 0o000 (not running as root).
+    let lock_enforced = fs::read_dir(&denied_root)
+        .err()
+        .is_some_and(|err| err.kind() == std::io::ErrorKind::PermissionDenied);
+
+    let scan = scan_samples(&[denied_root.clone(), readable_root]);
+    assert!(scan.errors.is_empty());
+    assert_eq!(scan.catalog.entries().len(), 1);
+    assert_eq!(scan.catalog.entries()[0].path, sibling);
+    if lock_enforced {
+        assert_eq!(scan.permission_denied_roots, [denied_root]);
+        assert_eq!(scan.permission_denied_subdirs, [denied_subdir]);
+    }
+}
