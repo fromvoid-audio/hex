@@ -44,7 +44,7 @@ impl Session {
         ) -> Result<Arc<hex_engine::PreparedRevision>, SessionError>,
     ) -> Result<Arc<hex_engine::PreparedRevision>, SessionError> {
         admit()?;
-        if self.project() != expected_project {
+        if !self.matches_captured_project(expected_project) {
             return Err(SessionError::Invalid("relink canceled · project changed"));
         }
         if relinks.is_empty() || relinks.len() > MAX_ASSETS {

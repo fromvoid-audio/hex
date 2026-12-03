@@ -356,6 +356,12 @@ impl Session {
         self.editor.project()
     }
 
+    /// A captured import or relink commonly retains the current immutable project.
+    fn matches_captured_project(&self, expected: &Project) -> bool {
+        let current = self.project();
+        std::ptr::eq(current, expected) || current == expected
+    }
+
     /// Immutable shared handle to the current canonical project without deep cloning.
     pub fn project_arc(&self) -> Arc<Project> {
         self.editor.project_arc()

@@ -609,7 +609,7 @@ impl AudioBatchImport {
         ) -> Result<Arc<hex_engine::PreparedRevision>, SessionError>,
     ) -> Result<(Vec<Created>, Arc<hex_engine::PreparedRevision>), AudioBatchError> {
         self.check(current)?;
-        if session.project() != self.project.as_ref()
+        if !session.matches_captured_project(&self.project)
             || session.resident_frames() != self.resident_frames
             || session.media.len() != self.resident_assets
             || session.max_resident_frames() != self.max_resident_frames
