@@ -151,5 +151,108 @@ fn refused_empty_and_stopped_renders_cannot_publish_fresh_zero_work() {
     );
 }
 
+#[test]
+fn per_device_render_work_is_opt_in_preserves_pcm_and_stays_disjoint_from_track_meters() {
+    let mut editor = Editor::new(audio_fixture_project(true, false, false), 8).unwrap();
+    let track = editor.project().tracks()[0].id();
+    let ret = editor.project().return_tracks()[0].id();
+    let utility = crate::default_native_device_state(
+        hex_lattice_contract::DeviceTypeId::from_static("hex.utility"),
+    )
+    .unwrap();
+    let Created::Device(track_fx) = editor
+        .execute(Command::InsertDevice {
+            track,
+            before: None,
+            state: utility.clone(),
+        })
+        .unwrap()
+    else {
+        panic!("track device");
+    };
+    let Created::Device(return_fx) = editor
+        .execute(Command::InsertReturnDevice {
+            return_track: ret,
+            before: None,
+            state: utility.clone(),
+        })
+        .unwrap()
+    else {
+        panic!("return device");
+    };
+    let Created::Device(main_fx) = editor
+        .execute(Command::InsertMainDevice {
+            before: None,
+            state: utility,
+        })
+        .unwrap()
+    else {
+        panic!("main device");
+    };
+
+    let prepared = prepare_audio(editor.project());
+    let observation = PreparedPlaybackObservation::prepare_on_control(&prepared).unwrap();
+    let expected_ids = [track_fx.value(), return_fx.value(), main_fx.value()];
+    let observed_ids = observation
+        .device_render_work_meters()
+        .map(|entry| entry.device_id)
+        .collect::<Vec<_>>();
+    for id in expected_ids {
+        assert!(observed_ids.contains(&id), "missing device {id}");
+    }
+    assert!(
+        observation
+            .device_render_work_meters()
+            .all(|entry| entry.meter.sample().is_none())
+    );
+
+    // Enabling device meters must not enable track/return meters or publish when metering is off.
+    observation.set_device_render_work_enabled(true);
+    assert!(
+        observation
+            .render_work_meters()
+            .all(|(_, meter)| meter.requested_epoch().is_none())
+    );
+    let mut tested = linear(prepared);
+    let mut oracle = linear(prepare_audio(editor.project()));
+    let mut pre = [[0.0; 2]; 32];
+    tested.render(&mut pre).unwrap();
+    assert!(
+        observation
+            .device_render_work_meters()
+            .all(|entry| entry.meter.sample().is_none()),
+        "unmetered runtime must not publish device render work"
+    );
+
+    // With metering enabled, every active Track/Return/Main effect publishes without changing PCM.
+    tested.set_device_metering(true);
+    oracle.set_device_metering(true);
+    let mut actual = [[0.0; 2]; 64];
+    let mut expected = actual;
+    tested.render(&mut actual).unwrap();
+    let mut oracle_pre = [[0.0; 2]; 32];
+    oracle.render(&mut oracle_pre).unwrap();
+    oracle.render(&mut expected).unwrap();
+    assert_eq!(actual, expected);
+    for id in expected_ids {
+        let entry = observation
+            .device_render_work_meters()
+            .find(|entry| entry.device_id == id)
+            .expect("device entry");
+        assert!(
+            entry.meter.sample().is_some(),
+            "device {id} should publish render work"
+        );
+    }
+
+    // Disabling hides device samples immediately.
+    observation.set_device_render_work_enabled(false);
+    assert!(
+        observation
+            .device_render_work_meters()
+            .all(|entry| entry.meter.sample().is_none())
+    );
+}
+
 #[path = "render_work_tests/profile.rs"]
 mod profile;
