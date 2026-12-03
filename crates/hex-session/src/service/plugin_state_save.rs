@@ -128,27 +128,10 @@ pub(super) fn project_for_save_with_capture(
     if !captures.is_empty() && cancellation.is_cancelled() {
         return Err("project save cancelled".into());
     }
-    let project = if captures.is_empty() {
-        project
-    } else {
-        Arc::new(project_with_captures(
-            Arc::unwrap_or_clone(project),
-            captures,
-        )?)
-    };
-    // Materializing a snapshot drops transient offline flags. Collection
-    // needs them to distinguish an offline reference from a lost sample.
-    if session
-        .project()
-        .offline_assets()
-        .any(|id| !project.asset_offline(id))
-    {
-        return Arc::unwrap_or_clone(project)
-            .with_offline_assets(session.project().offline_assets())
-            .map(Arc::new)
-            .map_err(|e| e.to_string());
+    if captures.is_empty() {
+        return Ok(project);
     }
-    Ok(project)
+    project_with_captures(Arc::unwrap_or_clone(project), captures).map(Arc::new)
 }
 
 /// Snapshot current hosted state into an isolated export projection without
@@ -348,10 +331,7 @@ fn capture_filtered_plugin_projection(
     {
         return Err(outside_selection_message.into());
     }
-    let projected = project_with_captures(project.clone(), captures)?
-        .with_offline_assets(project.offline_assets())
-        .map_err(|error| error.to_string())?;
-    Ok(Some(projected))
+    project_with_captures(project.clone(), captures).map(Some)
 }
 
 /// Refresh only the isolated graph's processors, using the actual live
@@ -398,10 +378,7 @@ pub(super) fn project_for_bounce_with_capture(
             .ok_or("captured vst3 device is outside the bounce")?;
     }
     let project = isolated.project;
-    let projected = project_with_captures(project.clone(), captures)?
-        .with_offline_assets(project.offline_assets())
-        .map_err(|error| error.to_string())?;
-    Ok(Some(projected))
+    project_with_captures(project.clone(), captures).map(Some)
 }
 
 pub(super) fn project_with_captures(
@@ -500,7 +477,9 @@ pub(super) fn project_with_captures(
             }
         }
     }
+    // Offline status is transient and absent from the serialized snapshot.
     hex_project::Project::from_snapshot(snapshot)
+        .and_then(|projection| projection.with_offline_assets(project.offline_assets()))
         .map_err(|error| hex_storage::text::lowercase_outside_verbatim(&error.to_string()))
 }
 

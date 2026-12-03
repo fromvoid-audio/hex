@@ -141,7 +141,23 @@ fn export_capture_projects_live_state_without_editing_the_project() {
             Ok(captures(input.project))
         }
     }
-    let project = fixture();
+    let mut editor = Editor::new(fixture(), 8).unwrap();
+    let Created::Imported { asset, .. } = editor
+        .execute(Command::ImportAudioTrack {
+            name: "offline".into(),
+            path: "missing.wav".into(),
+            sample_rate: 48_000,
+            frames: 128,
+        })
+        .unwrap()
+    else {
+        panic!("audio fixture")
+    };
+    let project = editor
+        .project()
+        .clone()
+        .with_offline_assets([asset])
+        .unwrap();
     let original = project.clone();
     let cancellation = RequestCancellation::new(
         Arc::new(AtomicBool::new(false)),
@@ -155,6 +171,7 @@ fn export_capture_projects_live_state_without_editing_the_project() {
     let mut sink = Sink { fail: false };
     let projected =
         project_for_export_with_capture(&project, context, &cancellation, &mut sink).unwrap();
+    assert!(projected.asset_offline(asset));
     assert_ne!(projected, original);
     assert_eq!(project, original);
     assert_eq!(
