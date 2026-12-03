@@ -176,7 +176,7 @@ impl Prepared {
     /// transport. The permit itself stays with the waitable child.
     pub fn deadline_period_on_worker(&self) -> Option<Duration> {
         match &self.lease.child {
-            ChildCustody::Owned(_, permit) => permit.as_ref().map(|permit| permit.period),
+            ChildCustody::Owned(_, permit) => permit.as_ref().map(deadline::Permit::period),
             _ => None,
         }
     }

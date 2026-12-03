@@ -26,22 +26,28 @@ const MAX_DEADLINE_PERIOD: Duration = Duration::from_millis(12);
 static RESERVED_PAIRS: AtomicUsize = AtomicUsize::new(0);
 
 pub(super) struct Permit {
-    pub period: Duration,
+    // The qualified 500 µs–12 ms period fits exactly in nanoseconds.
+    period_nanos: u32,
 }
 
 impl Permit {
+    pub(super) fn period(&self) -> Duration {
+        Duration::from_nanos(u64::from(self.period_nanos))
+    }
+
     pub(super) fn reserve(config: &Configuration) -> Option<Self> {
         let period =
             Duration::try_from_secs_f64(f64::from(config.quantum) / config.sample_rate).ok()?;
         if !(MIN_DEADLINE_PERIOD..=MAX_DEADLINE_PERIOD).contains(&period) {
             return None;
         }
+        let period_nanos = u32::try_from(period.as_nanos()).ok()?;
         RESERVED_PAIRS
             .fetch_update(Relaxed, Relaxed, |reserved| {
                 (reserved < MAX_DEADLINE_PAIRS).then_some(reserved + 1)
             })
             .ok()?;
-        Some(Self { period })
+        Some(Self { period_nanos })
     }
 }
 
@@ -112,9 +118,10 @@ mod tests {
         for sample_rate in [44_100.0, 48_000.0, 88_200.0, 96_000.0] {
             for quantum in [64_u16, 128, 256] {
                 let permit = Permit::reserve(&config(quantum, sample_rate));
-                assert!(
-                    permit.is_some(),
-                    "expected RT deadline permit for {sample_rate} Hz @ {quantum} frames"
+                assert_eq!(
+                    permit.as_ref().map(Permit::period),
+                    Some(Duration::from_secs_f64(f64::from(quantum) / sample_rate)),
+                    "RT deadline period for {sample_rate} Hz @ {quantum} frames"
                 );
             }
         }
