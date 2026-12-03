@@ -759,7 +759,7 @@ fn install_layout_project(
 }
 
 #[gpui::test]
-fn h_overview_roundtrip_preserves_distinct_heights_and_pinned_return_main_rows(
+fn command_h_overview_roundtrip_preserves_distinct_heights_and_pinned_return_main_rows(
     cx: &mut TestAppContext,
 ) {
     let mut model = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
@@ -788,11 +788,11 @@ fn h_overview_roundtrip_preserves_distinct_heights_and_pinned_return_main_rows(
         assert_heights(&mut visual, &tracks, &[88.0, 132.0]);
     }
     visual.simulate_event(KeyDownEvent {
-        keystroke: Keystroke::parse("h").unwrap(),
+        keystroke: Keystroke::parse("cmd-h").unwrap(),
         is_held: true,
     });
     visual.simulate_event(KeyUpEvent {
-        keystroke: Keystroke::parse("h").unwrap(),
+        keystroke: Keystroke::parse("cmd-h").unwrap(),
     });
     assert_heights(&mut visual, &tracks, &[88.0, 132.0]);
     // The header is a real nested focus owner, not a global shortcut context.
@@ -801,14 +801,14 @@ fn h_overview_roundtrip_preserves_distinct_heights_and_pinned_return_main_rows(
     visual.update(|window, cx| {
         editor.read_with(cx, |view, _| assert!(view.track_header_focused(window)));
     });
-    visual.simulate_keystrokes("h");
+    visual.simulate_keystrokes("cmd-h");
     assert_heights(&mut visual, &tracks, &[22.0, 22.0]);
     visual.simulate_event(KeyDownEvent {
-        keystroke: Keystroke::parse("h").unwrap(),
+        keystroke: Keystroke::parse("cmd-h").unwrap(),
         is_held: true,
     });
     visual.simulate_event(KeyUpEvent {
-        keystroke: Keystroke::parse("h").unwrap(),
+        keystroke: Keystroke::parse("cmd-h").unwrap(),
     });
     assert_heights(&mut visual, &tracks, &[22.0, 22.0]);
     assert_eq!(
@@ -830,9 +830,9 @@ fn h_overview_roundtrip_preserves_distinct_heights_and_pinned_return_main_rows(
         px(22.0)
     );
     focus_workspace(&mut visual, &editor);
-    visual.simulate_keystrokes("h");
+    visual.simulate_keystrokes("cmd-h");
     assert_heights(&mut visual, &tracks, &[88.0, 132.0]);
-    visual.simulate_keystrokes("tab h");
+    visual.simulate_keystrokes("tab cmd-h");
     editor.read_with(&visual, |view, _| {
         assert_eq!(view.mode, super::EditorMode::Session)
     });
@@ -846,7 +846,7 @@ fn h_overview_roundtrip_preserves_distinct_heights_and_pinned_return_main_rows(
 }
 
 #[gpui::test]
-fn command_h_resets_track_heights_and_exits_overview(cx: &mut TestAppContext) {
+fn h_resets_track_heights_and_exits_overview(cx: &mut TestAppContext) {
     let (mut visual, editor, tracks) = fixture(cx, 2);
     let original = editor.read_with(&visual, |view, _| {
         view.state.as_ref().unwrap().project.snapshot()
@@ -856,14 +856,14 @@ fn command_h_resets_track_heights_and_exits_overview(cx: &mut TestAppContext) {
         drag(&mut visual, edge, point(edge.x, edge.y + px(delta)));
     }
     focus_workspace(&mut visual, &editor);
-    visual.simulate_keystrokes("cmd-h");
+    visual.simulate_keystrokes("h");
     assert_heights(&mut visual, &tracks, &[44.0, 44.0]);
     let edge = bounds(&mut visual, "track-height-resize", tracks[0]).center();
     drag(&mut visual, edge, point(edge.x, edge.y + px(40.0)));
     focus_workspace(&mut visual, &editor);
-    visual.simulate_keystrokes("h cmd-h");
+    visual.simulate_keystrokes("cmd-h h");
     assert_heights(&mut visual, &tracks, &[44.0, 44.0]);
-    visual.simulate_keystrokes("h h");
+    visual.simulate_keystrokes("cmd-h cmd-h");
     assert_heights(&mut visual, &tracks, &[44.0, 44.0]);
     let edge = bounds(&mut visual, "track-height-resize", tracks[0]).center();
     let to = point(edge.x, edge.y + px(40.0));
@@ -876,17 +876,17 @@ fn command_h_resets_track_heights_and_exits_overview(cx: &mut TestAppContext) {
     visual.simulate_mouse_up(to, MouseButton::Left, alt);
     assert_heights(&mut visual, &tracks, &[88.0, 88.0]);
     focus_workspace(&mut visual, &editor);
-    visual.simulate_keystrokes("cmd-h");
+    visual.simulate_keystrokes("h");
     assert_heights(&mut visual, &tracks, &[44.0, 44.0]);
     let edge = bounds(&mut visual, "track-height-resize", tracks[0]).center();
     drag(&mut visual, edge, point(edge.x, edge.y + px(40.0)));
     let name = bounds(&mut visual, "track-name", tracks[0]).center();
     visual.simulate_click(name, Modifiers::default());
-    visual.simulate_keystrokes("cmd-r cmd-h");
+    visual.simulate_keystrokes("cmd-r h");
     assert_heights(&mut visual, &tracks, &[88.0, 44.0]);
     visual.simulate_keystrokes("escape");
     focus_workspace(&mut visual, &editor);
-    visual.simulate_keystrokes("tab cmd-h tab");
+    visual.simulate_keystrokes("tab h tab");
     assert_heights(&mut visual, &tracks, &[88.0, 44.0]);
     editor.read_with(&visual, |view, _| {
         assert_eq!(view.state.as_ref().unwrap().project.snapshot(), original);
@@ -895,7 +895,7 @@ fn command_h_resets_track_heights_and_exits_overview(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn h_overview_single_and_option_resizes_are_temporary_and_reentry_starts_compact(
+fn command_h_overview_single_and_option_resizes_are_temporary_and_reentry_starts_compact(
     cx: &mut TestAppContext,
 ) {
     let (mut visual, editor, tracks) = fixture(cx, 3);
@@ -904,7 +904,7 @@ fn h_overview_single_and_option_resizes_are_temporary_and_reentry_starts_compact
         drag(&mut visual, edge, point(edge.x, edge.y + px(delta)));
     }
     focus_workspace(&mut visual, &editor);
-    visual.simulate_keystrokes("h");
+    visual.simulate_keystrokes("cmd-h");
     assert_heights(&mut visual, &tracks, &[22.0; 3]);
     let edge = bounds(&mut visual, "track-height-resize", tracks[0]).center();
     drag(&mut visual, edge, point(edge.x, edge.y + px(30.0)));
@@ -927,11 +927,11 @@ fn h_overview_single_and_option_resizes_are_temporary_and_reentry_starts_compact
     visual.simulate_mouse_move(to, MouseButton::Left, alt);
     visual.simulate_mouse_up(to, MouseButton::Left, alt);
     assert_heights(&mut visual, &tracks, &[66.0; 3]);
-    visual.simulate_keystrokes("h");
+    visual.simulate_keystrokes("cmd-h");
     assert_heights(&mut visual, &tracks, &[88.0, 132.0, 44.0]);
-    visual.simulate_keystrokes("h");
+    visual.simulate_keystrokes("cmd-h");
     assert_heights(&mut visual, &tracks, &[22.0; 3]);
-    visual.simulate_keystrokes("h");
+    visual.simulate_keystrokes("cmd-h");
     assert_heights(&mut visual, &tracks, &[88.0, 132.0, 44.0]);
     editor.read_with(&visual, |view, _| {
         assert!(view.test_probes.last_enqueued_edit.is_none())
@@ -939,14 +939,14 @@ fn h_overview_single_and_option_resizes_are_temporary_and_reentry_starts_compact
 }
 
 #[gpui::test]
-fn h_overview_defers_to_text_numeric_modal_nested_focus_and_resize_capture(
+fn command_h_overview_defers_to_text_numeric_modal_nested_focus_and_resize_capture(
     cx: &mut TestAppContext,
 ) {
     cx.update(hex_widgets::bind_numeric_control_keys);
     let (mut visual, editor, tracks) = fixture(cx, 1);
     let track = tracks[0];
     focus_workspace(&mut visual, &editor);
-    visual.simulate_keystrokes("cmd-f h");
+    visual.simulate_keystrokes("cmd-f cmd-h");
     assert_heights(&mut visual, &tracks, &[44.0]);
     visual.update(|window, cx| {
         editor.read_with(cx, |view, cx| {
@@ -961,12 +961,12 @@ fn h_overview_defers_to_text_numeric_modal_nested_focus_and_resize_capture(
     });
     let name = bounds(&mut visual, "track-name", track).center();
     visual.simulate_click(name, Modifiers::default());
-    visual.simulate_keystrokes("cmd-r h");
+    visual.simulate_keystrokes("cmd-r cmd-h");
     editor.read_with(&visual, |view, _| assert!(view.track_name.is_editing()));
     assert_heights(&mut visual, &tracks, &[44.0]);
     visual.simulate_keystrokes("escape");
     super::tempo_input_ui_test::begin(&mut visual);
-    visual.simulate_keystrokes("h");
+    visual.simulate_keystrokes("cmd-h");
     editor.update(&mut visual, |view, cx| {
         assert!(view.project_tempo_editing(cx))
     });
@@ -975,14 +975,14 @@ fn h_overview_defers_to_text_numeric_modal_nested_focus_and_resize_capture(
     visual.update(|window, cx| {
         editor.read_with(cx, |view, _| view.midi_editor.focus.focus(window));
     });
-    visual.simulate_keystrokes("h");
+    visual.simulate_keystrokes("cmd-h");
     assert_heights(&mut visual, &tracks, &[44.0]);
     focus_workspace(&mut visual, &editor);
     editor.update(&mut visual, |view, cx| {
         view.persistence.close_prompt_open = true;
         cx.notify();
     });
-    visual.simulate_keystrokes("h");
+    visual.simulate_keystrokes("cmd-h");
     assert_heights(&mut visual, &tracks, &[44.0]);
     editor.update(&mut visual, |view, cx| {
         view.persistence.close_prompt_open = false;
@@ -993,13 +993,13 @@ fn h_overview_defers_to_text_numeric_modal_nested_focus_and_resize_capture(
     let to = point(edge.x, edge.y + px(30.0));
     visual.simulate_mouse_down(edge, MouseButton::Left, Modifiers::default());
     visual.simulate_mouse_move(to, MouseButton::Left, Modifiers::default());
-    visual.simulate_keystrokes("h");
+    visual.simulate_keystrokes("cmd-h");
     assert_heights(&mut visual, &tracks, &[66.0]);
     editor.read_with(&visual, |view, _| assert!(view.track_resize_active()));
     visual.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
-    visual.simulate_keystrokes("h");
+    visual.simulate_keystrokes("cmd-h");
     assert_heights(&mut visual, &tracks, &[22.0]);
-    visual.simulate_keystrokes("h");
+    visual.simulate_keystrokes("cmd-h");
     assert_heights(&mut visual, &tracks, &[66.0]);
 }
 
@@ -1018,6 +1018,9 @@ fn h_enabled_keyboard_owns_note_69_and_release_while_pending_edits_block_overvie
         })));
     });
     pump(&editor, &mut visual);
+    let edge = bounds(&mut visual, "track-height-resize", track).center();
+    drag(&mut visual, edge, point(edge.x, edge.y + px(40.0)));
+    assert_heights(&mut visual, &[track], &[88.0]);
     focus_workspace(&mut visual, &editor);
     visual.simulate_keystrokes("m");
     let before = editor.read_with(&visual, |view, _| view.worker_requests_pending);
@@ -1050,7 +1053,7 @@ fn h_enabled_keyboard_owns_note_69_and_release_while_pending_edits_block_overvie
         assert_eq!((input.key_word(9).unwrap() & 255) - 1, 69);
         Arc::clone(input)
     });
-    assert_heights(&mut visual, &[track], &[44.0]);
+    assert_heights(&mut visual, &[track], &[88.0]);
     let original_word = input.key_word(9);
     visual.simulate_event(KeyDownEvent {
         keystroke: Keystroke::parse("h").unwrap(),
@@ -1079,16 +1082,18 @@ fn h_enabled_keyboard_owns_note_69_and_release_while_pending_edits_block_overvie
         })));
         assert!(view.edit_pending());
     });
-    visual.simulate_keystrokes("h");
-    assert_heights(&mut visual, &[track], &[44.0]);
+    visual.simulate_keystrokes("cmd-h");
+    assert_heights(&mut visual, &[track], &[88.0]);
     pump(&editor, &mut visual);
     focus_workspace(&mut visual, &editor);
-    visual.simulate_keystrokes("h");
+    visual.simulate_keystrokes("cmd-h");
     assert_heights(&mut visual, &[track], &[22.0]);
+    visual.simulate_keystrokes("h");
+    assert_heights(&mut visual, &[track], &[44.0]);
 }
 
 #[gpui::test]
-fn h_overview_topology_prunes_both_height_maps_and_generation_restarts_normal_layout(
+fn command_h_overview_topology_prunes_both_height_maps_and_generation_restarts_normal_layout(
     cx: &mut TestAppContext,
 ) {
     let (mut visual, editor, tracks) = fixture(cx, 2);
@@ -1097,7 +1102,7 @@ fn h_overview_topology_prunes_both_height_maps_and_generation_restarts_normal_la
         drag(&mut visual, edge, point(edge.x, edge.y + px(delta)));
     }
     focus_workspace(&mut visual, &editor);
-    visual.simulate_keystrokes("h");
+    visual.simulate_keystrokes("cmd-h");
     let edge = bounds(&mut visual, "track-height-resize", tracks[0]).center();
     drag(&mut visual, edge, point(edge.x, edge.y + px(17.0)));
     assert_heights(&mut visual, &tracks, &[44.0, 22.0]);
@@ -1122,9 +1127,9 @@ fn h_overview_topology_prunes_both_height_maps_and_generation_restarts_normal_la
     let tracks = [tracks[0], tracks[1], new];
     assert_heights(&mut visual, &tracks, &[22.0; 3]);
     focus_workspace(&mut visual, &editor);
-    visual.simulate_keystrokes("h");
+    visual.simulate_keystrokes("cmd-h");
     assert_heights(&mut visual, &tracks, &[44.0, 132.0, 44.0]);
-    visual.simulate_keystrokes("h");
+    visual.simulate_keystrokes("cmd-h");
     let edge = bounds(&mut visual, "track-height-resize", tracks[1]).center();
     drag(&mut visual, edge, point(edge.x, edge.y + px(37.0)));
     assert_heights(&mut visual, &tracks, &[22.0, 66.0, 22.0]);
@@ -1134,9 +1139,9 @@ fn h_overview_topology_prunes_both_height_maps_and_generation_restarts_normal_la
     });
     assert_heights(&mut visual, &tracks, &[44.0; 3]);
     focus_workspace(&mut visual, &editor);
-    visual.simulate_keystrokes("h");
+    visual.simulate_keystrokes("cmd-h");
     assert_heights(&mut visual, &tracks, &[22.0; 3]);
-    visual.simulate_keystrokes("h");
+    visual.simulate_keystrokes("cmd-h");
     assert_heights(&mut visual, &tracks, &[44.0; 3]);
 }
 
@@ -1273,7 +1278,7 @@ fn bottom_scroll_keeps_empty_track_space_without_synthetic_tracks(cx: &mut TestA
         for compact in [false, true] {
             if compact {
                 focus_workspace(&mut visual, &editor);
-                visual.simulate_keystrokes("h");
+                visual.simulate_keystrokes("cmd-h");
             }
             for (width, height) in [(1200., 800.), (800., 480.)] {
                 visual.simulate_resize(size(px(width), px(height)));

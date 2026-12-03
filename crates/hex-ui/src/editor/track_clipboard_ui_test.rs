@@ -169,7 +169,7 @@ fn nested_group_plates_and_poles_join_follow_selection_and_close_at_visible_ends
         grown.size.height
     );
     visual.update(|window, cx| editor.read(cx).focus.focus(window));
-    visual.simulate_keystrokes("cmd-h");
+    visual.simulate_keystrokes("h");
     visual.run_until_parked();
     assert_eq!(
         visual
