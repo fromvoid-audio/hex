@@ -392,6 +392,67 @@ fn render_state(v: &EditorView) -> Vec<hex_engine::Frame> {
 }
 
 #[gpui::test]
+fn option_drag_marks_the_audio_a_duplicate_will_replace(cx: &mut TestAppContext) {
+    let (_files, mut visual, editor, clip) = open(cx);
+    edit(
+        &mut visual,
+        &editor,
+        clip,
+        AudioEventEdit::Split { at: 24000 },
+    );
+    editor.update(&mut visual, |v, _| {
+        v.audio_detail.event.grid = SnapGrid::Off
+    });
+    let body = visual.debug_bounds("audio-events-waveform").unwrap();
+    let down = point(body.left() + body.size.width * 0.125, body.top() + px(32.0));
+    let up = point(body.left() + body.size.width * 0.625, down.y);
+    let option = Modifiers {
+        alt: true,
+        ..Modifiers::default()
+    };
+    visual.simulate_mouse_down(down, MouseButton::Left, option);
+    visual.simulate_mouse_move(up, MouseButton::Left, option);
+    visual.run_until_parked();
+    editor.read_with(&visual, |v, _| {
+        assert!(matches!(
+            v.audio_detail
+                .event
+                .gesture
+                .as_ref()
+                .and_then(|g| g.operation.as_ref()),
+            Some(AudioEventEdit::Duplicate { .. })
+        ))
+    });
+    let accent = visual
+        .debug_bounds("audio-event-overlap-0")
+        .expect("duplicate concealed the audio that will be overwritten");
+    assert!((accent.left() - (body.left() + body.size.width * 0.5)).abs() <= px(1.0));
+    assert!((accent.size.width - body.size.width * 0.25).abs() <= px(1.0));
+    visual.simulate_mouse_up(up, MouseButton::Left, option);
+    repaint(&mut visual, &editor);
+    assert_eq!(visual.debug_bounds("audio-event-overlap-0"), Some(accent));
+    pump(&editor, &mut visual);
+    assert!(visual.debug_bounds("audio-event-overlap-0").is_none());
+    editor.read_with(&visual, |v, _| {
+        let events = v
+            .state
+            .as_ref()
+            .unwrap()
+            .project
+            .clip(clip)
+            .unwrap()
+            .audio_events();
+        assert_eq!(events.events[0].id, 1);
+        assert!(
+            events
+                .events
+                .iter()
+                .any(|e| e.id != 1 && e.source_start == 0 && e.length() == 24000)
+        );
+    });
+}
+
+#[gpui::test]
 fn event_overlap_accent_covers_only_replaced_audio_and_survives_release(cx: &mut TestAppContext) {
     let (_files, mut visual, editor, clip) = open(cx);
     edit(

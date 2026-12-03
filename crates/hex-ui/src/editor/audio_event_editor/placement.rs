@@ -177,10 +177,12 @@ impl Preview {
     fn rebased_operation(&self, operation: &AudioEventEdit) -> Option<AudioEventEdit> {
         let placed = |start| u64::try_from(i128::from(start) + i128::from(self.origin_shift)).ok();
         match *operation {
-            AudioEventEdit::Place { event, start } => Some(AudioEventEdit::Move {
-                event,
-                start: placed(start)?,
-            }),
+            AudioEventEdit::Place { event, start } | AudioEventEdit::Duplicate { event, start } => {
+                Some(AudioEventEdit::Move {
+                    event,
+                    start: placed(start)?,
+                })
+            }
             AudioEventEdit::PlaceRange {
                 start,
                 end,
