@@ -406,7 +406,7 @@ impl Plugins {
         })
     }
 
-    pub(super) fn record_saved_editor_frontier(&mut self, binding: Binding, frontier: u64) {
+    fn record_saved_editor_frontier(&mut self, binding: Binding, frontier: u64) {
         if let Some((_, slot)) = self
             .saved_editor_frontiers
             .iter_mut()
@@ -423,10 +423,25 @@ impl Plugins {
                 }
             }
         }
-        let sources = &self.sources;
-        self.saved_editor_frontiers.retain(|(candidate, _)| {
-            sources.iter().any(|s| s.binding == *candidate) || *candidate == binding
-        });
+    }
+
+    pub(super) fn record_saved_editor_frontiers(&mut self, staged: Vec<(Binding, u64)>) {
+        // Sources stay fixed throughout this synchronous save completion. After
+        // the first prune, only the most recently recorded binding can be retired.
+        let mut may_have_retired = true;
+        for (binding, frontier) in staged {
+            self.record_saved_editor_frontier(binding, frontier);
+            if may_have_retired {
+                self.saved_editor_frontiers.retain(|(candidate, _)| {
+                    *candidate == binding
+                        || self
+                            .sources
+                            .iter()
+                            .any(|source| source.binding == *candidate)
+                });
+            }
+            may_have_retired = !self.sources.iter().any(|source| source.binding == binding);
+        }
     }
 
     pub(super) fn editor_close_output_closed(&mut self) {
@@ -517,6 +532,19 @@ mod tests {
                 saved_admitted_through,
             }],
         }
+    }
+
+    #[test]
+    fn save_batch_retires_stale_frontiers_and_keeps_the_final_capture() {
+        let first = binding(1, 1);
+        let last = binding(1, 2);
+        let mut plugins = Plugins::default();
+        plugins.record_saved_editor_frontiers(vec![(last, 10)]);
+        plugins.record_saved_editor_frontiers(vec![(first, 5), (last, 4), (last, 3)]);
+        assert_eq!(plugins.saved_editor_frontier(first), 0);
+        assert_eq!(plugins.saved_editor_frontier(last), 4);
+        plugins.record_saved_editor_frontiers(Vec::new());
+        assert_eq!(plugins.saved_editor_frontier(last), 4);
     }
 
     #[test]
