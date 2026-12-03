@@ -102,6 +102,41 @@ impl Plugins {
         Ok(())
     }
 
+    fn capture_source_for_device(
+        &self,
+        generation: u64,
+        owner: ProcessorChainOwner,
+        device: u64,
+    ) -> Result<Option<(usize, Binding)>, String> {
+        let Some((source_index, source)) =
+            self.sources.iter().enumerate().rev().find(|(_, source)| {
+                source.accepted
+                    && source.project_generation == generation
+                    && source.owner == owner
+                    && source.device == device
+            })
+        else {
+            return Ok(None);
+        };
+        if source.retiring {
+            return Err("vst3 capture source is retiring".into());
+        }
+        if self.replay_state_is_unconfirmed(source.binding) {
+            return Err(
+                "vst3 state capture refused · editor replay recovery is unconfirmed".into(),
+            );
+        }
+        if self
+            .degraded
+            .is_binding_degraded(source.binding.root, source.binding)
+        {
+            // A degraded worker has lost its live transport; preserve its
+            // canonical opaque state just like an unhosted device.
+            return Ok(None);
+        }
+        Ok(Some((source_index, source.binding)))
+    }
+
     fn capture_states(
         &mut self,
         output: Option<&mut WorkerPreparedOutput>,
@@ -113,28 +148,15 @@ impl Plugins {
         let cancellation = input.cancellation();
         let mut wanted = Vec::new();
         input.visit_plugin_devices(|owner, device, state| {
-            if let Some((source_index, source)) =
-                self.sources.iter().enumerate().rev().find(|(_, source)| {
-                    source.accepted
-                        && source.project_generation == input.context().project_generation
-                        && source.owner == owner
-                        && source.device == device
-                })
+            if let Some((source_index, binding)) =
+                self.capture_source_for_device(input.context().project_generation, owner, device)?
             {
-                if source.retiring {
-                    return Err("vst3 capture source is retiring".into());
-                }
-                if self.replay_state_is_unconfirmed(source.binding) {
-                    return Err(
-                        "vst3 state capture refused · editor replay recovery is unconfirmed".into(),
-                    );
-                }
                 wanted
                     .try_reserve(1)
                     .map_err(|_| "vst3 capture inventory allocation failed")?;
                 wanted.push(Entry {
                     source_index,
-                    binding: source.binding,
+                    binding,
                     owner,
                     device,
                     expected: state.clone(),
@@ -146,7 +168,7 @@ impl Plugins {
                     editor_frontier: None,
                 });
             }
-            // No actual hosted instance: preserve its canonical opaque state.
+            // No actual hosted live instance: preserve its canonical opaque state.
             Ok(())
         })?;
         if wanted.is_empty() {
@@ -155,6 +177,10 @@ impl Plugins {
         let control = output
             .and_then(|output| output.publication.control())
             .ok_or("vst3 capture output is unavailable")?;
+        wanted.retain(|entry| !self.is_binding_degraded_on_control(control, entry.binding));
+        if wanted.is_empty() {
+            return Ok(Vec::new());
+        }
         for entry in &wanted {
             if !edits::original_state(control, entry.binding, Some(cancellation))?
                 .processing_eq(&entry.expected)
@@ -460,6 +486,9 @@ impl Plugins {
                 if control.status.native_parameter_source(false) != Some(witness) {
                     return Err(SAVE_TRANSPORT_CHANGED.into());
                 }
+                if self.is_binding_degraded_on_control(control, entry.binding) {
+                    return Err("vst3 plugin degraded while preparing save · retry save".into());
+                }
                 let drained =
                     self.poll_idle_save_editor_input(control, witness, entry.source_index)?;
                 if entry.idle_editor == Some(IdleEditorRead::Previous) {
@@ -515,5 +544,98 @@ mod tests {
         .expect_err("no retry for oversized state");
         assert!(failure.starts_with("vst3 state capture refused: plugin state exceeds"));
         assert_eq!(attempts, 0);
+    }
+
+    fn accepted_source(binding: Binding, device: u64, generation: u64) -> Source {
+        Source {
+            binding,
+            provider: None,
+            owner: ProcessorChainOwner::Main,
+            device,
+            project_generation: generation,
+            operation: SourceOperation::Reopen,
+            authored: None,
+            accepted: true,
+            retiring: false,
+            queued: false,
+            observes_latency: true,
+            editor_open: false,
+            editor_transfer: false,
+            editor_open_on_insert: false,
+            edit_backlog: false,
+            edit_recovery: None,
+            open_editor_group: None,
+            editor_retirement: Default::default(),
+            pending_touch: None,
+            #[cfg(all(test, feature = "allocation-probe"))]
+            observed_latency_receipt: false,
+            #[cfg(all(test, feature = "allocation-probe"))]
+            attempts: 0,
+        }
+    }
+
+    #[test]
+    fn capture_source_skips_degraded_binding_while_keeping_healthy_siblings() {
+        let degraded_binding = Binding {
+            root: 1,
+            instance: 575,
+            graph: 323,
+            epoch: 36,
+        };
+        let healthy_binding = Binding {
+            root: 1,
+            instance: 856,
+            graph: 427,
+            epoch: 39,
+        };
+        let mut plugins = Plugins::default();
+        plugins
+            .sources
+            .push(accepted_source(degraded_binding, 575, 1));
+        plugins
+            .sources
+            .push(accepted_source(healthy_binding, 856, 1));
+        plugins.degraded.mark_degraded(
+            1,
+            degraded_binding,
+            575,
+            Some("parameter edit acknowledgement differs"),
+        );
+
+        assert_eq!(
+            plugins.capture_source_for_device(1, ProcessorChainOwner::Main, 575),
+            Ok(None),
+            "degraded source must be skipped so save preserves canonical opaque state"
+        );
+        assert_eq!(
+            plugins.capture_source_for_device(1, ProcessorChainOwner::Main, 856),
+            Ok(Some((1, healthy_binding))),
+            "healthy sibling must still be captured during save"
+        );
+    }
+
+    #[test]
+    fn capture_source_still_refuses_retiring_binding_even_if_degraded() {
+        let binding = Binding {
+            root: 1,
+            instance: 575,
+            graph: 323,
+            epoch: 36,
+        };
+        let mut source = accepted_source(binding, 575, 1);
+        source.retiring = true;
+        let mut plugins = Plugins::default();
+        plugins.sources.push(source);
+        plugins.degraded.mark_degraded(
+            1,
+            binding,
+            575,
+            Some("parameter edit acknowledgement differs"),
+        );
+
+        assert_eq!(
+            plugins.capture_source_for_device(1, ProcessorChainOwner::Main, 575),
+            Err("vst3 capture source is retiring".to_owned())
+        );
     }
 }
