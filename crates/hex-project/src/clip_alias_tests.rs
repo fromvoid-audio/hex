@@ -278,6 +278,14 @@ fn closed_midi_alias_provenance_retains_every_peer_and_refuses_tampering() {
         .next_midi_history_effect(false)
         .expect("closed alias provenance");
     assert!(effect.validates_forward(&before, editor.project()));
+    let mut reordered = editor.project().clone();
+    reordered.midi_clips_mut(alias).unwrap().reverse();
+    assert!(effect.validates_forward(&before, &reordered));
+    reordered
+        .midi_clips_mut(alias)
+        .unwrap()
+        .retain(|clip| clip.id != original);
+    assert!(!effect.validates_forward(&before, &reordered));
     let mut damaged = editor.project().clone();
     damaged
         .midi_clips_mut(original)

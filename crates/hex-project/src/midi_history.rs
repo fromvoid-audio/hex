@@ -23,21 +23,8 @@ impl Location {
         }
     }
     fn find(project: &Project, clip: ClipId) -> Option<Self> {
-        project
-            .tracks
-            .iter()
-            .find(|t| t.midi_clips().iter().any(|c| c.id == clip))
-            .map(|t| Self::Arrange { track: t.id, clip })
-            .or_else(|| {
-                project.session.cells.iter().find_map(|c| match &c.content {
-                    SessionCellContent::Midi(m) if m.id == clip => Some(Self::Console {
-                        track: c.track,
-                        scene: c.scene,
-                        clip,
-                    }),
-                    _ => None,
-                })
-            })
+        midi_placements(project)
+            .find_map(|(location, _)| (location.clip() == clip).then_some(location))
     }
 }
 #[derive(Clone, Copy, Debug)]
@@ -522,56 +509,8 @@ impl MidiHistoryEffect {
                 Kind::ArrangeDeath { clip, .. } | Kind::ConsoleDeath { clip, .. } => clip,
                 _ => return false,
             };
-            for (clip, source_id) in &source.aliases.members {
-                if *source_id != group {
-                    continue;
-                }
-                if matches!(self.kind, Kind::ArrangeDeath { clip: removed, .. } | Kind::ConsoleDeath { clip: removed, .. } if removed == *clip)
-                {
-                    continue;
-                }
-                let Some(location) = Location::find(source, *clip) else {
-                    return false;
-                };
-                if Location::find(target, *clip) != Some(location) {
-                    return false;
-                }
-                let Some((a, b)) = source.midi_source(*clip).zip(target.midi_source(*clip)) else {
-                    return false;
-                };
-                let Some(crate::clip_alias::Content::Midi(old_content)) =
-                    source.aliases.sources.get(&group)
-                else {
-                    return false;
-                };
-                let Some(crate::clip_alias::Content::Midi(new_content)) =
-                    target.aliases.sources.get(&group)
-                else {
-                    return false;
-                };
-                if !std::sync::Arc::ptr_eq(&a.content, old_content)
-                    || !std::sync::Arc::ptr_eq(&b.content, new_content)
-                {
-                    return false;
-                }
-                if *clip != initiating
-                    && (!matching_clip_shell(source, target, location, false, false)
-                        || (
-                            a.source_start,
-                            a.loop_start,
-                            a.loop_end,
-                            a.looping,
-                            a.one_shot_boundary,
-                        ) != (
-                            b.source_start,
-                            b.loop_start,
-                            b.loop_end,
-                            b.looping,
-                            b.one_shot_boundary,
-                        ))
-                {
-                    return false;
-                }
+            if !linked_peers_match(source, target, group, initiating) {
+                return false;
             }
         }
         // A shared row or grid has identical placements. The filters also
@@ -735,17 +674,16 @@ fn source_shell_with_extent(a: &MidiSource, b: &MidiSource, length: Option<BeatT
         Some(length) => {
             a.source_length() <= length
                 && b.source_length() == length
-                && a.source_start() == b.source_start()
-                && a.loop_start() == b.loop_start()
-                && a.loop_end() == b.loop_end()
-                && a.looping() == b.looping()
-                && a.one_shot_boundary() == b.one_shot_boundary()
+                && source_window_matches(a, b)
         }
     }
 }
 fn source_shell(a: &MidiSource, b: &MidiSource) -> bool {
+    a.source_length == b.source_length && source_window_matches(a, b)
+}
+fn source_window_matches(a: &MidiSource, b: &MidiSource) -> bool {
     let MidiSource {
-        content,
+        content: _,
         source_start,
         loop_start,
         loop_end,
@@ -753,14 +691,12 @@ fn source_shell(a: &MidiSource, b: &MidiSource) -> bool {
         one_shot_boundary,
     } = a;
     (
-        content.source_length,
         *source_start,
         *loop_start,
         *loop_end,
         *looping,
         *one_shot_boundary,
     ) == (
-        b.source_length,
         b.source_start,
         b.loop_start,
         b.loop_end,
@@ -1003,63 +939,173 @@ fn matching_clip_shell(
     source_edit: bool,
     volume_edit: bool,
 ) -> bool {
-    match location {
-        Location::Arrange { track, clip } => {
-            a.track(track).zip(b.track(track)).is_some_and(|(a, b)| {
-                a.midi_clips()
-                    .iter()
-                    .find(|c| c.id == clip)
-                    .zip(b.midi_clips().iter().find(|c| c.id == clip))
-                    .is_some_and(|(a, b)| {
-                        let MidiClip {
-                            content_view,
-                            active,
-                            playback_offset,
-                            name,
-                            flavor,
-                            id,
-                            start,
-                            length,
-                            source: _,
-                            volume,
-                        } = a;
-                        content_view == &b.content_view
-                            && active == &b.active
-                            && playback_offset == &b.playback_offset
-                            && name == &b.name
-                            && flavor == &b.flavor
-                            && (volume_edit || volume == &b.volume)
-                            && id == &b.id
-                            && start == &b.start
-                            && (source_edit || length == &b.length)
-                    })
-            })
+    MidiPlacement::at(a, location)
+        .zip(MidiPlacement::at(b, location))
+        .is_some_and(|(old, new)| old.matches_shell(new, source_edit, volume_edit))
+}
+
+#[derive(Clone, Copy)]
+enum MidiPlacement<'a> {
+    Arrange(&'a MidiClip),
+    Console(&'a crate::SessionMidiClip),
+}
+
+impl<'a> MidiPlacement<'a> {
+    fn at(project: &'a Project, location: Location) -> Option<Self> {
+        match location {
+            Location::Arrange { track, clip } => project
+                .track(track)?
+                .midi_clips()
+                .iter()
+                .find(|c| c.id == clip)
+                .map(Self::Arrange),
+            Location::Console { track, scene, clip } => match project.session_cell(track, scene)? {
+                SessionCellContent::Midi(c) if c.id == clip => Some(Self::Console(c)),
+                _ => None,
+            },
         }
-        Location::Console { track, scene, clip } => {
-            match (a.session_cell(track, scene), b.session_cell(track, scene)) {
-                (Some(SessionCellContent::Midi(a)), Some(SessionCellContent::Midi(b))) => {
-                    let crate::SessionMidiClip {
-                        active,
-                        playback_offset,
-                        id,
-                        name,
-                        flavor,
-                        source: _,
-                        volume,
-                    } = a;
-                    *active == b.active
-                        && *playback_offset == b.playback_offset
-                        && *id == clip
-                        && b.id == clip
-                        && *name == b.name
-                        && *flavor == b.flavor
-                        && (volume_edit || volume == &b.volume)
-                }
-                _ => false,
+    }
+
+    fn source(self) -> &'a MidiSource {
+        match self {
+            Self::Arrange(c) => &c.source,
+            Self::Console(c) => &c.source,
+        }
+    }
+
+    fn matches_shell(self, other: Self, source_edit: bool, volume_edit: bool) -> bool {
+        match (self, other) {
+            (Self::Arrange(a), Self::Arrange(b)) => {
+                let MidiClip {
+                    content_view,
+                    active,
+                    playback_offset,
+                    name,
+                    flavor,
+                    id,
+                    start,
+                    length,
+                    source: _,
+                    volume,
+                } = a;
+                content_view == &b.content_view
+                    && active == &b.active
+                    && playback_offset == &b.playback_offset
+                    && name == &b.name
+                    && flavor == &b.flavor
+                    && (volume_edit || volume == &b.volume)
+                    && id == &b.id
+                    && start == &b.start
+                    && (source_edit || length == &b.length)
             }
+            (Self::Console(a), Self::Console(b)) => {
+                let crate::SessionMidiClip {
+                    active,
+                    playback_offset,
+                    id,
+                    name,
+                    flavor,
+                    source: _,
+                    volume,
+                } = a;
+                *active == b.active
+                    && *playback_offset == b.playback_offset
+                    && *id == b.id
+                    && *name == b.name
+                    && *flavor == b.flavor
+                    && (volume_edit || volume == &b.volume)
+            }
+            _ => false,
         }
     }
 }
+
+fn midi_placements(project: &Project) -> impl Iterator<Item = (Location, MidiPlacement<'_>)> {
+    let arrangement = project.tracks.iter().flat_map(|t| {
+        t.midi_clips().iter().map(|c| {
+            (
+                Location::Arrange {
+                    track: t.id,
+                    clip: c.id,
+                },
+                MidiPlacement::Arrange(c),
+            )
+        })
+    });
+    let console = project.session.cells.iter().filter_map(|cell| {
+        let SessionCellContent::Midi(c) = &cell.content else {
+            return None;
+        };
+        Some((
+            Location::Console {
+                track: cell.track,
+                scene: cell.scene,
+                clip: c.id,
+            },
+            MidiPlacement::Console(c),
+        ))
+    });
+    arrangement.chain(console)
+}
+
+fn linked_peers_match(
+    source: &Project,
+    target: &Project,
+    group: crate::AliasSourceId,
+    initiating: ClipId,
+) -> bool {
+    // same_shell has verified membership, including any permitted deletion.
+    let expected = target
+        .aliases
+        .members
+        .values()
+        .filter(|&&id| id == group)
+        .count();
+    if expected == 0 {
+        return true;
+    }
+    let Some(crate::clip_alias::Content::Midi(old_content)) = source.aliases.sources.get(&group)
+    else {
+        return false;
+    };
+    let Some(crate::clip_alias::Content::Midi(new_content)) = target.aliases.sources.get(&group)
+    else {
+        return false;
+    };
+    let surviving = |(location, _): &(Location, MidiPlacement<'_>)| {
+        target.clip_alias(location.clip()) == Some(group)
+    };
+    let mut peers = midi_placements(target).filter(surviving);
+    let mut checked = 0;
+    for (location, old) in midi_placements(source).filter(surviving) {
+        let Some((next, mut new)) = peers.next() else {
+            return false;
+        };
+        if next != location {
+            // Inventory order can change independently of placement identity.
+            let Some(found) = MidiPlacement::at(target, location) else {
+                return false;
+            };
+            new = found;
+        }
+        let a = old.source();
+        let b = new.source();
+        if !std::sync::Arc::ptr_eq(&a.content, old_content)
+            || !std::sync::Arc::ptr_eq(&b.content, new_content)
+        {
+            return false;
+        }
+        if location.clip() != initiating
+            && (!old.matches_shell(new, false, false) || !source_window_matches(a, b))
+        {
+            return false;
+        }
+
+        checked += 1;
+    }
+    checked == expected && peers.next().is_none()
+}
+
 fn same_shell(
     a: &Project,
     b: &Project,
