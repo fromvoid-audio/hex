@@ -288,6 +288,39 @@ fn name_case_double_click_and_composition_keep_raw_unicode_selection(cx: &mut Te
 }
 
 #[gpui::test]
+fn shaped_pointer_hits_snap_to_source_grapheme_starts(cx: &mut TestAppContext) {
+    let source = "A🇪🇸e\u{301}👩🏽‍🎤İZ";
+    let (handle, input) = fixture(cx, source);
+    let visual = &mut VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+    input.read_with(visual, |input, _| {
+        let line = input.last_layout.as_ref().unwrap();
+        let bounds = input.last_bounds.unwrap();
+        let origin = input.last_origin_x.unwrap();
+        let mut hits = std::collections::BTreeSet::new();
+        for x in -2..=f32::from(line.width).ceil() as i32 + 2 {
+            let display_index = line.closest_index_for_x(px(x as f32));
+            let source_index = input
+                .config
+                .style
+                .text_case
+                .source_offset(source, display_index);
+            let expected = source
+                .grapheme_indices(true)
+                .map(|(i, _)| i)
+                .chain([source.len()])
+                .take_while(|i| *i <= source_index)
+                .last()
+                .unwrap();
+            let hit = input.index_for_point(point(origin + px(x as f32), bounds.center().y));
+            assert_eq!(hit, expected);
+            hits.insert(hit);
+        }
+        assert!(hits.contains(&0) && hits.contains(&source.len()) && hits.len() > 2);
+    });
+}
+
+#[gpui::test]
 fn forward_keys_follow_complete_graphemes_from_ime_positions(cx: &mut TestAppContext) {
     let source = "e\u{301}🇫🇷🇪🇸👩🏽‍🎤क्‍षZ";
     let (handle, input) = fixture(cx, source);
