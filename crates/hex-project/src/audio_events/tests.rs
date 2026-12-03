@@ -28,6 +28,27 @@ fn range_split_matches_successive_boundary_splits_and_preserves_input_on_id_exha
 }
 
 #[test]
+fn chronological_events_accept_unordered_ids_but_refuse_a_distant_duplicate() {
+    let mut root = AudioEvents::identity(3);
+    root.next_id = 100;
+    let event = root.events[0];
+    root.events = [7, 91, 12]
+        .into_iter()
+        .enumerate()
+        .map(|(i, id)| AudioEvent {
+            id,
+            start: i as u64,
+            end: i as u64 + 1,
+            source_start: i as u64,
+            ..event
+        })
+        .collect();
+    root.validate(3).unwrap();
+    root.events[2].id = root.events[0].id;
+    assert!(root.validate(3).is_err());
+}
+
+#[test]
 fn gain_is_local_atomic_and_survives_split_trim_copy_and_inactivation() {
     let initial = AudioEvents::identity(100);
     let gain = crate::ClipGain::new(-6_000).unwrap();
