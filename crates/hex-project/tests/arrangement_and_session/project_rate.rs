@@ -198,3 +198,45 @@ fn downsampling_wraps_the_last_looping_read_at_the_exclusive_end() {
         }
     }
 }
+
+#[test]
+fn downsampling_reprojects_slipped_repeat_phase_from_the_scope_origin() {
+    use hex_project::AudioViewResizeOperation;
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+    let Created::Imported { clip, .. } = editor
+        .execute(Command::ImportAudioTrack {
+            name: "scope".into(),
+            path: "scope.wav".into(),
+            sample_rate: 48_000,
+            frames: 48_000,
+        })
+        .unwrap()
+    else {
+        panic!("audio import")
+    };
+    editor
+        .execute(Command::ResizeAudioClipView {
+            clip,
+            operation: AudioViewResizeOperation::CycleRange {
+                start: 1,
+                end: 48_000,
+                looping: true,
+            },
+        })
+        .unwrap();
+    for (position, expected) in [(47_999, 0), (6, 2)] {
+        editor
+            .execute(Command::ResizeAudioClipView {
+                clip,
+                operation: AudioViewResizeOperation::PlayStart { position },
+            })
+            .unwrap();
+        let converted = editor.project().at_sample_rate(24_000).unwrap();
+        let edit = converted.clip(clip).unwrap().audio_edit().unwrap();
+        assert_eq!(edit.placement.unwrap().cycle_phase, expected);
+        assert_eq!(
+            Project::from_snapshot(converted.snapshot()).unwrap(),
+            converted
+        );
+    }
+}
