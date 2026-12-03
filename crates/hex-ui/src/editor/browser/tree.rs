@@ -90,6 +90,7 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) {
         self.checkpoint_browser_history(cx);
+        self.browser.random_context_sample = None;
         let selection = self.browser_selected_item(cx);
         let folder = BrowserItemKey::File(path.clone());
         let previous_row = if self.browser.tree.expanded.contains(&path) {
@@ -139,6 +140,7 @@ impl EditorView {
             return;
         }
         self.checkpoint_browser_history(cx);
+        self.browser.random_context_sample = None;
         let entries = self.browser_visible_entries(cx);
         let Some(entry) = self.browser_selected_entry(cx) else {
             return;

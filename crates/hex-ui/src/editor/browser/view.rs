@@ -946,6 +946,7 @@ impl EditorView {
                         return;
                     };
                     view.checkpoint_browser_history(cx);
+                    view.browser.random_context_sample = None;
                     view.browser.selected_index = current;
                     view.browser.results_focused = true;
                     view.select_project_sample(Some(key.clone()), cx);
@@ -1031,6 +1032,7 @@ impl EditorView {
                         return;
                     };
                     view.checkpoint_browser_history(cx);
+                    view.browser.random_context_sample = None;
                     view.browser.selected_index = current;
                     view.browser.results_focused = true;
                     view.browser_selection_audition(
@@ -1070,6 +1072,7 @@ impl EditorView {
                     else {
                         return;
                     };
+                    view.browser.random_context_sample = None;
                     view.browser.selected_index = current;
                     view.browser.results_focused = true;
                     view.open_first_sampler_menu(sampler_path.clone(), event.position, window, cx);
@@ -1196,6 +1199,7 @@ impl EditorView {
                         return;
                     };
                     view.checkpoint_browser_history(cx);
+                    view.browser.random_context_sample = None;
                     view.browser.selected_index = current;
                     view.browser.results_focused = true;
                     view.browser.results_focus.focus(window);

@@ -1,7 +1,8 @@
-//! One random rank in the current filtered file projection. This owner never
-//! builds another pool, inserts project content or prepares audio. Existing row
+//! One random rank in the current filtered file projection (`r`) or across all
+//! subfolders inside the active place and filter context (`cmd+r`). This owner
+//! never scans disk, inserts project content, or prepares audio. Existing row
 //! offsets/history, UniformList and selection audition retain those contracts.
-use super::random_rank::audio_index;
+use super::random_rank::{audio_count_excluding, audio_index, audio_index_excluding};
 use super::*;
 use gpui::{Bounds, Pixels, fill, point, size};
 
@@ -33,6 +34,7 @@ impl EditorView {
         };
         let path = entry.path.clone();
         self.checkpoint_browser_history(cx);
+        self.browser.random_context_sample = None;
         self.browser.selected_index = row;
         self.browser.results_focused = true;
         self.browser
@@ -43,13 +45,132 @@ impl EditorView {
         cx.notify();
     }
 
+    /// Cached in-memory pool of audio samples matching the active browser place
+    /// and filter context (search query, tags, tag groups, collection), across
+    /// all subfolders regardless of whether folders are expanded in the tree.
+    fn browser_random_context_entries(&self, cx: &App) -> Arc<Vec<LibraryEntry>> {
+        if self.browser_place_unavailable() {
+            return Arc::new(Vec::new());
+        }
+        let query = self.browser.search.read(cx).text().to_lowercase();
+        let listing = self
+            .browser
+            .listing
+            .as_ref()
+            .filter(|listing| listing.directory == self.browser.directory);
+        let indexed = match &self.browser.section {
+            BrowserSection::Samples => self.browser.samples.visible(&query),
+            BrowserSection::Place(root) => {
+                self.browser
+                    .samples
+                    .visible_with_listing(&query, Some(root), listing)
+            }
+            BrowserSection::Collection(index) => self
+                .browser
+                .layout
+                .collection_name(*index)
+                .map(|name| self.browser.samples.visible_collection(&query, name))
+                .unwrap_or_else(|| Arc::new(Vec::new())),
+            BrowserSection::All => self
+                .browser
+                .samples
+                .visible_with_listing(&query, None, listing),
+            BrowserSection::Projects
+            | BrowserSection::Instruments
+            | BrowserSection::Plugins
+            | BrowserSection::ProjectSamples => return Arc::new(Vec::new()),
+        };
+        if indexed
+            .iter()
+            .any(|entry| entry.kind == EntryKind::WaveAudio)
+        {
+            return indexed;
+        }
+        // When browsing an unindexed place (such as Home) or before the first
+        // catalog scan completes with no active filter, still honor expanded rows.
+        if query.is_empty()
+            && !self.browser.samples.has_active_tags()
+            && self.browser.samples.collection_filter.is_none()
+        {
+            return self.browser_visible_entries(cx);
+        }
+        indexed
+    }
+
+    /// Picks a random audio sample across all subfolders in the active browser
+    /// place/section and current filter context (`Cmd+R`) without expanding
+    /// collapsed folders.
+    pub(in crate::editor) fn browser_random_sample_in_context(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.browser.open || self.browser_place_unavailable() {
+            return;
+        }
+        let pool = self.browser_random_context_entries(cx);
+        let current = self.browser_selected_sample(cx);
+        let count = audio_count_excluding(&pool, current.as_deref());
+        if count == 0 {
+            return;
+        }
+        let Some(index) =
+            audio_index_excluding(&pool, current.as_deref(), fastrand::usize(..count))
+        else {
+            return;
+        };
+        let Some(picked) = pool.get(index).cloned() else {
+            return;
+        };
+        let visible = self.browser_visible_entries(cx);
+        let files_start = self.browser_rows(cx).files.start;
+        self.checkpoint_browser_history(cx);
+        if let Some(visible_index) = visible.iter().position(|entry| entry.path == picked.path)
+            && let Some(row) = files_start.checked_add(visible_index)
+        {
+            self.browser.random_context_sample = None;
+            self.browser.selected_index = row;
+            self.browser
+                .scroll
+                .scroll_to_item(row, gpui::ScrollStrategy::Top);
+        } else {
+            // Keep collapsed folders collapsed; highlight the nearest visible
+            // ancestor folder while binding preview, replay, tags, and Enter
+            // insertion to the picked sample.
+            self.browser.random_context_sample = Some(picked.clone());
+            if let Some(ancestor_index) = visible
+                .iter()
+                .enumerate()
+                .filter(|(_, entry)| {
+                    entry.kind == EntryKind::Directory && picked.path.starts_with(&entry.path)
+                })
+                .max_by_key(|(_, entry)| entry.path.components().count())
+                .map(|(index, _)| index)
+                && let Some(row) = files_start.checked_add(ancestor_index)
+            {
+                self.browser.selected_index = row;
+                self.browser
+                    .scroll
+                    .scroll_to_item(row, gpui::ScrollStrategy::Top);
+            }
+        }
+        self.browser.results_focused = true;
+        self.browser.results_focus.focus(window);
+        self.browser_selection_audition(Some(picked.path), cx);
+        cx.notify();
+    }
+
     pub(super) fn browser_random_button(&self, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
         let enabled = !self.browser_place_unavailable()
-            && self
+            && (self
                 .browser_visible_entries(cx)
                 .iter()
-                .any(|entry| entry.kind == EntryKind::WaveAudio);
-        let description = theme::text("random sample · r");
+                .any(|entry| entry.kind == EntryKind::WaveAudio)
+                || self
+                    .browser_random_context_entries(cx)
+                    .iter()
+                    .any(|entry| entry.kind == EntryKind::WaveAudio));
+        let description = theme::text("random sample · r (folder) · cmd+r (all matching)");
         // Draw the die, so its pips do not depend on font glyph coverage.
         let icon = canvas(
             |bounds, _, _| bounds,
@@ -86,10 +207,14 @@ impl EditorView {
             })
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|view, _, window, cx| {
+                cx.listener(|view, event: &MouseDownEvent, window, cx| {
                     cx.stop_propagation();
                     window.prevent_default();
-                    view.browser_random_sample(window, cx);
+                    if event.modifiers.platform {
+                        view.browser_random_sample_in_context(window, cx);
+                    } else {
+                        view.browser_random_sample(window, cx);
+                    }
                 }),
             )
     }

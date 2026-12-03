@@ -271,6 +271,9 @@ pub(super) struct BrowserState {
     results_focused: bool,
     selected_index: usize,
     project_sample_selection: Option<BrowserItemKey>,
+    /// Randomly auditioned sample inside a collapsed subfolder (`Cmd+R`),
+    /// cleared on any ordinary selection, navigation, filter, or source change.
+    pub(super) random_context_sample: Option<LibraryEntry>,
     scroll: gpui::UniformListScrollHandle,
     scrollbar: scrollbar::State,
     _search_observer: gpui::Subscription,
@@ -376,6 +379,7 @@ impl BrowserState {
             results_focused: false,
             selected_index: 0,
             project_sample_selection: None,
+            random_context_sample: None,
             scroll: gpui::UniformListScrollHandle::new(),
             scrollbar: scrollbar::State::default(),
             _search_observer: observer,
@@ -443,6 +447,7 @@ impl BrowserState {
         self.scrollbar.invalidate();
         self.selected_index = 0;
         self.project_sample_selection = None;
+        self.random_context_sample = None;
         self.results_focused = false;
         self.scroll.scroll_to_item(0, gpui::ScrollStrategy::Top);
     }

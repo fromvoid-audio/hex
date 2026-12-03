@@ -47,6 +47,7 @@ impl EditorView {
                                     window.prevent_default();
                                     cx.stop_propagation();
                                     view.browser.samples.clear_active_tags();
+                                    view.browser.random_context_sample = None;
                                     view.browser.selected_index = 0;
                                     cx.notify();
                                 }),
@@ -122,6 +123,7 @@ impl EditorView {
                                     window.prevent_default();
                                     cx.stop_propagation();
                                     view.browser.samples.toggle_group_tag(index, value);
+                                    view.browser.random_context_sample = None;
                                     view.browser.selected_index = 0;
                                     cx.notify();
                                 }),
@@ -138,6 +140,9 @@ impl EditorView {
     pub(super) fn browser_tag_target_sample(&self, cx: &App) -> Option<PathBuf> {
         if self.browser.section == BrowserSection::Instruments {
             return None;
+        }
+        if let Some(entry) = &self.browser.random_context_sample {
+            return Some(entry.path.clone());
         }
         self.browser_selected_entry(cx)
             .filter(|entry| entry.kind == EntryKind::WaveAudio)
