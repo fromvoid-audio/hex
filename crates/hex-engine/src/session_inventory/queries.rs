@@ -315,13 +315,16 @@ impl PreparedSessionInventory {
     pub(crate) fn activity_midi_clips(
         &self,
     ) -> impl Iterator<Item = &PreparedSessionMidiClip> + Clone {
+        // Local clips on a routed destination are hidden. The routed table
+        // already contains exactly the active source occurrences for those tracks.
         self.midi_clips
             .iter()
-            .chain(&self.routed_midi_clips)
-            .filter(move |clip| {
-                self.midi_clip_for_track(clip.id, clip.track)
-                    .is_some_and(|selected| std::ptr::eq(*clip, selected))
+            .filter(|clip| {
+                self.midi_source_roots
+                    .binary_search_by_key(&clip.track, |&(track, _)| track)
+                    .is_err()
             })
+            .chain(&self.routed_midi_clips)
     }
 
     pub fn midi_clip(&self, id: ClipId) -> Option<&PreparedSessionMidiClip> {
