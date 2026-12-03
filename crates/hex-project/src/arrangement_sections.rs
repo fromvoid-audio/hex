@@ -11,7 +11,7 @@
 //! Marker edge resizing uses the same carving law; isolated range/content edge
 //! resizing still refuses overlap instead of carving neighbors.
 //! Marker splitting retains the left identity and gives the adjoining right
-//! marker a fresh ID with matching name/color, without editing any musical data.
+//! marker a fresh ID with matching name and a drawn semantic color, without editing any musical data.
 //! Reordering cuts `[start,end)` and inserts it before/after the target's original
 //! range. Later destinations subtract the removed length. The entire intervening
 //! interval (including gaps) shifts by that length. All tracks, gain base/touch
@@ -856,6 +856,7 @@ impl Project {
         let mut right = source.clone();
         right.id = SectionId(0);
         right.start = at;
+        right.color = color::split_color(self, section, at, source.color);
         sections[index].end = at;
         sections.insert(index + 1, right);
         validate(&sections, &self.tempo_map)?;

@@ -1722,10 +1722,18 @@ fn marker_split_preserves_music_and_left_identity_with_one_history_step() {
         (markers[1].id(), markers[1].start(), markers[1].end()),
         (right, b(3), b(4))
     );
+    assert_eq!(markers[0].name(), markers[1].name());
     assert_eq!(
-        (markers[0].name(), markers[0].color()),
-        (markers[1].name(), markers[1].color())
+        markers[0].color(),
+        before.arrangement_sections[0].color,
+        "left section keeps its original color"
     );
+    assert_ne!(
+        markers[1].color(),
+        markers[0].color(),
+        "right section gets a distinct random color"
+    );
+    assert!(hex_project::ElementColor::ALL.contains(&markers[1].color()));
     for (actual, projected) in markers.iter().zip(preview.sections()) {
         assert_eq!(
             (actual.start(), actual.end(), actual.name(), actual.color()),
