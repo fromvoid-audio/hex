@@ -321,6 +321,7 @@ fn scrub_bearer_tokens(input: &str) -> String {
 }
 
 fn scrub_authorization_headers(input: &str) -> String {
+    const HEADER: &str = "Authorization:";
     let mut out = String::with_capacity(input.len());
     let mut first = true;
     for line in input.split('\n') {
@@ -329,7 +330,10 @@ fn scrub_authorization_headers(input: &str) -> String {
         }
         first = false;
         let trimmed = line.trim_start();
-        if trimmed.len() >= 14 && trimmed[..14].eq_ignore_ascii_case("authorization:") {
+        if trimmed
+            .get(..HEADER.len())
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(HEADER))
+        {
             let leading = line.len() - trimmed.len();
             out.push_str(&line[..leading]);
             out.push_str("Authorization: [redacted]");
@@ -370,6 +374,15 @@ mod tests {
     use super::*;
     use crate::model::{AudioRuntimeSnapshot, ReportKind, RuntimeSnapshot};
     use hex_diagnostics::report::DiagnosticReportBundle;
+
+    #[test]
+    fn unicode_report_lines_survive_header_redaction() {
+        let report = "  playing 🎹音色\n  aUtHoRiZaTiOn: example\n短い\n";
+        assert_eq!(
+            redact_text(report, &RedactionContext::default()),
+            "  playing 🎹音色\n  Authorization: [redacted]\n短い\n"
+        );
+    }
 
     #[test]
     fn redacts_home_username_hostname_and_tokens_deterministically() {
