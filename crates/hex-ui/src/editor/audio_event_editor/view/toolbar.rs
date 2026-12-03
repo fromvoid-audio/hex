@@ -116,12 +116,21 @@ pub(super) fn toolbar(
             }))
     });
     let grid = view.audio_detail.event.grid;
+    let has_retained = retained_controls.is_some();
+    let divider = || {
+        div()
+            .w(px(1.0))
+            .h(px(12.0))
+            .mx(px(2.0))
+            .flex_shrink_0()
+            .bg(rgb(theme::color(theme::PaletteRole::Border)))
+    };
     div()
         .h(px(22.0))
         .flex_shrink_0()
         .flex()
         .items_center()
-        .gap_1()
+        .gap(px(3.0))
         .child(
             waveform::button("✂", "split audio event · e", ("audio-event-split", 0)).on_click(
                 cx.listener(|view, _, window, cx| {
@@ -133,16 +142,18 @@ pub(super) fn toolbar(
         )
         .child(
             waveform::button(
-                "−",
+                "del",
                 "delete audio event or time range",
                 ("audio-event-delete", 0),
             )
+            .w(px(34.0))
             .on_click(cx.listener(|view, _, window, cx| {
                 view.audio_detail.focus.focus(window);
                 view.event_delete();
                 cx.notify();
             })),
         )
+        .child(divider())
         .child(
             waveform::button(
                 grid.label(),
@@ -154,6 +165,19 @@ pub(super) fn toolbar(
                 view.audio_detail.focus.focus(window);
                 view.audio_detail.event.grid = view.audio_detail.event.grid.toggled();
                 view.audio_detail.event.gesture = None;
+                cx.notify();
+            })),
+        )
+        .child(divider())
+        .child(
+            waveform::button(
+                "−",
+                "zoom out audio events · cmd+minus",
+                ("audio-event-zoom-out", 0),
+            )
+            .on_click(cx.listener(|view, _, window, cx| {
+                view.audio_detail.focus.focus(window);
+                view.event_zoom(false);
                 cx.notify();
             })),
         )
@@ -169,30 +193,20 @@ pub(super) fn toolbar(
                 cx.notify();
             })),
         )
-        .child(
-            waveform::button(
-                "−",
-                "zoom out audio events · cmd+minus",
-                ("audio-event-zoom-out", 0),
-            )
-            .on_click(cx.listener(|view, _, window, cx| {
-                view.audio_detail.focus.focus(window);
-                view.event_zoom(false);
-                cx.notify();
-            })),
-        )
         .child(view.zoom_fit_button(zoom_fit::Target::Audio, false, cx))
         .child(view.zoom_fit_button(zoom_fit::Target::Audio, true, cx))
+        .when(has_retained, |row| row.child(divider()))
         .children(retained_controls)
         .child(
             div()
                 .flex_1()
                 .min_w_0()
+                .pl(px(4.0))
                 .truncate()
                 .text_xs()
                 .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
                 .child(theme::text(
-                    "drag ruler for time · drag event to move · cmd for free",
+                    "drag ruler: select · drag event: move · cmd: free",
                 )),
         )
 }
