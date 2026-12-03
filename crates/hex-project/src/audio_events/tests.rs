@@ -623,6 +623,46 @@ fn split_marker_move_keeps_both_sources_in_the_live_beat_clock() {
 }
 
 #[test]
+fn moving_an_audio_event_to_its_current_start_preserves_the_clip() {
+    use crate::{Command, Created, Editor};
+    let mut editor = Editor::new(Project::new(48000).unwrap(), 16).unwrap();
+    let Created::Imported { clip, .. } = editor
+        .execute(Command::ImportAudioTrack {
+            name: "take".into(),
+            path: "take.wav".into(),
+            sample_rate: 48000,
+            frames: 128,
+        })
+        .unwrap()
+    else {
+        panic!("import");
+    };
+    editor
+        .execute(Command::EditAudioEvents {
+            clip,
+            operation: AudioEventEdit::Split { at: 48 },
+        })
+        .unwrap();
+    let before = editor.project().clone();
+    let original = before.clip(clip).unwrap();
+    let stored = original.audio_events();
+    for event in &stored.events {
+        let operation = AudioEventEdit::Move {
+            event: event.id,
+            start: event.start,
+        };
+        let preview = original
+            .preview_audio_event_edit(operation.clone())
+            .unwrap();
+        assert_eq!(preview, stored, "stationary move removed an event");
+        editor
+            .execute(Command::EditAudioEvents { clip, operation })
+            .unwrap();
+        assert_eq!(editor.project(), &before);
+    }
+}
+
+#[test]
 fn canonical_events_undo_and_outer_splits_keep_the_full_retained_sequence() {
     use crate::{Command, Created, Editor};
     let mut editor = Editor::new(Project::new(48000).unwrap(), 16).unwrap();

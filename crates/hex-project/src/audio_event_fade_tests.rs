@@ -14,6 +14,33 @@ fn shaped() -> AudioEventFade {
     .unwrap()
 }
 #[test]
+fn unchanged_trim_keeps_the_retained_fade_after_splitting() {
+    let events = AudioEvents::identity(128)
+        .edited(
+            AudioEventEdit::SetFade {
+                event: 1,
+                fade: Some(shaped()),
+            },
+            128,
+        )
+        .unwrap()
+        .edited(AudioEventEdit::Split { at: 64 }, 128)
+        .unwrap();
+    for event in &events.events {
+        let operation = AudioEventEdit::Trim {
+            event: event.id,
+            start: event.start,
+            end: event.end,
+        };
+        assert_eq!(
+            events.edited(operation, 128).unwrap(),
+            events,
+            "unchanged trim moved the fade in its source"
+        );
+    }
+}
+
+#[test]
 fn split_copy_move_keep_source_envelope_and_explicit_trim_reanchors() {
     let fade = shaped();
     let faded = AudioEvents::identity(128)
