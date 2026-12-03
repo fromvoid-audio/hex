@@ -867,28 +867,35 @@ impl Project {
         if selected.is_empty() || selected.len() > MAX_ARRANGEMENT_SECTIONS {
             return Err(Invalid("select at least two sections to merge"));
         }
-        let mut indices = Vec::new();
-        indices
-            .try_reserve_exact(selected.len())
+        let mut ids = Vec::new();
+        ids.try_reserve_exact(selected.len())
             .map_err(|_| Invalid("could not reserve section merge selection"))?;
-        for id in selected {
-            indices.push(
-                self.arrangement_sections
-                    .iter()
-                    .position(|s| s.id == *id)
-                    .ok_or(Invalid("selected section no longer exists"))?,
-            );
+        ids.extend_from_slice(selected);
+        ids.sort_unstable();
+        ids.dedup();
+        let mut indices = self
+            .arrangement_sections
+            .iter()
+            .enumerate()
+            .filter_map(|(i, section)| ids.binary_search(&section.id).is_ok().then_some(i));
+        let first = indices
+            .next()
+            .ok_or(Invalid("selected section no longer exists"))?;
+        let (found, last) = indices.fold((1, first), |(count, _), i| (count + 1, i));
+        if found != ids.len() {
+            return Err(Invalid("selected section no longer exists"));
         }
-        indices.sort_unstable();
-        indices.dedup();
-        if indices.len() < 2 {
+        if found < 2 {
             return Err(Invalid("select at least two distinct sections to merge"));
         }
-        let first = indices[0];
-        let last = indices[indices.len() - 1];
-        let mut sections = self.arrangement_sections.to_vec();
-        sections[first].end = sections[last].end;
-        sections.drain(first + 1..=last);
+        let current = &self.arrangement_sections;
+        let mut sections = Vec::new();
+        sections
+            .try_reserve_exact(current.len() - (last - first))
+            .map_err(|_| Invalid("could not reserve merged sections"))?;
+        sections.extend_from_slice(&current[..=first]);
+        sections[first].end = current[last].end;
+        sections.extend_from_slice(&current[last + 1..]);
         validate(&sections, &self.tempo_map)?;
         Ok(SectionSplicePreview {
             sections,
