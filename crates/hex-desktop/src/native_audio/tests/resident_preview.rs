@@ -2418,6 +2418,7 @@ struct ConfirmationProbe {
 enum ProbeStage {
     ParameterConfirmation,
     ReplayCapture,
+    NativeDefinition,
     SaveCapture,
 }
 struct PublicationProbe {
@@ -2920,6 +2921,15 @@ impl WorkerAudioSink for ResidentSink {
         )
             -> Result<hex_engine::PreparedRevision, hex_engine::Invalid>,
     ) -> Result<Option<hex_engine::PreparedRevision>, String> {
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        if let Some(probe) = self
+            .confirmation_probe
+            .lock()
+            .unwrap()
+            .take_if(|probe| probe.stage == ProbeStage::NativeDefinition)
+        {
+            self.inner.plugins.definition_gate = Some((probe.ready, probe.resume));
+        }
         self.inner.prepare_resident_effects(input, prepare)
     }
     fn begin_stopped_foreign_history(
@@ -4136,6 +4146,10 @@ impl ResidentHarness {
 
     pub(crate) fn probe_next_replay_capture(&self) -> (mpsc::Receiver<()>, SyncSender<()>) {
         self.probe_next_parameter_stage(ProbeStage::ReplayCapture)
+    }
+
+    pub(crate) fn probe_next_native_definition(&self) -> (mpsc::Receiver<()>, SyncSender<()>) {
+        self.probe_next_parameter_stage(ProbeStage::NativeDefinition)
     }
 
     pub(crate) fn probe_next_save_capture(&self) -> (mpsc::Receiver<()>, SyncSender<()>) {

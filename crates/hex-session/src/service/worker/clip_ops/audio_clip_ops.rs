@@ -349,16 +349,11 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                             sink,
                             admission,
                             ctx.worker.resident_snapshot.as_ref(),
-                            match (destination, audition_timing) {
-                                (AudioBatchDestination::Track { track, start }, Some(timing)) => {
-                                    resident_audio::ImportPlayback::Browser {
-                                        track,
-                                        start,
-                                        timing,
-                                    }
-                                }
-                                _ => resident_audio::ImportPlayback::Normal,
-                            },
+                            resident_audio::ImportPlayback::samples(
+                                destination,
+                                audition_timing,
+                                &|| cancellation.is_cancelled(),
+                            ),
                             admit,
                         )?;
                         let prepared = Arc::clone(&snapshot.prepared);
@@ -414,15 +409,10 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
             audition_timing,
         } => {
             ctx.outcome.audio_batch_complete = Some(Arc::clone(&control));
-            let audition = match destination {
-                AudioBatchDestination::Track { track, start } if paths.len() == 1 => {
-                    audition_timing.map(|timing| resident_audio::ImportPlayback::Browser {
-                        track,
-                        start,
-                        timing,
-                    })
-                }
-                _ => None,
+            let timing = if paths.len() == 1 {
+                audition_timing
+            } else {
+                None
             };
             let actual = AudioBatchContext {
                 project_generation: ctx.worker.project_generation,
@@ -479,7 +469,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                             |session, prepared| admission.check_legacy_stage(session, prepared),
                             |input, admit| {
                                 let snapshot = resident_audio::prepare_import_playback(input,
-                                    hex_engine::AudioSourceContext { project_generation: ctx.worker.project_generation, editor_revision: ctx.worker.revision.saturating_add(1) }, sink, admission, ctx.worker.resident_snapshot.as_ref(), audition.unwrap_or(resident_audio::ImportPlayback::Normal), admit)?;
+                                    hex_engine::AudioSourceContext { project_generation: ctx.worker.project_generation, editor_revision: ctx.worker.revision.saturating_add(1) }, sink, admission, ctx.worker.resident_snapshot.as_ref(), resident_audio::ImportPlayback::samples(destination, timing, &|| control.progress().cancellation_requested), admit)?;
                                 let prepared = Arc::clone(&snapshot.prepared);
                                 imported_resident = Some(snapshot);
                                 Ok(prepared)

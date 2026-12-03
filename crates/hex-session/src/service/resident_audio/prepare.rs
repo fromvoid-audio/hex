@@ -254,6 +254,7 @@ impl Inputs<'_> {
             gain_recording,
             tuning_source,
             offline,
+            ..
         } = options;
         self.check_cancelled()?;
         if let Some(snapshot) = self.try_prepare_incremental(
@@ -302,7 +303,7 @@ impl Inputs<'_> {
             waveforms,
             &resources,
             file_sources.as_ref(),
-            offline,
+            &options,
             context,
         )?;
         let prepared = self.apply_revision_continuations(
@@ -411,6 +412,7 @@ impl Inputs<'_> {
         let hosted = sink
             .prepare_resident_effects(
                 ResidentEffectPreparation {
+                    import_cancelled: None,
                     project,
                     context,
                     restoring_plugin_state: self.restoring_plugin_state,
@@ -689,9 +691,10 @@ impl Inputs<'_> {
         waveforms: &std::cell::RefCell<BTreeMap<hex_project::ClipId, AudioClipWaveform>>,
         resources: &PreparedDeviceResources,
         file_sources: Option<&ResidentFileSet>,
-        offline: Option<&dyn OfflineBounceSource>,
+        options: &PrepareOptions<'_>,
         context: hex_engine::AudioSourceContext,
     ) -> Result<PreparedRevision, SessionError> {
+        let offline = options.offline;
         let work = resources.compiler_scan_work_on_control(project)?;
         let prepare = |effects: Option<&hex_engine::AudioCandidateEffects<'_, '_>>| {
             crate::prepare_with_waveforms_using(project, media, transforms, waveforms, || {
@@ -726,6 +729,7 @@ impl Inputs<'_> {
         } else {
             sink.prepare_resident_effects(
                 ResidentEffectPreparation {
+                    import_cancelled: options.import_cancelled,
                     project,
                     context,
                     restoring_plugin_state: self.restoring_plugin_state,

@@ -878,9 +878,28 @@ impl Plugins {
                 }
                 Ok(())
             })?;
+            // Imports borrow the installed sources only for this compile. Both
+            // the program reservation and the definition may briefly contend.
+            let import_wait = input.import_cancellation().map(|cancelled| {
+                (
+                    cancelled,
+                    std::time::Instant::now() + edits::NATIVE_CONTROL_BUSY_TIMEOUT,
+                )
+            });
+            let check_wait = || -> Result<(), String> {
+                if let Some((cancelled, deadline)) = import_wait {
+                    if cancelled() {
+                        return Err("audio import cancelled during vst3 preparation".into());
+                    }
+                    if std::time::Instant::now() >= deadline {
+                        return Err("timed out waiting for vst3 audio import preparation".into());
+                    }
+                }
+                edits::check_cancel(cancellation)
+            };
             for &binding in &bindings {
                 let revision = loop {
-                    edits::check_cancel(cancellation)?;
+                    check_wait()?;
                     match control.reserve_native_source_program_revision_on_control(binding) {
                         Err(reason)
                             if reason == "native preparation is busy"
@@ -899,7 +918,18 @@ impl Plugins {
                     gesture.next_program = Some(revision);
                 }
             }
+            #[cfg(all(test, feature = "allocation-probe"))]
+            let busy_observer = self.definition_gate.take().map(|(entered, resume)| {
+                entered.send(()).unwrap();
+                resume
+                    .recv_timeout(std::time::Duration::from_secs(10))
+                    .unwrap();
+                entered
+            });
             loop {
+                if import_wait.is_some() {
+                    check_wait()?;
+                }
                 if movement
                     .is_some_and(|route| control.status.recording_source() != Some(route.applied))
                 {
@@ -914,16 +944,23 @@ impl Plugins {
                     prepare,
                 ) {
                     Err(error)
-                        if (input.preparing_edit() || self.edit == Some(context))
-                            && matches!(
-                                error.as_str(),
-                                "native effect preparation is busy"
-                                    | "native effect selection is busy"
-                            ) =>
+                        if matches!(
+                            error.as_str(),
+                            "native effect preparation is busy" | "native effect selection is busy"
+                        ) =>
                     {
-                        // Root has not borrowed/called the compiler while its Work
-                        // or bank is contended by original-source reclamation.
-                        edits::check_cancel(cancellation)?;
+                        #[cfg(all(test, feature = "allocation-probe"))]
+                        if let Some(observer) = &busy_observer {
+                            let _ = observer.try_send(());
+                        }
+                        if import_wait.is_none()
+                            && !input.preparing_edit()
+                            && self.edit != Some(context)
+                        {
+                            return Err(error);
+                        }
+                        // Root has not called the compiler while its Work or bank is busy.
+                        check_wait()?;
                         edits::poll_control(control);
                     }
                     Ok(prepared) => {

@@ -100,6 +100,7 @@ pub(super) struct CompileResources<'a> {
 
 #[derive(Default)]
 pub(super) struct PrepareOptions<'a> {
+    pub(super) import_cancelled: Option<&'a dyn Fn() -> bool>,
     pub(super) gain_recording: Option<hex_project::TrackId>,
     pub(super) tuning_source: Option<(&'a Project, bool)>,
     pub(super) offline: Option<&'a dyn super::OfflineBounceSource>,

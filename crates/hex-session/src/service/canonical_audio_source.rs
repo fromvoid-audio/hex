@@ -334,6 +334,7 @@ impl CanonicalAudioSourceSnapshot {
     /// This borrows opaque bytes and grants no native source or admission.
     pub fn effect_preparation(&self) -> ResidentEffectPreparation<'_> {
         ResidentEffectPreparation {
+            import_cancelled: None,
             project: &self.project,
             context: self.context,
             restoring_plugin_state: false,
