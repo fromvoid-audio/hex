@@ -545,3 +545,31 @@ fn collected_sample_loss_refuses_save_until_explicitly_reopened_offline() {
     );
     assert!(!media.exists());
 }
+
+#[test]
+fn saving_an_open_folder_with_a_missing_local_take_keeps_its_reference() {
+    let files = Files::new();
+    fs::write(files.0.join(".hex-project"), []).unwrap();
+    let mut editor = hex_project::Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+    let path = Path::new("samples/recorded/take.wav");
+    let hex_project::Created::Imported { asset, .. } = editor
+        .execute(hex_project::Command::ImportAudioTrack {
+            name: "take".into(),
+            path: path.into(),
+            sample_rate: 48_000,
+            frames: 128,
+        })
+        .unwrap()
+    else {
+        panic!("asset")
+    };
+    let document = files.0.join("song.hex");
+    hex_storage::save_new(&document, editor.project()).unwrap();
+    let service = Service::new(48_000, 16, 1 << 20).unwrap();
+    let _ = next(&service);
+    let opened = run(&service, Request::Open(document.clone()));
+    assert!(opened.state.project.asset_offline(asset));
+    run(&service, Request::SaveCurrent);
+    let (project, _) = hex_storage::load_with_token(&document).unwrap();
+    assert_eq!(project.asset(asset).unwrap().path(), path);
+}

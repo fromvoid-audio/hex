@@ -338,7 +338,7 @@ fn captured_save_image_keeps_sparse_overrides_aligned_and_rejects_bad_inventory(
         assert_eq!(saved.asset(id).unwrap().path(), path);
     }
     let mut bad = capture();
-    bad.asset_overrides[0].id = u64::MAX;
+    bad.asset_overrides[0].id = session.project().peek_next_asset_id().unwrap();
     assert!(bad.materialize().is_err());
 }
 
@@ -372,7 +372,10 @@ fn captured_save_image_rebases_relative_offline_media_without_changing_session()
         .join()
         .unwrap()
         .unwrap();
-    assert_eq!(*materialized, expected);
+    assert_eq!(
+        *materialized,
+        expected.clone().with_offline_assets([asset]).unwrap()
+    );
     assert_eq!(
         hex_storage::encode(&materialized).unwrap(),
         hex_storage::encode(&expected).unwrap()
