@@ -28,6 +28,11 @@ impl TrackFreezeState {
         let asset = assets
             .get(&self.asset)
             .ok_or(Invalid("frozen track asset is missing"))?;
+        if asset.original_source().is_some() {
+            return Err(Invalid(
+                "device-original media cannot be used as a frozen render",
+            ));
+        }
         if asset.playback_frames() != self.source_frames {
             return Err(Invalid(
                 "frozen track source frames differ from referenced asset",
@@ -146,6 +151,54 @@ impl Project {
 mod tests {
     use super::*;
     use crate::{BeatTime, Command, Created, Editor};
+
+    #[test]
+    fn device_original_cannot_be_a_frozen_track_render() {
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
+        let Created::Track(track) = editor
+            .execute(Command::AddTrack {
+                name: "frozen".into(),
+            })
+            .unwrap()
+        else {
+            panic!("track")
+        };
+        let Created::Asset(asset) = editor
+            .execute(Command::ImportDeviceAsset {
+                path: "original.wav".into(),
+                sample_rate: 48_000,
+                frames: 128,
+            })
+            .unwrap()
+        else {
+            panic!("asset")
+        };
+        let mut snapshot = editor.project().snapshot();
+        snapshot.assets[0].original_source =
+            Some(crate::OriginalSourceFacts::new(1, [42; 32]).unwrap());
+        let mut editor = Editor::new(Project::from_snapshot(snapshot.clone()).unwrap(), 4).unwrap();
+        snapshot.frozen_tracks.push(FrozenTrackSnapshot {
+            track: track.value(),
+            asset: asset.value(),
+            start: 0,
+            duration: 128,
+            source_frames: 128,
+        });
+        let error = Invalid("device-original media cannot be used as a frozen render");
+        assert_eq!(Project::from_snapshot(snapshot).unwrap_err(), error);
+        assert_eq!(
+            editor
+                .execute(Command::FreezeTrackWithAsset {
+                    track,
+                    asset,
+                    start: 0,
+                    duration: 128,
+                })
+                .unwrap_err(),
+            error
+        );
+        assert!(editor.project().track(track).unwrap().frozen().is_none());
+    }
 
     #[test]
     fn track_freeze_preserves_midi_devices_and_supports_undo_redo_and_snapshot() {
