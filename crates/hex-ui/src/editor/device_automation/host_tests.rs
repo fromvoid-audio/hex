@@ -2699,3 +2699,86 @@ fn asymmetric_bipolar_lanes_center_zero_db_vertically(cx: &mut TestAppContext) {
         );
     }
 }
+
+#[gpui::test]
+fn automation_mode_blank_click_and_range_drag_place_edit_cursor(cx: &mut TestAppContext) {
+    let (mut visual, editor, owner, _, device) = window(cx, "hex.saturator", Slot::Track);
+    let Owner::Track(track) = owner else {
+        panic!("expected track owner");
+    };
+    let target = DeviceAutomationTarget::HostOutputGain;
+    header_assign(&mut visual, &editor, owner, target);
+    editor.update(&mut visual, |view, cx| {
+        view.automation_view.enabled = true;
+        cx.notify();
+    });
+    visual.run_until_parked();
+
+    // Seed a retained background clip time selection and an earlier edit cursor.
+    let background_range = crate::editor::time_selection::TimeSelection {
+        anchor_track: Some(track),
+        end_track: Some(track),
+        anchor_frame: 0,
+        end_frame: 12_000,
+    };
+    editor.update(&mut visual, |view, _| {
+        view.interaction.time_selection = Some(background_range);
+        view.interaction.edit_cursor = None;
+    });
+
+    // Click blank space in the automation lane (away from the centered dotted line).
+    let blank = lane_point(&mut visual, device, target, [0.4, 0.85]);
+    visual.simulate_mouse_down(blank, MouseButton::Left, CMD);
+    visual.simulate_mouse_up(blank, MouseButton::Left, CMD);
+    visual.run_until_parked();
+
+    let clicked_frame = editor.read_with(&visual, |view, _| {
+        let cursor = view
+            .project_point_cursor()
+            .expect("blank click in automation lane should place edit cursor");
+        assert!(cursor.frame > 0, "clicked cursor should be past frame 0");
+        assert_eq!(
+            view.playback_start_frame(),
+            cursor.frame,
+            "playback start in automation mode should follow placed edit cursor"
+        );
+        assert_eq!(
+            view.interaction.time_selection,
+            Some(background_range),
+            "retained background clip time selection should remain intact"
+        );
+        cursor.frame
+    });
+    assert!(
+        visual.debug_bounds("project-edit-cursor-line").is_some(),
+        "placed edit cursor line should paint in automation mode"
+    );
+
+    // Drag a lane-local automation range from 0.2 to 0.6: cursor tracks range start.
+    let from = lane_point(&mut visual, device, target, [0.2, 0.85]);
+    let to = lane_point(&mut visual, device, target, [0.6, 0.85]);
+    lane_drag(&mut visual, from, to, CMD);
+
+    editor.read_with(&visual, |view, _| {
+        let range = view
+            .automation_view
+            .devices
+            .range
+            .expect("drag should create automation range");
+        let expected_frame = view
+            .state
+            .as_ref()
+            .unwrap()
+            .project
+            .tempo_map()
+            .beat_to_frame(range.start)
+            .unwrap();
+        assert_ne!(expected_frame, clicked_frame);
+        let cursor = view
+            .project_point_cursor()
+            .expect("range drag should keep edit cursor placed");
+        assert_eq!(cursor.frame, expected_frame);
+        assert_eq!(view.playback_start_frame(), expected_frame);
+        assert_eq!(view.interaction.time_selection, Some(background_range));
+    });
+}

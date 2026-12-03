@@ -136,6 +136,7 @@ pub(in crate::editor) struct MarqueeDraft {
     pub(super) anchor: BeatTime,
     pub(super) base: Option<Selection>,
     pub(super) base_range: Option<RangeSelection>,
+    pub(super) base_cursor: Option<crate::editor::edit_cursor::EditCursor>,
     pub(super) viewport: crate::editor::viewport::Viewport,
     pub(super) rect: [f32; 4],
 }

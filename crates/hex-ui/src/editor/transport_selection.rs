@@ -235,6 +235,13 @@ impl EditorView {
         // acknowledged canonical loop only supplies a start when none is placed.
         // Enabling the loop retires an earlier point cursor (Pulse #3838).
         // A whole-rectangle selection replaces the point cursor, not a time range.
+        // In automation mode, a point cursor placed in an automation lane wins
+        // over a retained background clip time selection.
+        if self.automation_view.enabled
+            && let Some(cursor) = self.project_point_cursor()
+        {
+            return cursor.frame;
+        }
         if let Some(selection) = self.normalized_time_selection() {
             return selection.start();
         }

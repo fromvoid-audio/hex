@@ -40,7 +40,11 @@ impl EditorView {
             .or(guide)
             .or(reset.then_some(0))
             .or(clip_start)?;
-        let (start, end) =
+        let automation_point_cursor =
+            self.automation_view.enabled && self.project_point_cursor().is_some();
+        let (start, end) = if automation_point_cursor {
+            (cursor_frame, cursor_frame)
+        } else {
             self.interaction
                 .time_selection
                 .map_or((cursor_frame, cursor_frame), |selection| {
@@ -48,7 +52,8 @@ impl EditorView {
                         selection.anchor_frame.min(selection.end_frame),
                         selection.anchor_frame.max(selection.end_frame),
                     )
-                });
+                })
+        };
         let edge_name = match edge {
             hex_widgets::TimeMarkerEdge::Top => "top",
             hex_widgets::TimeMarkerEdge::Bottom => "bottom",
