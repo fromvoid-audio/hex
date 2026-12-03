@@ -1854,6 +1854,30 @@ fn vertical_audio_moves_preserve_the_original_beat_after_frame_rounding() {
         );
         assert!(editor.undo());
     }
+    let range = crate::TimeRange::new(
+        vec![tracks[0]],
+        original.start() - 1,
+        original.start() + original.duration(),
+    )
+    .unwrap();
+    editor
+        .execute(Command::PasteTimeRange {
+            clipboard: std::sync::Arc::new(source.capture_time_range(&range).unwrap()),
+            track: tracks[2],
+            frame: range.start(),
+        })
+        .unwrap();
+    let pasted = editor
+        .project()
+        .track(tracks[2])
+        .unwrap()
+        .clips()
+        .iter()
+        .find(|clip| clip.start() == original.start())
+        .unwrap();
+    assert_eq!(pasted.audio_edit(), original.audio_edit());
+    assert!(editor.undo());
+
     let clipboard = std::sync::Arc::new(source.capture_clips(&[audio]).unwrap());
     let paste = || Command::PasteClips {
         clipboard: clipboard.clone(),

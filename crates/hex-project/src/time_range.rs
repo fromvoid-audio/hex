@@ -75,7 +75,7 @@ impl TimeRange {
 /// Partial MIDI is finite one-shot playback; gates crossing a cut retrigger.
 #[derive(Debug, Clone)]
 pub struct RangeClipboard {
-    sample_rate: u32,
+    clock: crate::clip_clipboard::ClipboardClock,
     duration: u64,
     rows: usize,
     source_tracks: Vec<TrackId>,
@@ -227,7 +227,7 @@ impl Project {
         let first = range.validate(self)?;
         self.refuse_automation_transform(range.tracks())?;
         let mut result = RangeClipboard {
-            sample_rate: self.sample_rate(),
+            clock: crate::clip_clipboard::ClipboardClock::new(self, range.start),
             duration: range.duration(),
             rows: range.tracks.len(),
             source_tracks: range.tracks.clone(),
@@ -515,7 +515,7 @@ fn paste_rows_with_source(
     frame: u64,
     source: Option<&TimeRange>,
 ) -> Result<Created, Invalid> {
-    if project.sample_rate() != clipboard.sample_rate {
+    if project.sample_rate() != clipboard.clock.sample_rate() {
         return Err(Invalid("time clipboard belongs to another sample rate"));
     }
     for (id, expected) in &clipboard.assets {
@@ -555,11 +555,12 @@ fn paste_rows_with_source(
             .ok_or(Invalid("copied track offset is invalid"))?;
         let mut clip = original.clone();
         clip.id = ClipId(0);
-        clip.start = frame
+        let target_frame = frame
             .checked_add(original.start())
             .ok_or(Invalid("paste clip start overflow"))?;
-        let target_frame = clip.start;
-        crate::audio_edit::move_clip(&mut clip, target_frame, project.tempo_map())?;
+        clipboard
+            .clock
+            .place_audio(&mut clip, target_frame, project)?;
         incoming.push(crate::ClipGroupPreview {
             track: destination,
             content: crate::ClipGroupContent::Audio(clip),
@@ -630,7 +631,7 @@ pub(crate) fn insert_empty(
         .copied()
         .ok_or(Invalid("clip clipboard has no source tracks"))?;
     let clipboard = RangeClipboard {
-        sample_rate: project.sample_rate(),
+        clock: crate::clip_clipboard::ClipboardClock::new(project, frame),
         duration,
         rows: tracks.len(),
         source_tracks: tracks,
