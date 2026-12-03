@@ -880,17 +880,7 @@ impl EditorView {
             for (index, place) in self.browser.places.iter().take(PLACE_CAPACITY).enumerate() {
                 let path = place.clone();
                 let visible = self.browser_place_visible(place);
-                let name = if *place == self.browser.music {
-                    "music".to_owned()
-                } else if *place == self.browser.home {
-                    "home".to_owned()
-                } else {
-                    place
-                        .file_name()
-                        .unwrap_or_default()
-                        .to_string_lossy()
-                        .into_owned()
-                };
+                let name = place_name(place, &self.browser.music, &self.browser.home);
                 let tooltip = name.clone();
                 sidebar = sidebar.child(
                     div()
@@ -1003,27 +993,18 @@ impl EditorView {
             let icon_path = place.clone();
             let row_bounds = Rc::new(std::cell::Cell::new(None::<gpui::Bounds<gpui::Pixels>>));
             let measured_bounds = Rc::clone(&row_bounds);
-            let name = if *place == self.browser.music {
-                "music"
-            } else if *place == self.browser.home {
-                "home"
-            } else {
-                place
-                    .file_name()
-                    .and_then(|name| name.to_str())
-                    .unwrap_or("folder")
-            };
+            let name = place_name(place, &self.browser.music, &self.browser.home);
             let missing = self.browser_place_missing(place);
             let active = self.browser.section == BrowserSection::Place(place.clone());
             let label = if missing {
                 format!("{name} · missing")
             } else {
-                name.to_owned()
+                name.clone()
             };
             let tooltip = if missing {
                 format!("{name} · folder missing · right-click to relocate")
             } else {
-                name.to_owned()
+                name
             };
             let icon = picker_icon(
                 browser_vector_icon_colored(
@@ -1149,5 +1130,47 @@ impl EditorView {
                 )
                 .size_full(),
             )
+    }
+}
+
+fn place_name(place: &std::path::Path, music: &std::path::Path, home: &std::path::Path) -> String {
+    if place == music {
+        return "music".into();
+    }
+    if place == home {
+        return "home".into();
+    }
+    place.file_name().map_or_else(
+        || "folder".into(),
+        |name| hex_session::service::text::verbatim(name.to_string_lossy()),
+    )
+}
+
+#[cfg(test)]
+mod place_name_tests {
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn place_name_preserves_native_text_in_source_settings_and_missing_labels() {
+        let home = Path::new("/Users/Musician");
+        let music = home.join("Music");
+        let native = "Drum\u{2069}Kits.WAV";
+        let folder = home.join(native);
+        let name = place_name(&folder, &music, home);
+        assert_eq!(theme::text(&name).as_ref(), native);
+        assert_eq!(
+            theme::text(format!("☑ {name}")).as_ref(),
+            format!("☑ {native}")
+        );
+        assert_eq!(
+            theme::text(format!("{name} · folder missing · right-click to relocate")).as_ref(),
+            format!("{native} · folder missing · right-click to relocate")
+        );
+        assert_eq!(
+            theme::text(place_name(&music, &music, home)).as_ref(),
+            "music"
+        );
+        assert_eq!(theme::text(place_name(home, &music, home)).as_ref(), "home");
     }
 }
