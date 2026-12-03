@@ -10,10 +10,16 @@ impl Project {
     /// extra cycle for looping sources. Playback offset stays on the source;
     /// tempo conversion is performed at the captured project's timeline origin.
     pub fn console_midi_bounce_length(&self, clip: ClipId) -> Result<BeatTime, Invalid> {
-        let source = self
-            .session_midi_clip(clip)
+        self.session_midi_clip(clip)
             .ok_or(Invalid("console midi clip no longer exists"))?
-            .source();
+            .bounce_length()
+    }
+}
+
+impl crate::SessionMidiClip {
+    /// Duration of the initial pass plus one additional cycle when looping.
+    pub fn bounce_length(&self) -> Result<BeatTime, Invalid> {
+        let source = self.source();
         let first = source
             .effective_end()
             .raw()
@@ -42,7 +48,7 @@ pub(super) fn plan(project: &Project, track: TrackId) -> Result<Vec<BounceTrack>
         let (clip, end, loop_range) = match cell.content() {
             SessionCellContent::Stop => continue,
             SessionCellContent::Midi(clip) => {
-                let length = project.console_midi_bounce_length(clip.id())?;
+                let length = clip.bounce_length()?;
                 let end = project.tempo_map().beat_to_frame(length)?;
                 let range = if clip.source().looping() {
                     let first =
