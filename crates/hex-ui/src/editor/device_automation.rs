@@ -38,7 +38,7 @@ use hex_project::{
 };
 use hex_session::service::{Event, PluginParameterRow, Request, vst3_automation_class};
 
-pub(super) use lanes::{Action, Draft, Lanes, MarqueeDraft, Selection};
+pub(super) use lanes::{Action, CurveDraft, Draft, Lanes, MarqueeDraft, Selection};
 use lanes::{Pending, PointKey, RangeSelection};
 #[cfg(all(test, feature = "ui-test-support"))]
 use model::TargetKey;
