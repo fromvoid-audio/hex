@@ -4,6 +4,92 @@ use super::*;
 use gpui::{Modifiers, MouseButton, TestAppContext, point, px};
 
 #[gpui::test]
+fn pasting_an_event_after_its_retained_source_changes_refuses_the_stale_clipboard(
+    cx: &mut TestAppContext,
+) {
+    let (_files, mut visual, editor, clip) = open(cx);
+    let duration = editor.read_with(&visual, |v, _| {
+        v.state
+            .as_ref()
+            .unwrap()
+            .project
+            .clip(clip)
+            .unwrap()
+            .duration()
+    });
+    edit(
+        &mut visual,
+        &editor,
+        clip,
+        AudioEventEdit::Split { at: duration / 4 },
+    );
+    edit(
+        &mut visual,
+        &editor,
+        clip,
+        AudioEventEdit::Place {
+            event: 1,
+            start: (duration * 2) as i64,
+        },
+    );
+    let (source, child) = editor.update(&mut visual, |v, _| {
+        let (_, root, _) = v.event_context().unwrap();
+        let events = root.domain.events.as_deref().unwrap();
+        let event = events.events.iter().find(|e| e.id == 1).unwrap();
+        let child = events
+            .sources
+            .iter()
+            .find(|r| r.id == event.source)
+            .unwrap()
+            .clip
+            .audio_events()
+            .events[0];
+        assert!(child.active);
+        v.audio_detail.event.range = Some((event.start, event.start + 8));
+        v.event_copy(false);
+        assert!(v.audio_detail.event.clipboard.is_some());
+        (event.source, child.id)
+    });
+    edit(
+        &mut visual,
+        &editor,
+        clip,
+        AudioEventEdit::SetRetainedActive {
+            source,
+            events: vec![child],
+            active: false,
+        },
+    );
+    editor.update(&mut visual, |v, _| {
+        let (_, root, _) = v.event_context().unwrap();
+        let events = root.domain.events.as_deref().unwrap();
+        let current = events.sources.iter().find(|r| r.id == source).unwrap();
+        assert!(
+            !current
+                .clip
+                .audio_events()
+                .events
+                .iter()
+                .find(|e| e.id == child)
+                .unwrap()
+                .active
+        );
+        v.audio_detail.event.cursor = root.view_end + 1;
+        v.error = None;
+        v.event_paste(false);
+        assert!(
+            v.audio_detail.event.pending.is_none(),
+            "stale paste was admitted against changed audio"
+        );
+        assert!(
+            v.error
+                .as_deref()
+                .is_some_and(|e| e.contains("changed clip"))
+        );
+    });
+}
+
+#[gpui::test]
 fn copied_event_pastes_into_exposed_group_time_beyond_the_arrangement_window(
     cx: &mut TestAppContext,
 ) {

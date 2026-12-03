@@ -643,13 +643,23 @@ impl EditorView {
             });
         let current_sources = root.domain.events.as_deref();
         let copied_sources = clipboard.root.domain.events.as_deref();
-        let marker_sources_changed = clipboard.events.iter().any(|event| {
-            current_sources.and_then(|events| events.warp_source(event.source))
-                != copied_sources.and_then(|events| events.warp_source(event.source))
-        });
+        let source_changed = |id| {
+            current_sources.and_then(|events| events.warp_source(id))
+                != copied_sources.and_then(|events| events.warp_source(id))
+                || current_sources.and_then(|events| events.retained_source(id))
+                    != copied_sources.and_then(|events| events.retained_source(id))
+        };
         if clipboard.owner != (clip, self.project_generation)
             || !paste_domains_match(&root.domain, &clipboard.root.domain)
-            || marker_sources_changed
+            || (!std::sync::Arc::ptr_eq(&root.domain, &clipboard.root.domain)
+                && clipboard
+                    .events
+                    .iter()
+                    .map(|event| event.source)
+                    .filter(|id| *id != 0)
+                    .collect::<std::collections::BTreeSet<_>>()
+                    .into_iter()
+                    .any(source_changed))
         {
             self.error = Some(
                 "audio event clipboard belongs to a different or changed clip; copy the events again".into(),
