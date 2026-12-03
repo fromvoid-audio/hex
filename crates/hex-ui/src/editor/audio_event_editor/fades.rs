@@ -373,6 +373,20 @@ impl EditorView {
         let Some(state) = self.state.as_ref() else {
             return false;
         };
+        let clip_active = self
+            .detail_clip_id()
+            .and_then(|id| {
+                state
+                    .project
+                    .clip(id)
+                    .map(|clip| self.displayed_clip_active(id, clip.active()))
+            })
+            .unwrap_or(true);
+        if !clip_active {
+            self.audio_detail.event.gesture = None;
+            self.audio_detail.event.fade_handle_hover = None;
+            return true;
+        }
         let Some(pointer) = self.fade_pointer_source_frame(&root, fade.event, x) else {
             self.audio_detail.event.gesture = None;
             self.audio_detail.event.fade_handle_hover = None;
@@ -610,37 +624,50 @@ impl EditorView {
         viewport_length: u64,
         cx: &mut Context<Self>,
     ) -> Vec<gpui::AnyElement> {
-        let held = self.audio_detail.event.fade_key_held;
-        let captured = self
-            .audio_detail
-            .event
-            .gesture
-            .as_ref()
-            .and_then(|g| match g.kind {
-                Kind::Fade(f) => Some(f.identity()),
-                _ => None,
-            })
-            .or_else(|| {
-                self.audio_detail
-                    .event
-                    .pending
-                    .as_ref()
-                    .filter(|p| Some(p.owner) == self.audio_detail.event.owner)
-                    .and_then(|p| p.fade_handle)
-            });
-        let active = captured.is_some_and(|(id, _)| id == event.id);
-        let hovered = self.audio_detail.event.fade_hover == Some(event.id)
-            || self
-                .audio_detail
-                .event
-                .fade_handle_hover
-                .is_some_and(|(id, _)| id == event.id);
-        if !held && !active && !hovered && event.fade.is_none_or(|fade| fade.shape().is_neutral()) {
-            return Vec::new();
-        }
         let Some(state) = self.state.as_ref() else {
             return Vec::new();
         };
+        let clip_active = self
+            .detail_clip_id()
+            .and_then(|id| {
+                state
+                    .project
+                    .clip(id)
+                    .map(|clip| self.displayed_clip_active(id, clip.active()))
+            })
+            .unwrap_or(true);
+        let held = clip_active && self.audio_detail.event.fade_key_held;
+        let captured = clip_active
+            .then(|| {
+                self.audio_detail
+                    .event
+                    .gesture
+                    .as_ref()
+                    .and_then(|g| match g.kind {
+                        Kind::Fade(f) => Some(f.identity()),
+                        _ => None,
+                    })
+                    .or_else(|| {
+                        self.audio_detail
+                            .event
+                            .pending
+                            .as_ref()
+                            .filter(|p| Some(p.owner) == self.audio_detail.event.owner)
+                            .and_then(|p| p.fade_handle)
+                    })
+            })
+            .flatten();
+        let active = captured.is_some_and(|(id, _)| id == event.id);
+        let hovered = clip_active
+            && (self.audio_detail.event.fade_hover == Some(event.id)
+                || self
+                    .audio_detail
+                    .event
+                    .fade_handle_hover
+                    .is_some_and(|(id, _)| id == event.id));
+        if !held && !active && !hovered && event.fade.is_none_or(|fade| fade.shape().is_neutral()) {
+            return Vec::new();
+        }
         let Some(geometry) = projected_fade(root, event, state.project.tempo_map()) else {
             return Vec::new();
         };
@@ -727,6 +754,9 @@ impl EditorView {
                         .into_any_element(),
                 );
             }
+        }
+        if !clip_active {
+            return elements;
         }
         let Some(bounds) = self.audio_detail.event.bounds else {
             return elements;

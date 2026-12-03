@@ -98,6 +98,9 @@ impl Project {
             }
             Command::TrimClipFadeEdge { clip, edge, frame } => {
                 let original = self.clip(clip).ok_or(Invalid("clip no longer exists"))?;
+                if !original.active() {
+                    return Err(Invalid("fade edits are disabled for muted clips"));
+                }
                 let asset_frames = self
                     .asset(original.asset)
                     .ok_or(Invalid("media no longer exists"))?
@@ -138,6 +141,9 @@ impl Project {
             }
             Command::SetClipFadeEnvelope { clip, fade } => {
                 let target = self.clip(clip).ok_or(Invalid("clip no longer exists"))?;
+                if !target.active() {
+                    return Err(Invalid("fade edits are disabled for muted clips"));
+                }
                 if fade.span() != target.duration || fade.offset() != 0 {
                     return Err(Invalid("edited fade must match the current clip"));
                 }
@@ -152,13 +158,14 @@ impl Project {
                 fade_in,
                 fade_out,
             } => {
-                if self.clip(clip).is_some_and(|clip| clip.edit.is_some()) {
+                let target = self.clip(clip).ok_or(Invalid("clip no longer exists"))?;
+                if !target.active() {
+                    return Err(Invalid("fade edits are disabled for muted clips"));
+                }
+                if target.edit.is_some() {
                     return crate::audio_edit::set_fades(self, clip, fade_in, fade_out);
                 }
-                let duration = self
-                    .clip(clip)
-                    .ok_or(Invalid("clip no longer exists"))?
-                    .duration;
+                let duration = target.duration;
                 let fade = ClipFade::new(duration, 0, fade_in, fade_out)?;
                 self.clip_mut(clip)?.fade = fade;
                 Ok(Created::None)

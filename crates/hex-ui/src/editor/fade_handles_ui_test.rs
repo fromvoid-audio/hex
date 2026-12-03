@@ -2460,3 +2460,81 @@ fn opt_drag_unlocks_bottom_fade_handle_vertically_without_trimming_and_double_cl
         ref other => panic!("expected reset SetClipFadeEnvelope, got {other:?}"),
     });
 }
+
+#[gpui::test]
+fn muted_clip_hides_fade_handles_and_refuses_fade_controls(cx: &mut TestAppContext) {
+    let (mut project, track, _, clip) = super::super::clip_drag_ui_test::audio_project();
+    let mut model = hex_project::Editor::new(project, 8).unwrap();
+    model
+        .execute(Command::SetClipFades {
+            clip,
+            fade_in: 16_000,
+            fade_out: 8_000,
+        })
+        .unwrap();
+    model
+        .execute(Command::EditClips {
+            clips: vec![clip],
+            edit: hex_project::ClipEdit::Active { active: false },
+        })
+        .unwrap();
+    project = model.project().clone();
+    let (handle, editor) =
+        super::super::clip_drag_ui_test::editor_window(cx, project, Arc::default());
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+
+    hover_clip(&mut visual, clip);
+    key(&mut visual, true, "f");
+    for name in [
+        "fade-in-top",
+        "fade-in-bottom",
+        "fade-out-top",
+        "fade-out-bottom",
+    ] {
+        let sel: &'static str = Box::leak(format!("{name}-{}", clip.value()).into_boxed_str());
+        assert!(
+            visual.debug_bounds(sel).is_none(),
+            "muted clip must not mount {name} handle on hover or held f"
+        );
+    }
+
+    // Selecting the muted clip and clicking fade bar buttons must refuse without enqueuing edits.
+    editor.update(&mut visual, |v, cx| {
+        v.selected_track = Some(track);
+        v.selected_clip = Some(clip);
+        v.test_probes.last_enqueued_edit = None;
+        v.adjust_selected_fade(true, true);
+        assert_eq!(
+            v.error.as_deref(),
+            Some("fade edits are disabled for muted clips")
+        );
+        assert!(v.test_probes.last_enqueued_edit.is_none());
+        v.error = None;
+        v.reset_selected_fades();
+        assert_eq!(
+            v.error.as_deref(),
+            Some("fade edits are disabled for muted clips")
+        );
+        assert!(v.test_probes.last_enqueued_edit.is_none());
+        cx.notify();
+    });
+
+    // Unmuting restores fade handles immediately.
+    model
+        .execute(Command::EditClips {
+            clips: vec![clip],
+            edit: hex_project::ClipEdit::Active { active: true },
+        })
+        .unwrap();
+    let (handle2, _) =
+        super::super::clip_drag_ui_test::editor_window(cx, model.project().clone(), Arc::default());
+    let mut visual2 = VisualTestContext::from_window(handle2, cx);
+    visual2.run_until_parked();
+    key(&mut visual2, true, "f");
+    let top_sel: &'static str = Box::leak(format!("fade-in-top-{}", clip.value()).into_boxed_str());
+    assert!(
+        visual2.debug_bounds(top_sel).is_some(),
+        "unmuted clip should expose fade handles again"
+    );
+}

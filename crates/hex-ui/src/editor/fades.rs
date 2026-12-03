@@ -31,6 +31,7 @@ impl EditorView {
             self.worker_requests_pending,
             self.pending_requests.len(),
         );
+        let editable = admitted && self.displayed_clip_active(clip_id, clip.active());
         let fade_in_ms = fade_ms(fade.fade_in(), state.project.sample_rate());
         let fade_out_ms = fade_ms(fade.fade_out(), state.project.sample_rate());
         let mut controls =
@@ -38,7 +39,7 @@ impl EditorView {
                 .flex()
                 .items_center()
                 .gap_1()
-                .opacity(if admitted { 1.0 } else { 0.45 });
+                .opacity(if editable { 1.0 } else { 0.45 });
         controls = controls
             .child(
                 button(
@@ -153,7 +154,7 @@ impl EditorView {
         Some(controls)
     }
 
-    fn adjust_selected_fade(&mut self, fade_in: bool, increase: bool) {
+    pub(super) fn adjust_selected_fade(&mut self, fade_in: bool, increase: bool) {
         if !fade_edit_admitted(
             self.persistence.opening_project,
             self.persistence.close_prompt_open,
@@ -172,6 +173,10 @@ impl EditorView {
         let Some(clip) = state.project.clip(clip_id) else {
             return;
         };
+        if !self.displayed_clip_active(clip_id, clip.active()) {
+            self.error = Some("fade edits are disabled for muted clips".into());
+            return;
+        }
         let fade = clip.retained_fade();
         let step = fade_step_frames(state.project.sample_rate());
         let (current, opposite) = if fade_in {
@@ -219,7 +224,7 @@ impl EditorView {
         }
     }
 
-    fn reset_selected_fades(&mut self) {
+    pub(super) fn reset_selected_fades(&mut self) {
         if !fade_edit_admitted(
             self.persistence.opening_project,
             self.persistence.close_prompt_open,
@@ -235,14 +240,20 @@ impl EditorView {
         let Some(state) = self.state.as_ref() else {
             return;
         };
-        if state.project.clip(clip_id).is_none_or(|clip| {
-            let fade = clip.retained_fade();
-            fade.span() == duration
-                && fade.offset() == 0
-                && fade.fade_in() == 0
-                && fade.fade_out() == 0
-                && !fade.has_shape()
-        }) {
+        let Some(clip) = state.project.clip(clip_id) else {
+            return;
+        };
+        if !self.displayed_clip_active(clip_id, clip.active()) {
+            self.error = Some("fade edits are disabled for muted clips".into());
+            return;
+        }
+        let fade = clip.retained_fade();
+        if fade.span() == duration
+            && fade.offset() == 0
+            && fade.fade_in() == 0
+            && fade.fade_out() == 0
+            && !fade.has_shape()
+        {
             return;
         }
         if let Ok(fade) = ClipFade::neutral(duration) {

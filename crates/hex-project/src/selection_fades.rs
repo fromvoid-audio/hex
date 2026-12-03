@@ -220,6 +220,9 @@ pub(crate) fn arrangement(project: &mut Project, range: &TimeRange) -> Result<Cr
         let [first, second] = hits;
         match (first, second) {
             (Some(clip), None) => {
+                if !clip.active() {
+                    return Err(Invalid("fade edits are disabled for muted clips"));
+                }
                 let end = clip_end(clip)?;
                 let a = range.start().max(clip.start());
                 let b = range.end().min(end);
@@ -236,6 +239,9 @@ pub(crate) fn arrangement(project: &mut Project, range: &TimeRange) -> Result<Cr
                 count += 1;
             }
             (Some(a), Some(b)) => {
+                if !a.active() || !b.active() {
+                    return Err(Invalid("fade edits are disabled for muted clips"));
+                }
                 let (left, right) = if a.start() < b.start() {
                     (a, b)
                 } else {
@@ -268,6 +274,9 @@ pub(crate) fn event(
     let source = project
         .clip(clip)
         .ok_or(Invalid("audio clip no longer exists"))?;
+    if !source.active() {
+        return Err(Invalid("fade edits are disabled for muted clips"));
+    }
     let root = source.audio_event_root();
     if start >= end || end > root.domain.clock.length() {
         return Err(Invalid("event fade selection is outside the retained root"));
