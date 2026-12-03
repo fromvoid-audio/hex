@@ -37,14 +37,14 @@ impl Project {
 
     /// Copy editable metadata for a control-side storage or interchange adapter.
     pub fn snapshot(&self) -> Snapshot {
-        self.capture_snapshot(self.tracks(), &self.session)
+        self.capture_snapshot(self.tracks(), &self.session, self.aliases.snapshot())
     }
 
     /// Start an isolated Arrangement render without copying Console cells.
     /// Shared sources remain available for projecting a selected Console clip.
     /// Call `Snapshot::retain_clip_aliases_after_projection` before restoring.
     pub fn snapshot_for_bounce(&self) -> Snapshot {
-        self.bounce_snapshot_for_tracks(self.tracks())
+        self.bounce_snapshot_for_tracks(self.tracks(), self.aliases.snapshot())
     }
 
     /// Start an isolated single-track render with its track-owned inventories.
@@ -53,20 +53,47 @@ impl Project {
         let track = self
             .track(id)
             .ok_or(crate::Invalid("bounce track no longer exists"))?;
-        Ok(self.bounce_snapshot_for_tracks(std::slice::from_ref(track)))
+        let arrangement = track
+            .clips()
+            .iter()
+            .map(crate::Clip::id)
+            .chain(track.midi_clips().iter().map(crate::MidiClip::id));
+        // Console cells are materialized by the render adapter after this snapshot.
+        let console = self
+            .session_cells()
+            .iter()
+            .filter(|cell| cell.track() == id)
+            .filter_map(|cell| match cell.content() {
+                crate::SessionCellContent::Audio(clip) => Some(clip.id()),
+                crate::SessionCellContent::Midi(clip) => Some(clip.id()),
+                crate::SessionCellContent::Stop => None,
+            });
+        let aliases = self
+            .aliases
+            .snapshot_for_clips(arrangement.chain(console))?;
+        Ok(self.bounce_snapshot_for_tracks(std::slice::from_ref(track), aliases))
     }
 
-    fn bounce_snapshot_for_tracks(&self, tracks: &[crate::Track]) -> Snapshot {
-        let mut snapshot = self.capture_snapshot(tracks, &crate::SessionGrid::default());
+    fn bounce_snapshot_for_tracks(
+        &self,
+        tracks: &[crate::Track],
+        aliases: crate::ClipAliasesSnapshot,
+    ) -> Snapshot {
+        let mut snapshot = self.capture_snapshot(tracks, &crate::SessionGrid::default(), aliases);
         for section in &mut snapshot.arrangement_sections {
             section.linked_scene = None;
         }
         snapshot
     }
 
-    fn capture_snapshot(&self, tracks: &[crate::Track], grid: &crate::SessionGrid) -> Snapshot {
+    fn capture_snapshot(
+        &self,
+        tracks: &[crate::Track],
+        grid: &crate::SessionGrid,
+        aliases: crate::ClipAliasesSnapshot,
+    ) -> Snapshot {
         Snapshot {
-            aliases: self.aliases.snapshot(),
+            aliases,
             native_sources: self
                 .native_sources
                 .iter()
