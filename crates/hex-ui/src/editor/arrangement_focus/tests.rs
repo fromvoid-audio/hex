@@ -324,8 +324,8 @@ fn q_filters_tracks_but_keeps_outside_clips_and_hits_without_editing_history(
             "outside-section clip on a retained track stays interactive"
         );
     });
-    // H only changes row presentation. Leaving focus retains that independent mode.
-    visual.simulate_keystrokes("h q");
+    // Cmd+H only changes row presentation. Leaving focus retains that independent mode.
+    visual.simulate_keystrokes("cmd-h q");
     visual.run_until_parked();
     assert!(visual.debug_bounds(empty).is_some());
     let compact = visual.debug_bounds(empty).unwrap();
@@ -333,7 +333,7 @@ fn q_filters_tracks_but_keeps_outside_clips_and_hits_without_editing_history(
         compact.size.height,
         px(crate::editor::track_layout::HEADER_ONLY_HEIGHT)
     );
-    visual.simulate_keystrokes("h");
+    visual.simulate_keystrokes("cmd-h");
     visual.run_until_parked();
     assert_eq!(
         visual.debug_bounds(empty).unwrap().size.height,

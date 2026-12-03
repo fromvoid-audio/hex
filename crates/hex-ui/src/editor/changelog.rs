@@ -202,6 +202,7 @@ pub(super) fn bind_keys(cx: &mut App) {
             "d",
             "i",
             "cmd-r",
+            "cmd-h",
             "h",
             "l",
             "w",

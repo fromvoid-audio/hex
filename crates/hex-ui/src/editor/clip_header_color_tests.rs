@@ -323,7 +323,7 @@ fn clip_titles_paint_inherited_flavor_colors_through_selection_and_recolor(
     visual.run_until_parked();
     // The compact row still has a stable 14px name strip and a separately
     // selected container surface; both members retain the same policy.
-    visual.simulate_keystrokes("h");
+    visual.simulate_keystrokes("cmd-h");
     visual.run_until_parked();
     for selected in [true, false] {
         if selected {

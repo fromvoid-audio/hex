@@ -6,8 +6,8 @@
 //! track's top edge stable in view. Main shares the
 //! row-height and rollback map. Its top resize edge preserves the pinned bottom.
 //! Stable track IDs survive topology changes. Project replacement clears both layouts.
-//! Plain H belongs to this workspace
-//! only while the computer MIDI keyboard is disabled. Command-H resets track
+//! Command-H toggles header-only compact track overview. Plain H belongs to this
+//! workspace only while the computer MIDI keyboard is disabled and resets track
 //! heights and exits overview without changing the pinned main row. Held sizing uses the shared
 //! Window pointer lease; its local snapshot owns complete cancellation rollback.
 use super::{
@@ -198,7 +198,7 @@ fn row_count_change(old: &[TrackId], new: &[TrackId]) -> Option<(std::ops::Range
 }
 
 impl EditorView {
-    /// Arrangement-only A/Shift+A/H/Q after child input. Text and capture retain ownership.
+    /// Arrangement-only A/Shift+A/H/Cmd+H/Q after child input. Text and capture retain ownership.
     pub(super) fn arrangement_view_key(
         &mut self,
         event: &KeyDownEvent,
@@ -207,7 +207,7 @@ impl EditorView {
     ) -> bool {
         let key = event.keystroke.key.as_str();
         let modifiers = event.keystroke.modifiers;
-        let reset = key == "h"
+        let toggle_overview = key == "h"
             && modifiers
                 == (Modifiers {
                     platform: true,
@@ -222,7 +222,7 @@ impl EditorView {
         let plain = matches!(key, "a" | "h" | "q")
             && modifiers == Modifiers::default()
             && !self.computer_keyboard.enabled;
-        if !(reset || plain || reveal_automation)
+        if !(toggle_overview || plain || reveal_automation)
             || event.is_held
             || !(self.focus.is_focused(window)
                 || self.track_header_focused(window)
@@ -231,10 +231,11 @@ impl EditorView {
         {
             return false;
         }
-        if reset {
+        if toggle_overview {
             self.track_layout.wheel_remainder = None;
-            self.track_layout.heights.retain(|row, _| *row == Row::Main);
-            self.track_layout.overview = None;
+            if self.track_layout.overview.take().is_none() {
+                self.track_layout.overview = Some(BTreeMap::new());
+            }
             self.track_scroll.remeasure();
             cx.notify();
             return true;
@@ -251,9 +252,8 @@ impl EditorView {
             return true;
         }
         self.track_layout.wheel_remainder = None;
-        if self.track_layout.overview.take().is_none() {
-            self.track_layout.overview = Some(BTreeMap::new());
-        }
+        self.track_layout.heights.retain(|row, _| *row == Row::Main);
+        self.track_layout.overview = None;
         self.track_scroll.remeasure();
         cx.notify();
         true
