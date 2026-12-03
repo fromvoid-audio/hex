@@ -63,6 +63,16 @@ pub struct AudioEvents {
     pub events: Vec<AudioEvent>,
 }
 
+// Writers typically assign contiguous IDs. Check the hint before using
+// it so restored or pruned inventories can keep arbitrary source IDs.
+fn source_by_id<T>(sources: &[T], id: u64, key: impl Fn(&T) -> u64) -> Option<&T> {
+    id.checked_sub(1)
+        .and_then(|index| usize::try_from(index).ok())
+        .and_then(|index| sources.get(index))
+        .filter(|source| key(source) == id)
+        .or_else(|| sources.iter().find(|source| key(source) == id))
+}
+
 /// Inner edits of an Arrangement clip's retained processing root. Console
 /// source-window one-shots have no such root and refuse these edits explicitly.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -320,18 +330,11 @@ impl AudioEvents {
         }
     }
     pub(crate) fn retained_source(&self, source: u64) -> Option<&RetainedAudioRoot> {
-        // Canonical writers assign contiguous IDs. Preserve the validated
-        // arbitrary-ID reader contract through a bounded fallback.
-        source
-            .checked_sub(1)
-            .and_then(|index| usize::try_from(index).ok())
-            .and_then(|index| self.sources.get(index))
-            .filter(|root| root.id == source)
-            .or_else(|| self.sources.iter().find(|root| root.id == source))
+        source_by_id(&self.sources, source, |root| root.id)
     }
 
     pub fn warp_source(&self, id: u64) -> Option<&AudioEventWarpSource> {
-        self.warp_sources.iter().find(|source| source.id == id)
+        source_by_id(&self.warp_sources, id, |source| source.id)
     }
     pub(super) fn id(&mut self) -> Result<u64, Invalid> {
         let id = self.next_id;
