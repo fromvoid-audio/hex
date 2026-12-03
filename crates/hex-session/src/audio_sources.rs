@@ -309,6 +309,13 @@ impl VerifiedAudioFile {
         })
     }
 
+    /// Whether a successful interactive stamp check on `other` covers this clone.
+    pub fn shares_captured_source_stamp(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.facts, &other.facts)
+            && self.analysis_identity.is_some()
+            && self.analysis_identity == other.analysis_identity
+    }
+
     pub(crate) fn path_data_bytes(&self) -> usize {
         self.facts.path.capacity()
     }

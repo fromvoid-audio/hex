@@ -229,18 +229,23 @@ impl VerifiedPages {
         control: &impl Cancellation,
         allow_unchanged_stamp: bool,
     ) -> Result<(), ExportError> {
-        // Stream keys group a raw file and its pitch/warp variants together.
-        // Only a full digest verifies other bindings with identical original file facts.
+        // Adjacent pitch/warp variants commonly share one original binding.
         let mut last_verified = None;
+        let mut last_stamped = None;
         for (_, file) in &self.files {
             check(control)?;
             if last_verified == Some(file)
-                || (allow_unchanged_stamp && file.has_unchanged_source_stamp())
+                || last_stamped.is_some_and(|previous| file.shares_captured_source_stamp(previous))
             {
                 continue;
             }
-            verify_original(file, control)?;
-            last_verified = Some(file);
+            if allow_unchanged_stamp && file.has_unchanged_source_stamp() {
+                last_stamped = Some(file);
+            } else {
+                verify_original(file, control)?;
+                last_verified = Some(file);
+                last_stamped = None;
+            }
         }
         check(control)
     }
