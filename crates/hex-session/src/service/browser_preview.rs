@@ -5,7 +5,9 @@
 //! One [`PreviewSources`] handle is shared by the browser's waveform and
 //! resident-fallback jobs. It shares decoded PCM through a small least-recently-
 //! used cache keyed by path and source file identity. Concurrent
-//! resident requests for a path wait for the same in-flight decode. Incremental
+//! resident requests for a path wait for the same in-flight decode. A cold-load
+//! request whose fixed-frame header exceeds the converted frame budget leaves
+//! cached PCM intact. Waiters then retry with their own output rate. Incremental
 //! fixed-frame WAV audition instead uses [`PreviewWindowSource`] and can open a
 //! separate descriptor while waveform preparation is still running. The
 //! waveform never resamples: its bins summarise the source at its own rate and
@@ -157,7 +159,7 @@ impl PreviewSources {
         cancel: &AtomicBool,
     ) -> Result<AudioPreview, PreviewFailure> {
         let path = path.as_ref();
-        let source = self.source(path, cancel)?;
+        let source = self.source(path, project_sample_rate, cancel)?;
         if let Some(preview) = self
             .lock()
             .entry_for_source(path, &source)
@@ -195,7 +197,7 @@ impl PreviewSources {
         output_sample_rate: u32,
         cancel: &AtomicBool,
     ) -> Result<Audio, PreviewFailure> {
-        let source = self.source(path.as_ref(), cancel)?;
+        let source = self.source(path.as_ref(), output_sample_rate, cancel)?;
         Self::prepare_resident_playback(&source, output_sample_rate, cancel)
     }
 
@@ -220,7 +222,12 @@ impl PreviewSources {
     }
 
     /// Decoded source PCM, from the cache when the file is unchanged.
-    fn source(&self, path: &Path, cancel: &AtomicBool) -> Result<Audio, PreviewFailure> {
+    fn source(
+        &self,
+        path: &Path,
+        output_rate: u32,
+        cancel: &AtomicBool,
+    ) -> Result<Audio, PreviewFailure> {
         loop {
             if cancel.load(Ordering::Relaxed) {
                 return Err(PreviewFailure::Cancelled);
@@ -261,7 +268,7 @@ impl PreviewSources {
                     .0;
             }
         }
-        let decoded = decode_preview_source(path, cancel);
+        let decoded = decode_preview_source(path, output_rate, cancel);
         let mut cache = self.lock();
         cache.loading.retain(|loading| loading != path);
         let mut retired = Vec::new();
@@ -369,6 +376,7 @@ impl Cache {
 /// identity for caching; `None` when the platform reports no mtime.
 fn decode_preview_source(
     path: &Path,
+    output_rate: u32,
     cancel: &AtomicBool,
 ) -> Result<(Audio, Option<SourceFileIdentity>), PreviewFailure> {
     // A failed fixed-frame probe takes the more restrictive resident path.
@@ -377,15 +385,37 @@ fn decode_preview_source(
         hex_media::WavReaderLimits::new(u64::MAX, u64::MAX, 32, 4096),
     )
     .ok();
-    decode_probed_source(path, probe, cancel)
+    decode_probed_source(path, probe, output_rate, cancel)
 }
 
 /// Decode after the fixed-frame probe, refusing a file replaced since probing.
 pub(super) fn decode_probed_source(
     path: &Path,
     probe: Option<hex_media::WavFrameReader>,
+    output_rate: u32,
     cancel: &AtomicBool,
 ) -> Result<(Audio, Option<SourceFileIdentity>), PreviewFailure> {
+    if let Some(reader) = &probe
+        && reader.source_frames() <= BROWSER_PREVIEW_FRAME_LIMIT as u64
+        && hex_project::converted_frame_count(
+            reader.source_frames(),
+            reader.sample_rate(),
+            output_rate,
+        )
+        .is_ok_and(|frames| frames > BROWSER_PREVIEW_FRAME_LIMIT as u64)
+    {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(PreviewFailure::Cancelled);
+        }
+        let identity = SourceFileIdentity::observe(path).map_err(PreviewFailure::from_import)?;
+        if !reader.matches_file_identity(identity) {
+            return Err(PreviewFailure::SourceChanged);
+        }
+        // Preserve the decoder's input-byte refusal for an oversized container.
+        if identity.is_some_and(|id| id.len() <= BROWSER_PREVIEW_FILE_LIMIT as u64) {
+            return Err(PreviewFailure::OutputFrameLimit);
+        }
+    }
     let decoded = if probe.is_some() {
         hex_media::decode_wav_file_cancellable(
             path,

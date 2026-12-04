@@ -211,22 +211,30 @@ fn resident_audio_import_refuses_long_adpcm_with_the_same_explanation() {
 #[test]
 fn preview_refuses_source_replaced_after_fixed_frame_probe() {
     let files = Files::new();
-    let path = files.pcm_wav("source.wav", 4);
-    let reader = hex_media::WavFrameReader::open(
-        &path,
-        hex_media::WavReaderLimits::new(u64::MAX, u64::MAX, 32, 4096),
-    )
-    .unwrap();
-    let replacement = files.adpcm_wav("replacement.wav", 4);
-    fs::rename(replacement, &path).unwrap();
-    let error =
-        super::browser_preview::decode_probed_source(&path, Some(reader), &AtomicBool::new(false))
-            .map(|_| ())
-            .unwrap_err();
-    assert_eq!(error, super::browser_preview::PreviewFailure::SourceChanged);
-    let error = error.to_string();
-    assert!(
-        error.contains("audio file changed") && error.contains("retry"),
-        "{error}"
-    );
+    // The longer header exceeds the output budget at 192 kHz. A replacement
+    // must still report a changed source in either preparation path.
+    for source_frames in [4, 8_388_609] {
+        let path = files.pcm_wav("source.wav", source_frames);
+        let reader = hex_media::WavFrameReader::open(
+            &path,
+            hex_media::WavReaderLimits::new(u64::MAX, u64::MAX, 32, 4096),
+        )
+        .unwrap();
+        let replacement = files.adpcm_wav("replacement.wav", 4);
+        fs::rename(replacement, &path).unwrap();
+        let error = super::browser_preview::decode_probed_source(
+            &path,
+            Some(reader),
+            192_000,
+            &AtomicBool::new(false),
+        )
+        .map(|_| ())
+        .unwrap_err();
+        assert_eq!(error, super::browser_preview::PreviewFailure::SourceChanged);
+        let error = error.to_string();
+        assert!(
+            error.contains("audio file changed") && error.contains("retry"),
+            "{error}"
+        );
+    }
 }
