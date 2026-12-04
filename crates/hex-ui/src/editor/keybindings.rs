@@ -36,9 +36,13 @@ pub(super) fn bind_editor_keys(cx: &mut App) {
         ),
         KeyBinding::new("cmd-shift-i", ToggleRollingRecorderIsolation, Some("hex_editor")),
         KeyBinding::new("cmd-shift-k", KeepRollingAudioCapture, Some("hex_editor")),
-        KeyBinding::new("up", PreviousTrack, Some("hex_editor")),
-        KeyBinding::new("down", NextTrack, Some("hex_editor")),
-        KeyBinding::new("enter", LaunchSessionSelection, Some("hex_editor")),
+        KeyBinding::new("up", PreviousTrack, Some("hex_editor && !hex_mark_menu")),
+        KeyBinding::new("down", NextTrack, Some("hex_editor && !hex_mark_menu")),
+        KeyBinding::new(
+            "enter",
+            LaunchSessionSelection,
+            Some("hex_editor && !hex_mark_menu"),
+        ),
         escape_binding(),
         KeyBinding::new("t", AddTrack, Some(EDITOR_PRINTABLE_KEY_CONTEXT)),
         KeyBinding::new("cmd-alt-b", ToggleBrowser, None),
@@ -119,13 +123,9 @@ pub(super) fn bind_editor_keys(cx: &mut App) {
             InsertArrangementTime,
             Some("hex_editor && !hex_text_editing && !hex_text_input"),
         ),
-        KeyBinding::new(
-            "8",
-            ToggleFocalPoint,
-            Some(
-                "hex_editor && !hex_text_editing && !hex_text_input && !hex_midi && !hex_audio_events && !hex_device_selection && !hex_focal_ranges",
-            ),
-        ),
+        // `'` (track marks hold-dropdown / tap-to-mark) is handled directly in
+        // `capture_key_down`/`capture_key_up` (`focal_points`) so holding `'`
+        // opens the mark-type picker modal and releasing applies the choice.
         KeyBinding::new("cmd-d", DuplicateAliasClip, Some("hex_editor")),
         KeyBinding::new("cmd-d", DuplicateClip, Some("hex_audio_events")),
         KeyBinding::new("d", DuplicateAudioEvent, Some("hex_audio_events && !hex_text_editing")),
@@ -261,5 +261,9 @@ pub(super) fn bind_editor_keys(cx: &mut App) {
 }
 
 pub(super) fn escape_binding() -> KeyBinding {
-    KeyBinding::new("escape", CancelDragOrStop, Some("hex_editor"))
+    KeyBinding::new(
+        "escape",
+        CancelDragOrStop,
+        Some("hex_editor && !hex_mark_menu"),
+    )
 }

@@ -335,7 +335,7 @@ impl EditorView {
                 cx.notify();
                 return;
             }
-            if view.focal_delete_key_up(event, window) {
+            if view.focal_delete_key_up(event, window, cx) {
                 cx.stop_propagation();
                 cx.notify();
                 return;

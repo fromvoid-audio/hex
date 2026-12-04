@@ -461,10 +461,10 @@ impl Render for DeviceOverlaysView {
 }
 
 /// Isolated 60 Hz focal-track header spotlight overlay (`focal-headers-layer`).
-/// Highlights track headers whose track is focal at the current playhead or play mark.
+/// Highlights track headers in the color of each track's active mark at the
+/// current playhead or play mark.
 pub(in crate::editor) struct FocalHeadersView {
-    active: BTreeSet<TrackId>,
-    accent: u32,
+    active: std::collections::BTreeMap<TrackId, u32>,
     slots: Rc<RefCell<PlaybackOverlaySlots>>,
     #[cfg(all(test, feature = "ui-test-support"))]
     pub(super) render_count: usize,
@@ -473,20 +473,21 @@ pub(in crate::editor) struct FocalHeadersView {
 impl FocalHeadersView {
     pub(super) fn new(slots: Rc<RefCell<PlaybackOverlaySlots>>) -> Self {
         Self {
-            active: BTreeSet::new(),
-            accent: crate::editor::focal_points::focal_color(),
+            active: std::collections::BTreeMap::new(),
             slots,
             #[cfg(all(test, feature = "ui-test-support"))]
             render_count: 0,
         }
     }
 
-    pub(super) fn sync(&mut self, active: BTreeSet<TrackId>, accent: u32) -> bool {
-        if self.active == active && self.accent == accent {
+    pub(in crate::editor) fn sync(
+        &mut self,
+        active: std::collections::BTreeMap<TrackId, u32>,
+    ) -> bool {
+        if self.active == active {
             return false;
         }
         self.active = active;
-        self.accent = accent;
         true
     }
 }
@@ -508,9 +509,9 @@ impl Render for FocalHeadersView {
             return container;
         };
         for slot in &slots.focal_headers {
-            if !self.active.contains(&slot.track_id) {
+            let Some(&accent) = self.active.get(&slot.track_id) else {
                 continue;
-            }
+            };
             let clip = slot.clip_mask;
             let bounds = slot.bounds;
             let clip_left = clip.left().max(bounds.left());
@@ -537,7 +538,7 @@ impl Render for FocalHeadersView {
                             .h(bounds.size.height)
                             .children([crate::editor::focal_points::build_header_focal_overlay(
                                 slot.track_id,
-                                self.accent,
+                                accent,
                             )]),
                     ),
             );

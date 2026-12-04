@@ -74,6 +74,18 @@ pub(super) fn device_search(cx: &mut Context<TextInput>) -> TextInput {
     settings.max_bytes = 256;
     TextInput::new(cx, settings)
 }
+pub(super) fn mark_type_name(initial: Option<&str>, cx: &mut Context<TextInput>) -> TextInput {
+    let mut settings = config(TextInputKind::Value);
+    settings.id = "mark-type-name-input".into();
+    settings.placeholder = theme::text("mark name");
+    settings.max_bytes = hex_project::MAX_MARK_TYPE_BYTES;
+    let mut input = TextInput::new(cx, settings);
+    if let Some(text) = initial {
+        input.set_text(text, cx);
+        input.select_all_text(cx);
+    }
+    input
+}
 pub(super) fn name(content: String, cx: &mut Context<TextInput>) -> TextInput {
     let mut input = TextInput::new(cx, config(TextInputKind::Value));
     input.set_text(&content, cx);
