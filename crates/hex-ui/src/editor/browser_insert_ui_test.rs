@@ -381,6 +381,20 @@ fn project_sample_placement_retires_worker_seek_before_edit_response(cx: &mut Te
         );
         std::thread::yield_now();
     }
+    fixture.editor.update(cx, |view, _| {
+        let control = &mut view.audio.as_mut().unwrap().control;
+        let token = control.preview_request().unwrap();
+        control
+            .preview_publish(
+                token,
+                hex_engine::Audio::new(48_000, vec![[0.25; 2]; 64]).unwrap(),
+            )
+            .unwrap();
+        view.browser.playback_output = Some((control.output_identity().unwrap(), token));
+    });
+    let mut frames = [[0.0; 2]; 2];
+    fixture.backend.render(&mut frames).unwrap();
+    assert_eq!(frames, [[0.25; 2]; 2]);
     let cancelled_before_response = fixture.editor.update(cx, |view, cx| {
         let state = view.state.as_ref().unwrap();
         let revision = state.revision;
@@ -394,11 +408,17 @@ fn project_sample_placement_retires_worker_seek_before_edit_response(cx: &mut Te
             .expect("worker seek admitted");
         let cancelled = Arc::clone(&pending.worker_cancel);
         assert!(!cancelled.load(Acquire));
+        assert!(view.poll_browser_sample_playback());
+        assert_eq!(view.status.as_str(), "sample preview playing");
         view.insert_browser_project_sample(view.project_generation, revision, asset, cx);
         assert!(view.browser.insertion_flight.is_some(), "{:?}", view.error);
         assert_eq!(view.state.as_ref().unwrap().revision, revision);
+        assert!(view.browser.playback_output.is_none());
+        assert_eq!(view.status.as_str(), "sample preview stopped");
         cancelled.load(Acquire)
     });
+    fixture.backend.render(&mut frames).unwrap();
+    assert_eq!(frames, [[0.0; 2]; 2]);
     fixture.finish(cx);
     assert!(
         cancelled_before_response,
