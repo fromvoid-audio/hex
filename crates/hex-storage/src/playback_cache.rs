@@ -26,7 +26,39 @@ const LIMIT: u64 = 64 * GIB;
 const WINDOW: usize = 4096;
 static RESERVED: AtomicU64 = AtomicU64::new(0);
 static UNWRITTEN_BYTES: AtomicU64 = AtomicU64::new(0);
-static CURRENT: Mutex<Weak<Segment>> = Mutex::new(Weak::new());
+static SCRATCH: Mutex<ScratchPool> = Mutex::new(ScratchPool::new(&UNWRITTEN_BYTES));
+
+struct ScratchPool {
+    current: Weak<Segment>,
+    pending: &'static AtomicU64,
+}
+
+impl ScratchPool {
+    const fn new(pending: &'static AtomicU64) -> Self {
+        Self {
+            current: Weak::new(),
+            pending,
+        }
+    }
+
+    fn reserve(
+        &mut self,
+        size: u64,
+        available: impl FnOnce() -> io::Result<u64>,
+    ) -> io::Result<UnwrittenBytes> {
+        // Admissions hold the pool lock. Snapshot outstanding work before
+        // sampling free space because a concurrent write can release its claim.
+        let pending = self.pending.load(Acquire);
+        if available()?.saturating_sub(8 * GIB).saturating_sub(pending) < size {
+            return Err(io::ErrorKind::StorageFull.into());
+        }
+        self.pending.fetch_add(size, Relaxed);
+        Ok(UnwrittenBytes {
+            total: self.pending,
+            remaining: size,
+        })
+    }
+}
 
 fn reserve_bytes(size: u64) -> Option<()> {
     RESERVED
@@ -104,29 +136,21 @@ impl PlaybackWriter {
     /// on quota, scratch-volume or descriptor pressure. Reservation includes
     /// all abandoned slices until the whole segment is released.
     pub fn new(key: PlaybackKey) -> Option<Self> {
-        Self::with_scratch_space(key, &UNWRITTEN_BYTES, || {
-            fs2::available_space(std::env::temp_dir()).ok()
-        })
+        Self::with_scratch_space(key, &SCRATCH, || fs2::available_space(std::env::temp_dir()))
     }
 
     fn with_scratch_space(
         key: PlaybackKey,
-        unwritten: &'static AtomicU64,
-        available: impl FnOnce() -> Option<u64>,
+        pool: &Mutex<ScratchPool>,
+        available: impl FnOnce() -> io::Result<u64>,
     ) -> Option<Self> {
         let size = key.frames.checked_mul(8)?;
-        let mut current = CURRENT.lock().ok()?;
+        let mut pool = pool.lock().ok()?;
         if size == 0 || size > LIMIT.saturating_sub(RESERVED.load(Relaxed)) {
             return None;
         }
-        // CURRENT serializes admissions. Capture outstanding bytes before
-        // sampling free space. A concurrent append can consume space and
-        // release its reservation while the filesystem query is in progress.
-        let pending = unwritten.load(Acquire);
-        if available()?.saturating_sub(8 * GIB).saturating_sub(pending) < size {
-            return None;
-        }
-        let segment = match current.upgrade() {
+        let unwritten = pool.reserve(size, available).ok()?;
+        let segment = match pool.current.upgrade() {
             Some(s) if s.reserved.load(Relaxed) + size <= 2 * GIB => s,
             _ => {
                 let file = tempfile::tempfile().ok()?;
@@ -138,25 +162,21 @@ impl PlaybackWriter {
                     file,
                     reserved: AtomicU64::new(0),
                 });
-                *current = Arc::downgrade(&s);
+                pool.current = Arc::downgrade(&s);
                 s
             }
         };
         // Reopened private snapshots also draw on this budget without
-        // acquiring CURRENT. Qualify and claim the bytes in one operation.
+        // locking the scratch pool. Qualify and claim the bytes in one operation.
         reserve_bytes(size)?;
         let offset = segment.reserved.fetch_add(size, Relaxed);
-        unwritten.fetch_add(size, Relaxed);
         Some(Self {
             cache: PlaybackCache {
                 segment,
                 offset,
                 key,
             },
-            unwritten: UnwrittenBytes {
-                total: unwritten,
-                remaining: size,
-            },
+            unwritten,
         })
     }
 
@@ -383,6 +403,7 @@ mod tests {
     #[test]
     fn unfinished_writers_share_scratch_headroom_and_release_unused_bytes() {
         static PENDING: AtomicU64 = AtomicU64::new(0);
+        let pool = Mutex::new(ScratchPool::new(&PENDING));
         let admit = |frames, headroom| {
             let key = PlaybackKey {
                 fingerprint: [1; 32],
@@ -390,7 +411,7 @@ mod tests {
                 rate: 44_100,
                 conversion: 0,
             };
-            PlaybackWriter::with_scratch_space(key, &PENDING, || Some(8 * GIB + headroom))
+            PlaybackWriter::with_scratch_space(key, &pool, || Ok(8 * GIB + headroom))
         };
         let mut first = admit(3, 32).unwrap();
         assert!(
@@ -414,11 +435,11 @@ mod tests {
         cache.read(0, &mut out).unwrap();
         assert_eq!(out, [[0.5, -0.25]; 2]);
         let mut racing = admit(3, 32).unwrap();
-        let during_write = PlaybackWriter::with_scratch_space(racing.cache.key(), &PENDING, || {
+        let during_write = PlaybackWriter::with_scratch_space(racing.cache.key(), &pool, || {
             // The writer finishes after the space sample but before admission.
             let sampled = 8 * GIB + 32;
             racing.append(&[[1.; 2]; 3]).unwrap();
-            Some(sampled)
+            Ok(sampled)
         });
         assert!(during_write.is_none());
         assert!(racing.finish().is_some());
