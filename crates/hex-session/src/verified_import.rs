@@ -206,6 +206,12 @@ impl Session {
         if self.audio_mode == DocumentAudioMode::VerifiedStreaming || remaining == 0 {
             return self.verify_import(path.to_path_buf()).map(Some);
         }
+        // Keep ordinary plain resident PCM within the 8M working-set cap while
+        // preserving full `remaining` headroom for resident-only encodings.
+        let spill_allowance = remaining.min(
+            (crate::resident_import::IMPORT_FRAME_LIMIT as u64)
+                .saturating_sub(self.resident_frames),
+        );
         let required = {
             // The resident decoder supports additional encodings. Preserve that path when
             // this fixed-frame header reader cannot inspect a source that may still fit.
@@ -238,7 +244,7 @@ impl Session {
                     .ok_or(SessionError::Invalid("import pcm frame count overflow"))?
             }
         };
-        if required > remaining {
+        if required > spill_allowance {
             self.verify_import(path.to_path_buf()).map(Some)
         } else {
             Ok(None)

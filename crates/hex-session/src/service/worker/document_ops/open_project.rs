@@ -112,59 +112,88 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                 ctx.worker.resident_seek.as_ref(),
                 ctx.worker.resident_preview.as_ref(),
             );
+            let open_spec = resident_audio::OpenDocumentSpec {
+                history_capacity: ctx.worker.history_capacity,
+                source: &source,
+                relinks: &relinks,
+                mode,
+                reservation,
+            };
             let candidate = resident_audio::open_document(
                 &ctx.worker.session,
-                resident_audio::OpenDocumentSpec {
-                    history_capacity: ctx.worker.history_capacity,
-                    source: &source,
-                    relinks: &relinks,
-                    mode,
-                    reservation,
-                },
+                open_spec,
                 resident_audio::ResidentWorkerContext {
                     events: &mut ctx.worker.events,
                     admission,
                 },
                 ctx.worker.resident_snapshot.as_ref(),
             );
-            match candidate {
-                Ok((candidate, candidate_base, candidate_document, dirty)) => {
-                    let compiled_candidate = resident_audio::prepare_document_replacement(
-                        &candidate,
-                        &ctx.worker.session,
-                        hex_engine::AudioSourceContext {
-                            project_generation: ctx.worker.project_generation,
-                            editor_revision: ctx.worker.revision,
-                        },
-                        &mut ctx.worker.events,
-                        ctx.worker.resident_snapshot.as_ref(),
-                        admission,
-                    );
-                    match compiled_candidate {
-                        Ok(snapshot) => {
-                            ctx.worker.journal = None;
-                            ctx.worker.session = candidate;
-                            resident_audio::adopt_document_snapshot(
-                                &mut ctx.worker.resident_snapshot,
-                                snapshot.resident,
-                            );
-                            ctx.worker.media_base = Some(candidate_base);
-                            ctx.worker.document = candidate_document;
-                            ctx.worker.unsaved = dirty;
-                            ctx.outcome.project_replaced = true;
-                            ctx.outcome.replacement_revision = Some(snapshot.prepared);
-                            ctx.outcome.replacement_sources = Some(snapshot.sources);
-                            ctx.outcome.status = Some(
-                                if dirty {
-                                    "project recovered or relinked · save to keep changes"
-                                } else {
-                                    "project opened"
-                                }
-                                .into(),
-                            );
-                        }
-                        Err(reason) => ctx.outcome.error = Some(reason),
+            let prepared_open = candidate.and_then(|(candidate, base, document, dirty)| {
+                let context = hex_engine::AudioSourceContext {
+                    project_generation: ctx.worker.project_generation,
+                    editor_revision: ctx.worker.revision,
+                };
+                match resident_audio::prepare_document_replacement(
+                    &candidate,
+                    &ctx.worker.session,
+                    context,
+                    &mut ctx.worker.events,
+                    ctx.worker.resident_snapshot.as_ref(),
+                    admission,
+                ) {
+                    Ok(snapshot) => Ok((candidate, base, document, dirty, snapshot)),
+                    Err(reason)
+                        if resident_audio::can_retry_replacement_file_backed(
+                            &candidate, &reason,
+                        ) =>
+                    {
+                        drop(candidate);
+                        let (candidate, base, document, dirty) =
+                            resident_audio::open_document_with_file_backing(
+                                &ctx.worker.session,
+                                open_spec,
+                                resident_audio::ResidentWorkerContext {
+                                    events: &mut ctx.worker.events,
+                                    admission,
+                                },
+                                ctx.worker.resident_snapshot.as_ref(),
+                                true,
+                            )?;
+                        let snapshot = resident_audio::prepare_document_replacement(
+                            &candidate,
+                            &ctx.worker.session,
+                            context,
+                            &mut ctx.worker.events,
+                            ctx.worker.resident_snapshot.as_ref(),
+                            admission,
+                        )?;
+                        Ok((candidate, base, document, dirty, snapshot))
                     }
+                    Err(reason) => Err(reason),
+                }
+            });
+            match prepared_open {
+                Ok((candidate, candidate_base, candidate_document, dirty, snapshot)) => {
+                    ctx.worker.journal = None;
+                    ctx.worker.session = candidate;
+                    resident_audio::adopt_document_snapshot(
+                        &mut ctx.worker.resident_snapshot,
+                        snapshot.resident,
+                    );
+                    ctx.worker.media_base = Some(candidate_base);
+                    ctx.worker.document = candidate_document;
+                    ctx.worker.unsaved = dirty;
+                    ctx.outcome.project_replaced = true;
+                    ctx.outcome.replacement_revision = Some(snapshot.prepared);
+                    ctx.outcome.replacement_sources = Some(snapshot.sources);
+                    ctx.outcome.status = Some(
+                        if dirty {
+                            "project recovered or relinked · save to keep changes"
+                        } else {
+                            "project opened"
+                        }
+                        .into(),
+                    );
                 }
                 Err(reason) => ctx.outcome.error = Some(reason),
             }

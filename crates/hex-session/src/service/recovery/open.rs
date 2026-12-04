@@ -65,6 +65,7 @@ fn validate_sampler_source_identity(project: &Project) -> Result<bool, String> {
     Ok(private_sampler)
 }
 
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(in crate::service) fn open_source_with_limits(
     current: &Session,
@@ -76,6 +77,33 @@ pub(in crate::service) fn open_source_with_limits(
     native: Option<crate::ResidentNativeReservation>,
     frame_allowance: u64,
     admission: sampler_export::Admission<'_>,
+) -> Result<OpenCandidate, String> {
+    open_source_with_file_backing(
+        current,
+        history_capacity,
+        source,
+        relinks,
+        mode,
+        reservation,
+        native,
+        frame_allowance,
+        admission,
+        false,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(in crate::service) fn open_source_with_file_backing(
+    current: &Session,
+    history_capacity: usize,
+    source: &ProjectSource,
+    relinks: &BTreeMap<hex_project::AssetId, PathBuf>,
+    mode: DocumentAudioMode,
+    reservation: Option<SourcePlanReservation>,
+    native: Option<crate::ResidentNativeReservation>,
+    frame_allowance: u64,
+    admission: sampler_export::Admission<'_>,
+    force_file_backed: bool,
 ) -> Result<OpenCandidate, String> {
     let (mut project, project_dir, document) = read_source(source)?;
     let dirty = document.is_none() || !relinks.is_empty();
@@ -93,7 +121,7 @@ pub(in crate::service) fn open_source_with_limits(
     // boundary repeats this check because other callers enter it directly.
     let _private_sampler = validate_sampler_source_identity(&project)?;
     project = with_missing_media_offline(project, &project_dir, relinks)?;
-    let session = prepare_project(
+    let session = prepare_project_with_file_backing(
         current,
         history_capacity,
         project,
@@ -103,12 +131,14 @@ pub(in crate::service) fn open_source_with_limits(
         native,
         frame_allowance,
         admission,
+        force_file_backed,
     )?;
     Ok((session, project_dir, document, dirty))
 }
 
 /// Rebuild a validated project from its original sources under the same
 /// reservations as opening. The caller retains ownership of document identity.
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(in crate::service) fn prepare_project(
     current: &Session,
@@ -120,6 +150,33 @@ pub(in crate::service) fn prepare_project(
     native: Option<crate::ResidentNativeReservation>,
     frame_allowance: u64,
     admission: sampler_export::Admission<'_>,
+) -> Result<Session, String> {
+    prepare_project_with_file_backing(
+        current,
+        history_capacity,
+        project,
+        project_dir,
+        mode,
+        reservation,
+        native,
+        frame_allowance,
+        admission,
+        false,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(in crate::service) fn prepare_project_with_file_backing(
+    current: &Session,
+    history_capacity: usize,
+    project: Project,
+    project_dir: &Path,
+    mode: DocumentAudioMode,
+    reservation: Option<SourcePlanReservation>,
+    native: Option<crate::ResidentNativeReservation>,
+    frame_allowance: u64,
+    admission: sampler_export::Admission<'_>,
+    force_file_backed: bool,
 ) -> Result<Session, String> {
     let private_sampler = validate_sampler_source_identity(&project)?;
     let has_originals = project.assets().any(|a| a.original_source().is_some());
@@ -134,28 +191,57 @@ pub(in crate::service) fn prepare_project(
         DocumentAudioMode::Resident => reservation.or(current.source_plan_reservation()),
         DocumentAudioMode::VerifiedStreaming => reservation,
     };
-    let required_pcm = online_assets(&project).try_fold(0u64, |total, asset| {
-        let frames = if asset.source_sample_rate() == project.sample_rate() {
-            asset.playback_frames()
+    let asset_resident_frames = |asset: &hex_project::Asset| -> Result<u64, String> {
+        if asset.original_source().is_some() {
+            Ok(asset.source_frames())
+        } else if asset.source_sample_rate() == project.sample_rate() {
+            Ok(asset.playback_frames())
         } else {
             asset
                 .source_frames()
                 .checked_add(asset.playback_frames())
-                .ok_or("project pcm frame count overflow")?
-        };
+                .ok_or_else(|| "project pcm frame count overflow".to_owned())
+        }
+    };
+    let required_asset_pcm = online_assets(&project).try_fold(0u64, |total, asset| {
         total
-            .checked_add(frames)
-            .ok_or("project pcm frame count overflow")
+            .checked_add(asset_resident_frames(asset)?)
+            .ok_or_else(|| "project pcm frame count overflow".to_owned())
     })?;
+    let required_transform_pcm = project
+        .tracks()
+        .iter()
+        .flat_map(|track| track.clips())
+        .filter(|clip| {
+            !project.asset_offline(clip.asset())
+                && (clip.has_retained_audio_roots()
+                    || (crate::audio_sources::plain_pitch_requirement(&project, clip).is_none()
+                        && hex_engine::audio_transform::AudioTransformPreparation::clip_requires_resident_source(
+                            clip,
+                        )))
+        })
+        .try_fold(0u64, |total, clip| {
+            total
+                .checked_add(clip.duration())
+                .ok_or_else(|| "project pcm frame count overflow".to_owned())
+        })?;
+    let required_pcm = required_asset_pcm
+        .checked_add(required_transform_pcm)
+        .ok_or("project pcm frame count overflow")?;
     // The fresh output verifies the candidate's factual file inputs and
     // delivers the real page endpoint before queue submission. File facts
     // alone never promise page readiness or callback application.
     // A plain asset past the per-file resident decode caps was imported as a
     // streamed file; reopening must keep it file-backed even when the total
-    // working set would otherwise fit (Pulse #3949).
+    // working set would otherwise fit (Pulse #3949). Also keep ordinary plain
+    // media within the 8M working-set spill threshold so opening a multi-track
+    // project leaves resident headroom for transforms, samplers and later opens.
+    let resident_spill_limit =
+        frame_allowance.min(crate::resident_import::IMPORT_FRAME_LIMIT as u64);
     let ordinary_file_backed = mode == DocumentAudioMode::Resident
         && reservation.is_some()
-        && (required_pcm > frame_allowance
+        && (force_file_backed
+            || required_pcm > resident_spill_limit
             || online_assets(&project).any(|asset| {
                 asset.original_source().is_none()
                     && crate::verified_import::exceeds_resident_decode(
@@ -234,18 +320,15 @@ pub(in crate::service) fn prepare_project(
         if current.shutdown.load(Ordering::Acquire) {
             return Err("project open cancelled".into());
         }
-        let required_frames = if asset.original_source().is_some() {
-            asset.source_frames()
-        } else {
-            asset.playback_frames()
-        };
+        let required_frames = asset_resident_frames(asset)?;
         let keep_file_backed_with_windows = mode == DocumentAudioMode::Resident
             && asset.original_source().is_none()
-            && (crate::verified_import::exceeds_resident_decode(
-                &media_path,
-                asset.source_frames(),
-            )
-            .unwrap_or(false)
+            && (force_file_backed
+                || crate::verified_import::exceeds_resident_decode(
+                    &media_path,
+                    asset.source_frames(),
+                )
+                .unwrap_or(false)
                 || required_frames > remaining_frames)
             && hex_engine::audio_transform::asset_clips_use_bounded_source_windows(
                 &project,
@@ -256,14 +339,33 @@ pub(in crate::service) fn prepare_project(
             && (!asset_requires_resident_processing(&project, asset.id())
                 || keep_file_backed_with_windows)
         {
-            let file = candidate
-                .verify_asset(media_path, asset, current.verified_sources.get(&asset.id()))
-                .map_err(|e| e.to_string())?;
-            if !file.matches_asset(asset, project.sample_rate()) {
-                return Err("verified media differs from project metadata".into());
+            match candidate.verify_asset(
+                media_path.clone(),
+                asset,
+                current.verified_sources.get(&asset.id()),
+            ) {
+                Ok(file) => {
+                    if !file.matches_asset(asset, project.sample_rate()) {
+                        return Err("verified media differs from project metadata".into());
+                    }
+                    candidate.verified_sources.insert(asset.id(), file);
+                    continue;
+                }
+                Err(SessionError::Media(hex_media::ImportError::Invalid(
+                    "adpcm is supported by resident import only",
+                ))) if mode == DocumentAudioMode::Resident
+                    && !crate::verified_import::exceeds_resident_decode(
+                        &media_path,
+                        asset.source_frames(),
+                    )
+                    .unwrap_or(true)
+                    && required_frames <= remaining_frames =>
+                {
+                    // Resident-only encodings (ADPCM WAV) cannot stream; keep them
+                    // resident when they fit the remaining allowance.
+                }
+                Err(error) => return Err(error.to_string()),
             }
-            candidate.verified_sources.insert(asset.id(), file);
-            continue;
         }
         if mode == DocumentAudioMode::VerifiedStreaming && asset.original_source().is_none() {
             return Err("verified recovery does not support resident clip processing".into());

@@ -218,6 +218,16 @@ pub(in crate::service) fn open_document(
     worker: ResidentWorkerContext<'_>,
     current: Option<&Snapshot>,
 ) -> Result<recovery::OpenCandidate, String> {
+    open_document_with_file_backing(old, spec, worker, current, false)
+}
+
+pub(in crate::service) fn open_document_with_file_backing(
+    old: &Session,
+    spec: OpenDocumentSpec<'_>,
+    worker: ResidentWorkerContext<'_>,
+    current: Option<&Snapshot>,
+    force_file_backed: bool,
+) -> Result<recovery::OpenCandidate, String> {
     let OpenDocumentSpec {
         history_capacity,
         source,
@@ -227,7 +237,7 @@ pub(in crate::service) fn open_document(
     } = spec;
     let ResidentWorkerContext { events, admission } = worker;
     prepare_document_media(old, events, current, admission, |allowance, admission| {
-        recovery::open_source_with_limits(
+        recovery::open_source_with_file_backing(
             old,
             history_capacity,
             source,
@@ -237,8 +247,22 @@ pub(in crate::service) fn open_document(
             old.native_reservation,
             allowance,
             admission,
+            force_file_backed,
         )
     })
+}
+
+/// True when a replacement refusal came from resident PCM/storage limits while
+/// the candidate still holds resident clip media that can spill to verified file backing.
+pub(in crate::service) fn can_retry_replacement_file_backed(
+    candidate: &Session,
+    reason: &str,
+) -> bool {
+    candidate.audio_mode() == DocumentAudioMode::Resident
+        && candidate.source_plan_reservation().is_some()
+        && !candidate.media.is_empty()
+        && (reason.contains("resident audio frame limit reached")
+            || reason.contains("reservation exceeded"))
 }
 
 pub(in crate::service) fn prepare_document_media<T>(

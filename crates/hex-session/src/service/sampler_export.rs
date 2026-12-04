@@ -956,6 +956,7 @@ impl Admission<'_> {
             .max_resident_frames
             .checked_sub(
                 base.retained_frames
+                    .max(base.construction_frames)
                     .checked_add(self.native.frames)
                     .ok_or(SessionError::Invalid("native frame reservation overflow"))?,
             )
