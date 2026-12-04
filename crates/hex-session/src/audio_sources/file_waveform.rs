@@ -145,16 +145,17 @@ impl VerifiedAudioFile {
         else {
             return Ok(false);
         };
+        let identity = hex_media::SourceFileIdentity::observe(self.path())?;
         let mut reader = self.open_waveform_reader(&mut cancelled)?;
         reader
             .track_complete_verification(self.reader_limits().max_manifest_bytes)?
             .finish(&mut cancelled)?;
-        self.playback_cache = previous.playback_cache().filter(|(identity, _)| {
-            hex_media::SourceFileIdentity::observe(self.path())
-                .ok()
-                .flatten()
-                == Some(*identity)
-        });
+        if hex_media::SourceFileIdentity::observe(self.path())? != identity {
+            return Err(hex_media::ImportError::SourceChanged.into());
+        }
+        self.playback_cache = previous
+            .playback_cache()
+            .filter(|(cached_identity, _)| Some(*cached_identity) == identity);
         self.waveform = Some(Arc::clone(waveform));
         Ok(true)
     }
@@ -310,10 +311,10 @@ impl VerifiedAudioFile {
         }
         coverage.finish(&mut cancelled)?;
         let waveform = peaks.finish()?;
+        if hex_media::SourceFileIdentity::observe(self.path())? != identity {
+            return Err(hex_media::ImportError::SourceChanged.into());
+        }
         if let Some((identity, writer)) = cache {
-            if hex_media::SourceFileIdentity::observe(self.path())? != Some(identity) {
-                return Err(hex_media::ImportError::SourceChanged.into());
-            }
             self.playback_cache = writer.finish().map(|cache| (identity, cache));
         }
         self.waveform = Some(Arc::new(waveform));
