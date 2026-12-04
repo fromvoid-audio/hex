@@ -224,7 +224,9 @@ impl EditorView {
                 .remove(&track_id);
             let header_width = self.track_header_width();
             let header_height = self.track_body_height(track_id);
+            let hierarchy_indent = self.track_hierarchy_indent.pixels(track_id);
             let focal_overlay = self.focal_header_slot_or_inline(track_id);
+            let bounce_bar = self.in_place_bounce_header_bar(track, hierarchy_indent);
             return div()
                 .relative()
                 .w(px(header_width))
@@ -234,6 +236,7 @@ impl EditorView {
                     self.build_track_header(state, track, track_index, cx),
                     focal_overlay,
                 ])
+                .children(bounce_bar)
                 .into_any_element();
         }
         let Some(snapshot) = snapshot else {
@@ -356,6 +359,8 @@ impl EditorView {
                 id: track_id,
                 height: header_height,
             })]);
+        let hierarchy_indent = self.track_hierarchy_indent.pixels(track_id);
+        let bounce_bar = self.in_place_bounce_header_bar(track, hierarchy_indent);
         div()
             .relative()
             .w(px(header_width))
@@ -368,6 +373,7 @@ impl EditorView {
                 focal_overlay,
                 meter_overlay.into_any_element(),
             ])
+            .children(bounce_bar)
             .into_any_element()
     }
 }

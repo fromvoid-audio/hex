@@ -28,6 +28,7 @@ mod audio_unavailable;
 mod automation_take_recovery;
 mod automation_view;
 mod bounce;
+mod bounce_visual;
 mod browser;
 mod browser_input;
 mod clip_action_scope;

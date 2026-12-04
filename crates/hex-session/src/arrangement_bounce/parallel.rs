@@ -216,6 +216,11 @@ pub(crate) fn run_bounce_plan<R: Send>(
         }
     }
 
+    if !plan.is_empty() {
+        control
+            .prepare_bounce_items(plan.len())
+            .map_err(|e| e.to_string())?;
+    }
     let workers = worker_count_for(plan.len());
     if workers <= 1 {
         let mut media_out = Vec::with_capacity(plan.len());
@@ -224,14 +229,14 @@ pub(crate) fn run_bounce_plan<R: Send>(
             if cancelled() {
                 return Err("bounce cancelled".into());
             }
+            let item_control = control
+                .for_bounce_item(index, plan.len())
+                .map_err(|e| e.to_string())?;
             let source = super::isolated(session.project(), target, item, in_place)?;
             let retained_resident = initial_resident_budget
                 .saturating_sub(remaining_resident_frames.load(Ordering::Acquire));
             let work = prepare(session, &source, item, retained_resident, 0)
                 .map_err(PrepareBounceError::into_message)?;
-            let item_control = control
-                .for_bounce_item(index, plan.len())
-                .map_err(|e| e.to_string())?;
             let frames = render(path, work.runtime, &source, item, tails, &item_control)?;
             published.push(path.clone());
             let media = prepare_bounce_media(

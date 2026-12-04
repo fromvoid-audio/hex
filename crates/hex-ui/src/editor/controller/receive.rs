@@ -234,6 +234,9 @@ impl EditorView {
         });
         let bounce_drop_cursor = if bounce_completed {
             self.persistence.bounce_control = None;
+            self.persistence.bounce_fraction = 0.0;
+            self.persistence.bounce_progress_revision = 0;
+            self.persistence.in_place_bounce = None;
             self.persistence
                 .pending_bounce_drop
                 .take()
@@ -248,6 +251,7 @@ impl EditorView {
         // receive that installs the adopted (or unchanged, refused) state.
         if self.persistence.bounce_control.is_none() {
             self.persistence.pending_bounce_drop = None;
+            self.persistence.in_place_bounce = None;
         }
         if event.save_complete {
             self.persistence.saving_project = false;
