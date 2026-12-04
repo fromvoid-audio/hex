@@ -3,12 +3,17 @@
 //! descriptors across stems and release the segment with its last owner.
 use std::{
     fs::File,
-    io::{self, Read, Seek, SeekFrom, Write},
+    io,
     sync::{
         Arc, Mutex, Weak,
         atomic::{AtomicU64, Ordering::Relaxed},
     },
 };
+
+#[cfg(not(unix))]
+use std::io::{Read, Seek, SeekFrom, Write};
+#[cfg(unix)]
+use std::os::unix::fs::FileExt;
 
 #[cfg(target_os = "macos")]
 mod persistent;
@@ -32,6 +37,10 @@ fn reserve_bytes(size: u64) -> Option<()> {
 struct Segment {
     #[cfg(target_os = "macos")]
     _snapshot: Option<persistent::SnapshotDescriptor>,
+    // Writers own disjoint extents. Positioned I/O leaves the file cursor alone.
+    #[cfg(unix)]
+    file: File,
+    #[cfg(not(unix))]
     file: Mutex<File>,
     reserved: AtomicU64,
 }
@@ -80,10 +89,13 @@ impl PlaybackWriter {
         let segment = match current.upgrade() {
             Some(s) if s.reserved.load(Relaxed) + size <= 2 * GIB => s,
             _ => {
+                let file = tempfile::tempfile().ok()?;
+                #[cfg(not(unix))]
+                let file = Mutex::new(file);
                 let s = Arc::new(Segment {
                     #[cfg(target_os = "macos")]
                     _snapshot: None,
-                    file: Mutex::new(tempfile::tempfile().ok()?),
+                    file,
                     reserved: AtomicU64::new(0),
                 });
                 *current = Arc::downgrade(&s);
@@ -112,14 +124,21 @@ impl PlaybackWriter {
         for (sample, dst) in frames.as_flattened().iter().zip(bytes.chunks_exact_mut(4)) {
             dst.copy_from_slice(&sample.to_ne_bytes());
         }
-        let mut file = self
-            .cache
-            .segment
-            .file
-            .lock()
-            .map_err(|_| io::ErrorKind::Other)?;
-        file.seek(SeekFrom::Start(self.cache.offset + self.written * 8))?;
-        file.write_all(&bytes[..frames.len() * 8])?;
+        let offset = self.cache.offset + self.written * 8;
+        let bytes = &bytes[..frames.len() * 8];
+        #[cfg(unix)]
+        self.cache.segment.file.write_all_at(bytes, offset)?;
+        #[cfg(not(unix))]
+        {
+            let mut file = self
+                .cache
+                .segment
+                .file
+                .lock()
+                .map_err(|_| io::ErrorKind::Other)?;
+            file.seek(SeekFrom::Start(offset))?;
+            file.write_all(bytes)?;
+        }
         self.written += frames.len() as u64;
         Ok(())
     }
@@ -168,19 +187,27 @@ impl PlaybackCache {
         {
             return Err(io::ErrorKind::InvalidInput.into());
         }
-        let mut file = self.segment.file.lock().map_err(|_| io::ErrorKind::Other)?;
+        let offset = self.offset + start * 8;
         #[cfg(target_os = "macos")]
         if advise
             && (start == 0
                 || (start / WINDOW as u64 + u64::from(self.key.fingerprint[0])).is_multiple_of(4))
         {
             let ahead = (self.key.frames - start).min(8 * WINDOW as u64);
-            let _ = rustix::fs::fcntl_rdadvise(&*file, self.offset + start * 8, ahead * 8);
+            let _ = rustix::fs::fcntl_rdadvise(&self.segment.file, offset, ahead * 8);
         }
         #[cfg(not(target_os = "macos"))]
         let _ = advise;
-        file.seek(SeekFrom::Start(self.offset + start * 8))?;
-        file.read_exact(bytes)
+        #[cfg(unix)]
+        {
+            self.segment.file.read_exact_at(bytes, offset)
+        }
+        #[cfg(not(unix))]
+        {
+            let mut file = self.segment.file.lock().map_err(|_| io::ErrorKind::Other)?;
+            file.seek(SeekFrom::Start(offset))?;
+            file.read_exact(bytes)
+        }
     }
 }
 
@@ -308,6 +335,49 @@ mod tests {
         }
         assert!(window.read(&a, key.frames, &mut [[0.; 2]; 1]).is_err());
     }
+    #[test]
+    fn concurrent_reads_preserve_separate_extents_during_append() {
+        const PAGES: usize = 32;
+        const PAGE: usize = 64;
+        let writer = |id| {
+            PlaybackWriter::new(PlaybackKey {
+                fingerprint: [id; 32],
+                frames: (PAGES * PAGE) as u64,
+                rate: 44_100,
+                conversion: 0,
+            })
+            .unwrap()
+        };
+        let mut first = writer(1);
+        let mut second = writer(2);
+        for page in 0..PAGES {
+            first.append(&[[page as f32; 2]; PAGE]).unwrap();
+        }
+        let first = first.finish().unwrap();
+        std::thread::scope(|scope| {
+            for shift in [0, PAGES / 2] {
+                let cache = &first;
+                scope.spawn(move || {
+                    let mut out = [[0.; 2]; PAGE];
+                    for i in 0..PAGES {
+                        let page = (i + shift) % PAGES;
+                        cache.read((page * PAGE) as u64, &mut out).unwrap();
+                        assert_eq!(out, [[page as f32; 2]; PAGE]);
+                    }
+                });
+            }
+            for page in 0..PAGES {
+                second.append(&[[-(page as f32); 2]; PAGE]).unwrap();
+            }
+        });
+        let second = second.finish().unwrap();
+        for page in 0..PAGES {
+            let mut out = [[0.; 2]; PAGE];
+            second.read((page * PAGE) as u64, &mut out).unwrap();
+            assert_eq!(out, [[-(page as f32); 2]; PAGE]);
+        }
+    }
+
     #[test]
     fn interleaved_writes_keep_distinct_extents_and_partial_writes_are_unreadable() {
         let key = PlaybackKey {
