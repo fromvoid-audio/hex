@@ -394,6 +394,42 @@ fn folder_search_finishes_without_io_when_no_names_remain() {
 }
 
 #[test]
+fn unfinished_folder_search_keeps_a_match_pending_when_another_is_unvisited() {
+    let files = Files::new();
+    let first = files.wav("first/kick.wav", 48000, 10);
+    files.wav("other/deeper/kick.wav", 48000, 10);
+    let roots = [files.0.join("first"), files.0.join("other")];
+    let missing = [item(1, PathBuf::from("old/kick.wav"), 10)];
+    let asset = missing[0].asset;
+    for limits in [
+        SearchLimits {
+            max_entries: 1,
+            ..SearchLimits::default()
+        },
+        SearchLimits {
+            max_depth: 0,
+            ..SearchLimits::default()
+        },
+    ] {
+        let partial = search(&missing, &roots, limits);
+        assert!(partial.stopped == Some(SearchStop::EntryLimit) || partial.depth_skipped == 1);
+        assert_eq!(
+            partial.candidates[&asset],
+            [(first.clone(), CandidateFit::Matches)]
+        );
+        assert!(
+            partial.unique_match(asset).is_none(),
+            "partial search resolved the first WAV"
+        );
+    }
+    let complete = search(&missing, &roots, SearchLimits::default());
+    assert_eq!(complete.candidates[&asset].len(), 2);
+    assert!(complete.unique_match(asset).is_none());
+    let single = search(&missing, &roots[..1], SearchLimits::default());
+    assert_eq!(single.unique_match(asset), Some(first.as_path()));
+}
+
+#[test]
 fn folder_search_is_bounded_and_cancellable() {
     let files = Files::new();
     let missing = vec![item(1, PathBuf::from("/gone/kick.wav"), 10)];

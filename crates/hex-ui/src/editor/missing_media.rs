@@ -681,9 +681,10 @@ impl EditorView {
                     "found",
                     Some(hex_session::service::text::verbatim(path.display())),
                 ),
-                Resolution::Choices(paths) if paths.len() == 1 => {
-                    ("confirm match", Some("candidate limit reached".to_owned()))
-                }
+                Resolution::Choices(paths) if paths.len() == 1 => (
+                    "confirm match",
+                    Some("select the file below to confirm".to_owned()),
+                ),
                 Resolution::Choices(paths) => {
                     ("several matches", Some(format!("{} files", paths.len())))
                 }
