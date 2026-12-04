@@ -11,6 +11,9 @@ mod tests;
 
 /// Source or converted frames processed between cooperative cancellation checks.
 const CANCEL_CHECK_FRAMES: usize = 64 * 1024;
+// Check each shorter output window's complete input halo before running its
+// sinc kernel. Keep progress updates on the original larger boundaries.
+const RESIDENT_RENDER_FRAMES: usize = 2_048;
 
 /// Caller-owned bounds for one resampling operation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -86,12 +89,11 @@ pub fn resample_with_progress(
     let mut silent = true;
     for block in source.frames().chunks(CANCEL_CHECK_FRAMES) {
         crate::cancelled(cancel)?;
-        if silent && render::silent_frames(block) {
-            continue;
-        }
-        silent = false;
-        if !render::all_finite_frames(block) {
-            return Err(ImportError::Invalid("source samples must be finite"));
+        // Audio owns validated immutable PCM. After the first signal, only
+        // borrowed streaming windows need a separate finiteness check.
+        if !render::silent_frames(block) {
+            silent = false;
+            break;
         }
     }
     crate::cancelled(cancel)?;
@@ -116,12 +118,14 @@ pub fn resample_with_progress(
         let count = (output_capacity - start).min(CANCEL_CHECK_FRAMES);
         output.resize(start + count, [0.0; 2]);
         if let Some(kernel) = &kernel {
-            render::render_compact_window(
-                kernel,
-                source.frames(),
-                start as u64,
-                &mut output[start..],
-            )?;
+            for (index, window) in output[start..]
+                .chunks_mut(RESIDENT_RENDER_FRAMES)
+                .enumerate()
+            {
+                crate::cancelled(cancel)?;
+                let position = start + index * RESIDENT_RENDER_FRAMES;
+                render::render_compact_window(kernel, source.frames(), position as u64, window)?;
+            }
         }
         progress(output.len(), output_capacity);
     }

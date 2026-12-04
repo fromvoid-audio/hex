@@ -530,7 +530,13 @@ fn sparse_resident_windows_keep_transients_in_neighboring_halos() {
     ] {
         let window = CANCEL_CHECK_FRAMES;
         let mut frames = vec![[0.0, -0.0]; window * 4];
-        frames[window * src as usize / dst as usize + 1] = [0.7, -0.3];
+        // Hits on either side of render and progress windows contribute to
+        // neighboring windows through the filter halo.
+        for boundary in [RESIDENT_RENDER_FRAMES, RESIDENT_RENDER_FRAMES * 2, window] {
+            let frame = boundary * src as usize / dst as usize;
+            frames[frame - 1] = [-0.2, 0.6];
+            frames[frame + 1] = [0.7, -0.3];
+        }
         let source = audio(src, frames);
         let limits = ResampleLimits {
             max_source_frames: window * 4,
