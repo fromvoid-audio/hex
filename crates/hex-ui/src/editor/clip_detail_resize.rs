@@ -98,8 +98,12 @@ impl EditorView {
             // Keep the piano useful even with an expanded velocity lane. The
             // shared workspace budget caps the viewport in smaller windows.
             self.audio_detail.detail_resize.preferred = Some(
-                self.project_spectrum_detail_height(window, requested.max(minimum))
-                    .max(minimum),
+                self.project_spectrum_detail_height(
+                    window,
+                    requested.max(minimum),
+                    self.project_spectrum_chrome(window, cx),
+                )
+                .max(minimum),
             );
         }
         cx.notify();
