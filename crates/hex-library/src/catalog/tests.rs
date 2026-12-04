@@ -483,6 +483,74 @@ fn fingerprint(catalog: &SampleCatalog, path: &Path) -> Option<Fingerprint> {
     catalog.record(path).and_then(|record| record.fingerprint)
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn scan_reads_wav_facts_from_the_folder_that_yielded_the_entry() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let fixture = Fixture::new();
+    let folder = fixture.0.join("kit");
+    let moved = fixture.0.join("moved");
+    let path = folder.join("kick.wav");
+    let mut wav = minimal_wav(48_000, 1, 16, 8);
+    wav.extend_from_slice(&[0; 16]);
+    write(&path, &wav);
+    let baseline = scan_samples(std::slice::from_ref(&folder));
+    let original = *baseline.catalog.record(&path).unwrap();
+    let mut entries = directory::Directory::identify(&folder)
+        .unwrap()
+        .1
+        .entries(&folder)
+        .unwrap();
+    let entry = entries.next().unwrap().unwrap();
+    assert_eq!(&*entry.name(), path.file_name().unwrap());
+
+    fs::rename(&folder, &moved).unwrap();
+    let moved_file = moved.join("kick.wav");
+    let mut replacement = minimal_wav(44_100, 1, 16, 32);
+    replacement.extend_from_slice(&[0; 64]);
+    write(&path, &replacement);
+    let mut walk = Walk {
+        control: ScanControl::default(),
+        home_media: None,
+        selected_roots: None,
+        deferred_roots: VecDeque::new(),
+        visited: BTreeSet::new(),
+        inspected: 0,
+        path_bytes: 0,
+        result: CatalogScan::default(),
+    };
+    let mut record = || {
+        walk.add_sample(path.clone(), entry.name(), &entry, &entries);
+        let listed = walk.result.catalog.entries.pop();
+        let record = walk.result.catalog.records.remove(&path);
+        (listed.map(|row| row.path), record)
+    };
+    assert_eq!(record(), (Some(path.clone()), Some(original)));
+
+    let permissions = fs::metadata(&moved_file).unwrap().permissions();
+    fs::set_permissions(&moved_file, fs::Permissions::from_mode(0o000)).unwrap();
+    let denied = fs::File::open(&moved_file).is_err();
+    let (listed, restricted) = record();
+    assert_eq!(listed.as_ref(), Some(&path));
+    fs::set_permissions(&moved_file, permissions).unwrap();
+    if denied {
+        let facts = restricted.unwrap();
+        assert_eq!(
+            (facts.size, facts.modified_ns),
+            (original.size, original.modified_ns)
+        );
+        assert!(facts.fingerprint.is_none() && facts.audio.is_none());
+    }
+    fs::remove_file(&moved_file).unwrap();
+    symlink(&path, &moved_file).unwrap();
+    assert_eq!(record(), (None, None));
+    // Explicit fingerprint requests retain their ordinary symlink semantics.
+    assert_eq!(
+        Fingerprint::of_file(&moved_file).unwrap(),
+        Fingerprint::of_file(&path).unwrap()
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn incremental_scan_rechecks_read_access_before_reusing_a_wav_record() {
