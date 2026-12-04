@@ -179,6 +179,53 @@ impl EditorView {
         }
     }
 
+    fn collection_rename_field(&self, name: &Arc<str>, cx: &Context<Self>) -> Option<Div> {
+        let (source, input) = self.browser.layout.collection_rename_input.as_ref()?;
+        if !Arc::ptr_eq(name, source) {
+            return None;
+        }
+        let input = input.clone();
+        let editing = input.entity_id();
+        Some(
+            div()
+                .flex_1()
+                .min_w_0()
+                .on_key_down(
+                    cx.listener(move |view, event: &gpui::KeyDownEvent, window, cx| {
+                        let key = event.keystroke.key.as_str();
+                        if event.keystroke.modifiers.modified()
+                            || !matches!(key, "enter" | "escape")
+                        {
+                            return;
+                        }
+                        cx.stop_propagation();
+                        let Some((source, active)) = &view.browser.layout.collection_rename_input
+                        else {
+                            return;
+                        };
+                        if active.entity_id() != editing {
+                            return;
+                        }
+                        if key == "enter"
+                            && let Some(index) = view.browser.layout.collection_name_index(source)
+                        {
+                            let raw = active.read(cx).text().to_owned();
+                            if let Err(err) = view.rename_browser_collection(index, &raw, cx) {
+                                view.browser.places_status = Some(err.into());
+                                cx.notify();
+                                return;
+                            }
+                            view.browser.places_status = None;
+                        }
+                        view.browser.layout.collection_rename_input = None;
+                        view.browser.results_focus.focus(window);
+                        cx.notify();
+                    }),
+                )
+                .child(input),
+        )
+    }
+
     fn browser_collections(&self, compact: bool, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
         let editing = self.browser.layout.collections_editing;
         let heading = picker_group_heading("collections", compact).when(!compact, |row| {
@@ -293,11 +340,7 @@ impl EditorView {
                     )
                     .child(theme::text(if enabled { "☑" } else { "☐" }));
 
-                if let Some((renaming_idx, input)) =
-                    self.browser.layout.collection_rename_input.clone()
-                    && renaming_idx == index
-                {
-                    let input_for_keys = input.clone();
+                if let Some(field) = self.collection_rename_field(&name, cx) {
                     collections = collections.child(
                         picker_row(false, false)
                             .id(("browser-collection", index))
@@ -305,47 +348,7 @@ impl EditorView {
                             .px_1()
                             .child(toggle)
                             .child(swatch)
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .on_key_down(cx.listener(
-                                        move |view, event: &gpui::KeyDownEvent, window, cx| {
-                                            if event.keystroke.modifiers.modified() {
-                                                return;
-                                            }
-                                            match event.keystroke.key.as_str() {
-                                                "enter" => {
-                                                    let raw =
-                                                        input_for_keys.read(cx).text().to_owned();
-                                                    if let Err(err) = view
-                                                        .rename_browser_collection(index, &raw, cx)
-                                                    {
-                                                        view.browser.places_status =
-                                                            Some(err.into());
-                                                    } else {
-                                                        view.browser.places_status = None;
-                                                        view.browser
-                                                            .layout
-                                                            .collection_rename_input = None;
-                                                        view.browser.results_focus.focus(window);
-                                                    }
-                                                    cx.stop_propagation();
-                                                    cx.notify();
-                                                }
-                                                "escape" => {
-                                                    view.browser.layout.collection_rename_input =
-                                                        None;
-                                                    view.browser.results_focus.focus(window);
-                                                    cx.stop_propagation();
-                                                    cx.notify();
-                                                }
-                                                _ => {}
-                                            }
-                                        },
-                                    ))
-                                    .child(input),
-                            ),
+                            .child(field),
                     );
                     continue;
                 }
@@ -492,52 +495,13 @@ impl EditorView {
                     .bg(rgb(theme::element_colors(color).accent))
                     .debug_selector(move || format!("browser-picker-glyph-collection-{index}")),
             );
-            if let Some((renaming_idx, input)) = self.browser.layout.collection_rename_input.clone()
-                && renaming_idx == index
-            {
-                let input_for_keys = input.clone();
+            if let Some(field) = self.collection_rename_field(&name, cx) {
                 collections = collections.child(
                     picker_row(active, false)
                         .id(("browser-collection", index))
                         .debug_selector(move || format!("browser-collection-{index}"))
                         .child(icon)
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .on_key_down(cx.listener(
-                                    move |view, event: &gpui::KeyDownEvent, window, cx| {
-                                        if event.keystroke.modifiers.modified() {
-                                            return;
-                                        }
-                                        match event.keystroke.key.as_str() {
-                                            "enter" => {
-                                                let raw = input_for_keys.read(cx).text().to_owned();
-                                                if let Err(err) =
-                                                    view.rename_browser_collection(index, &raw, cx)
-                                                {
-                                                    view.browser.places_status = Some(err.into());
-                                                } else {
-                                                    view.browser.places_status = None;
-                                                    view.browser.layout.collection_rename_input =
-                                                        None;
-                                                    view.browser.results_focus.focus(window);
-                                                }
-                                                cx.stop_propagation();
-                                                cx.notify();
-                                            }
-                                            "escape" => {
-                                                view.browser.layout.collection_rename_input = None;
-                                                view.browser.results_focus.focus(window);
-                                                cx.stop_propagation();
-                                                cx.notify();
-                                            }
-                                            _ => {}
-                                        }
-                                    },
-                                ))
-                                .child(input),
-                        ),
+                        .child(field),
                 );
                 continue;
             }
