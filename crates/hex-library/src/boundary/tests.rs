@@ -188,6 +188,22 @@ fn lists_sources_pages_items_assigns_tags_observes_revision_and_rejects_stale_co
     let page0 = adapter.page_items(Some(drums_src), PageRequest::new(0, 1));
     assert_eq!(page0.total, 2);
     assert_eq!(page0.items.len(), 1);
+    assert_eq!(page0.items[0].path, kick);
+    let last = adapter.page_items(Some(drums_src), PageRequest::new(1, usize::MAX));
+    assert_eq!(last.items.len(), 1);
+    assert_eq!(last.items[0].path, snare);
+    for (source, total) in [
+        (None, 3),
+        (Some(drums_src), 2),
+        (Some(SourceId(u64::MAX)), 0),
+    ] {
+        let empty = adapter.page_items(source, PageRequest::new(usize::MAX, 1));
+        assert!(empty.items.is_empty());
+        assert_eq!(
+            (empty.offset, empty.total, empty.revision),
+            (usize::MAX, total, page0.revision)
+        );
+    }
     let kick_id = adapter.item_id_for_path(&kick).unwrap();
     let snare_id = adapter.item_id_for_path(&snare).unwrap();
 
