@@ -6,9 +6,9 @@
 //! resident-fallback jobs. It shares decoded PCM through a small least-recently-
 //! used cache keyed by path and source file identity. Concurrent
 //! resident requests for a path wait for the same in-flight decode. A cold-load
-//! request whose fixed-frame header exceeds the source or converted frame budget leaves
-//! cached PCM intact. Waiters then retry with their own output rate. Incremental
-//! fixed-frame WAV audition instead uses [`PreviewWindowSource`] and can open a
+//! request that exceeds the source or converted frame budget leaves cached PCM
+//! intact, including after resident-only decoding. Waiters retry at their own
+//! output rate. Incremental fixed-frame WAV audition uses [`PreviewWindowSource`] and can open a
 //! separate descriptor while waveform preparation is still running. The
 //! waveform never resamples: its bins summarise the source at its own rate and
 //! span the converted playback length. Each retained PCM source also keeps its
@@ -395,14 +395,14 @@ fn decode_preview_source(
 }
 
 fn preview_frame_refusal(
-    reader: &hex_media::WavFrameReader,
+    source_frames: u64,
+    source_rate: u32,
     output_rate: u32,
 ) -> Option<PreviewFailure> {
-    let source_frames = reader.source_frames();
     if source_frames > BROWSER_PREVIEW_FRAME_LIMIT as u64 {
         return Some(PreviewFailure::SourceFrameLimit);
     }
-    hex_project::converted_frame_count(source_frames, reader.sample_rate(), output_rate)
+    hex_project::converted_frame_count(source_frames, source_rate, output_rate)
         .is_ok_and(|frames| frames > BROWSER_PREVIEW_FRAME_LIMIT as u64)
         .then_some(PreviewFailure::OutputFrameLimit)
 }
@@ -415,7 +415,8 @@ pub(super) fn decode_probed_source(
     cancel: &AtomicBool,
 ) -> Result<(Audio, Option<SourceFileIdentity>), PreviewFailure> {
     if let Some(reader) = &probe
-        && let Some(refusal) = preview_frame_refusal(reader, output_rate)
+        && let Some(refusal) =
+            preview_frame_refusal(reader.source_frames(), reader.sample_rate(), output_rate)
     {
         if cancel.load(Ordering::Relaxed) {
             return Err(PreviewFailure::Cancelled);
@@ -444,6 +445,12 @@ pub(super) fn decode_probed_source(
         .is_some_and(|reader| !reader.matches_file_identity(decoded.file_identity()))
     {
         return Err(PreviewFailure::SourceChanged);
+    }
+    if probe.is_none()
+        && let Some(refusal) =
+            preview_frame_refusal(decoded.frames() as u64, decoded.sample_rate(), output_rate)
+    {
+        return Err(refusal);
     }
     let identity = decoded.file_identity();
     Ok((decoded.into_audio(), identity))

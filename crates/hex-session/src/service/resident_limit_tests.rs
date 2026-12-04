@@ -43,7 +43,7 @@ impl Files {
         path
     }
     /// Sparse IMA ADPCM mono (zero blocks decode to silence): resident-only audio.
-    fn adpcm_wav(&self, name: &str, blocks: u32) -> PathBuf {
+    fn adpcm_wav(&self, name: &str, blocks: u32, rate: u32) -> PathBuf {
         const ALIGN: u32 = 256;
         const SAMPLES_PER_BLOCK: u32 = (ALIGN - 4) * 2 + 1;
         let path = self.0.join(name);
@@ -54,8 +54,8 @@ impl Files {
         header.extend_from_slice(&20u32.to_le_bytes());
         header.extend_from_slice(&0x11u16.to_le_bytes());
         header.extend_from_slice(&1u16.to_le_bytes());
-        header.extend_from_slice(&48_000u32.to_le_bytes());
-        header.extend_from_slice(&(48_000 * ALIGN / SAMPLES_PER_BLOCK).to_le_bytes());
+        header.extend_from_slice(&rate.to_le_bytes());
+        header.extend_from_slice(&(rate * ALIGN / SAMPLES_PER_BLOCK).to_le_bytes());
         header.extend_from_slice(&(ALIGN as u16).to_le_bytes());
         header.extend_from_slice(&4u16.to_le_bytes());
         header.extend_from_slice(&2u16.to_le_bytes());
@@ -116,8 +116,8 @@ fn service_in(mode: DocumentAudioMode) -> Service {
 fn resident_only_audio_has_one_limit_and_explanation_for_audition_and_import() {
     let files = Files::new();
     // 15,842 blocks x 505 frames = 8,000,210 frames: just past the resident cap.
-    let long = files.adpcm_wav("long-adpcm.wav", 15_842);
-    let short = files.adpcm_wav("short-adpcm.wav", 4);
+    let long = files.adpcm_wav("long-adpcm.wav", 15_842, 48_000);
+    let short = files.adpcm_wav("short-adpcm.wav", 4, 48_000);
     let audition = prepare_sample_preview(&long, 48_000)
         .map(|audio| audio.frames().len())
         .unwrap_err();
@@ -164,7 +164,7 @@ fn pcm_without_streaming_reservation_gets_an_accurate_resident_limit() {
 #[test]
 fn resident_audio_import_refuses_long_adpcm_with_the_same_explanation() {
     let files = Files::new();
-    let long = files.adpcm_wav("resident-long-adpcm.wav", 15_842);
+    let long = files.adpcm_wav("resident-long-adpcm.wav", 15_842, 48_000);
     let audition = prepare_sample_preview(&long, 48_000).unwrap_err();
     let retained = hex_engine::MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES
         .checked_mul(2)
@@ -209,6 +209,43 @@ fn resident_audio_import_refuses_long_adpcm_with_the_same_explanation() {
 }
 
 #[test]
+fn refused_compressed_preview_preserves_warm_waveforms() {
+    let files = Files::new();
+    let sources = PreviewSources::default();
+    let cancel = AtomicBool::new(false);
+    let warm: Vec<_> = (0..4)
+        .map(|index| {
+            let path = files.pcm_wav(&format!("warm-{index}.wav"), 8);
+            let preview = sources.prepare_waveform(&path, 48_000, &cancel).unwrap();
+            (path, preview.waveform)
+        })
+        .collect();
+    // 1,414,000 decoded frames fit resident import but convert to 33,936,000.
+    let path = files.adpcm_wav("compressed.wav", 2_800, 8_000);
+    assert_eq!(
+        sources
+            .prepare_waveform(&path, 192_000, &cancel)
+            .unwrap_err(),
+        PreviewFailure::OutputFrameLimit
+    );
+    assert_eq!(
+        sources
+            .prepare_playback(&path, 192_000, &cancel)
+            .unwrap_err(),
+        PreviewFailure::OutputFrameLimit
+    );
+    for (path, waveform) in warm {
+        let again = sources.prepare_waveform(path, 48_000, &cancel).unwrap();
+        assert!(
+            Arc::ptr_eq(&waveform, &again.waveform),
+            "refusal evicted warm PCM"
+        );
+    }
+    let retry = sources.prepare_waveform(path, 8_000, &cancel).unwrap();
+    assert_eq!(retry.playback_frames, 1_414_000);
+}
+
+#[test]
 fn preview_refuses_source_replaced_after_fixed_frame_probe() {
     let files = Files::new();
     // The longer headers exceed the output and source budgets respectively.
@@ -220,7 +257,7 @@ fn preview_refuses_source_replaced_after_fixed_frame_probe() {
             hex_media::WavReaderLimits::new(u64::MAX, u64::MAX, 32, 4096),
         )
         .unwrap();
-        let replacement = files.adpcm_wav("replacement.wav", 4);
+        let replacement = files.adpcm_wav("replacement.wav", 4, 48_000);
         fs::rename(replacement, &path).unwrap();
         let error = super::browser_preview::decode_probed_source(
             &path,
