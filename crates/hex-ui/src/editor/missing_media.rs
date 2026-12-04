@@ -290,9 +290,10 @@ impl EditorView {
     /// Ask the browser's sample catalog for candidates on a background worker and
     /// check them with the session matcher. The result is only offered.
     fn missing_media_catalog_lookup(&mut self, cx: &mut Context<Self>) {
-        let Some(panel) = self.settings.missing_media.as_ref() else {
+        let Some(panel) = self.settings.missing_media.as_mut() else {
             return;
         };
+        panel.catalog = None;
         let missing: Vec<_> = panel
             .rows
             .iter()
@@ -326,11 +327,30 @@ impl EditorView {
                     && outcome.stopped.is_none()
                 {
                     panel.catalog = Some(CatalogOffer { outcome, partial });
+                    view.refresh_partial_missing_media_offer(cx);
                     cx.notify();
                 }
             });
         })
         .detach();
+    }
+
+    /// The catalog scan and the initial offer may finish in either order. Once
+    /// both are ready, replace the partial offer using the settled snapshot.
+    pub(in crate::editor) fn refresh_partial_missing_media_offer(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) {
+        if self
+            .settings
+            .missing_media
+            .as_ref()
+            .and_then(|panel| panel.catalog.as_ref())
+            .is_some_and(|offer| offer.partial)
+            && !self.sample_catalog_snapshot().1
+        {
+            self.missing_media_catalog_lookup(cx);
+        }
     }
 
     /// Apply the catalog offer: unique matches resolve, several matches become

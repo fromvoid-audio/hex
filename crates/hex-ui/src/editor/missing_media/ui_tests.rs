@@ -154,15 +154,28 @@ fn moved_media_shows_panel_instead_of_failing_and_opens_with_relink(cx: &mut Tes
 fn sample_catalog_matches_are_offered_then_relinked_all_at_once(cx: &mut TestAppContext) {
     let environment = test_environment::Environment::new().unwrap();
     let root = environment.root().to_path_buf();
-    for folder in ["samples", "moved/a", "moved/b"] {
+    for folder in ["originals", "samples/a", "samples/b"] {
         std::fs::create_dir_all(root.join(folder)).unwrap();
     }
-    let kick = root.join("samples/Σkick.wav");
-    let snare = root.join("samples/snare.wav");
-    let hat = root.join("samples/hat.wav");
+    let kick = root.join("originals/Σkick.wav");
+    let snare = root.join("originals/snare.wav");
+    let hat = root.join("originals/hat.wav");
     wav(&kick, 64);
     wav(&snare, 32);
     wav(&hat, 16);
+    // kick moves once; snare has two equal copies; hat is gone entirely.
+    let moved_kick = root.join("samples/a/Σkick.wav");
+    std::fs::copy(&kick, &moved_kick).unwrap();
+    std::fs::copy(&snare, root.join("samples/b/snare.wav")).unwrap();
+    std::fs::copy(&snare, root.join("samples/a/snare.wav")).unwrap();
+    // These names fold together in the general catalog, but the project's relink
+    // rule only ignores ASCII case. Earlier paths must not exhaust the offer.
+    for index in 0..hex_library::catalog::MAX_CANDIDATES {
+        let earlier = root.join(format!("samples/00-{index:02}"));
+        std::fs::create_dir(&earlier).unwrap();
+        wav(&earlier.join("σkick.wav"), 64);
+    }
+    let gate = environment.gate_next_catalog_save();
     let handle = *cx.add_window(|_, _| gpui::Empty);
     let editor = cx
         .update_window(handle, |_, window, cx| {
@@ -189,30 +202,10 @@ fn sample_catalog_matches_are_offered_then_relinked_all_at_once(cx: &mut TestApp
         assert!(view.enqueue(Request::SaveNew(song.clone())));
     });
     pump(&editor, &mut visual);
-    // kick moves once; snare has two equal copies; hat is gone entirely.
-    let moved_kick = root.join("moved/a/Σkick.wav");
-    std::fs::rename(&kick, &moved_kick).unwrap();
-    std::fs::copy(&snare, root.join("moved/b/snare.wav")).unwrap();
-    std::fs::rename(&snare, root.join("moved/a/snare.wav")).unwrap();
-    std::fs::remove_file(&hat).unwrap();
-    // These names fold together in the general catalog, but the project's relink
-    // rule only ignores ASCII case. Earlier paths must not exhaust the offer.
-    for index in 0..hex_library::catalog::MAX_CANDIDATES {
-        let earlier = root.join(format!("moved/00-{index:02}"));
-        std::fs::create_dir(&earlier).unwrap();
-        wav(&earlier.join("σkick.wav"), 64);
+    for path in [&kick, &snare, &hat] {
+        std::fs::remove_file(path).unwrap();
     }
-    let catalog =
-        hex_library::catalog::scan_samples(std::slice::from_ref(&root.join("moved"))).catalog;
-    let until = Instant::now() + std::time::Duration::from_secs(30);
-    while !editor.update(&mut visual, |view, _| {
-        view.test_replace_sample_catalog(catalog.clone())
-    }) {
-        visual.run_until_parked();
-        assert!(Instant::now() < until, "sample catalog did not settle");
-        std::thread::yield_now();
-    }
-
+    assert!(gate.reached.load(Ordering::Acquire));
     editor.update(&mut visual, |view, cx| {
         view.choose_project(song.clone(), DocumentAudioMode::Resident);
         cx.notify();
@@ -233,6 +226,19 @@ fn sample_catalog_matches_are_offered_then_relinked_all_at_once(cx: &mut TestApp
     }
     editor.read_with(&visual, |view, _| {
         let panel = view.settings.missing_media.as_ref().unwrap();
+        let offer = panel.catalog.as_ref().unwrap();
+        assert!(offer.partial);
+        assert_eq!(offer.counts(&panel.rows), (0, 0));
+    });
+    gate.release();
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert!(!view.sample_catalog_snapshot().1, "scan did not settle");
+        let panel = view.settings.missing_media.as_ref().unwrap();
+        assert!(
+            !panel.catalog.as_ref().unwrap().partial,
+            "settled scan left a partial relink offer"
+        );
         assert_eq!(panel.rows.len(), 3);
         // Offered, not applied.
         assert!(
