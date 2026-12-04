@@ -136,6 +136,7 @@ impl EditorView {
                 | Request::CreateRetainedNativeSource { .. }
                 | Request::RenameRetainedSource { .. }
                 | Request::ChangeProjectSampleRate { .. }
+                | Request::InsertProjectSample { .. }
                 | Request::Import(_)
                 | Request::ImportAudioBatch { .. }
                 | Request::ImportToTrack { .. }
