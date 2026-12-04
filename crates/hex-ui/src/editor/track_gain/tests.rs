@@ -1797,7 +1797,9 @@ fn lower_header_controls_keep_their_actions_without_selecting_background_track(
 }
 
 #[gpui::test]
-fn compact_resize_refuses_to_hide_an_unfinished_header_gain_draft(cx: &mut TestAppContext) {
+fn compact_resize_reverts_invalid_header_gain_draft_on_blur_without_committing(
+    cx: &mut TestAppContext,
+) {
     let (_browser, mut visual, editor, [track, _]) = actor_fixture(cx);
     let original = editor.read_with(&visual, |view, _| {
         view.state.as_ref().unwrap().project.clone()
@@ -1807,27 +1809,6 @@ fn compact_resize_refuses_to_hide_an_unfinished_header_gain_draft(cx: &mut TestA
     visual.simulate_click(field, Modifiers::default());
     visual.simulate_input("+100 db");
     let handle = bounds(&mut visual, "track-height-resize", track).center();
-    let original_height = bounds(&mut visual, "arrangement-track-header", track)
-        .size
-        .height;
-    drag(&mut visual, handle, point(handle.x, px(0.0)));
-    assert_eq!(
-        bounds(&mut visual, "arrangement-track-header", track)
-            .size
-            .height,
-        original_height
-    );
-    assert!(
-        visual.debug_bounds(selector).is_some(),
-        "draft remains visible and recoverable"
-    );
-    editor.read_with(&visual, |view, cx| {
-        assert!(view.track_gain_controls.has_pending_draft(cx));
-        assert_eq!(view.state.as_ref().unwrap().project, original);
-        assert_eq!(view.worker_requests_pending, 0);
-    });
-    visual.simulate_keystrokes("escape");
-    let handle = bounds(&mut visual, "track-height-resize", track).center();
     drag(&mut visual, handle, point(handle.x, px(0.0)));
     assert_eq!(
         bounds(&mut visual, "arrangement-track-header", track)
@@ -1836,6 +1817,11 @@ fn compact_resize_refuses_to_hide_an_unfinished_header_gain_draft(cx: &mut TestA
         px(22.0)
     );
     assert!(visual.debug_bounds(selector).is_none());
+    editor.read_with(&visual, |view, cx| {
+        assert!(!view.track_gain_controls.has_pending_draft(cx));
+        assert_eq!(view.state.as_ref().unwrap().project, original);
+        assert_eq!(view.worker_requests_pending, 0);
+    });
 }
 
 // Compare completed scene fragments rather than only the final model. These
@@ -2185,8 +2171,17 @@ fn console_selected_group_uses_shared_gain_gesture_and_meter(cx: &mut TestAppCon
 }
 
 #[gpui::test]
-fn console_gain_draft_stays_visible_when_selection_changes(cx: &mut TestAppContext) {
+fn console_invalid_gain_draft_reverts_cleanly_when_selection_changes(cx: &mut TestAppContext) {
     let (_browser, mut visual, editor, [track, other]) = actor_fixture(cx);
+    let original_gain = editor.read_with(cx, |view, _| {
+        view.state
+            .as_ref()
+            .unwrap()
+            .project
+            .track(track)
+            .unwrap()
+            .gain()
+    });
     editor.update(cx, |view, cx| {
         view.set_mode(super::super::EditorMode::Session);
         view.selected_track = Some(track);
@@ -2210,42 +2205,30 @@ fn console_gain_draft_stays_visible_when_selection_changes(cx: &mut TestAppConte
     visual.run_until_parked();
     editor.read_with(cx, |view, cx| {
         assert_eq!(view.selected_track, Some(other));
+        let control = view
+            .track_gain_controls
+            .bindings
+            .get(&track)
+            .unwrap()
+            .entity
+            .read(cx);
         assert!(
-            view.track_gain_controls
-                .bindings
-                .get(&track)
+            !control.is_editing(),
+            "blurring to another track reverts an invalid gain draft"
+        );
+        assert_eq!(control.value() as f32, original_gain);
+        assert_eq!(
+            view.state
+                .as_ref()
                 .unwrap()
-                .entity
-                .read(cx)
-                .is_editing()
+                .project
+                .track(track)
+                .unwrap()
+                .gain(),
+            original_gain
         );
     });
-    assert!(
-        visual.debug_bounds(field_id).is_some(),
-        "the old track's draft must stay visible"
-    );
-    assert!(
-        visual.debug_bounds("console-track-gain-owner").is_none(),
-        "the original column retains the draft without a duplicate footer"
-    );
-    let field = visual.debug_bounds(field_id).unwrap().center();
-    visual.simulate_mouse_down(field, MouseButton::Left, Modifiers::default());
-    visual.simulate_mouse_up(field, MouseButton::Left, Modifiers::default());
-    visual.simulate_keystrokes("escape");
-    visual.run_until_parked();
-    editor.read_with(cx, |view, cx| {
-        assert!(
-            !view
-                .track_gain_controls
-                .bindings
-                .get(&track)
-                .unwrap()
-                .entity
-                .read(cx)
-                .is_editing(),
-            "escape cancels the draft while retaining the column's control"
-        );
-    });
+    assert!(visual.debug_bounds("console-track-gain-owner").is_none());
     assert!(
         visual
             .debug_bounds(Box::leak(
@@ -3170,6 +3153,141 @@ fn clip_duplicate_then_immediate_volume_drag_succeeds_without_refusal_banner(
             "track volume drag must commit cleanly ({} -> {})",
             initial_gain,
             track.gain()
+        );
+    });
+}
+
+#[gpui::test]
+fn track_gain_double_click_resets_to_settings_default_and_strict_text_reverts_on_blur(
+    cx: &mut TestAppContext,
+) {
+    let (_browser, mut visual, editor, [track, _]) = actor_fixture(cx);
+    let custom_default_a = 0.5_f32; // ~ -6.0 dB
+    let custom_default_b = 0.251_188_64_f32; // -12.0 dB
+    editor.update(cx, |view, cx| {
+        view.settings
+            .track_defaults
+            .set_test_state(custom_default_a, false, true);
+        cx.notify();
+    });
+    visual.run_until_parked();
+
+    let field_selector =
+        Box::leak(format!("track-volume-{}-value", track.value()).into_boxed_str());
+    let field = visual.debug_bounds(field_selector).unwrap().center();
+    // Double-clicking the Arrangement track volume slider resets to settings default (`custom_default_a`).
+    for click_count in [1, 2] {
+        visual.simulate_event(gpui::MouseDownEvent {
+            position: field,
+            button: MouseButton::Left,
+            modifiers: Modifiers::default(),
+            click_count,
+            first_mouse: false,
+        });
+        visual.simulate_event(gpui::MouseUpEvent {
+            position: field,
+            button: MouseButton::Left,
+            modifiers: Modifiers::default(),
+            click_count,
+        });
+    }
+    pump(&editor, cx, |view| {
+        view.worker_requests_pending == 0
+            && view.device_panel.gesture.snapshot().is_none()
+            && (view
+                .state
+                .as_ref()
+                .unwrap()
+                .project
+                .track(track)
+                .unwrap()
+                .gain()
+                - custom_default_a)
+                .abs()
+                < 1e-6
+    });
+    editor.read_with(cx, |view, cx| {
+        assert!(!view.track_gain_controls.has_pending_draft(cx));
+    });
+
+    // Updating the settings default and double-clicking the Console fader rail resets to the new default.
+    editor.update(cx, |view, cx| {
+        view.settings
+            .track_defaults
+            .set_test_state(custom_default_b, false, true);
+        view.set_mode(super::super::EditorMode::Session);
+        view.selected_track = Some(track);
+        cx.notify();
+    });
+    visual.run_until_parked();
+    let fader_selector =
+        Box::leak(format!("track-volume-{}-slider", track.value()).into_boxed_str());
+    let fader = visual.debug_bounds(fader_selector).unwrap().center();
+    visual.simulate_event(gpui::MouseDownEvent {
+        position: fader,
+        button: MouseButton::Left,
+        modifiers: Modifiers::default(),
+        click_count: 2,
+        first_mouse: false,
+    });
+    visual.simulate_event(gpui::MouseUpEvent {
+        position: fader,
+        button: MouseButton::Left,
+        modifiers: Modifiers::default(),
+        click_count: 2,
+    });
+    pump(&editor, cx, |view| {
+        view.worker_requests_pending == 0
+            && view.device_panel.gesture.snapshot().is_none()
+            && (view
+                .state
+                .as_ref()
+                .unwrap()
+                .project
+                .track(track)
+                .unwrap()
+                .gain()
+                - custom_default_b)
+                .abs()
+                < 1e-6
+    });
+
+    // Invalid characters are hard-ignored, and out-of-range drafts revert cleanly on blur.
+    let console_field = visual.debug_bounds(field_selector).unwrap().center();
+    visual.simulate_click(console_field, Modifiers::default());
+    let before = editor.read_with(cx, |view, cx| {
+        view.track_gain_controls.bindings[&track]
+            .entity
+            .read(cx)
+            .display_text()
+            .to_owned()
+    });
+    visual.simulate_input("xyz");
+    editor.read_with(cx, |view, cx| {
+        let control = view.track_gain_controls.bindings[&track].entity.read(cx);
+        assert_eq!(control.display_text(), before);
+        assert!(control.is_editing());
+    });
+    visual.simulate_input("+100 db");
+    let status_bar = visual.debug_bounds("editor-status-bar").unwrap().center();
+    visual.simulate_click(status_bar, Modifiers::default());
+    visual.run_until_parked();
+    editor.read_with(cx, |view, cx| {
+        let control = view.track_gain_controls.bindings[&track].entity.read(cx);
+        assert!(!control.is_editing());
+        assert_eq!(control.display_text(), before);
+        assert!(
+            (view
+                .state
+                .as_ref()
+                .unwrap()
+                .project
+                .track(track)
+                .unwrap()
+                .gain()
+                - custom_default_b)
+                .abs()
+                < 1e-6
         );
     });
 }

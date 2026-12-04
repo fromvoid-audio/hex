@@ -50,18 +50,29 @@ impl NumericControl {
             self.invalid_text = true;
             return None;
         }
-        let changed = !selected.is_empty() || !new_text.is_empty();
+        let replacement = if new_text.contains(['\n', '\r']) {
+            std::borrow::Cow::Owned(new_text.replace(['\n', '\r'], " "))
+        } else {
+            std::borrow::Cow::Borrowed(new_text)
+        };
+        if self.strict_numeric_text && !self.deferred_text_enabled() && !replacement.is_empty() {
+            let mut candidate = String::with_capacity(
+                self.text.len().saturating_sub(selected.len()) + replacement.len(),
+            );
+            candidate.push_str(&self.text[..range.start]);
+            candidate.push_str(&replacement);
+            candidate.push_str(&self.text[range.end..]);
+            if !self.spec.is_valid_draft_prefix(&candidate) {
+                return None;
+            }
+        }
+        let changed = !selected.is_empty() || !replacement.is_empty();
         if changed {
             self.invalidate_pending_text();
         }
         self.text_modified |= changed;
-        let inserted = range.start..range.start + new_text.len();
-        if new_text.contains(['\n', '\r']) {
-            self.text
-                .replace_range(range, &new_text.replace(['\n', '\r'], " "));
-        } else {
-            self.text.replace_range(range, new_text);
-        }
+        let inserted = range.start..range.start + replacement.len();
+        self.text.replace_range(range, &replacement);
         self.reversed = false;
         self.invalid_text = false;
         Some(inserted)

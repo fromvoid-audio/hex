@@ -1,6 +1,7 @@
 //! Bounded independent project layers, owned by the existing analyzer worker.
 
 mod capture;
+mod insight;
 mod selection;
 #[cfg(test)]
 mod tests;
@@ -24,6 +25,10 @@ pub const PROJECT_FAST_ANALYSIS_INTERVAL: Duration = Duration::from_nanos(16_666
 pub const PROJECT_DISPLAY_STALE_AFTER: Duration = Duration::from_millis(400);
 
 pub(crate) use capture::{ProjectCapture, ProjectReader};
+pub use insight::{
+    MAIN_STEREO_SCOPE_POINTS, MAIN_WAVEFORM_COLUMNS, MAIN_WAVEFORM_COLUMNS_PER_SEC, MainInsight,
+    MainWaveformColumn,
+};
 pub(crate) use selection::ProjectSelectionMailbox;
 pub use selection::{ProjectSelection, PublishedProjectSpectrum};
 pub(super) use worker::constructor_storage_quote;

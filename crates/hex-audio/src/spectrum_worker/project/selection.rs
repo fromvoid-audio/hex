@@ -1,7 +1,9 @@
 //! Project spectrum selection payload, atomic mailbox, and published frame slice.
 
 use super::super::{ANALYSIS_INTERVAL, DISPLAY_STALE_AFTER, SpectrumFrame};
-use super::{MAX_PROJECT_TRACKS, PROJECT_DISPLAY_STALE_AFTER, PROJECT_FAST_ANALYSIS_INTERVAL};
+use super::{
+    MAX_PROJECT_TRACKS, MainInsight, PROJECT_DISPLAY_STALE_AFTER, PROJECT_FAST_ANALYSIS_INTERVAL,
+};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering::SeqCst};
 use std::time::{Duration, Instant};
@@ -222,6 +224,8 @@ pub struct PublishedProjectSpectrum {
     /// Shared immutable slice sized to `selection.layer_count()` when produced
     /// by the worker, so steady-state reader clones never copy frame payloads.
     pub frames: Arc<[SpectrumFrame]>,
+    /// Shared immutable Main multiband waveform history and stereo field snapshot.
+    pub main_insight: Arc<MainInsight>,
 }
 impl PublishedProjectSpectrum {
     /// Master first, followed by one independent layer per sorted selected ID.

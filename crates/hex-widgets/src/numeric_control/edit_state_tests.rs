@@ -355,3 +355,180 @@ fn edit_state_handle_does_not_keep_the_control_alive(cx: &mut TestAppContext) {
         "the handle does not retain the control"
     );
 }
+
+#[gpui::test]
+fn strict_numeric_field_ignores_invalid_chars_reverts_on_blur_and_resets_to_updated_default(
+    cx: &mut TestAppContext,
+) {
+    cx.update(bind_numeric_control_keys);
+    let spec = NumericSpec::new(
+        0.0,
+        2.0,
+        0.25,
+        crate::NumericScale::LinearAmplitudeDecibels,
+        1,
+        Some("db"),
+    )
+    .unwrap();
+    let control = cx.new(|cx| {
+        NumericControl::from_config(
+            cx,
+            NumericControlConfig::new(
+                "strict-gain",
+                "track volume",
+                NumericControlPresentation::FilledSlider,
+                spec,
+                1.0,
+                crate::tests::STYLE,
+            )
+            .unwrap()
+            .with_double_click_reset()
+            .with_strict_numeric_text()
+            .with_revert_invalid_on_blur(),
+        )
+    });
+    let events = Rc::new(RefCell::new(Vec::<NumericControlEvent>::new()));
+    let observed = Rc::clone(&events);
+    let _subscription = cx.update(|cx| {
+        cx.subscribe(&control, move |_, event: &NumericControlEvent, _| {
+            observed.borrow_mut().push(event.clone());
+        })
+    });
+    struct Host {
+        control: Entity<NumericControl>,
+    }
+    impl Render for Host {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .gap_4()
+                .child(div().w(px(100.0)).h(px(18.0)).child(self.control.clone()))
+                .child(
+                    div()
+                        .debug_selector(|| "outside-target".into())
+                        .w(px(100.0))
+                        .h(px(40.0)),
+                )
+        }
+    }
+    let handle = cx.add_window(|_, _| Host {
+        control: control.clone(),
+    });
+    let mut visual = VisualTestContext::from_window(*handle, cx);
+    visual.run_until_parked();
+
+    let field = visual.debug_bounds("strict-gain-value").unwrap().center();
+    let outside = visual.debug_bounds("outside-target").unwrap().center();
+
+    // Double-clicking an untouched gain field resets it to spec.default() (0.25).
+    for click_count in [1, 2] {
+        visual.simulate_event(gpui::MouseDownEvent {
+            position: field,
+            button: MouseButton::Left,
+            modifiers: Modifiers::default(),
+            click_count,
+            first_mouse: false,
+        });
+        visual.simulate_event(gpui::MouseUpEvent {
+            position: field,
+            button: MouseButton::Left,
+            modifiers: Modifiers::default(),
+            click_count,
+        });
+    }
+    visual.run_until_parked();
+    control.read_with(cx, |c, _| {
+        assert!(!c.is_editing());
+        assert_eq!(c.value(), 0.25);
+    });
+    assert_eq!(
+        events.borrow().iter().map(|e| e.phase).collect::<Vec<_>>(),
+        [
+            NumericEventPhase::Begin,
+            NumericEventPhase::Change,
+            NumericEventPhase::Commit
+        ]
+    );
+
+    // Updating the control's default (e.g. from Settings) changes the double-click reset target.
+    events.borrow_mut().clear();
+    control.update(cx, |c, cx| {
+        c.set_default(0.5, cx).unwrap();
+    });
+    for click_count in [1, 2] {
+        visual.simulate_event(gpui::MouseDownEvent {
+            position: field,
+            button: MouseButton::Left,
+            modifiers: Modifiers::default(),
+            click_count,
+            first_mouse: false,
+        });
+        visual.simulate_event(gpui::MouseUpEvent {
+            position: field,
+            button: MouseButton::Left,
+            modifiers: Modifiers::default(),
+            click_count,
+        });
+    }
+    visual.run_until_parked();
+    assert_eq!(control.read_with(cx, |c, _| c.value()), 0.5);
+
+    // Definite invalid characters are hard-ignored without altering the draft or setting invalid_text.
+    events.borrow_mut().clear();
+    visual.simulate_click(field, Modifiers::default());
+    let before = control.read_with(cx, |c, _| c.display_text().to_owned());
+    for bad in ["a", "x", "b", "d", "!", "invalid", "🎹"] {
+        visual.simulate_input(bad);
+        control.read_with(cx, |c, _| {
+            assert_eq!(c.display_text(), before, "input {bad:?} must be ignored");
+            assert!(!c.invalid_text);
+            assert!(c.is_editing());
+        });
+    }
+
+    // Valid prefix characters work (`-6 db`), and stray letters afterward are ignored.
+    visual.simulate_input("-6");
+    visual.simulate_input("z");
+    assert_eq!(
+        control.read_with(cx, |c, _| c.display_text().to_owned()),
+        "-6"
+    );
+    visual.simulate_input(" db");
+    visual.simulate_input("q");
+    assert_eq!(
+        control.read_with(cx, |c, _| c.display_text().to_owned()),
+        "-6 db"
+    );
+
+    // Out-of-range or incomplete draft reverts cleanly to the canonical value on blur.
+    visual.simulate_keystrokes("cmd-a");
+    visual.simulate_input("+100 db");
+    visual.simulate_keystrokes("enter");
+    control.read_with(cx, |c, _| {
+        assert!(c.is_editing());
+        assert!(c.invalid_text);
+        assert_eq!(c.value(), 0.5);
+    });
+    visual.simulate_click(outside, Modifiers::default());
+    visual.run_until_parked();
+    control.read_with(cx, |c, _| {
+        assert!(!c.is_editing(), "blur must exit edit mode on invalid draft");
+        assert!(!c.invalid_text);
+        assert_eq!(c.value(), 0.5);
+        assert_eq!(c.display_text(), "-6.0 db");
+    });
+    assert!(events.borrow().is_empty());
+
+    // Incomplete `-` draft also reverts cleanly on blur.
+    visual.simulate_click(field, Modifiers::default());
+    visual.simulate_input("-");
+    visual.simulate_click(outside, Modifiers::default());
+    visual.run_until_parked();
+    control.read_with(cx, |c, _| {
+        assert!(!c.is_editing());
+        assert!(!c.invalid_text);
+        assert_eq!(c.value(), 0.5);
+    });
+}

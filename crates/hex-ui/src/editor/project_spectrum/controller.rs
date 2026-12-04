@@ -111,6 +111,7 @@ impl EditorView {
         let same_result = match (&self.device_panel.project_spectrum.result, &result) {
             (Some(a), Some(b)) => {
                 Arc::ptr_eq(&a.frames, &b.frames)
+                    && Arc::ptr_eq(&a.main_insight, &b.main_insight)
                     && a.processed_at == b.processed_at
                     && a.captured_at == b.captured_at
                     && a.selection == b.selection
@@ -121,13 +122,14 @@ impl EditorView {
         };
         if !same_result || self.device_panel.project_spectrum.output_identity != output_identity {
             self.device_panel.project_spectrum.plot_cache = None;
+            self.device_panel.project_spectrum.insight_cache = None;
             if let Some(master) = result.as_ref().and_then(|r| r.frames().first()) {
                 self.update_max_peak_from(master);
             }
             self.device_panel.project_spectrum.result = result;
             self.device_panel.project_spectrum.output_identity = output_identity;
             self.device_panel.project_spectrum.tick_activity = true;
-            // Repaint ONLY the isolated spectrum canvas when already mounted,
+            // Repaint ONLY the isolated insight canvases when already mounted,
             // avoiding full-window EditorView::render() at 60 Hz!
             if self.device_panel.project_spectrum.canvas.is_some() {
                 self.sync_project_spectrum_canvas(std::time::Instant::now(), cx);
@@ -144,17 +146,122 @@ impl EditorView {
         now: std::time::Instant,
         cx: &mut Context<Self>,
     ) {
-        let Some(canvas) = self.device_panel.project_spectrum.canvas.clone() else {
-            return;
-        };
-        let (layers, legend) = self.project_spectrum_layers_and_legend(now);
-        let config = self.project_spectrum_config(legend);
         let style = theme::device_style(theme::DeviceStyleRole::Display);
-        canvas.update(cx, |view, cx| {
-            if view.sync(layers, config, style) {
-                cx.notify();
+        if let Some(canvas) = self.device_panel.project_spectrum.canvas.clone() {
+            let (layers, legend) = self.project_spectrum_layers_and_legend(now);
+            let config = self.project_spectrum_config(legend);
+            canvas.update(cx, |view, cx| {
+                if view.sync(layers, config, style) {
+                    cx.notify();
+                }
+            });
+        }
+        let has_waveform = self.device_panel.project_spectrum.waveform_canvas.is_some();
+        let has_stereo = self.device_panel.project_spectrum.stereo_canvas.is_some();
+        if has_waveform || has_stereo {
+            let (waveform_data, stereo_data) = self.project_insight_data(now);
+            if let Some(waveform) = self.device_panel.project_spectrum.waveform_canvas.clone() {
+                let palette = theme::multiband_waveform_palette();
+                waveform.update(cx, |view, cx| {
+                    if view.sync(waveform_data, palette, style) {
+                        cx.notify();
+                    }
+                });
             }
+            if let Some(stereo) = self.device_panel.project_spectrum.stereo_canvas.clone() {
+                let colors = theme::meter_colors();
+                stereo.update(cx, |view, cx| {
+                    if view.sync(stereo_data, colors, style) {
+                        cx.notify();
+                    }
+                });
+            }
+        }
+    }
+
+    pub(super) fn project_insight_data(
+        &mut self,
+        now: std::time::Instant,
+    ) -> (MultibandWaveformData, StereoMeterData) {
+        let empty = || {
+            (
+                MultibandWaveformData {
+                    columns: Arc::from([]),
+                    capacity: MAIN_WAVEFORM_COLUMNS,
+                    label: Some(theme::text("main")),
+                },
+                StereoMeterData::default(),
+            )
+        };
+        if self.device_panel.project_spectrum.output_identity
+            != self
+                .audio
+                .as_ref()
+                .and_then(|a| a.control.output_identity())
+            || !self.device_panel.project_spectrum.expanded
+        {
+            return empty();
+        }
+        let ids = self.project_spectrum_ids();
+        let frozen = self.device_panel.project_spectrum.options.frozen;
+        let Some(result) = self
+            .device_panel
+            .project_spectrum
+            .result
+            .as_ref()
+            .filter(|r| {
+                r.selection.generation == self.project_generation
+                    && r.selection.tracks() == ids
+                    && (frozen || r.is_fresh_at(now))
+            })
+        else {
+            return empty();
+        };
+        let Some(state) = self.state.as_ref() else {
+            return empty();
+        };
+        if result.selection.sample_rate_hz != state.project.sample_rate() {
+            return empty();
+        }
+        let source_ptr = Arc::as_ptr(&result.main_insight);
+        if let Some(cache) = self.device_panel.project_spectrum.insight_cache.as_ref()
+            && cache.source_ptr == source_ptr
+        {
+            return (cache.waveform.clone(), cache.stereo.clone());
+        }
+        let insight = &result.main_insight;
+        let columns: Arc<[MultibandWaveformSample]> = insight
+            .waveform_columns()
+            .iter()
+            .map(|c| MultibandWaveformSample {
+                peak_l: c.peak_l,
+                peak_r: c.peak_r,
+                rms: c.rms,
+                low: c.low,
+                mid: c.mid,
+                high: c.high,
+            })
+            .collect();
+        let waveform = MultibandWaveformData {
+            columns,
+            capacity: MAIN_WAVEFORM_COLUMNS,
+            label: Some(theme::text("main")),
+        };
+        let stereo = StereoMeterData {
+            scope_points: Arc::from(insight.scope()),
+            correlation: insight.correlation,
+            balance: insight.balance,
+            peak_l: insight.peak_l,
+            peak_r: insight.peak_r,
+            rms_l: insight.rms_l,
+            rms_r: insight.rms_r,
+        };
+        self.device_panel.project_spectrum.insight_cache = Some(InsightCache {
+            source_ptr,
+            waveform: waveform.clone(),
+            stereo: stereo.clone(),
         });
+        (waveform, stereo)
     }
 
     fn notify_project_spectrum_options(&mut self, cx: &mut Context<Self>) {

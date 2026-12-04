@@ -209,6 +209,14 @@ impl NumericSpec {
     pub const fn default(&self) -> f64 {
         self.default
     }
+    /// Update the reset/default value within this spec's validated domain.
+    pub fn set_default(&mut self, default: f64) -> Result<(), NumericError> {
+        let default = self
+            .validate(default)
+            .map_err(|_| NumericError::InvalidDefault)?;
+        self.default = default;
+        Ok(())
+    }
     pub const fn scale(&self) -> NumericScale {
         self.scale
     }
@@ -465,7 +473,11 @@ impl NumericSpec {
     }
 
     fn parse_amplitude_decibels(&self, text: &str) -> Result<f64, NumericError> {
-        let numeric = text.strip_suffix("db").map(str::trim_end).unwrap_or(text);
+        let lower = text.to_ascii_lowercase();
+        let numeric = lower
+            .strip_suffix("db")
+            .map(str::trim_end)
+            .unwrap_or(lower.as_str());
         if numeric == "-inf" {
             return if self.min == 0.0 {
                 Ok(0.0)
@@ -514,6 +526,145 @@ impl NumericSpec {
         self.validate(amplitude)
             .map_err(|_| NumericError::InvalidText)
     }
+
+    /// Return whether `text` is a syntactically plausible in-progress draft
+    /// for this numeric spec, used when strict character filtering is enabled.
+    pub fn is_valid_draft_prefix(&self, text: &str) -> bool {
+        if self.parser.is_some() {
+            return true;
+        }
+        match self.scale {
+            NumericScale::LinearAmplitudeDecibels => {
+                is_valid_db_draft_prefix(text, self.min == 0.0)
+            }
+            _ => is_valid_standard_numeric_prefix(
+                text,
+                self.min < 0.0,
+                !self.integer_values(),
+                self.unit.as_deref(),
+            ),
+        }
+    }
+}
+
+fn is_valid_db_draft_prefix(text: &str, allow_neg_inf: bool) -> bool {
+    let s = text.trim_start_matches(' ');
+    if s.is_empty() {
+        return true;
+    }
+    let bytes = s.as_bytes();
+    let mut idx = 0;
+    let mut negative = false;
+    if matches!(bytes[idx], b'+' | b'-') {
+        negative = bytes[idx] == b'-';
+        idx += 1;
+        if idx == bytes.len() {
+            return true;
+        }
+    }
+    if negative && allow_neg_inf && bytes[idx].eq_ignore_ascii_case(&b'i') {
+        const INF: &[u8] = b"inf";
+        let mut matched = 0;
+        while idx < bytes.len() && matched < INF.len() {
+            if !bytes[idx].eq_ignore_ascii_case(&INF[matched]) {
+                return false;
+            }
+            idx += 1;
+            matched += 1;
+        }
+        if idx == bytes.len() {
+            return true;
+        }
+        if matched < INF.len() {
+            return false;
+        }
+        return is_valid_unit_suffix_prefix(&s[idx..], "db");
+    }
+    let mut saw_digit = false;
+    let mut saw_dot = false;
+    while idx < bytes.len() {
+        match bytes[idx] {
+            b'0'..=b'9' => {
+                saw_digit = true;
+                idx += 1;
+            }
+            b'.' if !saw_dot => {
+                saw_dot = true;
+                idx += 1;
+            }
+            _ => break,
+        }
+    }
+    if idx == bytes.len() {
+        return true;
+    }
+    if !saw_digit {
+        return false;
+    }
+    is_valid_unit_suffix_prefix(&s[idx..], "db")
+}
+
+fn is_valid_standard_numeric_prefix(
+    text: &str,
+    allow_negative: bool,
+    allow_decimal: bool,
+    unit: Option<&str>,
+) -> bool {
+    let s = text.trim_start_matches(' ');
+    if s.is_empty() {
+        return true;
+    }
+    let bytes = s.as_bytes();
+    let mut idx = 0;
+    if bytes[idx] == b'+' || (allow_negative && bytes[idx] == b'-') {
+        idx += 1;
+        if idx == bytes.len() {
+            return true;
+        }
+    }
+    let mut saw_digit = false;
+    let mut saw_dot = false;
+    while idx < bytes.len() {
+        match bytes[idx] {
+            b'0'..=b'9' => {
+                saw_digit = true;
+                idx += 1;
+            }
+            b'.' if allow_decimal && !saw_dot => {
+                saw_dot = true;
+                idx += 1;
+            }
+            _ => break,
+        }
+    }
+    if idx == bytes.len() {
+        return true;
+    }
+    if !saw_digit {
+        return false;
+    }
+    match unit.filter(|u| !u.is_empty()) {
+        Some(unit) => is_valid_unit_suffix_prefix(&s[idx..], unit),
+        None => s[idx..].bytes().all(|b| b == b' '),
+    }
+}
+
+fn is_valid_unit_suffix_prefix(rest: &str, unit: &str) -> bool {
+    let rest = rest.trim_start_matches(' ');
+    if rest.is_empty() {
+        return true;
+    }
+    let trimmed = rest.trim_end_matches(' ');
+    if trimmed.len() > unit.len() || !trimmed.is_ascii() {
+        return false;
+    }
+    if trimmed.len() < rest.len() && trimmed.len() < unit.len() {
+        return false;
+    }
+    unit.as_bytes()[..trimmed.len()]
+        .iter()
+        .zip(trimmed.as_bytes())
+        .all(|(expected, actual)| expected.eq_ignore_ascii_case(actual))
 }
 
 fn amplitude_to_normalized(value: f64, min: f64, max: f64) -> f64 {

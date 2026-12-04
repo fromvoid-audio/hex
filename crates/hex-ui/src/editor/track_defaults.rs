@@ -74,6 +74,10 @@ impl State {
         self.writable = writable;
     }
 
+    pub(super) fn committed_gain(&self) -> f32 {
+        self.committed.gain()
+    }
+
     pub(super) fn captured_gain(&self) -> Result<f32, &'static str> {
         if self.loading {
             return Err("track defaults are loading · retry shortly");
@@ -388,7 +392,10 @@ impl EditorView {
                 let control = cx.new(|cx| {
                     NumericControl::from_config(
                         cx,
-                        config.with_presentation(NumericControlPresentation::FilledSlider),
+                        config
+                            .with_presentation(NumericControlPresentation::FilledSlider)
+                            .with_strict_numeric_text()
+                            .with_revert_invalid_on_blur(),
                     )
                 });
                 let subscription =

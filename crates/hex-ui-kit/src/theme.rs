@@ -53,6 +53,24 @@ pub fn meter_colors() -> hex_widgets::MeterColors {
     }
 }
 
+/// Three-band waveform palette (Low / Mid / High) adapted to dark or light display surfaces.
+pub fn multiband_waveform_palette() -> hex_widgets::MultibandWaveformPalette {
+    let surface = device_style(DeviceStyleRole::Display).background;
+    let light_surface = contrast_ratio(surface, 0x000000) > contrast_ratio(surface, 0xffffff);
+    let (low, mid, high) = if light_surface {
+        (0xc93a3a, 0x1a8f63, 0x2668c9)
+    } else {
+        (0xf0625d, 0x4cd49a, 0x61adff)
+    };
+    hex_widgets::MultibandWaveformPalette {
+        low,
+        mid,
+        high,
+        neutral: color(PaletteRole::Muted),
+        clipping: meter_colors().clipping,
+    }
+}
+
 /// Quiet track/Return signal wells, separate from editable gain controls.
 /// The live signal stays desaturated blue through the meter's +6 dB headroom.
 pub fn track_meter_style() -> hex_widgets::ControlStyle {

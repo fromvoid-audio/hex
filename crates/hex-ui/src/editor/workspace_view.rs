@@ -95,20 +95,18 @@ impl EditorView {
         let workspace_content = div()
             .flex_1()
             .min_h_0()
+            .min_w_0()
             .flex()
             .flex_col()
-            .child(content)
-            .child(spectrum_gutter)
             .child(main)
             .children(detail_gutter)
             .child(clip_view)
             .child(self.mixer_strip(cx, console))
             .child(self.routing_controls(cx));
-        div()
+        let lower_row = div()
             .flex_1()
             .min_h_0()
             .flex()
-            .bg(rgb(theme::workspace_gutter_fill()))
             .child(
                 self.browser_view(window, cx)
                     .debug_selector(|| "resize-browser-hit-region".to_owned())
@@ -121,7 +119,16 @@ impl EditorView {
                     })),
             )
             .child(self.browser_outer_resize_gutter(window, cx))
-            .child(workspace_content.flex_1().min_w_0())
+            .child(workspace_content);
+        div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .bg(rgb(theme::workspace_gutter_fill()))
+            .child(content)
+            .child(spectrum_gutter)
+            .child(lower_row)
     }
 
     pub(super) fn workspace_view_name(&self) -> &'static str {

@@ -283,6 +283,9 @@ pub struct NumericControlConfig {
     command_fine_steps: bool,
     value_drag_steps: bool,
     slider_center_mark: bool,
+    reset_on_value_double_click: bool,
+    strict_numeric_text: bool,
+    revert_invalid_on_blur: bool,
 }
 
 impl NumericControlConfig {
@@ -311,6 +314,9 @@ impl NumericControlConfig {
             command_fine_steps: false,
             value_drag_steps: false,
             slider_center_mark: true,
+            reset_on_value_double_click: false,
+            strict_numeric_text: false,
+            revert_invalid_on_blur: false,
         })
     }
 
@@ -349,6 +355,27 @@ impl NumericControlConfig {
     pub fn with_presentation(mut self, presentation: NumericControlPresentation) -> Self {
         self.kind = presentation.kind();
         self.appearance = presentation.appearance();
+        self
+    }
+
+    /// Reset to `spec.default()` on double-clicking the readout/slider while
+    /// untouched, while keeping text-selection double-click after typing.
+    pub fn with_double_click_reset(mut self) -> Self {
+        self.reset_on_value_double_click = true;
+        self
+    }
+
+    /// Hard-ignore typed or pasted input that cannot form a valid numeric draft
+    /// prefix for this control's `NumericSpec`. Deletions remain unrestricted.
+    pub fn with_strict_numeric_text(mut self) -> Self {
+        self.strict_numeric_text = true;
+        self
+    }
+
+    /// Revert invalid or provisional text drafts back to the canonical value
+    /// when the control loses focus or receives a click outside its bounds.
+    pub fn with_revert_invalid_on_blur(mut self) -> Self {
+        self.revert_invalid_on_blur = true;
         self
     }
 }
