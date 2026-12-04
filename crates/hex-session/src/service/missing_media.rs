@@ -126,6 +126,14 @@ pub fn missing_media_report(source: &ProjectSource) -> Result<Vec<MissingMedia>,
     report_for(&project, &base)
 }
 
+/// A missing component or a non-directory ancestor both rule out the saved file.
+pub(super) fn path_is_absent(error: &std::io::Error) -> bool {
+    matches!(
+        error.kind(),
+        std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+    )
+}
+
 pub(super) fn report_for(project: &Project, base: &Path) -> Result<Vec<MissingMedia>, String> {
     let mut missing = Vec::new();
     for asset in project.assets() {
@@ -135,17 +143,15 @@ pub(super) fn report_for(project: &Project, base: &Path) -> Result<Vec<MissingMe
             base.join(asset.path())
         };
         match std::fs::metadata(&path) {
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                missing.push(MissingMedia {
-                    asset: asset.id(),
-                    expected_path: path,
-                    source_frames: asset.source_frames(),
-                    source_sample_rate: asset.source_sample_rate(),
-                    device_original: asset.original_source().is_some(),
-                    usages: Vec::new(),
-                    usage_count: 0,
-                })
-            }
+            Err(error) if path_is_absent(&error) => missing.push(MissingMedia {
+                asset: asset.id(),
+                expected_path: path,
+                source_frames: asset.source_frames(),
+                source_sample_rate: asset.source_sample_rate(),
+                device_original: asset.original_source().is_some(),
+                usages: Vec::new(),
+                usage_count: 0,
+            }),
             Err(error) => {
                 return Err(format!(
                     "{}: {error}",

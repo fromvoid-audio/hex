@@ -92,7 +92,7 @@ pub(in crate::service) fn open_source_with_limits(
     // Validate saved sampler identity before inspecting its media. The prepare
     // boundary repeats this check because other callers enter it directly.
     let _private_sampler = validate_sampler_source_identity(&project)?;
-    project = with_missing_media_offline(project, &project_dir)?;
+    project = with_missing_media_offline(project, &project_dir, relinks)?;
     let session = prepare_project(
         current,
         history_capacity,
@@ -501,20 +501,26 @@ fn online_assets(project: &Project) -> impl Iterator<Item = &hex_project::Asset>
 /// with their clips silent; nothing is dropped and paths are kept. Missing
 /// device or Session-grid media is still refused (see
 /// [`Project::with_offline_assets`]), and an existing path that cannot be
-/// inspected is left for the loader to report.
-fn with_missing_media_offline(project: Project, base: &Path) -> Result<Project, String> {
-    let missing: Vec<_> = project
-        .assets()
-        .filter(|asset| {
-            let path = if asset.path().is_absolute() {
-                asset.path().to_path_buf()
-            } else {
-                base.join(asset.path())
-            };
-            matches!(std::fs::metadata(path), Err(error) if error.kind() == std::io::ErrorKind::NotFound)
-        })
-        .map(|asset| asset.id())
-        .collect();
+/// inspected is left for the loader to report. A supplied replacement must still
+/// exist; losing it must not commit an offline asset with the replacement path.
+fn with_missing_media_offline(
+    project: Project,
+    base: &Path,
+    relinks: &BTreeMap<hex_project::AssetId, PathBuf>,
+) -> Result<Project, String> {
+    let mut missing = Vec::new();
+    for asset in project.assets() {
+        let path = asset_media_path(base, asset);
+        if matches!(std::fs::metadata(&path), Err(error) if missing_media::path_is_absent(&error)) {
+            if relinks.contains_key(&asset.id()) {
+                return Err(format!(
+                    "located media is missing: {}",
+                    hex_storage::text::verbatim(path.display())
+                ));
+            }
+            missing.push(asset.id());
+        }
+    }
     if missing.is_empty() {
         return Ok(project);
     }
