@@ -579,6 +579,28 @@ fn moved_media_is_reported_found_and_relinked_on_open_then_saved() {
     let outcome = search(&report, &[files.0.join("new")], SearchLimits::default());
     let found = outcome.unique_match(asset).unwrap().to_path_buf();
     assert_eq!(found, moved);
+    let hidden = files.0.join("temporarily-away.wav");
+    fs::rename(&found, &hidden).unwrap();
+    service
+        .submit(Request::OpenWith {
+            source: source.clone(),
+            relinks: BTreeMap::from([(asset, found.clone())]),
+        })
+        .unwrap();
+    let refused = next(&service);
+    let reason = refused
+        .error
+        .as_deref()
+        .expect("open accepted a vanished replacement");
+    assert!(reason.contains("located media is missing"), "{reason}");
+    assert!(
+        reason.contains(&hex_storage::text::verbatim(found.display())),
+        "{reason}"
+    );
+    assert!(!refused.project_replaced);
+    assert_eq!(refused.state.project, offline.state.project);
+    assert_eq!(fs::read(&saved).unwrap(), saved_bytes);
+    fs::rename(hidden, &found).unwrap();
     let opened = run(
         &service,
         Request::OpenWith {
@@ -606,7 +628,7 @@ fn moved_media_is_reported_found_and_relinked_on_open_then_saved() {
 fn missing_media_opens_offline_keeps_clips_and_saves_original_paths() {
     let files = Files::new();
     let kick = files.wav("old/kick.wav", 48_000, 256);
-    let snare = files.wav("old/snare.wav", 48_000, 128);
+    let snare = files.wav("online/snare.wav", 48_000, 128);
     let service = Service::new(48_000, 16, 1 << 20).unwrap();
     let _ = next(&service);
     run(&service, Request::Import(kick.clone()));
@@ -644,12 +666,17 @@ fn missing_media_opens_offline_keeps_clips_and_saves_original_paths() {
 
     // Saving keeps the original path; reopening still finds it missing.
     run(&service, Request::SaveCurrent);
+    let parent = kick.parent().unwrap();
+    fs::remove_dir(parent).unwrap();
+    fs::write(parent, b"unrelated file").unwrap();
     let report = missing_media_report(&ProjectSource::Saved(saved.clone())).unwrap();
     assert_eq!(report.len(), 1);
     assert_eq!(report[0].expected_path, kick);
     let reopened = run(&service, Request::Open(saved));
     assert!(reopened.state.project.asset_offline(kick_id));
     assert_eq!(clips(&reopened.state.project), clip_count);
+    assert!(!reopened.state.project.asset_offline(snare_id));
+    assert_eq!(fs::read(parent).unwrap(), b"unrelated file");
     assert!(!kick.exists(), "opening never recreates missing media");
 }
 
