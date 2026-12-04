@@ -421,6 +421,7 @@ impl EditorView {
             degraded_count > 0 || disk_underruns > 0 || over_budget > 0 || peak_pct >= 100.0;
 
         let header = div()
+            .flex_shrink_0()
             .flex()
             .items_center()
             .justify_between()
@@ -1017,10 +1018,12 @@ impl EditorView {
             .gap(px(10.0))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+            .on_mouse_down(MouseButton::Middle, |_, _, cx| cx.stop_propagation())
             .child(header)
             .child(content)
             .child(
                 div()
+                    .flex_shrink_0()
                     .pt(px(6.0))
                     .border_t_1()
                     .border_color(rgb(border))
@@ -1033,9 +1036,9 @@ impl EditorView {
 
         Some(
             div()
+                .modal_mouse()
                 .id("cpu-profiler-backdrop")
                 .debug_selector(|| "cpu-profiler-backdrop".into())
-                .occlude()
                 .absolute()
                 .inset_0()
                 .flex()
@@ -1050,6 +1053,7 @@ impl EditorView {
                     }),
                 )
                 .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                .on_mouse_down(MouseButton::Middle, |_, _, cx| cx.stop_propagation())
                 .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
                 .child(card),
         )
