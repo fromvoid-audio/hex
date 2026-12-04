@@ -19,6 +19,141 @@ pub struct ResponseGraphNode {
     pub accent: Option<u32>,
 }
 
+/// Per-axis normalized interaction constraint for an individual graph node.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ResponseGraphAxisConstraint {
+    /// Pin the axis to the node's press-time normalized coordinate.
+    Locked,
+    /// Clamp emitted normalized coordinates to `min..=max` inside `0.0..=1.0`.
+    Range { min: f32, max: f32 },
+}
+
+impl ResponseGraphAxisConstraint {
+    pub const fn full() -> Self {
+        Self::Range { min: 0.0, max: 1.0 }
+    }
+
+    pub const fn locked() -> Self {
+        Self::Locked
+    }
+
+    pub const fn range(min: f32, max: f32) -> Self {
+        Self::Range { min, max }
+    }
+
+    pub fn validate(self) -> Result<(), &'static str> {
+        match self {
+            Self::Locked => Ok(()),
+            Self::Range { min, max } => {
+                if !min.is_finite()
+                    || !max.is_finite()
+                    || !(0.0..=1.0).contains(&min)
+                    || !(0.0..=1.0).contains(&max)
+                    || min > max
+                {
+                    return Err("invalid response graph node axis bounds");
+                }
+                Ok(())
+            }
+        }
+    }
+
+    pub fn apply(self, raw: f32, origin: f32) -> f32 {
+        match self {
+            Self::Locked => origin.clamp(0.0, 1.0),
+            Self::Range { min, max } => raw.clamp(min, max),
+        }
+    }
+}
+
+/// Opt-in per-node selection, edit admission, and normalized axis constraints.
+/// Captured per physical interaction so routine value refreshes do not restart
+/// a held gesture, while revoked/removed nodes retire cleanly once.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ResponseGraphNodePolicy {
+    pub node_id: u32,
+    pub selectable: bool,
+    pub editable: bool,
+    pub x: ResponseGraphAxisConstraint,
+    pub y: ResponseGraphAxisConstraint,
+}
+
+impl ResponseGraphNodePolicy {
+    pub const fn full(node_id: u32) -> Self {
+        Self {
+            node_id,
+            selectable: true,
+            editable: true,
+            x: ResponseGraphAxisConstraint::full(),
+            y: ResponseGraphAxisConstraint::full(),
+        }
+    }
+
+    pub const fn selectable_only(node_id: u32) -> Self {
+        Self {
+            node_id,
+            selectable: true,
+            editable: false,
+            x: ResponseGraphAxisConstraint::locked(),
+            y: ResponseGraphAxisConstraint::locked(),
+        }
+    }
+
+    pub fn validate(self) -> Result<(), &'static str> {
+        if self.editable && !self.selectable {
+            return Err("editable response graph node must be selectable");
+        }
+        self.x.validate()?;
+        self.y.validate()?;
+        Ok(())
+    }
+
+    pub(super) fn apply(
+        self,
+        raw: [f32; 2],
+        origin: [f32; 2],
+        relative_option_y: bool,
+    ) -> [f32; 2] {
+        [
+            self.x.apply(raw[0], origin[0]),
+            if relative_option_y {
+                raw[1]
+            } else {
+                self.y.apply(raw[1], origin[1])
+            },
+        ]
+    }
+}
+
+pub(super) fn validate_node_policies(
+    nodes: &[ResponseGraphNode],
+    policies: &[ResponseGraphNodePolicy],
+) -> Result<(), &'static str> {
+    if policies.len() != nodes.len() || policies.len() > MAX_NODES {
+        return Err("invalid response graph node policies");
+    }
+    let mut policy_ids = [0_u32; MAX_NODES];
+    let mut node_ids = [0_u32; MAX_NODES];
+    for (index, policy) in policies.iter().enumerate() {
+        policy.validate()?;
+        policy_ids[index] = policy.node_id;
+    }
+    for (index, node) in nodes.iter().enumerate() {
+        node_ids[index] = node.id;
+    }
+    let count = nodes.len();
+    policy_ids[..count].sort_unstable();
+    node_ids[..count].sort_unstable();
+    if policy_ids[..count]
+        .windows(2)
+        .any(|pair| pair[0] == pair[1])
+        || policy_ids[..count] != node_ids[..count]
+    {
+        return Err("invalid response graph node policies");
+    }
+    Ok(())
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ResponseGraphPhase {
     /// Owner-opted-in blank plot press at the configured click count.
@@ -195,6 +330,7 @@ pub(super) struct Drag {
     pub(super) node_origin: [f32; 2],
     pub(super) modifiers: Modifiers,
     pub(super) relative_option_y: bool,
+    pub(super) policy: Option<ResponseGraphNodePolicy>,
 }
 
 #[derive(Clone)]
@@ -218,4 +354,5 @@ pub(super) struct Press {
     pub(super) node_origin: [f32; 2],
     pub(super) modifiers: Modifiers,
     pub(super) relative_option_y: bool,
+    pub(super) policy: Option<ResponseGraphNodePolicy>,
 }

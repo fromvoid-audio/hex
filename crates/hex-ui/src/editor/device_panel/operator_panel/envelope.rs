@@ -3,8 +3,8 @@ use super::super::*;
 use super::id;
 use hex_session::device_gesture::{GestureTarget, ParameterPairValue};
 use hex_widgets::{
-    ResponseGraph, ResponseGraphEvent, ResponseGraphModel, ResponseGraphNode,
-    ResponseGraphReference,
+    ResponseGraph, ResponseGraphAxisConstraint, ResponseGraphEvent, ResponseGraphModel,
+    ResponseGraphNode, ResponseGraphNodePolicy, ResponseGraphReference,
 };
 
 const STAGE_WIDTH: f32 = 1.0 / 3.0;
@@ -144,8 +144,11 @@ pub(super) fn graph(
     let graph_entity = control.entity.clone();
     if control.model_input != Some(input) {
         let model = input.model();
+        let policies = graph_node_policies(input.values);
         let updated = graph_entity.update(cx, |graph, cx| {
-            graph.set_model(model, input.style, cx).is_ok()
+            graph
+                .set_model_with_node_policies(model, policies, input.style, cx)
+                .is_ok()
         });
         if updated {
             control.model_input = Some(input);
@@ -208,6 +211,42 @@ fn stage_seconds(width: f32, min: f32, max: f32) -> f32 {
         f64::from(min) * (fraction * (f64::from(max) / f64::from(min)).ln()).exp()
     };
     (seconds as f32).clamp(min, max)
+}
+
+fn graph_node_policies(values: [f32; 6]) -> Vec<ResponseGraphNodePolicy> {
+    let attack = values[3];
+    let x_attack = stage_width(attack, 0.0, ATTACK_LIMIT_SECONDS).clamp(0.0, 1.0);
+    let x_decay_max = (x_attack + STAGE_WIDTH).clamp(x_attack, 1.0);
+    vec![
+        ResponseGraphNodePolicy {
+            node_id: 0,
+            selectable: true,
+            editable: true,
+            x: ResponseGraphAxisConstraint::locked(),
+            y: ResponseGraphAxisConstraint::full(),
+        },
+        ResponseGraphNodePolicy {
+            node_id: 1,
+            selectable: true,
+            editable: true,
+            x: ResponseGraphAxisConstraint::range(0.0, STAGE_WIDTH),
+            y: ResponseGraphAxisConstraint::full(),
+        },
+        ResponseGraphNodePolicy {
+            node_id: 2,
+            selectable: true,
+            editable: true,
+            x: ResponseGraphAxisConstraint::range(x_attack, x_decay_max),
+            y: ResponseGraphAxisConstraint::full(),
+        },
+        ResponseGraphNodePolicy {
+            node_id: 3,
+            selectable: true,
+            editable: true,
+            x: ResponseGraphAxisConstraint::range(STAGE_WIDTH * 2.0, 1.0),
+            y: ResponseGraphAxisConstraint::locked(),
+        },
+    ]
 }
 
 fn graph_model(values: [f32; 6], selected: u32) -> ResponseGraphModel {
@@ -419,8 +458,11 @@ fn update_drag_display(
         };
         if control.model_input != Some(input) {
             let model = input.model();
+            let policies = graph_node_policies(input.values);
             if control.entity.update(cx, |graph, cx| {
-                graph.set_model(model, input.style, cx).is_ok()
+                graph
+                    .set_model_with_node_policies(model, policies, input.style, cx)
+                    .is_ok()
             }) {
                 control.model_input = Some(input);
             }
@@ -874,5 +916,33 @@ mod tests {
         assert!((decay_mid[1] - (0.3 + 0.7 * 0.00001_f32.sqrt())).abs() < 1e-6);
         assert!(model.nodes[2].selected);
         assert_eq!(model.nodes[3].position[1], 0.0);
+    }
+
+    #[test]
+    fn envelope_node_policies_lock_initial_x_release_y_and_bound_stage_ranges() {
+        let values = [0.2, 1.0, 0.3, 0.1, 0.2, 0.4];
+        let model = graph_model(values, 1);
+        let policies = graph_node_policies(values);
+        assert_eq!(policies.len(), model.nodes.len());
+        assert_eq!(policies[0].x, ResponseGraphAxisConstraint::locked());
+        assert_eq!(policies[0].y, ResponseGraphAxisConstraint::full());
+        assert_eq!(
+            policies[1].x,
+            ResponseGraphAxisConstraint::range(0.0, STAGE_WIDTH)
+        );
+        let x_attack = model.nodes[1].position[0];
+        assert_eq!(
+            policies[2].x,
+            ResponseGraphAxisConstraint::range(x_attack, (x_attack + STAGE_WIDTH).min(1.0))
+        );
+        assert_eq!(
+            policies[3].x,
+            ResponseGraphAxisConstraint::range(STAGE_WIDTH * 2.0, 1.0)
+        );
+        assert_eq!(policies[3].y, ResponseGraphAxisConstraint::locked());
+        for policy in policies {
+            assert!(policy.validate().is_ok());
+            assert!(policy.selectable && policy.editable);
+        }
     }
 }

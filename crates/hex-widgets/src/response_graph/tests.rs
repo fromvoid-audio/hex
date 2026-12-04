@@ -60,6 +60,7 @@ fn graph_drag_threshold_uses_pointer_origin_and_fine_mode_preserves_origin() {
         node_origin: [0.45, 0.55],
         modifiers: Modifiers::default(),
         relative_option_y: false,
+        policy: None,
     };
     let normal = drag_position([0.7, 0.4], drag, true);
     assert!((normal[0] - 0.65).abs() < 0.00001);
@@ -91,6 +92,7 @@ fn relative_option_y_is_explicit_bounded_and_keeps_shift_precision() {
             ..Default::default()
         },
         relative_option_y: false,
+        policy: None,
     };
     assert_eq!(drag_position([0.5, -0.5], ordinary, true), [0.5, 0.0]);
     let relative = Drag {

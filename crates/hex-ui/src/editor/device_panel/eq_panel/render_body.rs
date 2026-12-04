@@ -33,6 +33,25 @@ fn text_button(surface: Stateful<Div>) -> Stateful<Div> {
         .whitespace_nowrap()
 }
 
+/// Per-node policies for EQ bands: every displayed band remains selectable for
+/// Press/Release audition, while edit admission pauses during an in-flight
+/// creation draft without disturbing node-zero creation drags.
+fn node_policies(
+    nodes: &[hex_widgets::ResponseGraphNode],
+    editable: bool,
+) -> Vec<hex_widgets::ResponseGraphNodePolicy> {
+    nodes
+        .iter()
+        .map(|node| {
+            if editable {
+                hex_widgets::ResponseGraphNodePolicy::full(node.id)
+            } else {
+                hex_widgets::ResponseGraphNodePolicy::selectable_only(node.id)
+            }
+        })
+        .collect()
+}
+
 pub(in crate::editor::device_panel) fn render_body(
     view: &mut EditorView,
     cx: &mut Context<EditorView>,
@@ -167,6 +186,7 @@ pub(in crate::editor::device_panel) fn render_body(
     let bank = panel.bank;
     let group = panel.group.clone();
     let entity = panel.entity.clone();
+    let nodes_editable = panel.creation.is_none();
     let model = response_model(
         view,
         device,
@@ -184,6 +204,7 @@ pub(in crate::editor::device_panel) fn render_body(
         .map(|node| node.id.value())
         .collect();
     if let Some(model) = model {
+        let policies = node_policies(&model.nodes, nodes_editable);
         entity.update(cx, |graph, cx| {
             graph.set_creation_drag_enabled(true);
             graph.set_creation_hint_resolver(
@@ -194,8 +215,9 @@ pub(in crate::editor::device_panel) fn render_body(
             let _ = graph.set_analyzer_style(theme::device_analyzer_style(), cx);
             let _ = graph.set_scroll_nodes(scroll_nodes, cx);
             let _ = graph.set_relative_option_y_nodes(relative_option_y_nodes, cx);
-            let _ = graph.set_model(
+            let _ = graph.set_model_with_node_policies(
                 model,
+                policies,
                 theme::device_style(theme::DeviceStyleRole::Display),
                 cx,
             );
@@ -473,4 +495,40 @@ fn control(
     ))
     .debug_selector(move || format!("eq-control-{}-{}", device.value(), id.value()))
     .flex_shrink_0()
+}
+
+#[cfg(test)]
+mod node_policy_tests {
+    use super::*;
+
+    #[test]
+    fn eq_node_policies_preserve_audition_selectability_and_gate_edits_during_creation() {
+        let nodes = vec![
+            hex_widgets::ResponseGraphNode {
+                id: 1,
+                position: [0.3, 0.5],
+                enabled: true,
+                selected: true,
+                accent: None,
+            },
+            hex_widgets::ResponseGraphNode {
+                id: 2,
+                position: [0.7, 0.5],
+                enabled: true,
+                selected: false,
+                accent: None,
+            },
+        ];
+        let editable = node_policies(&nodes, true);
+        assert_eq!(editable.len(), 2);
+        assert!(editable.iter().all(|p| p.selectable && p.editable));
+        assert!(editable.iter().all(|p| {
+            p.x == hex_widgets::ResponseGraphAxisConstraint::full()
+                && p.y == hex_widgets::ResponseGraphAxisConstraint::full()
+        }));
+
+        let creating = node_policies(&nodes, false);
+        assert_eq!(creating.len(), 2);
+        assert!(creating.iter().all(|p| p.selectable && !p.editable));
+    }
 }
