@@ -368,6 +368,13 @@ impl CatalogLibraryAdapter {
         Ok(self.revision)
     }
 
+    fn retire_unassigned_tag(&mut self, tag: TagId, name: &str) {
+        if !self.catalog.contains_normalized_tag(name) {
+            self.tags.remove(&tag);
+            self.tag_name_to_id.remove(name);
+        }
+    }
+
     fn allocate_id(&mut self) -> u64 {
         let id = self.next_id;
         self.next_id = self.next_id.saturating_add(1);
@@ -575,7 +582,9 @@ impl LibraryBoundary for CatalogLibraryAdapter {
                         })
                         .map(|(id, _)| *id)
                         .collect();
-                    let _ = self.catalog.rename_tag(&old_name, &normalized);
+                    self.catalog
+                        .rename_tag(&old_name, &normalized)
+                        .map_err(LibraryBoundaryError::InvalidLabel)?;
                     self.tag_name_to_id.remove(&old_name);
                     self.tag_name_to_id.insert(normalized.clone(), tag);
                     if let Some(def) = self.tags.get_mut(&tag) {
@@ -685,6 +694,7 @@ impl LibraryBoundary for CatalogLibraryAdapter {
                         .ok_or(LibraryBoundaryError::UnknownTag(tag))?;
                     let changed = self.catalog.remove_tag(&path, &tag_name);
                     if changed {
+                        self.retire_unassigned_tag(tag, &tag_name);
                         self.item_revisions.insert(item, next_rev);
                     }
                     Ok((None, changed))
@@ -738,6 +748,9 @@ impl LibraryBoundary for CatalogLibraryAdapter {
                             self.item_revisions.insert(item, next_rev);
                             any_changed = true;
                         }
+                    }
+                    if any_changed {
+                        self.retire_unassigned_tag(tag, &tag_name);
                     }
                     Ok((None, any_changed))
                 }
