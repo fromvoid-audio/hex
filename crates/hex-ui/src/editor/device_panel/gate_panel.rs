@@ -53,6 +53,11 @@ pub(super) fn render_body(
         device_view,
         &DIAL_PARAMETERS[3..],
     );
+    let sidechain = device_view
+        .port_capabilities
+        .has_sidechain_input()
+        .then(|| super::compressor_panel::sidechain::control(view, cx, device))
+        .flatten();
     let mut control = |id, presentation| {
         device_view
             .parameters
@@ -102,6 +107,12 @@ pub(super) fn render_body(
                 "look",
                 control(LOOKAHEAD, ControlPresentation::CompactSelector),
             ))
+            .when_some(sidechain, |rail, selector| {
+                rail.child(
+                    row("key", selector)
+                        .debug_selector(move || format!("gate-sidechain-row-{}", device.value())),
+                )
+            })
             .child(row(
                 "sc db",
                 control(SC_GAIN, ControlPresentation::InlineValue),

@@ -147,7 +147,11 @@ pub(super) fn render_body(
     let sc_eq_mode = control(SC_EQ_MODE, ControlPresentation::CompactSelector);
     let sc_eq_freq = control(SC_EQ_FREQ, ControlPresentation::InlineValue);
     let sc_eq_q = control(SC_EQ_Q, ControlPresentation::InlineValue);
-    let sidechain = sidechain::control(view, cx, device);
+    let sidechain = device_view
+        .port_capabilities
+        .has_sidechain_input()
+        .then(|| sidechain::control(view, cx, device))
+        .flatten();
     let curve =
         (mode == display::Mode::Curve).then(|| preview(view, device, model.state(), device_view));
     let threshold_db = device_view

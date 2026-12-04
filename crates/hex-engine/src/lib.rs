@@ -49,7 +49,8 @@ pub use hex_devices::saturator::{
 pub use hex_devices::shifter::{ShifterLfoPreview, lfo_preview as native_shifter_lfo_preview};
 pub use hex_lattice::ProcessorAuditionSelection;
 pub use hex_lattice::ProcessorChainOwner;
-pub use hex_lattice_contract::DeviceTypeId;
+pub use hex_lattice::ValidatedPortGraph;
+pub use hex_lattice_contract::{DevicePortCapabilities, DevicePortDescriptor, DeviceTypeId};
 
 /// Whether a track's input monitoring mode passes live input given record arm
 /// and active clip playback (Ableton Live 12 §17.1 semantics).
@@ -152,7 +153,8 @@ pub use native_device_view::{
     SamplerParameter, is_empty_sampler_state_on_control,
     is_sampler_configuration_history_on_control, native_device_catalog,
     native_device_catalog_for_class, native_device_descriptors_for_class,
-    native_device_parameter_for_class, native_device_view, native_device_view_for_class,
+    native_device_parameter_for_class, native_device_port_capabilities_for_class,
+    native_device_ports_for_class, native_device_view, native_device_view_for_class,
     native_effect_admitted_for_nested_parent, native_effect_admitted_for_source_child,
     native_effect_frequency_response, native_operator_filter_frequency_response,
     patch_sampler_parameter_on_control, project_device_ancestor_bypassed,
@@ -160,6 +162,7 @@ pub use native_device_view::{
     sampler_parameter_value_on_control, sampler_replacement_template_on_control,
     validate_native_device_state_for_class, validate_sampler_replacement_on_control,
 };
+pub use signal_graph::validate_project_device_port_graph;
 pub use sparse_audio::SparseFrameMap;
 
 mod device_automation;

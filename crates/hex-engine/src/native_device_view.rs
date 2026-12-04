@@ -216,6 +216,8 @@ pub struct NativeDeviceCatalogEntry {
     pub type_id: DeviceTypeId,
     pub name: String,
     pub parameters: &'static [ParameterDescriptor],
+    pub ports: &'static [hex_lattice_contract::DevicePortDescriptor],
+    pub port_capabilities: hex_lattice_contract::DevicePortCapabilities,
 }
 
 /// Validated typed value paired with its device-owned presentation descriptor.
@@ -235,6 +237,8 @@ pub struct NativeDeviceView {
     pub type_id: DeviceTypeId,
     pub name: String,
     pub parameters: Vec<NativeDeviceParameterView>,
+    pub ports: &'static [hex_lattice_contract::DevicePortDescriptor],
+    pub port_capabilities: hex_lattice_contract::DevicePortCapabilities,
 }
 
 /// Enumerate only actual registered processors, without constructing DSP or
@@ -388,6 +392,52 @@ pub fn native_effect_admitted_for_nested_parent(
     Ok(())
 }
 
+/// Resolve validated static port descriptors for one registered native device type.
+pub fn native_device_ports_for_class(
+    class: NativeDeviceClass,
+    type_id: DeviceTypeId,
+) -> Result<&'static [hex_lattice_contract::DevicePortDescriptor], Invalid> {
+    let ports = match class {
+        NativeDeviceClass::MidiProcessor => {
+            let registry = hex_devices::native_midi_processor_registry()
+                .map_err(|_| Invalid("invalid built-in native midi processor registry"))?;
+            registry
+                .definition(type_id)
+                .ok_or(Invalid("native midi processor type is unavailable"))?
+                .ports()
+        }
+        NativeDeviceClass::Effect => {
+            let registry = hex_devices::native_registry()
+                .map_err(|_| Invalid("invalid built-in native device registry"))?;
+            registry
+                .definition(type_id)
+                .ok_or(Invalid("native device type is unavailable"))?
+                .ports()
+        }
+        NativeDeviceClass::Instrument => {
+            let registry = hex_devices::native_instrument_registry()
+                .map_err(|_| Invalid("invalid built-in native instrument registry"))?;
+            registry
+                .definition(type_id)
+                .ok_or(Invalid("native instrument type is unavailable"))?
+                .ports()
+        }
+    };
+    hex_lattice_contract::validate_device_ports(ports)
+        .map_err(|_| Invalid("native device port descriptors are invalid"))?;
+    Ok(ports)
+}
+
+/// Resolve summarized port capabilities for one registered native device type.
+pub fn native_device_port_capabilities_for_class(
+    class: NativeDeviceClass,
+    type_id: DeviceTypeId,
+) -> Result<hex_lattice_contract::DevicePortCapabilities, Invalid> {
+    let ports = native_device_ports_for_class(class, type_id)?;
+    hex_lattice_contract::DevicePortCapabilities::from_ports(ports)
+        .map_err(|_| Invalid("native device port descriptors are invalid"))
+}
+
 fn catalog_entries<D: NativeDeviceMetadata + ?Sized>(
     definitions: &[&D],
 ) -> Result<Vec<NativeDeviceCatalogEntry>, Invalid> {
@@ -396,10 +446,15 @@ fn catalog_entries<D: NativeDeviceMetadata + ?Sized>(
         .filter(|definition| definition.type_id().as_str() != Ok("hex.eq8"))
         .map(|definition| {
             let type_id = definition.type_id();
+            let ports = definition.ports();
+            let port_capabilities = hex_lattice_contract::DevicePortCapabilities::from_ports(ports)
+                .map_err(|_| Invalid("native device port descriptors are invalid"))?;
             Ok(NativeDeviceCatalogEntry {
                 type_id,
                 name: display_name(type_id, definition.display_name())?,
                 parameters: definition.descriptors(),
+                ports,
+                port_capabilities,
             })
         })
         .collect()
@@ -640,10 +695,15 @@ fn build_view<D: NativeDeviceMetadata + ?Sized>(
             enabled,
         });
     }
+    let ports = definition.ports();
+    let port_capabilities = hex_lattice_contract::DevicePortCapabilities::from_ports(ports)
+        .map_err(|_| Invalid("native device port descriptors are invalid"))?;
     Ok(NativeDeviceView {
         type_id: state.type_id(),
         name: display_name(state.type_id(), definition.display_name())?,
         parameters,
+        ports,
+        port_capabilities,
     })
 }
 
