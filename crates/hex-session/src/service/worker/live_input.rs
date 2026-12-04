@@ -292,11 +292,10 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
 
         Request::PreparePausedInputMonitor { request, reply } => {
             let result = (|| {
-                if request.source.context
-                    != (hex_engine::AudioSourceContext {
-                        project_generation: ctx.worker.project_generation,
-                        editor_revision: ctx.worker.revision,
-                    })
+                let context = request.source.context;
+                if context.project_generation != ctx.worker.project_generation
+                    || ctx.worker.state.audio_authoring_revision(context)
+                        != Some(ctx.worker.revision)
                     || ctx.worker.session.audio_mode() != DocumentAudioMode::Resident
                 {
                     return Err("paused input monitor source changed".into());
