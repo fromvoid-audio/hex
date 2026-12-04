@@ -56,9 +56,9 @@ impl SignalRuntime {
                 })
     }
 
-    /// Check a track after `resident_return_graph_is_passthrough` succeeds.
-    /// Main and sends continue to advance in graph order.
-    pub(crate) fn resident_return_track_is_passthrough(&self, index: usize) -> bool {
+    /// Check a leaf after its graph and incoming routes have been qualified.
+    /// Its output edge and sends still advance in graph order.
+    pub(crate) fn resident_track_is_passthrough(&self, index: usize) -> bool {
         let Some(track) = self.graph.tracks.get(index) else {
             return false;
         };
@@ -69,8 +69,10 @@ impl SignalRuntime {
                 .and_then(|&mapped| self.delay_graph.plan.edges().get(mapped))
                 .is_some_and(|edge| edge.delay_frames == 0)
         };
-        matches!(track.output, TrackOutput::Main { .. })
-            && track.devices.is_empty()
+        matches!(
+            track.output,
+            TrackOutput::Main { .. } | TrackOutput::Group { .. }
+        ) && track.devices.is_empty()
             && track.generator.is_none()
             && track.printed_merge.is_none()
             && track.group_output_mutes.is_empty()

@@ -1,4 +1,4 @@
-//! Resident source window preparation, return-track classification, alignment,
+//! Resident source window preparation, leaf-track classification, alignment,
 //! native origin windows, and compensated transport stamp ring population.
 use super::*;
 
@@ -125,7 +125,7 @@ pub(super) fn resident_return_track_taps(
 impl SessionPlayback {
     /// Identify resident tracks whose local processing is a pure pass-through;
     /// raw samples stay in scratch so meter observations remain per frame.
-    pub(in super::super) fn classify_resident_return_tracks(
+    pub(in super::super) fn classify_resident_passthrough_tracks(
         &self,
         eligible: &[bool; MAX_TRACKS],
         passthrough: &mut [ResidentRoute; MAX_TRACKS],
@@ -137,12 +137,26 @@ impl SessionPlayback {
         let Some(compensation) = self.compensation.as_ref() else {
             return;
         };
+        let mut group_receivers = [false; MAX_TRACKS];
         if !compensation.resident_return_graph_is_passthrough() {
-            return;
+            let graph = &compensation.graph;
+            if !graph.supports_closed_compensated_audio_groups()
+                || !graph.supports_block_compensated_routing()
+            {
+                return;
+            }
+            // A group receiver must mix its children before processing its own
+            // signal. Only leaves may read their local PCM directly here.
+            for track in &graph.tracks {
+                if let crate::signal_graph::TrackOutput::Group { target, .. } = track.output {
+                    group_receivers[target] = true;
+                }
+            }
         }
         for (index, (route, done)) in self.route_scratch.iter().zip(passthrough).enumerate() {
             let track = &self.revision.arrangement().tracks()[index];
-            if !eligible[index]
+            if group_receivers[index]
+                || !eligible[index]
                 || !matches!(
                     route.owner,
                     RouteOwner::Arrangement | RouteOwner::SessionAudio { .. }
@@ -161,7 +175,7 @@ impl SessionPlayback {
                     .get(index)
                     .is_some_and(Option::is_some)
                 || self.source_effects.has_chain(index)
-                || !compensation.resident_return_track_is_passthrough(index)
+                || !compensation.resident_track_is_passthrough(index)
             {
                 continue;
             }
