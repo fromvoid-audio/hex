@@ -6,7 +6,10 @@ use std::{
     io,
     sync::{
         Arc, Mutex, Weak,
-        atomic::{AtomicU64, Ordering::Relaxed},
+        atomic::{
+            AtomicU64,
+            Ordering::{Acquire, Relaxed, Release},
+        },
     },
 };
 
@@ -22,6 +25,7 @@ const GIB: u64 = 1 << 30;
 const LIMIT: u64 = 64 * GIB;
 const WINDOW: usize = 4096;
 static RESERVED: AtomicU64 = AtomicU64::new(0);
+static UNWRITTEN_BYTES: AtomicU64 = AtomicU64::new(0);
 static CURRENT: Mutex<Weak<Segment>> = Mutex::new(Weak::new());
 
 fn reserve_bytes(size: u64) -> Option<()> {
@@ -70,7 +74,29 @@ pub struct PlaybackCache {
 
 pub struct PlaybackWriter {
     cache: PlaybackCache,
-    written: u64,
+    unwritten: UnwrittenBytes,
+}
+
+// Filesystem free space already reflects bytes that have reached the file.
+// Only the outstanding part of a live writer needs a separate disk reservation.
+struct UnwrittenBytes {
+    total: &'static AtomicU64,
+    remaining: u64,
+}
+
+impl UnwrittenBytes {
+    fn release(&mut self, bytes: u64) {
+        if bytes != 0 {
+            self.remaining -= bytes;
+            self.total.fetch_sub(bytes, Release);
+        }
+    }
+}
+
+impl Drop for UnwrittenBytes {
+    fn drop(&mut self) {
+        self.release(self.remaining);
+    }
 }
 
 impl PlaybackWriter {
@@ -78,12 +104,26 @@ impl PlaybackWriter {
     /// on quota, scratch-volume or descriptor pressure. Reservation includes
     /// all abandoned slices until the whole segment is released.
     pub fn new(key: PlaybackKey) -> Option<Self> {
+        Self::with_scratch_space(key, &UNWRITTEN_BYTES, || {
+            fs2::available_space(std::env::temp_dir()).ok()
+        })
+    }
+
+    fn with_scratch_space(
+        key: PlaybackKey,
+        unwritten: &'static AtomicU64,
+        available: impl FnOnce() -> Option<u64>,
+    ) -> Option<Self> {
         let size = key.frames.checked_mul(8)?;
         let mut current = CURRENT.lock().ok()?;
-        if size == 0
-            || size > LIMIT.saturating_sub(RESERVED.load(Relaxed))
-            || fs2::available_space(std::env::temp_dir()).ok()? < size + 8 * GIB
-        {
+        if size == 0 || size > LIMIT.saturating_sub(RESERVED.load(Relaxed)) {
+            return None;
+        }
+        // CURRENT serializes admissions. Capture outstanding bytes before
+        // sampling free space. A concurrent append can consume space and
+        // release its reservation while the filesystem query is in progress.
+        let pending = unwritten.load(Acquire);
+        if available()?.saturating_sub(8 * GIB).saturating_sub(pending) < size {
             return None;
         }
         let segment = match current.upgrade() {
@@ -106,25 +146,30 @@ impl PlaybackWriter {
         // acquiring CURRENT. Qualify and claim the bytes in one operation.
         reserve_bytes(size)?;
         let offset = segment.reserved.fetch_add(size, Relaxed);
+        unwritten.fetch_add(size, Relaxed);
         Some(Self {
             cache: PlaybackCache {
                 segment,
                 offset,
                 key,
             },
-            written: 0,
+            unwritten: UnwrittenBytes {
+                total: unwritten,
+                remaining: size,
+            },
         })
     }
 
     pub fn append(&mut self, frames: &[[f32; 2]]) -> io::Result<()> {
         let mut bytes = [0; WINDOW * 8];
-        if frames.len() > WINDOW || frames.len() as u64 > self.cache.key.frames - self.written {
+        if frames.len() > WINDOW || frames.len() as u64 > self.unwritten.remaining / 8 {
             return Err(io::ErrorKind::InvalidInput.into());
         }
         for (sample, dst) in frames.as_flattened().iter().zip(bytes.chunks_exact_mut(4)) {
             dst.copy_from_slice(&sample.to_ne_bytes());
         }
-        let offset = self.cache.offset + self.written * 8;
+        let written_bytes = self.cache.key.frames * 8 - self.unwritten.remaining;
+        let offset = self.cache.offset + written_bytes;
         let bytes = &bytes[..frames.len() * 8];
         #[cfg(unix)]
         self.cache.segment.file.write_all_at(bytes, offset)?;
@@ -139,13 +184,13 @@ impl PlaybackWriter {
             file.seek(SeekFrom::Start(offset))?;
             file.write_all(bytes)?;
         }
-        self.written += frames.len() as u64;
+        self.unwritten.release(bytes.len() as u64);
         Ok(())
     }
 
     /// Caller must first confirm successful verification of the complete source.
     pub fn finish(self) -> Option<PlaybackCache> {
-        (self.written == self.cache.key.frames).then_some(self.cache)
+        (self.unwritten.remaining == 0).then_some(self.cache)
     }
 
     /// Finalize after single-pass verification once the whole-file fingerprint
@@ -335,6 +380,51 @@ mod tests {
         }
         assert!(window.read(&a, key.frames, &mut [[0.; 2]; 1]).is_err());
     }
+    #[test]
+    fn unfinished_writers_share_scratch_headroom_and_release_unused_bytes() {
+        static PENDING: AtomicU64 = AtomicU64::new(0);
+        let admit = |frames, headroom| {
+            let key = PlaybackKey {
+                fingerprint: [1; 32],
+                frames,
+                rate: 44_100,
+                conversion: 0,
+            };
+            PlaybackWriter::with_scratch_space(key, &PENDING, || Some(8 * GIB + headroom))
+        };
+        let mut first = admit(3, 32).unwrap();
+        assert!(
+            admit(3, 32).is_none(),
+            "two unwritten 24-byte extents exceed 32 bytes"
+        );
+        assert!(first.append(&[[0.; 2]; 4]).is_err());
+        assert!(admit(2, 32).is_none());
+
+        first.append(&[[0.25, -0.5]; 2]).unwrap();
+        // The volume reports 16 fewer free bytes after this write.
+        let second = admit(1, 16).unwrap();
+        assert!(admit(1, 16).is_none());
+        assert!(first.finish().is_none());
+        assert!(admit(2, 16).is_none());
+        drop(second);
+        let mut retry = admit(2, 16).unwrap();
+        retry.append(&[[0.5, -0.25]; 2]).unwrap();
+        let cache = retry.finish().unwrap();
+        let mut out = [[0.; 2]; 2];
+        cache.read(0, &mut out).unwrap();
+        assert_eq!(out, [[0.5, -0.25]; 2]);
+        let mut racing = admit(3, 32).unwrap();
+        let during_write = PlaybackWriter::with_scratch_space(racing.cache.key(), &PENDING, || {
+            // The writer finishes after the space sample but before admission.
+            let sampled = 8 * GIB + 32;
+            racing.append(&[[1.; 2]; 3]).unwrap();
+            Some(sampled)
+        });
+        assert!(during_write.is_none());
+        assert!(racing.finish().is_some());
+        assert_eq!(PENDING.load(Relaxed), 0);
+    }
+
     #[test]
     fn concurrent_reads_preserve_separate_extents_during_append() {
         const PAGES: usize = 32;
