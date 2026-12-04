@@ -140,6 +140,43 @@ fn relative_resolve_maps_siblings_under_a_moved_root() {
 }
 
 #[test]
+fn shared_candidate_names_preserve_each_assets_expected_rate_and_length() {
+    let files = Files::new();
+    let wave = files.wav("a/snare.wav", 48000, 10);
+    let damaged = files.0.join("b/snare.wav");
+    fs::create_dir(damaged.parent().unwrap()).unwrap();
+    fs::write(&damaged, b"broken header").unwrap();
+    let mut missing = [
+        item(1, "/one/snare.wav".into(), 10),
+        item(2, "/two/SNARE.WAV".into(), 11),
+        item(3, "/three/snare.wav".into(), 10),
+    ];
+    missing[2].source_sample_rate = 44100;
+    let outcome = search(
+        &missing,
+        std::slice::from_ref(&files.0),
+        SearchLimits::default(),
+    );
+    assert_eq!(outcome.unique_match(missing[0].asset), Some(wave.as_path()));
+    let expected = [
+        CandidateFit::Matches,
+        CandidateFit::Mismatch("length 10 frames, expected 11 frames".into()),
+        CandidateFit::Mismatch("sample rate 48000 hz, expected 44100 hz".into()),
+    ];
+    for (item, expected) in missing.iter().zip(expected) {
+        let fits = &outcome.candidates[&item.asset];
+        assert_eq!(fits.len(), 2);
+        assert!(fits.contains(&(wave.clone(), expected)));
+        assert!(
+            fits.iter()
+                .any(|(path, fit)| path == &damaged && matches!(fit, CandidateFit::Unverified(_)))
+        );
+    }
+    assert!(outcome.unique_match(missing[1].asset).is_none());
+    assert!(outcome.unique_match(missing[2].asset).is_none());
+}
+
+#[test]
 fn folder_search_reports_unique_ambiguous_and_mismatched_candidates() {
     let files = Files::new();
     let missing = vec![
