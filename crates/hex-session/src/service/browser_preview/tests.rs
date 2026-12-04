@@ -39,10 +39,6 @@ fn waveform(path: impl AsRef<Path>, rate: u32) -> Result<AudioPreview, String> {
         .map_err(|failure| failure.to_string())
 }
 
-fn decodes(sources: &PreviewSources) -> usize {
-    sources.lock().decodes
-}
-
 /// Mono 16-bit PCM at `rate`.
 fn wav_at(rate: u32, samples: &[i16]) -> Vec<u8> {
     let mut bytes = wav_mono(samples);
@@ -187,7 +183,7 @@ fn waveform_then_audition_of_one_file_decodes_it_once() {
     // A second audition at another output rate reuses the source as well.
     sources.prepare_playback(&path, 96_000, &RUNNING).unwrap();
     assert_eq!(
-        decodes(&sources),
+        sources.decode_count(),
         1,
         "selection and audition share one decode"
     );
@@ -230,7 +226,7 @@ fn a_rewritten_file_is_decoded_again_and_old_sources_are_evicted() {
     fs::write(&path, wav_mono(&[100; 12])).unwrap();
     let second = sources.prepare_playback(&path, 48_000, &RUNNING).unwrap();
     assert_eq!(second.frames().len(), 12);
-    assert_eq!(decodes(&sources), 2);
+    assert_eq!(sources.decode_count(), 2);
     assert_eq!(sources.lock().entries.len(), 1, "a path keeps one entry");
 
     for index in 0..SOURCE_CACHE_ENTRIES {
@@ -241,7 +237,7 @@ fn a_rewritten_file_is_decoded_again_and_old_sources_are_evicted() {
     assert_eq!(sources.lock().entries.len(), SOURCE_CACHE_ENTRIES);
     sources.prepare_waveform(&path, 48_000, &RUNNING).unwrap();
     assert_eq!(
-        decodes(&sources),
+        sources.decode_count(),
         2 + SOURCE_CACHE_ENTRIES + 1,
         "the least recently used source was evicted"
     );
@@ -266,7 +262,7 @@ fn cancelled_jobs_stop_promptly_and_cache_nothing() {
             .unwrap_err(),
         PreviewFailure::Cancelled
     );
-    assert_eq!(decodes(&sources), 0);
+    assert_eq!(sources.decode_count(), 0);
 
     // A job waiting behind another job's decode of the same path stops when
     // cancelled, without waiting for that decode to finish.
@@ -305,7 +301,7 @@ fn cancellation_after_decode_refuses_waveform_and_preserves_cached_source() {
     let retry = sources.prepare_waveform(&path, 48_000, &RUNNING).unwrap();
     assert_eq!(retry.playback_frames, 64);
     assert_eq!(
-        decodes(&sources),
+        sources.decode_count(),
         1,
         "a cancelled summary keeps decoded PCM"
     );
@@ -349,7 +345,7 @@ fn a_waiting_job_reuses_the_decode_only_if_the_file_still_matches() {
             waiter.join().unwrap().unwrap().playback_frames,
             if changed { 96 } else { 64 }
         );
-        assert_eq!(decodes(&sources), usize::from(changed));
+        assert_eq!(sources.decode_count(), usize::from(changed));
     }
 }
 
@@ -455,12 +451,12 @@ fn browser_preview_refuses_excess_source_and_converted_frames() {
             .unwrap_err(),
         PreviewFailure::OutputFrameLimit
     );
-    let loads = decodes(&sources);
+    let loads = sources.decode_count();
     for small in existing {
         sources.prepare_waveform(small, 48_000, &RUNNING).unwrap();
     }
     assert_eq!(
-        decodes(&sources),
+        sources.decode_count(),
         loads,
         "refused waveform evicted cached PCM"
     );
@@ -564,7 +560,7 @@ fn windowed_wav_refuses_replacement_with_same_length_and_time() {
     );
     let fresh = cache.source(&path, 48_000, &RUNNING).unwrap();
     assert_ne!(first.frames()[0], fresh.frames()[0]);
-    assert_eq!(decodes(&cache), 2);
+    assert_eq!(cache.decode_count(), 2);
 }
 
 fn rf64_mono(rate: u32, samples: &[i16]) -> Vec<u8> {

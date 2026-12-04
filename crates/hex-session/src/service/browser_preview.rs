@@ -7,7 +7,9 @@
 //! used cache keyed by path and source file identity. Concurrent
 //! resident requests for a path wait for the same in-flight decode. A cold-load
 //! request that exceeds the source or converted frame budget leaves cached PCM
-//! intact, including after resident-only decoding. Waiters retry at their own
+//! intact, including after resident-only decoding. For the last such resident
+//! refusal, only its validated timing, path and file identity survive. A later
+//! request can check its output budget without decoding again. Waiters retry at their own
 //! output rate. Incremental fixed-frame WAV audition uses [`PreviewWindowSource`] and can open a
 //! separate descriptor while waveform preparation is still running. The
 //! waveform never resamples: its bins summarise the source at its own rate and
@@ -131,12 +133,20 @@ struct Shared {
 struct Cache {
     /// Most recently used first.
     entries: VecDeque<Entry>,
+    refused_source: Option<RefusedSource>,
     /// Paths with a decode in flight; at most one decode per path.
     loading: Vec<PathBuf>,
     #[cfg(test)]
     decodes: usize,
     #[cfg(test)]
     waiting: Option<std::sync::mpsc::Sender<()>>,
+}
+
+struct RefusedSource {
+    path: PathBuf,
+    identity: SourceFileIdentity,
+    frames: u64,
+    rate: u32,
 }
 
 struct Entry {
@@ -248,6 +258,14 @@ impl PreviewSources {
             if let Some(audio) = identity.and_then(|identity| cache.take_hit(path, identity)) {
                 return Ok(audio);
             }
+            if let Some(source) = &cache.refused_source
+                && source.path == path
+                && Some(source.identity) == identity
+                && let Some(refusal) =
+                    preview_frame_refusal(source.frames, source.rate, output_rate)
+            {
+                return Err(refusal);
+            }
             if !cache.loading.iter().any(|loading| loading == path) {
                 cache.loading.push(path.to_path_buf());
                 #[cfg(test)]
@@ -274,8 +292,27 @@ impl PreviewSources {
                     .0;
             }
         }
-        let decoded = decode_preview_source(path, output_rate, cancel);
+        let mut refused_source = None;
+        let decoded =
+            decode_preview_source(path, output_rate, cancel).and_then(|(audio, identity)| {
+                let frames = audio.frames().len() as u64;
+                let rate = audio.sample_rate();
+                if let Some(refusal) = preview_frame_refusal(frames, rate, output_rate) {
+                    refused_source = identity.map(|identity| RefusedSource {
+                        path: path.to_path_buf(),
+                        identity,
+                        frames,
+                        rate,
+                    });
+                    Err(refusal)
+                } else {
+                    Ok((audio, identity))
+                }
+            });
         let mut cache = self.lock();
+        if let Some(source) = refused_source {
+            cache.refused_source = Some(source);
+        }
         cache.loading.retain(|loading| loading != path);
         let mut retired = Vec::new();
         if let Ok((audio, Some(identity))) = &decoded {
@@ -293,6 +330,11 @@ impl PreviewSources {
         self.shared.loaded.notify_all();
         drop(retired);
         decoded.map(|(audio, _)| audio)
+    }
+
+    #[cfg(test)]
+    pub(super) fn decode_count(&self) -> usize {
+        self.lock().decodes
     }
 
     fn lock(&self) -> MutexGuard<'_, Cache> {
@@ -445,12 +487,6 @@ pub(super) fn decode_probed_source(
         .is_some_and(|reader| !reader.matches_file_identity(decoded.file_identity()))
     {
         return Err(PreviewFailure::SourceChanged);
-    }
-    if probe.is_none()
-        && let Some(refusal) =
-            preview_frame_refusal(decoded.frames() as u64, decoded.sample_rate(), output_rate)
-    {
-        return Err(refusal);
     }
     let identity = decoded.file_identity();
     Ok((decoded.into_audio(), identity))
