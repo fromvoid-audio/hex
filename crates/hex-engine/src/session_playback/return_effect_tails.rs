@@ -412,6 +412,8 @@ pub(super) struct ReturnEffectTailPlan {
     main_capture: Option<(usize, usize, u32)>,
     // A completed suffix needs no old DSP history and no retained tail owner.
     main_quiet_suffix: Option<usize>,
+    // A cut suffix retires its old foreign bindings with the donor graph.
+    main_cut_suffix: Option<usize>,
     main_insert_transition: Option<hex_lattice::NativeInsertTransition>,
 }
 
@@ -419,6 +421,7 @@ pub(super) struct ReturnEffectTailPlan {
 enum ReturnBusHistory {
     Fresh,
     Inherit,
+    InheritExcluding(usize),
     SmoothInsert(hex_lattice::NativeInsertTransition),
 }
 
@@ -430,6 +433,7 @@ impl ReturnEffectTailPlan {
             bus_history: [ReturnBusHistory::Fresh; MAX_RETURN_TRACKS],
             main_capture: None,
             main_quiet_suffix: None,
+            main_cut_suffix: None,
             main_insert_transition: None,
         }
     }
@@ -440,6 +444,7 @@ impl ReturnEffectTailPlan {
         self.bus_history.fill(ReturnBusHistory::Fresh);
         self.main_capture = None;
         self.main_quiet_suffix = None;
+        self.main_cut_suffix = None;
         self.main_insert_transition = None;
     }
 
@@ -553,6 +558,7 @@ impl ReturnEffectTailPlan {
             continuation,
             tail_policy,
             &mut plan,
+            |_, _| Ok(()),
         )?;
         Ok(plan)
     }
@@ -571,6 +577,10 @@ impl ReturnEffectTailPlan {
         continuation: Option<&hex_lattice::ForeignConfigurationContinuation<'_>>,
         tail_policy: DeviceEditTailPolicy,
         plan: &mut Self,
+        mut validate_cut_foreign: impl FnMut(
+            &NativeRuntimeChain,
+            usize,
+        ) -> Result<(), SessionPlaybackError>,
     ) -> Result<(), SessionPlaybackError> {
         if old_buses.len() > MAX_RETURN_TRACKS
             || new_buses.len() > MAX_RETURN_TRACKS
@@ -697,8 +707,37 @@ impl ReturnEffectTailPlan {
                             .ok_or(SessionPlaybackError::DeviceRuntime)?;
                         if new_chain.can_inherit_from(old_chain) {
                             plan.bus_history[index] = ReturnBusHistory::Inherit;
-                        } else if !no_outgoing_tail {
-                            return Err(SessionPlaybackError::DeviceRuntime);
+                        } else {
+                            let mut start = 0;
+                            while start < old_chain.len().min(new_chain.len())
+                                && (super::handoff::configuration_matches_continuation(
+                                    old_chain,
+                                    new_chain,
+                                    start..start + 1,
+                                    continuation,
+                                ) || new_chain.can_retarget_parameters_from_range(
+                                    old_chain,
+                                    start..start + 1,
+                                ))
+                            {
+                                start += 1;
+                            }
+                            if start < old_chain.len()
+                                && new_chain.can_inherit_from_excluding_old_range(
+                                    old_chain,
+                                    start..old_chain.len(),
+                                )
+                                && old_chain
+                                    .storage_view()
+                                    .entries()
+                                    .skip(start)
+                                    .any(|entry| entry.foreign_processor().is_some())
+                                && validate_cut_foreign(old_chain, start).is_ok()
+                            {
+                                plan.bus_history[index] = ReturnBusHistory::InheritExcluding(start);
+                            } else if !no_outgoing_tail {
+                                return Err(SessionPlaybackError::DeviceRuntime);
+                            }
                         }
                         continue;
                     }
@@ -748,6 +787,10 @@ impl ReturnEffectTailPlan {
         entry_count: &mut usize,
         continuation: Option<&hex_lattice::ForeignConfigurationContinuation<'_>>,
         tail_policy: DeviceEditTailPolicy,
+        mut validate_cut_foreign: impl FnMut(
+            &NativeRuntimeChain,
+            usize,
+        ) -> Result<(), SessionPlaybackError>,
     ) -> Result<(), SessionPlaybackError> {
         if tail_policy == DeviceEditTailPolicy::RequireConfirmation {
             self.main_insert_transition = current.native_insert_transition_from(old, continuation);
@@ -788,8 +831,18 @@ impl ReturnEffectTailPlan {
             return Ok(());
         }
         if tail_policy.cut_obsolete_tail()? {
-            // Leave the suffix with the retiring graph. The ordinary Main
-            // history preflight still checks each surviving processor.
+            // Leave the suffix with the retiring graph. Keep any matching
+            // prefix and exclude a diverged suffix whose foreign bindings are
+            // retired with the donor rather than reused in the candidate.
+            if old
+                .storage_view()
+                .entries()
+                .skip(start)
+                .any(|entry| entry.foreign_processor().is_some())
+                && validate_cut_foreign(old, start).is_ok()
+            {
+                self.main_cut_suffix = Some(start);
+            }
             return Ok(());
         }
         let target = (0..RETURN_EFFECT_TAIL_CAPACITY)
@@ -823,6 +876,7 @@ impl ReturnEffectTailPlan {
     pub(super) fn main_excluded(&self, old_len: usize) -> std::ops::Range<usize> {
         self.main_capture
             .map(|(_, start, _)| start)
+            .or(self.main_cut_suffix)
             .or(self.main_quiet_suffix)
             .map_or(0..0, |start| start..old_len)
     }
@@ -842,12 +896,21 @@ impl ReturnEffectTailPlan {
         &self,
         current: &mut NativeRuntimeChain,
         old: &mut NativeRuntimeChain,
-    ) {
+    ) -> Result<(), SessionPlaybackError> {
         if let Some(transition) = self.main_insert_transition {
             current.transfer_history_with_native_insert_from(old, transition);
+        } else if let Some(start) = self.main_cut_suffix {
+            current
+                .transfer_history_excluding_old_range(old, start..old.len())
+                .map_err(|_| SessionPlaybackError::DeviceRuntime)?;
+        } else if let Some(start) = self.main_quiet_suffix {
+            current
+                .transfer_history_with_completed_foreign_range(old, start..old.len())
+                .map_err(|_| SessionPlaybackError::DeviceRuntime)?;
         } else {
             current.transfer_history_from(old);
         }
+        Ok(())
     }
     pub(super) fn validate_main(
         &self,
@@ -922,14 +985,20 @@ impl ReturnEffectTailPlan {
         index: usize,
         current: &mut NativeRuntimeChain,
         old: &mut NativeRuntimeChain,
-    ) {
+    ) -> Result<(), SessionPlaybackError> {
         match self.bus_history.get(index) {
             Some(ReturnBusHistory::Inherit) => current.transfer_history_from(old),
+            Some(ReturnBusHistory::InheritExcluding(start)) => {
+                current
+                    .transfer_history_excluding_old_range(old, *start..old.len())
+                    .map_err(|_| SessionPlaybackError::DeviceRuntime)?;
+            }
             Some(ReturnBusHistory::SmoothInsert(transition)) => {
                 current.transfer_history_with_native_insert_from(old, *transition);
             }
             Some(ReturnBusHistory::Fresh) | None => {}
         }
+        Ok(())
     }
 
     /// Validate every source and destination together before the owner commit
@@ -1075,3 +1144,6 @@ fn reserve_chain(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;
