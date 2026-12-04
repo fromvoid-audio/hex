@@ -5,20 +5,83 @@
 
 use crate::{ControlStyle, MeterColors, MeterLevel};
 use gpui::{
-    Bounds, ContentMask, Corners, Div, Edges, Hsla, Path, Pixels, Point, SharedString, TextRun,
-    Window, canvas, div, fill, point, prelude::*, px, quad, rgb, size,
+    Bounds, ContentMask, Corners, Div, Edges, Font, Hsla, Path, Pixels, Point, ShapedLine,
+    SharedString, TextRun, Window, canvas, div, fill, point, prelude::*, px, quad, rgb, size,
 };
-use std::sync::Arc;
+use std::{cell::RefCell, rc::Rc, sync::Arc};
 
 /// Maximum accepted stereo Lissajous pairs per repaint.
 pub const MAX_STEREO_SCOPE_POINTS: usize = 512;
 
+const MAX_STATIC_CACHE_ENTRIES: usize = 8;
 const INSET: f32 = 6.0;
 const CORRELATION_ROW_HEIGHT: f32 = 13.0;
 const METER_RAIL_WIDTH: f32 = 14.0;
 const METER_BAR_WIDTH: f32 = 4.0;
 const METER_BAR_GAP: f32 = 2.0;
 const SOLID_CONTENT_UV: Point<f32> = Point { x: 0.0, y: 1.0 };
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct StereoStaticKey {
+    center_x_bits: u32,
+    center_y_bits: u32,
+    radius_bits: u32,
+    scale_bits: u32,
+    muted_rgb: u32,
+    show_scope_labels: bool,
+    show_corr_labels: bool,
+    font: Font,
+}
+
+struct CachedStereoStatic {
+    ring: Option<Path<Pixels>>,
+    l_axis: Option<Path<Pixels>>,
+    r_axis: Option<Path<Pixels>>,
+    label_l: Option<ShapedLine>,
+    label_r: Option<ShapedLine>,
+    label_minus: Option<ShapedLine>,
+    label_plus: Option<ShapedLine>,
+}
+
+struct StereoStaticCache {
+    capacity: usize,
+    entries: Vec<(StereoStaticKey, Rc<CachedStereoStatic>)>,
+}
+
+impl StereoStaticCache {
+    fn new(capacity: usize) -> Self {
+        Self {
+            capacity: capacity.max(1),
+            entries: Vec::with_capacity(capacity.max(1)),
+        }
+    }
+
+    fn get_or_insert_with(
+        &mut self,
+        key: StereoStaticKey,
+        build: impl FnOnce() -> CachedStereoStatic,
+    ) -> Rc<CachedStereoStatic> {
+        if let Some(pos) = self.entries.iter().position(|(k, _)| k == &key) {
+            let entry = self.entries.remove(pos);
+            let value = Rc::clone(&entry.1);
+            self.entries.push(entry);
+            return value;
+        }
+        let value = Rc::new(build());
+        if self.entries.len() >= self.capacity {
+            self.entries.remove(0);
+        }
+        self.entries.push((key, Rc::clone(&value)));
+        value
+    }
+}
+
+thread_local! {
+    static STEREO_STATIC_CACHE: RefCell<StereoStaticCache> =
+        RefCell::new(StereoStaticCache::new(MAX_STATIC_CACHE_ENTRIES));
+    static SCOPE_POINTS_SCRATCH: RefCell<Vec<(f32, f32)>> =
+        RefCell::new(Vec::with_capacity(MAX_STEREO_SCOPE_POINTS));
+}
 
 /// Immutable Main stereo field and level snapshot supplied by the caller.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -200,22 +263,128 @@ pub fn stereo_meter(data: StereoMeterData, colors: MeterColors, style: ControlSt
                     let scope_w = f32::from(scope_bounds.size.width);
                     let scope_h = f32::from(scope_bounds.size.height);
 
-                    with_layer(bounds, window, |window| {
-                        // 1. Polar Goniometer / Stereometer
-                        if scope_w > 12.0 && scope_h > 12.0 {
-                            let radius = (scope_w.min(scope_h) * 0.5 - 2.0).max(4.0);
-                            let center_x = f32::from(scope_bounds.left()) + scope_w * 0.5;
-                            let center_y = f32::from(scope_bounds.top()) + scope_h * 0.5;
-                            let guide_soft = rail_hsla.opacity(0.45);
-                            let guide_ring = rail_hsla.opacity(0.75);
+                    let has_scope = scope_w > 12.0 && scope_h > 12.0;
+                    let radius = if has_scope {
+                        (scope_w.min(scope_h) * 0.5 - 2.0).max(4.0)
+                    } else {
+                        0.0
+                    };
+                    let center_x = f32::from(scope_bounds.left()) + scope_w * 0.5;
+                    let center_y = f32::from(scope_bounds.top()) + scope_h * 0.5;
+                    let show_scope_labels = has_scope && radius >= 24.0;
+                    let show_corr_row = show_correlation && scope_w > 24.0;
+                    let label_pad = if show_corr_row && scope_w >= 64.0 {
+                        10.0
+                    } else {
+                        0.0
+                    };
+                    let show_corr_labels = label_pad > 0.0;
 
-                            // Outer circle graticule
-                            if let Some(ring) =
+                    let static_key = StereoStaticKey {
+                        center_x_bits: if has_scope { center_x.to_bits() } else { 0 },
+                        center_y_bits: if has_scope { center_y.to_bits() } else { 0 },
+                        radius_bits: radius.to_bits(),
+                        scale_bits: scale.to_bits(),
+                        muted_rgb: style.muted,
+                        show_scope_labels,
+                        show_corr_labels,
+                        font: window.text_style().font(),
+                    };
+                    let cached_static = STEREO_STATIC_CACHE.with(|cache| {
+                        cache.borrow_mut().get_or_insert_with(static_key, || {
+                            let ring = if has_scope {
                                 build_ring_stroke(center_x, center_y, radius, line_px)
-                            {
-                                window.paint_path(ring, guide_ring);
+                            } else {
+                                None
+                            };
+                            let (l_axis, r_axis) = if has_scope {
+                                let diag = radius * std::f32::consts::FRAC_1_SQRT_2;
+                                (
+                                    build_polyline_stroke(
+                                        &[
+                                            (center_x - diag, center_y - diag),
+                                            (center_x + diag, center_y + diag),
+                                        ],
+                                        line_px,
+                                    ),
+                                    build_polyline_stroke(
+                                        &[
+                                            (center_x + diag, center_y - diag),
+                                            (center_x - diag, center_y + diag),
+                                        ],
+                                        line_px,
+                                    ),
+                                )
+                            } else {
+                                (None, None)
+                            };
+                            let font = window.text_style().font();
+                            let label_color = muted_hsla.opacity(0.72);
+                            let shape_tiny = |text: &'static str| {
+                                let s: SharedString = text.into();
+                                let run = TextRun {
+                                    len: s.len(),
+                                    font: font.clone(),
+                                    color: label_color,
+                                    background_color: None,
+                                    underline: None,
+                                    strikethrough: None,
+                                };
+                                window.text_system().shape_line(s, px(8.0), &[run], None)
+                            };
+                            let (label_l, label_r) = if show_scope_labels {
+                                (Some(shape_tiny("l")), Some(shape_tiny("r")))
+                            } else {
+                                (None, None)
+                            };
+                            let (label_minus, label_plus) = if show_corr_labels {
+                                (Some(shape_tiny("-")), Some(shape_tiny("+")))
+                            } else {
+                                (None, None)
+                            };
+                            CachedStereoStatic {
+                                ring,
+                                l_axis,
+                                r_axis,
+                                label_l,
+                                label_r,
+                                label_minus,
+                                label_plus,
                             }
-                            // Vertical (Mid) and Horizontal (Side) axes
+                        })
+                    });
+
+                    // Project Lissajous points into a reused thread-local buffer.
+                    let mut glow_path: Option<Path<Pixels>> = None;
+                    let mut trace_path: Option<Path<Pixels>> = None;
+                    let mut has_signal = false;
+                    if has_scope {
+                        let points = &data.scope_points
+                            [..data.scope_points.len().min(MAX_STEREO_SCOPE_POINTS)];
+                        SCOPE_POINTS_SCRATCH.with(|scratch| {
+                            let mut screen_pts = scratch.borrow_mut();
+                            screen_pts.clear();
+                            for &[l, r] in points {
+                                let [gx, gy] = goniometer_point(l, r);
+                                if gx.abs() > 1.0e-4 || gy.abs() > 1.0e-4 {
+                                    has_signal = true;
+                                }
+                                screen_pts.push((center_x + gx * radius, center_y - gy * radius));
+                            }
+                            if has_signal && screen_pts.len() >= 2 {
+                                glow_path = build_polyline_stroke(&screen_pts, px(2.4));
+                                trace_path = build_polyline_stroke(&screen_pts, px(1.15));
+                            }
+                        });
+                    }
+
+                    with_layer(bounds, window, |window| {
+                        let guide_soft = rail_hsla.opacity(0.45);
+                        let guide_ring = rail_hsla.opacity(0.75);
+
+                        // Batch 1: All quads consecutively (scope crosshairs, quiet pip,
+                        // correlation bar, and stereo L/R level bars) -> 1 Metal Quad pass.
+                        if has_scope {
                             let sx = snap_px(center_x, scale);
                             let sy = snap_px(center_y, scale);
                             window.paint_quad(fill(
@@ -232,114 +401,31 @@ pub fn stereo_meter(data: StereoMeterData, colors: MeterColors, style: ControlSt
                                 ),
                                 guide_soft,
                             ));
-                            // L / R 45-degree diagonal axes
-                            let diag = radius * std::f32::consts::FRAC_1_SQRT_2;
-                            if let Some(l_axis) = build_polyline_stroke(
-                                &[
-                                    (center_x - diag, center_y - diag),
-                                    (center_x + diag, center_y + diag),
-                                ],
-                                line_px,
-                            ) {
-                                window.paint_path(l_axis, guide_soft);
+                            if !has_signal {
+                                window.paint_quad(quad(
+                                    Bounds::new(
+                                        point(px(center_x - 1.5), px(center_y - 1.5)),
+                                        size(px(3.0), px(3.0)),
+                                    ),
+                                    Corners::all(px(1.5)),
+                                    muted_hsla.opacity(0.45),
+                                    Edges::default(),
+                                    gpui::transparent_black(),
+                                    gpui::BorderStyle::Solid,
+                                ));
                             }
-                            if let Some(r_axis) = build_polyline_stroke(
-                                &[
-                                    (center_x + diag, center_y - diag),
-                                    (center_x - diag, center_y + diag),
-                                ],
-                                line_px,
-                            ) {
-                                window.paint_path(r_axis, guide_soft);
-                            }
-
-                            // Subtle `l` / `r` corner labels when scope has room
-                            if radius >= 24.0 {
-                                let font = window.text_style().font();
-                                let label_color = muted_hsla.opacity(0.72);
-                                for (text, align_right) in [("l", false), ("r", true)] {
-                                    let s: SharedString = text.into();
-                                    let run = TextRun {
-                                        len: s.len(),
-                                        font: font.clone(),
-                                        color: label_color,
-                                        background_color: None,
-                                        underline: None,
-                                        strikethrough: None,
-                                    };
-                                    let shaped =
-                                        window.text_system().shape_line(s, px(8.0), &[run], None);
-                                    let lx = if align_right {
-                                        center_x + radius - f32::from(shaped.width)
-                                    } else {
-                                        center_x - radius
-                                    };
-                                    let ly = center_y - radius - 1.0;
-                                    let _ =
-                                        shaped.paint(point(px(lx), px(ly)), px(9.0), window, cx);
-                                }
-                            }
-
-                            // Live Lissajous vectorscope trace
-                            let points = &data.scope_points
-                                [..data.scope_points.len().min(MAX_STEREO_SCOPE_POINTS)];
-                            let mut screen_pts = Vec::with_capacity(points.len());
-                            let mut has_signal = false;
-                            for &[l, r] in points {
-                                let [gx, gy] = goniometer_point(l, r);
-                                if gx.abs() > 1.0e-4 || gy.abs() > 1.0e-4 {
-                                    has_signal = true;
-                                }
-                                screen_pts.push((center_x + gx * radius, center_y - gy * radius));
-                            }
-                            window.with_content_mask(
-                                Some(ContentMask {
-                                    bounds: scope_bounds,
-                                }),
-                                |window| {
-                                    if has_signal && screen_pts.len() >= 2 {
-                                        if let Some(glow) =
-                                            build_polyline_stroke(&screen_pts, px(2.4))
-                                        {
-                                            window.paint_path(glow, accent_hsla.opacity(0.20));
-                                        }
-                                        if let Some(trace) =
-                                            build_polyline_stroke(&screen_pts, px(1.15))
-                                        {
-                                            window.paint_path(trace, accent_hsla.opacity(0.88));
-                                        }
-                                    } else {
-                                        // Quiet resting center phosphor pip
-                                        window.paint_quad(quad(
-                                            Bounds::new(
-                                                point(px(center_x - 1.5), px(center_y - 1.5)),
-                                                size(px(3.0), px(3.0)),
-                                            ),
-                                            Corners::all(px(1.5)),
-                                            muted_hsla.opacity(0.45),
-                                            Edges::default(),
-                                            gpui::transparent_black(),
-                                            gpui::BorderStyle::Solid,
-                                        ));
-                                    }
-                                },
-                            );
                         }
 
-                        // 2. Phase Correlation Meter (`-1` .. `0` .. `+1`)
-                        if show_correlation && scope_w > 24.0 {
+                        let row_top = f32::from(bounds.bottom()) - INSET - CORRELATION_ROW_HEIGHT;
+                        let track_left = f32::from(scope_bounds.left()) + label_pad;
+                        let track_w = (scope_w - label_pad * 2.0).max(8.0);
+                        if show_corr_row {
                             let corr = sanitize_unit(data.correlation);
-                            let row_top =
-                                f32::from(bounds.bottom()) - INSET - CORRELATION_ROW_HEIGHT;
                             let track_h = 3.0_f32;
                             let track_y =
                                 snap_px(row_top + (CORRELATION_ROW_HEIGHT - track_h) * 0.5, scale);
-                            let label_pad = if scope_w >= 64.0 { 10.0 } else { 0.0 };
-                            let track_left = f32::from(scope_bounds.left()) + label_pad;
-                            let track_w = (scope_w - label_pad * 2.0).max(8.0);
                             let mid_x = track_left + track_w * 0.5;
 
-                            // Track well
                             window.paint_quad(quad(
                                 Bounds::new(
                                     point(px(track_left), px(track_y)),
@@ -351,7 +437,6 @@ pub fn stereo_meter(data: StereoMeterData, colors: MeterColors, style: ControlSt
                                 gpui::transparent_black(),
                                 gpui::BorderStyle::Solid,
                             ));
-                            // Center zero tick
                             window.paint_quad(fill(
                                 Bounds::new(
                                     point(px(snap_px(mid_x, scale)), px(track_y - 1.5)),
@@ -359,7 +444,6 @@ pub fn stereo_meter(data: StereoMeterData, colors: MeterColors, style: ControlSt
                                 ),
                                 muted_hsla.opacity(0.75),
                             ));
-                            // Active correlation fill from center `0` toward `corr`
                             if corr.abs() > 0.005 {
                                 let fill_color = if corr >= 0.0 { signal_hsla } else { clip_hsla };
                                 let span = corr.abs() * (track_w * 0.5);
@@ -381,36 +465,8 @@ pub fn stereo_meter(data: StereoMeterData, colors: MeterColors, style: ControlSt
                                     fill_color,
                                 ));
                             }
-
-                            if label_pad > 0.0 {
-                                let font = window.text_style().font();
-                                let label_color = muted_hsla.opacity(0.72);
-                                for (text, x_pos) in [
-                                    ("-", f32::from(scope_bounds.left()) + 1.0),
-                                    ("+", track_left + track_w + 3.0),
-                                ] {
-                                    let s: SharedString = text.into();
-                                    let run = TextRun {
-                                        len: s.len(),
-                                        font: font.clone(),
-                                        color: label_color,
-                                        background_color: None,
-                                        underline: None,
-                                        strikethrough: None,
-                                    };
-                                    let shaped =
-                                        window.text_system().shape_line(s, px(8.0), &[run], None);
-                                    let _ = shaped.paint(
-                                        point(px(x_pos), px(row_top + 1.5)),
-                                        px(9.0),
-                                        window,
-                                        cx,
-                                    );
-                                }
-                            }
                         }
 
-                        // 3. Compact Stereo L/R Level Bars (Peak + RMS + Clip cap)
                         if show_meter_bars {
                             let rail_left = f32::from(bounds.right())
                                 - INSET
@@ -420,7 +476,6 @@ pub fn stereo_meter(data: StereoMeterData, colors: MeterColors, style: ControlSt
                             let channels = [(data.peak_l, data.rms_l), (data.peak_r, data.rms_r)];
                             for (idx, (peak, rms)) in channels.into_iter().enumerate() {
                                 let x = rail_left + idx as f32 * (METER_BAR_WIDTH + METER_BAR_GAP);
-                                // Well
                                 window.paint_quad(fill(
                                     Bounds::new(
                                         point(px(x), px(rail_top)),
@@ -463,6 +518,70 @@ pub fn stereo_meter(data: StereoMeterData, colors: MeterColors, style: ControlSt
                                     ));
                                 }
                             }
+                        }
+
+                        // Batch 2: All paths consecutively (cached ring + diagonals + live
+                        // Lissajous glow & trace) -> 1 Metal intermediate Path pass instead of 3.
+                        if has_scope {
+                            window.with_content_mask(
+                                Some(ContentMask {
+                                    bounds: scope_bounds,
+                                }),
+                                |window| {
+                                    if let Some(ring) = cached_static.ring.as_ref() {
+                                        window.paint_path(ring.clone(), guide_ring);
+                                    }
+                                    if let Some(l_axis) = cached_static.l_axis.as_ref() {
+                                        window.paint_path(l_axis.clone(), guide_soft);
+                                    }
+                                    if let Some(r_axis) = cached_static.r_axis.as_ref() {
+                                        window.paint_path(r_axis.clone(), guide_soft);
+                                    }
+                                    if let Some(glow) = glow_path {
+                                        window.paint_path(glow, accent_hsla.opacity(0.20));
+                                    }
+                                    if let Some(trace) = trace_path {
+                                        window.paint_path(trace, accent_hsla.opacity(0.88));
+                                    }
+                                },
+                            );
+                        }
+
+                        // Batch 3: All cached text labels consecutively -> 1 Sprite pass.
+                        if let Some(label_l) = cached_static.label_l.as_ref() {
+                            let _ = label_l.paint(
+                                point(px(center_x - radius), px(center_y - radius - 1.0)),
+                                px(9.0),
+                                window,
+                                cx,
+                            );
+                        }
+                        if let Some(label_r) = cached_static.label_r.as_ref() {
+                            let _ = label_r.paint(
+                                point(
+                                    px(center_x + radius - f32::from(label_r.width)),
+                                    px(center_y - radius - 1.0),
+                                ),
+                                px(9.0),
+                                window,
+                                cx,
+                            );
+                        }
+                        if let Some(label_minus) = cached_static.label_minus.as_ref() {
+                            let _ = label_minus.paint(
+                                point(px(f32::from(scope_bounds.left()) + 1.0), px(row_top + 1.5)),
+                                px(9.0),
+                                window,
+                                cx,
+                            );
+                        }
+                        if let Some(label_plus) = cached_static.label_plus.as_ref() {
+                            let _ = label_plus.paint(
+                                point(px(track_left + track_w + 3.0), px(row_top + 1.5)),
+                                px(9.0),
+                                window,
+                                cx,
+                            );
                         }
                     });
                 },

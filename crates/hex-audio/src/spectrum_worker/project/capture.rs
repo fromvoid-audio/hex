@@ -4,7 +4,7 @@ use super::super::{CaptureOutcome, MAX_CAPTURE_FRAMES};
 use super::{MAX_PROJECT_CONTRIBUTION_FRAMES, ProjectSelection, PublishedProjectSpectrum};
 use hex_engine::{Frame, ProjectSignal};
 use rtrb::{Consumer, Producer};
-use std::sync::mpsc::Receiver;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
 pub(super) struct ProjectPacket {
@@ -199,8 +199,12 @@ impl ProjectCapture {
     }
 }
 
+/// Off-callback latest-wins handoff slot between `ProjectWorker` and `ProjectReader`.
+/// Newer analyzed frames overwrite an unread older frame instead of being dropped.
+pub(super) type LatestProjectSlot = Arc<Mutex<Option<PublishedProjectSpectrum>>>;
+
 pub(crate) struct ProjectReader {
-    pub(super) results: Receiver<PublishedProjectSpectrum>,
+    pub(super) results: LatestProjectSlot,
     pub(super) latest: Option<PublishedProjectSpectrum>,
     pub(super) identity: (usize, usize),
 }
@@ -213,7 +217,12 @@ impl ProjectReader {
         now: Instant,
         selection: ProjectSelection,
     ) -> Option<PublishedProjectSpectrum> {
-        while let Ok(result) = self.results.try_recv() {
+        if let Some(result) = self
+            .results
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+        {
             self.latest = Some(result);
         }
         if self

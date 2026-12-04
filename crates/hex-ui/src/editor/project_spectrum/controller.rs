@@ -130,15 +130,46 @@ impl EditorView {
             self.device_panel.project_spectrum.output_identity = output_identity;
             self.device_panel.project_spectrum.tick_activity = true;
             // Repaint ONLY the isolated insight canvases when already mounted,
-            // avoiding full-window EditorView::render() at 60 Hz!
+            // avoiding full-window EditorView::render() at 60–120 Hz.
             if self.device_panel.project_spectrum.canvas.is_some() {
                 self.sync_project_spectrum_canvas(std::time::Instant::now(), cx);
                 return false;
             }
             true
         } else {
+            // Between audio callbacks on high-refresh displays (e.g. 120 Hz ProMotion),
+            // smoothly advance the waveform's sub-column scroll phase without touching
+            // `EditorView` or the spectrum canvas.
+            if self.project_waveform_scroll_live()
+                && let Some(waveform) = self.device_panel.project_spectrum.waveform_canvas.clone()
+            {
+                let now = std::time::Instant::now();
+                let advanced = waveform.update(cx, |view, cx| {
+                    if view.advance_scroll(now, true) {
+                        cx.notify();
+                        true
+                    } else {
+                        false
+                    }
+                });
+                if advanced {
+                    self.device_panel.project_spectrum.tick_activity = true;
+                }
+            }
             false
         }
+    }
+
+    fn project_waveform_scroll_live(&self) -> bool {
+        !self.device_panel.project_spectrum.options.frozen
+            && self.device_panel.project_spectrum.expanded
+            && self.device_panel.project_spectrum.result.is_some()
+            && self.audio.as_ref().is_some_and(|audio| {
+                audio
+                    .control
+                    .status()
+                    .is_some_and(|status| status.playing.load(std::sync::atomic::Ordering::Acquire))
+            })
     }
 
     pub(super) fn sync_project_spectrum_canvas(
@@ -146,12 +177,21 @@ impl EditorView {
         now: std::time::Instant,
         cx: &mut Context<Self>,
     ) {
+        self.sync_project_spectrum_canvas_with_notify(now, true, cx);
+    }
+
+    pub(super) fn sync_project_spectrum_canvas_with_notify(
+        &mut self,
+        now: std::time::Instant,
+        notify: bool,
+        cx: &mut Context<Self>,
+    ) {
         let style = theme::device_style(theme::DeviceStyleRole::Display);
         if let Some(canvas) = self.device_panel.project_spectrum.canvas.clone() {
             let (layers, legend) = self.project_spectrum_layers_and_legend(now);
             let config = self.project_spectrum_config(legend);
             canvas.update(cx, |view, cx| {
-                if view.sync(layers, config, style) {
+                if view.sync(layers, config, style) && notify {
                     cx.notify();
                 }
             });
@@ -159,11 +199,12 @@ impl EditorView {
         let has_waveform = self.device_panel.project_spectrum.waveform_canvas.is_some();
         let has_stereo = self.device_panel.project_spectrum.stereo_canvas.is_some();
         if has_waveform || has_stereo {
+            let live_playing = self.project_waveform_scroll_live();
             let (waveform_data, stereo_data) = self.project_insight_data(now);
             if let Some(waveform) = self.device_panel.project_spectrum.waveform_canvas.clone() {
                 let palette = theme::multiband_waveform_palette();
                 waveform.update(cx, |view, cx| {
-                    if view.sync(waveform_data, palette, style) {
+                    if view.sync(waveform_data, palette, style, now, live_playing) && notify {
                         cx.notify();
                     }
                 });
@@ -171,7 +212,7 @@ impl EditorView {
             if let Some(stereo) = self.device_panel.project_spectrum.stereo_canvas.clone() {
                 let colors = theme::meter_colors();
                 stereo.update(cx, |view, cx| {
-                    if view.sync(stereo_data, colors, style) {
+                    if view.sync(stereo_data, colors, style) && notify {
                         cx.notify();
                     }
                 });
@@ -188,6 +229,8 @@ impl EditorView {
                 MultibandWaveformData {
                     columns: Arc::from([]),
                     capacity: MAIN_WAVEFORM_COLUMNS,
+                    column_cursor: 0,
+                    sub_column_phase: 0.0,
                     label: Some(theme::text("main")),
                 },
                 StereoMeterData::default(),
@@ -245,6 +288,8 @@ impl EditorView {
         let waveform = MultibandWaveformData {
             columns,
             capacity: MAIN_WAVEFORM_COLUMNS,
+            column_cursor: insight.column_cursor,
+            sub_column_phase: insight.sub_column_phase,
             label: Some(theme::text("main")),
         };
         let stereo = StereoMeterData {
@@ -379,6 +424,36 @@ impl EditorView {
                 .then(|| SharedString::from("frozen")),
             legend,
         }
+    }
+
+    #[cfg(all(test, feature = "ui-test-support"))]
+    pub(in crate::editor) fn push_project_spectrum_for_test(
+        &mut self,
+        published: PublishedProjectSpectrum,
+        now: std::time::Instant,
+        cx: &mut Context<Self>,
+    ) {
+        self.device_panel.project_spectrum.result = Some(published);
+        self.device_panel.project_spectrum.plot_cache = None;
+        self.device_panel.project_spectrum.insight_cache = None;
+        self.sync_project_spectrum_canvas(now, cx);
+    }
+
+    #[cfg(all(test, feature = "ui-test-support"))]
+    pub(in crate::editor) fn project_spectrum_has_crosshair_for_test(
+        &self,
+        cx: &gpui::App,
+    ) -> bool {
+        self.device_panel
+            .project_spectrum
+            .canvas
+            .as_ref()
+            .is_some_and(|canvas| canvas.read(cx).build_crosshair().is_some())
+    }
+
+    #[cfg(all(test, feature = "ui-test-support"))]
+    pub(in crate::editor) fn project_spectrum_frozen_for_test(&self) -> bool {
+        self.device_panel.project_spectrum.options.frozen
     }
 
     #[cfg(all(test, feature = "ui-test-support"))]

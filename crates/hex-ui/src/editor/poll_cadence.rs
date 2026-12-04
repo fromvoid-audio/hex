@@ -51,6 +51,11 @@ pub(super) struct PollCadence {
     signal: PollSignal,
     /// The running poll loop; dropping it cancels the pending timer.
     _task: Option<Task<()>>,
+    /// Whether a display-vsync visual pump (`window.on_next_frame`) is currently
+    /// armed to synchronize live playback meters, playhead, waveform, and spectra
+    /// with the native display refresh rate (60 / 120 Hz ProMotion).
+    vsync_pump_armed: bool,
+    vsync_quiet_frames: u32,
 }
 
 /// One-bit wake latch shared by the editor and its poll loop.
@@ -225,8 +230,87 @@ impl EditorView {
         let spectrum_active = self.device_panel.project_spectrum.take_tick_activity();
         let playback_active = self.playback_subviews.take_tick_activity();
         let busy = self.poll_busy() || window.is_pointer_dragging();
+        if self.playback_subviews.hosted
+            && (self.audio_is_playing() || spectrum_active || playback_active)
+        {
+            self.poll_cadence.vsync_quiet_frames = 0;
+            self.arm_vsync_visual_pump(window, cx);
+        }
         self.poll_cadence
             .after_tick(changed || spectrum_active || playback_active, busy)
+    }
+
+    fn audio_is_playing(&self) -> bool {
+        self.audio.as_ref().is_some_and(|audio| {
+            audio
+                .control
+                .status()
+                .is_some_and(|status| status.playing.load(std::sync::atomic::Ordering::Acquire))
+        })
+    }
+
+    /// Schedule one `CVDisplayLink`-synchronized visual tick before the next
+    /// frame draw. Self-disarms when stopped and quiet so idle CPU stays zero.
+    fn arm_vsync_visual_pump(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.poll_cadence.vsync_pump_armed || !self.playback_subviews.hosted {
+            return;
+        }
+        self.poll_cadence.vsync_pump_armed = true;
+        let weak = cx.entity().downgrade();
+        window.on_next_frame(move |window, cx| {
+            let _ = weak.update(cx, |view, cx| {
+                view.vsync_visual_tick(window, cx);
+            });
+        });
+    }
+
+    /// Lightweight display-vsync visual update for isolated playback surfaces
+    /// (multiband waveform, project spectrum, stereo meter, EQ spectra, playhead,
+    /// and live level meters). Runs immediately before GPUI draws each vsync frame
+    /// so high-refresh displays (e.g. 120 Hz ProMotion) present at locked native
+    /// cadence without 16 ms timer aliasing or root `EditorView` re-renders.
+    pub(super) fn vsync_visual_tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.poll_cadence.vsync_pump_armed = false;
+        let mut root_changed = false;
+        root_changed |= self.tick_project_spectrum(cx);
+        root_changed |= self.poll_spectra_for_tick(cx);
+
+        let mut frame_active = false;
+        if self.uses_sibling_playback_overlay() && self.audio.is_some() {
+            let now = std::time::Instant::now();
+            let track_meters_changed = self.tick_track_meters(now);
+            root_changed |= crate::editor::device_panel::tick_hovered_meter_isolated(self, cx);
+            let frame = self.audio.as_ref().and_then(|audio| {
+                audio.control.status().map(|status| {
+                    let mut frame = crate::editor::refresh::capture_audio_frame(status);
+                    frame.source = audio.control.output_identity().unwrap_or_default();
+                    frame
+                })
+            });
+            frame_active =
+                track_meters_changed || frame.as_ref().is_some_and(|frame| frame.playing);
+            root_changed |=
+                self.observe_audio_frame_for_tick(frame, false, track_meters_changed, now, cx);
+        }
+        if root_changed {
+            cx.notify();
+        }
+        let spectrum_active = self.device_panel.project_spectrum.take_tick_activity();
+        let playback_active = self.playback_subviews.take_tick_activity();
+        let active = self.audio_is_playing() || frame_active || spectrum_active || playback_active;
+        if active {
+            self.poll_cadence.vsync_quiet_frames = 0;
+            self.arm_vsync_visual_pump(window, cx);
+        } else if self.poll_cadence.vsync_quiet_frames < QUIET_TICKS_BEFORE_IDLE {
+            self.poll_cadence.vsync_quiet_frames =
+                self.poll_cadence.vsync_quiet_frames.saturating_add(1);
+            self.arm_vsync_visual_pump(window, cx);
+        }
+    }
+
+    #[cfg(all(test, feature = "ui-test-support"))]
+    pub(super) fn vsync_pump_armed(&self) -> bool {
+        self.poll_cadence.vsync_pump_armed
     }
 
     /// Activity that needs the 16 ms cadence even without a visible change.

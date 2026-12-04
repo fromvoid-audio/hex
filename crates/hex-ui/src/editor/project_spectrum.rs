@@ -33,7 +33,10 @@ mod render;
 #[cfg(all(test, feature = "ui-test-support"))]
 mod tests;
 
-pub(super) use canvas::{ProjectSpectrumCanvas, ProjectStereoCanvas, ProjectWaveformCanvas};
+pub(super) use canvas::{
+    ProjectSpectrumCanvas, ProjectSpectrumControlsCanvas, ProjectStereoCanvas,
+    ProjectWaveformCanvas,
+};
 #[cfg(all(test, feature = "ui-test-support"))]
 use layout::bounded_height;
 use presets::DisplayOptions;
@@ -60,6 +63,7 @@ pub(super) struct ProjectSpectrumState {
     max_peak_dbfs: Option<[f32; SPECTRUM_BANDS]>,
     max_peak_epoch: u64,
     canvas: Option<Entity<ProjectSpectrumCanvas>>,
+    controls_canvas: Option<Entity<ProjectSpectrumControlsCanvas>>,
     waveform_canvas: Option<Entity<ProjectWaveformCanvas>>,
     stereo_canvas: Option<Entity<ProjectStereoCanvas>>,
     tick_activity: bool,
@@ -97,6 +101,7 @@ impl Default for ProjectSpectrumState {
             max_peak_dbfs: None,
             max_peak_epoch: 0,
             canvas: None,
+            controls_canvas: None,
             waveform_canvas: None,
             stereo_canvas: None,
             tick_activity: false,
