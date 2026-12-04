@@ -798,9 +798,7 @@ impl NativeAudioSink {
                         // Retry the exact graph and preserve that cutoff while
                         // the resource owner rolls back its unpublished proposal.
                         retained_playback = *error.playback;
-                        control.reclaim();
-                        control.poll_resident_publication();
-                        std::thread::sleep(std::time::Duration::from_millis(5));
+                        control.wait_control_progress(std::time::Duration::from_millis(5));
                     }
                     result => break result,
                 }

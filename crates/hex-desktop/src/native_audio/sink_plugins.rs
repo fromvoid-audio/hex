@@ -261,7 +261,8 @@ impl NativeAudioSink {
                     "vst3 edit lost audio confirmation · restart audio".into(),
                 ));
             }
-            std::thread::sleep(Duration::from_millis(1));
+            let seen = control.control_wake_snapshot();
+            control.wait_control_progress_since(seen, Duration::from_millis(1));
         }
     }
 
@@ -512,9 +513,7 @@ impl NativeAudioSink {
                 ) if projection_cancellation.is_some() => {
                     // A playing worker can temporarily hold Root Work while
                     // the control-side projection is borrowing definitions.
-                    control.reclaim();
-                    control.poll_resident_publication();
-                    std::thread::sleep(std::time::Duration::from_millis(5));
+                    control.wait_control_progress(std::time::Duration::from_millis(5));
                 }
                 Ok(value) => return Ok(value),
                 Err(error) => return Err(error.to_string()),
@@ -575,9 +574,7 @@ impl NativeAudioSink {
             {
                 return Ok(false);
             }
-            control.reclaim();
-            control.poll_resident_publication();
-            std::thread::sleep(std::time::Duration::from_millis(1));
+            control.wait_control_progress(std::time::Duration::from_millis(1));
         };
         let fence = match control.request_native_epoch_fence(source) {
             Ok(fence) => fence,
@@ -607,9 +604,7 @@ impl NativeAudioSink {
                     return Ok(false);
                 }
                 StoppedEditFenceState::Pending if std::time::Instant::now() < deadline => {
-                    control.reclaim();
-                    control.poll_resident_publication();
-                    std::thread::sleep(std::time::Duration::from_millis(1));
+                    control.wait_control_progress(std::time::Duration::from_millis(1));
                 }
                 StoppedEditFenceState::Pending => {
                     control.release_stopped_edit_fence(fence);
@@ -668,9 +663,7 @@ impl NativeAudioSink {
                         hex_audio::prepared::NativeControlError::PreparationBusy
                         | hex_audio::prepared::NativeControlError::SourceBusy,
                     ) if std::time::Instant::now() < deadline => {
-                        control.reclaim();
-                        control.poll_resident_publication();
-                        std::thread::sleep(std::time::Duration::from_millis(1));
+                        control.wait_control_progress(std::time::Duration::from_millis(1));
                     }
                     _ => return hex_engine::ForeignProgramFrontier::Unknown,
                 }

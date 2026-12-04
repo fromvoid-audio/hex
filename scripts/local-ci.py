@@ -264,7 +264,7 @@ FULL_STEPS = (
     # disjoint test processes each own one, so their chains run concurrently.
     Step("desktop-allocation-probe", ("python3", "scripts/test_shards.py", "--shards", "4", "--",
                                       "cargo", "test", "-p", "hex-desktop", "--features", "allocation-probe", "--locked")),
-    Step("desktop-ui-tests", ("cargo", "test", "-p", "hex-desktop", "--bins", "--features", "ui-test-support",
+    Step("desktop-ui-tests", ("cargo", "test", "-p", "hex-desktop", "--lib", "--features", "ui-test-support",
                               "--locked", "--",
                               "native_audio::tests::resident_preview::browser_limiter_insertion",
                               "native_audio::tests::sampler::")),

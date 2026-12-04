@@ -116,7 +116,8 @@ impl NativeAudioSink {
                 }
             }
             self.flush_events();
-            self.poll_open();
+            let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+            self.poll_open_wait(remaining.min(Duration::from_millis(5)));
             if let Some(error) = self.lifecycle.open_error.take() {
                 break Err(error.to_string());
             }
@@ -126,7 +127,6 @@ impl NativeAudioSink {
             if !self.lifecycle.open_pending {
                 break Err("audio output preparation stopped".into());
             }
-            std::thread::sleep(Duration::from_millis(1));
         };
         if let Err(ref reason) = result {
             self.refuse_replacement_output(reason);
@@ -161,6 +161,7 @@ impl NativeAudioSink {
                     .as_mut()
                     .and_then(|output| output.publication.control())
                     .ok_or("project audio output closed during publication")?;
+                let seen = control.control_wake_snapshot();
                 let status = &control.status;
                 if status.device_fault.load(Acquire) || status.render_fault.load(Acquire) {
                     return Err("project audio output failed during publication".into());
@@ -177,7 +178,7 @@ impl NativeAudioSink {
                 {
                     return Err(format!("project audio graph refused: {}", reason.message()));
                 }
-                std::thread::sleep(Duration::from_millis(1));
+                control.wait_control_progress_since(seen, Duration::from_millis(1));
             }
         })();
         if let Err(ref reason) = result {

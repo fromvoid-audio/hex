@@ -70,6 +70,17 @@ impl WorkerRecoveryOpen {
             result.and_then(|opened| opened.into_worker().map_err(OutputOpenError::from))
         }))
     }
+
+    /// Block on the lifecycle open channel up to `timeout`, waking immediately
+    /// when the open worker delivers its result instead of sleep-polling.
+    pub fn wait_take_timeout(
+        &mut self,
+        timeout: std::time::Duration,
+    ) -> Result<Option<Result<WorkerPreparedOutput, OutputOpenError>>, RecoveryOpenError> {
+        Ok(self.waiter.wait_take_timeout(timeout)?.map(|result| {
+            result.and_then(|opened| opened.into_worker().map_err(OutputOpenError::from))
+        }))
+    }
 }
 
 /// Queue a virgin worker-owned output. None negotiates the initial device rate;
@@ -232,6 +243,28 @@ impl<T> OpenWaiter<T> {
                 self.canceled.store(true, Release);
                 // The lifecycle thread is gone, so it cannot finish this reservation.
                 // No queued operation can still produce a late stream in this case.
+                self.state.release(self.id);
+                self.state.in_service.store(false, Release);
+                self.released = true;
+                Err(RecoveryOpenError::WorkerClosed)
+            }
+        }
+    }
+
+    pub(super) fn wait_take_timeout(
+        &mut self,
+        timeout: std::time::Duration,
+    ) -> Result<Option<Result<T, OutputOpenError>>, RecoveryOpenError> {
+        match self.receiver.recv_timeout(timeout) {
+            Ok(result) => {
+                self.consumed.store(true, Release);
+                self.released = true;
+                Ok(Some(result))
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Ok(None),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                self.abandoned.store(true, Release);
+                self.canceled.store(true, Release);
                 self.state.release(self.id);
                 self.state.in_service.store(false, Release);
                 self.released = true;

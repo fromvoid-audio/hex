@@ -45,6 +45,14 @@ impl NativeAudioSink {
     }
 
     pub(super) fn poll_open(&mut self) {
+        self.poll_open_with_wait(None);
+    }
+
+    pub(super) fn poll_open_wait(&mut self, wait: std::time::Duration) {
+        self.poll_open_with_wait(Some(wait));
+    }
+
+    fn poll_open_with_wait(&mut self, wait: Option<std::time::Duration>) {
         if !self.lifecycle.open_pending || self.events.pending_release.is_some() {
             return;
         }
@@ -121,7 +129,11 @@ impl NativeAudioSink {
             let Some(opening) = self.lifecycle.opening.as_mut() else {
                 return;
             };
-            opening.try_take().map(|taken| {
+            let taken = match wait {
+                Some(timeout) => opening.wait_take_timeout(timeout),
+                None => opening.try_take(),
+            };
+            taken.map(|taken| {
                 taken.map(|result| result.and_then(|o| rate_checked(requested_rate, o)))
             })
         };

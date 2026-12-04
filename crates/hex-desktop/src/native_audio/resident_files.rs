@@ -103,6 +103,11 @@ impl NativeAudioSink {
                 self.retire_resident_files(files.sources);
                 return Err(error);
             }
+            let seen = self
+                .output
+                .as_mut()
+                .and_then(|output| output.publication.control())
+                .map(|control| control.control_wake_snapshot());
             let progress = self.poll_file_progress(files.sources, &is_cancelled)?;
             if progress == FileProgress::Installed {
                 return Ok(());
@@ -120,7 +125,14 @@ impl NativeAudioSink {
                     timeout.as_millis()
                 ));
             }
-            std::thread::sleep(std::time::Duration::from_millis(1));
+            if let (Some(seen), Some(control)) = (
+                seen,
+                self.output
+                    .as_mut()
+                    .and_then(|output| output.publication.control()),
+            ) {
+                control.wait_control_progress_since(seen, std::time::Duration::from_millis(1));
+            }
         }
     }
 

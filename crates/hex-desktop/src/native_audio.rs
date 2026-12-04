@@ -130,7 +130,7 @@ impl NativeAudioSink {
 }
 
 /// Builds the editor backend, tagging each fallible step with its startup stage.
-pub(super) fn backend(
+pub fn backend(
     flags: hex_audio::audio_diagnostics::AudioDiagnosticsFlags,
     log: Option<hex_diagnostics::DiagnosticsHandle>,
 ) -> Result<EditorBackend, StartupFailure> {

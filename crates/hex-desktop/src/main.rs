@@ -14,7 +14,8 @@
 //! Does not implement project edits, codecs or musical DSP. Native source/publication adapters
 //! retain exact document and output identity; UI clients never acquire source owners.
 use gpui::{App, Application};
-use startup_failure::{Stage, StartupFailure};
+use hex_desktop::native_audio;
+use hex_desktop::startup_failure::{Stage, StartupFailure};
 use std::cell::{Cell, RefCell};
 #[cfg(feature = "profiling-tools")]
 use std::io::Write;
@@ -22,13 +23,7 @@ use std::process::ExitCode;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
-mod audio_policy;
-mod granular_sources;
-mod native_audio;
-mod native_sources;
 mod report_worker;
-mod startup_failure;
-mod streamed_export;
 #[cfg(test)]
 pub(crate) mod test_temp;
 #[cfg(feature = "profiling-tools")]

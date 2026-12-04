@@ -159,6 +159,34 @@ pub struct PublicationControl {
     pub(super) latest_fresh_runtime_cancellation: Option<CancellablePublicationReceipt>,
 }
 
+impl PublicationControl {
+    /// Capture the current control-side progress sequence before polling.
+    pub fn control_wake_snapshot(&self) -> u64 {
+        self.candidate_root.control_wake_snapshot()
+    }
+
+    /// Wake control-side waiters observing progress on this output's root.
+    pub fn notify_control_progress(&self) {
+        self.candidate_root.notify_control_progress();
+    }
+
+    /// Wait on the control-side condvar up to `timeout` for progress after
+    /// `seen`, waking immediately on control notifications rather than sleeping.
+    pub fn wait_control_progress_since(&self, seen: u64, timeout: std::time::Duration) {
+        self.candidate_root
+            .wait_control_progress_since(seen, timeout);
+    }
+
+    /// Reclaim retired resources, poll resident publication, and wait on the
+    /// control-side condvar up to `timeout` if no progress was signalled.
+    pub fn wait_control_progress(&mut self, timeout: std::time::Duration) {
+        let seen = self.control_wake_snapshot();
+        self.reclaim();
+        self.poll_resident_publication();
+        self.wait_control_progress_since(seen, timeout);
+    }
+}
+
 impl std::ops::Deref for Control {
     type Target = PublicationControl;
     fn deref(&self) -> &Self::Target {

@@ -58,17 +58,14 @@ pub(in crate::native_audio::plugins) fn poll_control_nonblocking(control: &mut P
 }
 
 pub(in crate::native_audio::plugins) fn poll_control(control: &mut PublicationControl) {
-    poll_control_nonblocking(control);
-    // Existing control-worker polling cadence. This is not a paint delay,
-    // native ACK, timeout-based acceptance or an audio callback wait.
-    std::thread::sleep(std::time::Duration::from_millis(5));
+    // Wait on the control-side condvar up to 5 ms after reclaiming/polling so
+    // background preparation wakes immediately instead of blind sleep-polling.
+    control.wait_control_progress(std::time::Duration::from_millis(5));
 }
 
 pub(in crate::native_audio::plugins) fn poll_control_fast(control: &mut PublicationControl) {
-    poll_control_nonblocking(control);
-    // Finer control-worker polling cadence for interactive VST3 parameter gestures.
-    // This is not a paint delay, native ACK, timeout-based acceptance or an audio callback wait.
-    std::thread::sleep(std::time::Duration::from_millis(1));
+    // Finer condvar wait cap (1 ms) for interactive VST3 parameter gestures.
+    control.wait_control_progress(std::time::Duration::from_millis(1));
 }
 
 pub(in crate::native_audio::plugins) fn source_metadata(

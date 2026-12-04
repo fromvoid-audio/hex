@@ -1956,7 +1956,7 @@ class SingleRunFeatureTests(unittest.TestCase):
             "cargo_inventory": inventory, "paths": [ui_mod]})}
         self.assertEqual(
             ui_steps["desktop-ui-tests"].argv,
-            ("cargo", "test", "-p", "hex-desktop", "--bins", "--features", "ui-test-support",
+            ("cargo", "test", "-p", "hex-desktop", "--lib", "--features", "ui-test-support",
              "--locked", "--", "native_audio::tests::sampler::"),
         )
 
