@@ -12,6 +12,7 @@ use std::{
 };
 
 mod database;
+mod directory;
 mod fingerprint;
 mod header;
 mod lookup;
@@ -1408,8 +1409,8 @@ impl Walk<'_> {
             self.result.truncated = true;
             return;
         }
-        let identity = match fs::canonicalize(directory) {
-            Ok(path) => path,
+        let (identity, opened) = match directory::Directory::identify(directory) {
+            Ok(directory) => directory,
             Err(_) if beyond_limit => {
                 self.result.truncated = true;
                 return;
@@ -1447,7 +1448,7 @@ impl Walk<'_> {
             return;
         }
         self.path_bytes += identity_bytes;
-        let items = match fs::read_dir(directory) {
+        let items = match opened.entries(directory) {
             Ok(items) => items,
             Err(error) => {
                 self.report(directory, error, depth);
@@ -1469,35 +1470,35 @@ impl Walk<'_> {
                     continue;
                 }
             };
-            let file_name = item.file_name();
+            let file_name = item.name();
             if is_hidden(&file_name) {
                 continue;
             }
-            let path = item.path();
-            let kind = match item.file_type() {
+            let path = directory.join(&file_name);
+            let kind = match item.kind(&path) {
                 Ok(kind) => kind,
                 Err(error) => {
                     self.report(&path, error, depth + 1);
                     continue;
                 }
             };
-            if kind.is_dir() {
+            if kind == directory::Kind::Directory {
                 if Self::is_protected_subdir(&path, &file_name, media_children) {
                     continue;
                 }
                 self.visit(&path, depth + 1);
-            } else if kind.is_file() && is_wav(path.extension()) {
+            } else if kind == directory::Kind::File && is_wav(path.extension()) {
                 let size = path.as_os_str().as_encoded_bytes().len();
                 if size > MAX_PATH_BYTES || self.path_bytes + size > MAX_CATALOG_BYTES / 2 {
                     self.result.truncated = true;
                     continue;
                 }
                 self.path_bytes += size;
-                if let Some(record) = self.record(&item, &path) {
+                if let Some(record) = self.record(&path) {
                     self.result.catalog.records.insert(path.clone(), record);
                 }
                 self.result.catalog.entries.push(LibraryEntry {
-                    name: display_name(file_name),
+                    name: display_name(file_name.into_owned()),
                     path,
                     kind: EntryKind::WaveAudio,
                 });
@@ -1507,10 +1508,10 @@ impl Walk<'_> {
 
     /// Reuse a readable file's previous record when size and mtime match; otherwise
     /// fingerprint the file. Unreadable files stay listed without a fingerprint.
-    fn record(&mut self, item: &fs::DirEntry, path: &Path) -> Option<SampleRecord> {
+    fn record(&mut self, path: &Path) -> Option<SampleRecord> {
         let (file, metadata) = match fingerprint::open_sample_file(path) {
             Ok((file, metadata)) => (Ok(file), Ok(metadata)),
-            Err(error) => (Err(error), item.metadata()),
+            Err(error) => (Err(error), fs::symlink_metadata(path)),
         };
         let Ok(metadata) = metadata else {
             self.result.unreadable += 1;

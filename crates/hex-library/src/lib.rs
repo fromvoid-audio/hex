@@ -3,7 +3,8 @@
 //! original paths.
 //!
 //! # Dependencies
-//! Filesystem/catalog work runs on control workers. Exclusive moves and nonblocking sample opens use rustix on macOS and Linux.
+//! Filesystem/catalog work runs on control workers. Exclusive moves and nonblocking sample opens use rustix
+//! on macOS and Linux. macOS catalog scans also use it to identify and enumerate open directories.
 //!
 //! # Does not own
 //! Does not decode audio, mutate projects, navigate UI or perform callback work. Catalog records
