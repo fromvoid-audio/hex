@@ -7,7 +7,8 @@
 //! used cache keyed by path and source file identity. Concurrent
 //! resident requests for a path wait for the same in-flight decode. A cold-load
 //! request that exceeds the source or converted frame budget leaves cached PCM
-//! intact, including after resident-only decoding. For the last such resident
+//! intact. For resident ADPCM the decoder validates the encoded blocks and can
+//! refuse the converted length before allocating any stereo PCM. For the last such resident
 //! refusal, only its validated timing, path and file identity survive. A later
 //! request can check its output budget without decoding again. Waiters retry at their own
 //! output rate. Incremental fixed-frame WAV audition uses [`PreviewWindowSource`] and can open a
@@ -27,10 +28,10 @@
 //!
 //! Does not own audition playback, publication to the audio callback or the
 //! browser's request sequencing; `hex-ui` decides which job is current.
-use crate::resident_import::decode_resident_import_cancellable;
+use crate::resident_import::{IMPORT_FILE_LIMIT, IMPORT_FRAME_LIMIT, explain_decode_limit};
 use hex_engine::Audio;
 use hex_media::{
-    ImportError, Limits, ResampleLimits, ResampleVersion, SourceFileIdentity,
+    ImportError, Limits, PreviewPcm, ResampleLimits, ResampleVersion, SourceFileIdentity,
     waveform::{Waveform, summarize_preview},
 };
 use std::{
@@ -294,19 +295,21 @@ impl PreviewSources {
         }
         let mut refused_source = None;
         let decoded =
-            decode_preview_source(path, output_rate, cancel).and_then(|(audio, identity)| {
-                let frames = audio.frames().len() as u64;
-                let rate = audio.sample_rate();
-                if let Some(refusal) = preview_frame_refusal(frames, rate, output_rate) {
-                    refused_source = identity.map(|identity| RefusedSource {
-                        path: path.to_path_buf(),
-                        identity,
-                        frames,
-                        rate,
-                    });
-                    Err(refusal)
-                } else {
-                    Ok((audio, identity))
+            decode_preview_source(path, output_rate, cancel).and_then(|(result, identity)| {
+                match result {
+                    PreviewPcm::Decoded(audio) => Ok((audio, identity)),
+                    PreviewPcm::OutputFrameLimit {
+                        source_frames,
+                        sample_rate,
+                    } => {
+                        refused_source = identity.map(|identity| RefusedSource {
+                            path: path.to_path_buf(),
+                            identity,
+                            frames: source_frames,
+                            rate: sample_rate,
+                        });
+                        Err(PreviewFailure::OutputFrameLimit)
+                    }
                 }
             });
         let mut cache = self.lock();
@@ -426,7 +429,7 @@ fn decode_preview_source(
     path: &Path,
     output_rate: u32,
     cancel: &AtomicBool,
-) -> Result<(Audio, Option<SourceFileIdentity>), PreviewFailure> {
+) -> Result<(PreviewPcm, Option<SourceFileIdentity>), PreviewFailure> {
     // This probe reads only the header. A failed probe takes the resident path.
     let probe = hex_media::WavFrameReader::open(
         path,
@@ -455,10 +458,22 @@ pub(super) fn decode_probed_source(
     probe: Option<hex_media::WavFrameReader>,
     output_rate: u32,
     cancel: &AtomicBool,
-) -> Result<(Audio, Option<SourceFileIdentity>), PreviewFailure> {
-    if let Some(reader) = &probe
-        && let Some(refusal) =
-            preview_frame_refusal(reader.source_frames(), reader.sample_rate(), output_rate)
+) -> Result<(PreviewPcm, Option<SourceFileIdentity>), PreviewFailure> {
+    let decode = |limits| {
+        hex_media::decode_audio_file_for_preview(
+            path,
+            limits,
+            output_rate,
+            BROWSER_PREVIEW_FRAME_LIMIT as u64,
+            cancel,
+        )
+    };
+    let Some(reader) = probe else {
+        return decode(Limits::new(IMPORT_FILE_LIMIT, IMPORT_FRAME_LIMIT))
+            .map_err(|error| PreviewFailure::from_import(explain_decode_limit(error)));
+    };
+    if let Some(refusal) =
+        preview_frame_refusal(reader.source_frames(), reader.sample_rate(), output_rate)
     {
         if cancel.load(Ordering::Relaxed) {
             return Err(PreviewFailure::Cancelled);
@@ -472,24 +487,15 @@ pub(super) fn decode_probed_source(
             return Err(refusal);
         }
     }
-    let decoded = if probe.is_some() {
-        hex_media::decode_wav_file_cancellable(
-            path,
-            Limits::new(BROWSER_PREVIEW_FILE_LIMIT, BROWSER_PREVIEW_FRAME_LIMIT),
-            cancel,
-        )
-    } else {
-        decode_resident_import_cancellable(path, cancel)
-    }
+    let (result, identity) = decode(Limits::new(
+        BROWSER_PREVIEW_FILE_LIMIT,
+        BROWSER_PREVIEW_FRAME_LIMIT,
+    ))
     .map_err(PreviewFailure::from_import)?;
-    if probe
-        .as_ref()
-        .is_some_and(|reader| !reader.matches_file_identity(decoded.file_identity()))
-    {
+    if !reader.matches_file_identity(identity) {
         return Err(PreviewFailure::SourceChanged);
     }
-    let identity = decoded.file_identity();
-    Ok((decoded.into_audio(), identity))
+    Ok((result, identity))
 }
 
 #[cfg(test)]

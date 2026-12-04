@@ -548,6 +548,35 @@ pub(super) fn decode(
     cancel: &AtomicBool,
 ) -> Result<(Audio, u32, usize), ImportError> {
     let prepared = prepare_decode(bytes, max_frames, cancel)?;
+    decode_prepared(prepared, pcm_frames, cancel)
+}
+
+pub(super) fn decode_for_preview(
+    bytes: &[u8],
+    max_frames: usize,
+    output_limit: crate::preview::OutputLimit,
+    cancel: &AtomicBool,
+) -> Result<crate::PreviewPcm, ImportError> {
+    let prepared = prepare_decode(bytes, max_frames, cancel)?;
+    let format = prepared.layout.format;
+    let refusal = output_limit.refusal(prepared.layout.frames, format.sample_rate);
+    if format.samples_per_block != 0
+        && let Some(refusal) = refusal
+    {
+        // scan_recoverable rejects truncated ADPCM. Every complete block must
+        // still be valid before its duration can be reused by the browser.
+        crate::adpcm::validate_headers(prepared.data, format, || crate::cancelled(cancel))?;
+        return Ok(refusal);
+    }
+    let (audio, _, _) = decode_prepared(prepared, max_frames, cancel)?;
+    Ok(refusal.unwrap_or(crate::PreviewPcm::Decoded(audio)))
+}
+
+fn decode_prepared(
+    prepared: PreparedDecode<'_>,
+    pcm_frames: usize,
+    cancel: &AtomicBool,
+) -> Result<(Audio, u32, usize), ImportError> {
     if let Some(truncation) = prepared.truncation {
         // scan_recoverable already refuses truncated block-compressed (ADPCM) inputs.
         validate_samples(prepared.data, prepared.layout.format, cancel)?;
