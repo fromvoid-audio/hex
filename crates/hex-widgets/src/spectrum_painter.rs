@@ -12,6 +12,7 @@ use gpui::{
     Bounds, ContentMask, Hsla, Path, Pixels, Point, Window, linear_color_stop, linear_gradient,
     point, px, rgb,
 };
+use std::cell::RefCell;
 
 pub(super) const MAX_POINTS: usize = 256;
 const MAX_LAYERS: usize = 257;
@@ -24,6 +25,26 @@ const PEAK_OPACITY: f32 = 0.55;
 const RIBBON_TOP_OPACITY: f32 = 0.14;
 const RIBBON_BOTTOM_OPACITY: f32 = 0.02;
 const SOLID_CONTENT_UV: Point<f32> = Point { x: 0.0, y: 1.0 };
+
+struct StrokeScratch {
+    pts: Vec<(f32, f32)>,
+    normals: Vec<(f32, f32)>,
+}
+
+impl StrokeScratch {
+    fn new() -> Self {
+        Self {
+            pts: Vec::with_capacity(MAX_POINTS * 4),
+            normals: Vec::with_capacity(MAX_POINTS * 4),
+        }
+    }
+}
+
+thread_local! {
+    static STROKE_SCRATCH: RefCell<StrokeScratch> = RefCell::new(StrokeScratch::new());
+    static PASS_SAMPLES: RefCell<Vec<Point<Pixels>>> = RefCell::new(Vec::with_capacity(MAX_POINTS * 4));
+    static RIBBON_PEAK_SAMPLES: RefCell<Vec<Point<Pixels>>> = RefCell::new(Vec::with_capacity(MAX_POINTS * 4));
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Pass {
@@ -113,6 +134,17 @@ fn secant(a: [f32; 2], b: [f32; 2]) -> f32 {
     if slope.is_finite() { slope } else { 0.0 }
 }
 
+#[inline]
+fn harmonic_tangent(left: f32, right: f32) -> f32 {
+    if left * right <= 0.0 {
+        0.0
+    } else {
+        let mean = (2.0 * left * right) / (left + right);
+        if mean.is_finite() { mean } else { 0.0 }
+    }
+}
+
+#[cfg(test)]
 fn tangent(points: &[[f32; 2]], i: usize) -> f32 {
     if i == 0 {
         return secant(points[0], points[1]);
@@ -120,21 +152,16 @@ fn tangent(points: &[[f32; 2]], i: usize) -> f32 {
     if i + 1 == points.len() {
         return secant(points[i - 1], points[i]);
     }
-    let left = secant(points[i - 1], points[i]);
-    let right = secant(points[i], points[i + 1]);
-    if left * right <= 0.0 {
-        0.0
-    } else {
-        // Fritsch-Carlson harmonic mean: strictly monotone with zero overshoot
-        // at extrema while rounding slope transitions smoothly without elbows.
-        let mean = (2.0 * left * right) / (left + right);
-        if mean.is_finite() { mean } else { 0.0 }
-    }
+    harmonic_tangent(
+        secant(points[i - 1], points[i]),
+        secant(points[i], points[i + 1]),
+    )
 }
 
 /// Conservative monotone Hermite controls: exact samples, continuous tangents,
 /// and every control inside its segment's endpoint envelope. The convex hull
 /// therefore cannot invent a peak, overshoot the floor or cross back in X.
+#[cfg(test)]
 fn segment(points: &[[f32; 2]], i: usize) -> Segment {
     let start = points[i];
     let end = points[i + 1];
@@ -170,27 +197,57 @@ fn eval_cubic(start: [f32; 2], seg: Segment, t: f32) -> [f32; 2] {
 }
 
 /// Curvature-adaptive screen-space sampling of the monotone Hermite curve.
-/// Keeps flat floor spans at 1 step while subdividing curved shoulders and
-/// peaks into 4–6 cubic steps so no polygonal corners remain at any DPI.
+/// Computes secant slopes in a single O(N) pass, keeping flat floor spans at
+/// 1 step while subdividing curved shoulders and peaks into 2–6 cubic steps.
 fn sample_curve(points: &[[f32; 2]], plot: Bounds<Pixels>, out: &mut Vec<Point<Pixels>>) {
     out.clear();
+    let len = points.len();
     let Some(&first) = points.first() else {
         return;
     };
     let plot_w = f32::from(plot.size.width);
     let plot_h = f32::from(plot.size.height);
     out.push(map_point(plot, first));
-    for i in 0..points.len() - 1 {
+    if len < 2 {
+        return;
+    }
+    let last_seg = len - 1;
+    let mut prev_sec = 0.0_f32;
+    let mut curr_sec = secant(points[0], points[1]);
+    for i in 0..last_seg {
+        let next_sec = if i + 1 < last_seg {
+            secant(points[i + 1], points[i + 2])
+        } else {
+            0.0
+        };
+        let t0 = if i == 0 {
+            curr_sec
+        } else {
+            harmonic_tangent(prev_sec, curr_sec)
+        };
+        let t1 = if i + 1 == last_seg {
+            curr_sec
+        } else {
+            harmonic_tangent(curr_sec, next_sec)
+        };
         let start = points[i];
-        let seg = segment(points, i);
-        let dx_px = (seg.end[0] - start[0]) * plot_w;
-        let dy_px = (seg.end[1] - start[1]).abs() * plot_h;
-        let chord_a_y = start[1] + (seg.end[1] - start[1]) / 3.0;
-        let chord_b_y = start[1] + (seg.end[1] - start[1]) * (2.0 / 3.0);
+        let end = points[i + 1];
+        let third = (end[0] - start[0]) / 3.0;
+        let low = start[1].min(end[1]);
+        let high = start[1].max(end[1]);
+        let seg = Segment {
+            end,
+            a: [start[0] + third, (start[1] + t0 * third).clamp(low, high)],
+            b: [end[0] - third, (end[1] - t1 * third).clamp(low, high)],
+        };
+        let dx_px = (end[0] - start[0]) * plot_w;
+        let dy_px = (end[1] - start[1]).abs() * plot_h;
+        let chord_a_y = start[1] + (end[1] - start[1]) / 3.0;
+        let chord_b_y = start[1] + (end[1] - start[1]) * (2.0 / 3.0);
         let bend_px = ((seg.a[1] - chord_a_y).abs() + (seg.b[1] - chord_b_y).abs()) * plot_h;
         let steps: usize = if dy_px < 0.35 && bend_px < 0.25 {
             1
-        } else if dx_px <= 2.0 && dy_px <= 2.0 {
+        } else if dx_px <= 2.5 && dy_px <= 3.0 && bend_px < 0.8 {
             2
         } else if dx_px <= 6.0 && dy_px <= 12.0 {
             4
@@ -198,15 +255,17 @@ fn sample_curve(points: &[[f32; 2]], plot: Bounds<Pixels>, out: &mut Vec<Point<P
             6
         };
         if steps == 1 {
-            out.push(map_point(plot, seg.end));
+            out.push(map_point(plot, end));
         } else {
             let inv = 1.0 / steps as f32;
             for step in 1..steps {
                 let p = eval_cubic(start, seg, step as f32 * inv);
                 out.push(map_point(plot, p));
             }
-            out.push(map_point(plot, seg.end));
+            out.push(map_point(plot, end));
         }
+        prev_sec = curr_sec;
+        curr_sec = next_sec;
     }
 }
 
@@ -244,80 +303,85 @@ fn normalize_or(x: f32, y: f32, fallback: (f32, f32)) -> (f32, f32) {
 }
 
 /// Direct O(N) stroke mesh with rounded outer joins so sharp bends never emit
-/// spiky miter corners.
+/// spiky miter corners. Reuses thread-local scratch vectors to avoid per-frame
+/// temporary allocations.
 fn build_stroke_path(samples: &[Point<Pixels>], width: Pixels) -> Option<Path<Pixels>> {
     let half = f32::from(width) * 0.5;
     if samples.len() < 2 || !half.is_finite() || half <= 0.0 {
         return None;
     }
-    let mut pts: Vec<(f32, f32)> = Vec::with_capacity(samples.len());
-    for &p in samples {
-        let xy = (f32::from(p.x), f32::from(p.y));
-        if let Some(&prev) = pts.last() {
-            let dx = xy.0 - prev.0;
-            let dy = xy.1 - prev.1;
-            if dx * dx + dy * dy < 1e-4 {
-                continue;
+    STROKE_SCRATCH.with(|scratch| {
+        let mut scratch = scratch.borrow_mut();
+        let StrokeScratch { pts, normals } = &mut *scratch;
+        pts.clear();
+        for &p in samples {
+            let xy = (f32::from(p.x), f32::from(p.y));
+            if let Some(&prev) = pts.last() {
+                let dx = xy.0 - prev.0;
+                let dy = xy.1 - prev.1;
+                if dx * dx + dy * dy < 1e-4 {
+                    continue;
+                }
             }
+            pts.push(xy);
         }
-        pts.push(xy);
-    }
-    if pts.len() < 2 {
-        return None;
-    }
-    let seg_count = pts.len() - 1;
-    let mut normals: Vec<(f32, f32)> = Vec::with_capacity(seg_count);
-    for i in 0..seg_count {
-        let dx = pts[i + 1].0 - pts[i].0;
-        let dy = pts[i + 1].1 - pts[i].1;
-        normals.push(normalize_or(-dy, dx, (0.0, -1.0)));
-    }
-    let uvs = (SOLID_CONTENT_UV, SOLID_CONTENT_UV, SOLID_CONTENT_UV);
-    let mut path: Option<Path<Pixels>> = None;
-    let mut push_tri = |a: Point<Pixels>, b: Point<Pixels>, c: Point<Pixels>| {
-        path.get_or_insert_with(|| Path::new(a))
-            .push_triangle((a, b, c), uvs);
-    };
+        if pts.len() < 2 {
+            return None;
+        }
+        let seg_count = pts.len() - 1;
+        normals.clear();
+        for i in 0..seg_count {
+            let dx = pts[i + 1].0 - pts[i].0;
+            let dy = pts[i + 1].1 - pts[i].1;
+            normals.push(normalize_or(-dy, dx, (0.0, -1.0)));
+        }
+        let uvs = (SOLID_CONTENT_UV, SOLID_CONTENT_UV, SOLID_CONTENT_UV);
+        let mut path: Option<Path<Pixels>> = None;
+        let mut push_tri = |a: Point<Pixels>, b: Point<Pixels>, c: Point<Pixels>| {
+            path.get_or_insert_with(|| Path::new(a))
+                .push_triangle((a, b, c), uvs);
+        };
 
-    // Emit one clean rectangle per segment plus a rounded outer fan at every
-    // interior vertex. Eliminates pointy miters completely at negligible cost.
-    for i in 0..seg_count {
-        let (x0, y0) = pts[i];
-        let (x1, y1) = pts[i + 1];
-        let (nx, ny) = normals[i];
-        let ox = nx * half;
-        let oy = ny * half;
-        let u0 = point(px(x0 + ox), px(y0 + oy));
-        let l0 = point(px(x0 - ox), px(y0 - oy));
-        let u1 = point(px(x1 + ox), px(y1 + oy));
-        let l1 = point(px(x1 - ox), px(y1 - oy));
-        push_tri(u0, u1, l0);
-        push_tri(u1, l1, l0);
+        // Emit one clean rectangle per segment plus a rounded outer fan at every
+        // interior vertex. Eliminates pointy miters completely at negligible cost.
+        for i in 0..seg_count {
+            let (x0, y0) = pts[i];
+            let (x1, y1) = pts[i + 1];
+            let (nx, ny) = normals[i];
+            let ox = nx * half;
+            let oy = ny * half;
+            let u0 = point(px(x0 + ox), px(y0 + oy));
+            let l0 = point(px(x0 - ox), px(y0 - oy));
+            let u1 = point(px(x1 + ox), px(y1 + oy));
+            let l1 = point(px(x1 - ox), px(y1 - oy));
+            push_tri(u0, u1, l0);
+            push_tri(u1, l1, l0);
 
-        if i + 1 < seg_count {
-            let n0 = normals[i];
-            let n1 = normals[i + 1];
-            let cross = n0.0 * n1.1 - n0.1 * n1.0;
-            if cross.abs() > 1e-4 {
-                let sign = if cross > 0.0 { 1.0 } else { -1.0 };
-                let a_start = (n0.0 * sign, n0.1 * sign);
-                let a_end = (n1.0 * sign, n1.1 * sign);
-                let center = point(px(x1), px(y1));
-                let dot = (a_start.0 * a_end.0 + a_start.1 * a_end.1).clamp(-1.0, 1.0);
-                let mid = normalize_or(a_start.0 + a_end.0, a_start.1 + a_end.1, a_start);
-                let p_start = point(px(x1 + a_start.0 * half), px(y1 + a_start.1 * half));
-                let p_end = point(px(x1 + a_end.0 * half), px(y1 + a_end.1 * half));
-                if dot >= 0.85 {
-                    push_tri(center, p_start, p_end);
-                } else {
-                    let p_mid = point(px(x1 + mid.0 * half), px(y1 + mid.1 * half));
-                    push_tri(center, p_start, p_mid);
-                    push_tri(center, p_mid, p_end);
+            if i + 1 < seg_count {
+                let n0 = normals[i];
+                let n1 = normals[i + 1];
+                let cross = n0.0 * n1.1 - n0.1 * n1.0;
+                if cross.abs() > 1e-4 {
+                    let sign = if cross > 0.0 { 1.0 } else { -1.0 };
+                    let a_start = (n0.0 * sign, n0.1 * sign);
+                    let a_end = (n1.0 * sign, n1.1 * sign);
+                    let center = point(px(x1), px(y1));
+                    let dot = (a_start.0 * a_end.0 + a_start.1 * a_end.1).clamp(-1.0, 1.0);
+                    let mid = normalize_or(a_start.0 + a_end.0, a_start.1 + a_end.1, a_start);
+                    let p_start = point(px(x1 + a_start.0 * half), px(y1 + a_start.1 * half));
+                    let p_end = point(px(x1 + a_end.0 * half), px(y1 + a_end.1 * half));
+                    if dot >= 0.85 {
+                        push_tri(center, p_start, p_end);
+                    } else {
+                        let p_mid = point(px(x1 + mid.0 * half), px(y1 + mid.1 * half));
+                        push_tri(center, p_start, p_mid);
+                        push_tri(center, p_mid, p_end);
+                    }
                 }
             }
         }
-    }
-    path
+        path
+    })
 }
 
 /// Evaluate an X-ordered sampled curve at pixel coordinate `x` using a
@@ -345,26 +409,12 @@ fn sample_y_at_x(samples: &[Point<Pixels>], x: Pixels, cursor: &mut usize) -> Pi
     }
 }
 
-/// Paint a translucent ribbon strictly between a layer's held-peak curve and
-/// its live curve (`peak_y < live_y`), highlighting transient headroom with
-/// smooth cubic boundaries on both edges.
-pub(super) fn paint_peak_ribbon(plot: Bounds<Pixels>, layer: &Layer<'_>, window: &mut Window) {
-    let Some(peak) = layer.peak else {
-        return;
-    };
-    if !valid_points(layer.points)
-        || !valid_points(peak)
-        || layer.color > 0xffffff
-        || !valid_plot(plot)
-    {
-        return;
-    }
-    let mut peak_samples = Vec::with_capacity(peak.len() * 4);
-    let mut live_samples = Vec::with_capacity(layer.points.len() * 4);
-    sample_curve(peak, plot, &mut peak_samples);
-    sample_curve(layer.points, plot, &mut live_samples);
+fn build_ribbon_path(
+    peak_samples: &[Point<Pixels>],
+    live_samples: &[Point<Pixels>],
+) -> Option<Path<Pixels>> {
     if peak_samples.len() < 2 || live_samples.len() < 2 {
-        return;
+        return None;
     }
     let uvs = (SOLID_CONTENT_UV, SOLID_CONTENT_UV, SOLID_CONTENT_UV);
     let mut path: Option<Path<Pixels>> = None;
@@ -372,12 +422,12 @@ pub(super) fn paint_peak_ribbon(plot: Bounds<Pixels>, layer: &Layer<'_>, window:
     let mut prev_top = peak_samples[0];
     let mut prev_bot = point(
         prev_top.x,
-        sample_y_at_x(&live_samples, prev_top.x, &mut cursor).max(prev_top.y),
+        sample_y_at_x(live_samples, prev_top.x, &mut cursor).max(prev_top.y),
     );
     for &top in &peak_samples[1..] {
         let bot = point(
             top.x,
-            sample_y_at_x(&live_samples, top.x, &mut cursor).max(top.y),
+            sample_y_at_x(live_samples, top.x, &mut cursor).max(top.y),
         );
         if top.x > prev_top.x && (prev_top.y < prev_bot.y || top.y < bot.y) {
             let target = path.get_or_insert_with(|| Path::new(prev_top));
@@ -391,6 +441,189 @@ pub(super) fn paint_peak_ribbon(plot: Bounds<Pixels>, layer: &Layer<'_>, window:
         prev_top = top;
         prev_bot = bot;
     }
+    path
+}
+
+/// Pre-sampled screen-space geometry for one frame of overlaid spectrum layers,
+/// eliminating 4x redundant spline sampling across Fill, Ribbon, Peak, and Trace.
+pub(super) struct PreparedSpectrum<'a> {
+    plot: Bounds<Pixels>,
+    layers: Vec<PreparedLayer<'a>>,
+    fill_alpha: f32,
+    trace_alpha: f32,
+}
+
+struct PreparedLayer<'a> {
+    layer: Layer<'a>,
+    live_samples: Vec<Point<Pixels>>,
+    peak_samples: Option<Vec<Point<Pixels>>>,
+    fill_paintable: bool,
+    peak_paintable: bool,
+    trace_paintable: bool,
+}
+
+impl<'a> PreparedSpectrum<'a> {
+    pub(super) fn new<I>(plot: Bounds<Pixels>, layers: I) -> Option<Self>
+    where
+        I: Iterator<Item = Layer<'a>> + Clone,
+    {
+        let count = layers.clone().take(MAX_LAYERS + 1).count();
+        if count == 0 || count > MAX_LAYERS || !valid_plot(plot) {
+            return None;
+        }
+        let mut active_fills = 0usize;
+        let mut prepared = Vec::with_capacity(count);
+        for layer in layers {
+            let fill_paintable = paintable(&layer, Pass::Fill);
+            let peak_paintable = paintable(&layer, Pass::Peak);
+            let trace_paintable = paintable(&layer, Pass::Trace);
+            if fill_paintable {
+                active_fills += 1;
+            }
+            let live_samples = if fill_paintable || trace_paintable {
+                let mut buf = Vec::with_capacity(layer.points.len() * 2);
+                sample_curve(layer.points, plot, &mut buf);
+                buf
+            } else {
+                Vec::new()
+            };
+            let peak_samples = if peak_paintable && let Some(peak) = layer.peak {
+                let mut buf = Vec::with_capacity(peak.len() * 2);
+                sample_curve(peak, plot, &mut buf);
+                Some(buf)
+            } else {
+                None
+            };
+            prepared.push(PreparedLayer {
+                layer,
+                live_samples,
+                peak_samples,
+                fill_paintable,
+                peak_paintable,
+                trace_paintable,
+            });
+        }
+        Some(Self {
+            plot,
+            layers: prepared,
+            fill_alpha: fill_alpha(active_fills),
+            trace_alpha: fill_alpha(count),
+        })
+    }
+
+    pub(super) fn paint_pass(&self, pass: Pass, window: &mut Window) {
+        let alpha = if pass == Pass::Fill {
+            self.fill_alpha
+        } else {
+            self.trace_alpha
+        };
+        let baseline_y = self.plot.bottom();
+        window.with_content_mask(Some(ContentMask { bounds: self.plot }), |window| {
+            for entry in &self.layers {
+                let enabled = match pass {
+                    Pass::Fill => entry.fill_paintable,
+                    Pass::Peak => entry.peak_paintable,
+                    Pass::Trace => entry.trace_paintable,
+                };
+                if !enabled {
+                    continue;
+                }
+                #[cfg(test)]
+                let submitted = {
+                    let mut submitted = Vec::new();
+                    if let Some(points) = pass_points(&entry.layer, pass) {
+                        commands(points, pass, |command| submitted.push(command));
+                    }
+                    submitted
+                };
+                let built = match pass {
+                    Pass::Fill => build_fill_path(&entry.live_samples, baseline_y),
+                    Pass::Peak => entry
+                        .peak_samples
+                        .as_deref()
+                        .and_then(|s| build_stroke_path(s, PEAK_WIDTH)),
+                    Pass::Trace => build_stroke_path(&entry.live_samples, entry.layer.stroke_width),
+                };
+                if let Some(path) = built {
+                    #[cfg(test)]
+                    tests::record(
+                        self.plot,
+                        window.content_mask().bounds,
+                        entry.layer,
+                        pass,
+                        alpha,
+                        submitted,
+                    );
+                    let color: Hsla = rgb(entry.layer.color).into();
+                    match pass {
+                        Pass::Fill => window.paint_path(
+                            path,
+                            linear_gradient(
+                                180.0,
+                                linear_color_stop(color.opacity(alpha), 0.0),
+                                linear_color_stop(color.opacity(0.0), 1.0),
+                            ),
+                        ),
+                        Pass::Peak => window.paint_path(path, color.opacity(PEAK_OPACITY)),
+                        Pass::Trace => window.paint_path(path, color),
+                    }
+                }
+            }
+        });
+    }
+
+    /// Paint the translucent peak-to-live ribbon for the top (primary) layer
+    /// directly from its already-sampled curves without re-evaluating splines.
+    pub(super) fn paint_primary_peak_ribbon(&self, window: &mut Window) {
+        let Some(primary) = self.layers.last() else {
+            return;
+        };
+        let Some(peak_samples) = primary.peak_samples.as_deref() else {
+            return;
+        };
+        if !primary.trace_paintable || primary.layer.color > 0xffffff {
+            return;
+        }
+        if let Some(path) = build_ribbon_path(peak_samples, &primary.live_samples) {
+            let color: Hsla = rgb(primary.layer.color).into();
+            window.with_content_mask(Some(ContentMask { bounds: self.plot }), |window| {
+                window.paint_path(
+                    path,
+                    linear_gradient(
+                        180.0,
+                        linear_color_stop(color.opacity(RIBBON_TOP_OPACITY), 0.0),
+                        linear_color_stop(color.opacity(RIBBON_BOTTOM_OPACITY), 1.0),
+                    ),
+                );
+            });
+        }
+    }
+}
+
+/// Paint a translucent ribbon strictly between a layer's held-peak curve and
+/// its live curve (`peak_y < live_y`), highlighting transient headroom with
+/// smooth cubic boundaries on both edges.
+#[allow(dead_code)]
+pub(super) fn paint_peak_ribbon(plot: Bounds<Pixels>, layer: &Layer<'_>, window: &mut Window) {
+    let Some(peak) = layer.peak else {
+        return;
+    };
+    if !valid_points(layer.points)
+        || !valid_points(peak)
+        || layer.color > 0xffffff
+        || !valid_plot(plot)
+    {
+        return;
+    }
+    let path = RIBBON_PEAK_SAMPLES.with(|peak_cell| {
+        PASS_SAMPLES.with(|live_cell| {
+            let mut peak_samples = peak_cell.borrow_mut();
+            let mut live_samples = live_cell.borrow_mut();
+            sample_curve(peak, plot, &mut peak_samples);
+            sample_curve(layer.points, plot, &mut live_samples);
+            build_ribbon_path(&peak_samples, &live_samples)
+        })
+    });
     if let Some(path) = path {
         let color: Hsla = rgb(layer.color).into();
         window.with_content_mask(Some(ContentMask { bounds: plot }), |window| {
@@ -445,48 +678,51 @@ where
         count
     });
     let baseline_y = plot.bottom();
-    let mut samples: Vec<Point<Pixels>> = Vec::new();
-    window.with_content_mask(Some(ContentMask { bounds: plot }), |window| {
-        for layer in layers {
-            let Some(points) = pass_points(&layer, pass).filter(|_| paintable(&layer, pass)) else {
-                continue;
-            };
-            #[cfg(test)]
-            let mut submitted = Vec::new();
-            #[cfg(test)]
-            commands(points, pass, |command| submitted.push(command));
-
-            sample_curve(points, plot, &mut samples);
-            let built = match pass {
-                Pass::Fill => build_fill_path(&samples, baseline_y),
-                Pass::Peak => build_stroke_path(&samples, PEAK_WIDTH),
-                Pass::Trace => build_stroke_path(&samples, layer.stroke_width),
-            };
-            if let Some(path) = built {
+    PASS_SAMPLES.with(|samples_cell| {
+        let mut samples = samples_cell.borrow_mut();
+        window.with_content_mask(Some(ContentMask { bounds: plot }), |window| {
+            for layer in layers {
+                let Some(points) = pass_points(&layer, pass).filter(|_| paintable(&layer, pass))
+                else {
+                    continue;
+                };
                 #[cfg(test)]
-                tests::record(
-                    plot,
-                    window.content_mask().bounds,
-                    layer,
-                    pass,
-                    alpha,
-                    submitted,
-                );
-                let color: Hsla = rgb(layer.color).into();
-                match pass {
-                    Pass::Fill => window.paint_path(
-                        path,
-                        linear_gradient(
-                            180.0,
-                            linear_color_stop(color.opacity(alpha), 0.0),
-                            linear_color_stop(color.opacity(0.0), 1.0),
+                let mut submitted = Vec::new();
+                #[cfg(test)]
+                commands(points, pass, |command| submitted.push(command));
+
+                sample_curve(points, plot, &mut samples);
+                let built = match pass {
+                    Pass::Fill => build_fill_path(&samples, baseline_y),
+                    Pass::Peak => build_stroke_path(&samples, PEAK_WIDTH),
+                    Pass::Trace => build_stroke_path(&samples, layer.stroke_width),
+                };
+                if let Some(path) = built {
+                    #[cfg(test)]
+                    tests::record(
+                        plot,
+                        window.content_mask().bounds,
+                        layer,
+                        pass,
+                        alpha,
+                        submitted,
+                    );
+                    let color: Hsla = rgb(layer.color).into();
+                    match pass {
+                        Pass::Fill => window.paint_path(
+                            path,
+                            linear_gradient(
+                                180.0,
+                                linear_color_stop(color.opacity(alpha), 0.0),
+                                linear_color_stop(color.opacity(0.0), 1.0),
+                            ),
                         ),
-                    ),
-                    Pass::Peak => window.paint_path(path, color.opacity(PEAK_OPACITY)),
-                    Pass::Trace => window.paint_path(path, color),
+                        Pass::Peak => window.paint_path(path, color.opacity(PEAK_OPACITY)),
+                        Pass::Trace => window.paint_path(path, color),
+                    }
                 }
             }
-        }
+        });
     });
 }
 

@@ -56,7 +56,7 @@ pub(super) fn install_current_applied_fallback(
 }
 
 impl EditorView {
-    pub(super) fn poll_spectra_for_tick(&mut self, cx: &mut Context<Self>) -> bool {
+    pub(in crate::editor) fn poll_spectra_for_tick(&mut self, cx: &mut Context<Self>) -> bool {
         let mut spectra_changed = false;
         if let Some(audio) = self.audio.as_mut() {
             let _ = audio.control.spectrum_retry_pending();

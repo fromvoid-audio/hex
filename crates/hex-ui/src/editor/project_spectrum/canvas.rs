@@ -176,12 +176,109 @@ impl Render for ProjectSpectrumCanvas {
     }
 }
 
-/// Isolated live multiband scrolling waveform canvas entity so 60 Hz updates
+/// Phase-locked horizontal scroll smoother for `ProjectWaveformCanvas`.
+///
+/// Decouples display vsync cadence (60 / 120 Hz ProMotion) from audio callback
+/// block cadence (e.g. 128/256/512 frames) by maintaining a small (~0.8 column,
+/// ~6.7 ms) de-jitter cushion behind the newest committed audio column. Every
+/// vsync advances at constant column velocity without stalling between callbacks,
+/// jumping on multi-column bursts, or exposing an empty right-edge gap.
+struct WaveformScrollPll {
+    displayed_head: f64,
+    last_frame_at: std::time::Instant,
+    target_head: f64,
+    target_at: std::time::Instant,
+    active: bool,
+}
+
+impl WaveformScrollPll {
+    const COLUMNS_PER_SEC: f64 = hex_audio::spectrum_worker::MAIN_WAVEFORM_COLUMNS_PER_SEC as f64;
+    /// De-jitter cushion in columns (~6.7 ms at 120 cols/s) absorbing 256–512
+    /// frame audio buffers without starving the right edge on 120 Hz vsyncs.
+    const CUSHION_COLUMNS: f64 = 0.8;
+    const CORRECTION_TAU_SEC: f64 = 0.07;
+    const MAX_EXTRAPOLATION_SEC: f64 = 0.04;
+
+    fn new() -> Self {
+        let now = std::time::Instant::now();
+        Self {
+            displayed_head: 0.0,
+            last_frame_at: now,
+            target_head: 0.0,
+            target_at: now,
+            active: false,
+        }
+    }
+
+    fn reset(&mut self) {
+        self.active = false;
+    }
+
+    /// Observe a new or unchanged snapshot at `now` and return the smoothed
+    /// `sub_column_phase` relative to `column_cursor` (clamped to `-2.0..=1.0`).
+    fn update(
+        &mut self,
+        column_cursor: u64,
+        raw_phase: f32,
+        now: std::time::Instant,
+        live_playing: bool,
+        new_snapshot: bool,
+    ) -> f32 {
+        let raw_phase = if raw_phase.is_finite() {
+            raw_phase.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        if column_cursor <= 1 || !live_playing {
+            self.active = false;
+            return raw_phase;
+        }
+        let incoming_target = column_cursor as f64 + f64::from(raw_phase);
+        if new_snapshot || !self.active {
+            self.target_head = incoming_target;
+            self.target_at = now;
+        }
+        let ideal_now = self.target_head
+            + now
+                .saturating_duration_since(self.target_at)
+                .as_secs_f64()
+                .min(Self::MAX_EXTRAPOLATION_SEC)
+                * Self::COLUMNS_PER_SEC
+            - Self::CUSHION_COLUMNS;
+
+        if !self.active || (ideal_now - self.displayed_head).abs() > 8.0 {
+            self.displayed_head = ideal_now;
+            self.last_frame_at = now;
+            self.active = true;
+        } else {
+            let dt = now
+                .saturating_duration_since(self.last_frame_at)
+                .as_secs_f64()
+                .clamp(0.0, 0.05);
+            self.last_frame_at = now;
+            let free_advance = self.displayed_head + dt * Self::COLUMNS_PER_SEC;
+            let err = ideal_now - free_advance;
+            let alpha = 1.0 - (-dt / Self::CORRECTION_TAU_SEC).exp();
+            let corrected = free_advance + err * alpha;
+            // Stay strictly monotonic forward while audio streams, and clamp
+            // within [-2.0, +1.0] columns of `column_cursor` so the rightmost
+            // committed column always reaches the right edge of the plot.
+            let min_head = (column_cursor as f64 - 2.0).max(self.displayed_head);
+            let max_head = column_cursor as f64 + 1.0;
+            self.displayed_head = corrected.clamp(min_head.min(max_head), max_head);
+        }
+        ((self.displayed_head - column_cursor as f64) as f32).clamp(-2.0, 1.0)
+    }
+}
+
+/// Isolated live multiband scrolling waveform canvas entity so 60–120 Hz updates
 /// repaint only this sub-pane without invalidating `EditorView` or the spectrum.
 pub(in crate::editor) struct ProjectWaveformCanvas {
     data: MultibandWaveformData,
     palette: MultibandWaveformPalette,
     style: ControlStyle,
+    scroll_pll: WaveformScrollPll,
+    raw_phase: f32,
 }
 
 impl ProjectWaveformCanvas {
@@ -190,21 +287,44 @@ impl ProjectWaveformCanvas {
             data: MultibandWaveformData {
                 columns: Arc::from([]),
                 capacity: MAIN_WAVEFORM_COLUMNS,
+                column_cursor: 0,
+                sub_column_phase: 0.0,
                 label: Some(theme::text("main")),
             },
             palette,
             style,
+            scroll_pll: WaveformScrollPll::new(),
+            raw_phase: 0.0,
         }
     }
 
     pub(super) fn sync(
         &mut self,
-        data: MultibandWaveformData,
+        mut data: MultibandWaveformData,
         palette: MultibandWaveformPalette,
         style: ControlStyle,
+        now: std::time::Instant,
+        live_playing: bool,
     ) -> bool {
+        let new_snapshot = !Arc::ptr_eq(&self.data.columns, &data.columns)
+            || self.data.column_cursor != data.column_cursor
+            || self.raw_phase.to_bits() != data.sub_column_phase.to_bits();
+        self.raw_phase = data.sub_column_phase;
+        if data.columns.is_empty() {
+            self.scroll_pll.reset();
+        } else {
+            data.sub_column_phase = self.scroll_pll.update(
+                data.column_cursor,
+                data.sub_column_phase,
+                now,
+                live_playing,
+                new_snapshot,
+            );
+        }
         let same_data = Arc::ptr_eq(&self.data.columns, &data.columns)
             && self.data.capacity == data.capacity
+            && self.data.column_cursor == data.column_cursor
+            && self.data.sub_column_phase.to_bits() == data.sub_column_phase.to_bits()
             && self.data.label == data.label;
         if same_data && self.palette == palette && self.style == style {
             return false;
@@ -212,6 +332,22 @@ impl ProjectWaveformCanvas {
         self.data = data;
         self.palette = palette;
         self.style = style;
+        true
+    }
+
+    /// Advance the smooth scroll phase on vsync frames that fall between audio
+    /// callbacks so 120 Hz ProMotion displays glide continuously without stalls.
+    pub(super) fn advance_scroll(&mut self, now: std::time::Instant, live_playing: bool) -> bool {
+        if self.data.columns.is_empty() || self.data.column_cursor <= 1 || !live_playing {
+            return false;
+        }
+        let next_phase =
+            self.scroll_pll
+                .update(self.data.column_cursor, self.raw_phase, now, true, false);
+        if (next_phase - self.data.sub_column_phase).abs() < 1.0e-4 {
+            return false;
+        }
+        self.data.sub_column_phase = next_phase;
         true
     }
 }
@@ -264,5 +400,285 @@ impl ProjectStereoCanvas {
 impl Render for ProjectStereoCanvas {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         stereo_meter(self.data.clone(), self.colors, self.style)
+    }
+}
+
+/// Isolated floating spectrum controls strip hosted above `ProjectSpectrumCanvas`
+/// in the sibling playback overlay so live spectrum frames never invalidate
+/// `EditorView` while controls stay clickable above the plot.
+pub(in crate::editor) struct ProjectSpectrumControlsCanvas {
+    editor: WeakEntity<EditorView>,
+    expanded: bool,
+    show_analyzer_pills: bool,
+    options: DisplayOptions,
+    style: ControlStyle,
+}
+
+impl ProjectSpectrumControlsCanvas {
+    pub(super) fn new(editor: WeakEntity<EditorView>, style: ControlStyle) -> Self {
+        Self {
+            editor,
+            expanded: true,
+            show_analyzer_pills: false,
+            options: DisplayOptions::default(),
+            style,
+        }
+    }
+
+    pub(super) fn sync(
+        &mut self,
+        expanded: bool,
+        show_analyzer_pills: bool,
+        options: DisplayOptions,
+        style: ControlStyle,
+    ) -> bool {
+        if self.expanded == expanded
+            && self.show_analyzer_pills == show_analyzer_pills
+            && self.options == options
+            && self.style == style
+        {
+            return false;
+        }
+        self.expanded = expanded;
+        self.show_analyzer_pills = show_analyzer_pills;
+        self.options = options;
+        self.style = style;
+        true
+    }
+
+    fn pill_button(
+        id: &'static str,
+        label: &'static str,
+        tooltip_desc: &'static str,
+        active: bool,
+        style: ControlStyle,
+        editor: WeakEntity<EditorView>,
+        on_click: impl Fn(&mut EditorView, &mut Context<EditorView>) + 'static,
+    ) -> gpui::Stateful<gpui::Div> {
+        let bg: Hsla = if active {
+            rgb(style.accent).into()
+        } else {
+            Hsla::from(rgb(style.raised)).opacity(0.65)
+        };
+        let fg = if active {
+            rgb(style.accent_text)
+        } else {
+            rgb(style.muted)
+        };
+        div()
+            .id(id)
+            .debug_selector(move || id.into())
+            .h(px(16.0))
+            .px(px(4.0))
+            .rounded(px(2.0))
+            .bg(bg)
+            .text_color(fg)
+            .text_size(px(8.5))
+            .line_height(px(16.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .hover(move |s| {
+                if active {
+                    s
+                } else {
+                    s.bg(rgb(style.hover)).text_color(rgb(style.text))
+                }
+            })
+            .child(theme::text(label))
+            .tooltip(move |_, cx| {
+                cx.new(|_| super::super::transport::MiniTooltip {
+                    kind: crate::tooltips::Kind::Identification,
+                    description: tooltip_desc.into(),
+                })
+                .into()
+            })
+            .on_click(move |_, _, cx| {
+                cx.stop_propagation();
+                let _ = editor.update(cx, |view, cx| on_click(view, cx));
+            })
+    }
+}
+
+impl Render for ProjectSpectrumControlsCanvas {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let style = self.style;
+        let options = self.options;
+        let expanded = self.expanded;
+
+        let mut header = div()
+            .debug_selector(|| "project-spectrum-controls".into())
+            .h(px(22.0))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .gap(px(2.0))
+            .px_1()
+            .text_xs();
+
+        if self.show_analyzer_pills {
+            let backdrop: Hsla = rgb(style.background).into();
+            let slope_btn = Self::pill_button(
+                "project-spectrum-slope",
+                options.slope.label(),
+                "spectral tilt around 1 khz (0 / 3 / 4.5 / 6 db/oct)",
+                false,
+                style,
+                self.editor.clone(),
+                |view, cx| view.cycle_project_spectrum_slope(cx),
+            );
+            let smooth_btn = Self::pill_button(
+                "project-spectrum-smoothing",
+                options.smoothing.label(),
+                "frequency smoothing (1/12, 1/6, 1/3 oct, or erb auditory)",
+                false,
+                style,
+                self.editor.clone(),
+                |view, cx| view.cycle_project_spectrum_smoothing(cx),
+            );
+            let range_btn = Self::pill_button(
+                "project-spectrum-range",
+                options.range.label(),
+                "vertical db range (60 / 78 / 96 db; scroll plot to zoom)",
+                false,
+                style,
+                self.editor.clone(),
+                |view, cx| view.cycle_project_spectrum_range(cx),
+            );
+            let peak_btn = Self::pill_button(
+                "project-spectrum-peak",
+                options.peak_mode.label(),
+                "peak trace (decay / max hold / off; right-click plot resets)",
+                options.peak_mode == PeakMode::Hold,
+                style,
+                self.editor.clone(),
+                |view, cx| view.cycle_project_spectrum_peak_mode(cx),
+            );
+            let freeze_btn = Self::pill_button(
+                "project-spectrum-freeze",
+                "frz",
+                "freeze spectrum snapshot (or click plot)",
+                options.frozen,
+                style,
+                self.editor.clone(),
+                |view, cx| view.toggle_project_spectrum_freeze(cx),
+            );
+            let controls = div()
+                .flex()
+                .items_center()
+                .gap(px(2.0))
+                .children([slope_btn, smooth_btn, range_btn, peak_btn, freeze_btn]);
+            header = header
+                .bg(backdrop.opacity(0.78))
+                .rounded_bl(px(3.0))
+                .child(controls);
+        }
+
+        let editor_toggle = self.editor.clone();
+        let editor_recorder = self.editor.clone();
+        header = header
+            .child(
+                div()
+                    .id("project-spectrum-toggle")
+                    .debug_selector(|| "project-spectrum-toggle".into())
+                    .w(px(20.0))
+                    .h(px(20.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .child(theme::text(if expanded { "−" } else { "+" }))
+                    .tooltip(move |_, cx| {
+                        cx.new(|_| super::super::transport::MiniTooltip {
+                            kind: crate::tooltips::Kind::Identification,
+                            description: if expanded {
+                                "collapse spectrum".into()
+                            } else {
+                                "expand spectrum".into()
+                            },
+                        })
+                        .into()
+                    })
+                    .on_click(move |_, _, cx| {
+                        cx.stop_propagation();
+                        let _ = editor_toggle.update(cx, |view, cx| {
+                            view.toggle_project_spectrum(cx);
+                        });
+                    }),
+            )
+            .children([super::super::waveform::button(
+                "recorder",
+                "switch spectrum and recorder",
+                ("sample-recorder-mode", 0),
+            )
+            .w_auto()
+            .px_1()
+            .whitespace_nowrap()
+            .debug_selector(|| "sample-recorder-mode".into())
+            .on_click(move |_, _, cx| {
+                cx.stop_propagation();
+                let _ = editor_recorder.update(cx, |view, cx| {
+                    view.device_panel.sample_recorder.visible =
+                        !view.device_panel.sample_recorder.visible;
+                    view.tick_project_spectrum(cx);
+                    cx.notify();
+                });
+            })])
+            .absolute()
+            .top_0()
+            .right_0()
+            .occlude()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+            .on_scroll_wheel(|_, _, cx| cx.stop_propagation());
+
+        div().relative().size_full().child(header)
+    }
+}
+
+#[cfg(test)]
+mod pll_tests {
+    use super::WaveformScrollPll;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn scroll_pll_glides_monotonically_across_120hz_vsyncs_under_512_frame_audio_buffers() {
+        let mut pll = WaveformScrollPll::new();
+        let start = Instant::now();
+        let vsync_step = Duration::from_nanos(8_333_333); // 120 Hz ProMotion
+        let audio_step_sec = 512.0 / 48_000.0; // 10.667 ms (~1.28 columns per callback)
+
+        let mut last_audio_idx: i64 = -1;
+        let mut cursor: u64 = 512;
+        let mut raw_phase: f32 = 0.0;
+        let mut prev_world_head: Option<f64> = None;
+
+        for frame in 0..60_u32 {
+            let now = start + vsync_step * frame;
+            let elapsed_sec = (now - start).as_secs_f64();
+            let audio_idx = (elapsed_sec / audio_step_sec).floor() as i64;
+            let new_snapshot = audio_idx > last_audio_idx;
+            if new_snapshot {
+                last_audio_idx = audio_idx;
+                let total_cols = 512.0 + (audio_idx as f64) * audio_step_sec * 120.0;
+                cursor = total_cols.floor() as u64;
+                raw_phase = (total_cols - cursor as f64) as f32;
+            }
+            let smoothed = pll.update(cursor, raw_phase, now, true, new_snapshot);
+            assert!(
+                (-2.0..=1.0).contains(&smoothed),
+                "frame {frame}: phase {smoothed} must stay in [-2.0, 1.0] to prevent right-edge gaps"
+            );
+            let world_head = cursor as f64 + f64::from(smoothed);
+            if let Some(prev) = prev_world_head {
+                let delta = world_head - prev;
+                assert!(
+                    delta > 0.5 && delta < 1.5,
+                    "frame {frame}: expected smooth ~1.0 col/vsync advance, got delta={delta:.4}"
+                );
+            }
+            prev_world_head = Some(world_head);
+        }
     }
 }

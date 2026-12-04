@@ -10,6 +10,47 @@ use gpui::{
 use std::{cell::RefCell, ops::Deref, rc::Rc, sync::Arc};
 
 const MAX_AXIS_LABEL_CACHE_ENTRIES: usize = 8;
+const MAX_CHIP_LABEL_CACHE_ENTRIES: usize = 32;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ChipLabelKey {
+    text: SharedString,
+    color_rgb: u32,
+    font: Font,
+}
+
+struct ChipLabelCache {
+    capacity: usize,
+    entries: Vec<(ChipLabelKey, Rc<ShapedLine>)>,
+}
+
+impl ChipLabelCache {
+    fn new(capacity: usize) -> Self {
+        Self {
+            capacity: capacity.max(1),
+            entries: Vec::with_capacity(capacity.max(1)),
+        }
+    }
+
+    fn get_or_insert_with(
+        &mut self,
+        key: ChipLabelKey,
+        build: impl FnOnce() -> ShapedLine,
+    ) -> Rc<ShapedLine> {
+        if let Some(pos) = self.entries.iter().position(|(k, _)| k == &key) {
+            let entry = self.entries.remove(pos);
+            let value = Rc::clone(&entry.1);
+            self.entries.push(entry);
+            return value;
+        }
+        let value = Rc::new(build());
+        if self.entries.len() >= self.capacity {
+            self.entries.remove(0);
+        }
+        self.entries.push((key, Rc::clone(&value)));
+        value
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct AxisLabelKey {
@@ -75,6 +116,8 @@ impl<V> AxisLabelCache<V> {
 thread_local! {
     static AXIS_LABEL_CACHE: RefCell<AxisLabelCache<CachedAxisLabels>> =
         RefCell::new(AxisLabelCache::new(MAX_AXIS_LABEL_CACHE_ENTRIES));
+    static CHIP_LABEL_CACHE: RefCell<ChipLabelCache> =
+        RefCell::new(ChipLabelCache::new(MAX_CHIP_LABEL_CACHE_ENTRIES));
 }
 
 pub const MAX_SPECTRUM_PLOT_LAYERS: usize = 257;
@@ -691,17 +734,26 @@ fn paint_overlays(
         if let Some(badge) = config.badge.as_ref()
             && !badge.is_empty()
         {
-            let run = TextRun {
-                len: badge.len(),
+            let key = ChipLabelKey {
+                text: badge.clone(),
+                color_rgb: style.text,
                 font: font.clone(),
-                color: text_hsla,
-                background_color: None,
-                underline: None,
-                strikethrough: None,
             };
-            let shaped = window
-                .text_system()
-                .shape_line(badge.clone(), px(8.5), &[run], None);
+            let shaped = CHIP_LABEL_CACHE.with(|cache| {
+                cache.borrow_mut().get_or_insert_with(key, || {
+                    let run = TextRun {
+                        len: badge.len(),
+                        font: font.clone(),
+                        color: text_hsla,
+                        background_color: None,
+                        underline: None,
+                        strikethrough: None,
+                    };
+                    window
+                        .text_system()
+                        .shape_line(badge.clone(), px(8.5), &[run], None)
+                })
+            });
             let pill_w = f32::from(shaped.width) + 10.0;
             let pill_h = 14.0;
             if chip_x + pill_w <= max_chip_right {
@@ -726,17 +778,26 @@ fn paint_overlays(
             if item.label.is_empty() || item.color > 0xffffff {
                 continue;
             }
-            let run = TextRun {
-                len: item.label.len(),
+            let key = ChipLabelKey {
+                text: item.label.clone(),
+                color_rgb: style.muted,
                 font: font.clone(),
-                color: muted_hsla,
-                background_color: None,
-                underline: None,
-                strikethrough: None,
             };
-            let shaped = window
-                .text_system()
-                .shape_line(item.label.clone(), px(8.5), &[run], None);
+            let shaped = CHIP_LABEL_CACHE.with(|cache| {
+                cache.borrow_mut().get_or_insert_with(key, || {
+                    let run = TextRun {
+                        len: item.label.len(),
+                        font: font.clone(),
+                        color: muted_hsla,
+                        background_color: None,
+                        underline: None,
+                        strikethrough: None,
+                    };
+                    window
+                        .text_system()
+                        .shape_line(item.label.clone(), px(8.5), &[run], None)
+                })
+            });
             let pill_w = f32::from(shaped.width) + 16.0;
             let pill_h = 14.0;
             if chip_x + pill_w > max_chip_right {
@@ -965,26 +1026,22 @@ pub fn layered_spectrum_plot_with_config(
                                 spectrum_painter::SECONDARY_TRACE_WIDTH
                             },
                         });
+                    let prepared = spectrum_painter::PreparedSpectrum::new(plot, spectra);
                     // 1. Gradient fills under every curve.
-                    spectrum_painter::paint(plot, spectra.clone(), SpectrumPass::Fill, window);
+                    if let Some(prepared) = prepared.as_ref() {
+                        prepared.paint_pass(SpectrumPass::Fill, window);
+                    }
                     // 2. Calibrated logarithmic Hz + dBFS grid & axis labels (one layer).
                     paint_grid_and_axes(bounds, plot, &config, use_axes, style, window, cx);
-                    // 3. Optional translucent Prism-style peak-to-live ribbon for primary layer.
-                    if config.peak_ribbon
-                        && let Some(primary) = layers.last()
-                    {
-                        let layer = SpectrumLayer {
-                            points: &primary.points,
-                            peak: primary.peak.as_deref(),
-                            color: primary.color,
-                            stroke_width: spectrum_painter::PRIMARY_TRACE_WIDTH,
-                        };
-                        spectrum_painter::paint_peak_ribbon(plot, &layer, window);
+                    // 3–5. Peak ribbon, held-peak traces, and live traces consecutively
+                    // in one Path batch using the already-sampled curves (zero re-sampling).
+                    if let Some(prepared) = prepared.as_ref() {
+                        if config.peak_ribbon {
+                            prepared.paint_primary_peak_ribbon(window);
+                        }
+                        prepared.paint_pass(SpectrumPass::Peak, window);
+                        prepared.paint_pass(SpectrumPass::Trace, window);
                     }
-                    // 4. Held-peak traces above grid.
-                    spectrum_painter::paint(plot, spectra.clone(), SpectrumPass::Peak, window);
-                    // 5. Crisp live traces on top.
-                    spectrum_painter::paint(plot, spectra, SpectrumPass::Trace, window);
                     // 6. Optional frozen badge, layer legend, crosshair & readout pill.
                     paint_overlays(bounds, plot, &config, style, window, cx);
                 },

@@ -655,3 +655,28 @@ fn fast_cadence_and_shared_sized_frames_avoid_full_payload_copies() {
         .unwrap();
     assert!(!Arc::ptr_eq(&first.frames, &next.frames));
 }
+
+#[test]
+fn latest_wins_publication_never_drops_newer_frame_behind_unread_older_frame() {
+    let (mut capture, mut reader, mut worker) = channel(48_000).unwrap();
+    let selection = selected(&[]);
+    let now = Instant::now();
+    for sequence in 0..16 {
+        observe(&mut capture, selection, sequence, now);
+    }
+    for _ in 0..8 {
+        worker.poll(now);
+    }
+    // Deliberately do NOT read the first frame yet. Produce a second frame one
+    // fast interval later and verify the unread older frame is overwritten.
+    let second_at = now + PROJECT_FAST_ANALYSIS_INTERVAL;
+    observe(&mut capture, selection, 16, second_at);
+    worker.poll(second_at);
+    let latest = reader.latest_at(second_at, selection).unwrap();
+    assert_eq!(
+        latest.captured_at, second_at,
+        "reader must receive the newest analyzed frame instead of dropping it behind an unread slot"
+    );
+    assert!(latest.main_insight.column_cursor >= 10);
+    assert!((0.0..1.0).contains(&latest.main_insight.sub_column_phase));
+}

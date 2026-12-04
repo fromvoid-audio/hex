@@ -1,9 +1,9 @@
 //! Off-callback worker loop and per-target rolling FFT + ballistics state machine.
 
 use super::{
-    ANALYSIS_INTERVAL, CaptureBatch, IDLE_POLL_INTERVAL, MAX_BATCHES_PER_POLL, MAX_CAPTURE_FRAMES,
-    PublishedSpectra, PublishedSpectrum, SpectrumStamp, SpectrumTargetId, SpectrumWorkerError,
-    project,
+    ACTIVE_POLL_HOLD, ACTIVE_POLL_INTERVAL, ANALYSIS_INTERVAL, CaptureBatch, IDLE_POLL_INTERVAL,
+    MAX_BATCHES_PER_POLL, MAX_CAPTURE_FRAMES, PublishedSpectra, PublishedSpectrum, SpectrumStamp,
+    SpectrumTargetId, SpectrumWorkerError, project,
 };
 use crate::spectrum::{SpectrumBallistics, SpectrumKernel, SpectrumWindow};
 use rtrb::Consumer;
@@ -25,6 +25,7 @@ pub(super) fn worker_loop(
     mut cores: Box<[SpectrumCore]>,
     mut project: Option<project::ProjectWorker>,
 ) {
+    let mut last_activity: Option<Instant> = None;
     while !stop.load(Ordering::Acquire) {
         let mut drained = 0;
         while drained < MAX_BATCHES_PER_POLL {
@@ -50,8 +51,17 @@ pub(super) fn worker_loop(
         if let Some(project) = project.as_mut() {
             drained += project.poll(now);
         }
-        if drained == 0 {
-            thread::sleep(IDLE_POLL_INTERVAL);
+        if drained > 0 {
+            last_activity = Some(now);
+        } else {
+            let sleep_for = if last_activity
+                .is_some_and(|at| now.saturating_duration_since(at) < ACTIVE_POLL_HOLD)
+            {
+                ACTIVE_POLL_INTERVAL
+            } else {
+                IDLE_POLL_INTERVAL
+            };
+            thread::sleep(sleep_for);
         }
     }
 }

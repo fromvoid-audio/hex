@@ -20,8 +20,9 @@ pub const MAX_PROJECT_CONTRIBUTION_FRAMES: usize = MAX_PROJECT_LAYERS * MAX_CAPT
 const PROJECT_CAPTURE_QUEUE_CAPACITY: usize = 32;
 pub const PROJECT_PACKET_OWNERS: usize = PROJECT_CAPTURE_QUEUE_CAPACITY + 1;
 pub const MAX_PROJECT_PAYLOAD_BYTES: usize = 32 * 1024 * 1024;
-/// 60 Hz analysis cadence for normal selections (master alone or up to 8 tracks).
-pub const PROJECT_FAST_ANALYSIS_INTERVAL: Duration = Duration::from_nanos(16_666_667);
+/// 120 Hz analysis cadence for normal selections (master alone or up to 8 tracks),
+/// matching `MAIN_WAVEFORM_COLUMNS_PER_SEC` and 120 Hz ProMotion displays.
+pub const PROJECT_FAST_ANALYSIS_INTERVAL: Duration = Duration::from_nanos(8_333_334);
 pub const PROJECT_DISPLAY_STALE_AFTER: Duration = Duration::from_millis(400);
 
 pub(crate) use capture::{ProjectCapture, ProjectReader};

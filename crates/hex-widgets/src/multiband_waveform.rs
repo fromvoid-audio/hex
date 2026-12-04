@@ -6,18 +6,64 @@
 
 use crate::ControlStyle;
 use gpui::{
-    Bounds, ContentMask, Corners, Div, Edges, Hsla, Pixels, SharedString, TextRun, Window, canvas,
-    div, fill, point, prelude::*, px, quad, rgb, size,
+    Bounds, ContentMask, Corners, Div, Edges, Font, Hsla, Pixels, ShapedLine, SharedString,
+    TextRun, Window, canvas, div, fill, point, prelude::*, px, quad, rgb, size,
 };
-use std::sync::Arc;
+use std::{cell::RefCell, rc::Rc, sync::Arc};
 
 /// Maximum accepted rolling waveform columns per frame.
 pub const MAX_MULTIBAND_WAVEFORM_COLUMNS: usize = 1024;
 
+const MAX_LABEL_CACHE_ENTRIES: usize = 8;
 const PLOT_INSET_X: f32 = 6.0;
 const PLOT_INSET_TOP: f32 = 6.0;
 const PLOT_INSET_BOTTOM: f32 = 6.0;
-const MIN_COLUMN_WIDTH_PX: f32 = 1.5;
+const MIN_STRIDE_BAR_WIDTH_PX: f32 = 0.75;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct LabelCacheKey {
+    label: SharedString,
+    muted_rgb: u32,
+    font: Font,
+}
+
+struct LabelCache {
+    capacity: usize,
+    entries: Vec<(LabelCacheKey, Rc<ShapedLine>)>,
+}
+
+impl LabelCache {
+    fn new(capacity: usize) -> Self {
+        Self {
+            capacity: capacity.max(1),
+            entries: Vec::with_capacity(capacity.max(1)),
+        }
+    }
+
+    fn get_or_insert_with(
+        &mut self,
+        key: LabelCacheKey,
+        build: impl FnOnce() -> ShapedLine,
+    ) -> Rc<ShapedLine> {
+        if let Some(pos) = self.entries.iter().position(|(k, _)| k == &key) {
+            let entry = self.entries.remove(pos);
+            let value = Rc::clone(&entry.1);
+            self.entries.push(entry);
+            return value;
+        }
+        let value = Rc::new(build());
+        if self.entries.len() >= self.capacity {
+            self.entries.remove(0);
+        }
+        self.entries.push((key, Rc::clone(&value)));
+        value
+    }
+}
+
+thread_local! {
+    static WAVEFORM_LABEL_CACHE: RefCell<LabelCache> =
+        RefCell::new(LabelCache::new(MAX_LABEL_CACHE_ENTRIES));
+}
 
 /// One pre-analyzed time slice of stereo amplitude and 3-band spectral energy.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -48,6 +94,14 @@ pub struct MultibandWaveformData {
     pub columns: Arc<[MultibandWaveformSample]>,
     /// Rolling window capacity in columns (`>= columns.len()`).
     pub capacity: usize,
+    /// Monotonic total count of committed columns (`0` for static snapshots).
+    /// Anchors column grouping in world-space so peaks never shimmer across
+    /// bucket boundaries as audio scrolls.
+    pub column_cursor: u64,
+    /// Fractional progress (`-2.0..=1.0`) relative to `column_cursor` for
+    /// continuous sub-pixel horizontal scrolling (values `<= 1.0` guarantee
+    /// the rightmost committed column never leaves an empty right-edge gap).
+    pub sub_column_phase: f32,
     /// Optional subtle uppercase/lowercase corner label (caller-formatted).
     pub label: Option<SharedString>,
 }
@@ -57,6 +111,8 @@ impl Default for MultibandWaveformData {
         Self {
             columns: Arc::from([]),
             capacity: 512,
+            column_cursor: 0,
+            sub_column_phase: 0.0,
             label: None,
         }
     }
@@ -84,6 +140,46 @@ fn pack_rgb(r: f32, g: f32, b: f32) -> u32 {
     (r << 16) | (g << 8) | b
 }
 
+#[derive(Clone, Copy)]
+struct UnpackedPalette {
+    low: (f32, f32, f32),
+    mid: (f32, f32, f32),
+    high: (f32, f32, f32),
+    neutral: u32,
+}
+
+impl UnpackedPalette {
+    #[inline]
+    fn from_palette(palette: MultibandWaveformPalette) -> Self {
+        Self {
+            low: unpack_rgb(palette.low),
+            mid: unpack_rgb(palette.mid),
+            high: unpack_rgb(palette.high),
+            neutral: palette.neutral,
+        }
+    }
+
+    #[inline]
+    fn blend(&self, low: f32, mid: f32, high: f32) -> u32 {
+        let wl = sanitize_non_negative(low) * 0.85;
+        let wm = sanitize_non_negative(mid) * 1.35;
+        let wh = sanitize_non_negative(high) * 2.15;
+        let sum = wl + wm + wh;
+        if sum <= 1.0e-6 || !sum.is_finite() {
+            return self.neutral;
+        }
+        let inv = 1.0 / sum;
+        let rl = wl * inv;
+        let rm = wm * inv;
+        let rh = wh * inv;
+        pack_rgb(
+            rl * self.low.0 + rm * self.mid.0 + rh * self.high.0,
+            rl * self.low.1 + rm * self.mid.1 + rh * self.high.1,
+            rl * self.low.2 + rm * self.mid.2 + rh * self.high.2,
+        )
+    }
+}
+
 /// Blend Low, Mid, and High band energies into one perceptual RGB color.
 ///
 /// Applies mild spectral-tilt compensation so natural pink-spectrum audio does
@@ -94,24 +190,35 @@ pub fn multiband_column_color(
     high: f32,
     palette: MultibandWaveformPalette,
 ) -> u32 {
-    let wl = sanitize_non_negative(low) * 0.85;
-    let wm = sanitize_non_negative(mid) * 1.35;
-    let wh = sanitize_non_negative(high) * 2.15;
-    let sum = wl + wm + wh;
-    if sum <= 1.0e-6 || !sum.is_finite() {
-        return palette.neutral;
+    UnpackedPalette::from_palette(palette).blend(low, mid, high)
+}
+
+#[inline]
+fn world_stride(col_w: f32) -> usize {
+    let mut stride = 1usize;
+    while stride < 8 && col_w * (stride as f32) < MIN_STRIDE_BAR_WIDTH_PX {
+        stride <<= 1;
     }
-    let rl = wl / sum;
-    let rm = wm / sum;
-    let rh = wh / sum;
-    let (lr, lg, lb) = unpack_rgb(palette.low);
-    let (mr, mg, mb) = unpack_rgb(palette.mid);
-    let (hr, hg, hb) = unpack_rgb(palette.high);
-    pack_rgb(
-        rl * lr + rm * mr + rh * hr,
-        rl * lg + rm * mg + rh * hg,
-        rl * lb + rm * mb + rh * hb,
-    )
+    stride
+}
+
+/// Compute world-space anchored left X coordinate and width for a contiguous
+/// slice of columns starting at monotonic ID `first_id`.
+#[inline]
+fn column_group_geometry(
+    plot_right: f32,
+    col_w: f32,
+    head_col: u64,
+    phase: f32,
+    live_scrolling: bool,
+    first_id: u64,
+    group_len: usize,
+) -> (f32, f32) {
+    let lookahead = if live_scrolling { 1.0_f64 } else { 0.0_f64 };
+    let head_pos = head_col as f64 + f64::from(phase) - lookahead;
+    let x = plot_right - ((head_pos - first_id as f64) as f32) * col_w;
+    let w = (group_len as f32) * col_w;
+    (x, w)
 }
 
 #[inline]
@@ -219,7 +326,9 @@ pub fn multiband_waveform(
                             center_grid,
                         ));
 
-                        // Paint scrolling multiband columns right-aligned inside the plot.
+                        // Paint scrolling multiband columns right-aligned inside the plot,
+                        // anchored in monotonic world-space with sub-column phase so peaks
+                        // glide continuously without shimmering across bucket boundaries.
                         let cols =
                             &data.columns[..data.columns.len().min(MAX_MULTIBAND_WAVEFORM_COLUMNS)];
                         let capacity = data
@@ -227,44 +336,61 @@ pub fn multiband_waveform(
                             .max(cols.len())
                             .clamp(1, MAX_MULTIBAND_WAVEFORM_COLUMNS);
                         if !cols.is_empty() {
-                            let max_buckets = (plot_w / MIN_COLUMN_WIDTH_PX)
-                                .ceil()
-                                .clamp(1.0, capacity as f32)
-                                as usize;
-                            let bucket_count = max_buckets.min(capacity);
-                            let cols_per_bucket = capacity as f32 / bucket_count as f32;
-                            let bucket_w = plot_w / bucket_count as f32;
+                            let col_w = plot_w / capacity as f32;
+                            let stride = world_stride(col_w);
+                            let live_scrolling = data.column_cursor > 1;
+                            let head_col = if data.column_cursor >= cols.len() as u64 {
+                                data.column_cursor
+                            } else {
+                                cols.len() as u64
+                            };
+                            let cursor_base = head_col - cols.len() as u64;
+                            let phase = if data.sub_column_phase.is_finite() {
+                                data.sub_column_phase.clamp(-2.0, 1.0)
+                            } else {
+                                0.0
+                            };
+                            let plot_left = f32::from(plot.left());
+                            let plot_right = f32::from(plot.right());
                             let seam_overlap = 0.5 / scale.max(1.0);
-                            let offset = capacity.saturating_sub(cols.len());
                             let clip_hsla: Hsla = rgb(palette.clipping).into();
+                            let unpacked = UnpackedPalette::from_palette(palette);
+                            let stride_u64 = stride as u64;
 
                             window.with_content_mask(
                                 Some(ContentMask { bounds: plot }),
                                 |window| {
-                                    for b in 0..bucket_count {
-                                        let slot_start =
-                                            (b as f32 * cols_per_bucket).floor() as usize;
-                                        let slot_end = (((b + 1) as f32 * cols_per_bucket).ceil()
-                                            as usize)
-                                            .max(slot_start + 1)
-                                            .min(capacity);
-                                        if slot_end <= offset {
+                                    let mut idx = 0usize;
+                                    while idx < cols.len() {
+                                        let first_id = cursor_base + idx as u64;
+                                        let next_boundary =
+                                            ((first_id / stride_u64) + 1) * stride_u64;
+                                        let group_len = ((next_boundary - first_id) as usize)
+                                            .min(cols.len() - idx);
+                                        let data_end = idx + group_len;
+
+                                        let (x, raw_w) = column_group_geometry(
+                                            plot_right,
+                                            col_w,
+                                            head_col,
+                                            phase,
+                                            live_scrolling,
+                                            first_id,
+                                            group_len,
+                                        );
+                                        let w_px = raw_w + seam_overlap;
+                                        if x + w_px < plot_left || x > plot_right {
+                                            idx = data_end;
                                             continue;
                                         }
-                                        let data_start = slot_start.saturating_sub(offset);
-                                        let data_end =
-                                            slot_end.saturating_sub(offset).min(cols.len());
-                                        if data_start >= data_end {
-                                            continue;
-                                        }
+
                                         let mut peak_l = 0.0_f32;
                                         let mut peak_r = 0.0_f32;
                                         let mut rms_sum = 0.0_f32;
                                         let mut low_sum = 0.0_f32;
                                         let mut mid_sum = 0.0_f32;
                                         let mut high_sum = 0.0_f32;
-                                        let count = (data_end - data_start) as f32;
-                                        for sample in &cols[data_start..data_end] {
+                                        for sample in &cols[idx..data_end] {
                                             peak_l =
                                                 peak_l.max(sanitize_non_negative(sample.peak_l));
                                             peak_r =
@@ -274,19 +400,18 @@ pub fn multiband_waveform(
                                             mid_sum += sanitize_non_negative(sample.mid);
                                             high_sum += sanitize_non_negative(sample.high);
                                         }
+                                        idx = data_end;
                                         if peak_l < 1.0e-4 && peak_r < 1.0e-4 {
                                             continue;
                                         }
-                                        let rms = rms_sum / count;
-                                        let col_rgb = multiband_column_color(
-                                            low_sum / count,
-                                            mid_sum / count,
-                                            high_sum / count,
-                                            palette,
+                                        let inv_count = 1.0 / group_len as f32;
+                                        let rms = rms_sum * inv_count;
+                                        let col_rgb = unpacked.blend(
+                                            low_sum * inv_count,
+                                            mid_sum * inv_count,
+                                            high_sum * inv_count,
                                         );
                                         let col_hsla: Hsla = rgb(col_rgb).into();
-                                        let x = f32::from(plot.left()) + b as f32 * bucket_w;
-                                        let w_px = bucket_w + seam_overlap;
 
                                         // Outer peak envelope (L upward, R downward).
                                         let top_extent = (peak_l.min(1.0) * half_h).max(0.75);
@@ -340,23 +465,33 @@ pub fn multiband_waveform(
                             );
                         }
 
-                        // Optional subtle upper-left label chip matching spectrum legend chips.
+                        // Optional subtle upper-left label chip matching spectrum legend chips,
+                        // reusing the cached shaped run across animated frames.
                         if let Some(label) = data.label.as_ref().filter(|l| !l.is_empty()) {
                             let font = window.text_style().font();
-                            let run = TextRun {
-                                len: label.len(),
-                                font,
-                                color: muted_hsla,
-                                background_color: None,
-                                underline: None,
-                                strikethrough: None,
+                            let key = LabelCacheKey {
+                                label: label.clone(),
+                                muted_rgb: style.muted,
+                                font: font.clone(),
                             };
-                            let shaped = window.text_system().shape_line(
-                                label.clone(),
-                                px(8.5),
-                                &[run],
-                                None,
-                            );
+                            let shaped = WAVEFORM_LABEL_CACHE.with(|cache| {
+                                cache.borrow_mut().get_or_insert_with(key, || {
+                                    let run = TextRun {
+                                        len: label.len(),
+                                        font,
+                                        color: muted_hsla,
+                                        background_color: None,
+                                        underline: None,
+                                        strikethrough: None,
+                                    };
+                                    window.text_system().shape_line(
+                                        label.clone(),
+                                        px(8.5),
+                                        &[run],
+                                        None,
+                                    )
+                                })
+                            });
                             let pill_w = f32::from(shaped.width) + 10.0;
                             let pill_h = 14.0;
                             let chip_x = f32::from(plot.left()) + 4.0;
@@ -417,5 +552,28 @@ mod tests {
         let blended = multiband_column_color(0.5, 0.5, 0.0, PALETTE);
         assert_ne!(blended, PALETTE.low);
         assert_ne!(blended, PALETTE.mid);
+    }
+
+    #[test]
+    fn world_space_scrolling_stays_continuous_across_column_commits_without_jumps() {
+        let plot_right = 400.0;
+        let col_w = 0.75;
+        let tracked_id = 100_u64;
+        // Just before column 512 commits (head_col=512, phase=0.999)
+        let (x_before, w_before) =
+            column_group_geometry(plot_right, col_w, 512, 0.999, true, tracked_id, 2);
+        // Immediately after column 512 commits (head_col=513, phase=0.0)
+        let (x_after, w_after) =
+            column_group_geometry(plot_right, col_w, 513, 0.0, true, tracked_id, 2);
+        assert_eq!(w_before, w_after);
+        assert!(
+            ((x_before - x_after) - 0.001 * col_w).abs() < 1e-4,
+            "continuous sub-pixel motion across column commit: before={x_before}, after={x_after}"
+        );
+        // Stride scales cleanly in powers of 2 so grouped columns keep world-space identity.
+        assert_eq!(world_stride(1.0), 1);
+        assert_eq!(world_stride(0.5), 2);
+        assert_eq!(world_stride(0.25), 4);
+        assert_eq!(world_stride(0.1), 8);
     }
 }

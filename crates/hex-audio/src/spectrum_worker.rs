@@ -51,10 +51,12 @@ pub use reaper::SpectrumReaper;
 pub const CAPTURE_QUEUE_CAPACITY: usize = 32 * MAX_SPECTRUM_TARGETS;
 pub const MAX_CAPTURE_FRAMES: usize = 256;
 pub const MAX_BATCHES_PER_POLL: usize = CAPTURE_QUEUE_CAPACITY;
-pub const ANALYSIS_INTERVAL: Duration = Duration::from_nanos(33_333_334);
+pub const ANALYSIS_INTERVAL: Duration = Duration::from_nanos(16_666_667);
 pub const DISPLAY_STALE_AFTER: Duration = Duration::from_millis(100);
 
+const ACTIVE_POLL_INTERVAL: Duration = Duration::from_millis(1);
 const IDLE_POLL_INTERVAL: Duration = Duration::from_millis(5);
+const ACTIVE_POLL_HOLD: Duration = Duration::from_millis(100);
 const RESULT_QUEUE_CAPACITY: usize = MAX_SPECTRUM_TARGETS;
 const MIN_CAPTURE_SAMPLE_RATE_HZ: u32 = 8_000;
 const MAX_CAPTURE_SAMPLE_RATE_HZ: u32 = 192_000;

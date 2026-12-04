@@ -437,11 +437,11 @@ fn cadence_freshness_and_window_publication_are_deterministic() {
     analysis.ingest(batch(32, stamp(3, 1, 8_000, 33), 0.25, 128));
     assert!(
         analysis
-            .analyze_if_due(start + Duration::from_millis(33))
+            .analyze_if_due(start + ANALYSIS_INTERVAL - Duration::from_nanos(1))
             .is_none()
     );
     let next = analysis
-        .analyze_if_due(start + Duration::from_millis(34))
+        .analyze_if_due(start + ANALYSIS_INTERVAL)
         .expect("cadence elapsed");
     assert_eq!(next.stamp.applied_revision, 33);
 }
@@ -493,7 +493,7 @@ fn context_reset_keeps_global_cadence_and_idle_windows_are_not_republished() {
     assert!(analysis.analyze_if_due(start).is_some());
 
     let next_context = stamp(4, 2, 192_000, 2);
-    let next_capture_at = start + Duration::from_millis(21);
+    let next_capture_at = start + ANALYSIS_INTERVAL / 2;
     for sequence in 16..32 {
         let mut captured = batch(sequence, next_context, 0.4, 256);
         captured.captured_start = next_capture_at;
@@ -501,13 +501,13 @@ fn context_reset_keeps_global_cadence_and_idle_windows_are_not_republished() {
     }
     assert!(analysis.analyze_if_due(next_capture_at).is_none());
     let second = analysis
-        .analyze_if_due(start + Duration::from_millis(34))
+        .analyze_if_due(start + ANALYSIS_INTERVAL)
         .expect("global cadence elapsed");
     assert_eq!(second.stamp, next_context);
     assert_eq!(second.captured_at, next_capture_at);
     assert!(second.is_fresh_at(next_capture_at + DISPLAY_STALE_AFTER));
     assert!(!second.is_fresh_at(next_capture_at + DISPLAY_STALE_AFTER + Duration::from_nanos(1)));
-    assert!(!second.is_fresh_at(start + Duration::from_millis(122)));
+    assert!(!second.is_fresh_at(next_capture_at + DISPLAY_STALE_AFTER + Duration::from_millis(1)));
     assert!(
         analysis
             .analyze_if_due(start + Duration::from_millis(200))

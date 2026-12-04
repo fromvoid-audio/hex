@@ -48,6 +48,12 @@ pub struct MainInsight {
     pub waveform: [MainWaveformColumn; MAIN_WAVEFORM_COLUMNS],
     /// Number of valid columns currently in `waveform` (`0..=MAIN_WAVEFORM_COLUMNS`).
     pub waveform_len: u16,
+    /// Monotonic count of committed columns since analyzer reset, anchoring
+    /// scrolling groups in world-space so peaks never shimmer across buckets.
+    pub column_cursor: u64,
+    /// Fractional progress (`0.0..1.0`) into the next uncommitted column for
+    /// continuous sub-pixel horizontal scrolling.
+    pub sub_column_phase: f32,
     /// Recent Main stereo `[L, R]` pairs for the goniometer/stereometer (`..scope_len as usize`).
     pub scope_points: [[f32; 2]; MAIN_STEREO_SCOPE_POINTS],
     /// Number of valid pairs currently in `scope_points` (`0..=MAIN_STEREO_SCOPE_POINTS`).
@@ -72,6 +78,8 @@ impl Default for MainInsight {
             sample_rate_hz: 48_000,
             waveform: [MainWaveformColumn::default(); MAIN_WAVEFORM_COLUMNS],
             waveform_len: 0,
+            column_cursor: 0,
+            sub_column_phase: 0.0,
             scope_points: [[0.0; 2]; MAIN_STEREO_SCOPE_POINTS],
             scope_len: 0,
             correlation: 0.0,
@@ -204,6 +212,7 @@ pub(super) struct MainInsightAnalyzer {
     columns: Box<[MainWaveformColumn; MAIN_WAVEFORM_COLUMNS]>,
     column_write: usize,
     column_len: usize,
+    column_cursor: u64,
     // Partial column accumulator
     acc_frames: usize,
     acc_peak_l: f32,
@@ -247,6 +256,7 @@ impl MainInsightAnalyzer {
             columns,
             column_write: 0,
             column_len: 0,
+            column_cursor: 0,
             acc_frames: 0,
             acc_peak_l: 0.0,
             acc_peak_r: 0.0,
@@ -274,6 +284,7 @@ impl MainInsightAnalyzer {
         self.columns.fill(MainWaveformColumn::default());
         self.column_write = 0;
         self.column_len = 0;
+        self.column_cursor = 0;
         self.acc_frames = 0;
         self.acc_peak_l = 0.0;
         self.acc_peak_r = 0.0;
@@ -342,7 +353,7 @@ impl MainInsightAnalyzer {
             // Decimated vectorscope point ring
             if self.scope_phase == 0 {
                 self.scope[self.scope_write] = [l, r];
-                self.scope_write = (self.scope_write + 1) % MAIN_STEREO_SCOPE_POINTS;
+                self.scope_write = (self.scope_write + 1) & (MAIN_STEREO_SCOPE_POINTS - 1);
                 if self.scope_len < MAIN_STEREO_SCOPE_POINTS {
                     self.scope_len += 1;
                 }
@@ -373,10 +384,11 @@ impl MainInsightAnalyzer {
                     high: (self.acc_high_sq * inv).sqrt(),
                 };
                 self.columns[self.column_write] = col;
-                self.column_write = (self.column_write + 1) % MAIN_WAVEFORM_COLUMNS;
+                self.column_write = (self.column_write + 1) & (MAIN_WAVEFORM_COLUMNS - 1);
                 if self.column_len < MAIN_WAVEFORM_COLUMNS {
                     self.column_len += 1;
                 }
+                self.column_cursor = self.column_cursor.saturating_add(1);
                 self.acc_frames = 0;
                 self.acc_peak_l = 0.0;
                 self.acc_peak_r = 0.0;
@@ -425,10 +437,17 @@ impl MainInsightAnalyzer {
         } else {
             0.0
         };
+        let sub_column_phase = if self.samples_per_column > 0 {
+            (self.acc_frames as f32 / self.samples_per_column as f32).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
         MainInsight {
             sample_rate_hz: self.rate,
             waveform,
             waveform_len: wlen as u16,
+            column_cursor: self.column_cursor,
+            sub_column_phase,
             scope_points,
             scope_len: slen as u16,
             correlation,
@@ -449,6 +468,7 @@ impl MainInsightAnalyzer {
             crossover: _,
             column_write: _,
             column_len: _,
+            column_cursor: _,
             acc_frames: _,
             acc_peak_l: _,
             acc_peak_r: _,

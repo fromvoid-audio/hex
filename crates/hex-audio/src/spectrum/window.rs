@@ -119,9 +119,10 @@ impl SpectrumWindow {
                 }
             }
         }
+        const { assert!(FFT_SIZE.is_power_of_two() && BASS_FFT_SIZE.is_power_of_two()) };
         for frame in frames {
             self.high[self.high_write] = *frame;
-            self.high_write = (self.high_write + 1) % FFT_SIZE;
+            self.high_write = (self.high_write + 1) & (FFT_SIZE - 1);
             self.high_filled = (self.high_filled + 1).min(FFT_SIZE);
             let mut sample = Some(frame.map(f64::from));
             for halfband in &mut self.halfbands[..self.stages] {
@@ -129,7 +130,7 @@ impl SpectrumWindow {
             }
             if let Some(decimated) = sample {
                 self.bass[self.bass_write] = decimated.map(|value| value as f32);
-                self.bass_write = (self.bass_write + 1) % BASS_FFT_SIZE;
+                self.bass_write = (self.bass_write + 1) & (BASS_FFT_SIZE - 1);
                 self.bass_filled = (self.bass_filled + 1).min(BASS_FFT_SIZE);
             }
         }

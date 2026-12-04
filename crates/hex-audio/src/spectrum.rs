@@ -162,6 +162,8 @@ struct Stage {
     resolution_hz: f64,
     /// `REFERENCE_BANDWIDTH_HZ / resolution_hz`, never above one.
     noise_scale: f64,
+    /// Precomputed `1.0 / sum(window)` so transforms avoid per-sample summation.
+    inv_window_sum: f64,
     window: Box<[f64]>,
     twiddles: Box<[(f64, f64)]>,
     real: Box<[f64]>,
@@ -187,6 +189,12 @@ impl Stage {
                 0.5 - 0.5 * phase.cos()
             })
             .collect();
+        let window_sum: f64 = window.iter().copied().sum();
+        let inv_window_sum = if window_sum > 0.0 {
+            1.0 / window_sum
+        } else {
+            0.0
+        };
         let resolution_hz = rate_hz / size as f64;
         let correction = (0..=half)
             .map(|bin| {
@@ -202,6 +210,7 @@ impl Stage {
             size,
             resolution_hz,
             noise_scale: (REFERENCE_BANDWIDTH_HZ / resolution_hz).min(1.0),
+            inv_window_sum,
             window,
             twiddles: (0..half)
                 .map(|index| {
@@ -260,25 +269,46 @@ impl Stage {
     /// `|L(k)|^2 + |R(k)|^2 = (|Z(k)|^2 + |Z(N - k)|^2) / 2`.
     fn transform(&mut self, ring: &[[f32; 2]], oldest: usize) {
         let size = self.size;
-        let mut window_sum = 0.0;
-        for index in 0..size {
-            let frame = ring[(oldest + index) % size];
-            let weight = self.window[index];
-            window_sum += weight;
+        let oldest = oldest & (size - 1);
+        let tail = size - oldest;
+        for (index, (frame, &weight)) in ring[oldest..size]
+            .iter()
+            .zip(self.window[..tail].iter())
+            .enumerate()
+        {
+            self.real[index] = f64::from(frame[0]) * weight;
+            self.imaginary[index] = f64::from(frame[1]) * weight;
+        }
+        for (offset, (frame, &weight)) in ring[..oldest]
+            .iter()
+            .zip(self.window[tail..size].iter())
+            .enumerate()
+        {
+            let index = tail + offset;
             self.real[index] = f64::from(frame[0]) * weight;
             self.imaginary[index] = f64::from(frame[1]) * weight;
         }
         fft(&mut self.real, &mut self.imaginary, &self.twiddles);
         let half = size / 2;
+        let inv_w = self.inv_window_sum;
+        let edge_scale = 0.25 * inv_w * inv_w;
+        let interior_scale = inv_w * inv_w;
         let mut linear = 0.0;
         let mut prefix = 0.0;
         for bin in 0..=half {
-            let mirror = (size - bin) % size;
-            let packed = self.real[bin].mul_add(self.real[bin], self.imaginary[bin].powi(2))
-                + self.real[mirror].mul_add(self.real[mirror], self.imaginary[mirror].powi(2));
-            let one_sided = if bin == 0 || bin == half { 1.0 } else { 2.0 } / window_sum;
+            let mirror = if bin == 0 { 0 } else { size - bin };
+            let r_b = self.real[bin];
+            let i_b = self.imaginary[bin];
+            let r_m = self.real[mirror];
+            let i_m = self.imaginary[mirror];
+            let packed = r_b.mul_add(r_b, i_b * i_b) + r_m.mul_add(r_m, i_m * i_m);
+            let scale = if bin == 0 || bin == half {
+                edge_scale
+            } else {
+                interior_scale
+            };
             // Stereo mean of per-channel one-sided power.
-            let power = packed * 0.25 * one_sided * one_sided * self.correction[bin];
+            let power = packed * scale * self.correction[bin];
             if bin > 0 {
                 linear += 0.5 * (self.power[bin - 1] + power);
             }
@@ -642,17 +672,68 @@ fn fft(real: &mut [f64], imaginary: &mut [f64], twiddles: &[(f64, f64)]) {
         }
     }
 
-    let mut stage = 2;
+    // Stage 1 (size 2): twiddle = (1, 0), zero multiplications.
+    if size >= 2 {
+        for start in (0..size).step_by(2) {
+            let r0 = real[start];
+            let i0 = imaginary[start];
+            let r1 = real[start + 1];
+            let i1 = imaginary[start + 1];
+            real[start] = r0 + r1;
+            imaginary[start] = i0 + i1;
+            real[start + 1] = r0 - r1;
+            imaginary[start + 1] = i0 - i1;
+        }
+    }
+
+    // Stage 2 (size 4): twiddles = (1, 0) and (0, -1), zero multiplications.
+    if size >= 4 {
+        for start in (0..size).step_by(4) {
+            // offset 0: W = (1, 0)
+            let r0 = real[start];
+            let i0 = imaginary[start];
+            let r2 = real[start + 2];
+            let i2 = imaginary[start + 2];
+            real[start] = r0 + r2;
+            imaginary[start] = i0 + i2;
+            real[start + 2] = r0 - r2;
+            imaginary[start + 2] = i0 - i2;
+
+            // offset 1: W = (0, -1) => odd * W = (i3, -r3)
+            let r1 = real[start + 1];
+            let i1 = imaginary[start + 1];
+            let r3 = real[start + 3];
+            let i3 = imaginary[start + 3];
+            real[start + 1] = r1 + i3;
+            imaginary[start + 1] = i1 - r3;
+            real[start + 3] = r1 - i3;
+            imaginary[start + 3] = i1 + r3;
+        }
+    }
+
+    let mut stage = 8;
     while stage <= size {
         let half = stage / 2;
         let stride = size / stage;
         for start in (0..size).step_by(stage) {
-            for offset in 0..half {
+            // offset 0: twiddle = (1, 0)
+            let er0 = real[start];
+            let ei0 = imaginary[start];
+            let or0 = real[start + half];
+            let oi0 = imaginary[start + half];
+            real[start] = er0 + or0;
+            imaginary[start] = ei0 + oi0;
+            real[start + half] = er0 - or0;
+            imaginary[start + half] = ei0 - oi0;
+
+            for offset in 1..half {
                 let (twiddle_real, twiddle_imaginary) = twiddles[offset * stride];
                 let even = start + offset;
                 let odd = even + half;
-                let odd_real = real[odd] * twiddle_real - imaginary[odd] * twiddle_imaginary;
-                let odd_imaginary = real[odd] * twiddle_imaginary + imaginary[odd] * twiddle_real;
+                let ro = real[odd];
+                let io = imaginary[odd];
+                let odd_real = ro.mul_add(twiddle_real, -(io * twiddle_imaginary));
+                let odd_imaginary = ro.mul_add(twiddle_imaginary, io * twiddle_real);
                 let even_real = real[even];
                 let even_imaginary = imaginary[even];
                 real[even] = even_real + odd_real;

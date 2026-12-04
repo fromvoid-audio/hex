@@ -1838,3 +1838,145 @@ fn unhovered_device_meters_tick_isolated_and_survive_transient_handoff_without_r
         "transient same-generation handoff must preserve held peak markers"
     );
 }
+
+#[gpui::test]
+fn insight_strip_live_frames_and_crosshair_hover_do_not_rerender_editor_view(
+    cx: &mut TestAppContext,
+) {
+    cx.update(crate::editor::bind_editor_keys);
+    let (project, _, _) = three_track_midi_project();
+    let (handle, editor) = open_hosted_editor_window(cx, project);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(1280.0), px(800.0)));
+    visual.run_until_parked();
+    for _ in 0..2 {
+        visual.update(|window, cx| {
+            window.draw(cx).clear();
+        });
+        visual.run_until_parked();
+    }
+
+    assert!(editor.read_with(&visual, |view, _| view.uses_sibling_playback_overlay()));
+    assert!(visual.debug_bounds("project-insight-waveform").is_some());
+    assert!(visual.debug_bounds("project-spectrum-plot").is_some());
+    assert!(visual.debug_bounds("project-insight-stereo").is_some());
+    assert!(visual.debug_bounds("project-spectrum-controls").is_some());
+
+    let baseline_renders = editor.read_with(&visual, |view, _| view.render_count);
+    let now = Instant::now();
+
+    // 1. Push 8 distinct live project-spectrum + multiband waveform + stereo
+    // insight frames through the isolated canvases: EditorView must stay cached.
+    for step in 0..8_u32 {
+        editor.update(&mut visual, |view, cx| {
+            let mut selection = hex_audio::spectrum_worker::ProjectSelection::new(
+                &[],
+                view.project_generation,
+                1,
+                48_000,
+            )
+            .unwrap();
+            selection.token = 2;
+            let mut frame = hex_audio::spectrum::SpectrumFrame::silent(48_000);
+            frame.bins_dbfs = [-24.0 + step as f32; hex_audio::spectrum::SPECTRUM_BANDS];
+            frame.peak_dbfs = [-18.0 + step as f32; hex_audio::spectrum::SPECTRUM_BANDS];
+            let mut insight = hex_audio::spectrum_worker::MainInsight::default();
+            insight.waveform[0] = hex_audio::spectrum_worker::MainWaveformColumn {
+                peak_l: 0.2 + 0.05 * step as f32,
+                peak_r: 0.15 + 0.04 * step as f32,
+                rms: 0.12 + 0.03 * step as f32,
+                low: 0.1,
+                mid: 0.08,
+                high: 0.05,
+            };
+            insight.waveform_len = 1;
+            insight.scope_points[0] = [0.4, 0.3];
+            insight.scope_points[1] = [-0.4, -0.3];
+            insight.scope_len = 2;
+            insight.correlation = 0.85;
+            insight.peak_l = 0.2 + 0.05 * step as f32;
+            insight.peak_r = 0.15 + 0.04 * step as f32;
+            view.track_selection = Default::default();
+            view.push_project_spectrum_for_test(
+                hex_audio::spectrum_worker::PublishedProjectSpectrum {
+                    selection,
+                    applied_revision: 1,
+                    captured_at: now,
+                    processed_at: now + Duration::from_millis(u64::from(step) + 1),
+                    frames: Arc::from([frame]),
+                    main_insight: Arc::new(insight),
+                },
+                now,
+                cx,
+            );
+        });
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            window.draw(cx).clear();
+        });
+        assert_eq!(
+            editor.read_with(&visual, |view, _| view.render_count),
+            baseline_renders,
+            "step {step}: live insight strip frame must not re-render root EditorView"
+        );
+    }
+
+    // 2. Moving the pointer across the spectrum canvas updates the crosshair
+    // without re-rendering EditorView.
+    let plot_bounds = visual.debug_bounds("project-spectrum-plot").unwrap();
+    for offset in [0.25_f32, 0.5, 0.75] {
+        let pos = point(
+            plot_bounds.left() + plot_bounds.size.width * offset,
+            plot_bounds.center().y,
+        );
+        visual.simulate_mouse_move(pos, None, Modifiers::default());
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            window.draw(cx).clear();
+        });
+        assert_eq!(
+            editor.read_with(&visual, |view, _| view.render_count),
+            baseline_renders,
+            "crosshair hover at {offset} must not re-render root EditorView"
+        );
+    }
+    editor.read_with(&visual, |view, cx| {
+        assert!(
+            view.project_spectrum_has_crosshair_for_test(cx),
+            "isolated spectrum canvas still computes live crosshair readout"
+        );
+    });
+
+    // 3. Floating controls stay clickable above the isolated spectrum canvas
+    // and never bleed through to the plot's freeze handler.
+    let slope_pos = visual
+        .debug_bounds("project-spectrum-slope")
+        .unwrap()
+        .center();
+    visual.simulate_click(slope_pos, Modifiers::default());
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert!(!view.project_spectrum_frozen_for_test());
+    });
+
+    // 4. Vsync visual pump stays zero-cost on EditorView and disarms cleanly
+    // after sustained quiet frames so idle windows wake zero vsync callbacks.
+    let before_vsync = editor.read_with(&visual, |view, _| view.render_count);
+    for _ in 0..40 {
+        visual.update(|window, cx| {
+            editor.update(cx, |view, cx| {
+                view.vsync_visual_tick(window, cx);
+            });
+        });
+    }
+    visual.run_until_parked();
+    assert_eq!(
+        editor.read_with(&visual, |view, _| view.render_count),
+        before_vsync,
+        "quiet vsync visual ticks must never re-render EditorView"
+    );
+    assert!(
+        !editor.read_with(&visual, |view, _| view.vsync_pump_armed()),
+        "vsync visual pump must self-disarm after sustained quiet frames"
+    );
+}
