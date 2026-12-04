@@ -1,3 +1,4 @@
+import importlib.util
 import json
 import sys
 import tempfile
@@ -7,6 +8,16 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import build_device_package as builder  # noqa: E402
 import build_factory_library as factory_builder  # noqa: E402
+
+
+def _load_hex_test_build():
+    spec = importlib.util.spec_from_file_location(
+        "hex_test_build_factory_staging", builder.REPO_ROOT / "scripts" / "hex-test-build.py"
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 class DevicePackageBuilderTests(unittest.TestCase):
@@ -103,6 +114,65 @@ class DevicePackageBuilderTests(unittest.TestCase):
             info = builder.compiler_identity.cache_info()
             self.assertEqual(info.misses, 1)
             self.assertGreaterEqual(info.hits, len(factory_builder.FACTORY_DEVICES))
+
+    def test_factory_library_stages_into_app_bundle_and_refuses_tampering(self) -> None:
+        delivery = _load_hex_test_build()
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            factory_dir = root / "factory"
+            factory_builder.build_factory_library(
+                out_dir=factory_dir,
+                version=(1, 0, 0),
+                auth_token="reviewed-test-fixture-token-v1",
+                publisher_id="hex.factory",
+            )
+            stage = root / "stage.app"
+            (stage / "Contents" / "Resources").mkdir(parents=True)
+            evidence = delivery.stage_factory_devices(stage, factory_dir)
+            self.assertEqual(evidence["count"], 11)
+            self.assertEqual(evidence["publisher_id"], "hex.factory")
+            self.assertEqual(evidence["resource_dir"], "Contents/Resources/factory-devices")
+            dest = stage / "Contents" / "Resources" / "factory-devices"
+            self.assertTrue((dest / "factory-library-manifest.json").is_file())
+            self.assertEqual(
+                {entry["filename"] for entry in evidence["packages"]},
+                set(delivery.FACTORY_DEVICE_FILENAMES),
+            )
+            for entry in evidence["packages"]:
+                archive = dest / entry["filename"]
+                self.assertTrue(archive.is_file())
+                self.assertEqual(delivery.sha(archive), entry["sha256"])
+
+            # Tampered archive digest must refuse and clean up partial staging.
+            tampered_dir = root / "tampered"
+            tampered_dir.mkdir()
+            for item in factory_dir.iterdir():
+                if item.is_file():
+                    (tampered_dir / item.name).write_bytes(item.read_bytes())
+            target = tampered_dir / "hex.pkg.utility.hexdevice"
+            raw = bytearray(target.read_bytes())
+            raw[-1] ^= 0xFF
+            target.write_bytes(bytes(raw))
+            tampered_stage = root / "tampered.app"
+            (tampered_stage / "Contents" / "Resources").mkdir(parents=True)
+            with self.assertRaises(delivery.DeliveryError) as ctx:
+                delivery.stage_factory_devices(tampered_stage, tampered_dir)
+            self.assertIn("digest mismatch", str(ctx.exception))
+            self.assertFalse((tampered_stage / "Contents" / "Resources" / "factory-devices").exists())
+
+            # Missing or symlinked archive must also refuse.
+            missing_dir = root / "missing"
+            missing_dir.mkdir()
+            for item in factory_dir.iterdir():
+                if item.is_file() and item.name != "hex.pkg.sampler.hexdevice":
+                    (missing_dir / item.name).write_bytes(item.read_bytes())
+            with self.assertRaises(delivery.DeliveryError):
+                delivery.stage_factory_devices(tampered_stage, missing_dir)
+            (missing_dir / "hex.pkg.sampler.hexdevice").symlink_to(
+                factory_dir / "hex.pkg.sampler.hexdevice"
+            )
+            with self.assertRaises(delivery.DeliveryError):
+                delivery.stage_factory_devices(tampered_stage, missing_dir)
 
 
 if __name__ == "__main__":
