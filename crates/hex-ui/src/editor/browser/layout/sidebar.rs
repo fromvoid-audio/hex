@@ -184,7 +184,8 @@ impl EditorView {
         if !Arc::ptr_eq(name, source) {
             return None;
         }
-        let editing = input.clone();
+        let input = input.clone();
+        let editing = input.entity_id();
         Some(
             div()
                 .flex_1()
@@ -202,13 +203,13 @@ impl EditorView {
                         else {
                             return;
                         };
-                        if active != &editing {
+                        if active.entity_id() != editing {
                             return;
                         }
                         if key == "enter"
                             && let Some(index) = view.browser.layout.collection_name_index(source)
                         {
-                            let raw = editing.read(cx).text().to_owned();
+                            let raw = active.read(cx).text().to_owned();
                             if let Err(err) = view.rename_browser_collection(index, &raw, cx) {
                                 view.browser.places_status = Some(err.into());
                                 cx.notify();
@@ -221,7 +222,7 @@ impl EditorView {
                         cx.notify();
                     }),
                 )
-                .child(input.clone()),
+                .child(input),
         )
     }
 
