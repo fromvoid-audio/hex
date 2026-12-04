@@ -490,19 +490,26 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) -> Result<bool, &'static str> {
         self.require_sample_catalog(cx)?;
-        let Some(collection) = self
-            .browser
-            .layout
-            .collection_name(collection_index)
-            .map(str::to_owned)
-        else {
+        let Some(collection) = self.browser.layout.collection_name(collection_index) else {
             return Err("collection not found");
         };
+        // Only this exact spelling was already validated. Path equality alone
+        // also matches alternate spellings that can exceed the encoded limit.
+        if self
+            .browser
+            .samples
+            .catalog
+            .collection_members(collection)
+            .and_then(|members| members.get(path))
+            .is_some_and(|stored| stored.as_os_str() == path.as_os_str())
+        {
+            return Ok(false);
+        }
         let changed = self
             .browser
             .samples
             .catalog_mut()
-            .add_to_collection(&collection, path)?;
+            .add_to_collection(collection, path)?;
         if changed {
             self.browser.samples.invalidate_visible();
             self.browser.samples.status = None;

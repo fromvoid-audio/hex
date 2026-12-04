@@ -464,10 +464,28 @@ fn drag_dropping_samples_and_devices_onto_collection_adds_displays_and_persists(
     });
 
     // Dropping the same sample again is idempotent.
+    let retained = editor.read_with(&visual, |view, _| view.sample_catalog_snapshot().0);
     drop_on_first(&mut visual, entry_selector, false);
     editor.read_with(&visual, |view, _| {
         assert_eq!(view.collection_item_counts(0), (1, 0));
         assert_eq!(view.status.as_str(), "already in favorites");
+        assert!(
+            Arc::ptr_eq(&retained, &view.sample_catalog_snapshot().0),
+            "duplicate drop copied the retained catalog"
+        );
+    });
+
+    // Path equality ignores repeated separators, but the catalog validates encoded length.
+    let mut oversized = kick.parent().unwrap().as_os_str().to_os_string();
+    oversized.push("/".repeat(32_768));
+    oversized.push(kick.file_name().unwrap());
+    let oversized = std::path::PathBuf::from(oversized);
+    assert_eq!(oversized, kick);
+    editor.update(&mut visual, |view, cx| {
+        assert_eq!(
+            view.add_sample_to_collection(&oversized, 0, cx),
+            Err("sample path exceeds size limit")
+        );
     });
 
     // 2. Switch to Devices and drag the first native device onto collection 0 (`favorites`).
