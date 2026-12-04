@@ -374,17 +374,16 @@ impl EditorView {
         } else {
             Vec::new()
         };
-        let project_samples =
-            (section == BrowserSection::ProjectSamples).then(|| self.browser_project_samples(cx));
+        let project_samples = if section == BrowserSection::ProjectSamples {
+            self.browser_project_samples(cx)
+        } else {
+            None
+        };
         let file_count = project_samples
             .as_ref()
-            .map_or(entries.len(), |rows| rows.len());
+            .map_or(entries.len(), |list| list.rows.len());
         let device_count = devices.len();
         let plugins = self.browser_visible_plugins(cx);
-        let project_context = self
-            .state
-            .as_ref()
-            .map(|state| (self.project_generation, state.revision));
         let plugin_groups =
             (section == BrowserSection::Plugins).then(|| plugins::PluginGroups::new(&plugins));
         let row_count = file_count
@@ -416,17 +415,10 @@ impl EditorView {
                                     .map(|row| view.browser_plugin_row(logical, row, cx)),
                             }
                         } else if positions.files.contains(&index) {
-                            if let (Some(samples), Some((generation, revision))) =
-                                (&project_samples, project_context)
-                            {
-                                samples
-                                    .get(index - positions.files.start)
-                                    .cloned()
-                                    .map(|row| {
-                                        view.browser_project_sample_row(
-                                            index, generation, revision, row, cx,
-                                        )
-                                    })
+                            if let Some(list) = &project_samples {
+                                list.rows.get(index - positions.files.start).map(|row| {
+                                    view.browser_project_sample_row(index, list, row, cx)
+                                })
                             } else {
                                 entries
                                     .get(index - positions.files.start)
@@ -896,23 +888,22 @@ impl EditorView {
     pub(super) fn browser_project_sample_row(
         &mut self,
         index: usize,
-        generation: u64,
-        revision: u64,
-        row: ProjectSample,
+        list: &ProjectSampleCache,
+        row: &ProjectSample,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<Div> {
-        let key = BrowserItemKey::ProjectSample(generation, revision, row.asset);
+        let key = BrowserItemKey::ProjectSample(list.generation, list.revision, row.asset);
         let selected = self.project_sample_current(&key);
         let payload = self.state.as_ref().and_then(|state| {
-            if generation != self.project_generation || revision != state.revision {
+            if !list.is_current(self.project_generation, state) {
                 return None;
             }
             let asset = state.project.asset(row.asset)?;
-            let frames = state.project.existing_import_frames(row.asset).ok()?;
+            // The list was built with importable_assets on this exact immutable project.
             let metadata = Rc::new(RefCell::new(state.waveforms.get(&row.asset).map(
                 |waveform| {
                     Rc::new(AudioPreview {
-                        playback_frames: frames,
+                        playback_frames: asset.playback_frames(),
                         sample_rate: state.project.sample_rate(),
                         waveform: waveform.clone(),
                     })
@@ -949,7 +940,7 @@ impl EditorView {
                 }),
             )
             .child(result_label(
-                hex_session::service::text::verbatim(row.name),
+                hex_session::service::text::verbatim(&row.name),
                 selected,
                 theme::PaletteRole::Text,
             ));

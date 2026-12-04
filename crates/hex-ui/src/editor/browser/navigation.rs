@@ -490,7 +490,8 @@ impl EditorView {
 
     pub(super) fn browser_rows(&self, cx: &App) -> BrowserRows {
         let file_count = if self.browser.section == BrowserSection::ProjectSamples {
-            self.browser_project_samples(cx).len()
+            self.browser_project_samples(cx)
+                .map_or(0, |list| list.rows.len())
         } else {
             self.browser_visible_entries(cx).len()
         };
@@ -533,19 +534,17 @@ impl EditorView {
         self.browser_visible_entries(cx).get(local).cloned()
     }
 
-    pub(super) fn browser_project_samples(&self, cx: &App) -> Arc<Vec<ProjectSample>> {
+    pub(super) fn browser_project_samples(&self, cx: &App) -> Option<Rc<ProjectSampleCache>> {
         let Some(state) = &self.state else {
             self.browser.project_samples.borrow_mut().take();
-            return Arc::new(Vec::new());
+            return None;
         };
         let query = self.browser.search.read(cx).text().to_lowercase();
         let mut cache = self.browser.project_samples.borrow_mut();
         if let Some(cached) = cache.as_ref().filter(|cached| {
-            cached.generation == self.project_generation
-                && cached.revision == state.revision
-                && cached.query == query
+            cached.is_current(self.project_generation, state) && cached.query == query
         }) {
-            return Arc::clone(&cached.rows);
+            return Some(Rc::clone(cached));
         }
         let mut rows: Vec<_> = state
             .project
@@ -560,21 +559,21 @@ impl EditorView {
             .collect();
         // Equal folded names use the existing asset-id tie break.
         rows.sort_unstable();
-        let rows = Arc::new(
-            rows.into_iter()
+        let list = Rc::new(ProjectSampleCache {
+            generation: self.project_generation,
+            revision: state.revision,
+            project: Arc::downgrade(&state.project),
+            query,
+            rows: rows
+                .into_iter()
                 .map(|(_, asset, name)| ProjectSample {
                     asset,
                     name: name.into_owned(),
                 })
                 .collect(),
-        );
-        *cache = Some(ProjectSampleCache {
-            generation: self.project_generation,
-            revision: state.revision,
-            query,
-            rows: Arc::clone(&rows),
         });
-        rows
+        *cache = Some(Rc::clone(&list));
+        Some(list)
     }
 
     pub(super) fn browser_visible_entries(&self, cx: &App) -> Arc<Vec<LibraryEntry>> {
