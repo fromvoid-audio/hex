@@ -3,7 +3,7 @@ use super::capabilities::{
     contains_auto_first_section, contains_automation_curves_and_freeze,
     contains_device_output_routes, contains_fade_endpoint_floors, contains_linked_scene_placements,
     contains_midi_expression, contains_midi_processor, contains_session_follow_action,
-    contains_track_focal_ranges, contains_track_io_routing,
+    contains_track_focal_ranges, contains_track_io_routing, contains_track_mark_types,
 };
 use crate::{CAPABILITY_MANIFEST_SCHEMA_VERSION, Project, StorageError};
 
@@ -477,6 +477,13 @@ pub(crate) const SCHEMA_FEATURES: &[SchemaFeature] = &[
         present: contains_track_io_routing,
     },
     SchemaFeature {
+        capability: "track_mark_types",
+        schema_version: crate::TRACK_MARK_TYPES_SCHEMA_VERSION,
+        post_112_wrapper: false,
+        legacy_refusal: "older schema cannot save track mark types",
+        present: contains_track_mark_types,
+    },
+    SchemaFeature {
         capability: "track_tags",
         schema_version: crate::TRACK_TAGS_SCHEMA_VERSION,
         post_112_wrapper: false,
@@ -575,6 +582,7 @@ pub(crate) const SUPPORTED_CAPABILITIES: &[&str] = &[
     "tempo_lfo_rate_route",
     "track_focal_ranges",
     "track_io_routing",
+    "track_mark_types",
     "track_tags",
     "vst3_automation",
     "vst3_automation_touch",

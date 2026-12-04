@@ -46,7 +46,11 @@ pub use device_output_routing::{
 mod sidechain;
 pub use sidechain::{MAX_SIDECHAIN_ROUTES, SidechainRoute, SidechainRouteSnapshot};
 mod focal_points;
-pub use focal_points::{FocalRange, MAX_FOCAL_RANGES_PER_TRACK, TrackFocalRangesSnapshot};
+pub use focal_points::{
+    DEFAULT_MARK_TYPES, FocalMarkTarget, FocalRange, FocalRangeSnapshot,
+    MAX_FOCAL_RANGES_PER_TRACK, MAX_MARK_TYPE_BYTES, MAX_MARK_TYPE_CHARS, MAX_MARK_TYPES, MarkType,
+    MarkTypeSnapshot, TrackFocalRangesSnapshot,
+};
 mod arrangement_locators;
 mod arrangement_occupancy;
 pub use arrangement_locators::{
@@ -325,6 +329,7 @@ identifier!(RouteId);
 identifier!(SectionId);
 identifier!(LocatorId);
 identifier!(SourceId);
+identifier!(MarkTypeId);
 
 /// Optional half-open timeline region used by prepared playback.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -902,6 +907,7 @@ pub struct Project {
     pub(crate) arrangement_sections: CowContent<Vec<ArrangementSection>>,
     pub(crate) auto_first_section: AutoFirstSection,
     pub(crate) arrangement_locators: std::sync::Arc<Vec<ArrangementLocator>>,
+    pub(crate) mark_types: std::sync::Arc<Vec<MarkType>>,
     pub(crate) tuning: hex_tuning::ProjectTuning,
     pub(crate) routing: Vec<ReturnFeed>,
     pub(crate) audio_feeds: Vec<AudioFeed>,
@@ -938,6 +944,7 @@ impl Project {
             arrangement_sections: Default::default(),
             auto_first_section: AutoFirstSection::Manual,
             arrangement_locators: Default::default(),
+            mark_types: Default::default(),
             tuning: hex_tuning::ProjectTuning::default(),
             routing: Vec::new(),
             audio_feeds: Vec::new(),
@@ -974,6 +981,7 @@ impl Project {
             arrangement_sections,
             auto_first_section,
             arrangement_locators,
+            mark_types,
             tuning: _,
             routing,
             audio_feeds,
@@ -1000,6 +1008,7 @@ impl Project {
             && arrangement_sections == &other.arrangement_sections
             && auto_first_section == &other.auto_first_section
             && arrangement_locators == &other.arrangement_locators
+            && mark_types == &other.mark_types
             && routing == &other.routing
             && audio_feeds == &other.audio_feeds
             && midi_routes == &other.midi_routes

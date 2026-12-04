@@ -93,7 +93,14 @@ pub const RETAINED_RECEIVER_SCHEMA_VERSION: u32 = 68;
 /// Schema69 stores the Compressor's authored stereo sidechain source.
 pub const SIDECHAIN_SCHEMA_VERSION: u32 = 69;
 /// Newest schema this build opens; anything above it is refused as newer.
-pub const NEWEST_SCHEMA_VERSION: u32 = FADE_ENDPOINT_FLOORS_SCHEMA_VERSION;
+pub const NEWEST_SCHEMA_VERSION: u32 = TRACK_MARK_TYPES_SCHEMA_VERSION;
+/// Schema137 persists project-defined visual mark types (`track_mark_types`
+/// capability) and binds each track focal range to a `MarkTypeId` on top of
+/// the unified capability manifest layout. Older schema136 readers refuse
+/// schema137 cleanly; historical schemas `135..=136` with untyped
+/// `track_focal_ranges` migrate explicitly by synthesizing one `"focus"` mark
+/// type, and projects without mark types keep their oldest compatible schema.
+pub const TRACK_MARK_TYPES_SCHEMA_VERSION: u32 = 137;
 /// Schema136 persists non-zero vertical fade endpoint floor gains
 /// (`fade_endpoint_floors` capability) on top of the unified capability
 /// manifest layout. Older schema135 readers refuse schema136 cleanly, and
@@ -974,6 +981,7 @@ fn decode_impl_within(
             | AUTO_FIRST_SECTION_SCHEMA_VERSION
             | TRACK_FOCAL_RANGES_SCHEMA_VERSION
             | FADE_ENDPOINT_FLOORS_SCHEMA_VERSION
+            | TRACK_MARK_TYPES_SCHEMA_VERSION
     ) && !inside_envelope
     {
         return schema::manifest::decode(bytes);

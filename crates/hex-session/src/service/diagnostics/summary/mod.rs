@@ -174,6 +174,9 @@ pub(super) fn created(value: &hex_project::Created) -> Description {
         hex_project::Created::ArrangementLocator(locator) => {
             describe!("arrangement_locator"; ["locator" => locator.value()]; omitted="")
         }
+        hex_project::Created::MarkType(mark_type) => {
+            describe!("mark_type"; ["mark_type" => mark_type.value()]; omitted="")
+        }
         hex_project::Created::ArrangementSection(value0) => {
             describe!("arrangement_section"; ["value0" => value0.value()]; omitted="")
         }

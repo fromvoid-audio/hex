@@ -31,7 +31,8 @@ pub(super) struct TrackRestoreMaps {
     pub(super) frozen_tracks: BTreeMap<u64, crate::FrozenTrackSnapshot>,
     pub(super) track_io: BTreeMap<u64, crate::TrackIoSnapshot>,
     pub(super) track_midi_processors: BTreeMap<u64, DeviceSnapshot>,
-    pub(super) track_focal_ranges: BTreeMap<u64, Vec<crate::FocalRange>>,
+    pub(super) mark_type_ids: BTreeSet<u64>,
+    pub(super) track_focal_ranges: BTreeMap<u64, Vec<crate::FocalRangeSnapshot>>,
 }
 
 impl Project {
@@ -63,7 +64,7 @@ impl Project {
                 "track focal range entries must have unique ascending track ids",
             ));
         }
-        let track_focal_ranges_map: BTreeMap<u64, Vec<crate::FocalRange>> =
+        let track_focal_ranges_map: BTreeMap<u64, Vec<crate::FocalRangeSnapshot>> =
             track_focal_range_entries
                 .into_iter()
                 .map(|entry| (entry.track, entry.ranges))
@@ -199,6 +200,17 @@ impl Project {
         }
         crate::arrangement_locators::validate(&locators, project.tempo_map())?;
         project.arrangement_locators = Arc::new(locators);
+        if snapshot.mark_types.len() > crate::MAX_MARK_TYPES {
+            return Err(Invalid("mark type limit reached"));
+        }
+        let mut mark_types = Vec::with_capacity(snapshot.mark_types.len());
+        let mut mark_type_ids = BTreeSet::new();
+        for mark_type in snapshot.mark_types {
+            insert_id(mark_type.id, &mut ids, &mut max_id)?;
+            mark_type_ids.insert(mark_type.id);
+            mark_types.push(crate::focal_points::from_mark_type_snapshot(mark_type)?);
+        }
+        project.mark_types = Arc::new(mark_types);
         let mut assets = BTreeMap::new();
         for asset in snapshot.assets {
             insert_id(asset.id, &mut ids, &mut max_id)?;
@@ -346,6 +358,7 @@ impl Project {
                 frozen_tracks: frozen_tracks_map,
                 track_io: track_io_map,
                 track_midi_processors: track_midi_processor_map,
+                mark_type_ids,
                 track_focal_ranges: track_focal_ranges_map,
             },
         )?;

@@ -29,6 +29,8 @@ pub struct Snapshot {
     pub scene_follow_actions: Vec<crate::SceneFollowActionSnapshot>,
     /// Strictly ascending ordinary track IDs carrying a pre-instrument native MIDI processor.
     pub track_midi_processors: Vec<TrackMidiProcessorSnapshot>,
+    /// Ordered project-defined visual mark types.
+    pub mark_types: Vec<crate::MarkTypeSnapshot>,
     /// Strictly ascending track IDs carrying visual Arrangement focal ranges.
     pub track_focal_ranges: Vec<crate::TrackFocalRangesSnapshot>,
     pub audio_feeds: Vec<crate::AudioFeedSnapshot>,

@@ -368,12 +368,34 @@ pub enum Command {
         track: TrackId,
         color: crate::ElementColor,
     },
-    /// Toggle a visual Arrangement focal range across the selected tracks.
+    /// Toggle or paint a visual Arrangement mark range across the selected tracks.
     ToggleTrackFocalRange {
         tracks: Vec<TrackId>,
         start: crate::BeatTime,
         end: crate::BeatTime,
+        mark_type: crate::FocalMarkTarget,
     },
+    /// Remove any visual Arrangement mark overlap across `[start, end)` on one track.
+    RemoveTrackFocalRange {
+        track: TrackId,
+        start: crate::BeatTime,
+        end: crate::BeatTime,
+    },
+    /// Seed starter mark types when a project has none.
+    SeedDefaultMarkTypes,
+    /// Add a new project-level mark type.
+    AddMarkType {
+        name: String,
+        color: crate::ElementColor,
+    },
+    /// Rename or recolor an existing project-level mark type.
+    UpdateMarkType {
+        mark_type: crate::MarkTypeId,
+        name: String,
+        color: crate::ElementColor,
+    },
+    /// Remove a project-level mark type and every track mark range using it.
+    RemoveMarkType(crate::MarkTypeId),
     SetClipFlavor {
         clip: ClipId,
         flavor: crate::ClipFlavor,
@@ -1660,6 +1682,7 @@ pub enum Created {
     NativeSource(crate::SourceId),
     ArrangementSection(crate::SectionId),
     ArrangementLocator(crate::LocatorId),
+    MarkType(crate::MarkTypeId),
     Track(TrackId),
     /// Inclusive track-only ID range born in one atomic paste.
     Tracks {

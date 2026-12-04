@@ -20,6 +20,7 @@ pub(super) fn restore_tracks(
     let mut frozen_tracks_map = maps.frozen_tracks;
     let mut track_io_map = maps.track_io;
     let mut track_midi_processor_map = maps.track_midi_processors;
+    let mark_type_ids = maps.mark_type_ids;
     let mut track_focal_ranges_map = maps.track_focal_ranges;
     let ids = &mut *ctx.ids;
     let max_id = &mut *ctx.max_id;
@@ -365,7 +366,7 @@ pub(super) fn restore_tracks(
             None
         };
         let focal_ranges = match track_focal_ranges_map.remove(&track.id) {
-            Some(ranges) => crate::focal_points::snapshot_ranges(ranges)?,
+            Some(ranges) => crate::focal_points::snapshot_ranges(ranges, &mark_type_ids)?,
             None => Default::default(),
         };
         tracks.push(Track::from_data(crate::TrackData {

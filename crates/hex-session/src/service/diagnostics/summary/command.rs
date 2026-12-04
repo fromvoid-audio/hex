@@ -262,8 +262,27 @@ pub(in super::super) fn command(value: &Command) -> Description {
         Command::SetTrackColor { track, .. } => {
             describe!("set_track_color"; ["track" => track.value()]; omitted="color")
         }
-        Command::ToggleTrackFocalRange { tracks, start, end } => {
-            describe!("toggle_track_focal_range"; ["track_count" => tracks.len(), "start_raw" => start.raw(), "end_raw" => end.raw()]; omitted="tracks")
+        Command::ToggleTrackFocalRange {
+            tracks, start, end, ..
+        } => {
+            describe!("toggle_track_focal_range"; ["track_count" => tracks.len(), "start_raw" => start.raw(), "end_raw" => end.raw()]; omitted="tracks,mark_type")
+        }
+        Command::RemoveTrackFocalRange { track, start, end } => {
+            describe!("remove_track_focal_range"; ["track" => track.value(), "start_raw" => start.raw(), "end_raw" => end.raw()]; omitted="")
+        }
+        Command::SeedDefaultMarkTypes => {
+            describe!("seed_default_mark_types"; []; omitted="")
+        }
+        Command::AddMarkType { name, .. } => {
+            describe!("add_mark_type"; ["name_redacted_bytes" => name.len()]; omitted="color")
+        }
+        Command::UpdateMarkType {
+            mark_type, name, ..
+        } => {
+            describe!("update_mark_type"; ["mark_type" => mark_type.value(), "name_redacted_bytes" => name.len()]; omitted="color")
+        }
+        Command::RemoveMarkType(mark_type) => {
+            describe!("remove_mark_type"; ["mark_type" => mark_type.value()]; omitted="")
         }
         Command::SetClipFlavor { clip, .. } => {
             describe!("set_clip_flavor"; ["clip" => clip.value()]; omitted="flavor")

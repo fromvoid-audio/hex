@@ -247,6 +247,11 @@ impl Project {
             | Command::UnfreezeTrack { .. }
             | Command::SetTrackColor { .. }
             | Command::ToggleTrackFocalRange { .. }
+            | Command::RemoveTrackFocalRange { .. }
+            | Command::SeedDefaultMarkTypes
+            | Command::AddMarkType { .. }
+            | Command::UpdateMarkType { .. }
+            | Command::RemoveMarkType(..)
             | Command::GainBy { .. }
             | Command::BalanceBy { .. }
             | Command::MasterGainBy { .. }
