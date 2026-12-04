@@ -1021,13 +1021,18 @@ fn middle_drag_pans_both_arrangement_axes_until_release(cx: &mut TestAppContext)
         Modifiers::default(),
     );
     visual.run_until_parked();
-    let bottom_offset = editor.read_with(cx, |view, _| {
-        let handle = view.track_scroll.clone();
-        (handle.offset().y, handle.max_offset().height)
+    let (offset, maximum) = editor.read_with(cx, |view, _| {
+        (
+            view.track_scroll.offset().y,
+            view.track_scroll.max_offset().height,
+        )
     });
-    assert_eq!(
-        bottom_offset.0, -bottom_offset.1,
-        "vertical pan clamps at the last row"
+    // GPUI reconstructs the logical row offset after layout. The measured
+    // bottom and the repainted offset can differ by one f32 rounding step.
+    let precision = maximum * f32::EPSILON;
+    assert!(
+        (offset + maximum).abs() <= precision,
+        "vertical pan must reach the last row: offset={offset:?}, maximum={maximum:?}"
     );
     visual.simulate_mouse_move(outside, MouseButton::Middle, Modifiers::default());
     visual.run_until_parked();
