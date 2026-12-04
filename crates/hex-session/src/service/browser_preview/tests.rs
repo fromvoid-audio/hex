@@ -731,3 +731,53 @@ fn cache_charges_spare_pcm_capacity_and_returns_retired_owners() {
     assert_eq!(retired[0].path, Path::new("b"));
     assert_eq!(cache.entries.len(), 1);
 }
+
+#[test]
+fn loading_guard_clears_loading_slot_and_wakes_waiters_on_unwind() {
+    let sources = PreviewSources::default();
+    let path = PathBuf::from("/tmp/hex-loading-guard-unwind.wav");
+    {
+        let mut cache = sources.lock();
+        cache.loading.push(path.clone());
+    }
+    let guard_sources = sources.clone();
+    let guard_path = path.clone();
+    let unwind = std::thread::spawn(move || {
+        let _guard = LoadingGuard::new(&guard_sources, guard_path);
+        panic!("simulated decode unwind");
+    })
+    .join();
+    assert!(unwind.is_err());
+    assert!(
+        !sources.lock().loading.iter().any(|entry| entry == &path),
+        "RAII guard must clear cache.loading on unwind"
+    );
+}
+
+#[test]
+fn cancel_and_wake_unblocks_waiting_preview_thread_promptly() {
+    let sources = PreviewSources::default();
+    let path = PathBuf::from("/tmp/hex-cancel-wake.wav");
+    let (waiting_tx, waiting_rx) = std::sync::mpsc::channel();
+    {
+        let mut cache = sources.lock();
+        cache.loading.push(path.clone());
+        cache.waiting = Some(waiting_tx);
+    }
+    let cancel = Arc::new(AtomicBool::new(false));
+    let waiter_sources = sources.clone();
+    let waiter_path = path.clone();
+    let waiter_cancel = Arc::clone(&cancel);
+    let waiter =
+        std::thread::spawn(move || waiter_sources.source(&waiter_path, 48_000, &waiter_cancel));
+
+    waiting_rx
+        .recv_timeout(std::time::Duration::from_secs(1))
+        .expect("waiter entered loading wait");
+    let started = std::time::Instant::now();
+    sources.cancel_and_wake(&cancel);
+    let result = waiter.join().unwrap();
+    assert!(started.elapsed() < std::time::Duration::from_millis(200));
+    assert!(matches!(result, Err(PreviewFailure::Cancelled)));
+    sources.lock().loading.retain(|entry| entry != &path);
+}

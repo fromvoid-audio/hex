@@ -250,7 +250,7 @@ impl WorkerLoop {
         if let Request::ImportAudioBatch { control, .. } = &request {
             audio_batch_complete = Some(Arc::clone(control));
         }
-        if !recording_barrier::save_matches(
+        let pre_dispatch_refusal = if !recording_barrier::save_matches(
             save_correlation,
             recording_barrier_completion,
             hex_engine::AudioSourceContext {
@@ -258,99 +258,167 @@ impl WorkerLoop {
                 editor_revision: revision,
             },
         ) {
-            save_complete = true;
-            error = Some("save target changed · save cancelled".into());
+            Some((
+                RefusalKind::Error,
+                "save target changed · save cancelled".to_string(),
+            ))
         } else if matches!(&request, Request::Edit(command) if arrangement_sections::is_command(command))
         {
-            error = Some("section edits require a revision-bound section request".into());
+            Some((
+                RefusalKind::Error,
+                "section edits require a revision-bound section request".to_string(),
+            ))
         } else if repeated_device_insert {
-            error = Some("device insertion request was already submitted".into());
+            Some((
+                RefusalKind::Error,
+                "device insertion request was already submitted".to_string(),
+            ))
         } else if device_insert_proposal
             .as_ref()
             .is_some_and(|control| control.is_cancelled())
         {
-            status = Some("device insertion was cancelled".into());
+            Some((
+                RefusalKind::Status,
+                "device insertion was cancelled".to_string(),
+            ))
         } else if native_edit_refusal {
-            error = Some("sampler native playback requires a fresh output; close or open a project before changing its sources or configuration".into());
+            Some((
+                RefusalKind::Error,
+                "sampler native playback requires a fresh output; close or open a project before changing its sources or configuration".to_string(),
+            ))
         } else if sampler_refusal || (loading_track_catalog && sampler_without_resident) {
-            error=Some(if events.native_audio_requested() {"sampler supports computer keyboard, frame-zero arrangement play and stop; other history steps and runtime tools are unavailable"} else {"sampler supports private offline export; native playback, other history steps and runtime tools are unavailable"}.into());
-            if let Request::PrepareComputerKeyboard { request_id, .. } = &request {
-                computer_keyboard_complete = Some(*request_id);
-            }
-            if let Request::RestorePlayback { generation } = &request {
-                restore_complete = Some(*generation);
-            }
-            if matches!(&request, Request::RestoreStoppedPlayback) {
-                stopped_playback_restore_complete = true;
-            }
-            if matches!(
-                &request,
-                Request::SaveNew(_)
-                    | Request::SaveProjectAs { .. }
-                    | Request::SaveCurrent
-                    | Request::SaveCurrentWithFormatUpgrade { .. }
-            ) {
-                save_complete = true;
-            }
-        } else if let Some(reason) = barrier_failure {
-            if let Request::DeviceGesture(gesture) = &request {
-                gesture_request = true;
-                gesture_protocol_ack = true;
-                gesture_ack = Some(GestureAck {
-                    source_lost: false,
-                    key: gesture.key(),
-                    phase: gesture.phase(),
-                    sequence: gesture.sequence(),
-                    accepted: false,
-                    preview_retained: matches!(
-                        gesture.phase(),
-                        crate::device_gesture::GesturePhase::Commit
-                            | crate::device_gesture::GesturePhase::Cancel
-                    ) && device_gesture
-                        .snapshot()
-                        .is_some_and(|active| active.key == gesture.key()),
-                    reason: Some(reason.clone()),
-                });
-            }
-            sampler_edit_complete = match &request {
-                Request::SamplerEdit(edit) => Some(edit.request_id()),
-                _ => None,
+            Some((
+                RefusalKind::Error,
+                if events.native_audio_requested() {
+                    "sampler supports computer keyboard, frame-zero arrangement play and stop; other history steps and runtime tools are unavailable"
+                } else {
+                    "sampler supports private offline export; native playback, other history steps and runtime tools are unavailable"
+                }
+                .to_string(),
+            ))
+        } else {
+            barrier_failure.map(|reason| (RefusalKind::Error, reason))
+        };
+
+        if let Some((kind, reason)) = pre_dispatch_refusal {
+            let mut refusal_outcome = RequestOutcome {
+                request_document_intent,
+                device_insert_proposal,
+                device_insert_proposal_accepted,
+                replacing_catalog_instrument,
+                time_range_copy,
+                seek_submitted,
+                request_complete,
+                plugin_effect_complete,
+                device_insert_confirmation,
+                device_insert_complete,
+                plugin_parameters,
+                plugin_parameter_conversion,
+                sampler_edit_complete,
+                midi_take_complete,
+                computer_keyboard_complete,
+                tuning_audition_complete,
+                live_expression_complete,
+                live_expression_note_only,
+                computer_keyboard_playback,
+                tuning_input_publication,
+                audio_batch_complete,
+                audio_batch_failure,
+                rate_transition,
+                open_complete,
+                save_complete,
+                save_confirmation_required,
+                project_replaced,
+                replacement_revision,
+                installed_verified_source,
+                replacement_sources,
+                comparison_changed,
+                created,
+                revision_before_request,
+                duplicate_complete,
+                restore_complete,
+                stopped_playback_restore_complete,
+                restore_prepared,
+                status,
+                error,
+                resident_edit_source_unavailable,
+                export_completion,
+                export_job,
+                gesture_ack,
+                tuning_gesture_ack,
+                tuning_gesture_request,
+                tuning_library,
+                gesture_protocol_ack,
+                gesture_request,
+                preview_prepared,
+                preview_project,
+                cut_clipboard,
+                cut_device_clipboard,
+                failed_plugin_adoption: failed_plugin_adoption.is_some(),
+                failed_plugin_publication_confirmed,
+                private_sampler,
+                pending_unit_originals,
             };
-            open_complete = request.is_project_open();
-            if let Request::TuningLibrary { operation_id, .. } = &request {
-                tuning_library = Some(TuningLibraryResult {
-                    operation_id: *operation_id,
-                    slots: tuning_library_directory()
-                        .map(|directory| hex_storage::tuning_library::list(&directory))
-                        .unwrap_or_default(),
-                    selected_slot: None,
-                    loaded_name: None,
-                    error: Some(reason.clone()),
-                });
-            }
-            if matches!(
+            refuse_request(
                 &request,
-                Request::SaveNew(_)
-                    | Request::SaveProjectAs { .. }
-                    | Request::SaveCurrent
-                    | Request::SaveCurrentWithFormatUpgrade { .. }
-            ) {
-                save_complete = true;
-            }
-            if let Request::Export(path) | Request::ExportRange { path, .. } = &request {
-                export_completion = Some(ExportEvent {
-                    revision,
-                    path: path.clone(),
-                    result: Err(reason.clone().into()),
-                });
-            }
-            if let Request::SaveCommittedParameterCopy { reply, .. } = &request {
-                let _ = reply.try_send(Err(reason.clone()));
-            }
-            if let Request::PreparePausedInputMonitor { reply, .. } = &request {
-                let _ = reply.try_send(Err(reason.clone()));
-            }
-            error = Some(reason);
+                reason,
+                kind,
+                revision,
+                &device_gesture,
+                &tuning_gesture,
+                &mut refusal_outcome,
+            );
+            device_insert_proposal = refusal_outcome.device_insert_proposal;
+            device_insert_proposal_accepted = refusal_outcome.device_insert_proposal_accepted;
+            seek_submitted = refusal_outcome.seek_submitted;
+            request_complete = refusal_outcome.request_complete;
+            plugin_effect_complete = refusal_outcome.plugin_effect_complete;
+            device_insert_confirmation = refusal_outcome.device_insert_confirmation;
+            device_insert_complete = refusal_outcome.device_insert_complete;
+            plugin_parameters = refusal_outcome.plugin_parameters;
+            plugin_parameter_conversion = refusal_outcome.plugin_parameter_conversion;
+            sampler_edit_complete = refusal_outcome.sampler_edit_complete;
+            midi_take_complete = refusal_outcome.midi_take_complete;
+            computer_keyboard_complete = refusal_outcome.computer_keyboard_complete;
+            tuning_audition_complete = refusal_outcome.tuning_audition_complete;
+            live_expression_complete = refusal_outcome.live_expression_complete;
+            live_expression_note_only = refusal_outcome.live_expression_note_only;
+            computer_keyboard_playback = refusal_outcome.computer_keyboard_playback;
+            tuning_input_publication = refusal_outcome.tuning_input_publication;
+            audio_batch_complete = refusal_outcome.audio_batch_complete;
+            audio_batch_failure = refusal_outcome.audio_batch_failure;
+            rate_transition = refusal_outcome.rate_transition;
+            open_complete = refusal_outcome.open_complete;
+            save_complete = refusal_outcome.save_complete;
+            save_confirmation_required = refusal_outcome.save_confirmation_required;
+            project_replaced = refusal_outcome.project_replaced;
+            replacement_revision = refusal_outcome.replacement_revision;
+            installed_verified_source = refusal_outcome.installed_verified_source;
+            replacement_sources = refusal_outcome.replacement_sources;
+            comparison_changed = refusal_outcome.comparison_changed;
+            created = refusal_outcome.created;
+            duplicate_complete = refusal_outcome.duplicate_complete;
+            restore_complete = refusal_outcome.restore_complete;
+            stopped_playback_restore_complete = refusal_outcome.stopped_playback_restore_complete;
+            restore_prepared = refusal_outcome.restore_prepared;
+            status = refusal_outcome.status;
+            error = refusal_outcome.error;
+            resident_edit_source_unavailable = refusal_outcome.resident_edit_source_unavailable;
+            export_completion = refusal_outcome.export_completion;
+            export_job = refusal_outcome.export_job;
+            gesture_ack = refusal_outcome.gesture_ack;
+            tuning_gesture_ack = refusal_outcome.tuning_gesture_ack;
+            tuning_gesture_request = refusal_outcome.tuning_gesture_request;
+            tuning_library = refusal_outcome.tuning_library;
+            gesture_protocol_ack = refusal_outcome.gesture_protocol_ack;
+            gesture_request = refusal_outcome.gesture_request;
+            preview_prepared = refusal_outcome.preview_prepared;
+            preview_project = refusal_outcome.preview_project;
+            cut_clipboard = refusal_outcome.cut_clipboard;
+            cut_device_clipboard = refusal_outcome.cut_device_clipboard;
+            failed_plugin_publication_confirmed =
+                refusal_outcome.failed_plugin_publication_confirmed;
+            pending_unit_originals = refusal_outcome.pending_unit_originals;
         } else {
             let mut ctx = WorkerDispatch {
                 track_switch_request: exec.meta.track_switch_request,
@@ -791,5 +859,356 @@ impl WorkerLoop {
             },
         };
         (worker, exec, dispatch_flow)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum RefusalKind {
+    Error,
+    Status,
+}
+
+/// Emit every typed ACK, completion receipt, and oneshot reply channel for a
+/// request refused before domain dispatch so no refusal branch can strand a
+/// waiting caller.
+pub(super) fn refuse_request(
+    request: &Request,
+    reason: String,
+    kind: RefusalKind,
+    revision: u64,
+    device_gesture: &crate::device_gesture::GestureMachine,
+    tuning_gesture: &crate::tuning_gesture::TuningGestureMachine,
+    outcome: &mut RequestOutcome,
+) {
+    if let Request::DeviceGesture(gesture) = request {
+        outcome.gesture_request = true;
+        outcome.gesture_protocol_ack = true;
+        outcome.gesture_ack = Some(GestureAck {
+            source_lost: false,
+            key: gesture.key(),
+            phase: gesture.phase(),
+            sequence: gesture.sequence(),
+            accepted: false,
+            preview_retained: matches!(
+                gesture.phase(),
+                crate::device_gesture::GesturePhase::Commit
+                    | crate::device_gesture::GesturePhase::Cancel
+            ) && device_gesture
+                .snapshot()
+                .is_some_and(|active| active.key == gesture.key()),
+            reason: Some(reason.clone()),
+        });
+    }
+    if let Request::TuningGesture(gesture) = request {
+        outcome.tuning_gesture_request = true;
+        outcome.gesture_protocol_ack = true;
+        outcome.tuning_gesture_ack = Some(TuningGestureAck {
+            preview_retained: matches!(
+                gesture.phase(),
+                crate::tuning_gesture::TuningGesturePhase::Commit
+                    | crate::tuning_gesture::TuningGesturePhase::Cancel
+            ) && tuning_gesture
+                .snapshot()
+                .is_some_and(|active| active.key == gesture.key()),
+            key: gesture.key(),
+            phase: gesture.phase(),
+            sequence: gesture.sequence(),
+            accepted: false,
+            reason: Some(reason.clone()),
+        });
+    }
+    if let Request::SamplerEdit(edit) = request {
+        outcome.sampler_edit_complete = Some(edit.request_id());
+    }
+    if request.is_project_open() {
+        outcome.open_complete = true;
+    }
+    if let Request::TuningLibrary { operation_id, .. } = request {
+        outcome.tuning_library = Some(TuningLibraryResult {
+            operation_id: *operation_id,
+            slots: tuning_library_directory()
+                .map(|directory| hex_storage::tuning_library::list(&directory))
+                .unwrap_or_default(),
+            selected_slot: None,
+            loaded_name: None,
+            error: Some(reason.clone()),
+        });
+    }
+    if let Request::PrepareComputerKeyboard { request_id, .. } = request {
+        outcome.computer_keyboard_complete = Some(*request_id);
+    }
+    if let Request::PrepareTuningAudition { input, .. } = request {
+        outcome.tuning_audition_complete = Some(Arc::clone(input));
+    }
+    if let Request::PrepareLiveExpression { input, .. } = request {
+        outcome.live_expression_complete = Some(Arc::clone(input));
+    }
+    if let Request::RestorePlayback { generation } = request {
+        outcome.restore_complete = Some(*generation);
+    }
+    if matches!(request, Request::RestoreStoppedPlayback) {
+        outcome.stopped_playback_restore_complete = true;
+    }
+    if matches!(
+        request,
+        Request::SaveNew(_)
+            | Request::SaveProjectAs { .. }
+            | Request::SaveCurrent
+            | Request::SaveCurrentWithFormatUpgrade { .. }
+    ) {
+        outcome.save_complete = true;
+    }
+    if let Request::Export(path) | Request::ExportRange { path, .. } = request {
+        outcome.export_completion = Some(ExportEvent {
+            revision,
+            path: path.clone(),
+            result: Err(reason.clone().into()),
+        });
+    }
+    if let Request::SaveCommittedParameterCopy { reply, .. } = request {
+        let _ = reply.try_send(Err(reason.clone()));
+    }
+    if let Request::PreparePausedInputMonitor { reply, .. } = request {
+        let _ = reply.try_send(Err(reason.clone()));
+    }
+    match kind {
+        RefusalKind::Error => outcome.error = Some(reason),
+        RefusalKind::Status => outcome.status = Some(reason),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::device_gesture::{GestureKey, GesturePhase, GestureRequest};
+
+    fn blank_outcome() -> RequestOutcome {
+        RequestOutcome {
+            request_document_intent: 0,
+            device_insert_proposal: None,
+            device_insert_proposal_accepted: false,
+            replacing_catalog_instrument: false,
+            time_range_copy: false,
+            seek_submitted: false,
+            request_complete: true,
+            plugin_effect_complete: Vec::new(),
+            device_insert_confirmation: None,
+            device_insert_complete: None,
+            plugin_parameters: None,
+            plugin_parameter_conversion: None,
+            sampler_edit_complete: None,
+            midi_take_complete: None,
+            computer_keyboard_complete: None,
+            tuning_audition_complete: None,
+            live_expression_complete: None,
+            live_expression_note_only: None,
+            computer_keyboard_playback: None,
+            tuning_input_publication: None,
+            audio_batch_complete: None,
+            audio_batch_failure: None,
+            rate_transition: None,
+            open_complete: false,
+            save_complete: false,
+            save_confirmation_required: false,
+            project_replaced: false,
+            replacement_revision: None,
+            installed_verified_source: None,
+            replacement_sources: None,
+            comparison_changed: false,
+            created: None,
+            revision_before_request: 1,
+            duplicate_complete: false,
+            restore_complete: None,
+            stopped_playback_restore_complete: false,
+            restore_prepared: None,
+            status: None,
+            error: None,
+            resident_edit_source_unavailable: None,
+            export_completion: None,
+            export_job: None,
+            gesture_ack: None,
+            tuning_gesture_ack: None,
+            tuning_gesture_request: false,
+            tuning_library: None,
+            gesture_protocol_ack: false,
+            gesture_request: false,
+            preview_prepared: None,
+            preview_project: None,
+            cut_clipboard: None,
+            cut_device_clipboard: None,
+            failed_plugin_adoption: false,
+            failed_plugin_publication_confirmed: false,
+            private_sampler: false,
+            pending_unit_originals: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn refuse_request_emits_all_typed_acks_and_oneshot_replies() {
+        let device_gesture = crate::device_gesture::GestureMachine::default();
+        let tuning_gesture = crate::tuning_gesture::TuningGestureMachine::default();
+
+        // DeviceGesture refusal emits gesture_ack + gesture_protocol_ack.
+        let mut out = blank_outcome();
+        let gesture = Request::DeviceGesture(Box::new(GestureRequest::Cancel {
+            key: GestureKey {
+                generation: 1,
+                token: 9,
+            },
+        }));
+        refuse_request(
+            &gesture,
+            "refused".into(),
+            RefusalKind::Error,
+            7,
+            &device_gesture,
+            &tuning_gesture,
+            &mut out,
+        );
+        assert!(out.gesture_request);
+        assert!(out.gesture_protocol_ack);
+        let ack = out.gesture_ack.expect("gesture ack");
+        assert!(!ack.accepted);
+        assert_eq!(ack.phase, GesturePhase::Cancel);
+        assert_eq!(ack.sequence, 0);
+        assert_eq!(ack.reason.as_deref(), Some("refused"));
+        assert_eq!(out.error.as_deref(), Some("refused"));
+
+        // TuningLibrary refusal emits tuning_library result.
+        let mut out = blank_outcome();
+        let req = Request::TuningLibrary {
+            project_generation: 1,
+            revision: 7,
+            operation_id: 42,
+            operation: crate::service::TuningLibraryOperation::List,
+        };
+        refuse_request(
+            &req,
+            "busy".into(),
+            RefusalKind::Error,
+            7,
+            &device_gesture,
+            &tuning_gesture,
+            &mut out,
+        );
+        let lib = out.tuning_library.expect("tuning library result");
+        assert_eq!(lib.operation_id, 42);
+        assert_eq!(lib.error.as_deref(), Some("busy"));
+
+        // PrepareComputerKeyboard + RestorePlayback + RestoreStoppedPlayback receipts.
+        let mut out = blank_outcome();
+        let mut session = crate::Session::new(48_000, 16, 48_000).unwrap();
+        let track_id = match session
+            .command(hex_project::Command::AddTrack { name: "t".into() })
+            .unwrap()
+        {
+            hex_project::Created::Track(id) => id,
+            other => panic!("expected track id, got {other:?}"),
+        };
+        let req = Request::PrepareComputerKeyboard {
+            project_generation: 1,
+            revision: 7,
+            request_id: 11,
+            track: track_id,
+            input: Arc::new(
+                hex_engine::computer_keyboard::ComputerKeyboardInput::with_native_sampler_activation(
+                    1, 1,
+                )
+                .unwrap(),
+            ),
+        };
+        refuse_request(
+            &req,
+            "barrier".into(),
+            RefusalKind::Error,
+            7,
+            &device_gesture,
+            &tuning_gesture,
+            &mut out,
+        );
+        assert_eq!(out.computer_keyboard_complete, Some(11));
+
+        let mut out = blank_outcome();
+        refuse_request(
+            &Request::RestorePlayback { generation: 5 },
+            "barrier".into(),
+            RefusalKind::Error,
+            7,
+            &device_gesture,
+            &tuning_gesture,
+            &mut out,
+        );
+        assert_eq!(out.restore_complete, Some(5));
+
+        let mut out = blank_outcome();
+        refuse_request(
+            &Request::RestoreStoppedPlayback,
+            "barrier".into(),
+            RefusalKind::Error,
+            7,
+            &device_gesture,
+            &tuning_gesture,
+            &mut out,
+        );
+        assert!(out.stopped_playback_restore_complete);
+
+        // Oneshot reply channels for SaveCommittedParameterCopy and PreparePausedInputMonitor.
+        let (copy_tx, copy_rx) = std::sync::mpsc::sync_channel(1);
+        let mut out = blank_outcome();
+        let req = Request::SaveCommittedParameterCopy {
+            path: PathBuf::from("/tmp/copy.hex"),
+            revision: 7,
+            key: GestureKey {
+                generation: 1,
+                token: 2,
+            },
+            sequence: 1,
+            reply: copy_tx,
+        };
+        refuse_request(
+            &req,
+            "save target changed".into(),
+            RefusalKind::Error,
+            7,
+            &device_gesture,
+            &tuning_gesture,
+            &mut out,
+        );
+        assert!(!out.save_complete);
+        assert_eq!(
+            copy_rx.try_recv().unwrap(),
+            Err("save target changed".to_string())
+        );
+
+        let (mon_tx, mon_rx) = std::sync::mpsc::sync_channel(1);
+        let mut out = blank_outcome();
+        let req = Request::PreparePausedInputMonitor {
+            request: crate::service::PausedInputMonitorRequest {
+                source: crate::service::ResidentGraphSubmission {
+                    output_identity: 1,
+                    audio_revision: 1,
+                    context: hex_engine::AudioSourceContext {
+                        project_generation: 1,
+                        editor_revision: 7,
+                    },
+                },
+                transport_epoch: 1,
+                track: track_id,
+            },
+            reply: mon_tx,
+        };
+        refuse_request(
+            &req,
+            "sampler unavailable".into(),
+            RefusalKind::Error,
+            7,
+            &device_gesture,
+            &tuning_gesture,
+            &mut out,
+        );
+        assert!(matches!(
+            mon_rx.try_recv().unwrap(),
+            Err(ref msg) if msg == "sampler unavailable"
+        ));
     }
 }
