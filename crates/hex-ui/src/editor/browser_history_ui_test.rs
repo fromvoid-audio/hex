@@ -1157,3 +1157,42 @@ fn review_readiness_indexed_expansion_waits_then_restores_native_top(cx: &mut Te
         visual.run_until_parked();
     }
 }
+
+#[gpui::test]
+fn back_and_forward_follow_collection_reorders(cx: &mut TestAppContext) {
+    let (handle, editor, _directory) = fixture(cx);
+    let visual = &mut VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+    click(visual, "browser-collection-0");
+    click(visual, "browser-collection-1");
+    click(visual, "browser-section-projects");
+    editor.update(visual, |view, cx| {
+        assert!(view.reorder_browser_collection(0, 2, cx))
+    });
+    let name = |visual: &VisualTestContext| {
+        editor.read_with(visual, |view, _| {
+            let BrowserSection::Collection(index) = view.browser.section else {
+                panic!("expected a collection");
+            };
+            view.browser
+                .layout
+                .collection_name(index)
+                .unwrap()
+                .to_owned()
+        })
+    };
+    click(visual, "browser-history-back");
+    assert_eq!(name(visual), "inspiration");
+    click(visual, "browser-history-back");
+    assert_eq!(name(visual), "favorites");
+    click(visual, "browser-history-forward");
+    assert_eq!(name(visual), "inspiration");
+    editor.update(visual, |view, cx| {
+        assert!(view.reorder_browser_collection(2, 0, cx))
+    });
+    assert_eq!(name(visual), "inspiration");
+    click(visual, "browser-history-back");
+    assert_eq!(name(visual), "favorites");
+    click(visual, "browser-history-forward");
+    assert_eq!(name(visual), "inspiration");
+}

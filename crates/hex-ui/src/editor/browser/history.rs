@@ -54,6 +54,13 @@ pub(super) struct History {
 }
 
 impl History {
+    pub(super) fn sections_mut(&mut self) -> impl Iterator<Item = &mut BrowserSection> {
+        self.entries
+            .iter_mut()
+            .chain(&mut self.pending)
+            .map(|entry| &mut entry.location.section)
+    }
+
     pub(super) fn can_back(&self) -> bool {
         self.cursor > 0
     }
