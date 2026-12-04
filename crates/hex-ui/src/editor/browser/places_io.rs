@@ -295,6 +295,8 @@ impl EditorView {
             if !self.browser.loading {
                 self.browser.pending_selection = self.browser_selected_item(cx);
             }
+            // A random pick under a collapsed folder is not a validated row.
+            self.browser.random_context_sample = None;
             if self.browser.playback_path.is_some() || self.browser.playback_pending.is_some() {
                 self.cancel_browser_sample_playback();
                 self.status = "sample preview stopped".into();
