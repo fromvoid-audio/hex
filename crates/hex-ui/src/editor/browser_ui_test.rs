@@ -13,7 +13,7 @@ use hex_project::{Command, Created, Editor, Project, TrackId};
 
 use hex_session::service::{Service, ViewState};
 
-use std::{cell::RefCell, rc::Rc, sync::Arc};
+use std::{rc::Rc, sync::Arc};
 
 struct PreferencesTestDirectory(std::path::PathBuf);
 
@@ -1178,7 +1178,7 @@ fn browser_hover_and_selection_keep_selected_waveform_and_surroundings_stable(
         view.browser.results_focused = true;
         view.browser.selected_index = 0;
         let slot = view.browser_preview_cell(path.clone(), 48_000);
-        *slot.metadata.borrow_mut() = Some(metadata.clone());
+        *slot.0.borrow_mut() = super::WaveformResult::Ready(metadata.clone());
         // Uniform-list rendering may compose more rows than cache capacity.
         let entries = view.browser_visible_entries(cx);
         let cached_before = view.browser.preview_cache.len();
@@ -1193,8 +1193,7 @@ fn browser_hover_and_selection_keep_selected_waveform_and_surroundings_stable(
         let cached = view.browser_preview_cell(path.clone(), 48_000);
         assert!(
             cached
-                .metadata
-                .borrow()
+                .metadata()
                 .as_ref()
                 .is_some_and(|value| Rc::ptr_eq(value, &metadata)),
             "rendering other rows must not evict/reprepare the selected waveform"
@@ -1227,20 +1226,17 @@ fn browser_hover_and_selection_keep_selected_waveform_and_surroundings_stable(
             visual.simulate_mouse_move(waveform.center(), None, Modifiers::default());
             visual.run_until_parked();
             editor.read_with(&visual, |view, _| {
-                assert!(slot.metadata.borrow().is_some());
+                assert!(slot.metadata().is_some());
                 assert_eq!(
                     view.browser.preview_preparations, preparations,
                     "hover cannot reprepare"
                 );
                 let key = view.browser.preview_selected.as_ref().unwrap();
-                assert!(Rc::ptr_eq(
-                    &view.browser.preview_cache[key].metadata,
-                    &slot.metadata
-                ));
+                assert!(view.browser.preview_cache[key].same_slot(&slot));
                 assert!(view.browser.preview_in_flight.is_none());
                 assert!(view.browser.preview_pending.is_none());
                 let source = super::super::overview_waveform::Source::Browser(Arc::clone(
-                    &slot.metadata.borrow().as_ref().unwrap().waveform,
+                    &slot.metadata().as_ref().unwrap().waveform,
                 ));
                 let expected = super::super::waveform::waveform_column_count(
                     f32::from(waveform.size.width),
@@ -1278,7 +1274,7 @@ fn browser_hover_and_selection_keep_selected_waveform_and_surroundings_stable(
         editor.read_with(&visual, |view, _| {
             let key = view.browser.preview_selected.as_ref().unwrap();
             let slot = &view.browser.preview_cache[key];
-            let metadata = slot.metadata.borrow();
+            let metadata = slot.metadata();
             let source = super::super::overview_waveform::Source::Browser(Arc::clone(
                 &metadata.as_ref().unwrap().waveform,
             ));
@@ -1697,8 +1693,7 @@ fn browser_tree_same_name_files_keep_distinct_preview_paths_and_bounded_labels(
             };
             assert_eq!(
                 view.browser.preview_cache[&key]
-                    .metadata
-                    .borrow()
+                    .metadata()
                     .as_ref()
                     .unwrap()
                     .playback_frames,

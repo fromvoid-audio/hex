@@ -35,7 +35,7 @@ impl EditorView {
             destination,
             preview: drag.preview.get(),
             insertion_line_y: drag.insertion_line_y.get(),
-            metadata: drag.metadata.borrow().clone(),
+            metadata: drag.waveform_slot.metadata(),
         });
         if self.enqueue(request) {
             true

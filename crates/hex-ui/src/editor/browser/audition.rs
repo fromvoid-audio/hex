@@ -342,7 +342,7 @@ impl EditorView {
                 sample_rate: rate,
             });
             let slot = self.browser_preview_cell(entry.path.clone(), rate);
-            if slot.metadata.borrow().is_none() && slot.error.borrow().is_none() {
+            if slot.is_pending() {
                 self.queue_browser_audio_preview(
                     PreviewKey {
                         path: entry.path,
@@ -352,7 +352,7 @@ impl EditorView {
                     cx,
                 );
             }
-            let metadata = slot.metadata.borrow().clone();
+            let metadata = slot.metadata();
             if let Some(metadata) = metadata {
                 waveform = waveform.child(super::super::overview_waveform::render(
                     super::super::overview_waveform::Source::Browser(Arc::clone(
@@ -362,7 +362,7 @@ impl EditorView {
                     None,
                 ));
             } else {
-                let label = if slot.error.borrow().is_some() {
+                let label = if slot.is_unavailable() {
                     "unavailable"
                 } else {
                     "preparing…"

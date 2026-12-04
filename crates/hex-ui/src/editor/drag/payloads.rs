@@ -2,12 +2,12 @@
 
 use super::geometry::{LaneBounds, drop_start};
 use super::logic::{ClipPosition, DropPreview, preview_for};
+use crate::editor::browser::PreviewSlot;
 use crate::editor::drag_autoscroll::DragScroll;
 use crate::editor::musical_time::SnapGrid;
 use crate::editor::viewport::Viewport;
 use hex_project::{Project, TrackId};
-use hex_session::service::AudioPreview;
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::rc::Rc;
 
 /// In-window drag payload for library audio, a retained take, or a project asset.
@@ -26,8 +26,7 @@ pub(in crate::editor) struct BrowserAudioDrag {
     pub(in crate::editor) snap_grid: SnapGrid,
     pub(in crate::editor) snap_modifier: Rc<Cell<bool>>,
     pub(in crate::editor) copy_modifier: Rc<Cell<bool>>,
-    pub(in crate::editor) metadata: Rc<RefCell<Option<Rc<AudioPreview>>>>,
-    pub(in crate::editor) metadata_error: Rc<RefCell<Option<String>>>,
+    pub(in crate::editor) waveform_slot: PreviewSlot,
     pub(in crate::editor) preview: Rc<Cell<Option<DropPreview>>>,
     pub(in crate::editor) destination: Rc<Cell<Option<BrowserDropDestination>>>,
     pub(in crate::editor) insertion_line_y: Rc<Cell<Option<f32>>>,

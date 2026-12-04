@@ -214,8 +214,7 @@ impl EditorView {
                 ready.excerpt.path.clone(),
                 wave.name.clone(),
                 None,
-                Rc::new(RefCell::new(Some(Rc::new(ready.excerpt.preview.clone())))),
-                Default::default(),
+                crate::editor::browser::PreviewSlot::ready(ready.excerpt.preview.clone()),
             )?;
             (payload.sample_rate == ready.excerpt.preview.sample_rate).then_some(payload)
         });

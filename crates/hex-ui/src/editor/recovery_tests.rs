@@ -547,13 +547,7 @@ fn graph_edit_recovery(cx: &mut gpui::TestAppContext, edit: EditFixture, outcome
             v.settings.track_defaults.set_test_state(0.25, false, true);
             v.set_auto_warp_imports_for_test(edit == EditFixture::NewTrackSample);
             let drag = v
-                .audio_file_drag_payload(
-                    path.clone(),
-                    "recovery".into(),
-                    None,
-                    Default::default(),
-                    Default::default(),
-                )
+                .audio_file_drag_payload(path.clone(), "recovery".into(), None, Default::default())
                 .unwrap();
             assert!(
                 v.enqueue_sample_drop(import, &drag, destination),

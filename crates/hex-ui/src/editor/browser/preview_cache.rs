@@ -13,13 +13,13 @@ impl EditorView {
         slot
     }
 
-    /// A refresh gives painted rows fresh result cells. Only a held drag
+    /// A refresh gives painted rows fresh result slots. Only a held drag
     /// can still consume an old slot after the cache is cleared.
     pub(super) fn clear_browser_waveform_cache(&mut self) {
         self.browser.preview_cache.clear();
         let held = self.browser.active_audio_drag.as_ref();
         self.browser.preview_pending.take_if(|request| {
-            !held.is_some_and(|drag| Rc::ptr_eq(&request.slot.metadata, &drag.metadata))
+            !held.is_some_and(|drag| request.slot.same_slot(&drag.waveform_slot))
         });
         self.cancel_superseded_browser_audio_preview();
     }
@@ -51,13 +51,13 @@ impl EditorView {
         path: PathBuf,
         sample_rate: u32,
         cx: &mut Context<Self>,
-    ) -> Rc<RefCell<Option<Rc<AudioPreview>>>> {
+    ) -> PreviewSlot {
         let slot = self.browser_preview_cell(path.clone(), sample_rate);
-        if slot.metadata.borrow().is_some() || slot.error.borrow().is_some() {
-            return slot.metadata;
+        if !slot.is_pending() {
+            return slot;
         }
         self.queue_browser_audio_preview(PreviewKey { path, sample_rate }, slot.clone(), cx);
-        slot.metadata
+        slot
     }
 
     pub(super) fn request_browser_audio_preview_for_drag(
@@ -69,16 +69,12 @@ impl EditorView {
             path: drag.path.clone(),
             sample_rate: drag.sample_rate,
         };
-        let slot = PreviewSlot {
-            metadata: drag.metadata.clone(),
-            error: drag.metadata_error.clone(),
-        };
+        let slot = drag.waveform_slot.clone();
         if !self.browser.preview_cache.contains_key(&key) {
             self.evict_browser_preview_slot();
         }
         self.browser.preview_cache.insert(key.clone(), slot.clone());
-        *slot.metadata.borrow_mut() = None;
-        *slot.error.borrow_mut() = None;
+        *slot.0.borrow_mut() = WaveformResult::Pending;
         self.queue_browser_audio_preview(key, slot, cx);
     }
 
@@ -88,24 +84,24 @@ impl EditorView {
         slot: PreviewSlot,
         cx: &mut Context<Self>,
     ) {
-        if slot.metadata.borrow().is_some() {
+        if matches!(*slot.0.borrow(), WaveformResult::Ready(_)) {
             return;
         }
-        // A held drag owns the result cells captured by its painted row. Repaint
+        // A held drag owns the result slot captured by its painted row. Repaint
         // or hover can retry after completion, but the drag has no second request.
         if let (Some(pending), Some(drag)) = (
             &self.browser.preview_pending,
             &self.browser.active_audio_drag,
-        ) && Rc::ptr_eq(&pending.slot.metadata, &drag.metadata)
-            && !Rc::ptr_eq(&slot.metadata, &drag.metadata)
+        ) && pending.slot.same_slot(&drag.waveform_slot)
+            && !slot.same_slot(&drag.waveform_slot)
         {
             return;
         }
-        *slot.error.borrow_mut() = None;
+        *slot.0.borrow_mut() = WaveformResult::Pending;
         if let Some(in_flight) = self.browser.preview_in_flight.as_ref()
             && in_flight.key == key
             && !in_flight.cancel.load(Ordering::Relaxed)
-            && Rc::ptr_eq(&in_flight.slot.metadata, &slot.metadata)
+            && in_flight.slot.same_slot(&slot)
         {
             self.browser.preview_pending = None;
             return;
@@ -113,7 +109,7 @@ impl EditorView {
         if let Some(pending) = self.browser.preview_pending.as_mut()
             && pending.key == key
         {
-            // A drag started from a painted row can own newer result cells than hover.
+            // A drag started from a painted row can own a newer result slot than hover.
             pending.slot = slot;
             self.cancel_superseded_browser_audio_preview();
             return;
@@ -142,12 +138,12 @@ impl EditorView {
                 .browser
                 .preview_cache
                 .get(&in_flight.key)
-                .is_some_and(|slot| Rc::ptr_eq(&slot.metadata, &in_flight.slot.metadata));
+                .is_some_and(|slot| slot.same_slot(&in_flight.slot));
         let dragged = self
             .browser
             .active_audio_drag
             .as_ref()
-            .is_some_and(|drag| Rc::ptr_eq(&drag.metadata, &in_flight.slot.metadata));
+            .is_some_and(|drag| drag.waveform_slot.same_slot(&in_flight.slot));
         if !selected && !dragged {
             in_flight.cancel.store(true, Ordering::Relaxed);
         }
@@ -202,12 +198,11 @@ impl EditorView {
             self.browser.preview_in_flight = None;
         }
         match result {
-            Ok(preview) => *request.slot.metadata.borrow_mut() = Some(Rc::new(preview)),
+            Ok(preview) => *request.slot.0.borrow_mut() = WaveformResult::Ready(Rc::new(preview)),
             // A superseded job leaves its slot empty, so a later request retries.
             Err(PreviewFailure::Cancelled) => {}
             Err(_) => {
-                *request.slot.error.borrow_mut() =
-                    Some("audio preview could not be prepared".into());
+                *request.slot.0.borrow_mut() = WaveformResult::Unavailable;
             }
         }
         if let Some(active) = self
