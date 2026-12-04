@@ -309,6 +309,37 @@ fn proposed_candidate_lists_resolve_exact_ambiguous_mismatched_and_none() {
 }
 
 #[test]
+fn shared_catalog_proposal_rechecks_each_asset_and_refreshes_on_next_lookup() {
+    let files = Files::new();
+    let candidate = files.0.join("found/snare.wav");
+    let missing = [
+        item(1, PathBuf::from("a/snare.wav"), 20),
+        item(2, PathBuf::from("b/snare.wav"), 40),
+    ];
+    let lists = missing
+        .iter()
+        .map(|item| (item.asset, vec![candidate.clone()]))
+        .collect();
+    let lookup = || check_candidate_lists(&missing, &lists, 1, &AtomicBool::new(false));
+    for (frames, matched, mismatched) in [(20, 0, 1), (40, 1, 0)] {
+        files.wav("found/snare.wav", 48_000, frames);
+        let outcome = lookup();
+        assert_eq!((outcome.scanned, outcome.unreadable), (2, 0));
+        assert_eq!(
+            outcome.unique_match(missing[matched].asset),
+            Some(candidate.as_path())
+        );
+        assert!(matches!(
+            outcome.candidates[&missing[mismatched].asset][0].1,
+            CandidateFit::Mismatch(_)
+        ));
+    }
+    fs::remove_file(candidate).unwrap();
+    let unavailable = lookup();
+    assert_eq!((unavailable.scanned, unavailable.unreadable), (2, 2));
+}
+
+#[test]
 fn truncated_media_candidates_are_choices_even_when_one_match_is_visible() {
     let files = Files::new();
     let snare = item(1, PathBuf::from("old/snare.wav"), 20);

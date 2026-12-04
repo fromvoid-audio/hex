@@ -568,7 +568,8 @@ pub fn search_folders(
 /// outcome feeds the panel exactly like a folder search, so there is no second
 /// matcher. Unknown assets, and paths whose file name differs from the missing
 /// file, are ignored; at most `max_candidates` distinct paths are checked per item.
-/// `scanned` counts checked paths. Read-only.
+/// Reuses a bounded set of header observations within this lookup. Each asset
+/// is compared independently; `scanned` counts its checked proposals.
 pub fn check_candidate_lists(
     missing: &[MissingMedia],
     lists: &BTreeMap<AssetId, Vec<PathBuf>>,
@@ -576,6 +577,7 @@ pub fn check_candidate_lists(
     cancel: &AtomicBool,
 ) -> SearchOutcome {
     let mut outcome = SearchOutcome::default();
+    let mut headers = HashMap::new();
     for item in missing {
         if cancel.load(Ordering::Relaxed) {
             outcome.stopped = Some(SearchStop::Cancelled);
@@ -606,7 +608,16 @@ pub fn check_candidate_lists(
                 break;
             }
             outcome.scanned += 1;
-            let fit = check_candidate(item, path);
+            let key = path.as_os_str();
+            // Keep at most one row's worth of headers across assets. Native
+            // spellings matter to the filesystem, including trailing separators.
+            if headers.len() == max_candidates && !headers.contains_key(key) {
+                headers.clear();
+            }
+            let header = headers
+                .entry(key)
+                .or_insert_with(|| read_candidate_header(path));
+            let fit = match_candidate_header(item, header.clone());
             if matches!(fit, CandidateFit::Unusable(_)) {
                 outcome.unreadable += 1;
             }
