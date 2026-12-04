@@ -15,6 +15,7 @@ pub mod catalog;
 pub mod file_move;
 
 use std::{
+    borrow::Cow,
     cmp::Ordering,
     ffi::{OsStr, OsString},
     fs, io,
@@ -231,7 +232,18 @@ fn sort_entries(entries: &mut [LibraryEntry], with_path: bool) {
     let mut keys: Vec<_> = entries
         .iter()
         .enumerate()
-        .map(|(index, entry)| (rank(entry.kind), entry.name.to_lowercase(), index))
+        .map(|(index, entry)| {
+            let name = &entry.name;
+            let folded = if name
+                .bytes()
+                .all(|b| b.is_ascii() && !b.is_ascii_uppercase())
+            {
+                Cow::Borrowed(name.as_str())
+            } else {
+                Cow::Owned(name.to_lowercase())
+            };
+            (rank(entry.kind), folded, index)
+        })
         .collect();
     keys.sort_by(|a, b| {
         a.0.cmp(&b.0)
@@ -246,15 +258,17 @@ fn sort_entries(entries: &mut [LibraryEntry], with_path: bool) {
             })
             .then_with(|| a.2.cmp(&b.2))
     });
-    // Keys contain an enumeration permutation. Swaps displace earlier originals;
+    // Release the borrowed names before moving entries into their sorted slots.
+    let mut order: Vec<_> = keys.into_iter().map(|(_, _, index)| index).collect();
+    // Swaps displace earlier originals;
     // their processed indices redirect to the slot now containing that original.
     // Following those redirects always reaches an unprocessed slot in bounds.
-    for i in 0..keys.len() {
-        let mut index = keys[i].2;
+    for i in 0..order.len() {
+        let mut index = order[i];
         while index < i {
-            index = keys[index].2;
+            index = order[index];
         }
-        keys[i].2 = index;
+        order[i] = index;
         entries.swap(i, index);
     }
 }
