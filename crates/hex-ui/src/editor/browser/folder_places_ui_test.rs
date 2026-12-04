@@ -185,15 +185,15 @@ fn file_moves_from_results_to_folder_and_place(cx: &mut TestAppContext) {
     let source = samples.join("file.wav");
     let folder = samples.join("outer");
     let moved = folder.join("file.wav");
+    let offline = source.join("historical-take.wav");
     let bytes = std::fs::read(&source).unwrap();
     settle_catalog(&editor, visual);
     editor.update(visual, |view, cx| {
         view.select_browser_source(BrowserSection::Place(samples.clone()), cx);
-        view.browser
-            .samples
-            .catalog_mut()
-            .add_tag(&source, "kick")
-            .unwrap();
+        let catalog = view.browser.samples.catalog_mut();
+        catalog.add_tag(&source, "kick").unwrap();
+        catalog.add_tag(&offline, "archived").unwrap();
+        catalog.add_to_collection("favorites", &offline).unwrap();
     });
     settle(&editor, visual);
 
@@ -210,6 +210,23 @@ fn file_moves_from_results_to_folder_and_place(cx: &mut TestAppContext) {
     settle_catalog(&editor, visual);
     assert!(!source.exists());
     assert_eq!(std::fs::read(&moved).unwrap(), bytes);
+    let saved = hex_library::catalog::SampleCatalog::load(
+        &environment.root().join("config/browser.samples-v1.db"),
+    )
+    .unwrap();
+    assert!(
+        saved
+            .tags_for(&offline)
+            .is_some_and(|tags| tags.contains("archived")),
+        "moving a single file rewrote the tag on another missing sample"
+    );
+    assert!(
+        saved
+            .collection_members("favorites")
+            .unwrap()
+            .contains(&offline)
+    );
+    assert!(saved.tags_for(&moved.join("historical-take.wav")).is_none());
     editor.update(visual, |view, cx| {
         assert!(
             view.browser

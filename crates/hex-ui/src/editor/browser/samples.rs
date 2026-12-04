@@ -253,7 +253,7 @@ impl EditorView {
         self.browser
             .samples
             .catalog_mut()
-            .relocate_root(source, destination);
+            .relocate_file(source, destination);
         self.browser.samples.invalidate_visible();
     }
 
