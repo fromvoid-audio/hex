@@ -409,6 +409,36 @@ impl CatalogLibraryAdapter {
         Ok(())
     }
 
+    fn item_metadata(&self, entry: &crate::LibraryEntry) -> Option<LibraryItemMeta> {
+        let id = *self.path_to_item.get(&entry.path)?;
+        let record = self.catalog.record(&entry.path);
+        let tags = self
+            .catalog
+            .tags_for(&entry.path)
+            .map(|names| {
+                names
+                    .iter()
+                    .filter_map(|n| self.tag_name_to_id.get(n).copied())
+                    .collect()
+            })
+            .unwrap_or_default();
+        Some(LibraryItemMeta {
+            id,
+            source_id: self.source_for_path(&entry.path),
+            path: entry.path.clone(),
+            name: entry.name.clone(),
+            revision: self
+                .item_revisions
+                .get(&id)
+                .copied()
+                .unwrap_or(self.revision),
+            fingerprint: record.and_then(|r| r.fingerprint),
+            audio: record.and_then(|r| r.audio),
+            tags,
+            missing: !entry.path.exists(),
+        })
+    }
+
     fn source_for_path(&self, path: &Path) -> Option<SourceId> {
         self.sources
             .iter()
@@ -464,47 +494,29 @@ impl LibraryBoundary for CatalogLibraryAdapter {
                 revision: self.revision,
             };
         }
-        let matching: Vec<_> = self
-            .catalog
-            .entries()
-            .iter()
-            .filter(|entry| root_filter.is_none_or(|root| entry.path.starts_with(root)))
-            .collect();
-        let total = matching.len();
-        let items = matching
-            .into_iter()
-            .skip(page.offset)
-            .take(limit)
-            .filter_map(|entry| {
-                let id = *self.path_to_item.get(&entry.path)?;
-                let record = self.catalog.record(&entry.path);
-                let tags = self
-                    .catalog
-                    .tags_for(&entry.path)
-                    .map(|names| {
-                        names
-                            .iter()
-                            .filter_map(|n| self.tag_name_to_id.get(n).copied())
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                Some(LibraryItemMeta {
-                    id,
-                    source_id: self.source_for_path(&entry.path),
-                    path: entry.path.clone(),
-                    name: entry.name.clone(),
-                    revision: self
-                        .item_revisions
-                        .get(&id)
-                        .copied()
-                        .unwrap_or(self.revision),
-                    fingerprint: record.and_then(|r| r.fingerprint),
-                    audio: record.and_then(|r| r.audio),
-                    tags,
-                    missing: !entry.path.exists(),
-                })
-            })
-            .collect();
+        let entries = self.catalog.entries();
+        let (items, total) = if let Some(root) = root_filter {
+            let range = page.offset..page.offset.saturating_add(limit);
+            let mut items = Vec::new();
+            let mut total = 0;
+            for entry in entries.iter().filter(|entry| entry.path.starts_with(root)) {
+                if range.contains(&total)
+                    && let Some(item) = self.item_metadata(entry)
+                {
+                    items.push(item);
+                }
+                total += 1;
+            }
+            (items, total)
+        } else {
+            let items = entries
+                .iter()
+                .skip(page.offset)
+                .take(limit)
+                .filter_map(|entry| self.item_metadata(entry))
+                .collect();
+            (items, entries.len())
+        };
         Page {
             items,
             total,
