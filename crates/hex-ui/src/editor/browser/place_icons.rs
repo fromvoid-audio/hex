@@ -480,7 +480,8 @@ impl EditorView {
                 let input =
                     cx.new(|cx| browser_input::collection_name_input(Some(&target.name), cx));
                 let focus = input.read(cx).focus_handle().clone();
-                self.browser.layout.collection_rename_input = Some((index, input));
+                self.browser.layout.collection_rename_input =
+                    Some((Arc::clone(&target.name), input));
                 focus.focus(window);
             }
             CollectionMenuAction::MoveUp => {

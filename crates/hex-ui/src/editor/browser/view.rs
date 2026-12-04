@@ -320,6 +320,11 @@ impl EditorView {
             return rail;
         }
 
+        if let Some((source, _)) = &self.browser.layout.collection_rename_input
+            && self.browser.layout.collection_name_index(source).is_none()
+        {
+            self.browser.layout.collection_rename_input = None;
+        }
         self.reconcile_browser_source(cx);
         self.reconcile_browser_tree_requests(cx);
         self.restore_browser_history_position(cx);
