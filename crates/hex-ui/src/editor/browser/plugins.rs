@@ -850,8 +850,12 @@ impl EditorView {
                 }),
             )
             .child(
-                result_label(row.name, selected, theme::PaletteRole::Text)
-                    .debug_selector(move || format!("browser-vst3-name-{index}")),
+                result_label(
+                    hex_session::service::text::verbatim(&row.name),
+                    selected,
+                    theme::PaletteRole::Text,
+                )
+                .debug_selector(move || format!("browser-vst3-name-{index}")),
             )
             .child(
                 result_label(row.status, selected, theme::PaletteRole::Muted)
