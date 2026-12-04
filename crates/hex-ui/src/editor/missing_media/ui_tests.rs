@@ -222,7 +222,7 @@ fn sample_catalog_matches_are_offered_then_relinked_all_at_once(cx: &mut TestApp
     editor.update(&mut visual, |view, cx| {
         view.missing_media_relink_catalog(cx)
     });
-    editor.update(&mut visual, |view, cx| {
+    editor.read_with(&visual, |view, _| {
         let panel = view.settings.missing_media.as_ref().unwrap();
         let by_name = |name: &str| {
             &panel
@@ -239,6 +239,47 @@ fn sample_catalog_matches_are_offered_then_relinked_all_at_once(cx: &mut TestApp
         assert!(matches!(by_name("snare.wav"), Resolution::Choices(paths) if paths.len() == 2));
         assert_eq!(*by_name("hat.wav"), Resolution::Missing);
         assert_eq!(panel.catalog.as_ref().unwrap().counts(&panel.rows), (0, 0));
+    });
+    visual.run_until_parked();
+    let (index, replacement) = editor.read_with(&visual, |view, _| {
+        let rows = &view.settings.missing_media.as_ref().unwrap().rows;
+        let index = rows
+            .iter()
+            .position(|row| row.media.file_name() == "snare.wav")
+            .unwrap();
+        let Resolution::Choices(paths) = &rows[index].resolution else {
+            panic!("expected two matches");
+        };
+        (index, paths[1].clone())
+    });
+    let selector = [
+        "missing-media-choice-0-0",
+        "missing-media-choice-1-0",
+        "missing-media-choice-2-0",
+    ][index];
+    let choice = visual.debug_bounds(selector).unwrap().center();
+    visual.simulate_mouse_down(choice, gpui::MouseButton::Left, gpui::Modifiers::default());
+    editor.update(&mut visual, |view, cx| {
+        let panel = view.settings.missing_media.as_mut().unwrap();
+        panel.rows[index].resolution = Resolution::Choices(vec![replacement.clone()]);
+        cx.notify();
+    });
+    visual.run_until_parked();
+    visual.simulate_mouse_up(choice, gpui::MouseButton::Left, gpui::Modifiers::default());
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(
+            view.settings.missing_media.as_ref().unwrap().rows[index].resolution,
+            Resolution::Choices(vec![replacement.clone()]),
+            "releasing the old choice must not select its replacement"
+        );
+    });
+    let current = visual.debug_bounds(selector).unwrap().center();
+    visual.simulate_click(current, gpui::Modifiers::default());
+    editor.update(&mut visual, |view, cx| {
+        assert_eq!(
+            view.settings.missing_media.as_ref().unwrap().rows[index].resolution,
+            Resolution::Found(replacement, CandidateFit::Matches)
+        );
         // Not complete: the project still waits for the remaining files.
         view.missing_media_open(cx);
         assert!(view.settings.missing_media.is_some());
@@ -390,6 +431,39 @@ fn offline_media_relinks_in_place_from_the_indicator_and_undoes(cx: &mut TestApp
             assert!(panel.search.is_none() && panel.note.is_none());
         });
     }
+    let offer = |view: &mut EditorView| {
+        let panel = view.settings.missing_media.as_mut().unwrap();
+        panel.rows[0].resolution = Resolution::Choices(vec![moved.clone()]);
+    };
+    editor.update(&mut visual, |view, cx| {
+        offer(view);
+        cx.notify();
+    });
+    visual.run_until_parked();
+    let choice = visual
+        .debug_bounds("missing-media-choice-0-0")
+        .unwrap()
+        .center();
+    visual.simulate_mouse_down(choice, gpui::MouseButton::Left, gpui::Modifiers::default());
+    editor.update(&mut visual, |view, cx| {
+        view.missing_media_dismiss(cx);
+        view.missing_media_show_offline(cx);
+        offer(view);
+        cx.notify();
+    });
+    visual.run_until_parked();
+    visual.simulate_mouse_up(choice, gpui::MouseButton::Left, gpui::Modifiers::default());
+    editor.read_with(&visual, |view, _| {
+        assert!(
+            view.settings
+                .missing_media
+                .as_ref()
+                .unwrap()
+                .resolved()
+                .is_empty(),
+            "a press from a dismissed panel must not choose the same path in its replacement"
+        );
+    });
     editor.update(&mut visual, |view, cx| {
         let panel = view.settings.missing_media.as_mut().expect("relink panel");
         assert!(matches!(panel.target, Target::Relink));

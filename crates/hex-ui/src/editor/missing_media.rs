@@ -21,7 +21,7 @@ use hex_session::{
 };
 use std::{
     collections::BTreeMap,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc,
         atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -513,16 +513,23 @@ impl EditorView {
         .detach();
     }
 
-    fn missing_media_choose(&mut self, index: usize, choice: usize, cx: &mut Context<Self>) {
+    fn missing_media_choose(
+        &mut self,
+        owner: &Arc<AtomicBool>,
+        index: usize,
+        path: &Path,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(row) = self
             .settings
             .missing_media
             .as_mut()
+            .filter(|panel| Arc::ptr_eq(&panel.catalog_lookup.cancel, owner))
             .and_then(|panel| panel.rows.get_mut(index))
             && let Resolution::Choices(paths) = &row.resolution
-            && let Some(path) = paths.get(choice)
+            && paths.iter().any(|candidate| candidate == path)
         {
-            row.resolution = Resolution::Found(path.clone(), CandidateFit::Matches);
+            row.resolution = Resolution::Found(path.to_owned(), CandidateFit::Matches);
             cx.notify();
         }
     }
@@ -744,9 +751,14 @@ impl EditorView {
             }
             if let Resolution::Choices(paths) = &row.resolution {
                 for (choice, path) in paths.iter().enumerate() {
+                    let owner = Arc::clone(&panel.catalog_lookup.cancel);
+                    let path: Arc<Path> = Arc::from(path.as_path());
                     entry = entry.child(
                         div()
-                            .id(("missing-media-choice", index * 64 + choice))
+                            .id(Arc::clone(&path))
+                            .debug_selector(move || {
+                                format!("missing-media-choice-{index}-{choice}")
+                            })
                             .text_xs()
                             .truncate()
                             .cursor_pointer()
@@ -756,7 +768,7 @@ impl EditorView {
                                 hex_session::service::text::verbatim(path.display())
                             )))
                             .on_click(cx.listener(move |view, _, _, cx| {
-                                view.missing_media_choose(index, choice, cx)
+                                view.missing_media_choose(&owner, index, &path, cx)
                             })),
                     );
                 }
@@ -835,7 +847,10 @@ impl EditorView {
         };
         Some(
             div()
-                .id("missing-media-overlay")
+                .id((
+                    "missing-media-overlay",
+                    Arc::as_ptr(&panel.catalog_lookup.cancel) as usize,
+                ))
                 .debug_selector(|| "missing-media-overlay".into())
                 .absolute()
                 .inset_0()
