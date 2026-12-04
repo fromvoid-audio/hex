@@ -87,7 +87,7 @@ impl CandidateRoot {
             .eligible
             .work
             .try_lock()
-            .map_err(|_| "native graph preparation is busy")?;
+            .map_err(|_| NativeReferenceFailure::GraphPreparationBusy)?;
         let mut bank = lock(&self.0.eligible.bank);
         if bank.closing || bank.ordinary.is_none() {
             return Err("ordinary native source root is closing or unavailable".into());

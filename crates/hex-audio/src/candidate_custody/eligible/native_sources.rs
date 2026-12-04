@@ -1161,6 +1161,56 @@ impl CandidateRoot {
     ) -> Option<T> {
         self.try_with_native_source_endpoint(binding, read).ok()
     }
+    fn try_with_native_source_endpoint_typed<T>(
+        &self,
+        binding: Binding,
+        read: impl FnOnce(bool, NativeEffectReference<'_>) -> T,
+    ) -> Result<T, crate::prepared::NativeControlError> {
+        use crate::prepared::NativeControlError;
+        let work = self
+            .0
+            .eligible
+            .work
+            .try_lock()
+            .map_err(|_| NativeControlError::PreparationBusy)?;
+        let bank = self
+            .0
+            .eligible
+            .bank
+            .try_lock()
+            .map_err(|_| NativeControlError::SourceBusy)?;
+        let index = bank
+            .sources
+            .index(binding)
+            .ok_or_else(|| NativeControlError::failed("native source differs"))?;
+        let slot = bank
+            .sources
+            .slots
+            .get(index)
+            .ok_or_else(|| NativeControlError::failed("native source differs"))?;
+        if bank.closing
+            || slot.phase != Phase::Accepted
+            || slot.retiring
+            || slot.starting
+            || slot.cancellation_requested
+        {
+            return Err(NativeControlError::failed("native source is not active"));
+        }
+        let endpoint = match work.sources.cells[index].owner.as_ref() {
+            Some(Owner::Effect(owner)) => (false, NativeEffectReference::Unsplit(owner)),
+            Some(Owner::Loaned(owner)) => (true, NativeEffectReference::Loaned(owner)),
+            _ => {
+                return Err(NativeControlError::failed(
+                    "native source is not constructed",
+                ));
+            }
+        };
+        if endpoint.1.binding() != binding || slot.identity != Some(endpoint.1.identity()) {
+            return Err(NativeControlError::failed("native source binding differs"));
+        }
+        drop(bank);
+        Ok(read(endpoint.0, endpoint.1))
+    }
     fn try_with_native_source_endpoint<T>(
         &self,
         binding: Binding,

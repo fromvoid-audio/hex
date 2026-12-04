@@ -488,7 +488,7 @@ impl NativeAudioSink {
                     return Err("verified vst3 preparation cancelled".into());
                 }
             }
-            let projected = control.with_native_effect_definition(&bindings, |definition| {
+            let projected = control.with_native_effect_definition_typed(&bindings, |definition| {
                 hex_engine::AudioCandidateEffects::with_host_definitions(
                     &[definition],
                     &mut *prepare,
@@ -497,30 +497,27 @@ impl NativeAudioSink {
             });
             #[cfg(all(test, feature = "allocation-probe"))]
             if let Some(observer) = &self.hooks.native_graph_busy_observer
-                && projected.as_ref().is_err_and(|error| {
-                    matches!(
-                        error.as_str(),
-                        "native effect preparation is busy" | "native effect selection is busy"
-                    )
-                })
+                && matches!(
+                    projected,
+                    Err(hex_audio::prepared::NativeControlError::PreparationBusy
+                        | hex_audio::prepared::NativeControlError::SelectionBusy)
+                )
             {
                 let _ = observer.try_send(());
             }
             match projected {
-                Err(error)
-                    if projection_cancellation.is_some()
-                        && matches!(
-                            error.as_str(),
-                            "native effect preparation is busy" | "native effect selection is busy"
-                        ) =>
-                {
+                Err(
+                    hex_audio::prepared::NativeControlError::PreparationBusy
+                    | hex_audio::prepared::NativeControlError::SelectionBusy,
+                ) if projection_cancellation.is_some() => {
                     // A playing worker can temporarily hold Root Work while
                     // the control-side projection is borrowing definitions.
                     control.reclaim();
                     control.poll_resident_publication();
                     std::thread::sleep(std::time::Duration::from_millis(5));
                 }
-                result => return result,
+                Ok(value) => return Ok(value),
+                Err(error) => return Err(error.to_string()),
             }
         }
     }
@@ -661,15 +658,16 @@ impl NativeAudioSink {
                 {
                     return hex_engine::ForeignProgramFrontier::Unknown;
                 }
-                match control.try_fenced_native_program_frontier_on_control(
+                match control.try_fenced_native_program_frontier_typed_on_control(
                     lease.source,
                     lease.fence,
                     binding,
                 ) {
                     Ok(frontier) => return frontier,
-                    Err("native preparation is busy" | "native source is busy")
-                        if std::time::Instant::now() < deadline =>
-                    {
+                    Err(
+                        hex_audio::prepared::NativeControlError::PreparationBusy
+                        | hex_audio::prepared::NativeControlError::SourceBusy,
+                    ) if std::time::Instant::now() < deadline => {
                         control.reclaim();
                         control.poll_resident_publication();
                         std::thread::sleep(std::time::Duration::from_millis(1));

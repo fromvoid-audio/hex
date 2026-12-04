@@ -3,6 +3,17 @@ use super::*;
 use crate::plugin_effects::manual_base_capture::CompletedManualBase;
 
 impl CandidateRoot {
+    pub(crate) fn try_native_source_approves_captured_state_typed(
+        &self,
+        binding: Binding,
+        state: &NativeDeviceState,
+    ) -> Result<bool, crate::prepared::NativeControlError> {
+        self.require_native_source_control_open()
+            .map_err(crate::prepared::NativeControlError::failed)?;
+        self.try_with_native_source_endpoint_typed(binding, |_, source| {
+            source.approves_captured_state_on_control(state)
+        })
+    }
     pub(crate) fn try_native_source_approves_captured_state(
         &self,
         binding: Binding,

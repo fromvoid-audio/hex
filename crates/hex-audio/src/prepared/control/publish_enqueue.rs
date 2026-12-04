@@ -306,6 +306,8 @@ impl PublicationControl {
                 return Err(PublishError {
                     kind: if failure.is_unavailable() {
                         PublishErrorKind::NativeSourceUnavailable
+                    } else if failure.is_graph_preparation_busy() {
+                        PublishErrorKind::GraphPreparationBusy
                     } else {
                         PublishErrorKind::Other
                     },

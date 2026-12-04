@@ -327,7 +327,7 @@ impl NativeAudioSink {
             };
             #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
             let hosted_quote = (!hosted_effects.is_empty()).then(|| {
-                control.with_native_effect_definition(&hosted_effects, |definition| {
+                control.with_native_effect_definition_typed(&hosted_effects, |definition| {
                     hex_engine::AudioCandidateEffects::with_host_definitions(
                         &[definition],
                         |effects| Ok(snapshot.quote_with_effects(effects)),
@@ -339,27 +339,29 @@ impl NativeAudioSink {
             });
             #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
             let quote_result = hosted_quote.unwrap_or_else(|| {
-                snapshot
-                    .candidate_reservation_quote()
-                    .map_err(|error| format!("this audio revision is unsupported: {error:?}"))
+                snapshot.candidate_reservation_quote().map_err(|error| {
+                    hex_audio::prepared::NativeControlError::Failed(format!(
+                        "this audio revision is unsupported: {error:?}"
+                    ))
+                })
             });
             #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
-            let quote_result = snapshot
-                .candidate_reservation_quote()
-                .map_err(|error| format!("this audio revision is unsupported: {error:?}"));
+            let quote_result = snapshot.candidate_reservation_quote().map_err(|error| {
+                hex_audio::prepared::NativeControlError::Failed(format!(
+                    "this audio revision is unsupported: {error:?}"
+                ))
+            });
             let (quote, builtin_effects) = match quote_result {
                 Ok(quote) => quote,
-                Err(error)
-                    if matches!(
-                        error.as_str(),
-                        "native effect preparation is busy" | "native effect selection is busy"
-                    ) =>
-                {
+                Err(
+                    hex_audio::prepared::NativeControlError::PreparationBusy
+                    | hex_audio::prepared::NativeControlError::SelectionBusy,
+                ) => {
                     self.observe(context, "busy", EditorPublicationState::Busy);
                     return;
                 }
                 Err(error) => {
-                    self.refuse_verified_source(&snapshot, error);
+                    self.refuse_verified_source(&snapshot, error.to_string());
                     return;
                 }
             };
