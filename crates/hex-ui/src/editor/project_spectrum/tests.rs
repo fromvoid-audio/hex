@@ -916,6 +916,9 @@ fn project_insight_waveform_and_stereo_canvases_sync_and_clear_with_freshness(
             low: 0.3,
             mid: 0.1,
             high: 0.05,
+            selected_peak_l: 0.42,
+            selected_peak_r: 0.31,
+            selected_rms: 0.25,
         };
         insight.waveform_len = 1;
         insight.scope_points[0] = [0.5, 0.5];
@@ -930,13 +933,19 @@ fn project_insight_waveform_and_stereo_canvases_sync_and_clear_with_freshness(
         let (wf, st) = view.project_insight_data(now);
         assert_eq!(wf.columns.len(), 1);
         assert_eq!(wf.columns[0].peak_l, 0.75);
+        assert_eq!(wf.columns[0].selected_peak_l, 0.42);
+        assert_eq!(wf.columns[0].selected_peak_r, 0.31);
+        assert_eq!(wf.columns[0].selected_rms, 0.25);
+        assert_eq!(wf.threshold_dbfs, Some(-6.0));
         assert_eq!(st.scope_points.len(), 2);
         assert!((st.correlation - 0.92).abs() < 1e-6);
 
-        // Stale snapshot clears both waveform and stereo insight cleanly.
+        // Stale snapshot clears both waveform and stereo insight cleanly,
+        // while keeping the configured threshold line visible.
         let stale = now + Duration::from_secs(5);
         let (wf_stale, st_stale) = view.project_insight_data(stale);
         assert!(wf_stale.columns.is_empty());
+        assert_eq!(wf_stale.threshold_dbfs, Some(-6.0));
         assert!(st_stale.scope_points.is_empty());
         assert_eq!(st_stale.correlation, 0.0);
     });

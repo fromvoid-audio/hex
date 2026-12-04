@@ -20,6 +20,7 @@ mod storage;
 mod theme;
 mod track_defaults;
 mod vst3_editor;
+mod waveform_threshold;
 
 pub use audio_device::{
     AudioDevicePreferences, SUPPORTED_BUFFER_SIZES, SUPPORTED_SAMPLE_RATES,
@@ -68,6 +69,11 @@ pub use vst3_editor::{
     Vst3EditorPreferences, load_vst3_editor_preferences, save_vst3_editor_preferences,
     vst3_editor_preferences_path,
 };
+pub use waveform_threshold::{
+    DEFAULT_WAVEFORM_THRESHOLD_DBFS, MAX_WAVEFORM_THRESHOLD_DBFS, MIN_WAVEFORM_THRESHOLD_DBFS,
+    WaveformThresholdPreferences, load_waveform_threshold_preferences,
+    save_waveform_threshold_preferences, waveform_threshold_preferences_path,
+};
 
 #[cfg(test)]
 mod tests {
@@ -113,6 +119,10 @@ mod tests {
         assert_eq!(
             vst3_editor_preferences_path(home),
             base.join("vst3-editor.json")
+        );
+        assert_eq!(
+            waveform_threshold_preferences_path(home),
+            base.join("waveform-threshold.json")
         );
 
         assert!(storage::app_support_dir_with_env(None, None, None, None).is_err());

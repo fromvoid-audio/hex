@@ -1888,6 +1888,9 @@ fn insight_strip_live_frames_and_crosshair_hover_do_not_rerender_editor_view(
                 low: 0.1,
                 mid: 0.08,
                 high: 0.05,
+                selected_peak_l: 0.0,
+                selected_peak_r: 0.0,
+                selected_rms: 0.0,
             };
             insight.waveform_len = 1;
             insight.scope_points[0] = [0.4, 0.3];

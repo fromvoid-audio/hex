@@ -23,7 +23,7 @@ const MIN_STRIDE_BAR_WIDTH_PX: f32 = 0.75;
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct LabelCacheKey {
     label: SharedString,
-    muted_rgb: u32,
+    color_rgb: u32,
     font: Font,
 }
 
@@ -65,7 +65,8 @@ thread_local! {
         RefCell::new(LabelCache::new(MAX_LABEL_CACHE_ENTRIES));
 }
 
-/// One pre-analyzed time slice of stereo amplitude and 3-band spectral energy.
+/// One pre-analyzed time slice of stereo amplitude and 3-band spectral energy,
+/// plus optional combined stereo envelope of currently selected track(s).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct MultibandWaveformSample {
     pub peak_l: f32,
@@ -74,6 +75,9 @@ pub struct MultibandWaveformSample {
     pub low: f32,
     pub mid: f32,
     pub high: f32,
+    pub selected_peak_l: f32,
+    pub selected_peak_r: f32,
+    pub selected_rms: f32,
 }
 
 /// Caller-supplied RGB colors (`0xRRGGBB`) for 3-band waveform coloring.
@@ -104,6 +108,8 @@ pub struct MultibandWaveformData {
     pub sub_column_phase: f32,
     /// Optional subtle uppercase/lowercase corner label (caller-formatted).
     pub label: Option<SharedString>,
+    /// Optional symmetric horizontal threshold reference line in dBFS (`-60.0..=0.0`).
+    pub threshold_dbfs: Option<f32>,
 }
 
 impl Default for MultibandWaveformData {
@@ -114,7 +120,39 @@ impl Default for MultibandWaveformData {
             column_cursor: 0,
             sub_column_phase: 0.0,
             label: None,
+            threshold_dbfs: None,
         }
+    }
+}
+
+/// Compute symmetric upper (L) and lower (R) Y coordinates for a dBFS threshold line
+/// inside a stereo waveform plot (`plot_top..plot_top + plot_h`).
+pub fn waveform_threshold_y_positions(
+    plot_top: f32,
+    plot_h: f32,
+    threshold_dbfs: f32,
+) -> Option<(f32, f32)> {
+    if !plot_top.is_finite()
+        || !plot_h.is_finite()
+        || plot_h <= 0.0
+        || !threshold_dbfs.is_finite()
+        || !(-120.0..=0.0).contains(&threshold_dbfs)
+    {
+        return None;
+    }
+    let amp = 10.0_f32.powf(threshold_dbfs / 20.0).clamp(0.0, 1.0);
+    let half_h = plot_h * 0.5;
+    let mid_y = plot_top + half_h;
+    Some((mid_y - amp * half_h, mid_y + amp * half_h))
+}
+
+fn format_threshold_label(threshold_dbfs: f32) -> SharedString {
+    let rounded = threshold_dbfs.round();
+    if (threshold_dbfs - rounded).abs() < 0.05 {
+        let whole = if rounded == 0.0 { 0 } else { rounded as i32 };
+        SharedString::from(format!("{whole} db"))
+    } else {
+        SharedString::from(format!("{threshold_dbfs:.1} db"))
     }
 }
 
@@ -300,6 +338,8 @@ pub fn multiband_waveform(
                     let border_hsla: Hsla = rgb(style.border).into();
                     let surface_hsla: Hsla = rgb(style.background).into();
                     let muted_hsla: Hsla = rgb(style.muted).into();
+                    let text_hsla: Hsla = rgb(style.text).into();
+                    let accent_hsla: Hsla = rgb(style.accent).into();
                     let mid_y = f32::from(plot.top()) + plot_h * 0.5;
                     let half_h = plot_h * 0.5;
 
@@ -356,6 +396,25 @@ pub fn multiband_waveform(
                             let clip_hsla: Hsla = rgb(palette.clipping).into();
                             let unpacked = UnpackedPalette::from_palette(palette);
                             let stride_u64 = stride as u64;
+                            let sel_outer = Hsla {
+                                h: 0.0,
+                                s: 0.0,
+                                l: 0.04,
+                                a: 0.62,
+                            };
+                            let sel_inner = Hsla {
+                                h: 0.0,
+                                s: 0.0,
+                                l: 0.02,
+                                a: 0.80,
+                            };
+                            let sel_edge = Hsla {
+                                h: 0.0,
+                                s: 0.0,
+                                l: 0.26,
+                                a: 0.85,
+                            };
+                            let edge_h = f32::from(line_px);
 
                             window.with_content_mask(
                                 Some(ContentMask { bounds: plot }),
@@ -390,6 +449,9 @@ pub fn multiband_waveform(
                                         let mut low_sum = 0.0_f32;
                                         let mut mid_sum = 0.0_f32;
                                         let mut high_sum = 0.0_f32;
+                                        let mut sel_peak_l = 0.0_f32;
+                                        let mut sel_peak_r = 0.0_f32;
+                                        let mut sel_rms_sum = 0.0_f32;
                                         for sample in &cols[idx..data_end] {
                                             peak_l =
                                                 peak_l.max(sanitize_non_negative(sample.peak_l));
@@ -399,70 +461,213 @@ pub fn multiband_waveform(
                                             low_sum += sanitize_non_negative(sample.low);
                                             mid_sum += sanitize_non_negative(sample.mid);
                                             high_sum += sanitize_non_negative(sample.high);
+                                            sel_peak_l = sel_peak_l
+                                                .max(sanitize_non_negative(sample.selected_peak_l));
+                                            sel_peak_r = sel_peak_r
+                                                .max(sanitize_non_negative(sample.selected_peak_r));
+                                            sel_rms_sum +=
+                                                sanitize_non_negative(sample.selected_rms);
                                         }
                                         idx = data_end;
-                                        if peak_l < 1.0e-4 && peak_r < 1.0e-4 {
+                                        let has_main = peak_l >= 1.0e-4 || peak_r >= 1.0e-4;
+                                        let has_selected =
+                                            sel_peak_l >= 1.0e-4 || sel_peak_r >= 1.0e-4;
+                                        if !has_main && !has_selected {
                                             continue;
                                         }
                                         let inv_count = 1.0 / group_len as f32;
-                                        let rms = rms_sum * inv_count;
-                                        let col_rgb = unpacked.blend(
-                                            low_sum * inv_count,
-                                            mid_sum * inv_count,
-                                            high_sum * inv_count,
-                                        );
-                                        let col_hsla: Hsla = rgb(col_rgb).into();
+                                        if has_main {
+                                            let rms = rms_sum * inv_count;
+                                            let col_rgb = unpacked.blend(
+                                                low_sum * inv_count,
+                                                mid_sum * inv_count,
+                                                high_sum * inv_count,
+                                            );
+                                            let col_hsla: Hsla = rgb(col_rgb).into();
 
-                                        // Outer peak envelope (L upward, R downward).
-                                        let top_extent = (peak_l.min(1.0) * half_h).max(0.75);
-                                        let bot_extent = (peak_r.min(1.0) * half_h).max(0.75);
-                                        let top_y = mid_y - top_extent;
-                                        let total_h = top_extent + bot_extent;
-                                        window.paint_quad(fill(
-                                            Bounds::new(
-                                                point(px(x), px(top_y)),
-                                                size(px(w_px), px(total_h)),
-                                            ),
-                                            col_hsla.opacity(0.56),
-                                        ));
-
-                                        // Inner RMS body for rich transient vs body contrast.
-                                        let rms_top =
-                                            (rms.min(peak_l).min(1.0) * half_h).min(top_extent);
-                                        let rms_bot =
-                                            (rms.min(peak_r).min(1.0) * half_h).min(bot_extent);
-                                        if rms_top + rms_bot > 0.75 {
+                                            // Outer peak envelope (L upward, R downward).
+                                            let top_extent = (peak_l.min(1.0) * half_h).max(0.75);
+                                            let bot_extent = (peak_r.min(1.0) * half_h).max(0.75);
+                                            let top_y = mid_y - top_extent;
+                                            let total_h = top_extent + bot_extent;
                                             window.paint_quad(fill(
                                                 Bounds::new(
-                                                    point(px(x), px(mid_y - rms_top)),
-                                                    size(px(w_px), px(rms_top + rms_bot)),
+                                                    point(px(x), px(top_y)),
+                                                    size(px(w_px), px(total_h)),
                                                 ),
-                                                col_hsla.opacity(0.95),
+                                                col_hsla.opacity(0.56),
                                             ));
+
+                                            // Inner RMS body for rich transient vs body contrast.
+                                            let rms_top =
+                                                (rms.min(peak_l).min(1.0) * half_h).min(top_extent);
+                                            let rms_bot =
+                                                (rms.min(peak_r).min(1.0) * half_h).min(bot_extent);
+                                            if rms_top + rms_bot > 0.75 {
+                                                window.paint_quad(fill(
+                                                    Bounds::new(
+                                                        point(px(x), px(mid_y - rms_top)),
+                                                        size(px(w_px), px(rms_top + rms_bot)),
+                                                    ),
+                                                    col_hsla.opacity(0.95),
+                                                ));
+                                            }
+
+                                            // Clipping caps when exceeding 0 dBFS.
+                                            if peak_l > 1.0 {
+                                                window.paint_quad(fill(
+                                                    Bounds::new(
+                                                        point(px(x), plot.top()),
+                                                        size(px(w_px), px(2.0)),
+                                                    ),
+                                                    clip_hsla,
+                                                ));
+                                            }
+                                            if peak_r > 1.0 {
+                                                window.paint_quad(fill(
+                                                    Bounds::new(
+                                                        point(px(x), plot.bottom() - px(2.0)),
+                                                        size(px(w_px), px(2.0)),
+                                                    ),
+                                                    clip_hsla,
+                                                ));
+                                            }
                                         }
 
-                                        // Clipping caps when exceeding 0 dBFS.
-                                        if peak_l > 1.0 {
+                                        // Selected track(s) dark waveform overlay.
+                                        if has_selected {
+                                            let sel_rms = sel_rms_sum * inv_count;
+                                            let sel_top = (sel_peak_l.min(1.0) * half_h).max(0.75);
+                                            let sel_bot = (sel_peak_r.min(1.0) * half_h).max(0.75);
+                                            let sel_top_y = mid_y - sel_top;
+                                            let sel_bot_y = mid_y + sel_bot;
                                             window.paint_quad(fill(
                                                 Bounds::new(
-                                                    point(px(x), plot.top()),
-                                                    size(px(w_px), px(2.0)),
+                                                    point(px(x), px(sel_top_y)),
+                                                    size(px(w_px), px(sel_top + sel_bot)),
                                                 ),
-                                                clip_hsla,
+                                                sel_outer,
                                             ));
-                                        }
-                                        if peak_r > 1.0 {
+                                            let sel_rms_top = (sel_rms.min(sel_peak_l).min(1.0)
+                                                * half_h)
+                                                .min(sel_top);
+                                            let sel_rms_bot = (sel_rms.min(sel_peak_r).min(1.0)
+                                                * half_h)
+                                                .min(sel_bot);
+                                            if sel_rms_top + sel_rms_bot > 0.75 {
+                                                window.paint_quad(fill(
+                                                    Bounds::new(
+                                                        point(px(x), px(mid_y - sel_rms_top)),
+                                                        size(
+                                                            px(w_px),
+                                                            px(sel_rms_top + sel_rms_bot),
+                                                        ),
+                                                    ),
+                                                    sel_inner,
+                                                ));
+                                            }
                                             window.paint_quad(fill(
                                                 Bounds::new(
-                                                    point(px(x), plot.bottom() - px(2.0)),
-                                                    size(px(w_px), px(2.0)),
+                                                    point(px(x), px(sel_top_y)),
+                                                    size(px(w_px), line_px),
                                                 ),
-                                                clip_hsla,
+                                                sel_edge,
+                                            ));
+                                            window.paint_quad(fill(
+                                                Bounds::new(
+                                                    point(
+                                                        px(x),
+                                                        px((sel_bot_y - edge_h).max(sel_top_y)),
+                                                    ),
+                                                    size(px(w_px), line_px),
+                                                ),
+                                                sel_edge,
                                             ));
                                         }
                                     }
                                 },
                             );
+                        }
+
+                        // Adjustable symmetric threshold reference line painted above columns.
+                        if let Some(threshold_db) = data.threshold_dbfs
+                            && let Some((raw_top_y, raw_bot_y)) = waveform_threshold_y_positions(
+                                f32::from(plot.top()),
+                                plot_h,
+                                threshold_db,
+                            )
+                        {
+                            let line_h = px(1.0);
+                            let shadow = surface_hsla.opacity(0.45);
+                            let line_color = accent_hsla.opacity(0.88);
+                            let top_y = snap_px(raw_top_y, scale);
+                            let bot_y = snap_px(raw_bot_y, scale);
+                            for y in [top_y, bot_y] {
+                                window.paint_quad(fill(
+                                    Bounds::new(
+                                        point(plot.left(), px(y + 1.0)),
+                                        size(plot.size.width, line_h),
+                                    ),
+                                    shadow,
+                                ));
+                                window.paint_quad(fill(
+                                    Bounds::new(
+                                        point(plot.left(), px(y)),
+                                        size(plot.size.width, line_h),
+                                    ),
+                                    line_color,
+                                ));
+                            }
+                            let label = format_threshold_label(threshold_db);
+                            let font = window.text_style().font();
+                            let key = LabelCacheKey {
+                                label: label.clone(),
+                                color_rgb: style.text,
+                                font: font.clone(),
+                            };
+                            let shaped = WAVEFORM_LABEL_CACHE.with(|cache| {
+                                cache.borrow_mut().get_or_insert_with(key, || {
+                                    let run = TextRun {
+                                        len: label.len(),
+                                        font,
+                                        color: text_hsla,
+                                        background_color: None,
+                                        underline: None,
+                                        strikethrough: None,
+                                    };
+                                    window.text_system().shape_line(
+                                        label.clone(),
+                                        px(8.5),
+                                        &[run],
+                                        None,
+                                    )
+                                })
+                            });
+                            let pill_w = f32::from(shaped.width) + 10.0;
+                            let pill_h = 14.0;
+                            let chip_x = f32::from(plot.right()) - pill_w - 4.0;
+                            let min_y = f32::from(plot.top()) + 2.0;
+                            let max_y = (f32::from(plot.bottom()) - pill_h - 2.0).max(min_y);
+                            let chip_y = (top_y - pill_h - 2.0).clamp(min_y, max_y);
+                            if pill_w < plot_w * 0.45 && pill_h < plot_h * 0.5 {
+                                window.paint_quad(quad(
+                                    Bounds::new(
+                                        point(px(chip_x), px(chip_y)),
+                                        size(px(pill_w), px(pill_h)),
+                                    ),
+                                    Corners::all(px(3.0)),
+                                    surface_hsla.opacity(0.82),
+                                    Edges::all(line_px),
+                                    accent_hsla.opacity(0.58),
+                                    gpui::BorderStyle::Solid,
+                                ));
+                                let _ = shaped.paint(
+                                    point(px(chip_x + 5.0), px(chip_y + 2.0)),
+                                    px(10.0),
+                                    window,
+                                    cx,
+                                );
+                            }
                         }
 
                         // Optional subtle upper-left label chip matching spectrum legend chips,
@@ -471,7 +676,7 @@ pub fn multiband_waveform(
                             let font = window.text_style().font();
                             let key = LabelCacheKey {
                                 label: label.clone(),
-                                muted_rgb: style.muted,
+                                color_rgb: style.muted,
                                 font: font.clone(),
                             };
                             let shaped = WAVEFORM_LABEL_CACHE.with(|cache| {
@@ -575,5 +780,28 @@ mod tests {
         assert_eq!(world_stride(0.5), 2);
         assert_eq!(world_stride(0.25), 4);
         assert_eq!(world_stride(0.1), 8);
+    }
+
+    #[test]
+    fn threshold_y_positions_map_dbfs_symmetrically_and_reject_invalid_inputs() {
+        let (top_0, bot_0) = waveform_threshold_y_positions(10.0, 100.0, 0.0).unwrap();
+        assert!((top_0 - 10.0).abs() < 1e-4);
+        assert!((bot_0 - 110.0).abs() < 1e-4);
+
+        // -6 dB ≈ 0.501187 linear amplitude, symmetric around mid_y = 60.0 with half_h = 50.0.
+        let (top_6, bot_6) = waveform_threshold_y_positions(10.0, 100.0, -6.0).unwrap();
+        let expected_offset = 10.0_f32.powf(-6.0 / 20.0) * 50.0;
+        assert!((top_6 - (60.0 - expected_offset)).abs() < 1e-4);
+        assert!((bot_6 - (60.0 + expected_offset)).abs() < 1e-4);
+        assert!(((top_6 + bot_6) * 0.5 - 60.0).abs() < 1e-4);
+
+        // Invalid or out-of-range inputs return None.
+        assert!(waveform_threshold_y_positions(10.0, 100.0, f32::NAN).is_none());
+        assert!(waveform_threshold_y_positions(10.0, 100.0, 1.0).is_none());
+        assert!(waveform_threshold_y_positions(10.0, 0.0, -6.0).is_none());
+
+        assert_eq!(format_threshold_label(-6.0).as_ref(), "-6 db");
+        assert_eq!(format_threshold_label(-0.0).as_ref(), "0 db");
+        assert_eq!(format_threshold_label(-6.5).as_ref(), "-6.5 db");
     }
 }

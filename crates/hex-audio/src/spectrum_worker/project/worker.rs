@@ -169,10 +169,15 @@ impl ProjectCore {
             s.generation != packet.selection.generation
                 || s.sample_rate_hz != packet.selection.sample_rate_hz
         });
+        let tracks_changed = self
+            .selection
+            .is_some_and(|s| s.tracks() != packet.selection.tracks());
         if changed || gap {
             self.clear();
             if context_changed || large_gap {
                 self.insight.reset();
+            } else if tracks_changed {
+                self.insight.clear_selected();
             }
         }
         self.sequence = Some(packet.sequence);
@@ -197,11 +202,13 @@ impl ProjectCore {
                 return;
             }
         }
-        let master_input = &packet.samples[..packet.frames];
-        if !self
-            .insight
-            .ingest(packet.selection.generation, master_input)
-        {
+        if !self.insight.ingest(
+            packet.selection.generation,
+            &packet.samples,
+            packet.selection.layer_count(),
+            packet.frames,
+            MAX_CAPTURE_FRAMES,
+        ) {
             self.clear_all();
             return;
         }
