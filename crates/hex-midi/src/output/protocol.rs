@@ -308,5 +308,24 @@ pub trait OutputBackend: Send + 'static {
         message: EncodedMidiMessage,
     ) -> Result<(), OutputSendError>;
 
+    /// Sends a contiguous burst of timestamped MIDI messages to `endpoint`.
+    ///
+    /// Backends that support native packet lists (such as CoreMIDI) override
+    /// this to coalesce the burst into a single reusable `PacketBuffer` send.
+    /// Returns the number of leading messages successfully sent on error so
+    /// the caller's active-note ledger observes only delivered messages.
+    fn send_batch(
+        &mut self,
+        endpoint: &mut Self::Endpoint,
+        messages: &[(u64, EncodedMidiMessage)],
+    ) -> Result<(), (usize, OutputSendError)> {
+        for (index, &(timestamp_ns, message)) in messages.iter().enumerate() {
+            if let Err(error) = self.send(endpoint, timestamp_ns, message) {
+                return Err((index, error));
+            }
+        }
+        Ok(())
+    }
+
     fn close(&mut self, endpoint: Self::Endpoint);
 }

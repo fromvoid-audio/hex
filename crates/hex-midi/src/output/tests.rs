@@ -985,7 +985,7 @@ fn output_producer_is_send_and_not_sync_and_never_unparks_or_drops_final_ring() 
         OutputEnqueueResult::Queued
     );
     std::thread::sleep(Duration::from_millis(5));
-    wake.parked.store(true, std::sync::atomic::Ordering::SeqCst);
+    wake.set_parked(true);
     assert_eq!(
         producer.try_send(
             1,
@@ -1001,19 +1001,18 @@ fn output_producer_is_send_and_not_sync_and_never_unparks_or_drops_final_ring() 
         OutputEnqueueResult::Queued
     );
     assert!(
-        wake.parked.load(std::sync::atomic::Ordering::SeqCst),
-        "try_send must not invoke OutputWake::unpark_if_parked on the audio thread"
+        wake.is_parked(),
+        "try_send must not invoke WorkerWake::unpark_if_parked on the audio thread"
     );
     assert_eq!(
         producer.request_stop(1),
         OutputEnqueueResult::QueuedPriority
     );
     assert!(
-        wake.parked.load(std::sync::atomic::Ordering::SeqCst),
-        "request_stop must not invoke OutputWake::unpark_if_parked on the audio thread"
+        wake.is_parked(),
+        "request_stop must not invoke WorkerWake::unpark_if_parked on the audio thread"
     );
-    wake.parked
-        .store(false, std::sync::atomic::Ordering::SeqCst);
+    wake.set_parked(false);
     fixture.set_paused(false);
 
     // Control retains final drop custody of SharedOutputHandoff: returning or
@@ -1158,4 +1157,190 @@ fn idle_worker_control_commands_never_stall_for_idle_timeout() {
         elapsed < Duration::from_millis(400),
         "idle command round-trips stalled (possible lost wake): {elapsed:?}"
     );
+}
+
+#[test]
+fn output_worker_skips_presence_queries_during_bursts_and_coalesces_batches() {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    struct BatchingState {
+        ports: Vec<OutputPort>,
+        paused: bool,
+        batch_sizes: Vec<usize>,
+        sent_bytes: Vec<Vec<u8>>,
+        notifier: Option<Arc<dyn Fn() + Send + Sync>>,
+    }
+
+    struct BatchingBackend {
+        inner: Arc<(Mutex<BatchingState>, Condvar)>,
+        presence_checks: Arc<AtomicUsize>,
+        present: Arc<AtomicBool>,
+    }
+
+    impl OutputBackend for BatchingBackend {
+        type Endpoint = u32;
+
+        fn install_setup_notifier(&mut self, notify: Arc<dyn Fn() + Send + Sync>) {
+            self.inner.0.lock().unwrap().notifier = Some(notify);
+        }
+
+        fn discover(&mut self) -> Result<Vec<OutputPort>, String> {
+            Ok(self.inner.0.lock().unwrap().ports.clone())
+        }
+
+        fn connect(&mut self, port: &OutputPort) -> Result<Self::Endpoint, String> {
+            Ok(port.id)
+        }
+
+        fn is_present(&mut self, _endpoint: &Self::Endpoint) -> bool {
+            self.presence_checks.fetch_add(1, Ordering::SeqCst);
+            self.present.load(Ordering::SeqCst)
+        }
+
+        fn send(
+            &mut self,
+            _endpoint: &mut Self::Endpoint,
+            _timestamp_ns: u64,
+            _message: EncodedMidiMessage,
+        ) -> Result<(), OutputSendError> {
+            panic!("worker must use send_batch rather than single-message send");
+        }
+
+        fn send_batch(
+            &mut self,
+            _endpoint: &mut Self::Endpoint,
+            messages: &[(u64, EncodedMidiMessage)],
+        ) -> Result<(), (usize, OutputSendError)> {
+            let mut state = self.inner.0.lock().unwrap();
+            while state.paused {
+                let (next, _) = self
+                    .inner
+                    .1
+                    .wait_timeout(state, Duration::from_millis(5))
+                    .unwrap();
+                state = next;
+            }
+            state.batch_sizes.push(messages.len());
+            for &(_, message) in messages {
+                state.sent_bytes.push(message.as_slice().to_vec());
+            }
+            self.inner.1.notify_all();
+            Ok(())
+        }
+
+        fn close(&mut self, _endpoint: Self::Endpoint) {}
+    }
+
+    let inner = Arc::new((
+        Mutex::new(BatchingState {
+            ports: vec![port(1, "batched synth")],
+            paused: false,
+            batch_sizes: Vec::new(),
+            sent_bytes: Vec::new(),
+            notifier: None,
+        }),
+        Condvar::new(),
+    ));
+    let presence_checks = Arc::new(AtomicUsize::new(0));
+    let present = Arc::new(AtomicBool::new(true));
+
+    let mut worker = OutputWorker::start_with_backend(BatchingBackend {
+        inner: Arc::clone(&inner),
+        presence_checks: Arc::clone(&presence_checks),
+        present: Arc::clone(&present),
+    })
+    .unwrap();
+    let handle = worker.handle();
+    let mut producer = worker.take_producer().unwrap();
+
+    handle
+        .send(OutputCommand::Connect {
+            activation: 1,
+            port: port(1, "batched synth"),
+        })
+        .unwrap();
+    assert!(matches!(
+        next_event(&handle),
+        OutputEvent::Connection {
+            activation: 1,
+            result: Ok(OutputConnectionState::Connected(_)),
+        }
+    ));
+
+    // Pause on the first message so a 16-message burst accumulates in the ring.
+    inner.0.lock().unwrap().paused = true;
+    assert_eq!(
+        producer.try_send(
+            1,
+            TimestampedOutputMessage {
+                timestamp_ns: 100,
+                message: OutputMessage::NoteOn {
+                    channel: 0,
+                    pitch: 60,
+                    velocity: 100,
+                },
+            },
+        ),
+        OutputEnqueueResult::Queued
+    );
+    std::thread::sleep(Duration::from_millis(5));
+    for i in 0..16_u8 {
+        assert_eq!(
+            producer.try_send(
+                1,
+                TimestampedOutputMessage {
+                    timestamp_ns: 200 + u64::from(i) * 10,
+                    message: OutputMessage::ControlChange {
+                        channel: 0,
+                        cc: 1,
+                        value: i,
+                    },
+                },
+            ),
+            OutputEnqueueResult::Queued
+        );
+    }
+    {
+        let mut state = inner.0.lock().unwrap();
+        state.paused = false;
+        inner.1.notify_all();
+    }
+
+    // Wait for all 17 messages to land.
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    {
+        let mut state = inner.0.lock().unwrap();
+        while state.sent_bytes.len() < 17 {
+            let rem = deadline.saturating_duration_since(std::time::Instant::now());
+            assert!(!rem.is_zero(), "timed out waiting for batched messages");
+            let (next, _) = inner.1.wait_timeout(state, rem).unwrap();
+            state = next;
+        }
+        assert!(
+            state.batch_sizes.contains(&16),
+            "expected 16-message burst to coalesce into a single send_batch call, got {:?}",
+            state.batch_sizes
+        );
+    }
+
+    // Without a CoreMIDI setup notification (and well within the 1s fallback),
+    // is_present() must NOT have been called on every burst iteration.
+    assert_eq!(
+        presence_checks.load(Ordering::SeqCst),
+        0,
+        "is_present must not run per burst when setup_changed is false"
+    );
+
+    // Firing the setup notifier immediately triggers is_present() and detects removal.
+    present.store(false, Ordering::SeqCst);
+    let notifier = inner.0.lock().unwrap().notifier.clone().unwrap();
+    notifier();
+    assert!(matches!(
+        next_event(&handle),
+        OutputEvent::Connection {
+            activation: 1,
+            result: Err(_),
+        }
+    ));
+    assert!(presence_checks.load(Ordering::SeqCst) >= 1);
 }
