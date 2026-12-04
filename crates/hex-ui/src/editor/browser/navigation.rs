@@ -365,12 +365,16 @@ impl EditorView {
     }
 
     pub(super) fn project_sample_current(&self, key: &BrowserItemKey) -> bool {
-        matches!(key, BrowserItemKey::ProjectSample(generation, revision, _)
-            if *generation == self.project_generation
-                && self.state.as_ref().is_some_and(|state| *revision == state.revision))
-            && self.browser.section == BrowserSection::ProjectSamples
+        let BrowserItemKey::ProjectSample(generation, revision, asset) = key else {
+            return false;
+        };
+        self.browser.section == BrowserSection::ProjectSamples
             && self.browser.results_focused
             && self.browser.project_sample_selection.as_ref() == Some(key)
+            && *generation == self.project_generation
+            && self.state.as_ref().is_some_and(|state| {
+                *revision == state.revision && self.browser_project_sample_importable(state, *asset)
+            })
     }
 
     pub(super) fn project_sample_waveform(
