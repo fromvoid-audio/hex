@@ -334,28 +334,89 @@ fn project_sample_history_resolves_asset_identity_after_rows_move(cx: &mut TestA
 }
 
 #[gpui::test]
-fn project_sample_rows_recheck_a_replaced_snapshot_at_the_same_revision(cx: &mut TestAppContext) {
-    use crate::editor::rendered_test_fixture::{audio_project, editor_window};
-    let (project, _, _, _) = audio_project();
-    let id = project.assets().next().unwrap().id();
-    let offline = project.clone().with_offline_assets([id]).unwrap();
-    let (_, editor) = editor_window(cx, project, Arc::default());
-    let (_, alternate) = editor_window(cx, offline, Arc::default());
-    let replacement = alternate.read_with(cx, |view, _| view.state.clone().unwrap());
-    editor.update(cx, |view, cx| {
-        view.select_browser_source(BrowserSection::ProjectSamples, cx);
-        let selected = view.browser_item_at(0, cx).unwrap();
-        let initial = view.state.clone().unwrap();
+fn project_sample_rows_and_audition_recheck_a_replaced_snapshot_at_the_same_revision(
+    cx: &mut TestAppContext,
+) {
+    use crate::editor::device_panel::tests::receive_service_event;
+    use crate::editor::rendered_test_fixture::editor_window;
+
+    let _serial = hex_audio::worker_fixture::serial_output();
+    let (mut output, mut backend) =
+        hex_audio::worker_fixture::open_after_retirement(48_000, false).unwrap();
+    let directory = PreferencesTestDirectory::new();
+    let path = directory.0.join("online.wav");
+    std::fs::write(&path, mono_pcm_wav(24)).unwrap();
+    let service = Service::new(48_000, 8, 128).unwrap();
+    receive_service_event(&service);
+    service.submit(Request::Import(path)).unwrap();
+    let imported = receive_service_event(&service);
+    assert!(imported.error.is_none(), "{:?}", imported.error);
+    let initial = imported.state;
+    let id = initial.project.assets().next().unwrap().id();
+    let offline = (*initial.project)
+        .clone()
+        .with_offline_assets([id])
+        .unwrap();
+    let (_, editor) = editor_window(cx, offline, Arc::default());
+    let (selected, replacement) = editor.update(cx, |view, cx| {
+        let replacement = view.state.replace(Arc::clone(&initial)).unwrap();
         assert_eq!(initial.revision, replacement.revision);
         assert!(replacement.project.asset_offline(id));
+        view.audio = Some(crate::editor_backend::EditorAudio {
+            control: output.take_client().unwrap(),
+            sample_rate: 48_000,
+            label: "test output".into(),
+            spectrum_error: None,
+            mode: hex_session::DocumentAudioMode::Resident,
+        });
+        view.select_browser_source(BrowserSection::ProjectSamples, cx);
+        let selected = view.browser_item_at(0, cx).unwrap();
+        view.browser.auto_audition = true;
+        view.browser.results_focused = true;
+        view.select_project_sample(Some(selected.clone()), cx);
         assert!(view.browser_project_sample_importable(&initial, id));
         assert!(!view.browser_project_sample_importable(&replacement, id));
+        (selected, replacement)
+    });
+    cx.run_until_parked();
+    let mut frames = [[0.0; 2]; 2];
+    backend.render(&mut frames).unwrap();
+    assert_eq!(frames, [[4_000.0 / 32_768.0; 2]; 2]);
+    editor.update(cx, |view, cx| {
+        view.poll_browser_sample_playback();
+        assert_eq!(
+            view.browser.playback_phase,
+            hex_audio::sample_preview::Phase::Playing
+        );
         view.state = Some(replacement);
         assert!(view.browser_item_at(0, cx).is_none());
         assert_eq!(view.browser_history_index(&selected, cx), None);
-        view.state = Some(initial);
-        assert_eq!(view.browser_item_at(0, cx), Some(selected));
+        view.poll_browser_sample_playback();
     });
+    backend.render(&mut frames).unwrap();
+    assert_eq!(frames, [[0.0; 2]; 2], "offline source continued playing");
+    editor.update(cx, |view, cx| {
+        let offline = view.state.replace(initial);
+        assert_eq!(view.browser_item_at(0, cx).as_ref(), Some(&selected));
+        view.play_browser_project_sample_from(&selected, 0.0, cx);
+        assert_eq!(
+            view.browser.playback_phase,
+            hex_audio::sample_preview::Phase::Preparing
+        );
+        // Replace the source before the resident preparation can publish.
+        view.state = offline;
+    });
+    cx.run_until_parked();
+    backend.render(&mut frames).unwrap();
+    editor.update(cx, |view, _| {
+        assert!(view.browser.playback_output.is_none());
+        view.audio.take().unwrap().control.close();
+    });
+    backend.close();
+    assert_eq!(
+        frames, [[0.0; 2]; 2],
+        "late preparation replayed offline audio"
+    );
 }
 
 #[gpui::test]
