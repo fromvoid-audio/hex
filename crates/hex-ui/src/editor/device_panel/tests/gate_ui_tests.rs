@@ -78,6 +78,19 @@ fn gate_compact_panel_fits_track_and_return_and_keeps_edits_undoable(cx: &mut Te
             assert!(control.origin.x + control.size.width <= body.origin.x + body.size.width);
             assert!(control.origin.y + control.size.height <= body.origin.y + body.size.height);
         }
+        let sidechain_row = visual
+            .debug_bounds(Box::leak(
+                format!("gate-sidechain-row-{}", device.value()).into_boxed_str(),
+            ))
+            .expect("gate sidechain selector row driven by typed port capabilities");
+        assert!(sidechain_row.origin.x >= body.origin.x);
+        assert!(sidechain_row.origin.y >= body.origin.y);
+        assert!(
+            sidechain_row.origin.x + sidechain_row.size.width <= body.origin.x + body.size.width
+        );
+        assert!(
+            sidechain_row.origin.y + sidechain_row.size.height <= body.origin.y + body.size.height
+        );
         (frame, body)
     };
     let (track_frame, _) = assert_gate_bounds(&mut visual, device);

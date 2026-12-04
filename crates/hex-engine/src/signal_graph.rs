@@ -7,7 +7,9 @@ mod hosted_instrument_move;
 pub(crate) mod hosted_track_effect_move;
 mod latency_observation;
 mod legacy;
+mod port_graph;
 mod prepare;
+pub use port_graph::validate_project_device_port_graph;
 #[cfg(feature = "instrument-test-support")]
 mod printed_branch_probe;
 mod runtime;

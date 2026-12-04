@@ -93,6 +93,11 @@ fn exercise(
                     type_id: fixture_type,
                     name: "mixed row fixture".into(),
                     parameters: parameters(),
+                    ports: hex_lattice_contract::STEREO_AUDIO_EFFECT_PORTS,
+                    port_capabilities: hex_lattice_contract::DevicePortCapabilities::from_ports(
+                        hex_lattice_contract::STEREO_AUDIO_EFFECT_PORTS,
+                    )
+                    .unwrap(),
                 }),
             ),
         );

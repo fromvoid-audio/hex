@@ -573,6 +573,11 @@ mod tests {
             type_id,
             name: String::new(),
             parameters: &[],
+            ports: hex_lattice_contract::STEREO_AUDIO_EFFECT_PORTS,
+            port_capabilities: hex_lattice_contract::DevicePortCapabilities::from_ports(
+                hex_lattice_contract::STEREO_AUDIO_EFFECT_PORTS,
+            )
+            .unwrap(),
         };
         let catalog = [
             (NativeDeviceClass::Instrument, entry(id)),

@@ -494,6 +494,20 @@ impl SignalGraph {
             .try_reserve_exact(canonical.sidechains().len())
             .map_err(|_| Invalid("could not reserve compressor sidechains"))?;
         for route in canonical.sidechains() {
+            let destination_device = canonical
+                .device(route.device)
+                .ok_or(Invalid("sidechain destination device is missing"))?;
+            if destination_device.state().type_id() != hex_lattice_contract::VST3_DEVICE_TYPE_ID {
+                let capabilities = crate::native_device_port_capabilities_for_class(
+                    crate::NativeDeviceClass::Effect,
+                    destination_device.state().type_id(),
+                )?;
+                if !capabilities.has_sidechain_input() {
+                    return Err(Invalid(
+                        "sidechain destination device has no sidechain input port",
+                    ));
+                }
+            }
             let source_track = tracks
                 .iter()
                 .position(|track| track.id == Some(route.source))
