@@ -280,6 +280,9 @@ impl EditorView {
     }
     pub(in crate::editor) fn apply_plugin_catalog(&mut self, catalog: Catalog, cx: &App) {
         let selected = match self.browser.section {
+            // A collapsed random pick owns the sample. Its highlighted folder
+            // is only a navigation anchor and is unaffected by plug-in metadata.
+            BrowserSection::All if self.browser.random_context_sample.is_some() => None,
             BrowserSection::All | BrowserSection::Plugins => self.browser_selected_item(cx),
             // Collection files and devices precede plug-ins, so only a selected
             // plug-in can move when the catalog changes.
