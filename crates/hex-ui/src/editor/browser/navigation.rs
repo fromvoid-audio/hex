@@ -518,15 +518,22 @@ impl EditorView {
 
     pub(super) fn painted_browser_file_index(
         &self,
+        painted_index: usize,
         path: &std::path::Path,
         kind: EntryKind,
         cx: &App,
     ) -> Option<usize> {
         let files = self.browser_visible_entries(cx);
-        let local = files
-            .iter()
-            .position(|entry| entry.path == path && entry.kind == kind)?;
-        Some(self.browser_file_row_start(cx) + local)
+        let start = self.browser_file_row_start(cx);
+        let matches = |entry: &LibraryEntry| entry.path == path && entry.kind == kind;
+        if painted_index
+            .checked_sub(start)
+            .and_then(|i| files.get(i))
+            .is_some_and(matches)
+        {
+            return Some(painted_index);
+        }
+        files.iter().position(matches).map(|local| start + local)
     }
 
     pub(super) fn browser_result_count(&self, cx: &App) -> usize {
