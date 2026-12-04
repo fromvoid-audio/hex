@@ -234,7 +234,7 @@ fn sample_catalog_matches_are_offered_then_relinked_all_at_once(cx: &mut TestApp
     editor.read_with(&visual, |view, _| {
         let panel = view.settings.missing_media.as_ref().unwrap();
         let offer = panel.catalog.as_ref().unwrap();
-        assert!(offer.partial);
+        assert_eq!(offer.coverage, CatalogCoverage::Scanning);
         assert_eq!(
             offer.counts(&panel.rows),
             (0, 1),
@@ -247,10 +247,11 @@ fn sample_catalog_matches_are_offered_then_relinked_all_at_once(cx: &mut TestApp
     gate.release();
     visual.run_until_parked();
     editor.read_with(&visual, |view, _| {
-        assert!(!view.sample_catalog_snapshot().1, "scan did not settle");
+        assert_eq!(view.sample_catalog_snapshot().1, CatalogCoverage::Complete);
         let panel = view.settings.missing_media.as_ref().unwrap();
-        assert!(
-            !panel.catalog.as_ref().unwrap().partial,
+        assert_eq!(
+            panel.catalog.as_ref().unwrap().coverage,
+            CatalogCoverage::Complete,
             "settled scan left a partial relink offer"
         );
         assert_eq!(panel.rows.len(), 3);
@@ -263,6 +264,60 @@ fn sample_catalog_matches_are_offered_then_relinked_all_at_once(cx: &mut TestApp
         }
         assert_eq!(panel.catalog.as_ref().unwrap().counts(&panel.rows), (1, 1));
     });
+    // The scan reaches its depth ceiling before the second kick. Its visible
+    // names stay identical, but the single observed kick needs confirmation.
+    let top = root.join("samples/deep");
+    let mut deep = top.clone();
+    for _ in 0..hex_library::catalog::MAX_SCAN_DEPTH {
+        deep.push("d");
+    }
+    std::fs::create_dir_all(&deep).unwrap();
+    wav(&deep.join("Σkick.wav"), 64);
+    editor.update(&mut visual, |view, cx| view.start_browser_places_load(cx));
+    visual.run_until_parked();
+    editor.update(&mut visual, |view, cx| {
+        let panel = view.settings.missing_media.as_ref().unwrap();
+        assert_eq!(
+            panel.catalog.as_ref().unwrap().counts(&panel.rows),
+            (0, 2),
+            "truncated catalog offered a unique kick"
+        );
+        view.missing_media_relink_catalog(cx);
+        let panel = view.settings.missing_media.as_ref().unwrap();
+        let kick = panel
+            .rows
+            .iter()
+            .find(|row| row.media.file_name() == "Σkick.wav")
+            .unwrap();
+        let Resolution::Choices(paths) = &kick.resolution else {
+            panic!("limited scan must leave the visible kick for confirmation");
+        };
+        assert_eq!(paths.as_slice(), std::slice::from_ref(&moved_kick));
+    });
+    std::fs::rename(top, root.join("outside-catalog")).unwrap();
+    editor.update(&mut visual, |view, cx| view.start_browser_places_load(cx));
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        let panel = view.settings.missing_media.as_ref().unwrap();
+        assert_eq!(
+            panel.catalog.as_ref().unwrap().counts(&panel.rows),
+            (1, 0),
+            "complete rescan kept the kick provisional"
+        );
+    });
+    // With both files now reachable, the open panel must replace the old
+    // complete offer even though both scans ran to completion.
+    let duplicate = root.join("samples/b/Σkick.wav");
+    std::fs::copy(&moved_kick, &duplicate).unwrap();
+    editor.update(&mut visual, |view, cx| view.start_browser_places_load(cx));
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        let panel = view.settings.missing_media.as_ref().unwrap();
+        assert_eq!(panel.catalog.as_ref().unwrap().counts(&panel.rows), (0, 1));
+    });
+    std::fs::remove_file(duplicate).unwrap();
+    editor.update(&mut visual, |view, cx| view.start_browser_places_load(cx));
+    visual.run_until_parked();
     assert!(visual.debug_bounds("missing-media-overlay").is_some());
     editor.update(&mut visual, |view, cx| {
         view.missing_media_relink_catalog(cx)

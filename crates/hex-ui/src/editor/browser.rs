@@ -149,6 +149,14 @@ use geometry::browser_audio_drag_ghost_position;
 mod scan;
 use scan::{ScanCoordinator, ScanRequest};
 
+/// Completeness of the sample catalog captured by a relink worker.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum CatalogCoverage {
+    Scanning,
+    Limited,
+    Complete,
+}
+
 /// The one selected source across all picker groups during this session. `directory` is only
 /// the current bounded folder location, never another selected source.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

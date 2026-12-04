@@ -59,6 +59,8 @@ struct FolderCache {
 pub(in crate::editor::browser) struct SampleBrowser {
     pub(super) writes: super::persistence::CatalogWrites,
     pub(in crate::editor::browser) catalog: Arc<SampleCatalog>,
+    /// The last accepted scan hit a library traversal or retention limit.
+    pub(in crate::editor::browser) scan_limited: bool,
     /// Configured roots the last completed scan found missing.
     pub(in crate::editor::browser) missing_roots: BTreeSet<PathBuf>,
     /// Configured root folders denied by OS permissions in the last completed scan.
