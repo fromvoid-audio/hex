@@ -428,7 +428,7 @@ impl EditorView {
             view.invalidate_hardware_step();
             if view.cancel_loop_rail_gesture()
                 | view.cancel_locked_play_start_drag()
-                | view.cancel_focal_delete()
+                | view.cancel_focal_transient()
             {
                 cx.defer_in(window, |_, _, cx| cx.notify());
             }
@@ -461,7 +461,7 @@ impl EditorView {
             if !window.is_window_active() {
                 view.interaction.time_selection_key_held = false;
                 view.section_loop_key = Default::default();
-                let focal_delete_cancelled = view.cancel_focal_delete();
+                let focal_delete_cancelled = view.cancel_focal_transient();
                 let boundary_cancelled = device_panel::cancel_sampler_boundary(view);
                 let browser_cancelled = view.cancel_active_browser_audio_drag();
                 view.cancel_tuning_audition();
@@ -526,7 +526,7 @@ impl EditorView {
                 | view.cancel_locked_play_start_drag()
                 | view.cancel_clip_paint()
                 | view.cancel_section_pointer()
-                | view.cancel_focal_delete()
+                | view.cancel_focal_transient()
             {
                 cx.notify();
             }

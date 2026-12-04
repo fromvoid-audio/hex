@@ -772,6 +772,7 @@ pub(super) enum ActiveOverlayKind {
     SourceNaming,
     DeviceAddMenu,
     DeviceInsertConfirmation,
+    MarkTypeEditor,
     UpdatePreparing,
 }
 
@@ -810,6 +811,8 @@ impl EditorView {
             Some(ActiveOverlayKind::DeviceAddMenu)
         } else if self.device_panel.insert_confirmation.is_some() {
             Some(ActiveOverlayKind::DeviceInsertConfirmation)
+        } else if self.is_focal_mark_editor_open() {
+            Some(ActiveOverlayKind::MarkTypeEditor)
         } else if self.update_preparing() {
             Some(ActiveOverlayKind::UpdatePreparing)
         } else {

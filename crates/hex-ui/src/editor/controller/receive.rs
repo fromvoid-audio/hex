@@ -38,7 +38,6 @@ impl EditorView {
             self.track_switch_observation = None;
         }
         if event.request_complete && event.error.is_some() {
-            self.clear_focal_delete_submitted();
             self.cancel_new_preparation();
         }
         let clip_cut_completed = self.observe_clip_cuts(&event);
@@ -94,6 +93,7 @@ impl EditorView {
         self.modulation_depth_complete(&event);
         let clip_drop = self.clip_move_request_complete(&event);
         self.clip_paint_request_complete(&event);
+        self.focal_brush_request_complete(&event);
         self.truncated_import
             .observe(self.project_generation, &event);
         self.section_request_complete(&event);
@@ -130,7 +130,7 @@ impl EditorView {
         if event.project_replaced {
             self.interaction.time_selection_key_held = false;
             self.section_loop_key = Default::default();
-            self.cancel_focal_delete();
+            self.cancel_focal_on_mode_change();
             self.clear_device_confirmation_on_project_replace();
             self.device_panel.pending_plugin_effect.take();
             self.device_panel.failed_plugin_proposal.take();

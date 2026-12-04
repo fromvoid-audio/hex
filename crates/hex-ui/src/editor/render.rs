@@ -119,6 +119,8 @@ impl Render for EditorView {
             "hex_cpu_profiler"
         } else if self.settings.theme.open {
             "hex_theme_settings"
+        } else if self.is_focal_mark_editor_open() {
+            "hex_mark_editor"
         } else if self.controller_input_is_open() {
             "hex_controller_input"
         } else if self.context_menu.is_some() {
@@ -144,7 +146,7 @@ impl Render for EditorView {
         if self.has_arrangement_sections() {
             key_context.add("hex_arrangement_sections");
         }
-        if self.focal_delete.is_menu_open() {
+        if self.focal_delete.is_picker_open() {
             key_context.add("hex_mark_menu");
         }
         let root = div()
@@ -211,6 +213,7 @@ impl Render for EditorView {
             .children(self.floating_clip_drag_ghost(window.scale_factor()))
             .children(self.context_menu_overlay(window, cx))
             .children(self.focal_mark_menu_overlay(window, cx))
+            .children(self.focal_mark_editor_overlay(cx))
             .children(self.controller_input_overlay(cx))
             .children(super::theme_settings::overlay(self, cx))
             .children(self.tuning_overlay(cx))

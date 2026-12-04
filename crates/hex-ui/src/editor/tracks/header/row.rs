@@ -37,6 +37,7 @@ impl EditorView {
             .min_w_0()
             .h(px(self.track_body_height(track_id)))
             .overflow_hidden()
+            .when(self.is_mark_brush_mode(), |el| el.cursor_crosshair())
             .on_click(
                 cx.listener(move |view, event: &gpui::ClickEvent, window, cx| {
                     if let Some(position) = event.mouse_position() {
@@ -226,6 +227,9 @@ impl EditorView {
         ));
         clip_area =
             clip_area.children(self.focal_lane_overlays(state, track, viewport, scale_factor));
+        if let Some(preview) = self.focal_brush_preview_overlay(track_id, viewport, scale_factor) {
+            clip_area = clip_area.child(preview);
+        }
         if self.selected_track == Some(track_id) && self.interaction.time_selection.is_some() {
             clip_area = clip_area.child(
                 div()
