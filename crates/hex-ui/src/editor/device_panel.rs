@@ -149,7 +149,7 @@ use chain_render::*;
 use drop_targets::*;
 use state::*;
 
-pub(super) use actions::{action_button, segment_button};
+pub(super) use actions::{action_button, button_details, segment_button};
 pub(super) use chain_render::{trace_vst3_track_panel, view};
 pub(super) use state::{
     DEVICE_CHAIN_PADDING, DEVICE_FRAME_HEIGHT, DEVICE_PANEL_HEIGHT, DeviceDragSelection,
