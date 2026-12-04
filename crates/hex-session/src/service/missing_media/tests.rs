@@ -251,8 +251,11 @@ fn proposed_candidate_lists_resolve_exact_ambiguous_mismatched_and_none() {
     let renamed = files.wav("b/other.wav", 48_000, 10);
     let lists = BTreeMap::from([
         // A differently named catalog proposal is not this matcher's business.
-        (missing[0].asset, vec![renamed, kick.clone()]),
-        (missing[1].asset, snares.to_vec()),
+        (missing[0].asset, vec![renamed, kick.clone(), kick.clone()]),
+        (
+            missing[1].asset,
+            vec![snares[0].clone(), snares[0].clone(), snares[1].clone()],
+        ),
         (missing[2].asset, vec![pad]),
         (missing[3].asset, vec![files.0.join("gone/absent.wav")]),
     ]);
@@ -302,7 +305,10 @@ fn truncated_media_candidates_are_choices_even_when_one_match_is_visible() {
     let c = files.wav("c/kick.wav", 48000, 10);
     let ids = (snare.asset, kick.asset);
     let missing = [snare, kick];
-    let lists = BTreeMap::from([(ids.0, vec![a, b]), (ids.1, vec![c.clone()])]);
+    let lists = BTreeMap::from([
+        (ids.0, vec![a.clone(), a, b]),
+        (ids.1, vec![c.clone(), c.clone()]),
+    ]);
     let catalog = check_candidate_lists(&missing, &lists, 1, &AtomicBool::new(false));
     let folder = search(
         &missing,

@@ -551,7 +551,7 @@ pub fn search_folders(
 /// catalog, with the same name and frame/rate rules as [`search_folders`]. The
 /// outcome feeds the panel exactly like a folder search, so there is no second
 /// matcher. Unknown assets, and paths whose file name differs from the missing
-/// file, are ignored; at most `max_candidates` paths are checked per item.
+/// file, are ignored; at most `max_candidates` distinct paths are checked per item.
 /// `scanned` counts checked paths. Read-only.
 pub fn check_candidate_lists(
     missing: &[MissingMedia],
@@ -572,6 +572,7 @@ pub fn check_candidate_lists(
             continue;
         };
         let mut checked = Vec::new();
+        let mut seen = HashSet::new();
         for path in paths {
             if cancel.load(Ordering::Relaxed) {
                 outcome.stopped = Some(SearchStop::Cancelled);
@@ -580,6 +581,7 @@ pub fn check_candidate_lists(
             if !path
                 .file_name()
                 .is_some_and(|name| name.eq_ignore_ascii_case(wanted))
+                || !seen.insert(path.as_path())
             {
                 continue;
             }
