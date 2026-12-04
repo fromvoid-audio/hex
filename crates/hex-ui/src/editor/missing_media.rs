@@ -626,32 +626,34 @@ impl EditorView {
         let Some(panel) = self.settings.missing_media.as_ref() else {
             return;
         };
-        if (!offline && !panel.complete())
-            || panel.search.is_some()
-            || !matches!(panel.target, Target::Open { .. })
-        {
-            return;
-        }
-        let Some(panel) = self.settings.missing_media.take() else {
+        let Target::Open {
+            source,
+            mode,
+            reservation,
+        } = &panel.target
+        else {
             return;
         };
-        self.persistence.opening_project = false;
+        if (!offline && !panel.complete()) || panel.search.is_some() {
+            return;
+        }
         if panel.generation != self.project_generation
             || self
                 .state
                 .as_ref()
                 .is_none_or(|state| state.revision != panel.revision)
         {
+            self.settings.missing_media = None;
+            self.persistence.opening_project = false;
             self.error = Some("project changed · open cancelled".into());
         } else {
-            let relinks = panel.resolved();
-            if let Target::Open {
-                source,
-                mode,
-                reservation,
-            } = panel.target
-            {
-                self.begin_open_request(open_request(source, relinks, mode, reservation));
+            let request = open_request(source.clone(), panel.resolved(), *mode, *reservation);
+            if self.begin_open_request(request) {
+                self.settings.missing_media = None;
+            } else {
+                // A refused submission can release the open guard. The retained
+                // panel still owns this attempt and the user's confirmed paths.
+                self.persistence.opening_project = true;
             }
         }
         cx.notify();
