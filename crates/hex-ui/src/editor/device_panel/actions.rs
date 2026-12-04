@@ -129,6 +129,7 @@ pub(in crate::editor) fn bypass_action(
 pub(in crate::editor) fn device_actions(
     view: &EditorView,
     device: &hex_project::Device,
+    class: NativeDeviceClass,
     selected: bool,
     presets_available: bool,
     cx: &mut Context<EditorView>,
@@ -136,13 +137,7 @@ pub(in crate::editor) fn device_actions(
     let id = device.id();
     let mut actions = div().flex().flex_col().items_center().gap(px(2.0));
     if presets_available {
-        let content = crate::editor::device_preset::actions(
-            view,
-            id,
-            NativeDeviceClass::Effect,
-            selected,
-            cx,
-        );
+        let content = crate::editor::device_preset::actions(view, id, class, selected, cx);
         actions = actions.child(content);
     }
     if device.state().type_id().as_str() == Ok("hex.vst3")
@@ -152,11 +147,7 @@ pub(in crate::editor) fn device_actions(
     }
     if presets_available {
         actions = actions.child(super::device_comparison::actions(
-            view,
-            device,
-            NativeDeviceClass::Effect,
-            selected,
-            cx,
+            view, device, class, selected, cx,
         ));
     }
     actions.child(
