@@ -35,10 +35,11 @@ impl WavReaderLimits {
     }
 }
 
-/// Open, seekable metadata for a classic RIFF/WAVE source.
+/// Open, seekable source for bounded audio window reads.
 ///
 /// The reader pins an opened file descriptor, preserves the supplied path
-/// spelling, and decodes only requested windows. Length and modification-time
+/// spelling, and returns only requested windows. FLAC may need to traverse
+/// earlier encoded frames to reach a seek position. Length and modification-time
 /// checks reject ordinary mutation; they do not provide a cryptographic or
 /// atomic snapshot against same-size edits with unchanged timestamps.
 pub struct WavFrameReader {
@@ -156,7 +157,19 @@ impl WavFrameReader {
         start_frame: u64,
         output: &mut [Frame],
     ) -> Result<usize, ImportError> {
-        match self.read_frames_inner(start_frame, output) {
+        self.read_frames_into_with_cancel(start_frame, output, || false)
+    }
+
+    /// Like [`Self::read_frames_into`], but polls before each PCM chunk or FLAC
+    /// frame, including frames traversed to reach an unindexed seek position.
+    /// Cancellation clears the whole destination and permits a later retry.
+    pub fn read_frames_into_with_cancel(
+        &mut self,
+        start_frame: u64,
+        output: &mut [Frame],
+        cancelled: impl FnMut() -> bool,
+    ) -> Result<usize, ImportError> {
+        match self.read_frames_inner(start_frame, output, cancelled) {
             Ok(decoded) => {
                 if decoded < output.len() {
                     output[decoded..].fill([0.0; 2]);
@@ -192,13 +205,14 @@ impl WavFrameReader {
         &mut self,
         start_frame: u64,
         output: &mut [Frame],
+        cancelled: impl FnMut() -> bool,
     ) -> Result<usize, ImportError> {
         if output.len() > self.max_window_frames {
             return Err(ImportError::LimitExceeded("decoded window frames"));
         }
         let requested = u64::try_from(output.len())
             .map_err(|_| ImportError::Invalid("requested frame count overflow"))?;
-        let requested_end = start_frame
+        start_frame
             .checked_add(requested)
             .ok_or(ImportError::Invalid("requested frame range overflow"))?;
         if start_frame > self.layout.frames() {
@@ -214,7 +228,7 @@ impl WavFrameReader {
                 self.identity.len(),
                 start_frame,
                 output,
-                || false,
+                cancelled,
             )?,
             media::MediaLayout::Wav(wav_layout) => {
                 let format = wav_layout.format;
@@ -228,6 +242,7 @@ impl WavFrameReader {
                     start_frame,
                     requested,
                     output,
+                    cancelled,
                     |bytes, dst| wav::decode_chunk_into(bytes, format, dst),
                 )?
             }
@@ -243,12 +258,12 @@ impl WavFrameReader {
                     start_frame,
                     requested,
                     output,
+                    cancelled,
                     |bytes, dst| aiff::decode_chunk_into(bytes, format, dst),
                 )?
             }
         };
         check_metadata(&self.file, self.identity.len(), self.identity.modified())?;
-        let _ = requested_end;
         Ok(decode_count)
     }
 }
@@ -264,6 +279,7 @@ fn read_pcm_window(
     start_frame: u64,
     requested: u64,
     output: &mut [Frame],
+    mut cancelled: impl FnMut() -> bool,
     mut decode_chunk: impl FnMut(&[u8], &mut [Frame]) -> Result<(), ImportError>,
 ) -> Result<usize, ImportError> {
     let available = total_frames - start_frame;
@@ -295,6 +311,9 @@ fn read_pcm_window(
     file.seek(SeekFrom::Start(start_byte))?;
     let mut decoded = 0_usize;
     while decoded < decode_count {
+        if cancelled() {
+            return Err(ImportError::Cancelled);
+        }
         let count = (decode_count - decoded).min(frames_per_chunk);
         let byte_count = count
             .checked_mul(block_align)
@@ -622,6 +641,40 @@ mod tests {
         let mut output = [[9.0, -9.0]; 3];
         assert!(reader.read_frames_into(0, &mut output).is_err());
         assert_eq!(output, [[0.0; 2]; 3]);
+    }
+
+    #[test]
+    fn cancelled_stream_reads_clear_partial_output_and_allow_retry() {
+        let frames = 10_000;
+        let mut writer = crate::FlacStreamWriter::new(
+            std::io::Cursor::new(Vec::new()),
+            48_000,
+            2,
+            16,
+            frames as u64,
+        )
+        .unwrap();
+        writer
+            .write_stereo_frames(&vec![[100, -100]; frames])
+            .unwrap();
+        let flac = writer.finish().unwrap().0.into_inner();
+        for bytes in [wave(1, 2, 16, frames), flac] {
+            let file = TempFile::create(&bytes);
+            let mut reader = WavFrameReader::open(file.path(), WINDOW_LIMITS).unwrap();
+            let reference = reader.read_frames(0, frames).unwrap();
+            let mut output = vec![[1.0; 2]; frames];
+            let mut polls = 0;
+            let result = reader.read_frames_into_with_cancel(0, &mut output, || {
+                polls += 1;
+                polls == 2
+            });
+            assert!(
+                matches!(result, Err(ImportError::Cancelled)),
+                "cancelled window returned {result:?}"
+            );
+            assert!(output.iter().all(|frame| *frame == [0.0; 2]));
+            assert_eq!(reader.read_frames(0, frames).unwrap(), reference);
+        }
     }
 
     #[test]

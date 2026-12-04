@@ -6,9 +6,9 @@
 //!
 //! The reader pins one descriptor and retains the resampler's global phase. Each
 //! call reads at most one bounded output window and its bounded source halo;
-//! cancellation is checked before and after that work. No PCM is published to
-//! the callback here. Unix also compares the path's device and inode with the
-//! open file; metadata checks are not a fingerprint or atomic snapshot.
+//! cancellation is checked between decoder blocks and around conversion. No PCM
+//! is published to the callback here. Unix also compares the path's device and
+//! inode with the open file; metadata checks are not a fingerprint or atomic snapshot.
 use super::{BROWSER_PREVIEW_FILE_LIMIT, BROWSER_PREVIEW_FRAME_LIMIT, PreviewFailure};
 use hex_engine::Frame;
 use hex_media::{ImportError, ResamplePlan, WavFrameReader, WavReaderLimits};
@@ -125,18 +125,18 @@ impl PreviewWindowSource {
                 .map_err(|_| PreviewFailure::from_import(ImportError::AllocationFailed))?;
             self.scratch.resize(required, [0.0; 2]);
         }
+        let scratch = &mut self.scratch[..required];
+        self.reader
+            .read_frames_into_with_cancel(first, scratch, || cancel.load(Ordering::Relaxed))
+            .map_err(PreviewFailure::from_import)?;
+        check_cancel(cancel)?;
         let mut output = Vec::new();
         output
             .try_reserve_exact(count)
             .map_err(|_| PreviewFailure::from_import(ImportError::AllocationFailed))?;
         output.resize(count, [0.0; 2]);
         self.plan
-            .render_wav_window(
-                &mut self.reader,
-                start,
-                &mut output,
-                &mut self.scratch[..required],
-            )
+            .render_window(first, scratch, start, &mut output)
             .map_err(PreviewFailure::from_import)?;
         check_cancel(cancel)?;
         self.check_path()?;
