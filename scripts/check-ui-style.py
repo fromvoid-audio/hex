@@ -506,7 +506,11 @@ if '.pl(px(theme::TITLEBAR_LEADING_INSET))' not in header:
     errors.append('editor/header.rs: reserve the native-control leading inset')
 for top_row in ('editor/render.rs',):
     source = (ROOT / 'crates/hex-ui/src' / top_row).read_text()
-    if 'self.transport(window, cx)' not in source:
+    surface_source = (ROOT / 'crates/hex-ui/src/editor/surface_views.rs').read_text()
+    if 'self.transport(window, cx)' not in source and not (
+        'self.surfaces.transport.clone()' in source
+        and 'view.transport(window, cx)' in surface_source
+    ):
         errors.append(f'{top_row}: use the shared top toolbar')
 demo_toolbar = (ROOT / 'crates/hex-ui/src/layout/transport.rs').read_text()
 if '.pl(px(theme::TITLEBAR_LEADING_INSET))' not in demo_toolbar:

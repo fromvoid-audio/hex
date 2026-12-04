@@ -27,22 +27,24 @@ impl EditorView {
         let base = state.timeline_frames.saturating_add(
             u64::from(state.project.sample_rate()).saturating_mul(EXTRA_TRAILING_SECONDS),
         );
-        let authored =
-            if self.arranger_navigation.owner == Some((self.project_generation, state.revision)) {
-                self.arranger_navigation.normal
-            } else {
-                0
-            };
+        let authored = if self.timeline_nav.arranger_navigation.owner
+            == Some((self.project_generation, state.revision))
+        {
+            self.timeline_nav.arranger_navigation.normal
+        } else {
+            0
+        };
         horizon.max(base).max(authored)
     }
 
     pub(super) fn retained_navigation_horizon(&self, horizon: u64) -> u64 {
         let retained = if self
+            .timeline_nav
             .arranger_navigation
             .owner
             .is_some_and(|owner| owner.0 == self.project_generation)
         {
-            self.arranger_navigation.retained
+            self.timeline_nav.arranger_navigation.retained
         } else {
             0
         };
@@ -56,10 +58,10 @@ impl EditorView {
         resize_owns_viewport: bool,
     ) {
         let owner = (self.project_generation, state.revision);
-        if !replaced && self.arranger_navigation.owner == Some(owner) {
+        if !replaced && self.timeline_nav.arranger_navigation.owner == Some(owner) {
             return;
         }
-        let retained = self.arranger_navigation.retained;
+        let retained = self.timeline_nav.arranger_navigation.retained;
         let prior = (!replaced && !resize_owns_viewport)
             .then(|| {
                 self.state.as_ref().map(|old| {
@@ -92,7 +94,7 @@ impl EditorView {
             .max(automation_end.map_or(0, |end| {
                 end.saturating_add(rate.saturating_mul(TRAILING_SECONDS))
             }));
-        self.arranger_navigation = Extent {
+        self.timeline_nav.arranger_navigation = Extent {
             owner: Some(owner),
             normal,
             retained: if resize_owns_viewport && !replaced {
@@ -105,7 +107,7 @@ impl EditorView {
             if old_horizon != normal {
                 self.viewport = Some(visible);
             }
-            self.arranger_navigation.retained =
+            self.timeline_nav.arranger_navigation.retained =
                 old_horizon.max(visible.end().unwrap_or(old_horizon));
         }
     }
@@ -114,11 +116,11 @@ impl EditorView {
         let normal = self.state.as_ref().map_or(0, |state| {
             self.normal_navigation_horizon(state.timeline_frames)
         });
-        self.arranger_navigation.retained = viewport.end().unwrap_or(normal);
+        self.timeline_nav.arranger_navigation.retained = viewport.end().unwrap_or(normal);
         self.viewport = (viewport != Viewport::fit(normal)).then_some(viewport);
     }
 
     pub(super) fn clear_retained_navigation(&mut self) {
-        self.arranger_navigation.retained = 0;
+        self.timeline_nav.arranger_navigation.retained = 0;
     }
 }

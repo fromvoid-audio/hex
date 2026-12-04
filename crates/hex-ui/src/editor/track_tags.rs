@@ -165,8 +165,8 @@ impl EditorView {
         let Some(state) = &self.state else { return };
         let generation = self.project_generation;
         let revision = state.revision;
-        if self.track_tags.stamp != Some((generation, revision)) {
-            self.track_tags.catalog = state
+        if self.timeline_nav.track_tags.stamp != Some((generation, revision)) {
+            self.timeline_nav.track_tags.catalog = state
                 .project
                 .tracks()
                 .iter()
@@ -174,9 +174,9 @@ impl EditorView {
                 .collect::<BTreeSet<_>>()
                 .into_iter()
                 .collect();
-            self.track_tags.stamp = Some((generation, revision));
+            self.timeline_nav.track_tags.stamp = Some((generation, revision));
         }
-        let page = page.min(self.track_tags.catalog.len().saturating_sub(1) / PAGE);
+        let page = page.min(self.timeline_nav.track_tags.catalog.len().saturating_sub(1) / PAGE);
         let mut items = vec![item(
             Action::Filter {
                 generation,
@@ -185,7 +185,8 @@ impl EditorView {
             self.arrangement_focus.projection.tag_filter().is_none(),
         )];
         items.extend(
-            self.track_tags
+            self.timeline_nav
+                .track_tags
                 .catalog
                 .iter()
                 .skip(page * PAGE)
@@ -213,7 +214,7 @@ impl EditorView {
                 false,
             ));
         }
-        if (page + 1) * PAGE < self.track_tags.catalog.len() {
+        if (page + 1) * PAGE < self.timeline_nav.track_tags.catalog.len() {
             items.push(item(
                 Action::Page {
                     generation,

@@ -171,10 +171,16 @@ fn profiler_ranks_tracks_and_devices_surfaces_degraded_vst3_and_navigates_on_cli
             rate: 48_000,
         };
         let window_peak = || 12_400_u32;
-        view.cpu_meter
-            .observe_with_window_peak(Some((1, sample, 0)), Some(&window_peak), now);
-        view.cpu_meter
-            .observe_with_window_peak(Some((1, sample, 1)), Some(&window_peak), now);
+        view.diagnostics.cpu_meter.observe_with_window_peak(
+            Some((1, sample, 0)),
+            Some(&window_peak),
+            now,
+        );
+        view.diagnostics.cpu_meter.observe_with_window_peak(
+            Some((1, sample, 1)),
+            Some(&window_peak),
+            now,
+        );
         view.device_panel.degraded_plugins = DegradedDevices::with_reasons(
             vec![device.value()],
             vec![(device.value(), "plugin timed out".into())],
@@ -220,7 +226,7 @@ fn profiler_ranks_tracks_and_devices_surfaces_degraded_vst3_and_navigates_on_cli
     assert!(visual.debug_bounds("cpu-profiler-track-row-0").is_some());
     assert!(visual.debug_bounds("cpu-profiler-track-row-1").is_some());
     assert!(visual.debug_bounds("cpu-profiler-device-row-0").is_some());
-    assert!(editor.read_with(&visual, |v, _| v.cpu_meter.warning()));
+    assert!(editor.read_with(&visual, |v, _| v.diagnostics.cpu_meter.warning()));
 
     // Clicking the highest-impact track row selects `track_two` (35%) and closes the modal.
     click_selector(&mut visual, "cpu-profiler-track-row-0");
@@ -258,11 +264,11 @@ fn profiler_ranks_tracks_and_devices_surfaces_degraded_vst3_and_navigates_on_cli
 
     // Re-open and click Reset: clears warning and peak load.
     click_selector(&mut visual, "editor-cpu-meter");
-    assert!(editor.read_with(&visual, |v, _| v.cpu_meter.warning()));
+    assert!(editor.read_with(&visual, |v, _| v.diagnostics.cpu_meter.warning()));
     click_selector(&mut visual, "cpu-profiler-reset");
     editor.read_with(&visual, |view, _| {
-        assert!(!view.cpu_meter.warning());
-        assert_eq!(view.cpu_meter.peak_percent(), 0.0);
+        assert!(!view.diagnostics.cpu_meter.warning());
+        assert_eq!(view.diagnostics.cpu_meter.peak_percent(), 0.0);
     });
 }
 
@@ -356,10 +362,16 @@ fn profiler_modal_blocks_arrangement_click_through_and_preserves_reset_and_close
             rate: 48_000,
         };
         let window_peak = || 12_400_u32;
-        view.cpu_meter
-            .observe_with_window_peak(Some((1, sample, 0)), Some(&window_peak), now);
-        view.cpu_meter
-            .observe_with_window_peak(Some((1, sample, 1)), Some(&window_peak), now);
+        view.diagnostics.cpu_meter.observe_with_window_peak(
+            Some((1, sample, 0)),
+            Some(&window_peak),
+            now,
+        );
+        view.diagnostics.cpu_meter.observe_with_window_peak(
+            Some((1, sample, 1)),
+            Some(&window_peak),
+            now,
+        );
         view.interaction.edit_cursor = None;
         view.interaction.time_selection = None;
         view.selected_clip = None;
@@ -393,14 +405,14 @@ fn profiler_modal_blocks_arrangement_click_through_and_preserves_reset_and_close
     });
 
     // 1. Clicking Reset over an Arrangement lane must trigger Reset without clicking through.
-    assert!(editor.read_with(&visual, |v, _| v.cpu_meter.warning()));
+    assert!(editor.read_with(&visual, |v, _| v.diagnostics.cpu_meter.warning()));
     click_selector(&mut visual, "cpu-profiler-reset");
     editor.read_with(&visual, |view, _| {
         assert!(
-            !view.cpu_meter.warning(),
+            !view.diagnostics.cpu_meter.warning(),
             "reset button click must not be intercepted by arrangement behind modal"
         );
-        assert_eq!(view.cpu_meter.peak_percent(), 0.0);
+        assert_eq!(view.diagnostics.cpu_meter.peak_percent(), 0.0);
         assert!(
             view.interaction.edit_cursor.is_none(),
             "clicking reset must not place an arrangement edit cursor"

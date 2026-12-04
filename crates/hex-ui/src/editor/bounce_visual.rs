@@ -382,8 +382,12 @@ impl EditorView {
 
         // Compact lowercase badge anchored near the right divider (always visible regardless of horizontal scroll).
         if body_height >= 20.0 {
-            let group_rail_inset =
-                self.track_hierarchy_indent.ancestors(track_id).len() as f32 * 2.0;
+            let group_rail_inset = self
+                .timeline_nav
+                .track_hierarchy_indent
+                .ancestors(track_id)
+                .len() as f32
+                * 2.0;
             let text_color = if progress.cancelling || progress.clear_only {
                 theme::color(theme::PaletteRole::Muted)
             } else {

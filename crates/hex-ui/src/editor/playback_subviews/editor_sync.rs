@@ -93,10 +93,10 @@ impl EditorView {
         cx: &mut Context<Self>,
         notify: bool,
     ) -> bool {
-        let label = self.cpu_meter.label();
-        let description = self.cpu_meter.description();
-        let fraction = self.cpu_meter.fraction();
-        let warning = self.cpu_meter.warning();
+        let label = self.diagnostics.cpu_meter.label();
+        let description = self.diagnostics.cpu_meter.description();
+        let fraction = self.diagnostics.cpu_meter.fraction();
+        let warning = self.diagnostics.cpu_meter.warning();
         let colors = (
             theme::color(theme::PaletteRole::Primary),
             theme::color(theme::PaletteRole::Secondary),
@@ -121,7 +121,7 @@ impl EditorView {
         cx: &mut Context<Self>,
         notify: bool,
     ) -> bool {
-        let meter_input = self.output_meter_frame.map_or(
+        let meter_input = self.diagnostics.output_meter_frame.map_or(
             MeterInput::Offline,
             crate::editor::refresh::AudioFrame::meter_input,
         );

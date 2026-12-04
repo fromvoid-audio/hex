@@ -36,7 +36,7 @@ fn read_error_notice_preserves_priority_consumption_and_fresh_output(cx: &mut Te
         view.tick(cx);
         assert_eq!(view.error.as_deref(), Some(MESSAGE));
         assert_eq!(view.status, "streamed media read failed");
-        assert!(!view.stream_source_warning);
+        assert!(!view.diagnostics.stream_source_warning);
     });
     assert!(!status.stream_read_failed.load(Relaxed));
     let mut visual = VisualTestContext::from_window(handle, cx);

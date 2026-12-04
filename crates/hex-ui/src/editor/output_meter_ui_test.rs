@@ -102,7 +102,9 @@ fn output_meter_status_snapshot_reaches_actual_editor_at_minimum_size(cx: &mut T
     assert!(slot.left() >= px(0.0) && diagnostics.right() <= px(960.0));
     let bar = visual.debug_bounds("editor-status-bar").unwrap();
     assert!(slot.top() >= bar.top() - px(1.0) && slot.bottom() <= bar.bottom() + px(1.0));
-    editor.read_with(cx, |view, _| assert!(view.output_meter_frame.is_none()));
+    editor.read_with(cx, |view, _| {
+        assert!(view.diagnostics.output_meter_frame.is_none())
+    });
 
     // Actual Status-boundary fixtures, not simulated CPAL/native delivery.
     let status = Status::default();
@@ -159,7 +161,7 @@ fn output_meter_status_snapshot_reaches_actual_editor_at_minimum_size(cx: &mut T
         visual.run_until_parked();
         editor.read_with(cx, |view, _| {
             assert_eq!(
-                readout(view.output_meter_frame.unwrap().meter_input()),
+                readout(view.diagnostics.output_meter_frame.unwrap().meter_input()),
                 text
             )
         });
@@ -189,7 +191,7 @@ fn output_meter_status_snapshot_reaches_actual_editor_at_minimum_size(cx: &mut T
     editor.read_with(cx, |view, _| {
         assert_eq!(view.state().map(|state| state.revision), revision_before);
         assert_eq!(
-            readout(view.output_meter_frame.unwrap().meter_input()),
+            readout(view.diagnostics.output_meter_frame.unwrap().meter_input()),
             "last l invalid r invalid dbfs"
         );
     });
@@ -239,7 +241,9 @@ fn output_meter_status_snapshot_reaches_actual_editor_at_minimum_size(cx: &mut T
         cx.notify();
     });
     visual.run_until_parked();
-    editor.read_with(cx, |view, _| assert!(view.output_meter_frame.is_none()));
+    editor.read_with(cx, |view, _| {
+        assert!(view.diagnostics.output_meter_frame.is_none())
+    });
     assert_eq!(visual.debug_bounds("output-meter").unwrap(), slot);
 }
 
@@ -309,5 +313,7 @@ fn stream_starvation_lights_compact_disk_overload_until_hold_expires(cx: &mut Te
     assert!(redraw && lit.is_none());
     replacement.stream_starved_callbacks.fetch_add(1, Relaxed);
     assert!(observe(&replacement, 2, later).1.is_some());
-    editor.read_with(cx, |view, _| assert_eq!(view.disk_overload.count(), 10));
+    editor.read_with(cx, |view, _| {
+        assert_eq!(view.diagnostics.disk_overload.count(), 10)
+    });
 }

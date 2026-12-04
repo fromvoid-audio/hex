@@ -51,7 +51,7 @@ impl Render for EditorView {
         self.reconcile_focal_marks(window, cx);
         self.reconcile_arrangement_focus();
         if let Some(state) = &self.state {
-            self.track_hierarchy_indent.reconcile(
+            self.timeline_nav.track_hierarchy_indent.reconcile(
                 self.project_generation,
                 state.revision,
                 &state.project,
@@ -93,12 +93,10 @@ impl Render for EditorView {
         );
         self.timeline_caches.drag_layout_generation =
             self.timeline_caches.drag_layout_generation.wrapping_add(1);
-        let clip_view = self.clip_detail_view(window, cx);
+        self.surfaces.detail_plan = self.reconcile_clip_detail_layout(window, cx);
         self.reconcile_device_action_menu(window, cx);
         super::device_automation::reconcile_visible_windows(self);
-        let workspace = self.render_workspace(window, cx, clip_view);
-        self.sync_waveform_detail_windows(window, cx);
-        self.restore_clip_control_focus(window, cx);
+        let workspace = self.render_workspace(window, cx);
         let key_context = if super::device_panel::source_naming(self) {
             "hex_source_name hex_text_editing"
         } else if super::device_panel::picker_is_open(self) {
@@ -204,7 +202,7 @@ impl Render for EditorView {
         let root = Self::attach_workspace_actions(root, cx);
         let root = Self::attach_timeline_actions(root, cx);
         let root = root
-            .child(self.transport(window, cx))
+            .children([self.surfaces.transport.clone()])
             .child(workspace)
             .child(self.status_bar(cx))
             .children(self.import_progress_panel(cx))

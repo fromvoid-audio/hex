@@ -1325,7 +1325,7 @@ fn section_loop_fixture(
         pump(&editor, &mut visual);
     }
     editor.update(&mut visual, |v, cx| {
-        v.section_autoplay = false;
+        v.timeline_nav.section_autoplay = false;
         v.computer_keyboard.enabled = false;
         v.viewport = Some(super::viewport::Viewport {
             start: 0,

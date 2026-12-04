@@ -1310,7 +1310,7 @@ impl EditorView {
     }
 
     fn clear_audio_accounting(&mut self) {
-        self.output_meter_frame = None;
+        self.diagnostics.output_meter_frame = None;
         self.audio_pub.stopped_playback_restore = None;
         self.audio_pub.vst3_dsp_dirty = false;
         self.audio_pub.vst3_pause_reset_attempted = false;

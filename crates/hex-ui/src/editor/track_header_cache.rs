@@ -174,8 +174,8 @@ impl EditorView {
             && self.browser.active_audio_drag.is_none()
             && !self.arrangement_device_preview_affects(track_id)
             && !self.settings.theme.open
-            && !self.track_performance.enabled
-            && !self.show_track_latency
+            && !self.diagnostics.track_performance.enabled
+            && !self.diagnostics.show_track_latency
     }
 
     #[cfg(all(test, feature = "ui-test-support"))]
@@ -224,7 +224,7 @@ impl EditorView {
                 .remove(&track_id);
             let header_width = self.track_header_width();
             let header_height = self.track_body_height(track_id);
-            let hierarchy_indent = self.track_hierarchy_indent.pixels(track_id);
+            let hierarchy_indent = self.timeline_nav.track_hierarchy_indent.pixels(track_id);
             let focal_overlay = self.focal_header_slot_or_inline(track_id);
             let bounce_bar = self.in_place_bounce_header_bar(track, hierarchy_indent);
             return div()
@@ -249,13 +249,16 @@ impl EditorView {
             .and_then(|row| self.arrangement_track_index(row + 1))
             .and_then(|index| state.project.tracks().get(index))
             .map_or(&[][..], |next| {
-                self.track_hierarchy_indent.ancestors(next.id())
+                self.timeline_nav
+                    .track_hierarchy_indent
+                    .ancestors(next.id())
             });
         let branch_ends = |ancestor| !next_ancestors.iter().any(|(id, _)| *id == ancestor);
         let own_branch_ends = branch_ends(track_id);
         let mut ancestors_selected_mask = 0u64;
         let mut branch_ends_mask = 0u64;
         for (depth, &(ancestor, _)) in self
+            .timeline_nav
             .track_hierarchy_indent
             .ancestors(track_id)
             .iter()
@@ -283,7 +286,11 @@ impl EditorView {
             selected: self.selected_track() == Some(track_id),
             track_selected: self.track_selection.contains(track_id),
             folded: self.arrangement_focus.projection.folded(track_id),
-            hierarchy_indent: self.track_hierarchy_indent.pixels(track_id).to_bits(),
+            hierarchy_indent: self
+                .timeline_nav
+                .track_hierarchy_indent
+                .pixels(track_id)
+                .to_bits(),
             ancestors_selected_mask,
             branch_ends_mask,
             own_branch_ends,
@@ -295,7 +302,7 @@ impl EditorView {
                 .is_armed(self.project_generation, sample_source),
             resident_layout: self.audio_pub.document_audio_mode
                 == hex_session::DocumentAudioMode::Resident,
-            show_track_latency: self.show_track_latency,
+            show_track_latency: self.diagnostics.show_track_latency,
             send_menu_open: self.session_grid.send_menu_track == Some(track_id),
             io_menu_open: self
                 .track_io
@@ -359,7 +366,7 @@ impl EditorView {
                 id: track_id,
                 height: header_height,
             })]);
-        let hierarchy_indent = self.track_hierarchy_indent.pixels(track_id);
+        let hierarchy_indent = self.timeline_nav.track_hierarchy_indent.pixels(track_id);
         let bounce_bar = self.in_place_bounce_header_bar(track, hierarchy_indent);
         div()
             .relative()

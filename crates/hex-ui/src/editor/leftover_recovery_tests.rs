@@ -108,7 +108,7 @@ fn startup_offers_the_leftover_keep_leaves_it_and_recover_opens_it(cx: &mut gpui
     cx.run_until_parked();
     editor.read_with(cx, |view, _| {
         assert_eq!(view.status, "unsaved work kept for later");
-        assert!(matches!(view.leftover_recovery, State::Idle));
+        assert!(matches!(view.diagnostics.leftover_recovery, State::Idle));
     });
     assert_eq!(
         std::fs::read(&slot).unwrap(),

@@ -682,8 +682,12 @@ impl EditorView {
         let edit = section_input::EditModifiers::from(modifiers);
         let free = edit.invert_snap;
         let marker_only = edit.marker_only;
-        let launch_eligible =
-            self.section_autoplay && !double && !extend && !marker_only && !free && !modifiers.alt;
+        let launch_eligible = self.timeline_nav.section_autoplay
+            && !double
+            && !extend
+            && !marker_only
+            && !free
+            && !modifiers.alt;
         // This capture also sees clicks on track headers and the focus toggle.
         // Let their focus owners finish before reconciliation decides whether
         // to clear section selection; an armed filter retains its driving IDs.

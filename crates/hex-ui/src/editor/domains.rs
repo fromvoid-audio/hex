@@ -6,15 +6,18 @@
 //! state lives directly on [`super::device_panel::DevicePanelState`].
 
 use super::{
-    PendingSceneDuplicate, arrangement_audio_panel, audio_event_editor, changelog,
-    clip_detail_resize, clip_loop, clip_view, console_returns, detail_context, dialogs,
-    issue_report, midi_audition, midi_created_selection, midi_creation, midi_drag, midi_group_drag,
+    PendingSceneDuplicate, arrangement_audio_panel, arranger_navigation, audio_event_editor,
+    changelog, clip_detail_resize, clip_loop, clip_view, console_returns, cpu_meter,
+    detail_context, dialogs, disk_overload, group_selection, issue_report, leftover_recovery,
+    midi_audition, midi_created_selection, midi_creation, midi_drag, midi_group_drag,
     midi_loop_notes, midi_origin_view, midi_pan, midi_pending_drag,
     midi_pitch_viewport::PitchViewport, midi_pitch_zoom, midi_recording, midi_ruler, midi_scene,
     midi_selection, midi_step, midi_stroke, midi_velocity_randomize, midi_velocity_ui,
     missing_media, musical_audio_controls, playback_settings, project_directory,
-    project_rate_settings, recent_devices, recent_projects, save, session_route_view,
-    theme_settings, track_defaults, trim, tuning, update_flow, waveform_geometry,
+    project_rate_settings, recent_devices, recent_projects, refresh, save, section_launch,
+    session_route_view, tempo_input, theme_settings, track_defaults, track_hierarchy_indent,
+    track_performance, track_tags, trim, truncated_import, tuning, update_flow, waveform_geometry,
+    waveform_zoom, zoom_fit,
 };
 use gpui::{FocusHandle, Subscription};
 use hex_project::{ClipId, SceneId, TrackId};
@@ -579,4 +582,37 @@ impl Default for ArrangementInteractionState {
             suppress_cursor_click: false,
         }
     }
+}
+
+/// Diagnostics, recovery, telemetry, and performance metering state owned by [`super::EditorView`].
+#[derive(Default)]
+pub(in crate::editor) struct EditorDiagnosticsState {
+    pub(in crate::editor) track_switch_observation:
+        Option<hex_session::service::TrackSwitchViewObservation>,
+    pub(in crate::editor) transport_trace: Option<crate::diagnostics::TransportTrace>,
+    pub(in crate::editor) leftover_recovery: leftover_recovery::State,
+    pub(in crate::editor) truncated_import: truncated_import::State,
+    pub(in crate::editor) stream_source_warning: bool,
+    pub(in crate::editor) recovery_failure: Option<Arc<hex_session::service::RecoveryFailure>>,
+    pub(in crate::editor) recovery_prompt_open: bool,
+    pub(in crate::editor) output_meter_frame: Option<refresh::AudioFrame>,
+    pub(in crate::editor) disk_overload: disk_overload::DiskOverload,
+    pub(in crate::editor) show_track_latency: bool,
+    pub(in crate::editor) track_performance: track_performance::State,
+    pub(in crate::editor) cpu_meter: cpu_meter::CpuMeter,
+}
+
+/// Arrangement navigation, zoom, section-launch, hierarchy, and tempo-header state owned by [`super::EditorView`].
+#[derive(Default)]
+pub(in crate::editor) struct TimelineNavigationState {
+    pub(in crate::editor) arranger_navigation: arranger_navigation::Extent,
+    pub(in crate::editor) waveform_zoom: waveform_zoom::State,
+    pub(in crate::editor) zoom_fit: zoom_fit::State,
+    pub(in crate::editor) track_hierarchy_indent: track_hierarchy_indent::HierarchyIndent,
+    pub(in crate::editor) section_autoplay: bool,
+    pub(in crate::editor) section_loop_key: section_launch::SectionLoopKey,
+    pub(in crate::editor) section_marker_only_modifier: bool,
+    pub(in crate::editor) group_selection_history: group_selection::SelectionHistory,
+    pub(in crate::editor) track_tags: track_tags::State,
+    pub(in crate::editor) project_tempo_control: Option<tempo_input::Binding>,
 }

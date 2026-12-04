@@ -17,7 +17,7 @@
 //! `request_complete` counts, including typed gesture completions counted by the
 //! controller. Existing keyed device GestureClient acknowledgements remain their
 //! own stronger protocol; never replace those with an ordinary FIFO receipt.
-use std::num::NonZeroUsize;
+use std::{collections::BTreeMap, num::NonZeroUsize};
 
 #[derive(Debug)]
 pub struct Receipt {
@@ -85,6 +85,136 @@ impl Receipt {
             }
         }
         Disposition::Waiting
+    }
+}
+
+/// Terminal outcome emitted by [`PendingReceiptRegistry::observe`] for one key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReceiptKeyEvent<K> {
+    Terminal(K),
+    Invalidated(K),
+}
+
+/// Typed, ordered registry of in-flight pending-edit receipts keyed by edit category.
+///
+/// Consolidates receipt lifecycle transitions (enqueue, submission stamp, ordered ACK
+/// advancement, refusal retirement, abandonment cleanup, and atomic disconnect retirement)
+/// so callers never maintain scattered manual clear lists across disconnect/receive paths.
+#[derive(Debug)]
+pub struct PendingReceiptRegistry<K> {
+    entries: BTreeMap<K, Vec<Receipt>>,
+}
+
+impl<K> Default for PendingReceiptRegistry<K> {
+    fn default() -> Self {
+        Self {
+            entries: BTreeMap::new(),
+        }
+    }
+}
+
+impl<K: Copy + Ord> PendingReceiptRegistry<K> {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Register a newly queued pending edit under `key` bound to `generation`.
+    pub fn enqueue(&mut self, key: K, generation: u64) {
+        self.entries
+            .entry(key)
+            .or_default()
+            .push(Receipt::new(generation));
+    }
+
+    /// Stamp the oldest queued receipt for `key` with the resulting `pending` worker count.
+    /// Returns `false` if no queued receipt exists or `pending == 0`.
+    pub fn mark_submitted(&mut self, key: K, pending: usize) -> bool {
+        let Some(receipts) = self.entries.get_mut(&key) else {
+            return false;
+        };
+        let Some(receipt) = receipts.iter_mut().find(|receipt| receipt.is_queued()) else {
+            return false;
+        };
+        receipt.submitted(pending)
+    }
+
+    /// Advance every active receipt against one ordered session event.
+    /// Completed and invalidated receipts are removed atomically and reported in key order.
+    pub fn observe(
+        &mut self,
+        generation: u64,
+        project_replaced: bool,
+        request_complete: bool,
+    ) -> Vec<ReceiptKeyEvent<K>> {
+        let mut events = Vec::new();
+        let mut empty_keys = Vec::new();
+        for (&key, receipts) in &mut self.entries {
+            receipts.retain_mut(|receipt| {
+                match receipt.observe(generation, project_replaced, request_complete) {
+                    Disposition::Waiting => true,
+                    Disposition::Terminal => {
+                        events.push(ReceiptKeyEvent::Terminal(key));
+                        false
+                    }
+                    Disposition::Invalidated => {
+                        events.push(ReceiptKeyEvent::Invalidated(key));
+                        false
+                    }
+                }
+            });
+            if receipts.is_empty() {
+                empty_keys.push(key);
+            }
+        }
+        for key in empty_keys {
+            self.entries.remove(&key);
+        }
+        events
+    }
+
+    /// Retire all receipts registered under `key` (for example, on submission refusal).
+    pub fn retire_key(&mut self, key: K) -> bool {
+        self.entries.remove(&key).is_some()
+    }
+
+    /// Retire all submitted receipts when the worker queue is completely idle,
+    /// preserving any queued-but-unsubmitted receipts. Returns each retired key once.
+    pub fn retire_abandoned(&mut self) -> Vec<K> {
+        let mut retired = Vec::new();
+        let mut empty_keys = Vec::new();
+        for (&key, receipts) in &mut self.entries {
+            let before = receipts.len();
+            receipts.retain(|receipt| receipt.is_queued());
+            if receipts.len() != before {
+                retired.push(key);
+            }
+            if receipts.is_empty() {
+                empty_keys.push(key);
+            }
+        }
+        for key in empty_keys {
+            self.entries.remove(&key);
+        }
+        retired
+    }
+
+    /// Atomically retire every active receipt across all categories on worker disconnect.
+    pub fn retire_all_on_disconnect(&mut self) -> Vec<K> {
+        let keys: Vec<K> = self.entries.keys().copied().collect();
+        self.entries.clear();
+        keys
+    }
+
+    pub fn is_pending(&self, key: K) -> bool {
+        self.entries.get(&key).is_some_and(|list| !list.is_empty())
+    }
+
+    pub fn has_any_pending(&self) -> bool {
+        !self.entries.is_empty()
+    }
+
+    pub fn active_count(&self) -> usize {
+        self.entries.values().map(Vec::len).sum()
     }
 }
 
@@ -197,5 +327,90 @@ mod macro_variation_gesture_tests {
         let mut refused = Receipt::new(12);
         assert!(refused.submitted(1));
         assert_eq!(refused.observe(13, false, false), Disposition::Invalidated);
+    }
+}
+
+#[cfg(test)]
+mod registry_tests {
+    use super::*;
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+    enum Slot {
+        ClipMove,
+        Fade,
+        Gain,
+        TrackReorder,
+    }
+
+    #[test]
+    fn registry_tracks_staggered_delayed_acks_without_premature_release() {
+        let mut registry = PendingReceiptRegistry::new();
+        registry.enqueue(Slot::ClipMove, 4);
+        registry.enqueue(Slot::Fade, 4);
+        assert!(registry.mark_submitted(Slot::ClipMove, 1));
+        assert!(registry.mark_submitted(Slot::Fade, 2));
+        assert_eq!(registry.active_count(), 2);
+
+        // Repaint without completion keeps both previews frozen.
+        assert!(registry.observe(4, false, false).is_empty());
+        assert!(registry.is_pending(Slot::ClipMove));
+        assert!(registry.is_pending(Slot::Fade));
+
+        // First ACK retires ClipMove only; Fade remains held until its exact ACK.
+        assert_eq!(
+            registry.observe(4, false, true),
+            vec![ReceiptKeyEvent::Terminal(Slot::ClipMove)]
+        );
+        assert!(!registry.is_pending(Slot::ClipMove));
+        assert!(registry.is_pending(Slot::Fade));
+
+        // Second ACK retires Fade cleanly.
+        assert_eq!(
+            registry.observe(4, false, true),
+            vec![ReceiptKeyEvent::Terminal(Slot::Fade)]
+        );
+        assert!(!registry.has_any_pending());
+    }
+
+    #[test]
+    fn registry_retires_refusal_disconnect_abandonment_and_project_replacement_atomically() {
+        let mut registry = PendingReceiptRegistry::new();
+        registry.enqueue(Slot::ClipMove, 9);
+        registry.enqueue(Slot::Gain, 9);
+        registry.enqueue(Slot::TrackReorder, 9);
+        assert!(registry.mark_submitted(Slot::ClipMove, 2));
+        assert!(registry.mark_submitted(Slot::Gain, 3));
+        // Refusal retires only Gain; ClipMove and queued TrackReorder stay active.
+        assert!(registry.retire_key(Slot::Gain));
+        assert!(!registry.is_pending(Slot::Gain));
+        assert!(registry.is_pending(Slot::ClipMove));
+        assert!(registry.is_pending(Slot::TrackReorder));
+
+        // Abandonment retires submitted ClipMove but keeps queued TrackReorder.
+        assert_eq!(registry.retire_abandoned(), vec![Slot::ClipMove]);
+        assert!(!registry.is_pending(Slot::ClipMove));
+        assert!(registry.is_pending(Slot::TrackReorder));
+
+        // Worker disconnect retires every remaining category in one call.
+        registry.enqueue(Slot::Fade, 9);
+        assert!(registry.mark_submitted(Slot::Fade, 1));
+        assert_eq!(
+            registry.retire_all_on_disconnect(),
+            vec![Slot::Fade, Slot::TrackReorder]
+        );
+        assert!(!registry.has_any_pending());
+
+        // Project replacement invalidates both queued and submitted receipts across keys.
+        registry.enqueue(Slot::ClipMove, 9);
+        registry.enqueue(Slot::Fade, 9);
+        assert!(registry.mark_submitted(Slot::Fade, 2));
+        assert_eq!(
+            registry.observe(9, true, false),
+            vec![
+                ReceiptKeyEvent::Invalidated(Slot::ClipMove),
+                ReceiptKeyEvent::Invalidated(Slot::Fade),
+            ]
+        );
+        assert!(!registry.has_any_pending());
     }
 }

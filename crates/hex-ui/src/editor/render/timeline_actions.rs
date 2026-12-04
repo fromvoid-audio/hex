@@ -377,7 +377,8 @@ impl EditorView {
                         .interaction
                         .selection_intent_epoch
                         .is_some_and(|epoch| {
-                            view.track_clipboard_context == Some((view.project_generation, epoch))
+                            view.pending_edits.track_clipboard_context
+                                == Some((view.project_generation, epoch))
                         })
                     && !view.computer_keyboard.accepts_key("i")
                     && !window.context_stack().iter().any(|context| {

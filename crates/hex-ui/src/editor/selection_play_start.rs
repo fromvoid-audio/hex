@@ -127,7 +127,7 @@ mod tests {
             let track = view.state.as_ref().unwrap().project.tracks()[0].id();
             view.selected_clip = None;
             view.reconcile_clip_selection();
-            view.section_autoplay = false;
+            view.timeline_nav.section_autoplay = false;
             view.interaction.edit_cursor = Some(EditCursor {
                 track: Some(track),
                 frame: 73_000,
@@ -253,7 +253,7 @@ mod tests {
         let (handle, editor, ids) = fixture(cx);
         let mut visual = VisualTestContext::from_window(handle, cx);
         editor.update(&mut visual, |view, cx| {
-            view.section_autoplay = false;
+            view.timeline_nav.section_autoplay = false;
             view.test_probes.last_transport_command = None;
             cx.notify();
         });

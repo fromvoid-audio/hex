@@ -87,7 +87,7 @@ impl EditorView {
         )
         .on_action(
             cx.trace(|view, _: &super::super::ToggleTrackLatency, _, cx| {
-                view.show_track_latency = !view.show_track_latency;
+                view.diagnostics.show_track_latency = !view.diagnostics.show_track_latency;
                 cx.notify();
             }),
         )

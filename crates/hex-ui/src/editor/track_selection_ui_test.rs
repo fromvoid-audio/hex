@@ -187,14 +187,14 @@ fn consecutive_switch_views_stay_visible_through_earlier_terminal(cx: &mut TestA
         view.receive(first);
         let canonical = view.state.as_ref().unwrap().project.track(track).unwrap();
         assert!(!view.displayed_track_switches(canonical).0);
-        assert!(view.track_switch_observation.is_some());
+        assert!(view.diagnostics.track_switch_observation.is_some());
         cx.notify();
     });
     visual.run_until_parked();
     assert_eq!(visual.rendered_background(selector), original);
     editor.update(&mut visual, |view, cx| {
         view.receive(second);
-        assert!(view.track_switch_observation.is_none());
+        assert!(view.diagnostics.track_switch_observation.is_none());
         cx.notify();
     });
 }
@@ -867,7 +867,7 @@ fn track_switch_clicks_paint_before_the_terminal_and_solo_preserves_selection(
     flush(&editor, cx);
     check([true, false, true], cx);
     editor.read_with(cx, |view, _| {
-        assert!(view.track_switch_observation.is_none())
+        assert!(view.diagnostics.track_switch_observation.is_none())
     });
     editor.read_with(cx, |view, _| {
         assert_eq!(view.state.as_ref().unwrap().revision, revision + 1)
@@ -941,7 +941,7 @@ fn track_switch_clicks_paint_before_the_terminal_and_solo_preserves_selection(
         visual.run_until_parked();
         assert_eq!(visual.rendered_background(selector), Some(after));
         editor.read_with(&visual, |view, _| {
-            assert!(view.track_switch_observation.is_none())
+            assert!(view.diagnostics.track_switch_observation.is_none())
         });
     }
     // Repaint a real value transition after disabling the optional observer.

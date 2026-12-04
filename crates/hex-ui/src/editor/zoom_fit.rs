@@ -126,7 +126,7 @@ impl EditorView {
             pitch: self.midi_editor.piano_pitch,
             note_fit: self.midi_editor.piano_pitch_note_fit,
         };
-        self.zoom_fit.midi = Some(((self.project_generation, clip), current));
+        self.timeline_nav.zoom_fit.midi = Some(((self.project_generation, clip), current));
     }
     /// Manual fit calculation; the caller owns when to retain back state.
     pub(super) fn fit_midi_interval(&mut self, range: (u64, u64), remember: bool) -> bool {
@@ -160,19 +160,20 @@ impl EditorView {
     }
     pub(super) fn reconcile_zoom_fit(&mut self) {
         if self
+            .timeline_nav
             .zoom_fit
             .arrange
             .as_ref()
             .is_some_and(|prior| prior.generation != self.project_generation)
         {
-            self.zoom_fit.arrange = None;
+            self.timeline_nav.zoom_fit.arrange = None;
         }
-        if self.zoom_fit.midi.is_some_and(|(owner, _)| {
+        if self.timeline_nav.zoom_fit.midi.is_some_and(|(owner, _)| {
             owner.0 != self.project_generation
                 || self.detail_clip_id() != Some(owner.1)
                 || self.midi_clip().is_none()
         }) {
-            self.zoom_fit.midi = None;
+            self.timeline_nav.zoom_fit.midi = None;
         }
     }
     pub(super) fn zoom_fit_toggle_key(&mut self, window: &Window, cx: &Context<Self>) -> bool {
@@ -217,11 +218,12 @@ impl EditorView {
     fn zoom_back_available(&self, target: Target) -> bool {
         match target {
             Target::Arrange => self
+                .timeline_nav
                 .zoom_fit
                 .arrange
                 .as_ref()
                 .is_some_and(|prior| prior.generation == self.project_generation),
-            Target::Midi => self.zoom_fit.midi.is_some_and(|(owner, _)| {
+            Target::Midi => self.timeline_nav.zoom_fit.midi.is_some_and(|(owner, _)| {
                 owner.0 == self.project_generation && self.detail_clip_id() == Some(owner.1)
             }),
             Target::Audio => self.event_zoom_back_available(),
@@ -243,7 +245,7 @@ impl EditorView {
                 return false;
             };
             let next = if back {
-                let Some((owner, prior)) = self.zoom_fit.midi.take() else {
+                let Some((owner, prior)) = self.timeline_nav.zoom_fit.midi.take() else {
                     return false;
                 };
                 if owner != (self.project_generation, clip) {
@@ -283,7 +285,7 @@ impl EditorView {
             self.normal_navigation_horizon(state.timeline_frames)
         };
         let next = if back {
-            let Some(prior) = self.zoom_fit.arrange.take() else {
+            let Some(prior) = self.timeline_nav.zoom_fit.arrange.take() else {
                 return false;
             };
             if prior.generation != self.project_generation {
@@ -397,7 +399,7 @@ impl EditorView {
             if same_horizontal && !changed_vertical {
                 return false;
             }
-            self.zoom_fit.arrange = Some(ArrangeFit {
+            self.timeline_nav.zoom_fit.arrange = Some(ArrangeFit {
                 generation: self.project_generation,
                 viewport: Some(current),
                 vertical,

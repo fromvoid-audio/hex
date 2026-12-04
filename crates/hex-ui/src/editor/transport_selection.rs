@@ -282,6 +282,7 @@ impl EditorView {
             return false;
         };
         let predecessor = self
+            .diagnostics
             .track_switch_observation
             .as_ref()
             .filter(|old| old.project_generation == self.project_generation)
@@ -296,18 +297,20 @@ impl EditorView {
         }
         if installed < view.first_previous_revision
             && let Some(previous) = self
+                .diagnostics
                 .track_switch_observation
                 .as_ref()
                 .filter(|old| old.project_generation == self.project_generation)
         {
             view.first_previous_revision = previous.first_previous_revision;
         }
-        self.track_switch_observation = Some(view);
+        self.diagnostics.track_switch_observation = Some(view);
         true
     }
 
     pub(super) fn observed_track_switches(&self, track: TrackId) -> Option<(u64, (bool, bool))> {
-        self.track_switch_observation
+        self.diagnostics
+            .track_switch_observation
             .as_ref()
             .filter(|view| {
                 view.project_generation == self.project_generation
@@ -571,7 +574,7 @@ impl EditorView {
             return;
         }
         self.midi_editor.piano_view_clip = None;
-        self.zoom_fit.clear_clip();
+        self.timeline_nav.zoom_fit.clear_clip();
         self.audio_detail.event.clear_fit_back();
         self.midi_editor.creation = None;
         self.midi_editor.note_gesture = None;

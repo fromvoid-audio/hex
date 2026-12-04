@@ -1,7 +1,7 @@
 //! Workspace panel composition and navigation preserve local control ownership.
 use super::{EditorMode, EditorView};
 use crate::theme;
-use gpui::{Context, Div, KeyDownEvent, Modifiers, MouseUpEvent, Window, div, prelude::*, px, rgb};
+use gpui::{Context, Div, KeyDownEvent, Modifiers, Window, div, prelude::*, px, rgb};
 use hex_widgets::{SplitterAxis, SplitterHandleConfig, SplitterInput};
 
 pub(super) const PANEL_GUTTER: f32 = 3.0;
@@ -52,31 +52,17 @@ impl EditorView {
             }
     }
 
-    pub(super) fn render_workspace(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-        clip_view: Div,
-    ) -> Div {
+    pub(super) fn render_workspace(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let chrome = self.project_spectrum_chrome(window, cx);
         let content = self.project_spectrum_panel(window, chrome, cx);
         let console = self.mode == EditorMode::Session;
-        let main = if console {
-            self.session_grid(window, cx)
-        } else {
-            self.arrangement(window, cx)
-        };
-        let main = hex_widgets::panel_frame(theme::workspace_panel_style(), main)
-            .debug_selector(|| "workspace-main-panel".into())
-            .flex_1()
-            .min_h_0();
-        let clip_view = if self.audio_detail.clip_view_open {
-            hex_widgets::panel_frame(theme::workspace_panel_style(), clip_view)
-                .debug_selector(|| "workspace-editor-panel".into())
-                .flex_shrink_0()
-        } else {
-            clip_view
-        };
+        let main = self.surfaces.timeline.clone();
+        let clip_view =
+            if self.surfaces.detail_plan.open && self.surfaces.detail_plan.device_panel_active {
+                self.surfaces.device_panel.clone().into_any_element()
+            } else {
+                self.surfaces.clip_detail.clone().into_any_element()
+            };
         let spectrum_gutter = panel_gutter(
             self.project_spectrum_full_plot_visible(window, chrome)
                 .then(|| {
@@ -107,17 +93,7 @@ impl EditorView {
             .flex_1()
             .min_h_0()
             .flex()
-            .child(
-                self.browser_view(window, cx)
-                    .debug_selector(|| "resize-browser-hit-region".to_owned())
-                    .capture_any_mouse_up(cx.listener(|view, event: &MouseUpEvent, window, cx| {
-                        if view.finish_trim_pointer_release(event, true, window, cx) {
-                            cx.stop_active_drag(window);
-                            cx.set_active_drag_cursor_style(gpui::CursorStyle::Arrow, window);
-                            cx.stop_propagation();
-                        }
-                    })),
-            )
+            .children([self.surfaces.browser.clone()])
             .child(self.browser_outer_resize_gutter(window, cx))
             .child(workspace_content);
         div()

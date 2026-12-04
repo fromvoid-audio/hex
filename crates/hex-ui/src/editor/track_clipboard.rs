@@ -70,7 +70,7 @@ impl EditorView {
         action: TrackClipboardAction,
     ) {
         if self.edit_pending()
-            || self.pending_track_clipboard.is_some()
+            || self.pending_edits.pending_track_clipboard.is_some()
             || self.track_name.is_editing()
             || self.clip_name_edit.is_some()
             || self.track_reorder_active()
@@ -90,7 +90,7 @@ impl EditorView {
             self.error = Some("track clipboard canceled · project changed".into());
             return;
         }
-        self.pending_track_clipboard = Some(Pending {
+        self.pending_edits.pending_track_clipboard = Some(Pending {
             mode: self.mode,
             generation,
             revision,
@@ -103,7 +103,7 @@ impl EditorView {
             revision,
             action,
         }) {
-            self.pending_track_clipboard = None;
+            self.pending_edits.pending_track_clipboard = None;
         }
     }
     pub(super) fn track_clipboard_shortcut(
@@ -117,7 +117,8 @@ impl EditorView {
                 .interaction
                 .selection_intent_epoch
                 .is_some_and(|epoch| {
-                    self.track_clipboard_context == Some((self.project_generation, epoch))
+                    self.pending_edits.track_clipboard_context
+                        == Some((self.project_generation, epoch))
                 });
         if !self.track_header_focused(window) && !retained_context {
             return false;
@@ -145,18 +146,19 @@ impl EditorView {
         true
     }
     pub(super) fn pending_track_clipboard_matches(&self, request: &Request) -> bool {
-        self.pending_track_clipboard.as_ref().is_some_and(|p| {
+        self.pending_edits.pending_track_clipboard.as_ref().is_some_and(|p| {
             matches!(request, Request::TrackClipboard { project_generation, revision, action }
                 if p.receipt.is_queued() && *project_generation == p.generation && *revision == p.revision && *action == p.action)
         })
     }
     pub(super) fn track_clipboard_submitted(&mut self) {
-        if let Some(p) = &mut self.pending_track_clipboard {
+        if let Some(p) = &mut self.pending_edits.pending_track_clipboard {
             p.receipt.submitted(self.worker_requests_pending);
         }
     }
     pub(super) fn retire_abandoned_track_clipboard(&mut self) -> bool {
         if self
+            .pending_edits
             .pending_track_clipboard
             .as_ref()
             .is_some_and(|p| p.receipt.is_queued())
@@ -164,7 +166,7 @@ impl EditorView {
                 .queued_requests()
                 .any(|r| self.pending_track_clipboard_matches(r))
         {
-            return self.pending_track_clipboard.take().is_some();
+            return self.pending_edits.pending_track_clipboard.take().is_some();
         }
         false
     }
@@ -172,20 +174,25 @@ impl EditorView {
         &mut self,
         event: &mut Event,
     ) -> Option<Completion> {
-        let disposition = self.pending_track_clipboard.as_mut()?.receipt.observe(
-            self.project_generation,
-            event.project_replaced,
-            event.request_complete,
-        );
+        let disposition = self
+            .pending_edits
+            .pending_track_clipboard
+            .as_mut()?
+            .receipt
+            .observe(
+                self.project_generation,
+                event.project_replaced,
+                event.request_complete,
+            );
         match disposition {
             Disposition::Waiting => None,
             Disposition::Invalidated => {
-                self.pending_track_clipboard = None;
+                self.pending_edits.pending_track_clipboard = None;
                 None
             }
             Disposition::Terminal => Some(Completion {
                 clean: event.error.is_none(),
-                pending: self.pending_track_clipboard.take()?,
+                pending: self.pending_edits.pending_track_clipboard.take()?,
                 created: event.created.take(),
                 revision: event.state.revision,
             }),
@@ -217,7 +224,7 @@ impl EditorView {
             || (matches!(completion.created, Some(Created::None))
                 && matches!(p.action, TrackClipboardAction::Cut(_)))
         {
-            self.track_clipboard_context = p.epoch.map(|epoch| (p.generation, epoch));
+            self.pending_edits.track_clipboard_context = p.epoch.map(|epoch| (p.generation, epoch));
         }
         let Some(Created::Tracks { first, last }) = completion.created else {
             return;

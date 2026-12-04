@@ -686,7 +686,7 @@ impl EditorView {
         self.edit_blocked_outside_request_queue()
             || !self.pending_requests.is_empty()
             || self.track_reorder_active()
-            || self.pending_track_clipboard.is_some()
+            || self.pending_edits.pending_track_clipboard.is_some()
             || self.gain_lane.pending.is_some()
     }
 
@@ -695,7 +695,7 @@ impl EditorView {
         self.edit_blocked_outside_request_queue()
             || !self.pending_requests.is_empty()
             || self.track_reorder_active()
-            || self.pending_track_clipboard.is_some()
+            || self.pending_edits.pending_track_clipboard.is_some()
     }
 
     pub(super) fn midi_clip(&self) -> Option<&MidiSource> {

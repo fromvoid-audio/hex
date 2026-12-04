@@ -1691,7 +1691,8 @@ fn comparison_callback_fixture(cx: &mut TestAppContext, recovery_error: bool) {
         }
         if recovery_error {
             assert!(
-                view.recovery_failure
+                view.diagnostics
+                    .recovery_failure
                     .as_ref()
                     .unwrap()
                     .explanation
@@ -1788,7 +1789,7 @@ fn comparison_callback_fixture(cx: &mut TestAppContext, recovery_error: bool) {
         }
         view.receive(event);
         if recovery_error {
-            assert!(view.recovery_failure.as_ref().unwrap().explanation.contains("recovery directory must be a real directory"));
+            assert!(view.diagnostics.recovery_failure.as_ref().unwrap().explanation.contains("recovery directory must be a real directory"));
             assert_eq!(view.computer_keyboard.target, Some((0, next.revision, track)));
             assert!(!keyboard.is_cancelled());
             assert!(Arc::ptr_eq(next.canonical_audio_source.as_ref().unwrap(), &source));

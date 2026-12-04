@@ -285,7 +285,7 @@ impl EditorView {
             return false;
         }
         if let Some(audio) = self.audio.as_ref() {
-            if let Some(trace) = &self.transport_trace {
+            if let Some(trace) = &self.diagnostics.transport_trace {
                 trace.stop(audio);
             }
             audio.control.stop();
@@ -513,7 +513,7 @@ impl EditorView {
         };
         if self.audio_pub.pending_audio_commands.is_empty() {
             let result = self.audio.as_mut().map(|audio| {
-                if let Some(trace) = &self.transport_trace {
+                if let Some(trace) = &self.diagnostics.transport_trace {
                     trace.attempt(audio, action)
                 } else {
                     audio.control.action_with_ticket(action)
@@ -751,7 +751,7 @@ impl EditorView {
             && !restore_owns_stopped_output
             && let Some(audio) = &self.audio
         {
-            if let Some(trace) = &self.transport_trace {
+            if let Some(trace) = &self.diagnostics.transport_trace {
                 trace.stop(audio);
             }
             audio.control.stop();

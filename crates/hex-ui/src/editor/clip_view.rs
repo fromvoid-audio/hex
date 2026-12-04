@@ -258,11 +258,13 @@ impl EditorView {
         true
     }
 
-    pub(super) fn clip_detail_view(
+    /// Reconcile bottom detail/device panel height, MIDI viewport, and resize state
+    /// before child surface entities render.
+    pub(super) fn reconcile_clip_detail_layout(
         &mut self,
         window: &mut gpui::Window,
         cx: &mut Context<Self>,
-    ) -> Div {
+    ) -> super::surface_views::DetailSurfacePlan {
         self.device_panel.compressor_sidechains.clear_visible();
         self.reconcile_clip_detail_resize(window, cx);
         self.reconcile_velocity_size(window, cx);
@@ -319,27 +321,55 @@ impl EditorView {
         };
         let preferred = self.audio_detail.detail_resize.preferred(natural, minimum);
         let chrome = self.project_spectrum_chrome(window, cx);
-        self.device_panel.project_spectrum.detail_height =
-            open.then_some(if self.device_panel.active {
-                super::device_panel::DEVICE_PANEL_HEIGHT
-            } else {
-                preferred
-            });
+        let device_panel_active = self.device_panel.active;
+        self.device_panel.project_spectrum.detail_height = open.then_some(if device_panel_active {
+            super::device_panel::DEVICE_PANEL_HEIGHT
+        } else {
+            preferred
+        });
         // Below a useful content size, keep real controls/canvas intact in the
         // existing scroll viewport rather than letting intrinsic children crush tracks.
         self.audio_detail.detail_body_height = self
             .project_spectrum_detail_height(window, preferred, chrome)
             .max(minimum);
         self.reconcile_piano_pitch_zoom(window, cx);
-        let detail = if open {
-            if self.device_panel.active {
+        let has_detail = open
+            && (device_panel_active
+                || has_session_audio
+                || selected_midi
+                || (self.mode == EditorMode::Arrangement
+                    && self.detail_audio_clip_data().is_some()));
+        if !has_detail {
+            self.device_panel.project_spectrum.detail_height = None;
+            self.audio_detail.detail_body_height =
+                self.project_spectrum_detail_height(window, preferred, chrome);
+        }
+        super::surface_views::DetailSurfacePlan {
+            open,
+            device_panel_active,
+            has_session_audio,
+            selected_midi,
+            chrome,
+        }
+    }
+
+    /// Render the bottom Device Panel or Clip Detail surface inside its child GPUI entity.
+    pub(super) fn render_clip_detail_surface(
+        &mut self,
+        plan: super::surface_views::DetailSurfacePlan,
+        device_panel: bool,
+        window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let detail = if plan.open {
+            if device_panel {
                 Some(
                     super::device_panel::view(self, Some(window), cx)
                         .map(|element| div().child(element)),
                 )
-            } else if has_session_audio {
+            } else if plan.has_session_audio {
                 super::session_audio_panel::view(self, cx).map(|element| div().child(element))
-            } else if selected_midi {
+            } else if plan.selected_midi {
                 self.midi_editor(window, cx)
                     .map(|element| div().child(element))
             } else if self.mode == EditorMode::Arrangement {
@@ -351,11 +381,6 @@ impl EditorView {
         } else {
             None
         };
-        if detail.is_none() {
-            self.device_panel.project_spectrum.detail_height = None;
-            self.audio_detail.detail_body_height =
-                self.project_spectrum_detail_height(window, preferred, chrome);
-        }
         let mut panel = div()
             .w_full()
             .flex_shrink_0()
@@ -363,14 +388,14 @@ impl EditorView {
             .flex_col()
             .bg(rgb(theme::color(theme::PaletteRole::Surface)))
             .debug_selector(|| "clip-view".into());
-        if open {
+        if plan.open {
             if let Some(detail) = detail {
-                let preferred = if self.device_panel.active {
+                let preferred = if device_panel {
                     super::device_panel::DEVICE_PANEL_HEIGHT
                 } else {
                     self.audio_detail.detail_body_height
                 };
-                let height = self.project_spectrum_detail_height(window, preferred, chrome);
+                let height = self.project_spectrum_detail_height(window, preferred, plan.chrome);
                 if height < preferred {
                     panel = panel.child(
                         div()
@@ -390,7 +415,7 @@ impl EditorView {
                         .h(px(self.project_spectrum_detail_height(
                             window,
                             self.audio_detail.detail_body_height,
-                            chrome,
+                            plan.chrome,
                         )))
                         .flex_shrink_0()
                         .px(px(6.0))

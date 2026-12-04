@@ -122,8 +122,9 @@ impl EditorView {
             return false;
         };
         let projected = self.pending_console_reorder_page().or_else(|| {
-            (!self.pending_empty_tracks.is_empty() || self.proposed_plugin_track().is_some())
-                .then(|| self.session_track_page(&state.project, self.session_grid.visible_columns))
+            (!self.pending_edits.pending_empty_tracks.is_empty()
+                || self.proposed_plugin_track().is_some())
+            .then(|| self.session_track_page(&state.project, self.session_grid.visible_columns))
         });
         if let Some(page) = projected {
             return page.columns.iter().any(|column| {

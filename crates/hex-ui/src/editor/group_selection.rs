@@ -117,14 +117,15 @@ impl Selection {
 }
 impl EditorView {
     fn prepare_group_selection(&mut self, time_range: bool) {
-        self.group_selection_history.pending = Some((
+        self.timeline_nav.group_selection_history.pending = Some((
             super::pending_edit::Receipt::new(self.project_generation),
             time_range,
             Selection::capture(self),
         ));
     }
     pub(super) fn pending_group_selection_matches(&self, request: &Request) -> bool {
-        self.group_selection_history
+        self.timeline_nav
+            .group_selection_history
             .pending
             .as_ref()
             .is_some_and(|(receipt, range, _)| {
@@ -137,26 +138,27 @@ impl EditorView {
             })
     }
     pub(super) fn group_selection_submitted(&mut self) {
-        if let Some((receipt, _, _)) = &mut self.group_selection_history.pending {
+        if let Some((receipt, _, _)) = &mut self.timeline_nav.group_selection_history.pending {
             receipt.submitted(self.worker_requests_pending);
         }
     }
     pub(super) fn retire_group_selection(&mut self) {
-        self.group_selection_history.pending = None;
+        self.timeline_nav.group_selection_history.pending = None;
     }
     pub(super) fn reconcile_group_selection(&mut self, event: &hex_session::service::Event) {
         if event.project_replaced {
-            self.group_selection_history = SelectionHistory::default();
+            self.timeline_nav.group_selection_history = SelectionHistory::default();
             return;
         }
-        if let Some((receipt, _, _)) = &mut self.group_selection_history.pending {
+        if let Some((receipt, _, _)) = &mut self.timeline_nav.group_selection_history.pending {
             let disposition = receipt.observe(
                 self.project_generation,
                 event.project_replaced,
                 event.request_complete,
             );
             if disposition != super::pending_edit::Disposition::Waiting {
-                let Some((_, _, before)) = self.group_selection_history.pending.take() else {
+                let Some((_, _, before)) = self.timeline_nav.group_selection_history.pending.take()
+                else {
                     return;
                 };
                 if disposition == super::pending_edit::Disposition::Terminal
@@ -164,7 +166,7 @@ impl EditorView {
                     && let Some(hex_project::Created::Clip(result)) = event.created
                     && !before.ids.contains(&result)
                 {
-                    let receipts = &mut self.group_selection_history.receipts;
+                    let receipts = &mut self.timeline_nav.group_selection_history.receipts;
                     if receipts.len() == 128 {
                         receipts.pop_front();
                     }
@@ -180,44 +182,45 @@ impl EditorView {
             return;
         }
         let project = &event.state.project;
-        let selection =
-            self.group_selection_history
-                .receipts
-                .iter()
-                .rev()
-                .find_map(|(result, before)| {
-                    let has_clip = |project: &hex_project::Project, id| {
-                        project.clip(id).is_some() || project.midi_clip(id).is_some()
-                    };
-                    let was_present = has_clip(&old.project, *result);
-                    let present = has_clip(project, *result);
-                    if was_present
-                        && !present
-                        && self.selected_clip == Some(*result)
-                        && self.selected_clip_ids() == [*result]
-                        && self.interaction.time_selection == before.time
-                        && before.ids.iter().all(|id| has_clip(project, *id))
-                    {
-                        Some(before.clone())
-                    } else if !was_present && present && before.matches(self) {
-                        let track = project
-                            .tracks()
-                            .iter()
-                            .find(|t| {
-                                t.clips().iter().any(|c| c.id() == *result)
-                                    || t.midi_clips().iter().any(|c| c.id() == *result)
-                            })?
-                            .id();
-                        let mut after = before.clone();
-                        after.track = Some(track);
-                        after.primary = Some(*result);
-                        after.clips.only(track, *result);
-                        after.ids = vec![*result];
-                        Some(after)
-                    } else {
-                        None
-                    }
-                });
+        let selection = self
+            .timeline_nav
+            .group_selection_history
+            .receipts
+            .iter()
+            .rev()
+            .find_map(|(result, before)| {
+                let has_clip = |project: &hex_project::Project, id| {
+                    project.clip(id).is_some() || project.midi_clip(id).is_some()
+                };
+                let was_present = has_clip(&old.project, *result);
+                let present = has_clip(project, *result);
+                if was_present
+                    && !present
+                    && self.selected_clip == Some(*result)
+                    && self.selected_clip_ids() == [*result]
+                    && self.interaction.time_selection == before.time
+                    && before.ids.iter().all(|id| has_clip(project, *id))
+                {
+                    Some(before.clone())
+                } else if !was_present && present && before.matches(self) {
+                    let track = project
+                        .tracks()
+                        .iter()
+                        .find(|t| {
+                            t.clips().iter().any(|c| c.id() == *result)
+                                || t.midi_clips().iter().any(|c| c.id() == *result)
+                        })?
+                        .id();
+                    let mut after = before.clone();
+                    after.track = Some(track);
+                    after.primary = Some(*result);
+                    after.clips.only(track, *result);
+                    after.ids = vec![*result];
+                    Some(after)
+                } else {
+                    None
+                }
+            });
         if let Some(selection) = selection {
             selection.install(self);
         }

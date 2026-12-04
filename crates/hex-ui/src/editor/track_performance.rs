@@ -100,10 +100,10 @@ impl State {
 
 impl EditorView {
     pub(super) fn toggle_track_performance(&mut self) {
-        self.track_performance.enabled = !self.track_performance.enabled;
-        self.track_performance.updated = None;
-        self.track_performance.identity = None;
-        if !self.track_performance.enabled {
+        self.diagnostics.track_performance.enabled = !self.diagnostics.track_performance.enabled;
+        self.diagnostics.track_performance.updated = None;
+        self.diagnostics.track_performance.identity = None;
+        if !self.diagnostics.track_performance.enabled {
             if !self.cpu_profiler.is_open()
                 && let Some(observation) = self
                     .audio_pub
@@ -113,12 +113,14 @@ impl EditorView {
             {
                 observation.set_render_work_enabled(false);
             }
-            self.track_performance.unavailable(Availability::Waiting);
+            self.diagnostics
+                .track_performance
+                .unavailable(Availability::Waiting);
         }
     }
 
     pub(super) fn tick_track_performance(&mut self, now: Instant) -> bool {
-        let state = &mut self.track_performance;
+        let state = &mut self.diagnostics.track_performance;
         if !state.enabled {
             return false;
         }
@@ -214,9 +216,10 @@ impl EditorView {
         &self,
         owner: OutputCaptureId,
     ) -> Option<gpui::Stateful<Div>> {
-        self.track_performance
+        self.diagnostics
+            .track_performance
             .enabled
-            .then(|| render(&self.track_performance, owner, Instant::now()))
+            .then(|| render(&self.diagnostics.track_performance, owner, Instant::now()))
     }
 }
 

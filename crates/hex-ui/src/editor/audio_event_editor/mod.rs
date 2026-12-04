@@ -8,6 +8,7 @@ mod markers;
 mod navigation;
 mod paint;
 mod pending;
+pub(in crate::editor) use pending::PlacementSelection;
 mod placement;
 mod play_start;
 mod playhead;

@@ -182,9 +182,13 @@ mod ui_tests {
                 frames: 256,
                 rate: 48_000,
             };
-            view.cpu_meter.observe(Some((1, sample, 0)), now);
-            view.cpu_meter.observe(Some((1, sample, 1)), now);
-            assert!(view.cpu_meter.warning());
+            view.diagnostics
+                .cpu_meter
+                .observe(Some((1, sample, 0)), now);
+            view.diagnostics
+                .cpu_meter
+                .observe(Some((1, sample, 1)), now);
+            assert!(view.diagnostics.cpu_meter.warning());
             cx.notify();
         });
         let mut visual = VisualTestContext::from_window(handle, cx);
@@ -211,7 +215,7 @@ mod ui_tests {
         // Clicking the CPU meter opens the performance profiler while keeping
         // the overload warning visible so the user can inspect what spiked.
         assert!(visual.debug_bounds("cpu-profiler-modal").is_some());
-        assert!(editor.read_with(cx, |view, _| view.cpu_meter.warning()));
+        assert!(editor.read_with(cx, |view, _| view.diagnostics.cpu_meter.warning()));
 
         let reset = visual
             .debug_bounds("cpu-profiler-reset")
@@ -234,7 +238,7 @@ mod ui_tests {
             click_count: 1,
         });
         visual.run_until_parked();
-        assert!(!editor.read_with(cx, |view, _| view.cpu_meter.warning()));
+        assert!(!editor.read_with(cx, |view, _| view.diagnostics.cpu_meter.warning()));
     }
 
     #[gpui::test]

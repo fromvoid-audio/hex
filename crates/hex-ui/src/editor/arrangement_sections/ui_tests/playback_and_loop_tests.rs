@@ -219,7 +219,7 @@ fn shift_click_selects_section_blocks_in_header_and_body_without_time_ranges(
                 );
                 view.receive(event);
             }
-            view.section_autoplay = false;
+            view.timeline_nav.section_autoplay = false;
             cx.notify();
         });
         let mut visual = VisualTestContext::from_window(handle, cx);
@@ -242,7 +242,7 @@ fn shift_click_selects_section_blocks_in_header_and_body_without_time_ranges(
                     end_frame: 222,
                 });
             view.interaction.time_selection_project_scope = false;
-            view.section_autoplay = true;
+            view.timeline_nav.section_autoplay = true;
             view.test_probes.last_enqueued_edit = None;
             cx.notify();
         });
@@ -336,7 +336,7 @@ fn shift_click_selects_every_section_between_anchor_and_click(cx: &mut TestAppCo
             all.push(id);
             view.receive(event);
         }
-        view.section_autoplay = false;
+        view.timeline_nav.section_autoplay = false;
         cx.notify();
     });
     // Song order: intro, verse, chorus, bridge.

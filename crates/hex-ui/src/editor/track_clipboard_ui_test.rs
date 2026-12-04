@@ -946,7 +946,9 @@ fn track_clipboard_keys_stay_in_name_editor(cx: &mut TestAppContext) {
         v.simulate_keystrokes(key);
     }
     v.run_until_parked();
-    e.read_with(&v, |e, _| assert!(e.pending_track_clipboard.is_none()));
+    e.read_with(&v, |e, _| {
+        assert!(e.pending_edits.pending_track_clipboard.is_none())
+    });
     assert_eq!(
         snapshot(&v, &e),
         before,
@@ -977,7 +979,7 @@ fn track_clipboard_delayed_completion_preserves_newer_header_selection(cx: &mut 
         vec![ids[1]],
         "exact terminal cannot steal a newer selection"
     );
-    assert!(e.read_with(&v, |e, _| e.pending_track_clipboard.is_none()));
+    assert!(e.read_with(&v, |e, _| e.pending_edits.pending_track_clipboard.is_none()));
 }
 
 #[gpui::test]
@@ -993,7 +995,7 @@ fn track_clipboard_cut_all_then_paste_immediately_restores_tracks_and_keeps_clip
     assert!(snapshot(&v, &e).tracks.is_empty());
     v.simulate_keystrokes("cmd-v");
     assert!(
-        e.read_with(&v, |e, _| e.pending_track_clipboard.is_some()),
+        e.read_with(&v, |e, _| e.pending_edits.pending_track_clipboard.is_some()),
         "paste is dispatched after the focused track is removed"
     );
     receive(&mut v, &e);
@@ -1024,7 +1026,7 @@ fn track_clipboard_cut_all_then_paste_immediately_restores_tracks_and_keeps_clip
     v.simulate_keystrokes("cmd-d");
     v.run_until_parked();
     e.read_with(&v, |e, _| {
-        assert!(e.pending_track_clipboard.is_none());
+        assert!(e.pending_edits.pending_track_clipboard.is_none());
         assert_eq!(
             e.worker_requests_pending, 0,
             "a fresh empty-lane selection owns clip/time input, not track duplication"
@@ -1059,7 +1061,7 @@ fn track_clipboard_context_menu_copy_then_keyboard_paste_retains_its_input_scope
     receive(&mut v, &e);
     assert_eq!(snapshot(&v, &e), before);
     v.simulate_keystrokes("cmd-v");
-    assert!(e.read_with(&v, |e, _| e.pending_track_clipboard.is_some()));
+    assert!(e.read_with(&v, |e, _| e.pending_edits.pending_track_clipboard.is_some()));
     receive(&mut v, &e);
     e.read_with(&v, |e, _| {
         let ids = e.selected_track_ids();

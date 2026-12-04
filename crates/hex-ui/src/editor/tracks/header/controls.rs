@@ -77,7 +77,7 @@ impl EditorView {
         } else {
             (name_colors.muted, name_colors.muted_text)
         };
-        let hierarchy_indent = self.track_hierarchy_indent.pixels(track_id);
+        let hierarchy_indent = self.timeline_nav.track_hierarchy_indent.pixels(track_id);
         let is_group = track.is_group();
         let track_name_view = crate::editor::track_header::name()
             .text_color(rgb(name_text))
@@ -337,11 +337,14 @@ impl EditorView {
             .and_then(|row| self.arrangement_track_index(row + 1))
             .and_then(|index| state.project.tracks().get(index))
             .map_or(&[][..], |next| {
-                self.track_hierarchy_indent.ancestors(next.id())
+                self.timeline_nav
+                    .track_hierarchy_indent
+                    .ancestors(next.id())
             });
         let branch_ends = |ancestor| !next_ancestors.iter().any(|(id, _)| *id == ancestor);
         let own_branch_ends = branch_ends(track_id);
         let group_rails = self
+            .timeline_nav
             .track_hierarchy_indent
             .ancestors(track_id)
             .iter()

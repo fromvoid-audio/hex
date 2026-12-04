@@ -519,7 +519,7 @@ impl EditorView {
                 if self.worker_requests_pending > before_pending {
                     intent.submitted(self.worker_requests_pending);
                 }
-                self.pending_group_copy = Some(intent);
+                self.pending_edits.pending_group_copy = Some(intent);
             }
         } else {
             self.retire_pending_clip_move();

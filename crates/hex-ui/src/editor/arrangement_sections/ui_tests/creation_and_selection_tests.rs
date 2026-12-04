@@ -221,7 +221,7 @@ fn option_drag_copies_sections_with_live_modifiers_and_acknowledged_selection(
         editor.update(cx, |view, cx| {
             view.viewport =
                 Some(view.visible_viewport(view.state.as_ref().unwrap().timeline_frames));
-            view.section_autoplay = true;
+            view.timeline_nav.section_autoplay = true;
             cx.notify();
         });
         visual.run_until_parked();

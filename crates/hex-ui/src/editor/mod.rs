@@ -84,7 +84,9 @@ mod group_selection;
 mod midi_pending_drag;
 mod pending_clip_move;
 mod pending_edit;
+mod pending_edit_custody;
 mod pending_sample_drop;
+mod surface_views;
 #[cfg(test)]
 mod test_environment;
 
@@ -656,33 +658,24 @@ enum TogglePlayTarget {
 
 pub(super) struct EditorView {
     service: Service,
-    track_switch_observation: Option<hex_session::service::TrackSwitchViewObservation>,
-    transport_trace: Option<crate::diagnostics::TransportTrace>,
     audio: Option<crate::EditorAudio>,
     audio_events: std::sync::mpsc::Receiver<crate::EditorAudioEvent>,
-    leftover_recovery: leftover_recovery::State,
-    truncated_import: truncated_import::State,
     pub(in crate::editor) state: Option<Arc<ViewState>>,
     selected_track: Option<TrackId>,
     track_selection: selection::TrackSelection,
     gain_lane: gain_lane::GainLane,
     automation_view: automation_view::AutomationView,
-    project_tempo_control: Option<tempo_input::Binding>,
     track_gain_controls: track_gain::Controls,
     gain_recorder: gain_recording::Recorder,
     native_automation_recorder: native_automation_recording::Recorder,
     automation_take_recovery: automation_take_recovery::Recovery,
     pub(in crate::editor) selected_clip: Option<ClipId>,
     clip_selection: clip_selection::ClipSelection,
-    submitted_clip_cuts: Vec<pending_edit::Receipt>,
     clip_name_edit: Option<clip_name::NameEdit>,
     sections: arrangement_sections::Sections,
     locators: arrangement_locators::Locators,
-    section_autoplay: bool,
-    section_loop_key: section_launch::SectionLoopKey,
     focal_delete: focal_points::FocalDeleteState,
     track_name: track_name::TrackNameState,
-    track_tags: track_tags::State,
     pub(in crate::editor) mode: EditorMode,
     pub(in crate::editor) browser: browser::BrowserState,
     pub(in crate::editor) device_panel: device_panel::DevicePanelState,
@@ -694,6 +687,10 @@ pub(super) struct EditorView {
     pub(in crate::editor) audio_pub: domains::AudioPublicationState,
     pub(in crate::editor) timeline_caches: domains::TimelineCacheState,
     pub(in crate::editor) interaction: domains::ArrangementInteractionState,
+    pub(in crate::editor) diagnostics: domains::EditorDiagnosticsState,
+    pub(in crate::editor) timeline_nav: domains::TimelineNavigationState,
+    pub(in crate::editor) pending_edits: pending_edit_custody::PendingEditCustody,
+    pub(in crate::editor) surfaces: surface_views::EditorSurfaces,
     poll_cadence: poll_cadence::PollCadence,
     pending_requests: VecDeque<Request>,
     audio_recorder: audio_recording::Recorder,
@@ -702,36 +699,15 @@ pub(super) struct EditorView {
     capture_automation: capture_automation::CaptureAutomationState,
     worker_requests_pending: usize,
     viewport: Option<Viewport>,
-    arranger_navigation: arranger_navigation::Extent,
-    waveform_zoom: waveform_zoom::State,
-    zoom_fit: zoom_fit::State,
-    show_track_latency: bool,
     track_meters: track_meters::State,
-    track_performance: track_performance::State,
     play_intent: play_intent::Tracker,
     duplicate_intent: DuplicateIntent,
-    pending_track_clipboard: Option<track_clipboard::Pending>,
-    pending_empty_tracks: Vec<track_defaults::PendingEmptyTrack>,
-    next_empty_track_id: u64,
-    // Input context only: a committed cut can remove its focused header.
-    // The next real selection intent or document generation invalidates it.
-    track_clipboard_context: Option<(u64, u64)>,
-    pending_group_copy: Option<group_copy::Pending>,
-    committed_paste_view: Option<Arc<ViewState>>,
-    committed_time_range_copy_view: Option<Arc<ViewState>>,
-    group_selection_history: group_selection::SelectionHistory,
     pending_clip_move: Option<pending_clip_move::Pending>,
     /// The latest held move intent; only an exact callback revision can make it audible.
     expected_clip_preview: Option<hex_session::service::ClipMovePreviewIdentity>,
     applied_clip_preview: Option<(u64, hex_session::service::ClipMovePreviewIdentity)>,
-    // Once a move has been submitted, a callback may outrun its metadata even
-    // after input is canceled. Keep conservative revision tracking until reset.
-    clip_preview_may_apply: bool,
     status: String,
     pub(in crate::editor) error: Option<display_error::DisplayError>,
-    stream_source_warning: bool,
-    recovery_failure: Option<Arc<hex_session::service::RecoveryFailure>>,
-    recovery_prompt_open: bool,
     computer_keyboard: computer_keyboard::ComputerKeyboard,
     controller_input: controller_input::ControllerInput,
     _computer_keyboard_keys: gpui::Subscription,
@@ -740,19 +716,14 @@ pub(super) struct EditorView {
     track_scroll: track_layout::TrackScroll,
     track_layout: track_layout::TrackLayout,
     arrangement_focus: arrangement_focus::State,
-    track_hierarchy_indent: track_hierarchy_indent::HierarchyIndent,
     track_reorder: track_reorder::TrackReorder,
     #[cfg(all(test, feature = "ui-test-support"))]
     track_row_builds: usize,
     redraw_gate: RedrawGate,
-    cpu_meter: cpu_meter::CpuMeter,
     cpu_profiler: cpu_profiler::State,
-    output_meter_frame: Option<refresh::AudioFrame>,
     playback_subviews: playback_subviews::PlaybackSubviews,
-    section_marker_only_modifier: bool,
     #[cfg(all(test, feature = "ui-test-support"))]
     pub(super) render_count: usize,
-    disk_overload: disk_overload::DiskOverload,
     pub(in crate::editor) project_generation: u64,
     track_io: track_io::TrackIoUiState,
     #[cfg(test)]

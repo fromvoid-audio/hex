@@ -56,7 +56,7 @@ impl EditorView {
                 );
                 continue;
             }
-            match if let Some(trace) = &self.transport_trace {
+            match if let Some(trace) = &self.diagnostics.transport_trace {
                 trace.attempt(audio, pending.action)
             } else {
                 audio.control.action_with_ticket(pending.action)
@@ -323,7 +323,7 @@ impl EditorView {
             .status()
             .is_some_and(|status| status.stream_source_changed.load(Acquire))
         {
-            self.stream_source_warning = true;
+            self.diagnostics.stream_source_warning = true;
             visible_change |= replace_status(&mut self.status, "streamed media unavailable");
             let diagnostic = "original media changed · reopen or relink it";
             let message = fault_with_action_errors(&self.error, diagnostic, action_errors);
@@ -337,8 +337,8 @@ impl EditorView {
             let diagnostic = "streamed media read failed · check original media and retry playback";
             let message = fault_with_action_errors(&self.error, diagnostic, action_errors);
             visible_change |= replace_error(&mut self.error, &message);
-        } else if self.stream_source_warning {
-            self.stream_source_warning = false;
+        } else if self.diagnostics.stream_source_warning {
+            self.diagnostics.stream_source_warning = false;
             if self.status == "streamed media unavailable" {
                 visible_change |= replace_status(&mut self.status, "audio ready");
             }
