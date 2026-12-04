@@ -359,14 +359,10 @@ impl SampleBrowser {
         Arc::make_mut(&mut self.catalog)
     }
 
-    pub(in crate::editor::browser) fn replace(&mut self, catalog: SampleCatalog) -> bool {
-        if *self.catalog == catalog {
-            return false;
-        }
+    pub(in crate::editor::browser) fn replace(&mut self, catalog: SampleCatalog) {
         self.catalog = Arc::new(catalog);
         self.invalidate_catalog_metadata();
         *self.visible.borrow_mut() = None;
-        true
     }
 }
 
@@ -438,7 +434,7 @@ mod cache_tests {
         assert!(browser.tag_names().is_empty());
         let mut next = SampleCatalog::default();
         next.define_tag("scanned", None).unwrap();
-        assert!(browser.replace(next));
+        browser.replace(next);
         assert_eq!(browser.tag_names(), ["scanned"]);
     }
 

@@ -672,6 +672,23 @@ fn catalog_snapshot_retains_the_worker_version_across_live_edits(cx: &mut TestAp
     let sample = samples.join("loop.wav");
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.run_until_parked();
+    let before = editor.read_with(&visual, |view, _| view.sample_catalog_snapshot().0);
+    editor.update(&mut visual, |view, cx| view.refresh_sample_catalog(cx));
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        let (after, scanning) = view.sample_catalog_snapshot();
+        assert!(!scanning && Arc::ptr_eq(&before, &after));
+    });
+    let added = samples.join("new.wav");
+    std::fs::copy(&sample, &added).unwrap();
+    editor.update(&mut visual, |view, cx| view.refresh_sample_catalog(cx));
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        let (after, scanning) = view.sample_catalog_snapshot();
+        assert!(!scanning && !Arc::ptr_eq(&before, &after));
+        assert!(after.entries().iter().any(|entry| entry.path == added));
+        assert!(before.entries().iter().all(|entry| entry.path != added));
+    });
     editor.update(&mut visual, |view, cx| {
         let (held, partial) = view.sample_catalog_snapshot();
         assert!(!partial);
