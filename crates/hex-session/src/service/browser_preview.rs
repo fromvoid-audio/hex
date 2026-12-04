@@ -165,7 +165,57 @@ impl Entry {
     }
 }
 
+/// RAII guard ensuring an in-flight `cache.loading` path is removed and all
+/// waiting threads are woken even if decoding returns early or unwinds.
+struct LoadingGuard<'a> {
+    sources: &'a PreviewSources,
+    path: PathBuf,
+    active: bool,
+}
+
+impl<'a> LoadingGuard<'a> {
+    fn new(sources: &'a PreviewSources, path: PathBuf) -> Self {
+        Self {
+            sources,
+            path,
+            active: true,
+        }
+    }
+
+    fn disarm(&mut self) {
+        self.active = false;
+    }
+}
+
+impl Drop for LoadingGuard<'_> {
+    fn drop(&mut self) {
+        if !self.active {
+            return;
+        }
+        let mut cache = self.sources.lock();
+        cache.loading.retain(|loading| loading != &self.path);
+        drop(cache);
+        self.sources.shared.loaded.notify_all();
+    }
+}
+
 impl PreviewSources {
+    /// Mark `cancel` and wake any threads waiting on an in-flight decode so
+    /// cancelled waiters exit promptly rather than sleeping until `LOADING_POLL`.
+    pub fn cancel_and_wake(&self, cancel: &AtomicBool) {
+        cancel.store(true, Ordering::Release);
+        let _guard = self.lock();
+        drop(_guard);
+        self.shared.loaded.notify_all();
+    }
+
+    /// Wake any threads waiting on an in-flight decode after a caller has set
+    /// a cancellation flag.
+    pub fn notify_cancel(&self) {
+        let _guard = self.lock();
+        drop(_guard);
+        self.shared.loaded.notify_all();
+    }
     /// Waveform metadata for drag feedback without sample-rate conversion: the
     /// source-rate peak summary, spanning the converted playback length at
     /// `project_sample_rate`.
@@ -245,15 +295,15 @@ impl PreviewSources {
         output_rate: u32,
         cancel: &AtomicBool,
     ) -> Result<Audio, PreviewFailure> {
-        loop {
-            if cancel.load(Ordering::Relaxed) {
+        let mut loading_guard = loop {
+            if cancel.load(Ordering::Acquire) {
                 return Err(PreviewFailure::Cancelled);
             }
             // Never stat under the shared lock. A failed stat leaves the
             // actual error to the decoder.
             let identity = SourceFileIdentity::observe(path).ok().flatten();
             let mut cache = self.lock();
-            if cancel.load(Ordering::Relaxed) {
+            if cancel.load(Ordering::Acquire) {
                 return Err(PreviewFailure::Cancelled);
             }
             if let Some(audio) = identity.and_then(|identity| cache.take_hit(path, identity)) {
@@ -268,12 +318,13 @@ impl PreviewSources {
                 return Err(refusal);
             }
             if !cache.loading.iter().any(|loading| loading == path) {
-                cache.loading.push(path.to_path_buf());
+                let path_buf = path.to_path_buf();
+                cache.loading.push(path_buf.clone());
                 #[cfg(test)]
                 {
                     cache.decodes += 1;
                 }
-                break;
+                break LoadingGuard::new(self, path_buf);
             }
             #[cfg(test)]
             if let Some(signal) = cache.waiting.take() {
@@ -282,7 +333,7 @@ impl PreviewSources {
             // Poll cancellation while loading, then observe the path afresh.
             // A newly cached decode can already belong to a replaced file.
             while cache.loading.iter().any(|loading| loading == path) {
-                if cancel.load(Ordering::Relaxed) {
+                if cancel.load(Ordering::Acquire) {
                     return Err(PreviewFailure::Cancelled);
                 }
                 cache = self
@@ -292,7 +343,7 @@ impl PreviewSources {
                     .unwrap_or_else(PoisonError::into_inner)
                     .0;
             }
-        }
+        };
         let mut refused_source = None;
         let decoded =
             decode_preview_source(path, output_rate, cancel).and_then(|(result, identity)| {
@@ -317,6 +368,7 @@ impl PreviewSources {
             cache.refused_source = Some(source);
         }
         cache.loading.retain(|loading| loading != path);
+        loading_guard.disarm();
         let mut retired = Vec::new();
         if let Ok((audio, Some(identity))) = &decoded {
             retired = cache.insert(

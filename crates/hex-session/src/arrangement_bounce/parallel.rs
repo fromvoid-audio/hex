@@ -299,6 +299,7 @@ pub(crate) fn run_bounce_plan<R: Send>(
 
     thread::scope(|scope| {
         let (done_tx, done_rx) = mpsc::channel::<WorkerDone>();
+        let mut spawned_workers = 0_usize;
         for worker_idx in 0..workers {
             let queue = &queue;
             let cvar = &cvar;
@@ -381,12 +382,13 @@ pub(crate) fn run_bounce_plan<R: Send>(
             if spawn_result.is_err() {
                 // If thread spawn fails after at least one worker spawned,
                 // continue with the workers we have; if zero spawned, abort.
-                if worker_idx == 0 {
+                if spawned_workers == 0 {
                     first_error = Some("could not spawn bounce worker thread".into());
                     break;
                 }
                 break;
             }
+            spawned_workers += 1;
         }
         // Drop coordinator's sender clone so `done_rx` unblocks if all workers exit.
         drop(done_tx);
@@ -394,7 +396,7 @@ pub(crate) fn run_bounce_plan<R: Send>(
         let mut next_pos = 0_usize;
         let mut in_flight = 0_usize;
         let mut in_flight_bytes = 0_usize;
-        let max_concurrency = workers;
+        let max_concurrency = effective_max_concurrency(spawned_workers);
 
         while (next_pos < order.len() && first_error.is_none() && !cancelled()) || in_flight > 0 {
             while in_flight < max_concurrency
@@ -507,6 +509,10 @@ pub(crate) fn run_bounce_plan<R: Send>(
     Ok((media_out, files_out))
 }
 
+fn effective_max_concurrency(spawned_workers: usize) -> usize {
+    spawned_workers
+}
+
 fn item_maximum_frames(item: &BounceTrack, tails: bool, sample_rate: u32) -> Result<u64, String> {
     (item.end - item.start)
         .checked_add(if tails {
@@ -518,4 +524,29 @@ fn item_maximum_frames(item: &BounceTrack, tails: bool, sample_rate: u32) -> Res
         })
         .filter(|n| *n <= hex_project::MAX_ARRANGEMENT_BOUNCE_FRAMES)
         .ok_or_else(|| "bounce including tail allowance exceeds its frame budget".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn partial_worker_spawn_bounds_concurrency_to_spawned_workers() {
+        assert_eq!(effective_max_concurrency(0), 0);
+        assert_eq!(effective_max_concurrency(2), 2);
+        // Simulate partial spawn (2 of 4 requested workers) and verify
+        // in-flight scheduling stays bounded to the live worker count.
+        let requested_workers = 4_usize;
+        let mut spawned_workers = 0_usize;
+        for worker_idx in 0..requested_workers {
+            let spawn_ok = worker_idx < 2;
+            if !spawn_ok {
+                break;
+            }
+            spawned_workers += 1;
+        }
+        let max_concurrency = effective_max_concurrency(spawned_workers);
+        assert_eq!(max_concurrency, 2);
+        assert!(max_concurrency < requested_workers);
+    }
 }

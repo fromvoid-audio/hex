@@ -301,6 +301,7 @@ impl ExportRecoveryNotice {
 pub struct ExportRecoveryJournal {
     path: Mutex<Option<PathBuf>>,
     in_memory: Mutex<Vec<ExportRecoveryNotice>>,
+    last_durable_error: Mutex<Option<String>>,
 }
 
 impl ExportRecoveryJournal {
@@ -308,6 +309,7 @@ impl ExportRecoveryJournal {
         Arc::new(Self {
             path: Mutex::new(path),
             in_memory: Mutex::new(Vec::new()),
+            last_durable_error: Mutex::new(None),
         })
     }
 
@@ -353,9 +355,43 @@ impl ExportRecoveryJournal {
             }
         }
         if let Some(path) = self.path() {
-            let _ = append_notice_durable(&path, &notice);
+            match append_notice_durable(&path, &notice) {
+                Ok(()) => {
+                    *self
+                        .last_durable_error
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+                }
+                Err(error) => {
+                    eprintln!(
+                        "hex-session: failed to persist export recovery notice to {}: {error}",
+                        path.display()
+                    );
+                    *self
+                        .last_durable_error
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner) =
+                        Some(error.to_string());
+                }
+            }
         }
         Some(notice)
+    }
+
+    /// Inspect the most recent durable persistence failure without clearing it.
+    pub fn last_durable_error(&self) -> Option<String> {
+        self.last_durable_error
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Take and clear the most recent durable persistence failure, if any.
+    pub fn take_durable_error(&self) -> Option<String> {
+        self.last_durable_error
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
     }
 
     /// Drain notices captured in memory by this journal instance.
@@ -752,7 +788,7 @@ mod tests {
         );
         assert_eq!(fs::read(&fake_stage).unwrap(), b"staged audio");
 
-        // Symlink log path is refused.
+        // Symlink log path is refused and surfaces the durable write failure.
         #[cfg(unix)]
         {
             let target = dir.0.join("victim.txt");
@@ -761,8 +797,18 @@ mod tests {
             std::os::unix::fs::symlink(&target, &link).unwrap();
             assert!(ExportRecoveryJournal::load_notices(&link).is_err());
             let symlink_journal = ExportRecoveryJournal::new(Some(link));
-            symlink_journal.record_event(&event);
+            assert!(symlink_journal.record_event(&event).is_some());
             assert_eq!(fs::read(&target).unwrap(), b"keep me");
+            let surfaced = symlink_journal
+                .take_durable_error()
+                .expect("durable write error must be surfaced instead of dropped");
+            assert!(
+                surfaced.contains("refusing invalid export recovery log"),
+                "unexpected durable error: {surfaced}"
+            );
+            assert!(symlink_journal.last_durable_error().is_none());
+            // In-memory retention still preserves the notice for the live session.
+            assert_eq!(symlink_journal.take_notices().len(), 1);
         }
     }
 }
