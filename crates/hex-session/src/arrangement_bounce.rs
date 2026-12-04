@@ -572,6 +572,7 @@ impl Session {
         in_place: bool,
         directory: &Path,
         control: &hex_export::ExportControl,
+        resident_frame_budget: Option<u64>,
         prepare: impl FnMut(
             &Session,
             &Project,
@@ -641,6 +642,7 @@ impl Session {
                 &plan,
                 &paths,
                 control,
+                resident_frame_budget,
                 &mut published,
                 prepare,
                 &render,
@@ -926,6 +928,7 @@ impl Session {
             in_place,
             directory,
             control,
+            None,
             |session, project, _, _, _| {
                 let waveforms = std::cell::RefCell::new(
                     session

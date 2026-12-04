@@ -277,6 +277,7 @@ fn parallel_bounce_backpressure_throttles_concurrency_and_still_succeeds() {
             true,
             &folder.0,
             &control,
+            None,
             |session, project, _, _, in_flight_bytes| {
                 // Simulate tight capacity: only 1 item may be in flight at a time.
                 if in_flight_bytes > 0 {
@@ -371,6 +372,7 @@ fn parallel_bounce_cancellation_cleans_up_published_files_and_preserves_project(
         true,
         &folder.0,
         &control,
+        None,
         |session, project, _, _, _| {
             let waveforms = std::cell::RefCell::new(
                 session
@@ -413,4 +415,90 @@ fn parallel_bounce_cancellation_cleans_up_published_files_and_preserves_project(
     assert_eq!(session.project().snapshot(), before);
     // All published files and the job folder must be cleaned up.
     assert_eq!(fs::read_dir(&folder.0).unwrap().count(), 0);
+}
+
+#[test]
+fn parallel_bounce_honors_explicit_resident_frame_budget_and_spills_to_verified() {
+    let folder = Folder::new();
+    let mut session = Session::new_with_audio_mode(
+        8_000,
+        32,
+        4_000_000,
+        DocumentAudioMode::Resident,
+        Some(streaming_reservation(64)),
+    )
+    .unwrap();
+    let mut tracks = Vec::new();
+    for i in 0..4 {
+        tracks.push(add_midi_note_track(
+            &mut session,
+            &format!("spill-budget-{i}"),
+            60 + i as u8,
+            0,
+        ));
+    }
+    let target = BounceTarget::Tracks(tracks.clone());
+    let captured = target.clone();
+    let control = hex_export::ExportControl::default();
+    session
+        .bounce_arrangement_parallel_using(
+            target,
+            true,
+            &folder.0,
+            &control,
+            Some(0),
+            |session, project, _, _, _| {
+                let waveforms = std::cell::RefCell::new(
+                    session
+                        .audio_clip_waveforms()
+                        .map_err(|e| PrepareBounceError::Fatal(e.to_string()))?,
+                );
+                crate::prepare_with_waveforms(
+                    project,
+                    &session.media_bank(),
+                    session.sine_table(),
+                    None,
+                    &session.audio_transforms,
+                    &waveforms,
+                )
+                .map(|prepared| PreparedBounceWork {
+                    runtime: Arc::new(prepared),
+                    runtime_bytes: 0,
+                })
+                .map_err(|e| PrepareBounceError::Fatal(e.to_string()))
+            },
+            |path, revision, _, item, tails, control| {
+                hex_export::render_arrangement_bounce_new(hex_export::BounceSpec {
+                    path,
+                    revision,
+                    resources: None,
+                    start: item.start,
+                    frames: item.end - item.start,
+                    include_tails: tails,
+                    control,
+                })
+                .map(|report| report.frames)
+                .map_err(|e| e.to_string())
+            },
+            |session, prepared, files| {
+                session
+                    .adopt_arrangement_bounce_using(
+                        captured,
+                        true,
+                        hex_project::BounceAdoption::NewTracks,
+                        files,
+                        prepared,
+                        None,
+                        |input| crate::import_batch::prepare_asset_free(input, &mut || Ok(())),
+                    )
+                    .map(|_| ())
+                    .map_err(|e| e.to_string())
+            },
+        )
+        .unwrap();
+    assert_eq!(session.resident_frames(), 0);
+    assert_eq!(session.verified_sources.len(), tracks.len());
+    for &track in &tracks {
+        assert_eq!(session.project().track(track).unwrap().clips().len(), 1);
+    }
 }

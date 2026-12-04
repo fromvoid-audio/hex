@@ -144,17 +144,27 @@ pub(in crate::service) fn bounce_arrangement(
         ..context
     });
     let streamed = sink.streamed_bouncer();
-    let sink = std::cell::RefCell::new(sink);
-    let captured = target.clone();
     // Streaming float32 bounce caps per-item render staging RAM at 2 MiB
     // (262,144 stereo float32 frames; longer bounces stream directly to disk).
+    const MAX_PER_ITEM_RENDER_STAGING_FRAMES: u64 = 262_144;
     const MAX_PER_ITEM_RENDER_STAGING_BYTES: usize =
-        262_144 * std::mem::size_of::<hex_engine::Frame>();
+        MAX_PER_ITEM_RENDER_STAGING_FRAMES as usize * std::mem::size_of::<hex_engine::Frame>();
+    // Account for live/retired audio-thread owners and staging headroom so
+    // parallel workers spill to verified streamed sources before final adoption
+    // can hit the resident frame or peak-construction ceiling.
+    let resident_frame_budget = session.source_plan_reservation().is_some().then(|| {
+        import_frame_allowance(session, sink, admission, current.as_ref())
+            .unwrap_or(0)
+            .saturating_sub(MAX_PER_ITEM_RENDER_STAGING_FRAMES)
+    });
+    let sink = std::cell::RefCell::new(sink);
+    let captured = target.clone();
     let result = session.bounce_arrangement_parallel_using(
         target,
         in_place,
         directory,
         control,
+        resident_frame_budget,
         |session, project, _, retained_resident_frames, in_flight_bytes| {
             use crate::arrangement_bounce::{PrepareBounceError, PreparedBounceWork};
             let mut sink = sink
