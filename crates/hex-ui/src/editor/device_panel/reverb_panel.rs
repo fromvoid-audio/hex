@@ -7,9 +7,10 @@ use super::{
 };
 use crate::{device_composition, theme};
 use gpui::{Context, Div, ElementId, Stateful, div, prelude::*, px};
-use hex_engine::{NativeDeviceClass, NativeDeviceView, ReverbPreview};
 use hex_lattice_contract::{NativeDeviceState, ParameterId, ParameterValue};
 use hex_project::{DeviceId, DeviceVariant};
+use hex_ui_kit::device_previews::ReverbPreview;
+use hex_ui_kit::device_view::{NativeDeviceClass, NativeDeviceView};
 pub(super) const FRAME_WIDTH: f32 = device_composition::REVERB_FRAME_WIDTH;
 pub(super) struct PreviewCache {
     generation: u64,
@@ -70,7 +71,7 @@ fn preview(
                     .map_err(|e| e.to_string())?;
             }
         }
-        hex_engine::native_reverb_preview(&draft, rate).map_err(|e| e.to_string())
+        hex_ui_kit::device_previews::native_reverb_preview(&draft, rate).map_err(|e| e.to_string())
     })();
     view.device_panel.reverb_previews.insert(
         device,

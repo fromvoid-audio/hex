@@ -123,7 +123,10 @@ fn compressor_shared_panel_fits_and_drag_commits_one_undoable_edit(cx: &mut Test
         .expect("threshold draft");
         assert_eq!(
             compressor_panel::cached_curve(view, device),
-            Some(&hex_engine::native_compressor_transfer_curve(&expected).expect("draft curve"))
+            Some(
+                &hex_ui_kit::device_previews::native_compressor_transfer_curve(&expected)
+                    .expect("draft curve")
+            )
         );
     });
     visual.simulate_mouse_up(moved, MouseButton::Left, Modifiers::default());
@@ -272,7 +275,10 @@ fn compressor_preview_uses_unacknowledged_draft_and_retires_on_owner_change(
         );
         assert_eq!(
             compressor_panel::cached_curve(view, device),
-            Some(&hex_engine::native_compressor_transfer_curve(&expected).expect("draft preview"))
+            Some(
+                &hex_ui_kit::device_previews::native_compressor_transfer_curve(&expected)
+                    .expect("draft preview")
+            )
         );
     });
     editor.update(cx, |view, cx| {
@@ -398,7 +404,10 @@ fn compressor_mix_track_and_return_real_gesture_cancel_history_and_save_open(
                 hex_engine::patch_native_device_parameter(&before, mix_id, gesture.value).unwrap();
             assert_eq!(
                 compressor_panel::cached_curve(view, device),
-                Some(&hex_engine::native_compressor_transfer_curve(&expected).unwrap())
+                Some(
+                    &hex_ui_kit::device_previews::native_compressor_transfer_curve(&expected)
+                        .unwrap()
+                )
             );
         });
         editor.update(cx, |view, _| view.cancel_device_gesture().unwrap());
@@ -622,7 +631,10 @@ fn compressor_mode_menu_track_return_cancel_commit_preview_history_and_reopen(
         editor.read_with(cx, |view, _| {
             assert_eq!(
                 compressor_panel::cached_curve(view, device),
-                Some(&hex_engine::native_compressor_transfer_curve(changed_state).unwrap())
+                Some(
+                    &hex_ui_kit::device_previews::native_compressor_transfer_curve(changed_state)
+                        .unwrap()
+                )
             );
             assert_eq!(changed_state.state_version(), 4);
             assert_eq!(changed_state.payload().len(), 72);

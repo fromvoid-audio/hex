@@ -44,12 +44,12 @@ impl Playback {
         groups: &mut crate::audio_candidate::groups::Transfer<'_>,
     ) -> Result<(usize, Option<usize>), crate::SessionPlaybackError> {
         let next = self
-            .session_runtime
-            .as_mut()
+            .runtime
+            .session_mut()
             .ok_or(crate::SessionPlaybackError::DeviceRuntime)?;
         let old = previous
-            .session_runtime
-            .as_mut()
+            .runtime
+            .session_mut()
             .ok_or(crate::SessionPlaybackError::DeviceRuntime)?;
         next.test_swap_compensation_origins(old, groups)
     }
@@ -69,12 +69,12 @@ impl Playback {
             return Err(PlaybackHandoffError::RuntimeFenceChanged);
         }
         let next = self
-            .session_runtime
-            .as_mut()
+            .runtime
+            .session_mut()
             .ok_or(PlaybackHandoffError::ActiveSessionStateCannotBeDropped)?;
         let old = previous
-            .session_runtime
-            .as_mut()
+            .runtime
+            .session_mut()
             .ok_or(PlaybackHandoffError::ActiveSessionStateCannotBeDropped)?;
         next.inherit_candidate_groups(old, groups, handoff)
             .map_err(PlaybackHandoffError::Session)?;
@@ -98,7 +98,7 @@ impl Playback {
     /// Mark this prepared insert for the same no-restart law in stream
     /// preflight and callback commit. Only Session graphs support that proof.
     pub fn require_continuous_device_insert(&mut self) {
-        if let Some(runtime) = self.session_runtime.as_mut() {
+        if let Some(runtime) = self.runtime.session_mut() {
             runtime.require_continuous_insert = true;
         }
     }
@@ -122,8 +122,8 @@ impl Playback {
             ));
         }
         let runtime = self
-            .session_runtime
-            .as_mut()
+            .runtime
+            .session_mut()
             .ok_or(Invalid("hosted move has no session runtime"))?;
         runtime.hosted_move = Some(HostedMoveRequest::Instrument(movement));
         Ok(())
@@ -153,8 +153,8 @@ impl Playback {
             ));
         }
         let runtime = self
-            .session_runtime
-            .as_mut()
+            .runtime
+            .session_mut()
             .ok_or(Invalid("hosted effect move has no session runtime"))?;
         runtime.hosted_move = Some(HostedMoveRequest::Effect(movement));
         Ok(())
@@ -187,8 +187,8 @@ impl Playback {
             return Err(Invalid("hosted reorder differs from its fresh worker"));
         }
         let runtime = self
-            .session_runtime
-            .as_mut()
+            .runtime
+            .session_mut()
             .ok_or(Invalid("hosted reorder has no session runtime"))?;
         runtime.hosted_move = Some(HostedMoveRequest::Reorder(reorder));
         Ok(())
@@ -201,7 +201,7 @@ impl Playback {
         previous: &mut Self,
     ) -> Result<crate::session_playback::NativeRemovalProgress, PlaybackHandoffError> {
         use crate::session_playback::NativeRemovalProgress;
-        let (Some(next), Some(old)) = (&mut self.session_runtime, &mut previous.session_runtime)
+        let (Some(next), Some(old)) = (self.runtime.session_mut(), previous.runtime.session_mut())
         else {
             return Ok(NativeRemovalProgress::NotApplicable);
         };
@@ -216,7 +216,7 @@ impl Playback {
         previous: &mut Self,
     ) -> Result<crate::session_playback::NativeRemovalProgress, PlaybackHandoffError> {
         use crate::session_playback::NativeRemovalProgress;
-        let (Some(next), Some(old)) = (&mut self.session_runtime, &mut previous.session_runtime)
+        let (Some(next), Some(old)) = (self.runtime.session_mut(), previous.runtime.session_mut())
         else {
             return Ok(NativeRemovalProgress::NotApplicable);
         };
@@ -229,7 +229,7 @@ impl Playback {
         &mut self,
         previous: &Self,
     ) -> Result<bool, PlaybackHandoffError> {
-        match (&mut self.session_runtime, &previous.session_runtime) {
+        match (self.runtime.session_mut(), previous.runtime.session()) {
             (Some(next), Some(old)) => next
                 .plan_native_removal_from(old)
                 .map_err(PlaybackHandoffError::Session),
@@ -242,7 +242,7 @@ impl Playback {
         &mut self,
         previous: &mut Self,
     ) -> Result<crate::session_playback::NativeRemovalProgress, PlaybackHandoffError> {
-        match (&mut self.session_runtime, &mut previous.session_runtime) {
+        match (self.runtime.session_mut(), previous.runtime.session_mut()) {
             (Some(next), Some(old)) => next
                 .advance_planned_native_removal_from(old)
                 .map_err(PlaybackHandoffError::Session),
@@ -252,14 +252,15 @@ impl Playback {
 
     /// True once this candidate has mutated the predecessor’s stage mix.
     pub fn native_removal_started(&self) -> bool {
-        self.session_runtime
-            .as_deref()
+        self.runtime
+            .session()
             .is_some_and(crate::SessionPlayback::native_removal_started)
     }
 
     /// Restore the original stage of an abandoned removal on its donor.
     pub fn cancel_native_removal_from(&mut self, previous: &mut Self) {
-        if let (Some(next), Some(old)) = (&mut self.session_runtime, &mut previous.session_runtime)
+        if let (Some(next), Some(old)) =
+            (self.runtime.session_mut(), previous.runtime.session_mut())
         {
             next.cancel_native_removal_from(old);
         }
@@ -267,8 +268,8 @@ impl Playback {
 
     /// A previously armed stage must be restored if its route becomes ineligible.
     pub fn native_removal_pending(&self) -> bool {
-        self.session_runtime
-            .as_deref()
+        self.runtime
+            .session()
             .is_some_and(crate::SessionPlayback::native_removal_pending)
     }
 
@@ -276,7 +277,7 @@ impl Playback {
     pub fn pending_foreign_main_pass(
         &self,
     ) -> Option<(hex_lattice_contract::ForeignProcessorBinding, u32)> {
-        self.session_runtime.as_deref()?.pending_foreign_main_pass()
+        self.runtime.session()?.pending_foreign_main_pass()
     }
 
     /// Supply a value-only snapshot from the active endpoint after host acceptance.
@@ -286,8 +287,8 @@ impl Playback {
         binding: hex_lattice_contract::ForeignProcessorBinding,
         delay: hex_lattice::MainPassDelay,
     ) -> bool {
-        self.session_runtime
-            .as_deref_mut()
+        self.runtime
+            .session_mut()
             .is_some_and(|next| next.stage_foreign_main_pass_delay(binding, delay))
     }
 
@@ -299,15 +300,13 @@ impl Playback {
         hex_lattice::ProcessorInstanceIdentity,
         hex_lattice_contract::ForeignProcessorBinding,
     )> {
-        self.session_runtime
-            .as_deref()?
-            .pending_foreign_return_pass()
+        self.runtime.session()?.pending_foreign_return_pass()
     }
 
     /// Latest performance frame for a running direct hosted effect cut.
     pub fn pending_hosted_track_effect_deadline(&self) -> Option<u64> {
-        self.session_runtime
-            .as_deref()?
+        self.runtime
+            .session()?
             .pending_hosted_track_effect_deadline()
     }
 
@@ -319,9 +318,9 @@ impl Playback {
         identity: hex_lattice::ProcessorInstanceIdentity,
         binding: hex_lattice_contract::ForeignProcessorBinding,
     ) -> bool {
-        self.session_runtime
-            .as_deref_mut()
-            .zip(previous.session_runtime.as_deref())
+        self.runtime
+            .session_mut()
+            .zip(previous.runtime.session())
             .is_some_and(|(next, old)| next.stage_foreign_return_pass_delay(old, identity, binding))
     }
 
@@ -372,8 +371,8 @@ impl Playback {
     ) -> Result<(), PlaybackHandoffError> {
         if generation.is_none()
             || generation != previous_generation
-            || self.session_runtime.is_none()
-            || previous.session_runtime.is_none()
+            || self.runtime.session().is_none()
+            || previous.runtime.session().is_none()
         {
             return Err(PlaybackHandoffError::RuntimeFenceChanged);
         }
@@ -392,7 +391,7 @@ impl Playback {
         if generation.is_none()
             || generation != previous_generation
             || !self.live_restart_requested()
-            || previous.session_runtime.is_none()
+            || previous.runtime.session().is_none()
         {
             return Err(PlaybackHandoffError::RuntimeFenceChanged);
         }
@@ -413,14 +412,14 @@ impl Playback {
         if use_stored_continuation
             && (fenced_restart
                 || tempo_anchor.is_some()
-                || self.session_runtime.is_none()
-                || previous.session_runtime.is_none())
+                || self.runtime.session().is_none()
+                || previous.runtime.session().is_none())
         {
             return Err(PlaybackHandoffError::RuntimeFenceChanged);
         }
         if previous
-            .session_runtime
-            .as_ref()
+            .runtime
+            .session()
             .is_some_and(|runtime| runtime.midi_capture_active())
         {
             return Err(PlaybackHandoffError::Session(
@@ -437,12 +436,12 @@ impl Playback {
             _ => None,
         };
         let preserve_keyboard = match (
-            self.session_runtime
-                .as_ref()
+            self.runtime
+                .session()
                 .and_then(|runtime| runtime.computer_keyboard.as_ref()),
             previous
-                .session_runtime
-                .as_ref()
+                .runtime
+                .session()
                 .and_then(|runtime| runtime.computer_keyboard.as_ref()),
         ) {
             (Some(next), Some(old)) if next.requests_preservation_from(old) => {
@@ -493,7 +492,7 @@ impl Playback {
             _ => false,
         };
         let confirmed_insert_cut = previous.transport_fade.device_insert_held();
-        match (&mut self.session_runtime, &mut previous.session_runtime) {
+        match (self.runtime.session_mut(), previous.runtime.session_mut()) {
             (Some(next), Some(old)) => (if fenced_restart {
                 next.try_inherit_state_fenced_restart_from(old)
             } else if use_stored_continuation {
@@ -532,8 +531,8 @@ impl Playback {
                     .map_err(PlaybackHandoffError::Session)?;
             }
             (None, Some(old)) => {
-                if self.linear_runtime.is_none()
-                    && let Some(error) = self.session_unavailable
+                if self.runtime.legacy_linear().is_none()
+                    && let Some(error) = self.runtime.session_unavailable()
                 {
                     return Err(PlaybackHandoffError::Session(error));
                 }
@@ -554,8 +553,8 @@ impl Playback {
             }
             (None, None) => {
                 if let (Some(candidate), Some(old)) = (
-                    self.linear_runtime.as_ref(),
-                    previous.linear_runtime.as_mut(),
+                    self.runtime.legacy_linear(),
+                    previous.runtime.legacy_linear_mut(),
                 ) && candidate.transition_busy_from(&self.project, old, &previous.project)
                 {
                     // Pulse #4558: a paused linear graph renders nothing, so
@@ -578,8 +577,8 @@ impl Playback {
                     }
                 }
                 if let (Some(candidate), Some(old)) = (
-                    self.linear_runtime.as_ref(),
-                    previous.linear_runtime.as_ref(),
+                    self.runtime.legacy_linear(),
+                    previous.runtime.legacy_linear(),
                 ) && !candidate.can_inherit_from(&self.project, old, &previous.project)
                 {
                     return Err(PlaybackHandoffError::Session(
@@ -589,8 +588,8 @@ impl Playback {
                 let position =
                     remapped_linear_position(&self.project, &previous.project, previous.position)?;
                 if let (Some(candidate), Some(old)) = (
-                    self.linear_runtime.as_mut(),
-                    previous.linear_runtime.as_ref(),
+                    self.runtime.legacy_linear_mut(),
+                    previous.runtime.legacy_linear(),
                 ) {
                     candidate.inherit_from(&self.project, old, &previous.project);
                 }
@@ -602,7 +601,8 @@ impl Playback {
         }
         if same_control_context
             && !fenced_restart
-            && let (Some(next), Some(old)) = (&mut self.session_runtime, &previous.session_runtime)
+            && let (Some(next), Some(old)) =
+                (self.runtime.session_mut(), previous.runtime.session())
         {
             next.inherit_browser_audition(old);
         }
@@ -617,12 +617,12 @@ impl Playback {
         previous.cancel_tuning_audition();
         if preserve_keyboard {
             if let (Some(next), Some(old)) = (
-                self.session_runtime
-                    .as_mut()
+                self.runtime
+                    .session_mut()
                     .and_then(|runtime| runtime.computer_keyboard.as_mut()),
                 previous
-                    .session_runtime
-                    .as_mut()
+                    .runtime
+                    .session_mut()
                     .and_then(|runtime| runtime.computer_keyboard.as_mut()),
             ) {
                 next.preserve_from(old).map_err(|_| {
@@ -642,26 +642,26 @@ impl Playback {
 
     pub(super) fn can_rebind_keyboard_input(&self, previous: &Self) -> bool {
         if self
-            .session_runtime
-            .as_ref()
-            .zip(previous.session_runtime.as_ref())
+            .runtime
+            .session()
+            .zip(previous.runtime.session())
             .is_some_and(|(next, old)| next.shares_foreign_keyboard(old))
         {
             return true;
         }
-        self.session_runtime
-            .as_ref()
+        self.runtime
+            .session()
             .and_then(|runtime| runtime.computer_keyboard.as_ref())
             .zip(
                 previous
-                    .session_runtime
-                    .as_ref()
+                    .runtime
+                    .session()
                     .and_then(|runtime| runtime.computer_keyboard.as_ref()),
             )
             .is_some_and(|(next, old)| next.can_rebind_input_from(old))
     }
     pub(super) fn detach_rebound_keyboard_input(&mut self) {
-        if let Some(runtime) = self.session_runtime.as_mut() {
+        if let Some(runtime) = self.runtime.session_mut() {
             runtime.detach_foreign_keyboard();
             if let Some(keyboard) = runtime.computer_keyboard.as_mut() {
                 keyboard.detach_rebound_input();

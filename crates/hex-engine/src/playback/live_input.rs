@@ -4,8 +4,8 @@ use super::*;
 impl Playback {
     /// Control-side attachment validated against the exact compiled instrument instance.
     pub fn live_expression_supported_on_control(&self, track: hex_project::TrackId) -> bool {
-        self.session_runtime
-            .as_ref()
+        self.runtime
+            .session()
             .is_some_and(|runtime| runtime.live_expression_supported_on_control(track))
     }
     /// Control-side attachment validated against the exact compiled instrument instance.
@@ -35,8 +35,8 @@ impl Playback {
             return Err(Invalid("controller input source does not match playback"));
         }
         let runtime = self
-            .session_runtime
-            .as_mut()
+            .runtime
+            .session_mut()
             .ok_or(Invalid("controller input requires prepared playback"))?;
         runtime.attach_live_expression(input)?;
         Ok(())
@@ -87,8 +87,8 @@ impl Playback {
         )
         .map_err(|error| Invalid(error.diagnostic_message()))?;
         let runtime = self
-            .session_runtime
-            .as_mut()
+            .runtime
+            .session_mut()
             .ok_or(Invalid("paused source monitor requires a session runtime"))?;
         runtime.paused_source_monitor = Some(Box::new(monitor));
         Ok(())
@@ -118,8 +118,8 @@ impl Playback {
     pub fn computer_keyboard_tuning_hint(
         &self,
     ) -> Option<crate::computer_keyboard::ComputerKeyboardTuningHint> {
-        self.session_runtime
-            .as_ref()?
+        self.runtime
+            .session()?
             .computer_keyboard
             .as_ref()?
             .tuning_hint()
@@ -166,7 +166,7 @@ impl Playback {
         {
             return Err(Invalid("computer keyboard source does not match playback"));
         }
-        let runtime = self.session_runtime.as_mut().ok_or(Invalid(
+        let runtime = self.runtime.session_mut().ok_or(Invalid(
             "computer keyboard requires prepared session playback",
         ))?;
         if compiled.foreign_instrument.is_some() {
@@ -287,8 +287,8 @@ impl Playback {
     ) -> Result<(), Invalid> {
         self.prepare_computer_keyboard(project, track, input)?;
         if let Some(keyboard) = self
-            .session_runtime
-            .as_mut()
+            .runtime
+            .session_mut()
             .and_then(|runtime| runtime.computer_keyboard.as_mut())
         {
             keyboard.request_controller_handoff_preservation();
@@ -297,14 +297,14 @@ impl Playback {
     }
 
     pub fn cancel_computer_keyboard(&mut self) {
-        if let Some(runtime) = self.session_runtime.as_mut() {
+        if let Some(runtime) = self.runtime.session_mut() {
             runtime.cancel_current_sampler_keyboard();
             runtime.cancel_foreign_keyboard(None);
         }
 
         if let Some(keyboard) = self
-            .session_runtime
-            .as_mut()
+            .runtime
+            .session_mut()
             .and_then(|runtime| runtime.computer_keyboard.as_mut())
         {
             keyboard.cancel();

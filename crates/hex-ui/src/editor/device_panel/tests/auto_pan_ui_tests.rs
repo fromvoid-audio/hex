@@ -400,7 +400,8 @@ fn auto_pan_waveform_menu_track_return_cancel_commit_preview_history_and_reopen(
             let plotted = auto_pan_panel::preview(view, device, &device_view).unwrap();
             assert_eq!(
                 plotted,
-                hex_engine::native_auto_pan_waveform_preview(changed_state).unwrap()
+                hex_ui_kit::device_previews::native_auto_pan_waveform_preview(changed_state)
+                    .unwrap()
             );
             assert_eq!(
                 plotted.left[16],
@@ -497,7 +498,7 @@ fn auto_pan_preview_uses_effective_pending_choice_without_processing_in_paint(
         .unwrap();
         assert_eq!(
             preview,
-            hex_engine::native_auto_pan_waveform_preview(&expected).unwrap()
+            hex_ui_kit::device_previews::native_auto_pan_waveform_preview(&expected).unwrap()
         );
         assert_eq!(
             view.state
@@ -584,7 +585,8 @@ fn auto_pan_cache_pending_retirement_error_and_device_lifecycle(cx: &mut TestApp
         let metadata = hex_engine::native_device_view(&original).unwrap();
         view.device_panel.auto_pan_previews.remove(&device);
         auto_pan_panel::take_preview_evaluations();
-        let expected = hex_engine::native_auto_pan_waveform_preview(&original).unwrap();
+        let expected =
+            hex_ui_kit::device_previews::native_auto_pan_waveform_preview(&original).unwrap();
         assert_eq!(
             auto_pan_panel::preview(view, device, &metadata).unwrap(),
             expected
@@ -618,7 +620,8 @@ fn auto_pan_cache_pending_retirement_error_and_device_lifecycle(cx: &mut TestApp
                 value,
             );
             let patched = hex_engine::patch_native_device_parameter(&original, id, value).unwrap();
-            let expected = hex_engine::native_auto_pan_waveform_preview(&patched).unwrap();
+            let expected =
+                hex_ui_kit::device_previews::native_auto_pan_waveform_preview(&patched).unwrap();
             auto_pan_panel::take_preview_evaluations();
             assert_eq!(
                 auto_pan_panel::preview(view, device, &metadata).unwrap(),
@@ -710,7 +713,7 @@ fn auto_pan_cache_pending_retirement_error_and_device_lifecycle(cx: &mut TestApp
                 .unwrap()
                 .as_ref()
                 .unwrap(),
-            &hex_engine::native_auto_pan_waveform_preview(&original).unwrap()
+            &hex_ui_kit::device_previews::native_auto_pan_waveform_preview(&original).unwrap()
         )
     });
     editor.update(cx, |view, _| {

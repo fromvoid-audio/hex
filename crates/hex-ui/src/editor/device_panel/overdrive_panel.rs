@@ -6,10 +6,11 @@ use super::{
 };
 use crate::theme;
 use gpui::{Context, Div, ElementId, Entity, Stateful, Subscription, div, prelude::*, px};
-use hex_engine::{NativeDeviceClass, NativeDeviceView, OverdriveFilterResponse};
 use hex_lattice_contract::{NativeDeviceState, ParameterId, ParameterValue};
 use hex_project::DeviceId;
 use hex_session::device_gesture::{GestureTarget, ParameterPairValue};
+use hex_ui_kit::device_previews::OverdriveFilterResponse;
+use hex_ui_kit::device_view::{NativeDeviceClass, NativeDeviceView};
 use hex_widgets::{
     ResponseGraph, ResponseGraphEvent, ResponseGraphModel, ResponseGraphNode, ResponseGraphPhase,
 };
@@ -273,7 +274,7 @@ fn preview(
         },
         |view| &mut view.device_panel.overdrive_previews,
         |draft| {
-            hex_engine::native_overdrive_filter_response(draft, sample_rate)
+            hex_ui_kit::device_previews::native_overdrive_filter_response(draft, sample_rate)
                 .map_err(|error| error.to_string())
         },
     )

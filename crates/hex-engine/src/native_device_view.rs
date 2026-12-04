@@ -1,27 +1,34 @@
-//! Bounded control-side metadata views; never called by the audio callback.
-use crate::Invalid;
-use hex_lattice_contract::{
-    DeviceTypeId, NativeDeviceMetadata, NativeDeviceState, ParameterDescriptor, ParameterValue,
-};
+//! Bounded control-side device view bridge and project-nesting admission checks.
+//!
+//! Core native device metadata, parameter views, catalog enumeration, and closed
+//! Sampler control helpers live in [`hex_devices::device_view`]; this module
+//! retains only the `hex-engine`/`hex-project` nesting/source-child admission
+//! checks and thin `Invalid`-error wrappers for control callers.
 
-/// Intentional host facade for the provider-owned closed scalar contract.
-pub use hex_devices::sampler::control::SamplerParameter;
+use crate::Invalid;
+use hex_devices::device_view as devices_view;
+use hex_lattice_contract::{DeviceTypeId, NativeDeviceState, ParameterDescriptor, ParameterValue};
+
+pub use devices_view::{
+    DEVICE_INPUT_GAIN, DEVICE_OUTPUT_GAIN, NativeDeviceCatalogEntry, NativeDeviceClass,
+    NativeDeviceParameterView, NativeDeviceView, SamplerParameter,
+    is_empty_sampler_state_on_control,
+};
 
 pub fn sampler_parameter_value_on_control(
     parameter: SamplerParameter,
     state: &NativeDeviceState,
 ) -> Result<f64, Invalid> {
-    hex_devices::sampler::control::sampler_parameter_value_on_control(parameter, state)
-        .map_err(sampler_control_error)
+    devices_view::sampler_parameter_value_on_control(parameter, state)
+        .map_err(|error| Invalid(error.message()))
 }
 
-/// Values remain readable when inactive; this never converts a gate mode.
 pub fn sampler_parameter_active_on_control(
     parameter: SamplerParameter,
     state: &NativeDeviceState,
 ) -> Result<bool, Invalid> {
-    hex_devices::sampler::control::sampler_parameter_active_on_control(parameter, state)
-        .map_err(sampler_control_error)
+    devices_view::sampler_parameter_active_on_control(parameter, state)
+        .map_err(|error| Invalid(error.message()))
 }
 
 pub fn patch_sampler_parameter_on_control(
@@ -29,245 +36,39 @@ pub fn patch_sampler_parameter_on_control(
     state: &NativeDeviceState,
     value: f64,
 ) -> Result<NativeDeviceState, Invalid> {
-    hex_devices::sampler::control::patch_sampler_parameter_on_control(parameter, state, value)
-        .map_err(sampler_control_error)
+    devices_view::patch_sampler_parameter_on_control(parameter, state, value)
+        .map_err(|error| Invalid(error.message()))
 }
 
-fn sampler_control_error(error: hex_devices::sampler::control::ControlError) -> Invalid {
-    use hex_devices::sampler::control::ControlError;
-    Invalid(match error {
-        ControlError::State(error) => return sampler_state_error(error),
-        ControlError::InvalidValue(parameter) => match parameter {
-            SamplerParameter::AttackMs
-            | SamplerParameter::DecayMs
-            | SamplerParameter::ReleaseMs => {
-                "sampler envelope time must be between zero and 60000 ms"
-            }
-            SamplerParameter::SustainPercent => {
-                "sampler sustain must be between zero and 100 percent"
-            }
-            SamplerParameter::Gain => "sampler gain must be between zero and four",
-            SamplerParameter::Transpose => "sampler pitch must be between -48 and 48 semitones",
-            SamplerParameter::LoopEnabled => "sampler loop must be off or on",
-            SamplerParameter::LoopCrossfadeMs => {
-                "sampler loop crossfade must be between zero and 10000 ms"
-            }
-            SamplerParameter::StartFrame
-            | SamplerParameter::EndFrame
-            | SamplerParameter::LoopStartFrame
-            | SamplerParameter::LoopEndFrame => {
-                "sampler region endpoints must be bounded whole source frames"
-            }
-        },
-        ControlError::RequiresClassic => "loop controls require classic mode",
-        ControlError::InvalidRegion => {
-            "sampler region must be nonempty and preserve loop and slice bounds"
-        }
-        ControlError::InvalidSetting => "sampler setting is invalid",
-    })
-}
-
-/// Exact asset-free catalog state; all other sampler states require source validation.
-pub fn is_empty_sampler_state_on_control(state: &NativeDeviceState) -> bool {
-    hex_devices::sampler::state::is_empty_state(state)
-}
-
-/// Refuse unsupported modes before the host decodes any replacement media.
 pub fn validate_sampler_replacement_on_control(state: &NativeDeviceState) -> Result<(), Invalid> {
-    if is_empty_sampler_state_on_control(state) {
-        return Ok(());
-    }
-    let authored = hex_devices::sampler::state::SamplerState::from_native(state)
-        .map_err(sampler_state_error)?;
-    if matches!(
-        authored.mode,
-        hex_devices::sampler::state::AuthoredMode::Classic { .. }
-    ) {
-        Ok(())
-    } else {
-        Err(Invalid(
-            "sample replacement currently requires classic mode",
-        ))
-    }
+    devices_view::validate_sampler_replacement_on_control(state)
+        .map_err(|error| Invalid(error.message()))
 }
-/// Preserve every non-source setting and host envelope; reset only source bounds
-/// and Classic loop points. The project transaction binds the new asset identity.
+
 pub fn sampler_replacement_template_on_control(
     state: &NativeDeviceState,
     frames: usize,
 ) -> Result<(NativeDeviceState, hex_lattice_contract::DeviceAssetSlot), Invalid> {
-    validate_sampler_replacement_on_control(state)?;
-    use hex_devices::sampler::state::{AuthoredMode, SamplerState};
-    let mut authored = if is_empty_sampler_state_on_control(state) {
-        SamplerState::for_source_frames(frames).map_err(sampler_state_error)?
-    } else {
-        SamplerState::from_native(state).map_err(sampler_state_error)?
-    };
-    let whole = SamplerState::for_source_frames(frames)
-        .map_err(sampler_state_error)?
-        .region;
-    authored.region = whole;
-    authored.mode = AuthoredMode::Classic {
-        loop_enabled: false,
-        loop_region: whole,
-    };
-    Ok((
-        if is_empty_sampler_state_on_control(state) {
-            authored
-                .to_native()
-                .and_then(|s| s.with_host_metadata_from(state))
-                .map_err(sampler_state_error)?
-        } else {
-            authored.replace_in(state).map_err(sampler_state_error)?
-        },
-        hex_lattice_contract::DeviceAssetSlot::new(hex_devices::sampler::state::SOURCE_SLOT)
-            .map_err(sampler_state_error)?,
-    ))
+    devices_view::sampler_replacement_template_on_control(state, frames)
+        .map_err(|error| Invalid(error.message()))
 }
 
-/// Classify the closed set of panel configuration fields while preserving every
-/// other codec/host field and the exact source binding. Control thread only.
 pub fn is_sampler_configuration_history_on_control(
     current: &NativeDeviceState,
     target: &NativeDeviceState,
 ) -> Result<bool, Invalid> {
-    use hex_devices::sampler::state::{AuthoredMode, SamplerState};
-    let mut allowed = SamplerState::from_native(current).map_err(sampler_state_error)?;
-    let next = SamplerState::from_native(target).map_err(sampler_state_error)?;
-    allowed.region = next.region;
-    allowed.gain = next.gain;
-    allowed.transpose_semitones = next.transpose_semitones;
-    let hex_devices::sampler::Envelope {
-        attack_seconds,
-        decay_seconds,
-        sustain,
-        release_seconds,
-    } = next.envelope;
-    allowed.envelope.attack_seconds = attack_seconds;
-    allowed.envelope.decay_seconds = decay_seconds;
-    allowed.envelope.sustain = sustain;
-    allowed.envelope.release_seconds = release_seconds;
-    if let (
-        AuthoredMode::Classic {
-            loop_enabled,
-            loop_region,
-        },
-        AuthoredMode::Classic {
-            loop_enabled: next_enabled,
-            loop_region: next_region,
-        },
-    ) = (&mut allowed.mode, &next.mode)
-    {
-        *loop_enabled = *next_enabled;
-        *loop_region = *next_region;
-    }
-    Ok(allowed.replace_in(current).map_err(sampler_state_error)? == *target)
+    devices_view::is_sampler_configuration_history_on_control(current, target)
+        .map_err(|error| Invalid(error.message()))
 }
 
-fn sampler_state_error(error: hex_lattice_contract::DeviceContractError) -> Invalid {
-    Invalid(match error {
-        hex_lattice_contract::DeviceContractError::InvalidStateVersion => {
-            "sampler state version is unsupported"
-        }
-        _ => "sampler state is invalid",
-    })
-}
-
-/// Reserved host parameter. Device codecs never own this identifier.
-pub const DEVICE_OUTPUT_GAIN: hex_lattice_contract::ParameterDescriptor =
-    hex_lattice_contract::ParameterDescriptor {
-        id: hex_lattice_contract::ParameterId::from_static(u32::MAX),
-        label: "output gain",
-        kind: hex_lattice_contract::ParameterKind::Float {
-            min: hex_lattice_contract::HostGain::MIN_DB,
-            max: hex_lattice_contract::HostGain::MAX_DB,
-            unit: Some("db"),
-        },
-        default: ParameterValue::Float(0.0),
-        presentation: hex_lattice_contract::ParameterPresentation::Linear,
-    };
-
-pub const DEVICE_INPUT_GAIN: hex_lattice_contract::ParameterDescriptor =
-    hex_lattice_contract::ParameterDescriptor {
-        id: hex_lattice_contract::ParameterId::from_static(u32::MAX - 1),
-        label: "input gain",
-        kind: hex_lattice_contract::ParameterKind::Float {
-            min: hex_lattice_contract::HostGain::MIN_DB,
-            max: hex_lattice_contract::HostGain::MAX_DB,
-            unit: Some("db"),
-        },
-        default: ParameterValue::Float(0.0),
-        presentation: hex_lattice_contract::ParameterPresentation::Linear,
-    };
-
-/// Distinguishes native MIDI processors, native audio effect processors, and
-/// native track instruments. Type identifiers are resolved only inside the
-/// requested class registry.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum NativeDeviceClass {
-    MidiProcessor,
-    Effect,
-    Instrument,
-}
-
-/// A registered and implemented native processor available to the add menu.
-#[derive(Clone, Debug)]
-pub struct NativeDeviceCatalogEntry {
-    pub type_id: DeviceTypeId,
-    pub name: String,
-    pub parameters: &'static [ParameterDescriptor],
-    pub ports: &'static [hex_lattice_contract::DevicePortDescriptor],
-    pub port_capabilities: hex_lattice_contract::DevicePortCapabilities,
-}
-
-/// Validated typed value paired with its device-owned presentation descriptor.
-#[derive(Clone, Copy, Debug)]
-pub struct NativeDeviceParameterView {
-    pub descriptor: ParameterDescriptor,
-    pub semantics: Option<hex_lattice_contract::ParameterSemantics>,
-    pub value: ParameterValue,
-    /// Whether the editor should enable this control for the current device state.
-    pub enabled: bool,
-}
-
-/// One immutable device's complete read-only parameter view. Consumers cache
-/// this by canonical state identity instead of resolving the registry per knob.
-#[derive(Clone, Debug)]
-pub struct NativeDeviceView {
-    pub type_id: DeviceTypeId,
-    pub name: String,
-    pub parameters: Vec<NativeDeviceParameterView>,
-    pub ports: &'static [hex_lattice_contract::DevicePortDescriptor],
-    pub port_capabilities: hex_lattice_contract::DevicePortCapabilities,
-}
-
-/// Enumerate only actual registered processors, without constructing DSP or
-/// defaults. Registry bounds cap this control-side allocation at 256 entries.
 pub fn native_device_catalog() -> Result<Vec<NativeDeviceCatalogEntry>, Invalid> {
-    native_device_catalog_for_class(NativeDeviceClass::Effect)
+    devices_view::native_device_catalog().map_err(|error| Invalid(error.message()))
 }
 
-/// Enumerate only registered processors from the explicitly selected class.
 pub fn native_device_catalog_for_class(
     class: NativeDeviceClass,
 ) -> Result<Vec<NativeDeviceCatalogEntry>, Invalid> {
-    match class {
-        NativeDeviceClass::MidiProcessor => {
-            let registry = hex_devices::native_midi_processor_registry()
-                .map_err(|_| Invalid("invalid built-in native midi processor registry"))?;
-            catalog_entries(registry.definitions())
-        }
-        NativeDeviceClass::Effect => {
-            let registry = hex_devices::native_registry()
-                .map_err(|_| Invalid("invalid built-in native device registry"))?;
-            catalog_entries(registry.definitions())
-        }
-        NativeDeviceClass::Instrument => {
-            let registry = hex_devices::native_instrument_registry()
-                .map_err(|_| Invalid("invalid built-in native instrument registry"))?;
-            catalog_entries(registry.definitions())
-        }
-    }
+    devices_view::native_device_catalog_for_class(class).map_err(|error| Invalid(error.message()))
 }
 
 /// Whether a built-in native effect type satisfies the control-side source
@@ -392,207 +193,47 @@ pub fn native_effect_admitted_for_nested_parent(
     Ok(())
 }
 
-/// Resolve validated static port descriptors for one registered native device type.
 pub fn native_device_ports_for_class(
     class: NativeDeviceClass,
     type_id: DeviceTypeId,
 ) -> Result<&'static [hex_lattice_contract::DevicePortDescriptor], Invalid> {
-    let ports = match class {
-        NativeDeviceClass::MidiProcessor => {
-            let registry = hex_devices::native_midi_processor_registry()
-                .map_err(|_| Invalid("invalid built-in native midi processor registry"))?;
-            registry
-                .definition(type_id)
-                .ok_or(Invalid("native midi processor type is unavailable"))?
-                .ports()
-        }
-        NativeDeviceClass::Effect => {
-            let registry = hex_devices::native_registry()
-                .map_err(|_| Invalid("invalid built-in native device registry"))?;
-            registry
-                .definition(type_id)
-                .ok_or(Invalid("native device type is unavailable"))?
-                .ports()
-        }
-        NativeDeviceClass::Instrument => {
-            let registry = hex_devices::native_instrument_registry()
-                .map_err(|_| Invalid("invalid built-in native instrument registry"))?;
-            registry
-                .definition(type_id)
-                .ok_or(Invalid("native instrument type is unavailable"))?
-                .ports()
-        }
-    };
-    hex_lattice_contract::validate_device_ports(ports)
-        .map_err(|_| Invalid("native device port descriptors are invalid"))?;
-    Ok(ports)
+    devices_view::native_device_ports_for_class(class, type_id)
+        .map_err(|error| Invalid(error.message()))
 }
 
-/// Resolve summarized port capabilities for one registered native device type.
 pub fn native_device_port_capabilities_for_class(
     class: NativeDeviceClass,
     type_id: DeviceTypeId,
 ) -> Result<hex_lattice_contract::DevicePortCapabilities, Invalid> {
-    let ports = native_device_ports_for_class(class, type_id)?;
-    hex_lattice_contract::DevicePortCapabilities::from_ports(ports)
-        .map_err(|_| Invalid("native device port descriptors are invalid"))
+    devices_view::native_device_port_capabilities_for_class(class, type_id)
+        .map_err(|error| Invalid(error.message()))
 }
 
-fn catalog_entries<D: NativeDeviceMetadata + ?Sized>(
-    definitions: &[&D],
-) -> Result<Vec<NativeDeviceCatalogEntry>, Invalid> {
-    definitions
-        .iter()
-        .filter(|definition| definition.type_id().as_str() != Ok("hex.eq8"))
-        .map(|definition| {
-            let type_id = definition.type_id();
-            let ports = definition.ports();
-            let port_capabilities = hex_lattice_contract::DevicePortCapabilities::from_ports(ports)
-                .map_err(|_| Invalid("native device port descriptors are invalid"))?;
-            Ok(NativeDeviceCatalogEntry {
-                type_id,
-                name: display_name(type_id, definition.display_name())?,
-                parameters: definition.descriptors(),
-                ports,
-                port_capabilities,
-            })
-        })
-        .collect()
-}
-
-/// Validate class membership, provider migration/payload decoding, host
-/// metadata, and state-owned descriptors without constructing a full parameter
-/// view. Use this for control-side validation paths that discard parameter rows.
 pub fn validate_native_device_state_for_class(
     class: NativeDeviceClass,
     state: &NativeDeviceState,
 ) -> Result<(), Invalid> {
-    match class {
-        NativeDeviceClass::MidiProcessor => {
-            let registry = hex_devices::native_midi_processor_registry()
-                .map_err(|_| Invalid("invalid built-in native midi processor registry"))?;
-            registry
-                .definition(state.type_id())
-                .ok_or(Invalid("native midi processor type is unavailable"))?;
-            registry
-                .migrate_state(state)
-                .map_err(|_| Invalid("native midi processor state is unsupported or malformed"))?;
-            Ok(())
-        }
-        NativeDeviceClass::Effect => {
-            let registry = hex_devices::native_registry()
-                .map_err(|_| Invalid("invalid built-in native device registry"))?;
-            registry
-                .definition(state.type_id())
-                .ok_or(Invalid("native device type is unavailable"))?;
-            registry
-                .migrate_state(state)
-                .map_err(|_| Invalid("native device state is unsupported or malformed"))?;
-            Ok(())
-        }
-        NativeDeviceClass::Instrument => {
-            let registry = hex_devices::native_instrument_registry()
-                .map_err(|_| Invalid("invalid built-in native instrument registry"))?;
-            registry
-                .definition(state.type_id())
-                .ok_or(Invalid("native instrument type is unavailable"))?;
-            registry
-                .migrate_state(state)
-                .map_err(|_| Invalid("native device state is unsupported or malformed"))?;
-            Ok(())
-        }
-    }
+    devices_view::validate_native_device_state_for_class(class, state)
+        .map_err(|error| Invalid(error.message()))
 }
 
-/// Resolve and migrate once, then read all parameters from the selected class.
 pub fn native_device_view_for_class(
     class: NativeDeviceClass,
     state: &NativeDeviceState,
 ) -> Result<NativeDeviceView, Invalid> {
-    match class {
-        NativeDeviceClass::MidiProcessor => {
-            let registry = hex_devices::native_midi_processor_registry()
-                .map_err(|_| Invalid("invalid built-in native midi processor registry"))?;
-            let definition = registry
-                .definition(state.type_id())
-                .ok_or(Invalid("native midi processor type is unavailable"))?;
-            let migrated = registry
-                .migrate_state(state)
-                .map_err(|_| Invalid("native midi processor state is unsupported or malformed"))?;
-            build_view(state, definition, &migrated)
-        }
-        NativeDeviceClass::Effect => {
-            let registry = hex_devices::native_registry()
-                .map_err(|_| Invalid("invalid built-in native device registry"))?;
-            let definition = registry
-                .definition(state.type_id())
-                .ok_or(Invalid("native device type is unavailable"))?;
-            let migrated = registry
-                .migrate_state(state)
-                .map_err(|_| Invalid("native device state is unsupported or malformed"))?;
-            build_view(state, definition, &migrated)
-        }
-        NativeDeviceClass::Instrument => {
-            let registry = hex_devices::native_instrument_registry()
-                .map_err(|_| Invalid("invalid built-in native instrument registry"))?;
-            let definition = registry
-                .definition(state.type_id())
-                .ok_or(Invalid("native instrument type is unavailable"))?;
-            let migrated = registry
-                .migrate_state(state)
-                .map_err(|_| Invalid("native device state is unsupported or malformed"))?;
-            build_view(state, definition, &migrated)
-        }
-    }
+    devices_view::native_device_view_for_class(class, state)
+        .map_err(|error| Invalid(error.message()))
 }
 
-/// Read one validated parameter using only the selected class registry.
 pub fn native_device_parameter_for_class(
     class: NativeDeviceClass,
     state: &NativeDeviceState,
     parameter: hex_lattice_contract::ParameterId,
 ) -> Result<ParameterValue, Invalid> {
-    match class {
-        NativeDeviceClass::MidiProcessor => {
-            let registry = hex_devices::native_midi_processor_registry()
-                .map_err(|_| Invalid("invalid built-in native midi processor registry"))?;
-            let definition = registry
-                .definition(state.type_id())
-                .ok_or(Invalid("native midi processor type is unavailable"))?;
-            let migrated = registry
-                .migrate_state(state)
-                .map_err(|_| Invalid("native midi processor state is unsupported or malformed"))?;
-            read_parameter(definition, &migrated, parameter)
-        }
-        NativeDeviceClass::Effect => {
-            let registry = hex_devices::native_registry()
-                .map_err(|_| Invalid("invalid built-in native device registry"))?;
-            let definition = registry
-                .definition(state.type_id())
-                .ok_or(Invalid("native device type is unavailable"))?;
-            let migrated = registry
-                .migrate_state(state)
-                .map_err(|_| Invalid("native device state is unsupported or malformed"))?;
-            read_parameter(definition, &migrated, parameter)
-        }
-        NativeDeviceClass::Instrument => {
-            let registry = hex_devices::native_instrument_registry()
-                .map_err(|_| Invalid("invalid built-in native instrument registry"))?;
-            let definition = registry
-                .definition(state.type_id())
-                .ok_or(Invalid("native instrument type is unavailable"))?;
-            let migrated = registry
-                .migrate_state(state)
-                .map_err(|_| Invalid("native device state is unsupported or malformed"))?;
-            read_parameter(definition, &migrated, parameter)
-        }
-    }
+    devices_view::native_device_parameter_for_class(class, state, parameter)
+        .map_err(|error| Invalid(error.message()))
 }
 
-/// Sample a prepared native effect's two processor-lane responses at bounded
-/// frequencies. These lanes are processor-defined (EQ8 stereo, L/R or M/S),
-/// not a general physical L/R transfer matrix. This control-side query uses
-/// prepared coefficients so visualizations cannot drift from the actual DSP.
 pub fn native_effect_frequency_response(
     state: &NativeDeviceState,
     sample_rate: u32,
@@ -602,153 +243,22 @@ pub fn native_effect_frequency_response(
         .map_err(|error| Invalid(error.message()))
 }
 
-/// Authored Vector carrier-filter response from the provider's prepared law.
-/// Excludes oscillator/decimator transfer, live modulation and smoothing.
-/// Read-only control-side preparation; never call from an audio callback.
-pub fn native_operator_filter_frequency_response(
-    state: &NativeDeviceState,
-    sample_rate: u32,
-    frequencies_hz: &[f32],
-) -> Result<Vec<f32>, Invalid> {
-    hex_devices::operator_state::operator_filter_frequency_response(
-        state,
-        sample_rate,
-        frequencies_hz,
-    )
-    .map_err(|error| Invalid(error.message()))
-}
-
-/// Look up descriptors only in the explicitly selected class registry.
 pub fn native_device_descriptors_for_class(
     class: NativeDeviceClass,
     type_id: DeviceTypeId,
 ) -> Result<&'static [ParameterDescriptor], Invalid> {
-    match class {
-        NativeDeviceClass::MidiProcessor => hex_devices::native_midi_processor_registry()
-            .map_err(|_| Invalid("invalid built-in native midi processor registry"))?
-            .definition(type_id)
-            .map(NativeDeviceMetadata::descriptors)
-            .ok_or(Invalid("native midi processor type is unavailable")),
-        NativeDeviceClass::Effect => hex_devices::native_registry()
-            .map_err(|_| Invalid("invalid built-in native device registry"))?
-            .definition(type_id)
-            .map(NativeDeviceMetadata::descriptors)
-            .ok_or(Invalid("native device type is unavailable")),
-        NativeDeviceClass::Instrument => hex_devices::native_instrument_registry()
-            .map_err(|_| Invalid("invalid built-in native instrument registry"))?
-            .definition(type_id)
-            .map(NativeDeviceMetadata::descriptors)
-            .ok_or(Invalid("native instrument type is unavailable")),
-    }
+    devices_view::native_device_descriptors_for_class(class, type_id)
+        .map_err(|error| Invalid(error.message()))
 }
 
-fn read_parameter<D: NativeDeviceMetadata + ?Sized>(
-    definition: &D,
-    state: &NativeDeviceState,
-    parameter: hex_lattice_contract::ParameterId,
-) -> Result<ParameterValue, Invalid> {
-    if parameter == DEVICE_INPUT_GAIN.id {
-        return Ok(ParameterValue::Float(state.input_gain_db()));
-    }
-    if parameter == DEVICE_OUTPUT_GAIN.id {
-        return Ok(ParameterValue::Float(state.output_gain_db()));
-    }
-    let descriptors = hex_lattice_contract::validated_state_descriptors(definition, state)
-        .map_err(|_| Invalid("native device descriptors are invalid"))?;
-    let descriptor = descriptors
-        .iter()
-        .find(|descriptor| descriptor.id == parameter)
-        .ok_or(Invalid("native device parameter is unavailable"))?;
-    let value = definition
-        .read_parameter(state, parameter)
-        .map_err(|_| Invalid("native device parameter is unavailable"))?;
-    descriptor
-        .validate(value)
-        .map_err(|_| Invalid("native device parameter value is invalid"))?;
-    Ok(value)
-}
-
-fn build_view<D: NativeDeviceMetadata + ?Sized>(
-    state: &NativeDeviceState,
-    definition: &D,
-    migrated: &NativeDeviceState,
-) -> Result<NativeDeviceView, Invalid> {
-    let descriptors = hex_lattice_contract::validated_state_parameters(definition, migrated)
-        .map_err(|_| Invalid("native device descriptors are invalid"))?;
-    let mut parameters = Vec::with_capacity(descriptors.len());
-    for (descriptor, semantics) in descriptors {
-        let value = definition
-            .read_parameter(migrated, descriptor.id)
-            .map_err(|_| Invalid("native device parameter is unavailable"))?;
-        descriptor
-            .validate(value)
-            .map_err(|_| Invalid("native device parameter value is invalid"))?;
-        let enabled = definition
-            .parameter_enabled(migrated, descriptor.id)
-            .map_err(|_| Invalid("native device parameter availability is invalid"))?
-            && !semantics
-                .is_some_and(|s| s.access == hex_lattice_contract::ParameterAccess::ReadOnly);
-        parameters.push(NativeDeviceParameterView {
-            descriptor,
-            semantics,
-            value,
-            enabled,
-        });
-    }
-    let ports = definition.ports();
-    let port_capabilities = hex_lattice_contract::DevicePortCapabilities::from_ports(ports)
-        .map_err(|_| Invalid("native device port descriptors are invalid"))?;
-    Ok(NativeDeviceView {
-        type_id: state.type_id(),
-        name: display_name(state.type_id(), definition.display_name())?,
-        parameters,
-        ports,
-        port_capabilities,
-    })
-}
-
-/// Effect-only compatibility wrapper; class-aware callers should pass an
-/// explicit class to `native_device_view_for_class`.
 pub fn native_device_view(state: &NativeDeviceState) -> Result<NativeDeviceView, Invalid> {
-    native_device_view_for_class(NativeDeviceClass::Effect, state)
-}
-
-fn display_name(type_id: DeviceTypeId, name: Option<&str>) -> Result<String, Invalid> {
-    match name {
-        Some(name) => Ok(name.to_owned()),
-        None => type_id
-            .as_str()
-            .map(str::to_owned)
-            .map_err(|_| Invalid("native device type identifier is invalid")),
-    }
+    devices_view::native_device_view(state).map_err(|error| Invalid(error.message()))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hex_lattice_contract::ParameterKind;
-
-    #[test]
-    fn operator_filter_response_facade_uses_validated_instrument_state() {
-        let definition = &hex_devices::operator_state::OPERATOR_METADATA;
-        let state = definition.default_state().unwrap();
-        assert_eq!(
-            native_operator_filter_frequency_response(&state, 48_000, &[100.0, 1000.0]).unwrap(),
-            [1.0; 2]
-        );
-        let state = definition
-            .patch_parameter(
-                &state,
-                hex_lattice_contract::ParameterId::from_static(20_001),
-                ParameterValue::Bool(true),
-            )
-            .unwrap();
-        let response =
-            native_operator_filter_frequency_response(&state, 48_000, &[100.0, 1000.0, 10_000.0])
-                .unwrap();
-        assert!(response[0] > response[1] && response[1] > response[2]);
-        assert!(native_operator_filter_frequency_response(&state, 48_000, &[0.0]).is_err());
-    }
+    use hex_lattice_contract::{NativeDeviceMetadata, ParameterKind};
 
     #[test]
     fn catalog_and_batched_values_use_registered_metadata_and_current_state() {

@@ -6,9 +6,10 @@ use super::{
 };
 use crate::theme;
 use gpui::{Context, Div, ElementId, Stateful, div, prelude::*, px, rgb};
-use hex_engine::{AutoPanWaveformPreview, NativeDeviceClass, NativeDeviceView};
 use hex_lattice_contract::ParameterId;
 use hex_project::DeviceId;
+use hex_ui_kit::device_previews::AutoPanWaveformPreview;
+use hex_ui_kit::device_view::{NativeDeviceClass, NativeDeviceView};
 
 pub(super) const FRAME_WIDTH: f32 = crate::device_composition::AUTO_PAN_FRAME_WIDTH;
 const PARAM_COUNT: usize = 13;
@@ -119,7 +120,8 @@ pub(super) fn preview(
         }
         #[cfg(all(test, feature = "ui-test-support"))]
         PREVIEW_EVALUATIONS.with(|count| count.set(count.get() + 1));
-        hex_engine::native_auto_pan_waveform_preview(&draft).map_err(|e| e.to_string())
+        hex_ui_kit::device_previews::native_auto_pan_waveform_preview(&draft)
+            .map_err(|e| e.to_string())
     })();
     view.device_panel.auto_pan_previews.insert(
         device,

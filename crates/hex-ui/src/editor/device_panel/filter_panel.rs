@@ -79,7 +79,7 @@ fn response(
                 .ok()?;
             }
         }
-        hex_engine::native_filter_response(&state, sample_rate).ok()
+        hex_ui_kit::device_previews::native_filter_response(&state, sample_rate).ok()
     })();
     view.device_panel.filter_previews.insert(
         device.id(),

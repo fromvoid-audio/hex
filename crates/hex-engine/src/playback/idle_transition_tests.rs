@@ -33,15 +33,15 @@ fn saturated(probe: &Arc<Probe>) -> (Playback, Playback) {
         chain = next;
     }
     previous
-        .linear_runtime
-        .as_mut()
+        .runtime
+        .legacy_linear_mut()
         .expect("linear runtime")
         .main_chain = chain;
     previous.apply(PlaybackCommand::Play);
     let mut candidate = Playback::from_shared(project);
     candidate
-        .linear_runtime
-        .as_mut()
+        .runtime
+        .legacy_linear_mut()
         .expect("linear runtime")
         .main_chain = main_chain(1 - mode, probe);
     (previous, candidate)
@@ -72,8 +72,8 @@ fn paused_linear_predecessor_settles_and_playing_one_defers() {
     assert_eq!(probe.dropped_transitions(), 0);
     assert!(
         !candidate
-            .linear_runtime
-            .as_ref()
+            .runtime
+            .legacy_linear()
             .expect("linear runtime")
             .main_chain
             .committed_range_is_quiescent(0..1),

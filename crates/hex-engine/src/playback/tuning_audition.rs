@@ -19,8 +19,8 @@ impl Playback {
         if bytes > crate::tuning_audition::MAX_TUNING_AUDITION_STORAGE_BYTES {
             return Err(Invalid("tuning audition exceeds its fixed storage budget"));
         }
-        self.session_runtime
-            .as_ref()
+        self.runtime
+            .session()
             .ok_or(Invalid("tuning audition requires native playback"))?
             .validate_candidate_runtime_storage(bytes)
             .map_err(|_| Invalid("tuning audition exceeds graph storage budget"))?;

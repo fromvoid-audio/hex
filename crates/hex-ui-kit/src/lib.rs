@@ -16,6 +16,8 @@
 pub mod assets;
 pub mod context_menu;
 pub mod device_composition;
+pub mod device_previews;
+pub use hex_devices::device_view;
 pub mod eq_panel;
 pub mod output_meter;
 pub mod section_hit;

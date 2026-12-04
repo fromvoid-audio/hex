@@ -1,4 +1,10 @@
-//! Bounded, transient native keyboard audition. Preparation and destruction are control work.
+//! Bounded, transient real-time audio-callback live MIDI & keyboard audition
+//! voice runtime and lock-free atomic input ring.
+//!
+//! Physical QWERTY-key-to-MIDI mapping and UI shortcuts live in `hex-ui`; this
+//! module owns only the callback-safe voice pool, capture recording handoff,
+//! and atomic input snapshots consumed by [`crate::SessionPlayback`].
+//! Preparation and destruction are control work.
 use crate::mutable_instrument::MutableInstrumentTrackRuntime;
 use crate::{Frame, Invalid};
 use hex_lattice::{

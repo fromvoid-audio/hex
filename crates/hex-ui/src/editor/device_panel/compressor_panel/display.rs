@@ -6,8 +6,8 @@ use gpui::{
     Context, Div, Entity, FocusHandle, KeyDownEvent, PathBuilder, canvas, div, point, prelude::*,
     px, relative, rgb,
 };
-use hex_engine::CompressorTransferCurve;
 use hex_project::DeviceId;
+use hex_ui_kit::device_previews::CompressorTransferCurve;
 use hex_widgets::{ControlStyle, LevelMeterStyle, MeterColors, MeterLevel};
 use std::{
     collections::VecDeque,

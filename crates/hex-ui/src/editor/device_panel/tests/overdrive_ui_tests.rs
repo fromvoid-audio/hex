@@ -131,7 +131,7 @@ fn overdrive_shared_panel_fits_and_drag_commits_one_undoable_edit(cx: &mut TestA
         assert_eq!(
             overdrive_panel::cached_curve(view, device),
             Some(
-                &hex_engine::native_overdrive_filter_response(&expected, 48_000)
+                &hex_ui_kit::device_previews::native_overdrive_filter_response(&expected, 48_000)
                     .expect("draft curve")
             )
         );
@@ -241,7 +241,7 @@ fn overdrive_preview_uses_unacknowledged_draft_and_retires_on_owner_change(
         assert_eq!(
             overdrive_panel::cached_curve(view, device),
             Some(
-                &hex_engine::native_overdrive_filter_response(&expected, 48_000)
+                &hex_ui_kit::device_previews::native_overdrive_filter_response(&expected, 48_000)
                     .expect("draft preview")
             )
         );

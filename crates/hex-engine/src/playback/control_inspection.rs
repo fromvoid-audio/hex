@@ -13,8 +13,8 @@ impl Playback {
             revision,
             crate::session_inventory::EffectiveSessionMidi::new(
                 revision.session(),
-                self.session_runtime
-                    .as_ref()
+                self.runtime
+                    .session()
                     .and_then(|runtime| runtime.midi_admission.as_ref()),
             ),
         )
@@ -28,7 +28,7 @@ impl Playback {
             .prepared_revision
             .as_deref()
             .ok_or(Invalid("playback revision unavailable"))?;
-        let runtime = self.session_runtime.as_ref();
+        let runtime = self.runtime.session();
         crate::PreparedPlaybackObservation::prepare_effective(
             revision,
             crate::session_inventory::EffectiveSessionMidi::new(
@@ -45,16 +45,17 @@ impl Playback {
     pub(crate) fn device_resource_leases(
         &self,
     ) -> impl Iterator<Item = &crate::native_device_resources::PreparedDeviceResourceLease> {
-        self.session_runtime
-            .iter()
+        self.runtime
+            .session()
+            .into_iter()
             .flat_map(|runtime| runtime.device_resource_leases())
     }
     /// Control-side, before publication: a live handoff restarts this candidate
     /// at the cursor instead of inheriting voices and tails. Returns false when
     /// there is no Session runtime to restart.
     pub fn request_live_restart(&mut self) -> bool {
-        self.session_runtime
-            .as_mut()
+        self.runtime
+            .session_mut()
             .map(|runtime| runtime.request_live_restart())
             .is_some()
     }
@@ -66,33 +67,31 @@ impl Playback {
         start: u64,
         timing: BrowserAuditionTiming,
     ) {
-        if let Some(runtime) = &mut self.session_runtime {
+        if let Some(runtime) = self.runtime.session_mut() {
             runtime.arm_browser_audition(track, start, timing);
         }
     }
     pub fn bind_browser_audition_transport(&mut self, output_identity: u64, epoch: u64) {
-        if let Some(runtime) = &mut self.session_runtime {
+        if let Some(runtime) = self.runtime.session_mut() {
             runtime.bind_browser_audition_transport(output_identity, epoch);
         }
     }
     pub fn browser_audition_retained_bytes_on_control(&self) -> Option<usize> {
-        self.session_runtime
-            .as_ref()
+        self.runtime
+            .session()
             .map_or(Some(0), |runtime| runtime.browser_audition_retained_bytes())
     }
     /// Whether `request_live_restart` applies to this candidate's live handoff.
     pub fn live_restart_requested(&self) -> bool {
-        self.session_runtime
-            .as_ref()
+        self.runtime
+            .session()
             .is_some_and(|runtime| runtime.live_restart_requested())
     }
     /// Existing Session runtime-buffer accounting on control, excluding immutable prepared graph,
     /// source PCM and factory backing. This is the same bounded host/DSP inventory used by preroll;
     /// it is not whole-graph DATA identity or native constructor provenance.
     pub fn accounted_session_runtime_bytes_on_control(&self) -> Option<usize> {
-        self.session_runtime
-            .as_ref()?
-            .accounted_runtime_storage_bytes()
+        self.runtime.session()?.accounted_runtime_storage_bytes()
     }
     /// Validated immutable inline resource-factory bytes retained by this graph. Publication may
     /// conservatively charge this per owner until its actual control-side destruction, separately
@@ -132,8 +131,8 @@ impl Playback {
     pub(crate) fn foreign_continuation_metadata_bytes_on_control(
         &self,
     ) -> Result<usize, crate::AudioStorageError> {
-        self.session_runtime
-            .as_ref()
+        self.runtime
+            .session()
             .and_then(|runtime| runtime.foreign_continuation.as_ref())
             .map_or(Some(0), |states| states.retained_bytes())
             .ok_or(crate::AudioStorageError::Overflow)
@@ -152,8 +151,8 @@ impl Playback {
         if self.has_foreign_continuation_states()
             || self.resident_pcm_publication.is_some()
             || self
-                .session_runtime
-                .as_ref()
+                .runtime
+                .session()
                 .is_none_or(|runtime| runtime.require_fresh_candidate().is_err())
         {
             return Err(Invalid(
@@ -173,7 +172,7 @@ impl Playback {
         retained
             .retained_bytes()
             .ok_or(Invalid("foreign continuation storage overflow"))?;
-        let Some(runtime) = self.session_runtime.as_mut() else {
+        let Some(runtime) = self.runtime.session_mut() else {
             return Err(Invalid(
                 "foreign continuation requires a fresh ordinary graph",
             ));
@@ -190,8 +189,8 @@ impl Playback {
         previous: &hex_lattice_contract::NativeDeviceState,
         candidate: &hex_lattice_contract::NativeDeviceState,
     ) -> bool {
-        self.session_runtime
-            .as_ref()
+        self.runtime
+            .session()
             .and_then(|runtime| runtime.foreign_continuation.as_ref())
             .is_some_and(|states| {
                 states.identity == identity
@@ -207,8 +206,8 @@ impl Playback {
     pub fn foreign_continuation_binding(
         &self,
     ) -> Option<hex_lattice_contract::ForeignProcessorBinding> {
-        self.session_runtime
-            .as_ref()?
+        self.runtime
+            .session()?
             .foreign_continuation
             .as_ref()
             .map(|states| states.binding)
@@ -227,8 +226,8 @@ impl Playback {
         isolated: bool,
     ) -> bool {
         let Some(states) = self
-            .session_runtime
-            .as_ref()
+            .runtime
+            .session()
             .and_then(|runtime| runtime.foreign_continuation.as_ref())
         else {
             return false;
@@ -293,8 +292,8 @@ impl Playback {
 
     /// This graph retains extra state backing that needs ordinary resource accounting.
     pub fn has_foreign_continuation_states(&self) -> bool {
-        self.session_runtime
-            .as_ref()
+        self.runtime
+            .session()
             .is_some_and(|runtime| runtime.foreign_continuation.is_some())
     }
 

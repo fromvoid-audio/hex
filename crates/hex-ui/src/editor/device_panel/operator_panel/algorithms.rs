@@ -36,7 +36,7 @@ pub(super) fn selector(
             .state
             .as_ref()
             .and_then(|s| s.project.device(device))
-            .and_then(|d| hex_engine::native_operator_fm_summary(d.state()).ok());
+            .and_then(|d| hex_ui_kit::device_previews::native_operator_fm_summary(d.state()).ok());
         let mut custom_tile = div()
             .debug_selector(|| "operator-routing-custom".into())
             .w(px(38.0))
@@ -150,7 +150,7 @@ fn dag_node_centers(edges: &[(usize, usize)], width: f32, height: f32) -> [[f32;
 }
 
 pub(super) fn custom_diagram(
-    summary: hex_engine::OperatorFmSummary,
+    summary: hex_ui_kit::device_previews::OperatorFmSummary,
     selected: bool,
 ) -> impl IntoElement {
     let edges = summary.edges();
@@ -247,7 +247,7 @@ fn paint_topology_graph(
 }
 
 pub(super) fn diagram(index: usize, selected: bool) -> impl IntoElement {
-    let topology = hex_engine::native_operator_algorithms[index];
+    let topology = hex_ui_kit::device_previews::native_operator_algorithms[index];
     let colors = std::array::from_fn::<_, 4, _>(|operator| {
         theme::device_identity_style(operator, true, false).surface
     });
@@ -351,11 +351,14 @@ mod tests {
     fn all_eleven_routing_diagrams_fit_compact_tiles_without_overlap() {
         assert_eq!(
             POSITIONS.len(),
-            hex_engine::native_operator_algorithms.len()
+            hex_ui_kit::device_previews::native_operator_algorithms.len()
         );
         for (width, height) in [(38.0_f32, 34.0_f32), (24.0_f32, 28.0_f32)] {
             let output_y = height - OUTPUT_BUS_INSET;
-            for (index, topology) in hex_engine::native_operator_algorithms.iter().enumerate() {
+            for (index, topology) in hex_ui_kit::device_previews::native_operator_algorithms
+                .iter()
+                .enumerate()
+            {
                 assert!(!topology.carriers.is_empty());
                 let centers = diagram_node_centers(index, width, height);
                 for (op, [cx, cy]) in centers.iter().enumerate() {
