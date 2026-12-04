@@ -1,9 +1,12 @@
 use super::*;
-use crate::editor::ActiveOverlayKind;
+use crate::editor::{ActiveOverlayKind, playback_subviews::EditorWindowRoot};
 use crate::editor_backend::DegradedDevices;
-use gpui::{MouseDownEvent, MouseUpEvent, TestAppContext, VisualTestContext, point};
+use gpui::{
+    Modifiers, MouseDownEvent, MouseUpEvent, ScrollDelta, ScrollWheelEvent, TestAppContext,
+    VisualTestContext, point, size,
+};
 use hex_engine::DeviceTypeId;
-use hex_project::{Command, Created, Editor, Project};
+use hex_project::{BeatTime, Command, Created, Editor, Project};
 use hex_ui_model::cpu_meter::CpuSample;
 use std::sync::Arc;
 
@@ -260,5 +263,238 @@ fn profiler_ranks_tracks_and_devices_surfaces_degraded_vst3_and_navigates_on_cli
     editor.read_with(&visual, |view, _| {
         assert!(!view.cpu_meter.warning());
         assert_eq!(view.cpu_meter.peak_percent(), 0.0);
+    });
+}
+
+#[gpui::test]
+fn profiler_modal_blocks_arrangement_click_through_and_preserves_reset_and_close(
+    cx: &mut TestAppContext,
+) {
+    cx.update(crate::editor::bind_editor_keys);
+    let mut doc = Editor::new(Project::new(48_000).expect("project"), 8).expect("editor");
+    for idx in 0..8 {
+        let Created::Track(track) = doc
+            .execute(Command::AddTrack {
+                name: format!("track {idx}"),
+            })
+            .expect("add track")
+        else {
+            panic!("expected Created::Track");
+        };
+        let _ = doc
+            .execute(Command::PlaceMidiClip {
+                track,
+                start: BeatTime::ZERO,
+                length: BeatTime::from_quarters(8).expect("clip length"),
+            })
+            .expect("place midi clip");
+    }
+
+    let bootstrap = cx.add_window(|_, _| gpui::Empty);
+    let handle: gpui::AnyWindowHandle = *bootstrap;
+    let editor = cx
+        .update_window(handle, |_, window, cx| {
+            let service = hex_session::service::Service::new(48_000, 32, 8_000_000)
+                .expect("disposable test service");
+            let root = window.replace_root(cx, |window, cx| {
+                let editor = cx.new(|cx| {
+                    let mut view = EditorView::new(
+                        window,
+                        cx,
+                        service,
+                        Err("profiler modal isolation test".into()),
+                    );
+                    while view.service.try_event().is_ok() {}
+                    view.viewport = Some(crate::editor::viewport::Viewport::fit(384_000));
+                    view.audio_detail.clip_view_open = false;
+                    view.state = Some(Arc::new(crate::editor::ViewState {
+                        canonical_audio_source: None,
+                        comparison_audio: None,
+                        project: Arc::new(doc.project().clone()),
+                        waveforms: Default::default(),
+                        source_overviews: Default::default(),
+                        audio_clip_waveforms: Default::default(),
+                        midi_preview: Default::default(),
+                        gain_preview: Ok(Arc::new(hex_engine::GainAutomationPreview::default())),
+                        timeline_frames: 384_000,
+                        can_undo: false,
+                        can_redo: false,
+                        revision: 1,
+                        unsaved: false,
+                        document_path: None,
+                    }));
+                    view
+                });
+                EditorWindowRoot::new(editor, cx)
+            });
+            root.read(cx).editor()
+        })
+        .expect("hosted editor window");
+    let deadline = crate::test_wait::hang_deadline();
+    while editor.read_with(cx, |view, _| view.settings.playback.loading) {
+        cx.run_until_parked();
+        assert!(Instant::now() < deadline, "playback settings did not load");
+    }
+
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(1280.0), px(960.0)));
+    visual.update(|window, _| window.activate_window());
+    visual.run_until_parked();
+
+    let baseline_viewport = editor.read_with(&visual, |view, _| view.viewport);
+
+    // Open the profiler modal from the hosted CPU meter and seed an active warning/peak.
+    click_selector(&mut visual, "editor-cpu-meter");
+    assert!(visual.debug_bounds("cpu-profiler-modal").is_some());
+    editor.update(&mut visual, |view, cx| {
+        let now = Instant::now();
+        let sample = CpuSample {
+            elapsed: 4_200,
+            budget: 100,
+            peak: 12_400,
+            frames: 256,
+            rate: 48_000,
+        };
+        let window_peak = || 12_400_u32;
+        view.cpu_meter
+            .observe_with_window_peak(Some((1, sample, 0)), Some(&window_peak), now);
+        view.cpu_meter
+            .observe_with_window_peak(Some((1, sample, 1)), Some(&window_peak), now);
+        view.interaction.edit_cursor = None;
+        view.interaction.time_selection = None;
+        view.selected_clip = None;
+        cx.notify();
+    });
+    visual.run_until_parked();
+
+    // Confirm Reset and Close actually overlap populated Arrangement track lanes.
+    let reset_center = visual
+        .debug_bounds("cpu-profiler-reset")
+        .expect("reset button")
+        .center();
+    let close_center = visual
+        .debug_bounds("cpu-profiler-close")
+        .expect("close button")
+        .center();
+    let modal_bounds = visual
+        .debug_bounds("cpu-profiler-modal")
+        .expect("profiler modal");
+    editor.read_with(&visual, |view, _| {
+        assert!(
+            view.visible_lane_at(f32::from(reset_center.x), f32::from(reset_center.y))
+                .is_some(),
+            "reset button {reset_center:?} must overlap an arrangement lane to exercise click-through"
+        );
+        assert!(
+            view.visible_lane_at(f32::from(close_center.x), f32::from(close_center.y))
+                .is_some(),
+            "close button {close_center:?} must overlap an arrangement lane to exercise click-through"
+        );
+    });
+
+    // 1. Clicking Reset over an Arrangement lane must trigger Reset without clicking through.
+    assert!(editor.read_with(&visual, |v, _| v.cpu_meter.warning()));
+    click_selector(&mut visual, "cpu-profiler-reset");
+    editor.read_with(&visual, |view, _| {
+        assert!(
+            !view.cpu_meter.warning(),
+            "reset button click must not be intercepted by arrangement behind modal"
+        );
+        assert_eq!(view.cpu_meter.peak_percent(), 0.0);
+        assert!(
+            view.interaction.edit_cursor.is_none(),
+            "clicking reset must not place an arrangement edit cursor"
+        );
+        assert!(
+            view.interaction.time_selection.is_none(),
+            "clicking reset must not start an arrangement time selection"
+        );
+        assert!(
+            view.selected_clip.is_none(),
+            "clicking reset must not select a clip behind the modal"
+        );
+    });
+    assert!(
+        visual.debug_bounds("cpu-profiler-modal").is_some(),
+        "reset must keep profiler modal open"
+    );
+
+    // 2. Double-clicking, middle-clicking, and scrolling inside the modal over Arrangement
+    //    lanes must never select/paint clips, pan, or zoom the timeline behind the modal.
+    let modal_center = modal_bounds.center();
+    let modifiers = Modifiers::default();
+    visual.simulate_event(MouseDownEvent {
+        position: modal_center,
+        modifiers,
+        button: MouseButton::Left,
+        click_count: 2,
+        first_mouse: false,
+    });
+    visual.simulate_event(MouseUpEvent {
+        position: modal_center,
+        modifiers,
+        button: MouseButton::Left,
+        click_count: 2,
+    });
+    visual.simulate_mouse_down(modal_center, MouseButton::Middle, modifiers);
+    visual.simulate_mouse_down(modal_center, MouseButton::Right, modifiers);
+    visual.simulate_mouse_up(modal_center, MouseButton::Right, modifiers);
+    visual.simulate_event(ScrollWheelEvent {
+        position: modal_center,
+        delta: ScrollDelta::Pixels(point(px(0.0), px(80.0))),
+        ..Default::default()
+    });
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert!(view.interaction.edit_cursor.is_none());
+        assert!(view.interaction.time_selection.is_none());
+        assert!(view.interaction.clip_paint_gesture.is_none());
+        assert!(view.interaction.arrangement_pan.is_none());
+        assert!(view.context_menu.is_none());
+        assert!(view.selected_clip.is_none());
+        assert_eq!(
+            view.viewport, baseline_viewport,
+            "scrolling over the profiler modal must not zoom the arrangement timeline"
+        );
+    });
+    visual.simulate_mouse_up(modal_center, MouseButton::Middle, modifiers);
+    visual.run_until_parked();
+
+    // 3. Clicking Close over an Arrangement lane must close the modal without clicking through.
+    click_selector(&mut visual, "cpu-profiler-close");
+    assert!(
+        visual.debug_bounds("cpu-profiler-modal").is_none(),
+        "close button click must dismiss the profiler modal"
+    );
+    editor.read_with(&visual, |view, _| {
+        assert!(view.interaction.edit_cursor.is_none());
+        assert!(view.interaction.time_selection.is_none());
+        assert!(view.selected_clip.is_none());
+    });
+
+    // 4. Re-open and click the backdrop over an Arrangement lane: must close without clicking through.
+    click_selector(&mut visual, "editor-cpu-meter");
+    let backdrop = visual
+        .debug_bounds("cpu-profiler-backdrop")
+        .expect("backdrop");
+    let modal = visual.debug_bounds("cpu-profiler-modal").expect("modal");
+    let backdrop_over_lane = point(modal.right() + px(40.0), modal.center().y);
+    assert!(backdrop.contains(&backdrop_over_lane));
+    assert!(!modal.contains(&backdrop_over_lane));
+    assert!(editor.read_with(&visual, |view, _| {
+        view.visible_lane_at(
+            f32::from(backdrop_over_lane.x),
+            f32::from(backdrop_over_lane.y),
+        )
+        .is_some()
+    }));
+    visual.simulate_mouse_down(backdrop_over_lane, MouseButton::Left, modifiers);
+    visual.simulate_mouse_up(backdrop_over_lane, MouseButton::Left, modifiers);
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("cpu-profiler-modal").is_none());
+    editor.read_with(&visual, |view, _| {
+        assert!(view.interaction.edit_cursor.is_none());
+        assert!(view.interaction.time_selection.is_none());
+        assert!(view.selected_clip.is_none());
     });
 }
