@@ -36,9 +36,9 @@ mod state;
 pub use axes::ResponseGraphAxes;
 pub use creation_hint::ResponseGraphCreationHint;
 pub use model::{
-    ResponseGraphAnalyzerStyle, ResponseGraphEvent, ResponseGraphMarqueeEvent,
-    ResponseGraphMarqueePhase, ResponseGraphModel, ResponseGraphNode, ResponseGraphPhase,
-    ResponseGraphReference,
+    ResponseGraphAnalyzerStyle, ResponseGraphAxisConstraint, ResponseGraphEvent,
+    ResponseGraphMarqueeEvent, ResponseGraphMarqueePhase, ResponseGraphModel, ResponseGraphNode,
+    ResponseGraphNodePolicy, ResponseGraphPhase, ResponseGraphReference,
 };
 pub use scroll::{ResponseGraphScrollEvent, ResponseGraphScrollPhase};
 
@@ -49,6 +49,7 @@ use input::{
 use model::{
     CachedStaticPaths, Drag, MAX_CURVE_POINTS, MAX_NODES, MarqueePress, MarqueeStart, NODE_RADIUS,
     PLOT_INSET, Press, StaticPathCacheKey, valid_curve, valid_optional_analyzer,
+    validate_node_policies,
 };
 #[cfg(test)]
 use paint::circular_node_quad;
@@ -60,6 +61,7 @@ use paint::circular_node_quad;
 pub struct ResponseGraph {
     id: SharedString,
     model: ResponseGraphModel,
+    node_policies: Option<Vec<ResponseGraphNodePolicy>>,
     references: std::sync::Arc<[ResponseGraphReference]>,
     style: ControlStyle,
     analyzer_style: Option<ResponseGraphAnalyzerStyle>,
@@ -105,6 +107,8 @@ mod capture_tests;
 mod marquee_tests;
 #[cfg(test)]
 mod node_appearance_tests;
+#[cfg(test)]
+mod node_policy_tests;
 #[cfg(test)]
 mod reference_tests;
 #[cfg(test)]

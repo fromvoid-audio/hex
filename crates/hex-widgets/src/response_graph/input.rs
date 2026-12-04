@@ -61,6 +61,7 @@ impl ResponseGraph {
                         node_origin: position,
                         modifiers: event.modifiers,
                         relative_option_y: false,
+                        policy: None,
                     });
                     self.focus.focus(window);
                 }
@@ -75,6 +76,10 @@ impl ResponseGraph {
             }
             return;
         };
+        let policy = self.node_policy(node_id);
+        if policy.is_some_and(|policy| !policy.selectable) {
+            return;
+        }
         let node_origin = self
             .model
             .nodes
@@ -98,6 +103,7 @@ impl ResponseGraph {
             node_origin,
             modifiers: event.modifiers,
             relative_option_y,
+            policy,
         });
         self.focus.focus(window);
         cx.emit(ResponseGraphEvent {
@@ -162,15 +168,21 @@ impl ResponseGraph {
         };
         let (left, top) = (f32::from(plot.left()), f32::from(plot.top()));
         let (width, height) = (f32::from(plot.size.width), f32::from(plot.size.height));
-        band.hits(self.model.nodes.iter().map(|node| {
-            (
-                node.id,
-                [
-                    left + node.position[0] * width,
-                    top + (1.0 - node.position[1]) * height,
-                ],
-            )
-        }))
+        band.hits(
+            self.model
+                .nodes
+                .iter()
+                .filter(|node| self.node_policy(node.id).is_none_or(|p| p.selectable))
+                .map(|node| {
+                    (
+                        node.id,
+                        [
+                            left + node.position[0] * width,
+                            top + (1.0 - node.position[1]) * height,
+                        ],
+                    )
+                }),
+        )
     }
 
     fn marquee_move(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) -> bool {
@@ -349,6 +361,9 @@ impl ResponseGraph {
             if !drag_threshold_crossed(dx, dy) {
                 return false;
             }
+            if press.policy.is_some_and(|policy| !policy.editable) {
+                return false;
+            }
             self.press = None;
             self.drag = Some(Drag {
                 node_id: press.node_id,
@@ -356,6 +371,7 @@ impl ResponseGraph {
                 node_origin: press.node_origin,
                 modifiers: press.modifiers,
                 relative_option_y: press.relative_option_y,
+                policy: press.policy,
             });
             cx.emit(ResponseGraphEvent {
                 phase: ResponseGraphPhase::Begin,
@@ -478,6 +494,9 @@ impl ResponseGraph {
             && self.marquee.is_none()
             && !self.scroll.active()
             && let Some(node) = self.model.nodes.iter().find(|node| node.selected)
+            && self
+                .node_policy(node.id)
+                .is_none_or(|policy| policy.editable)
         {
             cx.emit(ResponseGraphEvent {
                 phase: ResponseGraphPhase::Remove,
@@ -544,14 +563,19 @@ impl ResponseGraph {
             return;
         }
         if node_cycle {
-            let selected = self.model.nodes.iter().position(|node| node.selected);
-            let Some(next) = cycle_node(
-                selected,
-                self.model.nodes.len(),
-                event.keystroke.modifiers.shift,
-            )
-            .and_then(|index| self.model.nodes.get(index))
-            .copied() else {
+            let selectable: Vec<ResponseGraphNode> = self
+                .model
+                .nodes
+                .iter()
+                .copied()
+                .filter(|node| self.node_policy(node.id).is_none_or(|p| p.selectable))
+                .collect();
+            let selected = selectable.iter().position(|node| node.selected);
+            let Some(next) =
+                cycle_node(selected, selectable.len(), event.keystroke.modifiers.shift)
+                    .and_then(|index| selectable.get(index))
+                    .copied()
+            else {
                 return;
             };
             cx.stop_propagation();
@@ -574,15 +598,22 @@ impl ResponseGraph {
         let Some(node) = self.model.nodes.iter().find(|node| node.selected).copied() else {
             return;
         };
+        let policy = self.node_policy(node.id);
+        if policy.is_some_and(|policy| !policy.editable) {
+            return;
+        }
         let step = if event.keystroke.modifiers.shift {
             0.001
         } else {
             0.01
         };
-        let position = [
+        let raw_position = [
             (node.position[0] + delta[0] * step).clamp(0.0, 1.0),
             (node.position[1] + delta[1] * step).clamp(0.0, 1.0),
         ];
+        let position = policy.map_or(raw_position, |policy| {
+            policy.apply(raw_position, node.position, false)
+        });
         if position == node.position {
             return;
         }
@@ -639,7 +670,7 @@ pub(super) fn drag_position(pointer: [f32; 2], drag: Drag, editable: bool) -> [f
     } else {
         1.0
     };
-    [
+    let raw = [
         (drag.node_origin[0] + (pointer[0] - drag.pointer_origin[0]) * precision).clamp(0.0, 1.0),
         {
             let y = drag.node_origin[1] + (pointer[1] - drag.pointer_origin[1]) * precision;
@@ -649,7 +680,10 @@ pub(super) fn drag_position(pointer: [f32; 2], drag: Drag, editable: bool) -> [f
                 y.clamp(0.0, 1.0)
             }
         },
-    ]
+    ];
+    drag.policy.map_or(raw, |policy| {
+        policy.apply(raw, drag.node_origin, drag.relative_option_y)
+    })
 }
 
 pub(super) fn cycle_node(selected: Option<usize>, count: usize, reverse: bool) -> Option<usize> {

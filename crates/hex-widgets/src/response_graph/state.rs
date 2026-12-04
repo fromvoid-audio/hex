@@ -15,6 +15,7 @@ impl ResponseGraph {
         Self {
             id: id.into(),
             model,
+            node_policies: None,
             references: std::sync::Arc::from([]),
             style,
             analyzer_style: None,
@@ -87,8 +88,12 @@ impl ResponseGraph {
             .flatten()
             .and_then(|pointer| self.pointer_hit(pointer))
             .and_then(|(_, hit)| match hit {
-                creation_hint::Hit::Node(id) => Some(id),
-                creation_hint::Hit::Blank { .. } => None,
+                creation_hint::Hit::Node(id)
+                    if self.node_policy(id).is_none_or(|policy| policy.selectable) =>
+                {
+                    Some(id)
+                }
+                creation_hint::Hit::Node(_) | creation_hint::Hit::Blank { .. } => None,
             });
         if self.hovered_node != next {
             self.hovered_node = next;
@@ -284,7 +289,9 @@ impl ResponseGraph {
         let style = style.validate()?;
         let curves_changed =
             self.model.primary != model.primary || self.model.secondary != model.secondary;
+        let policies_changed = self.node_policies.is_some();
         if curves_changed
+            || policies_changed
             || self.model.analyzer != model.analyzer
             || self.model.input_analyzer != model.input_analyzer
             || self.model.analyzer_peak != model.analyzer_peak
@@ -292,6 +299,7 @@ impl ResponseGraph {
             || self.style != style
         {
             self.model = model;
+            self.node_policies = None;
             if curves_changed {
                 self.curve_epoch = self.curve_epoch.wrapping_add(1);
             }
@@ -302,6 +310,105 @@ impl ResponseGraph {
             cx.notify();
         }
         Ok(())
+    }
+
+    /// Atomically validate and install a graph model paired with per-node
+    /// selection, edit admission, and axis-constraint policies. Refusals leave
+    /// the prior model, policies, and style intact. Active pointer gestures are
+    /// not restarted by value refreshes; revoked or removed nodes retire once.
+    pub fn set_model_with_node_policies(
+        &mut self,
+        model: ResponseGraphModel,
+        policies: Vec<ResponseGraphNodePolicy>,
+        style: ControlStyle,
+        cx: &mut Context<Self>,
+    ) -> Result<(), &'static str> {
+        model.validate()?;
+        let style = style.validate()?;
+        validate_node_policies(&model.nodes, &policies)?;
+        let curves_changed =
+            self.model.primary != model.primary || self.model.secondary != model.secondary;
+        let policies_changed = self.node_policies.as_deref() != Some(policies.as_slice());
+        if curves_changed
+            || policies_changed
+            || self.model.analyzer != model.analyzer
+            || self.model.input_analyzer != model.input_analyzer
+            || self.model.analyzer_peak != model.analyzer_peak
+            || self.model.nodes != model.nodes
+            || self.style != style
+        {
+            self.model = model;
+            self.node_policies = Some(policies);
+            if curves_changed {
+                self.curve_epoch = self.curve_epoch.wrapping_add(1);
+            }
+            self.retire_missing_scroll_node(cx);
+            self.reconcile_active_node_policy(cx);
+            self.style = style;
+            self.refresh_creation_hint(cx);
+            self.refresh_node_hover(cx);
+            cx.notify();
+        }
+        Ok(())
+    }
+
+    pub fn node_policy(&self, id: u32) -> Option<ResponseGraphNodePolicy> {
+        self.node_policies
+            .as_deref()?
+            .iter()
+            .find(|policy| policy.node_id == id)
+            .copied()
+    }
+
+    fn reconcile_active_node_policy(&mut self, cx: &mut Context<Self>) {
+        if let Some(drag) = self.drag
+            && drag.node_id != 0
+        {
+            let still_valid = self
+                .node_policy(drag.node_id)
+                .is_some_and(|policy| policy.selectable && policy.editable);
+            if !still_valid {
+                self.drag = None;
+                let position = self
+                    .model
+                    .nodes
+                    .iter()
+                    .find(|node| node.id == drag.node_id)
+                    .map_or(drag.node_origin, |node| node.position);
+                cx.emit(ResponseGraphEvent {
+                    phase: ResponseGraphPhase::Cancel,
+                    node_id: drag.node_id,
+                    position,
+                    modifiers: drag.modifiers,
+                });
+            }
+        }
+        if let Some(press) = self.press
+            && press.node_id != 0
+        {
+            match self.node_policy(press.node_id) {
+                Some(policy) if policy.selectable => {
+                    if let Some(active) = self.press.as_mut() {
+                        active.policy = Some(policy);
+                    }
+                }
+                _ => {
+                    self.press = None;
+                    let position = self
+                        .model
+                        .nodes
+                        .iter()
+                        .find(|node| node.id == press.node_id)
+                        .map_or(press.node_origin, |node| node.position);
+                    cx.emit(ResponseGraphEvent {
+                        phase: ResponseGraphPhase::Release,
+                        node_id: press.node_id,
+                        position,
+                        modifiers: press.modifiers,
+                    });
+                }
+            }
+        }
     }
 
     pub(super) fn ensure_static_paths(

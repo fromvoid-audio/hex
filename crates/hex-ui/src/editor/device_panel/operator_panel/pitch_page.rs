@@ -11,8 +11,8 @@ use gpui::{Entity, Subscription};
 use hex_lattice_contract::ParameterId;
 use hex_session::device_gesture::{GestureTarget, ParameterPairValue};
 use hex_widgets::{
-    ResponseGraph, ResponseGraphEvent, ResponseGraphModel, ResponseGraphNode, ResponseGraphPhase,
-    ResponseGraphReference,
+    ResponseGraph, ResponseGraphAxisConstraint, ResponseGraphEvent, ResponseGraphModel,
+    ResponseGraphNode, ResponseGraphNodePolicy, ResponseGraphPhase, ResponseGraphReference,
 };
 
 const STAGE_WIDTH: f32 = 1.0 / 3.0;
@@ -101,6 +101,42 @@ fn stage_seconds(width: f32, min: f32, max: f32) -> f32 {
         f64::from(min) * (fraction * (f64::from(max) / f64::from(min)).ln()).exp()
     };
     (seconds as f32).clamp(min, max)
+}
+
+fn graph_node_policies(values: [f32; 7]) -> Vec<ResponseGraphNodePolicy> {
+    let attack = values[4];
+    let x_attack = stage_width(attack, 0.0, ATTACK_LIMIT_SECONDS).clamp(0.0, 1.0);
+    let x_decay_max = (x_attack + STAGE_WIDTH).clamp(x_attack, 1.0);
+    vec![
+        ResponseGraphNodePolicy {
+            node_id: 0,
+            selectable: true,
+            editable: true,
+            x: ResponseGraphAxisConstraint::locked(),
+            y: ResponseGraphAxisConstraint::full(),
+        },
+        ResponseGraphNodePolicy {
+            node_id: 1,
+            selectable: true,
+            editable: true,
+            x: ResponseGraphAxisConstraint::range(0.0, STAGE_WIDTH),
+            y: ResponseGraphAxisConstraint::full(),
+        },
+        ResponseGraphNodePolicy {
+            node_id: 2,
+            selectable: true,
+            editable: true,
+            x: ResponseGraphAxisConstraint::range(x_attack, x_decay_max),
+            y: ResponseGraphAxisConstraint::full(),
+        },
+        ResponseGraphNodePolicy {
+            node_id: 3,
+            selectable: true,
+            editable: true,
+            x: ResponseGraphAxisConstraint::range(STAGE_WIDTH * 2.0, 1.0),
+            y: ResponseGraphAxisConstraint::full(),
+        },
+    ]
 }
 
 fn graph_model(values: [f32; 7], selected: u32) -> ResponseGraphModel {
@@ -510,6 +546,7 @@ pub(super) fn render(
     let graph_entity = control.entity.clone();
     if control.model_input != Some(input) {
         let model = graph_model(input.values, input.selected);
+        let policies = graph_node_policies(input.values);
         let refs = vec![
             // Zero semitone reference line at y = 0.5.
             ResponseGraphReference {
@@ -525,7 +562,9 @@ pub(super) fn render(
             },
         ];
         if graph_entity.update(cx, |graph, cx| {
-            graph.set_model(model, input.style, cx).is_ok()
+            graph
+                .set_model_with_node_policies(model, policies, input.style, cx)
+                .is_ok()
                 && graph.set_references(refs, cx).is_ok()
         }) {
             control.model_input = Some(input);
@@ -699,5 +738,33 @@ mod tests {
                 .iter()
                 .all(|&[x, y]| (0.0..=1.0).contains(&x) && (0.0..=1.0).contains(&y))
         );
+    }
+
+    #[test]
+    fn pitch_envelope_node_policies_lock_initial_x_and_keep_release_level_editable() {
+        let values = [-12.0, 24.0, 0.0, -24.0, 0.5, 1.0, 2.0];
+        let model = graph_model(values, 1);
+        let policies = graph_node_policies(values);
+        assert_eq!(policies.len(), model.nodes.len());
+        assert_eq!(policies[0].x, ResponseGraphAxisConstraint::locked());
+        assert_eq!(policies[0].y, ResponseGraphAxisConstraint::full());
+        assert_eq!(
+            policies[1].x,
+            ResponseGraphAxisConstraint::range(0.0, STAGE_WIDTH)
+        );
+        let x_attack = model.nodes[1].position[0];
+        assert_eq!(
+            policies[2].x,
+            ResponseGraphAxisConstraint::range(x_attack, (x_attack + STAGE_WIDTH).min(1.0))
+        );
+        assert_eq!(
+            policies[3].x,
+            ResponseGraphAxisConstraint::range(STAGE_WIDTH * 2.0, 1.0)
+        );
+        assert_eq!(policies[3].y, ResponseGraphAxisConstraint::full());
+        for policy in policies {
+            assert!(policy.validate().is_ok());
+            assert!(policy.selectable && policy.editable);
+        }
     }
 }
