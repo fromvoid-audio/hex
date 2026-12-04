@@ -303,7 +303,7 @@ fn arrange_keys_and_buttons_fit_reversed_range_clip_content_and_restore_exact_pr
     click(&mut visual, "arrange-zoom-back");
     editor.read_with(&visual, |v, _| {
         assert_eq!(v.viewport, fitted);
-        assert!(v.zoom_fit.arrange.is_none());
+        assert!(v.timeline_nav.zoom_fit.arrange.is_none());
     });
 }
 #[gpui::test]
@@ -417,7 +417,9 @@ fn empty_midi_fit_keeps_ruler_selection_and_back_geometry_through_ack_and_reset(
     });
     visual.run_until_parked();
     click(&mut visual, "midi-zoom-back");
-    editor.read_with(&visual, |v, _| assert!(v.zoom_fit.midi.is_none()));
+    editor.read_with(&visual, |v, _| {
+        assert!(v.timeline_nav.zoom_fit.midi.is_none())
+    });
 }
 #[gpui::test]
 fn text_numeric_modal_and_musical_typing_keep_shortcuts_from_navigation(cx: &mut TestAppContext) {
@@ -475,7 +477,7 @@ fn text_numeric_modal_and_musical_typing_keep_shortcuts_from_navigation(cx: &mut
     editor.read_with(&visual, |v, _| {
         assert!(v.computer_keyboard.velocity > velocity);
         assert_eq!(v.viewport, original);
-        assert!(v.zoom_fit.arrange.is_none());
+        assert!(v.timeline_nav.zoom_fit.arrange.is_none());
     });
     editor.update(&mut visual, |v, _| {
         v.computer_keyboard.enabled = false;
@@ -604,7 +606,7 @@ fn console_midi_fit_back_is_local_and_explicit_clip_changes_retire_back(cx: &mut
     visual.run_until_parked();
     click(&mut visual, "midi-zoom-back");
     editor.read_with(&visual, |v, _| {
-        assert!(v.zoom_fit.midi.is_none());
+        assert!(v.timeline_nav.zoom_fit.midi.is_none());
         assert_eq!(v.state.as_ref().unwrap().project.snapshot(), before);
     });
 }

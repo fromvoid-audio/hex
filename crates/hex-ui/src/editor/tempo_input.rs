@@ -22,18 +22,21 @@ pub(super) struct Binding {
 
 impl EditorView {
     pub(super) fn project_tempo_editing(&self, cx: &Context<Self>) -> bool {
-        self.project_tempo_control.as_ref().is_some_and(|binding| {
-            binding.generation == self.project_generation
-                && self
-                    .state
-                    .as_ref()
-                    .is_some_and(|state| state.revision == binding.revision)
-                && binding.entity.read(cx).is_editing()
-        })
+        self.timeline_nav
+            .project_tempo_control
+            .as_ref()
+            .is_some_and(|binding| {
+                binding.generation == self.project_generation
+                    && self
+                        .state
+                        .as_ref()
+                        .is_some_and(|state| state.revision == binding.revision)
+                    && binding.entity.read(cx).is_editing()
+            })
     }
 
     pub(in crate::editor) fn cancel_project_tempo_draft(&mut self, cx: &mut Context<Self>) {
-        if let Some(binding) = &self.project_tempo_control
+        if let Some(binding) = &self.timeline_nav.project_tempo_control
             && binding.entity.read(cx).is_editing()
         {
             binding.entity.update(cx, |numeric, cx| numeric.cancel(cx));
@@ -48,17 +51,21 @@ impl EditorView {
         let revision = state.revision;
         // Generation/revision fence the draft. Cursor/playback position never
         // changes the displayed global tempo or targets a new tempo point.
-        let replace = self.project_tempo_control.as_ref().is_some_and(|binding| {
-            binding.generation != generation || binding.revision != revision
-        });
-        if replace && let Some(binding) = self.project_tempo_control.take() {
+        let replace = self
+            .timeline_nav
+            .project_tempo_control
+            .as_ref()
+            .is_some_and(|binding| {
+                binding.generation != generation || binding.revision != revision
+            });
+        if replace && let Some(binding) = self.timeline_nav.project_tempo_control.take() {
             binding.entity.update(cx, |numeric, cx| numeric.cancel(cx));
         }
         let tempo = state.project.tempo_map().tempo_at(BeatTime::ZERO);
         let value = f64::from(tempo.micro_bpm()) / 1_000_000.0;
         let enabled = !self.edit_pending();
         let replaces_points = state.project.tempo_map().points().len() > 1;
-        if self.project_tempo_control.is_none() {
+        if self.timeline_nav.project_tempo_control.is_none() {
             let spec = NumericSpec::new(1.0, 1000.0, 120.0, NumericScale::Linear, 6, Some("bpm"))
                 .and_then(|spec| spec.with_keyboard_steps(1.0, 0.1))
                 .map(|spec| {
@@ -119,7 +126,7 @@ impl EditorView {
                     cx.notify();
                 });
             let observation = cx.observe(&entity, |_, _, cx| cx.notify());
-            self.project_tempo_control = Some(Binding {
+            self.timeline_nav.project_tempo_control = Some(Binding {
                 generation,
                 revision,
                 entity,
@@ -127,7 +134,7 @@ impl EditorView {
                 _observation: observation,
             });
         }
-        let Some(binding) = self.project_tempo_control.as_ref() else {
+        let Some(binding) = self.timeline_nav.project_tempo_control.as_ref() else {
             return div();
         };
         binding.entity.update(cx, |numeric, cx| {
@@ -176,7 +183,8 @@ mod tests {
             visual.run_until_parked();
             editor.read_with(cx, |view, cx| {
                 assert_eq!(
-                    view.project_tempo_control
+                    view.timeline_nav
+                        .project_tempo_control
                         .as_ref()
                         .unwrap()
                         .entity

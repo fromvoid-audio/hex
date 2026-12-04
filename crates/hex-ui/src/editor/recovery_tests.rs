@@ -3535,12 +3535,12 @@ fn degraded_general_graph_edits_and_pending_receipts_recover_or_retire_cleanly(
             );
             assert!(v.audio_pub.recovery.generation().is_some());
             assert!(v.audio_pub.recovery.deferred_edit.is_some());
-            assert!(v.pending_track_clipboard.is_some());
+            assert!(v.pending_edits.pending_track_clipboard.is_some());
             assert!(
                 !v.retire_abandoned_track_clipboard(),
                 "deferred track-clipboard receipt must survive recovery ticks"
             );
-            assert!(v.pending_track_clipboard.is_some());
+            assert!(v.pending_edits.pending_track_clipboard.is_some());
             // Submitting a second graph edit while recovery is pending refuses cleanly.
             assert!(!v.enqueue(Request::Edit(Command::ToggleSolo {
                 track,
@@ -3554,7 +3554,7 @@ fn degraded_general_graph_edits_and_pending_receipts_recover_or_retire_cleanly(
             v.fail_audio_recovery("fixture recovery failure");
             assert!(v.audio_pub.recovery.deferred_edit.is_none());
             assert!(
-                v.pending_track_clipboard.is_none(),
+                v.pending_edits.pending_track_clipboard.is_none(),
                 "failed recovery must retire deferred pending_track_clipboard"
             );
             assert_eq!(v.state.as_ref().unwrap().revision, revision);

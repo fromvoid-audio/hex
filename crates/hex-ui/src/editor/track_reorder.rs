@@ -426,6 +426,7 @@ impl EditorView {
                     .and_then(|ordinal| self.arrangement_track_index(ordinal + 1))
                     .unwrap_or(tracks.len());
                 if let Some(group) = self
+                    .timeline_nav
                     .track_hierarchy_indent
                     .ancestors(track.id())
                     .iter()
@@ -963,7 +964,7 @@ impl EditorView {
         let color = rgb(theme::color(theme::PaletteRole::Secondary));
         if let Destination::Group { group, last_child } = destination {
             if last_child.is_some() {
-                let inset = self.track_hierarchy_indent.pixels(group)
+                let inset = self.timeline_nav.track_hierarchy_indent.pixels(group)
                     + super::track_hierarchy_indent::RAIL_WIDTH;
                 return Some(
                     div()

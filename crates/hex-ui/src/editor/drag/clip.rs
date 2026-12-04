@@ -410,7 +410,7 @@ impl EditorView {
             mode,
         };
         self.expected_clip_preview = Some(target.identity());
-        self.clip_preview_may_apply = true;
+        self.pending_edits.clip_preview_may_apply = true;
         self.service.audition_arrangement_move(Some(target.clone()));
         audition.target = Some(target);
         true
@@ -443,7 +443,7 @@ impl EditorView {
             && (!self.pending_requests.is_empty()
                 || self.duplicate_intent.is_pending()
                 || self.sections.pending()
-                || self.pending_track_clipboard.is_some()
+                || self.pending_edits.pending_track_clipboard.is_some()
                 || self.track_reorder_active()
                 || self.midi_editor.pending_drag.is_some()
                 || self.gain_lane.pending.is_some())
@@ -583,7 +583,7 @@ impl EditorView {
                 if self.worker_requests_pending > before_pending {
                     intent.submitted(self.worker_requests_pending);
                 }
-                self.pending_group_copy = Some(intent);
+                self.pending_edits.pending_group_copy = Some(intent);
             }
         } else {
             self.retire_pending_clip_move();
@@ -763,7 +763,7 @@ impl EditorView {
                 if self.worker_requests_pending > before_pending {
                     intent.submitted(self.worker_requests_pending);
                 }
-                self.pending_group_copy = Some(intent);
+                self.pending_edits.pending_group_copy = Some(intent);
             }
         } else {
             self.retire_pending_clip_move();

@@ -220,7 +220,7 @@ impl State {
 impl EditorView {
     pub(super) fn truncated_import_submitted(&mut self, intent: Option<ImportIntent>) {
         if let Some(intent) = intent {
-            self.truncated_import.submitted(
+            self.diagnostics.truncated_import.submitted(
                 intent,
                 self.project_generation,
                 self.worker_requests_pending,
@@ -233,20 +233,20 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.truncated_import.prompting
+        if self.diagnostics.truncated_import.prompting
             || self.persistence.opening_project
             || self.persistence.close_prompt_open
             || self.persistence.save_dialog_open
         {
             return;
         }
-        let Some(offer) = self.truncated_import.offer.take() else {
+        let Some(offer) = self.diagnostics.truncated_import.offer.take() else {
             return;
         };
         if offer.generation != self.project_generation {
             return;
         }
-        self.truncated_import.prompting = true;
+        self.diagnostics.truncated_import.prompting = true;
         cx.defer_in(window, move |view, window, cx| {
             view.offer_truncated_import_recovery(offer, window, cx);
         });
@@ -273,7 +273,7 @@ impl EditorView {
         cx.spawn(async move |this, cx| {
             let recover = answer.await.ok() == Some(0);
             let _ = this.update(cx, |view, cx| {
-                view.truncated_import.prompting = false;
+                view.diagnostics.truncated_import.prompting = false;
                 view.answer_truncated_import(offer, recover);
                 cx.notify();
             });

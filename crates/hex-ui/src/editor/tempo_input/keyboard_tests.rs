@@ -60,7 +60,13 @@ fn focused_project_arrows_adjust_local_draft_then_commit_exact_micro_bpm(cx: &mu
     begin(&mut visual, "project-tempo-value");
     visual.simulate_keystrokes("up");
     editor.read_with(&visual, |view, cx| {
-        let numeric = view.project_tempo_control.as_ref().unwrap().entity.read(cx);
+        let numeric = view
+            .timeline_nav
+            .project_tempo_control
+            .as_ref()
+            .unwrap()
+            .entity
+            .read(cx);
         assert_eq!(
             numeric.display_text(),
             "121",
@@ -75,7 +81,8 @@ fn focused_project_arrows_adjust_local_draft_then_commit_exact_micro_bpm(cx: &mu
     visual.simulate_keystrokes("shift-down");
     editor.read_with(&visual, |view, cx| {
         assert_eq!(
-            view.project_tempo_control
+            view.timeline_nav
+                .project_tempo_control
                 .as_ref()
                 .unwrap()
                 .entity
@@ -138,7 +145,8 @@ fn focused_project_arrows_adjust_local_draft_then_commit_exact_micro_bpm(cx: &mu
 
 fn project_text(editor: &Entity<EditorView>, visual: &VisualTestContext) -> String {
     editor.read_with(visual, |view, cx| {
-        view.project_tempo_control
+        view.timeline_nav
+            .project_tempo_control
             .as_ref()
             .unwrap()
             .entity
@@ -183,7 +191,13 @@ fn project_steps_preserve_bounds_precision_cancel_invalid_and_composition(cx: &m
     visual.simulate_input("120");
     visual.update(|window, cx| {
         editor.update(cx, |view, cx| {
-            let entity = view.project_tempo_control.as_ref().unwrap().entity.clone();
+            let entity = view
+                .timeline_nav
+                .project_tempo_control
+                .as_ref()
+                .unwrap()
+                .entity
+                .clone();
             entity.update(cx, |numeric, cx| {
                 gpui::EntityInputHandler::replace_and_mark_text_in_range(
                     numeric,

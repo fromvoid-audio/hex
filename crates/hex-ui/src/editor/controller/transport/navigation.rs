@@ -91,7 +91,7 @@ impl EditorView {
 
         let command = PlaybackAction::Transport(PlaybackCommand::Seek(frame));
         if self.audio_pub.pending_audio_commands.is_empty() {
-            match if let Some(trace) = &self.transport_trace {
+            match if let Some(trace) = &self.diagnostics.transport_trace {
                 trace.attempt(audio, command)
             } else {
                 audio.control.action_with_ticket(command)

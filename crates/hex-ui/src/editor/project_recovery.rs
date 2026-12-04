@@ -128,7 +128,7 @@ impl EditorView {
 
 impl EditorView {
     pub(super) fn restart_recovery_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.recovery_prompt_open
+        if self.diagnostics.recovery_prompt_open
             || self.persistence.opening_project
             || self.persistence.project_open.busy()
             || self.persistence.close_prompt_open
@@ -145,6 +145,7 @@ impl EditorView {
             return;
         }
         let Some(failure) = self
+            .diagnostics
             .recovery_failure
             .as_ref()
             .filter(|failure| failure.can_restart())
@@ -176,11 +177,11 @@ impl EditorView {
             ],
             cx,
         );
-        self.recovery_prompt_open = true;
+        self.diagnostics.recovery_prompt_open = true;
         cx.spawn(async move |this, cx| {
             let accepted = confirmation.await.ok() == Some(1);
             let _ = this.update(cx, |view, cx| {
-                view.recovery_prompt_open = false;
+                view.diagnostics.recovery_prompt_open = false;
                 if !accepted {
                     view.status = "automatic recovery restart cancelled".into();
                 } else if view.project_generation != intent.project_generation
@@ -189,6 +190,7 @@ impl EditorView {
                         .as_ref()
                         .is_none_or(|state| state.revision != intent.revision)
                     || view
+                        .diagnostics
                         .recovery_failure
                         .as_ref()
                         .is_none_or(|failure| failure.id != intent.failure_id)

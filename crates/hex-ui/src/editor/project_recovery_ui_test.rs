@@ -36,7 +36,7 @@ fn pump_recovery_failure(editor: &Entity<EditorView>, visual: &mut VisualTestCon
             }
             view.worker_requests_pending == 0
                 && view.pending_requests.is_empty()
-                && view.recovery_failure.is_some()
+                && view.diagnostics.recovery_failure.is_some()
         });
         visual.run_until_parked();
         if ready {
@@ -129,11 +129,17 @@ fn unavailable_recovery_cancel_preserves_old_journal_and_confirm_starts_current_
     cx.simulate_prompt_answer("cancel");
     visual.run_until_parked();
     editor.read_with(&visual, |view, _| {
-        assert!(!view.recovery_prompt_open);
+        assert!(!view.diagnostics.recovery_prompt_open);
         assert_eq!(view.state.as_ref().unwrap().project.snapshot(), before);
         assert_eq!(view.worker_requests_pending, 0);
         assert!(view.pending_requests.is_empty());
-        assert!(view.recovery_failure.as_ref().unwrap().can_restart());
+        assert!(
+            view.diagnostics
+                .recovery_failure
+                .as_ref()
+                .unwrap()
+                .can_restart()
+        );
     });
     assert_eq!(std::fs::read(&path).unwrap(), original);
     let action = visual
@@ -147,7 +153,7 @@ fn unavailable_recovery_cancel_preserves_old_journal_and_confirm_starts_current_
     pump(&editor, &mut visual);
     editor.read_with(&visual, |view, _| {
         assert!(view.error.is_none(), "{:?}", view.error);
-        assert!(view.recovery_failure.is_none());
+        assert!(view.diagnostics.recovery_failure.is_none());
         assert_eq!(view.state.as_ref().unwrap().project.snapshot(), before);
         assert!(view.state.as_ref().unwrap().unsaved && view.state.as_ref().unwrap().can_undo);
     });
@@ -186,7 +192,7 @@ fn unavailable_recovery_cancel_preserves_old_journal_and_confirm_starts_current_
     editor.read_with(&visual, |view, _| {
         assert!(!view.state.as_ref().unwrap().unsaved);
         assert!(view.error.is_some());
-        let failure = view.recovery_failure.as_ref().unwrap();
+        let failure = view.diagnostics.recovery_failure.as_ref().unwrap();
         assert_ne!(failure.path, path);
         let details = super::display_error::RecoveryTooltip {
             failure: Arc::clone(failure),
@@ -264,13 +270,13 @@ fn recovery_confirmation_rejects_changed_project_foreign_bytes_and_io_failure(
                 view.error.is_some(),
                 "control {control} must report refusal"
             );
-            assert!(!view.recovery_prompt_open);
+            assert!(!view.diagnostics.recovery_prompt_open);
             assert_eq!(view.state.as_ref().unwrap().project.snapshot(), before);
             if control == 0 {
                 assert_eq!(view.worker_requests_pending, 0);
                 assert!(view.pending_requests.is_empty());
             } else {
-                let failure = view.recovery_failure.as_ref().unwrap();
+                let failure = view.diagnostics.recovery_failure.as_ref().unwrap();
                 assert!(failure.preserved_path.is_none());
                 assert!(failure.explanation.contains(if control == 1 {
                     "changed outside hex"

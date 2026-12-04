@@ -163,27 +163,29 @@ impl EditorView {
     pub(super) fn clip_cut_submitted(&mut self) {
         let mut receipt = super::pending_edit::Receipt::new(self.project_generation);
         if receipt.submitted(self.worker_requests_pending) {
-            self.submitted_clip_cuts.push(receipt);
+            self.pending_edits.submitted_clip_cuts.push(receipt);
         }
     }
 
     pub(super) fn observe_clip_cuts(&mut self, event: &hex_session::service::Event) -> bool {
         use super::pending_edit::Disposition;
         let mut completed = false;
-        self.submitted_clip_cuts.retain_mut(|receipt| {
-            match receipt.observe(
-                self.project_generation,
-                event.project_replaced,
-                event.request_complete,
-            ) {
-                Disposition::Waiting => true,
-                Disposition::Invalidated => false,
-                Disposition::Terminal => {
-                    completed = true;
-                    false
+        self.pending_edits
+            .submitted_clip_cuts
+            .retain_mut(|receipt| {
+                match receipt.observe(
+                    self.project_generation,
+                    event.project_replaced,
+                    event.request_complete,
+                ) {
+                    Disposition::Waiting => true,
+                    Disposition::Invalidated => false,
+                    Disposition::Terminal => {
+                        completed = true;
+                        false
+                    }
                 }
-            }
-        });
+            });
         completed
     }
 

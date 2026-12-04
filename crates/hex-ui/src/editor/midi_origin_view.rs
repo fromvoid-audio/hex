@@ -131,7 +131,8 @@ impl super::EditorView {
             .marker
             .and_then(|raw| u64::try_from(i128::from(raw).saturating_add(delta)).ok());
         self.shift_midi_time_selection_origin(delta);
-        self.zoom_fit
+        self.timeline_nav
+            .zoom_fit
             .shift_midi_origin(self.project_generation, clip, delta);
     }
 }

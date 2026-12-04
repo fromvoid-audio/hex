@@ -64,7 +64,8 @@ impl EditorView {
     }
 
     pub(super) fn track_latency_indicator(&self, owner: Owner) -> Option<Stateful<Div>> {
-        self.show_track_latency
+        self.diagnostics
+            .show_track_latency
             .then(|| render(owner, self.latency_reading(owner)))
     }
 }

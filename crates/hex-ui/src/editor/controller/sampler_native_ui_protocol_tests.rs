@@ -345,7 +345,7 @@ fn worker_preview_ack_case(cx: &mut gpui::TestAppContext, loaded_sampler: bool) 
             .audio_admission
             .applied(canonical_project, canonical_revision);
         view.expected_clip_preview = Some(clip_identity);
-        view.clip_preview_may_apply = true;
+        view.pending_edits.clip_preview_may_apply = true;
         metadata.clip_preview = Some(clip_identity);
         let clip_revision = publish(&mut output);
         view.retain_publication_observation(

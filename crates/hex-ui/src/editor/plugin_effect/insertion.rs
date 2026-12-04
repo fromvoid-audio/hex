@@ -341,7 +341,7 @@ impl EditorView {
                 before,
                 name,
                 loading: "loading device",
-                before_empty: self.next_empty_track_id,
+                before_empty: self.pending_edits.next_empty_track_id,
             },
         });
         self.device_panel.failed_plugin_proposal = None;
@@ -495,7 +495,7 @@ impl EditorView {
                     before,
                     name: selection.class_name.clone(),
                     loading,
-                    before_empty: self.next_empty_track_id,
+                    before_empty: self.pending_edits.next_empty_track_id,
                 },
             });
             self.device_panel.failed_plugin_proposal = None;

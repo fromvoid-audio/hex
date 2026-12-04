@@ -59,15 +59,15 @@ fn drag_zoom(start_tenths: u16, dx: f32, dy: f32, fine: bool) -> WaveformVertica
 
 impl EditorView {
     pub(super) fn global_waveform_zoom(&self) -> WaveformVerticalZoom {
-        self.waveform_zoom.current()
+        self.timeline_nav.waveform_zoom.current()
     }
 
     /// Update global vertical waveform zoom across both Arrangement and Clip Detail views.
     /// Keeps each view's independent Linear/Decibel scale untouched.
     pub(super) fn set_global_waveform_zoom(&mut self, zoom: WaveformVerticalZoom) {
-        self.waveform_zoom.current = zoom;
+        self.timeline_nav.waveform_zoom.current = zoom;
         if zoom.is_zoomed() {
-            self.waveform_zoom.remembered = zoom;
+            self.timeline_nav.waveform_zoom.remembered = zoom;
         }
         self.timeline_caches
             .waveform_geometry_cache
@@ -85,12 +85,12 @@ impl EditorView {
     /// Toggle vertical zoom on/off, remembering the last non-unity zoom level
     /// (defaulting to `+12 dB` on first activation, matching Ableton Live).
     pub(super) fn toggle_global_waveform_zoom(&mut self) {
-        if self.waveform_zoom.current.is_zoomed() {
-            self.waveform_zoom.remembered = self.waveform_zoom.current;
+        if self.timeline_nav.waveform_zoom.current.is_zoomed() {
+            self.timeline_nav.waveform_zoom.remembered = self.timeline_nav.waveform_zoom.current;
             self.set_global_waveform_zoom(WaveformVerticalZoom::UNITY);
         } else {
-            let target = if self.waveform_zoom.remembered.is_zoomed() {
-                self.waveform_zoom.remembered
+            let target = if self.timeline_nav.waveform_zoom.remembered.is_zoomed() {
+                self.timeline_nav.waveform_zoom.remembered
             } else {
                 WaveformVerticalZoom::DEFAULT_TOGGLE
             };
@@ -99,7 +99,7 @@ impl EditorView {
     }
 
     pub(super) fn step_global_waveform_zoom(&mut self, increase: bool) {
-        self.set_global_waveform_zoom(self.waveform_zoom.current.stepped(increase));
+        self.set_global_waveform_zoom(self.timeline_nav.waveform_zoom.current.stepped(increase));
     }
 
     pub(super) fn reset_global_waveform_zoom(&mut self) {
@@ -110,19 +110,19 @@ impl EditorView {
         if !x.is_finite() || !y.is_finite() {
             return;
         }
-        self.waveform_zoom.drag = Some(ZoomDrag {
+        self.timeline_nav.waveform_zoom.drag = Some(ZoomDrag {
             start_x: x,
             start_y: y,
-            start_tenths: self.waveform_zoom.current.tenths_db(),
+            start_tenths: self.timeline_nav.waveform_zoom.current.tenths_db(),
         });
     }
 
     fn update_waveform_zoom_drag(&mut self, x: f32, y: f32, fine: bool) -> bool {
-        let Some(drag) = self.waveform_zoom.drag else {
+        let Some(drag) = self.timeline_nav.waveform_zoom.drag else {
             return false;
         };
         let next = drag_zoom(drag.start_tenths, x - drag.start_x, y - drag.start_y, fine);
-        if next != self.waveform_zoom.current {
+        if next != self.timeline_nav.waveform_zoom.current {
             self.set_global_waveform_zoom(next);
             return true;
         }
@@ -130,7 +130,7 @@ impl EditorView {
     }
 
     fn finish_waveform_zoom_drag(&mut self) -> bool {
-        self.waveform_zoom.drag.take().is_some()
+        self.timeline_nav.waveform_zoom.drag.take().is_some()
     }
 
     fn wheel_waveform_zoom(&mut self, delta_y: f32) -> bool {
@@ -138,13 +138,13 @@ impl EditorView {
             return false;
         }
         let step = WaveformVerticalZoom::WHEEL_STEP_TENTHS;
-        let current = self.waveform_zoom.current.tenths_db();
+        let current = self.timeline_nav.waveform_zoom.current.tenths_db();
         let next = if delta_y > 0.0 {
             WaveformVerticalZoom::from_tenths_db(current.saturating_add(step))
         } else {
             WaveformVerticalZoom::from_tenths_db(current.saturating_sub(step))
         };
-        if next != self.waveform_zoom.current {
+        if next != self.timeline_nav.waveform_zoom.current {
             self.set_global_waveform_zoom(next);
             true
         } else {
@@ -155,7 +155,7 @@ impl EditorView {
     /// Compact Ableton Live-style vertical waveform zoom toggle + scrub control
     /// mounted in the Arrangement ruler header corner above the track headers.
     pub(super) fn waveform_zoom_control(&self, cx: &mut Context<Self>) -> Div {
-        let zoom = self.waveform_zoom.current;
+        let zoom = self.timeline_nav.waveform_zoom.current;
         let zoomed = zoom.is_zoomed();
         let accent = theme::color(Color::Primary);
         let style = theme::action_style();
@@ -232,7 +232,7 @@ impl EditorView {
             .child(glyph);
 
         let entity = cx.entity();
-        let drag_active = self.waveform_zoom.drag.is_some();
+        let drag_active = self.timeline_nav.waveform_zoom.drag.is_some();
         let slider = div()
             .id("waveform-zoom-slider")
             .debug_selector(|| "waveform-zoom-slider".into())
@@ -266,7 +266,7 @@ impl EditorView {
                 cx.listener(|view, event: &MouseDownEvent, _, cx| {
                     cx.stop_propagation();
                     if event.modifiers.alt || event.click_count >= 2 {
-                        view.waveform_zoom.drag = None;
+                        view.timeline_nav.waveform_zoom.drag = None;
                         view.reset_global_waveform_zoom();
                         cx.notify();
                         return;

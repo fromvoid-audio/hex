@@ -2356,7 +2356,7 @@ fn compressor_display_updates_live_across_modes_without_parameter_edits_or_edito
 fn non_overlay_nested_cache_gesture_keeps_sibling_playback_overlay_isolated(
     cx: &mut TestAppContext,
 ) {
-    let (project, _, _) = three_track_audio_project();
+    let (project, tracks, _) = three_track_audio_project();
     let (handle, editor) = open_hosted_editor_window(cx, project);
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.simulate_resize(size(px(1200.0), px(720.0)));
@@ -2376,7 +2376,7 @@ fn non_overlay_nested_cache_gesture_keeps_sibling_playback_overlay_isolated(
     });
     visual.run_until_parked();
 
-    editor.read_with(&visual, |view, _| {
+    let clip_builds_before: Vec<usize> = editor.read_with(&visual, |view, cx| {
         assert!(view.has_active_nested_cache_gesture());
         assert!(!view.has_foreground_overlay());
         assert!(
@@ -2387,10 +2387,19 @@ fn non_overlay_nested_cache_gesture_keeps_sibling_playback_overlay_isolated(
             !view.caches_editor_view(),
             "nested-cache gestures must keep EditorView uncached so ClipContents stay hot"
         );
+        tracks
+            .iter()
+            .map(|&track| {
+                view.timeline_caches
+                    .clip_content_cache
+                    .build_count(track, cx)
+                    .expect("cached clip contents entity")
+            })
+            .collect()
     });
 
-    // 60 Hz transport/CPU subview ticks must not trigger EditorView::render while the gesture is held.
-    let baseline = editor.read_with(&visual, |view, _| view.render_count);
+    // 60 Hz transport/CPU subview ticks must route to the sibling overlay without requesting
+    // EditorView re-renders and without invalidating nested ClipContents caches while held.
     let start = Instant::now();
     for (idx, elapsed) in [1_000_000_u64, 1_500_000, 2_000_000]
         .into_iter()
@@ -2398,7 +2407,7 @@ fn non_overlay_nested_cache_gesture_keeps_sibling_playback_overlay_isolated(
     {
         let at = start + Duration::from_millis(16 * (idx as u64 + 1));
         editor.update(&mut visual, |view, cx| {
-            view.cpu_meter.observe(
+            view.diagnostics.cpu_meter.observe(
                 Some((
                     1,
                     hex_ui_model::cpu_meter::CpuSample {
@@ -2420,9 +2429,65 @@ fn non_overlay_nested_cache_gesture_keeps_sibling_playback_overlay_isolated(
             window.draw(cx).clear();
         });
     }
+    let clip_builds_after: Vec<usize> = editor.read_with(&visual, |view, cx| {
+        tracks
+            .iter()
+            .map(|&track| {
+                view.timeline_caches
+                    .clip_content_cache
+                    .build_count(track, cx)
+                    .expect("cached clip contents entity")
+            })
+            .collect()
+    });
+    assert_eq!(
+        clip_builds_after, clip_builds_before,
+        "playback subview ticks during a non-overlay gesture must preserve nested ClipContents caches"
+    );
+
+    // Once the gesture ends, EditorView re-enters cached mode and 60 Hz ticks trigger 0 renders.
+    editor.update(&mut visual, |view, cx| {
+        view.interaction.arrangement_pan = None;
+        cx.notify();
+    });
+    visual.run_until_parked();
+    visual.update(|window, cx| {
+        window.draw(cx).clear();
+    });
+    let baseline = editor.read_with(&visual, |view, _| {
+        assert!(view.caches_editor_view());
+        view.render_count
+    });
+    for (idx, elapsed) in [2_500_000_u64, 3_000_000, 3_500_000]
+        .into_iter()
+        .enumerate()
+    {
+        editor.update(&mut visual, |view, cx| {
+            view.diagnostics.cpu_meter.observe(
+                Some((
+                    1,
+                    hex_ui_model::cpu_meter::CpuSample {
+                        elapsed,
+                        budget: 5_333_333,
+                        peak: elapsed as u32,
+                        frames: 256,
+                        rate: 48_000,
+                    },
+                    0,
+                )),
+                start + Duration::from_millis(80 + 16 * idx as u64),
+            );
+            view.sync_cpu_meter_subview(cx, true);
+            view.sync_playhead_and_position_subviews(cx, true);
+        });
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            window.draw(cx).clear();
+        });
+    }
     assert_eq!(
         editor.read_with(&visual, |view, _| view.render_count),
         baseline,
-        "playback subview ticks during a non-overlay gesture must not re-render EditorView"
+        "after gesture release, cached EditorView must skip render on 60 Hz playback ticks"
     );
 }

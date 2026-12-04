@@ -40,7 +40,7 @@ impl EditorView {
     /// Arm one check for the current slot; a later open replaces it.
     pub(super) fn check_leftover_recovery(&mut self, document: Option<PathBuf>) {
         if self.service.recovery_slot().is_some() {
-            self.leftover_recovery = State::Check {
+            self.diagnostics.leftover_recovery = State::Check {
                 document,
                 generation: self.project_generation,
             };
@@ -75,7 +75,7 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        match std::mem::take(&mut self.leftover_recovery) {
+        match std::mem::take(&mut self.diagnostics.leftover_recovery) {
             State::Check {
                 document,
                 generation,
@@ -83,7 +83,7 @@ impl EditorView {
                 let Some(untitled) = self.service.recovery_slot().map(PathBuf::from) else {
                     return;
                 };
-                self.leftover_recovery = State::Checking;
+                self.diagnostics.leftover_recovery = State::Checking;
                 let found = cx.background_executor().spawn(async move {
                     match document {
                         Some(document) => {
@@ -97,8 +97,8 @@ impl EditorView {
                 cx.spawn(async move |this, cx| {
                     let queue: VecDeque<_> = found.await.into();
                     let _ = this.update(cx, |view, cx| {
-                        if matches!(view.leftover_recovery, State::Checking) {
-                            view.leftover_recovery = if queue.is_empty() {
+                        if matches!(view.diagnostics.leftover_recovery, State::Checking) {
+                            view.diagnostics.leftover_recovery = if queue.is_empty() {
                                 State::Idle
                             } else {
                                 State::Found {
@@ -121,7 +121,7 @@ impl EditorView {
                 }
                 if !self.leftover_offer_ready(generation) {
                     // Startup state or another dialog may still be arriving.
-                    self.leftover_recovery = State::Found { queue, generation };
+                    self.diagnostics.leftover_recovery = State::Found { queue, generation };
                     return;
                 }
                 let Some(found) = queue.pop_front() else {
@@ -136,14 +136,14 @@ impl EditorView {
                     view.offer_leftover_recovery(offer, window, cx);
                 });
             }
-            other => self.leftover_recovery = other,
+            other => self.diagnostics.leftover_recovery = other,
         }
     }
 
     /// Continue with the remaining offers unless something else took over.
     fn queue_leftover_offers(&mut self, rest: VecDeque<LeftoverRecovery>, generation: Option<u64>) {
-        if !rest.is_empty() && matches!(self.leftover_recovery, State::Idle) {
-            self.leftover_recovery = State::Found {
+        if !rest.is_empty() && matches!(self.diagnostics.leftover_recovery, State::Idle) {
+            self.diagnostics.leftover_recovery = State::Found {
                 queue: rest,
                 generation,
             };

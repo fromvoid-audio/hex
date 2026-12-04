@@ -305,11 +305,13 @@ impl EditorView {
                 )
                 .rounded(px(hex_widgets::TOGGLE_CORNER_RADIUS))
                 .debug_selector(|| "section-autoplay-toggle".into())
-                .text_color(rgb(theme::color(if self.section_autoplay {
-                    theme::PaletteRole::Primary
-                } else {
-                    theme::PaletteRole::Muted
-                }))),
+                .text_color(rgb(theme::color(
+                    if self.timeline_nav.section_autoplay {
+                        theme::PaletteRole::Primary
+                    } else {
+                        theme::PaletteRole::Muted
+                    },
+                ))),
             );
 
         // Right zone: keyboard, automation, snap/filter, audio status/diagnostics, view toggle.

@@ -244,7 +244,7 @@ impl EditorView {
                     .child(theme::text(label)),
             );
         }
-        if let Some(failure) = self.recovery_failure.as_ref().cloned() {
+        if let Some(failure) = self.diagnostics.recovery_failure.as_ref().cloned() {
             let can_restart = failure.can_restart();
             bar = bar.child(
                 div()
@@ -377,7 +377,7 @@ impl EditorView {
                 },
             ));
         bar = bar.children([self.status_output_meter_element(cx)]);
-        bar = bar.child(disk_overload_slot(&self.disk_overload));
+        bar = bar.child(disk_overload_slot(&self.diagnostics.disk_overload));
         if let Some(status) = self.audio_status() {
             let applied_audio = status.applied_revision.load(Relaxed);
             let misses = status.deadline_misses.load(Relaxed);

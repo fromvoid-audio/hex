@@ -12,16 +12,17 @@ impl super::EditorView {
         visible_change: bool,
         now: Instant,
     ) -> bool {
-        let cpu_changed = self.cpu_meter.observe(
+        let cpu_changed = self.diagnostics.cpu_meter.observe(
             frame
                 .filter(|f| !f.shutdown_complete && !f.device_fault)
                 .map(|f| (f.source, f.cpu, f.deadline_misses)),
             now,
         );
         let main_changed = self.track_meters.observe_main(frame, now);
-        let availability_changed = self.output_meter_frame.is_some() != frame.is_some();
-        self.output_meter_frame = frame;
+        let availability_changed = self.diagnostics.output_meter_frame.is_some() != frame.is_some();
+        self.diagnostics.output_meter_frame = frame;
         let overload_changed = self
+            .diagnostics
             .disk_overload
             .observe(frame.map(|frame| (frame.source, frame.stream_starved)), now);
         self.redraw_gate.should_redraw(
@@ -52,7 +53,7 @@ impl super::EditorView {
                 .as_ref()
                 .map_or(0, |status| status.cpu_meter.take_window_peak())
         };
-        let cpu_changed = self.cpu_meter.observe_with_window_peak(
+        let cpu_changed = self.diagnostics.cpu_meter.observe_with_window_peak(
             frame
                 .filter(|f| !f.shutdown_complete && !f.device_fault)
                 .map(|f| (f.source, f.cpu, f.deadline_misses)),
@@ -62,9 +63,10 @@ impl super::EditorView {
             now,
         );
         let main_changed = self.track_meters.observe_main(frame, now);
-        let availability_changed = self.output_meter_frame.is_some() != frame.is_some();
-        self.output_meter_frame = frame;
+        let availability_changed = self.diagnostics.output_meter_frame.is_some() != frame.is_some();
+        self.diagnostics.output_meter_frame = frame;
         let overload_changed = self
+            .diagnostics
             .disk_overload
             .observe(frame.map(|frame| (frame.source, frame.stream_starved)), now);
         let profiler_needs_redraw = self.cpu_profiler.is_open() && cpu_changed;

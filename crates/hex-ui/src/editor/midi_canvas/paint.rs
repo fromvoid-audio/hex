@@ -97,7 +97,7 @@ impl EditorView {
             self.midi_editor.piano_pitch =
                 crate::editor::PitchViewport::default_for_height(grid_height);
             self.midi_editor.piano_pitch_note_fit = false;
-            self.zoom_fit.clear_clip();
+            self.timeline_nav.zoom_fit.clear_clip();
             self.cancel_midi_note_gesture();
             self.clear_midi_time_selection();
             self.midi_editor.piano_view_clip = Some(owner);

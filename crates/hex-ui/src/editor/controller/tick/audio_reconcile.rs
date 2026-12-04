@@ -95,7 +95,7 @@ impl EditorView {
         // Submission metadata can lag or be coalesced independently of the
         // callback. During a held move, an unknown newer applied revision must
         // not leave the previously audible canonical graph reported as current.
-        if self.clip_preview_may_apply
+        if self.pending_edits.clip_preview_may_apply
             && applied != 0
             && (self
                 .audio_pub

@@ -203,22 +203,26 @@ impl EditorView {
             }
         };
         let show_preview = self.state.as_ref().is_some_and(|state| {
-            state.project.tracks().len() + self.pending_empty_tracks.len() < hex_project::MAX_TRACKS
+            state.project.tracks().len() + self.pending_edits.pending_empty_tracks.len()
+                < hex_project::MAX_TRACKS
                 && before_track.is_none_or(|id| state.project.track(id).is_some())
         });
         let preview = self
+            .pending_edits
             .next_empty_track_id
             .checked_add(1)
             .filter(|_| show_preview)
             .map(|next| {
-                let id = self.next_empty_track_id;
-                self.next_empty_track_id = next;
-                self.pending_empty_tracks.push(PendingEmptyTrack {
-                    id,
-                    before_track,
-                    gain,
-                    receipt: Receipt::new(self.project_generation),
-                });
+                let id = self.pending_edits.next_empty_track_id;
+                self.pending_edits.next_empty_track_id = next;
+                self.pending_edits
+                    .pending_empty_tracks
+                    .push(PendingEmptyTrack {
+                        id,
+                        before_track,
+                        gain,
+                        receipt: Receipt::new(self.project_generation),
+                    });
                 id
             });
         let accepted = self.enqueue(Request::Edit(Command::InsertDefaultTrackWithGain {
@@ -236,28 +240,40 @@ impl EditorView {
 
     pub(super) fn pending_empty_track_for_request(&self, request: &Request) -> Option<u64> {
         let key = empty_track_key(request)?;
-        self.pending_empty_tracks
+        self.pending_edits
+            .pending_empty_tracks
             .iter()
             .find(|pending| pending.receipt.is_queued() && pending.key() == key)
             .map(|pending| pending.id)
     }
 
     pub(super) fn empty_track_submitted(&mut self, id: u64) {
-        if let Some(pending) = self.pending_empty_tracks.iter_mut().find(|p| p.id == id) {
+        if let Some(pending) = self
+            .pending_edits
+            .pending_empty_tracks
+            .iter_mut()
+            .find(|p| p.id == id)
+        {
             pending.receipt.submitted(self.worker_requests_pending);
         }
     }
 
     pub(super) fn retire_empty_track(&mut self, id: u64) -> bool {
-        let Some(index) = self.pending_empty_tracks.iter().position(|p| p.id == id) else {
+        let Some(index) = self
+            .pending_edits
+            .pending_empty_tracks
+            .iter()
+            .position(|p| p.id == id)
+        else {
             return false;
         };
-        self.pending_empty_tracks.remove(index);
+        self.pending_edits.pending_empty_tracks.remove(index);
         true
     }
 
     pub(super) fn retire_abandoned_empty_track(&mut self) -> bool {
         if !self
+            .pending_edits
             .pending_empty_tracks
             .iter()
             .any(|p| p.receipt.is_queued())
@@ -265,8 +281,8 @@ impl EditorView {
             return false;
         }
         let mut queued: Vec<_> = self.queued_requests().filter_map(empty_track_key).collect();
-        let before = self.pending_empty_tracks.len();
-        self.pending_empty_tracks.retain(|pending| {
+        let before = self.pending_edits.pending_empty_tracks.len();
+        self.pending_edits.pending_empty_tracks.retain(|pending| {
             if !pending.receipt.is_queued() {
                 return true;
             }
@@ -276,16 +292,16 @@ impl EditorView {
             queued.swap_remove(index);
             true
         });
-        self.pending_empty_tracks.len() != before
+        self.pending_edits.pending_empty_tracks.len() != before
     }
 
     pub(super) fn observe_empty_track(&mut self, event: &Event) {
         if event.project_replaced {
-            self.pending_empty_tracks.clear();
+            self.pending_edits.pending_empty_tracks.clear();
             return;
         }
         let mut terminal = None;
-        for pending in &mut self.pending_empty_tracks {
+        for pending in &mut self.pending_edits.pending_empty_tracks {
             match pending
                 .receipt
                 .observe(self.project_generation, false, event.request_complete)
@@ -293,7 +309,7 @@ impl EditorView {
                 Disposition::Waiting => (),
                 Disposition::Terminal => terminal = Some(pending.id),
                 Disposition::Invalidated => {
-                    self.pending_empty_tracks.clear();
+                    self.pending_edits.pending_empty_tracks.clear();
                     return;
                 }
             }
@@ -314,7 +330,8 @@ impl EditorView {
             .into_iter()
             .chain(self.import_track_anchors())
             .chain(
-                self.pending_empty_tracks
+                self.pending_edits
+                    .pending_empty_tracks
                     .iter()
                     .map(|pending| (pending.before_track, TrackProposal::Empty(pending.id))),
             )
@@ -323,6 +340,7 @@ impl EditorView {
 
     fn empty_track_header(&self, id: u64) -> Div {
         let ahead = self
+            .pending_edits
             .pending_empty_tracks
             .iter()
             .take_while(|pending| pending.id != id)

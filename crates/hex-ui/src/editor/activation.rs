@@ -19,6 +19,17 @@ pub(super) struct PendingClipActivation {
 }
 
 impl PendingClipActivation {
+    #[cfg(all(test, feature = "ui-test-support"))]
+    pub(super) fn for_test(clip: ClipId, active: bool, receipt: Receipt) -> Self {
+        let mut clips = BTreeSet::new();
+        clips.insert(clip);
+        Self {
+            clips,
+            active,
+            receipt,
+        }
+    }
+
     pub(super) fn affects_track(&self, track: &hex_project::Track) -> bool {
         track
             .clips()

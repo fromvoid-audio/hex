@@ -197,7 +197,7 @@ impl EditorView {
             .and_then(|p| p.observation.as_ref())
         {
             observation.set_device_render_work_enabled(false);
-            if !self.track_performance.enabled {
+            if !self.diagnostics.track_performance.enabled {
                 observation.set_render_work_enabled(false);
             }
         }
@@ -211,7 +211,7 @@ impl EditorView {
             status.reset_callback_max_ns();
             status.deadline_misses.load(Relaxed)
         });
-        self.cpu_meter.reset(misses);
+        self.diagnostics.cpu_meter.reset(misses);
         self.cpu_profiler.tracks.reset_peaks();
         self.cpu_profiler.devices.reset_peaks();
         self.sync_cpu_meter_subview(cx, true);
@@ -269,7 +269,7 @@ impl EditorView {
         let playing = status.playing.load(Acquire);
         if !playing {
             observation.set_device_render_work_enabled(false);
-            if !self.track_performance.enabled {
+            if !self.diagnostics.track_performance.enabled {
                 observation.set_render_work_enabled(false);
             }
             let changed = self.cpu_profiler.playing
@@ -293,7 +293,7 @@ impl EditorView {
             self.cpu_profiler.devices.clear();
             self.cpu_profiler.identity = Some(identity);
             self.cpu_profiler.updated = None;
-            if !self.track_performance.enabled {
+            if !self.diagnostics.track_performance.enabled {
                 observation.set_render_work_enabled(false);
                 observation.set_render_work_enabled(true);
             }
@@ -395,12 +395,12 @@ impl EditorView {
         let primary = theme::color(PaletteRole::Primary);
         let secondary = theme::color(PaletteRole::Secondary);
 
-        let avg_pct = self.cpu_meter.average_percent();
-        let peak_pct = self.cpu_meter.peak_percent();
-        let over_budget = self.cpu_meter.over_budget_count();
-        let frames = self.cpu_meter.frames();
-        let rate = self.cpu_meter.sample_rate();
-        let budget_ms = self.cpu_meter.buffer_budget_ms();
+        let avg_pct = self.diagnostics.cpu_meter.average_percent();
+        let peak_pct = self.diagnostics.cpu_meter.peak_percent();
+        let over_budget = self.diagnostics.cpu_meter.over_budget_count();
+        let frames = self.diagnostics.cpu_meter.frames();
+        let rate = self.diagnostics.cpu_meter.sample_rate();
+        let budget_ms = self.diagnostics.cpu_meter.buffer_budget_ms();
         let max_callback_ns = self
             .audio_status()
             .map_or(0, |status| status.callback_max_ns.load(Relaxed));
@@ -610,7 +610,7 @@ impl EditorView {
         }
 
         // Live 48-sample load & spike sparkline.
-        let history = self.cpu_meter.history();
+        let history = self.diagnostics.cpu_meter.history();
         let ceiling = history.chart_ceiling_pct();
         let chart_height = 60.0_f32;
         let budget_line_bottom = (100.0 / ceiling).clamp(0.0, 1.0) * chart_height;

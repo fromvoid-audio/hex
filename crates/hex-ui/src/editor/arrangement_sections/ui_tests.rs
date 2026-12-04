@@ -1160,7 +1160,7 @@ fn section_autoplay_click_dispatches_stateless_loop_and_toggle_off_cancels(
         view.toggle_section_autoplay();
         assert!(cancellation.load(std::sync::atomic::Ordering::Acquire));
         assert!(view.audio_pub.latched_seek_intent.is_none());
-        assert!(!view.section_autoplay);
+        assert!(!view.timeline_nav.section_autoplay);
     });
     // Turning autoplay off must still leave ordinary section dragging
     // available on an actually playing output.
@@ -1220,7 +1220,7 @@ fn section_autoplay_click_dispatches_stateless_loop_and_toggle_off_cancels(
             pending,
             hex_project::LoopRegion::new(0, 96_000, false).unwrap()
         );
-        assert!(!view.section_autoplay);
+        assert!(!view.timeline_nav.section_autoplay);
         assert!(!view.sections.held());
         assert_eq!(view.sections.selected, selected);
         assert_eq!(view.state.as_ref().unwrap().project, source);
@@ -1261,7 +1261,7 @@ fn section_lower_body_paints_all_tracks_without_section_edit_even_when_focused(
             let event = next(&view.service);
             assert!(event.error.is_none());
             view.receive(event);
-            view.section_autoplay = false;
+            view.timeline_nav.section_autoplay = false;
             view.test_probes.last_enqueued_edit = None;
             cx.notify();
         });

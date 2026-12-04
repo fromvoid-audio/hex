@@ -61,8 +61,8 @@ impl EditorView {
         if event.keystroke.key != "l" || event.keystroke.modifiers != gpui::Modifiers::default() {
             return false;
         }
-        if self.section_loop_key != SectionLoopKey::Up {
-            return self.section_loop_key != SectionLoopKey::ForwardedToMidi;
+        if self.timeline_nav.section_loop_key != SectionLoopKey::Up {
+            return self.timeline_nav.section_loop_key != SectionLoopKey::ForwardedToMidi;
         }
         if event.is_held || !self.has_arrangement_sections() {
             return false;
@@ -82,11 +82,11 @@ impl EditorView {
             if !self.pointer_hits_section_launch(position.x.into(), position.y.into()) {
                 // Preserve the musical key and its note-off while allowing the
                 // user to move the pointer to a section before releasing L.
-                self.section_loop_key = SectionLoopKey::ForwardedToMidi;
+                self.timeline_nav.section_loop_key = SectionLoopKey::ForwardedToMidi;
                 return false;
             }
         }
-        self.section_loop_key = SectionLoopKey::Held;
+        self.timeline_nav.section_loop_key = SectionLoopKey::Held;
         true
     }
 
@@ -99,7 +99,7 @@ impl EditorView {
         if event.keystroke.key != "l" {
             return false;
         }
-        let prior = std::mem::take(&mut self.section_loop_key);
+        let prior = std::mem::take(&mut self.timeline_nav.section_loop_key);
         if prior == SectionLoopKey::Held && self.mode == super::EditorMode::Arrangement {
             self.loop_selection_key(window, cx);
         }
@@ -107,15 +107,15 @@ impl EditorView {
     }
 
     pub(super) fn use_section_loop_key(&mut self) -> bool {
-        if self.section_loop_key == SectionLoopKey::Held {
-            self.section_loop_key = SectionLoopKey::Used;
+        if self.timeline_nav.section_loop_key == SectionLoopKey::Held {
+            self.timeline_nav.section_loop_key = SectionLoopKey::Used;
         }
-        self.section_loop_key != SectionLoopKey::Up
+        self.timeline_nav.section_loop_key != SectionLoopKey::Up
     }
 
     pub(super) fn toggle_section_autoplay(&mut self) {
-        self.section_autoplay = !self.section_autoplay;
-        if !self.section_autoplay
+        self.timeline_nav.section_autoplay = !self.timeline_nav.section_autoplay;
+        if !self.timeline_nav.section_autoplay
             && (self.section_launch_waiting()
                 || self
                     .audio_pub
@@ -131,7 +131,7 @@ impl EditorView {
             self.cancel_section_launch_wait();
             self.invalidate_prepared_seek();
         }
-        self.status = if self.section_autoplay {
+        self.status = if self.timeline_nav.section_autoplay {
             "section autoplay and loop on"
         } else {
             "section autoplay off"
@@ -140,7 +140,7 @@ impl EditorView {
     }
 
     pub(super) fn launch_arrangement_section(&mut self, id: SectionId) {
-        if !self.section_autoplay {
+        if !self.timeline_nav.section_autoplay {
             return;
         }
         self.launch_section(id, true);

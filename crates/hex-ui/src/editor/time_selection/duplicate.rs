@@ -292,6 +292,7 @@ impl EditorView {
                 .as_ref()
                 .is_some_and(|state| state.revision == pending.source_revision)
                 && self
+                    .pending_edits
                     .committed_time_range_copy_view
                     .as_ref()
                     .is_some_and(|view| view.revision == matching.source_revision));
@@ -303,13 +304,14 @@ impl EditorView {
         };
         if matching.source_revision.checked_add(1) != Some(state.revision)
             || self
+                .pending_edits
                 .committed_time_range_copy_view
                 .as_ref()
                 .is_some_and(|view| view.revision > state.revision)
         {
             return false;
         }
-        self.committed_time_range_copy_view = Some(state);
+        self.pending_edits.committed_time_range_copy_view = Some(state);
         self.start_ahead_time_duplicate();
         self.time_range_copy_view().is_some()
     }
@@ -333,7 +335,7 @@ impl EditorView {
         let Some(remaining) = keyboard.repeats.and_then(|repeats| repeats.checked_sub(1)) else {
             return;
         };
-        let Some(view) = self.committed_time_range_copy_view.as_ref() else {
+        let Some(view) = self.pending_edits.committed_time_range_copy_view.as_ref() else {
             return;
         };
         if pending.source_revision.checked_add(1) != Some(view.revision)
@@ -399,17 +401,20 @@ impl EditorView {
         {
             return None;
         }
-        self.committed_time_range_copy_view.as_ref().filter(|view| {
-            pending.source_revision.checked_add(1) == Some(view.revision)
-                || self
-                    .interaction
-                    .ahead_time_range_move
-                    .as_ref()
-                    .is_some_and(|ahead| {
-                        pending.source_revision.checked_add(1) == Some(ahead.source_revision)
-                            && ahead.source_revision.checked_add(1) == Some(view.revision)
-                    })
-        })
+        self.pending_edits
+            .committed_time_range_copy_view
+            .as_ref()
+            .filter(|view| {
+                pending.source_revision.checked_add(1) == Some(view.revision)
+                    || self
+                        .interaction
+                        .ahead_time_range_move
+                        .as_ref()
+                        .is_some_and(|ahead| {
+                            pending.source_revision.checked_add(1) == Some(ahead.source_revision)
+                                && ahead.source_revision.checked_add(1) == Some(view.revision)
+                        })
+            })
     }
 
     pub(in super::super) fn complete_time_duplicate_pair(&mut self, event: &Event) -> u8 {

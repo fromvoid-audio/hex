@@ -129,8 +129,10 @@ impl EditorView {
                         };
                         let track_id = track.id();
                         let selected = self.track_selection.contains(track_id);
-                        let hierarchy_indent = self.track_hierarchy_indent.pixels(track_id);
-                        let ancestors = self.track_hierarchy_indent.ancestors(track_id);
+                        let hierarchy_indent =
+                            self.timeline_nav.track_hierarchy_indent.pixels(track_id);
+                        let ancestors =
+                            self.timeline_nav.track_hierarchy_indent.ancestors(track_id);
                         let band_height = ancestors.len() as f32 * GROUP_BAND_HEIGHT;
                         let group_bands = ancestors
                             .iter()

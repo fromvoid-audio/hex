@@ -150,7 +150,8 @@ impl EditorView {
         // Keep the group cue anchored to the header edge, below clips and their
         // interaction overlays, while the timeline scrolls independently.
         clip_area = clip_area.children(
-            self.track_hierarchy_indent
+            self.timeline_nav
+                .track_hierarchy_indent
                 .ancestors(track_id)
                 .iter()
                 .enumerate()

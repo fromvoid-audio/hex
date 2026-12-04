@@ -24,7 +24,7 @@ fn open(cx: &mut TestAppContext) -> (VisualTestContext, Entity<EditorView>, Fixt
     visual.update(|window, cx| {
         editor.update(cx, |v, _| {
             // This fixture tests section selection; autoplay is a separate interaction.
-            v.section_autoplay = false;
+            v.timeline_nav.section_autoplay = false;
             v.focus.focus(window);
         })
     });

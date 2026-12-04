@@ -660,7 +660,7 @@ impl EditorView {
                     return false;
                 };
                 let action = PlaybackAction::Transport(PlaybackCommand::Stop);
-                let admitted = if let Some(trace) = &self.transport_trace {
+                let admitted = if let Some(trace) = &self.diagnostics.transport_trace {
                     trace.attempt(audio, action)
                 } else {
                     audio.control.action_with_ticket(action)

@@ -342,7 +342,7 @@ fn committed_time_copy_paints_exact_rows_until_its_terminal(cx: &mut TestAppCont
     let newer = pointer_range(&mut visual, &editor, &tracks[1..]);
     editor.update(&mut visual, |view, cx| {
         view.receive(terminal);
-        assert!(view.committed_time_range_copy_view.is_none());
+        assert!(view.pending_edits.committed_time_range_copy_view.is_none());
         assert!(view.interaction.pending_time_range_move.is_none());
         assert!(Arc::ptr_eq(view.state.as_ref().unwrap(), &committed));
         assert_eq!(view.normalized_time_selection().as_ref(), Some(&newer));
@@ -404,7 +404,7 @@ fn committed_time_copy_view_is_invalidated_by_project_replacement(cx: &mut TestA
         view.receive(replacement);
         assert_ne!(view.project_generation, old_generation);
         assert!(view.interaction.pending_time_range_move.is_none());
-        assert!(view.committed_time_range_copy_view.is_none());
+        assert!(view.pending_edits.committed_time_range_copy_view.is_none());
         assert!(
             !view.observe_time_range_copy_view(ArrangementEditViewObservation {
                 project_generation: old_generation,

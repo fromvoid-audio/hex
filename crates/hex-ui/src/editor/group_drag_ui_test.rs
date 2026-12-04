@@ -1253,7 +1253,7 @@ fn copied_mixed_group_selects_actual_worker_births_then_next_drag_moves_only_cop
     pump(&editor, &mut visual);
     let (copies, after) = editor.read_with(&visual, |v, _| {
         assert!(v.error.is_none(), "{:?}", v.error);
-        assert!(v.pending_group_copy.is_none());
+        assert!(v.pending_edits.pending_group_copy.is_none());
         let ids = v.selected_clip_ids();
         assert_eq!(ids.len(), 2);
         assert!(
@@ -1356,7 +1356,7 @@ fn group_copy_actual_completion_does_not_steal_new_selection_and_keeps_ancillary
             cx.notify();
         });
         editor.read_with(&visual, |v, _| {
-            assert!(v.pending_group_copy.is_none());
+            assert!(v.pending_edits.pending_group_copy.is_none());
             assert_eq!(
                 v.error.as_deref(),
                 Some("post-commit observation unavailable")
@@ -1401,7 +1401,7 @@ fn group_copy_deferred_submission_counts_only_own_fifo_terminal_and_actual_refus
             // SaveCurrent refusal cannot change this untitled document revision.
             v.pending_requests.push_back(Request::SaveCurrent);
             assert!(v.enqueue(Request::Edit(command)));
-            v.pending_group_copy = Some(intent);
+            v.pending_edits.pending_group_copy = Some(intent);
             assert_eq!(v.worker_requests_pending, 0);
             assert!(!v.pending_requests.is_empty());
             v.tick(cx); // Both requests really enter Service here, not at enqueue.
@@ -1411,7 +1411,7 @@ fn group_copy_deferred_submission_counts_only_own_fifo_terminal_and_actual_refus
         assert!(earlier.save_complete && earlier.error.is_some());
         editor.update(&mut visual, |v, _| {
             v.receive(earlier);
-            assert!(v.pending_group_copy.is_some());
+            assert!(v.pending_edits.pending_group_copy.is_some());
             assert_eq!(v.selected_clip_ids(), clips[..2]);
         });
         let own = editor.update(&mut visual, |v, _| next_with_error(&v.service));
@@ -1427,7 +1427,7 @@ fn group_copy_deferred_submission_counts_only_own_fifo_terminal_and_actual_refus
             cx.notify();
         });
         editor.read_with(&visual, |v, _| {
-            assert!(v.pending_group_copy.is_none());
+            assert!(v.pending_edits.pending_group_copy.is_none());
             assert_eq!(v.worker_requests_pending, 0);
             if refuse {
                 assert_eq!(v.state.as_ref().unwrap().project, before);

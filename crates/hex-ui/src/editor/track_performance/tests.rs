@@ -225,15 +225,15 @@ fn missing_output_invalidates_cached_work_inside_the_sample_interval(
     let now = Instant::now();
     let owner = owner();
     editor.update(cx, |view, _| {
-        view.track_performance = fixture(owner, now, 250);
-        view.track_performance.updated = Some(now);
+        view.diagnostics.track_performance = fixture(owner, now, 250);
+        view.diagnostics.track_performance.updated = Some(now);
         assert_eq!(
-            view.track_performance.appearance(owner, now),
+            view.diagnostics.track_performance.appearance(owner, now),
             (Availability::Fresh, 4)
         );
         assert!(view.tick_track_performance(now));
         assert_eq!(
-            view.track_performance.appearance(owner, now),
+            view.diagnostics.track_performance.appearance(owner, now),
             (Availability::Unavailable, 0)
         );
     });

@@ -128,41 +128,7 @@ impl EditorView {
                 "project worker stopped · new project cancelled",
             );
         }
-        self.submitted_clip_cuts.clear();
-        self.midi_editor.pending_created_note_selection = None;
-        self.midi_editor.step.cancel_pending();
-        visible_change |= self.retire_pending_trim();
-        visible_change |= self.duplicate_intent.reject();
-        visible_change |= self.interaction.pending_time_range_move.take().is_some();
-        visible_change |= self.interaction.ahead_time_range_move.take().is_some();
-        visible_change |= self.pending_track_clipboard.take().is_some();
-        visible_change |= self.locators.clear_adds();
-        visible_change |= self.pending_group_copy.take().is_some();
-        visible_change |= self.committed_paste_view.take().is_some();
-        visible_change |= self.committed_time_range_copy_view.take().is_some();
-        visible_change |= self.retire_clip_detail();
-        visible_change |= self.retire_pending_audio_events();
-        visible_change |= self.retire_pending_clip_loop();
-        visible_change |= self.clear_pending_bypass();
-        visible_change |= self.cancel_modulation_target_drag();
-        visible_change |= self.retire_pending_modulation_depth();
-        visible_change |= self.cancel_audio_loop_gesture();
-        visible_change |= self.retire_pending_clip_move();
-        visible_change |= self.retire_pending_clip_paint();
-        visible_change |= self.retire_pending_section();
-        visible_change |= self.retire_pending_track_reorder();
-        visible_change |= self.retire_pending_midi_drag();
-        visible_change |= self.retire_pending_fade();
-        visible_change |= self.retire_clip_gain();
-        visible_change |= self.retire_clip_activation();
-        visible_change |= self.retire_pending_gain();
-        visible_change |= self.retire_pending_device_automation();
-        visible_change |= self.retire_all_eq_creations();
-        visible_change |= self.interaction.pending_loop.take().is_some();
-        visible_change |= self.interaction.section_launch_after_loop.take().is_some();
-        self.browser.insertion_flight = None;
-        visible_change |= !self.browser.pending_insertions.is_empty();
-        self.browser.pending_insertions.clear();
+        visible_change |= self.retire_all_pending_edits_on_disconnect();
         visible_change
     }
 
@@ -206,22 +172,6 @@ impl EditorView {
     }
 
     pub(super) fn retire_abandoned_edits_for_tick(&mut self) -> bool {
-        let mut visible_change = false;
-        visible_change |= self.retire_abandoned_bypass();
-        visible_change |= self.retire_abandoned_mixer_edit();
-        visible_change |= self.retire_abandoned_modulation_depth();
-        visible_change |= self.retire_abandoned_duplicate();
-        visible_change |= self.retire_abandoned_track_clipboard();
-        visible_change |= self.retire_abandoned_empty_track();
-        visible_change |= self.retire_abandoned_device_duplicate();
-        visible_change |= self.retire_abandoned_group_copy();
-        visible_change |= self.retire_abandoned_locator_adds();
-        visible_change |= self.retire_abandoned_clip_detail();
-        visible_change |= self.retire_abandoned_clip_move();
-        visible_change |= self.retire_abandoned_midi_drag();
-        visible_change |= self.retire_abandoned_fade();
-        visible_change |= self.retire_abandoned_clip_gain();
-        visible_change |= self.retire_abandoned_clip_activation();
-        visible_change
+        self.retire_all_abandoned_edits()
     }
 }

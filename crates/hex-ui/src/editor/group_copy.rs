@@ -225,6 +225,7 @@ impl EditorView {
             return false;
         };
         let predecessor = self
+            .pending_edits
             .committed_paste_view
             .as_ref()
             .map_or(installed, |view| view.revision.max(installed));
@@ -241,7 +242,7 @@ impl EditorView {
         if observation.previous_revision.checked_add(1) != Some(state.revision) {
             return false;
         }
-        self.committed_paste_view = Some(state);
+        self.pending_edits.committed_paste_view = Some(state);
         self.arrangement_paste_view().is_some()
     }
 
@@ -252,45 +253,50 @@ impl EditorView {
         {
             return None;
         }
-        self.committed_paste_view.as_ref()
+        self.pending_edits.committed_paste_view.as_ref()
     }
 
     pub(super) fn retire_abandoned_group_copy(&mut self) -> bool {
-        let abandoned = self.pending_group_copy.as_ref().is_some_and(|p| {
-            let deferred_for_self = self
-                .audio_pub
-                .recovery
-                .deferred_edit
-                .as_ref()
-                .is_some_and(|edit| p.matches(&edit.request));
-            p.generation != self.project_generation
-                || p.epoch != self.clip_selection.epoch
-                || p.primary != self.selected_clip
-                || self.persistence.opening_project
-                || self.persistence.close_prompt_open
-                || self.mode != EditorMode::Arrangement
-                || (self.audio_pub.recovery.generation().is_some() && !deferred_for_self)
-                || (p.remaining.is_none() && !self.queued_requests().any(|r| p.matches(r)))
-        });
+        let abandoned = self
+            .pending_edits
+            .pending_group_copy
+            .as_ref()
+            .is_some_and(|p| {
+                let deferred_for_self = self
+                    .audio_pub
+                    .recovery
+                    .deferred_edit
+                    .as_ref()
+                    .is_some_and(|edit| p.matches(&edit.request));
+                p.generation != self.project_generation
+                    || p.epoch != self.clip_selection.epoch
+                    || p.primary != self.selected_clip
+                    || self.persistence.opening_project
+                    || self.persistence.close_prompt_open
+                    || self.mode != EditorMode::Arrangement
+                    || (self.audio_pub.recovery.generation().is_some() && !deferred_for_self)
+                    || (p.remaining.is_none() && !self.queued_requests().any(|r| p.matches(r)))
+            });
         if abandoned {
-            self.pending_group_copy = None;
+            self.pending_edits.pending_group_copy = None;
         }
         abandoned
     }
     pub(super) fn pending_group_copy_matches(&self, request: &Request) -> bool {
-        self.pending_group_copy
+        self.pending_edits
+            .pending_group_copy
             .as_ref()
             .is_some_and(|p| p.generation == self.project_generation && p.matches(request))
     }
     pub(super) fn group_copy_submitted(&mut self) {
-        if let Some(pending) = &mut self.pending_group_copy {
+        if let Some(pending) = &mut self.pending_edits.pending_group_copy {
             pending.submitted(self.worker_requests_pending);
         }
     }
     pub(super) fn group_copy_request_complete(&mut self, event: &Event) -> Option<Pending> {
-        let pending = self.pending_group_copy.as_mut()?;
+        let pending = self.pending_edits.pending_group_copy.as_mut()?;
         if event.project_replaced || pending.generation != self.project_generation {
-            self.pending_group_copy = None;
+            self.pending_edits.pending_group_copy = None;
             return None;
         }
         if event.request_complete
@@ -298,7 +304,7 @@ impl EditorView {
         {
             *remaining = remaining.saturating_sub(1);
             if *remaining == 0 {
-                return self.pending_group_copy.take();
+                return self.pending_edits.pending_group_copy.take();
             }
         }
         None

@@ -14,6 +14,7 @@
 //! selection, which binds its tuning terminal after admission) are matched
 //! here when they already exist, which covers the queued drain; the immediate
 //! path stamps them where they are installed.
+use super::super::pending_edit_custody::PendingEditCategory;
 use super::super::truncated_import::ImportIntent;
 use super::{EditorView, Request, SubmitError, clear_rejected_scene_duplicate, replace_error};
 use hex_session::service::BusyReason;
@@ -57,6 +58,89 @@ pub(super) struct PendingKinds {
     sample_drop: bool,
     browser_insertion: bool,
     project_rate: bool,
+}
+
+impl PendingKinds {
+    fn for_each_category(&self, mut visit: impl FnMut(PendingEditCategory)) {
+        if self.trim {
+            visit(PendingEditCategory::Trim);
+        }
+        if self.loop_region {
+            visit(PendingEditCategory::LoopRail);
+        }
+        if self.group_copy {
+            visit(PendingEditCategory::GroupCopy);
+        }
+        if self.clip_detail {
+            visit(PendingEditCategory::ClipDetail);
+        }
+        if self.audio_events {
+            visit(PendingEditCategory::AudioEvents);
+        }
+        if self.clip_loop {
+            visit(PendingEditCategory::ClipLoop);
+        }
+        if self.bypass.is_some() {
+            visit(PendingEditCategory::Bypass);
+        }
+        if self.mixer_edit {
+            visit(PendingEditCategory::MixerEdit);
+        }
+        if self.modulation_depth {
+            visit(PendingEditCategory::ModulationDepth);
+        }
+        if self.clip_move {
+            visit(PendingEditCategory::ClipMove);
+        }
+        if self.clip_paint {
+            visit(PendingEditCategory::ClipPaint);
+        }
+        if self.section {
+            visit(PendingEditCategory::Section);
+        }
+        if self.track_reorder {
+            visit(PendingEditCategory::TrackReorder);
+        }
+        if self.duplicate {
+            visit(PendingEditCategory::DuplicateIntent);
+        }
+        if self.track_clipboard {
+            visit(PendingEditCategory::TrackClipboard);
+        }
+        if self.clip_cut {
+            visit(PendingEditCategory::ClipCuts);
+        }
+        if self.empty_track.is_some() {
+            visit(PendingEditCategory::EmptyTracks);
+        }
+        if self.device_duplicate {
+            visit(PendingEditCategory::DeviceDuplicate);
+        }
+        if self.midi_drag {
+            visit(PendingEditCategory::MidiDrag);
+        }
+        if self.fade {
+            visit(PendingEditCategory::Fade);
+        }
+        if self.locator_add.is_some() {
+            visit(PendingEditCategory::LocatorAdds);
+        }
+        if self.clip_gain {
+            visit(PendingEditCategory::ClipGain);
+        }
+        if self.clip_activation {
+            visit(PendingEditCategory::ClipActivation);
+        }
+        if self.gain {
+            visit(PendingEditCategory::Gain);
+        }
+        if self.device_automation {
+            visit(PendingEditCategory::DeviceAutomation);
+        }
+        if self.browser_insertion {
+            visit(PendingEditCategory::BrowserInsertions);
+        }
+    }
 }
 
 /// One request's classification, captured before submission moves it.
@@ -174,6 +258,12 @@ impl EditorView {
             self.wake_poll();
         } else {
             self.worker_submitted();
+            let generation = self.project_generation;
+            let pending = self.worker_requests_pending;
+            kinds.for_each_category(|category| {
+                self.pending_edits.enqueue(category, generation);
+                self.pending_edits.mark_submitted(category, pending);
+            });
         }
         if kinds.project_rate {
             self.settings
@@ -334,6 +424,9 @@ impl EditorView {
         message: Option<&str>,
     ) -> bool {
         let mut visible = false;
+        kinds.for_each_category(|category| {
+            self.pending_edits.retire_on_refusal(category);
+        });
         if matches!(request, Request::RestoreStoppedPlayback) {
             visible |= self.audio_pub.stopped_playback_restore.take().is_some();
         }
@@ -399,7 +492,7 @@ impl EditorView {
             visible |= self.interaction.pending_loop.take().is_some();
         }
         if kinds.group_copy {
-            visible |= self.pending_group_copy.take().is_some();
+            visible |= self.pending_edits.pending_group_copy.take().is_some();
         }
         if kinds.group_selection {
             self.retire_group_selection();
@@ -438,7 +531,7 @@ impl EditorView {
             visible |= self.retire_pending_track_reorder();
         }
         if kinds.track_clipboard {
-            visible |= self.pending_track_clipboard.take().is_some();
+            visible |= self.pending_edits.pending_track_clipboard.take().is_some();
         }
         if let Some(id) = kinds.empty_track {
             visible |= self.retire_empty_track(id);

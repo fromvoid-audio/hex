@@ -129,8 +129,8 @@ impl EditorView {
                 view.update_external_audio_target(window, cx);
                 let marker_only =
                     crate::section_input::EditModifiers::from(event.modifiers).marker_only;
-                if view.section_marker_only_modifier != marker_only {
-                    view.section_marker_only_modifier = marker_only;
+                if view.timeline_nav.section_marker_only_modifier != marker_only {
+                    view.timeline_nav.section_marker_only_modifier = marker_only;
                     if view.mode == super::super::EditorMode::Arrangement
                         && view.has_arrangement_sections()
                         && !view.sections.held()

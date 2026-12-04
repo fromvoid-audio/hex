@@ -305,7 +305,7 @@ impl EditorView {
     ) {
         self.cancel_duplicate_chain();
         if self.detail_clip_id() != Some(clip) {
-            self.zoom_fit.clear_clip();
+            self.timeline_nav.zoom_fit.clear_clip();
         }
         self.cancel_scene_duplicate_selection();
         self.remember_arrangement_copy_source();
@@ -326,7 +326,7 @@ impl EditorView {
 
     pub(in crate::editor) fn select_session_scene(&mut self, scene: SceneId) {
         self.cancel_duplicate_chain();
-        self.zoom_fit.clear_clip();
+        self.timeline_nav.zoom_fit.clear_clip();
         self.cancel_scene_duplicate_selection();
         self.remember_arrangement_copy_source();
         self.session_grid.selected_scene = Some(scene);
@@ -345,7 +345,7 @@ impl EditorView {
     pub(in crate::editor) fn select_session_cell(&mut self, track: TrackId, scene: SceneId) {
         self.cancel_duplicate_chain();
         if self.session_grid.selected_cell != Some((track, scene)) {
-            self.zoom_fit.clear_clip();
+            self.timeline_nav.zoom_fit.clear_clip();
         }
         self.cancel_scene_duplicate_selection();
         self.remember_arrangement_copy_source();
@@ -414,7 +414,7 @@ impl EditorView {
             if self.mode == EditorMode::Arrangement {
                 self.cancel_pending_loop_focus();
             }
-            self.section_loop_key = Default::default();
+            self.timeline_nav.section_loop_key = Default::default();
             self.cancel_focal_on_mode_change();
             self.cancel_arrangement_pan();
             self.cancel_active_browser_audio_drag();

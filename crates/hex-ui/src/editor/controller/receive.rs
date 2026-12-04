@@ -31,18 +31,19 @@ impl EditorView {
             return None;
         }
         if self
+            .diagnostics
             .track_switch_observation
             .as_ref()
             .is_some_and(|view| event.project_replaced || event.state.revision >= view.revision)
         {
-            self.track_switch_observation = None;
+            self.diagnostics.track_switch_observation = None;
         }
         if event.request_complete && event.error.is_some() {
             self.cancel_new_preparation();
         }
         let clip_cut_completed = self.observe_clip_cuts(&event);
         self.persistence.document_format_upgrade_required = event.document_format_upgrade_required;
-        self.recovery_failure = event.recovery_failure.clone();
+        self.diagnostics.recovery_failure = event.recovery_failure.clone();
         self.observe_automation_close(&event);
         let sampler_edit_complete = event.sampler_edit_complete;
         if let Some(offer) = event.device_insert_confirmation.take() {
@@ -68,68 +69,22 @@ impl EditorView {
         }
         let sampler_load_complete = event.sampler_load_complete;
         let sampler_load_succeeded = event.error.is_none();
-        let gain_control_preview = self.audio_detail.clip_controls.has_gain_preview();
-        let play_start_control_preview = self.audio_detail.clip_controls.has_play_start_preview();
-        if self
-            .audio_detail
-            .clip_controls
-            .observe(self.project_generation, &event)
-        {
-            if gain_control_preview {
-                self.set_held_gain_audition(None);
-                self.service.retire_arrangement_gain_audition();
-            }
-            if play_start_control_preview {
-                self.sync_held_play_start_audition();
-                self.service.retire_arrangement_play_start_audition();
-            }
-            self.retire_sample_bpm_control();
-            self.retire_warp_sliders();
-        }
-        let audio_placement_selection = self.audio_events_request_complete(&event);
-        let mut retry_clip_resize = self.clip_loop_request_complete(&event);
-        self.bypass_request_complete(&event);
-        self.mixer_edit_request_complete(&event);
-        self.modulation_depth_complete(&event);
-        let clip_drop = self.clip_move_request_complete(&event);
-        self.clip_paint_request_complete(&event);
-        self.focal_brush_request_complete(&event);
-        self.truncated_import
-            .observe(self.project_generation, &event);
-        self.section_request_complete(&event);
-        self.settings
-            .project_rate
-            .observe(self.project_generation, &event);
-        self.track_reorder_complete(&event);
-        self.sample_drop_complete(&event);
-        let midi_edit_audition = self.midi_drag_request_complete(&event);
-        self.advance_midi_origin_view(&event);
-        self.fade_request_complete(&event);
-        if event.project_replaced {
-            self.expected_clip_preview = None;
-            self.applied_clip_preview = None;
-            self.clip_preview_may_apply = false;
-            self.pending_requests
-                .retain(|request| self.locators.queued_add_frame(request).is_none());
-        }
-        self.locators.observe(self.project_generation, &event);
-        self.clip_gain_complete(&event);
-        self.clip_activation_complete(&event);
-        self.gain_request_complete(&event);
-        self.gain_take_request_complete(&event);
-        self.device_automation_complete(&event);
-        self.eq_creation_request_complete(&event);
-        let retired_trim = self.trim_request_complete(&event, &mut retry_clip_resize);
-        let loop_complete = self.loop_request_complete(&event);
-        let group_copy_intent = self.group_copy_request_complete(&event);
-        let midi_step_complete = self.take_completed_midi_step(&event);
-        let created_note_selection = self.take_created_note_selection(&event);
-        let duplicate_completion = self.take_duplicate_completion(&mut event);
-        let track_clipboard_completion = self.take_track_clipboard_completion(&mut event);
-        self.observe_empty_track(&event);
+        let crate::editor::pending_edit_custody::PendingEditOutcomes {
+            audio_placement_selection,
+            retry_clip_resize,
+            clip_drop,
+            midi_edit_audition,
+            retired_trim,
+            loop_complete,
+            group_copy_intent,
+            midi_step_complete,
+            created_note_selection,
+            duplicate_completion,
+            track_clipboard_completion,
+        } = self.observe_pending_edit_completions(&mut event);
         if event.project_replaced {
             self.interaction.time_selection_key_held = false;
-            self.section_loop_key = Default::default();
+            self.timeline_nav.section_loop_key = Default::default();
             self.cancel_focal_on_mode_change();
             self.clear_device_confirmation_on_project_replace();
             self.device_panel.pending_plugin_effect.take();
@@ -537,11 +492,12 @@ impl EditorView {
         self.reconcile_deleted_device_selection(&event);
         if event.project_replaced
             || self
+                .pending_edits
                 .committed_paste_view
                 .as_ref()
                 .is_some_and(|view| event.state.revision >= view.revision)
         {
-            self.committed_paste_view = None;
+            self.pending_edits.committed_paste_view = None;
         }
         if event.project_replaced
             || (time_range_was_pending
@@ -549,7 +505,7 @@ impl EditorView {
                 && event.request_complete
                 && !event.plugin_parameter_observation)
         {
-            self.committed_time_range_copy_view = None;
+            self.pending_edits.committed_time_range_copy_view = None;
         }
         self.state = Some(event.state);
         if !event.project_replaced {

@@ -420,7 +420,7 @@ impl EditorView {
 
     pub(super) fn reset_output_publication_tracking(&mut self, output_identity: Option<u64>) {
         self.cancel_held_clip_move_audition();
-        self.clip_preview_may_apply = false;
+        self.pending_edits.clip_preview_may_apply = false;
         self.device_panel.spectrum_results.clear();
         self.invalidate_prepared_seek();
         self.audio_pub.prepared_seek = None;

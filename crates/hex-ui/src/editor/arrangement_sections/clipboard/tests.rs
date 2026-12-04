@@ -6,7 +6,7 @@ use hex_session::service::Request;
 fn open(cx: &mut TestAppContext) -> (Entity<EditorView>, VisualTestContext, [SectionId; 2]) {
     cx.update(crate::editor::bind_editor_keys);
     let (handle, editor, ids) = fixture(cx);
-    editor.update(cx, |view, _| view.section_autoplay = false);
+    editor.update(cx, |view, _| view.timeline_nav.section_autoplay = false);
     let visual = VisualTestContext::from_window(handle, cx);
     visual.run_until_parked();
     (editor, visual, ids)
@@ -388,7 +388,7 @@ fn auto_first_section_and_ableton_time_shortcuts_create_and_edit_sections(cx: &m
             editor.update(cx, |view, cx| {
                 view.state = Some(initial.state);
                 view.focus.focus(window);
-                view.section_autoplay = false;
+                view.timeline_nav.section_autoplay = false;
                 cx.notify();
             });
             editor
