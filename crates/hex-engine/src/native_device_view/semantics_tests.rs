@@ -1,4 +1,5 @@
 use super::*;
+use hex_lattice_contract::NativeDeviceMetadata;
 use hex_lattice_contract::{ParameterAccess, ParameterAutomation, ParameterNormalization};
 #[test]
 fn cached_view_retains_declared_and_undeclared_controls() {

@@ -266,7 +266,7 @@ fn model(input: &Input) -> Option<(ResponseGraphModel, ResponseGraphAxes)> {
     let frequencies: [f32; POINTS] = std::array::from_fn(|index| {
         MIN_HZ * (upper / MIN_HZ).powf(index as f32 / (POINTS - 1) as f32)
     });
-    let response = hex_engine::native_operator_filter_frequency_response(
+    let response = hex_ui_kit::device_previews::native_operator_filter_frequency_response(
         &input.state,
         input.rate,
         &frequencies,

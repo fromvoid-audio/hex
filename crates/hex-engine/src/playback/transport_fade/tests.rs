@@ -35,7 +35,7 @@ fn session_playback() -> Playback {
     let revision =
         PreparedRevision::prepare(&project, &media, Arc::new(SineTable::new()), None).unwrap();
     let playback = Playback::from_prepared(Arc::new(revision));
-    assert!(playback.session_runtime.is_some());
+    assert!(playback.runtime.session().is_some());
     playback
 }
 

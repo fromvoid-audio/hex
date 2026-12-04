@@ -7,13 +7,11 @@ use crate::{
 impl Playback {
     #[cfg(test)]
     pub(crate) fn test_main_chain(&self) -> Option<&hex_lattice::NativeRuntimeChain> {
-        self.session_runtime
-            .as_ref()
-            .map(|runtime| runtime.test_main_chain())
+        self.runtime.session().map(SessionPlayback::test_main_chain)
     }
     pub(crate) fn candidate_constructor_is_fresh(&self) -> bool {
-        self.session_runtime
-            .as_ref()
+        self.runtime
+            .session()
             .is_some_and(|runtime| runtime.require_fresh_candidate().is_ok())
     }
     pub(crate) fn visit_fresh_candidate_storage<'a>(
@@ -26,20 +24,17 @@ impl Playback {
             project,
             prepared_revision,
             resident_pcm_publication,
-            session_runtime,
-            linear_runtime,
-            session_unavailable,
+            runtime,
             position: _,
             performance_frame: _,
             performance_clock_exhausted: _,
             transport_fade,
             playing: _,
         } = self;
-        if resident_pcm_publication.is_some()
-            || tuning_audition.is_some()
-            || linear_runtime.is_some()
-            || session_unavailable.is_some()
-        {
+        let PlaybackRuntime::Session(session) = runtime else {
+            return Err(AudioStorageError::UnsupportedGraph);
+        };
+        if resident_pcm_publication.is_some() || tuning_audition.is_some() {
             return Err(AudioStorageError::UnsupportedGraph);
         }
         let revision = prepared_revision
@@ -58,9 +53,6 @@ impl Playback {
             Owner::exclusive(revision),
             Location("playback-revision", 0),
         )?;
-        let session = session_runtime
-            .as_ref()
-            .ok_or(AudioStorageError::UnsupportedGraph)?;
         ledger.bytes(
             Owner::exclusive(session),
             Location("session-box", 0),

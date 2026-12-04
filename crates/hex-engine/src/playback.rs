@@ -38,7 +38,67 @@ pub use types::{
     SessionCapability, SessionCapabilityStatus, StreamQuantumProjectionError,
 };
 
-/// Playback graph, with the legacy finite renderer kept as the compatibility path.
+/// Exclusive playback engine owner for [`Playback`].
+///
+/// Prepared revisions run on [`Self::Session`] (`SessionPlayback`).
+/// [`Self::LegacyLinear`] isolates the legacy/offline Arrangement-only
+/// [`RendererRuntime`] compatibility fallback so dual-active runtime states
+/// are unrepresentable at compile time.
+enum PlaybackRuntime {
+    Session(Box<SessionPlayback>),
+    LegacyLinear {
+        runtime: Option<Box<RendererRuntime>>,
+        session_unavailable: Option<crate::SessionPlaybackError>,
+    },
+}
+
+impl PlaybackRuntime {
+    #[inline]
+    fn session(&self) -> Option<&SessionPlayback> {
+        match self {
+            Self::Session(runtime) => Some(runtime),
+            Self::LegacyLinear { .. } => None,
+        }
+    }
+
+    #[inline]
+    fn session_mut(&mut self) -> Option<&mut SessionPlayback> {
+        match self {
+            Self::Session(runtime) => Some(runtime),
+            Self::LegacyLinear { .. } => None,
+        }
+    }
+
+    #[inline]
+    fn legacy_linear(&self) -> Option<&RendererRuntime> {
+        match self {
+            Self::Session(_) => None,
+            Self::LegacyLinear { runtime, .. } => runtime.as_deref(),
+        }
+    }
+
+    #[inline]
+    fn legacy_linear_mut(&mut self) -> Option<&mut RendererRuntime> {
+        match self {
+            Self::Session(_) => None,
+            Self::LegacyLinear { runtime, .. } => runtime.as_deref_mut(),
+        }
+    }
+
+    #[inline]
+    fn session_unavailable(&self) -> Option<crate::SessionPlaybackError> {
+        match self {
+            Self::Session(_) => None,
+            Self::LegacyLinear {
+                session_unavailable,
+                ..
+            } => *session_unavailable,
+        }
+    }
+}
+
+/// Playback graph, with the isolated legacy finite renderer kept only as the
+/// offline/compatibility fallback inside [`PlaybackRuntime::LegacyLinear`].
 pub struct Playback {
     metronome: Option<Box<Metronome>>,
     tuning_audition: Option<Box<crate::tuning_audition::Runtime>>,
@@ -46,9 +106,7 @@ pub struct Playback {
     prepared_revision: Option<Arc<PreparedRevision>>,
     // Control-minted publication identity; no callback owner or allocation.
     pub(crate) resident_pcm_publication: Option<std::num::NonZeroU64>,
-    session_runtime: Option<Box<SessionPlayback>>,
-    linear_runtime: Option<Box<RendererRuntime>>,
-    session_unavailable: Option<crate::SessionPlaybackError>,
+    runtime: PlaybackRuntime,
     position: u64,
     performance_frame: u64,
     performance_clock_exhausted: bool,

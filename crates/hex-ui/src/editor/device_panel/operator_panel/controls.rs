@@ -22,7 +22,7 @@ pub(in crate::editor::device_panel) fn choice_order(
 }
 
 pub(super) fn waveform_cycle(choice: u32) -> Result<[[f32; 2]; 256], hex_engine::Invalid> {
-    hex_engine::native_operator_waveform_preview(choice)
+    hex_ui_kit::device_previews::native_operator_waveform_preview(choice)
         .map_err(|_| hex_engine::Invalid("could not prepare oscillator waveform preview"))
         .map(|samples| {
             std::array::from_fn(|index| {

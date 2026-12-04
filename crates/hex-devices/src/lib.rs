@@ -31,6 +31,8 @@ pub mod channel_eq;
 pub mod chorus;
 pub mod compressor;
 pub mod delay;
+pub mod device_view;
+pub mod drum_rack_drop;
 pub mod eq8;
 pub use eq8::flexible as eq;
 pub mod eq_three;

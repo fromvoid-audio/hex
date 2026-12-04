@@ -130,7 +130,10 @@ fn saturator_shared_panel_fits_and_drag_commits_one_undoable_edit(cx: &mut TestA
         .expect("drive draft");
         assert_eq!(
             saturator_panel::cached_curve(view, device),
-            Some(&hex_engine::native_saturator_transfer_curve(&expected).expect("draft curve"))
+            Some(
+                &hex_ui_kit::device_previews::native_saturator_transfer_curve(&expected)
+                    .expect("draft curve")
+            )
         );
     });
     visual.simulate_mouse_up(moved, MouseButton::Left, Modifiers::default());
@@ -237,7 +240,10 @@ fn saturator_preview_uses_unacknowledged_draft_and_retires_on_owner_change(
         );
         assert_eq!(
             saturator_panel::cached_curve(view, device),
-            Some(&hex_engine::native_saturator_transfer_curve(&expected).expect("draft preview"))
+            Some(
+                &hex_ui_kit::device_previews::native_saturator_transfer_curve(&expected)
+                    .expect("draft preview")
+            )
         );
     });
     editor.update(cx, |view, cx| {

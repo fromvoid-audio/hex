@@ -81,30 +81,28 @@ impl Playback {
         &self,
         visit: &mut impl FnMut(Option<hex_lattice_contract::ForeignProcessorBinding>),
     ) {
-        if let Some(runtime) = self.session_runtime.as_ref() {
+        if let Some(runtime) = self.runtime.session() {
             runtime.visit_foreign_runtime_bindings(visit);
         }
     }
 
     pub fn native_parameter_input_target(&self) -> Option<crate::NativeParameterInputTarget> {
-        self.session_runtime
-            .as_ref()?
-            .native_parameter_input_target()
+        self.runtime.session()?.native_parameter_input_target()
     }
     pub fn supports_native_parameter_input(
         &self,
         target: crate::NativeParameterInputTarget,
     ) -> bool {
-        self.session_runtime
-            .as_ref()
+        self.runtime
+            .session()
             .is_some_and(|runtime| runtime.supports_native_parameter_input(target))
     }
     pub fn set_native_parameter_input(
         &mut self,
         operation: hex_lattice::NativeTransientOperation,
     ) -> Result<(), Invalid> {
-        self.session_runtime
-            .as_mut()
+        self.runtime
+            .session_mut()
             .ok_or(Invalid("native parameter input requires session playback"))?
             .set_native_parameter_input(operation)
     }
@@ -113,64 +111,64 @@ impl Playback {
         target: crate::NativeParameterInputTarget,
         operation: hex_lattice::NativeTransientOperation,
     ) -> Result<(), Invalid> {
-        self.session_runtime
-            .as_mut()
+        self.runtime
+            .session_mut()
             .ok_or(Invalid("native parameter input requires session playback"))?
             .set_native_parameter_input_for_target(target, operation)
     }
     pub fn invalidate_native_parameter_input(&mut self) {
-        if let Some(runtime) = self.session_runtime.as_mut() {
+        if let Some(runtime) = self.runtime.session_mut() {
             runtime.invalidate_native_parameter_input();
         }
     }
     pub fn finish_native_parameter_input(&mut self) {
-        if let Some(runtime) = self.session_runtime.as_mut() {
+        if let Some(runtime) = self.runtime.session_mut() {
             runtime.finish_native_parameter_input();
         }
     }
     pub fn take_native_parameter_application(
         &mut self,
     ) -> Option<crate::NativeParameterApplication> {
-        self.session_runtime
-            .as_mut()?
+        self.runtime
+            .session_mut()?
             .take_native_parameter_application()
     }
 
     /// True only for an explicitly armed, admitted Session-capable runtime.
     pub fn gain_recording_ready(&self, track: u64) -> bool {
-        self.session_runtime
-            .as_ref()
+        self.runtime
+            .session()
             .is_some_and(|runtime| runtime.gain_recording_ready(track))
     }
     /// Apply an absolute fader override. Construction and validation never allocate here.
     pub fn set_gain_recording_override(&mut self, track: u64, gain: f32) -> Result<(), Invalid> {
-        self.session_runtime
-            .as_mut()
+        self.runtime
+            .session_mut()
             .ok_or(Invalid("gain recording requires session playback"))?
             .set_gain_recording_override(track, gain)
     }
     pub fn clear_gain_recording_override(&mut self) {
-        if let Some(runtime) = self.session_runtime.as_mut() {
+        if let Some(runtime) = self.runtime.session_mut() {
             runtime.clear_gain_recording_override();
         }
     }
     pub fn release_gain_recording_override(&mut self) {
-        if let Some(runtime) = self.session_runtime.as_mut() {
+        if let Some(runtime) = self.runtime.session_mut() {
             runtime.release_gain_recording_override();
         }
     }
     /// Arrangement content frame, known Main delivery delay and actual content loop pass.
     /// Delivery delay excludes physical latency.
     pub fn gain_recording_clock(&self, track: u64) -> Option<(u64, u64, u64)> {
-        self.session_runtime
-            .as_ref()
+        self.runtime
+            .session()
             .and_then(|runtime| runtime.gain_recording_clock(track))
     }
     /// True when any canonical track's Gain, Balance, or Return Send can record
     /// callback-timed automation without requiring `ArmGainRecording`.
     pub fn mixer_recording_ready(&self, track: u64, control: crate::MixerRecordingControl) -> bool {
-        self.session_runtime
-            .as_ref()
+        self.runtime
+            .session()
             .is_some_and(|runtime| runtime.mixer_recording_ready(track, control))
     }
     pub fn mixer_recording_clock(
@@ -178,8 +176,8 @@ impl Playback {
         track: u64,
         control: crate::MixerRecordingControl,
     ) -> Option<(u64, u64, u64)> {
-        self.session_runtime
-            .as_ref()
+        self.runtime
+            .session()
             .and_then(|runtime| runtime.mixer_recording_clock(track, control))
     }
     pub fn set_mixer_recording_override(
@@ -188,18 +186,18 @@ impl Playback {
         control: crate::MixerRecordingControl,
         value: f32,
     ) -> Result<(), Invalid> {
-        self.session_runtime
-            .as_mut()
+        self.runtime
+            .session_mut()
             .ok_or(Invalid("mixer recording requires session playback"))?
             .set_mixer_recording_override(track, control, value)
     }
     pub fn clear_mixer_recording_override(&mut self) {
-        if let Some(runtime) = self.session_runtime.as_mut() {
+        if let Some(runtime) = self.runtime.session_mut() {
             runtime.clear_mixer_recording_override();
         }
     }
     pub fn release_mixer_recording_override(&mut self) {
-        if let Some(runtime) = self.session_runtime.as_mut() {
+        if let Some(runtime) = self.runtime.session_mut() {
             runtime.release_mixer_recording_override();
         }
     }
@@ -211,10 +209,10 @@ impl Playback {
         identity: crate::PostNodeIdentity,
         selection: Option<hex_lattice::ProcessorAuditionSelection>,
     ) -> bool {
-        if let Some(runtime) = self.session_runtime.as_mut() {
+        if let Some(runtime) = self.runtime.session_mut() {
             return runtime.select_processor_audition(identity, selection);
         }
-        self.linear_runtime.as_mut().is_some_and(|runtime| {
+        self.runtime.legacy_linear_mut().is_some_and(|runtime| {
             runtime.select_processor_audition(&self.project, identity, selection)
         })
     }
@@ -226,7 +224,7 @@ impl Playback {
         identity: crate::PostNodeIdentity,
         selection: hex_lattice::ProcessorAuditionSelection,
     ) -> bool {
-        self.session_runtime.as_mut().is_some_and(|runtime| {
+        self.runtime.session_mut().is_some_and(|runtime| {
             runtime.transfer_processor_audition_from_release_tail(identity, selection)
         })
     }
@@ -236,20 +234,20 @@ impl Playback {
         identity: crate::PostNodeIdentity,
         selection: hex_lattice::ProcessorAuditionSelection,
     ) -> bool {
-        if let Some(runtime) = self.session_runtime.as_mut() {
+        if let Some(runtime) = self.runtime.session_mut() {
             return runtime.processor_audition_is_active(identity, selection);
         }
-        self.linear_runtime.as_mut().is_some_and(|runtime| {
+        self.runtime.legacy_linear_mut().is_some_and(|runtime| {
             runtime.processor_audition_is_active(&self.project, identity, selection)
         })
     }
 
     pub fn cancel_processor_audition(&mut self, identity: crate::PostNodeIdentity) -> bool {
-        if let Some(runtime) = self.session_runtime.as_mut() {
+        if let Some(runtime) = self.runtime.session_mut() {
             return runtime.cancel_processor_audition(identity);
         }
-        self.linear_runtime
-            .as_mut()
+        self.runtime
+            .legacy_linear_mut()
             .is_some_and(|runtime| runtime.cancel_processor_audition(&self.project, identity))
     }
 
@@ -257,10 +255,10 @@ impl Playback {
     /// Session residual tails are included because they can continue processing
     /// after their original route is replaced.
     pub fn cancel_all_processor_auditions(&mut self) {
-        if let Some(runtime) = self.session_runtime.as_mut() {
+        if let Some(runtime) = self.runtime.session_mut() {
             runtime.cancel_all_processor_auditions();
         }
-        if let Some(runtime) = self.linear_runtime.as_mut() {
+        if let Some(runtime) = self.runtime.legacy_linear_mut() {
             runtime.cancel_all_processor_auditions();
         }
     }
@@ -269,15 +267,15 @@ impl Playback {
     /// candidate after a successful graph handoff. The active route chains are
     /// left intact so compatible live EQ8 requests survive parameter previews.
     pub fn cancel_retired_processor_auditions(&mut self) {
-        if let Some(runtime) = self.session_runtime.as_mut() {
+        if let Some(runtime) = self.runtime.session_mut() {
             runtime.cancel_retired_processor_auditions();
         }
     }
 
     pub fn session_capability(&self) -> SessionCapability {
-        if self.session_runtime.is_some() {
+        if self.runtime.session().is_some() {
             SessionCapability::Available
-        } else if let Some(error) = self.session_unavailable {
+        } else if let Some(error) = self.runtime.session_unavailable() {
             SessionCapability::Unavailable(error)
         } else {
             SessionCapability::Legacy
@@ -285,21 +283,36 @@ impl Playback {
     }
 
     pub const fn session_capability_status(&self) -> SessionCapabilityStatus {
-        match self.session_unavailable {
-            Some(crate::SessionPlaybackError::SessionTempoUnavailable(_))
-            | Some(crate::SessionPlaybackError::TempoConversion) => {
-                SessionCapabilityStatus::TimingUnavailable
-            }
-            Some(crate::SessionPlaybackError::Allocation) => {
-                SessionCapabilityStatus::AllocationFailed
-            }
-            Some(crate::SessionPlaybackError::RevisionTrackMismatch)
-            | Some(crate::SessionPlaybackError::RevisionSampleRateMismatch) => {
-                SessionCapabilityStatus::RevisionMismatch
-            }
-            Some(_) => SessionCapabilityStatus::RuntimeUnavailable,
-            None if self.session_runtime.is_some() => SessionCapabilityStatus::Available,
-            None => SessionCapabilityStatus::Legacy,
+        match &self.runtime {
+            PlaybackRuntime::Session(_) => SessionCapabilityStatus::Available,
+            PlaybackRuntime::LegacyLinear {
+                session_unavailable:
+                    Some(
+                        crate::SessionPlaybackError::SessionTempoUnavailable(_)
+                        | crate::SessionPlaybackError::TempoConversion,
+                    ),
+                ..
+            } => SessionCapabilityStatus::TimingUnavailable,
+            PlaybackRuntime::LegacyLinear {
+                session_unavailable: Some(crate::SessionPlaybackError::Allocation),
+                ..
+            } => SessionCapabilityStatus::AllocationFailed,
+            PlaybackRuntime::LegacyLinear {
+                session_unavailable:
+                    Some(
+                        crate::SessionPlaybackError::RevisionTrackMismatch
+                        | crate::SessionPlaybackError::RevisionSampleRateMismatch,
+                    ),
+                ..
+            } => SessionCapabilityStatus::RevisionMismatch,
+            PlaybackRuntime::LegacyLinear {
+                session_unavailable: Some(_),
+                ..
+            } => SessionCapabilityStatus::RuntimeUnavailable,
+            PlaybackRuntime::LegacyLinear {
+                session_unavailable: None,
+                ..
+            } => SessionCapabilityStatus::Legacy,
         }
     }
 
@@ -307,8 +320,8 @@ impl Playback {
         self.prepared_revision.is_some()
             && self.metronome.is_some()
             && !self
-                .session_runtime
-                .as_ref()
+                .runtime
+                .session()
                 .is_some_and(|runtime| runtime.is_linear_arrangement_export())
     }
 
@@ -343,7 +356,8 @@ impl Playback {
     /// and all internal DSP history. Call only after the final publication
     /// decision, while the predecessor still owns its accepted note ledger.
     pub fn cut_retained_foreign_gates_for_fresh_seek(&mut self, previous: &mut Self) {
-        if let (Some(next), Some(old)) = (&mut self.session_runtime, &mut previous.session_runtime)
+        if let (Some(next), Some(old)) =
+            (self.runtime.session_mut(), previous.runtime.session_mut())
         {
             next.cut_retained_foreign_gates_from(old);
         }
@@ -365,7 +379,7 @@ impl Playback {
                 revision.session().timing(),
                 revision.session().meter_map(),
                 start,
-                self.session_runtime.as_ref().map_or_else(
+                self.runtime.session().map_or_else(
                     || self.project.loop_region(),
                     |runtime| runtime.active_loop_region(),
                 ),
@@ -421,22 +435,22 @@ impl Playback {
 
     /// Arrangement cursor used by the existing native timeline and seek API.
     pub fn position(&self) -> u64 {
-        self.session_runtime
-            .as_ref()
+        self.runtime
+            .session()
             .map_or(self.position, |runtime| runtime.arrangement_frame())
     }
 
     /// Session-owned Arrangement loop state, unavailable for legacy playback.
     pub fn arrangement_loop_state(&self) -> Option<crate::session_playback::ArrangementLoopState> {
-        self.session_runtime
-            .as_ref()
+        self.runtime
+            .session()
             .map(|runtime| runtime.arrangement_loop_state())
     }
 
     /// Frames by which Main output trails the scheduled content frame: the
     /// graph's pre-Main compensation plus declared Main processor latency.
     pub fn main_output_latency_frames(&self) -> u32 {
-        self.session_runtime.as_ref().map_or_else(
+        self.runtime.session().map_or_else(
             || self.project.main_latency_frames(),
             |runtime| runtime.main_output_latency_frames(),
         )
@@ -444,8 +458,8 @@ impl Playback {
 
     /// Monotonic render clock, independent of Arrangement loop wrapping.
     pub fn performance_frame(&self) -> u64 {
-        self.session_runtime
-            .as_ref()
+        self.runtime
+            .session()
             .map_or(self.performance_frame, |runtime| {
                 runtime.performance_frame()
             })
@@ -458,8 +472,8 @@ impl Playback {
         &self,
         quantization: crate::LaunchQuantization,
     ) -> Result<u64, Invalid> {
-        self.session_runtime
-            .as_ref()
+        self.runtime
+            .session()
             .ok_or(Invalid("quantized seek requires prepared session timing"))?
             .scheduled_at(quantization)
             .map(|(frame, _)| frame)
@@ -468,8 +482,8 @@ impl Playback {
 
     /// Actual graph-local audition loop; independent of the saved loop marker.
     pub fn section_loop(&self) -> Option<hex_project::LoopRegion> {
-        self.session_runtime
-            .as_ref()
+        self.runtime
+            .session()
             .and_then(|runtime| runtime.transient_loop)
     }
 
@@ -480,7 +494,7 @@ impl Playback {
     /// admission: the caller must fence the exact output, source and transport
     /// epoch through the existing delivered-input endpoint.
     pub fn automation_capture_loop(&self) -> Option<hex_project::LoopRegion> {
-        self.session_runtime.as_ref().map_or_else(
+        self.runtime.session().map_or_else(
             || self.project.loop_region().filter(|region| region.enabled()),
             |runtime| runtime.loop_region(),
         )
@@ -493,38 +507,38 @@ impl Playback {
     }
 
     pub fn playing(&self) -> bool {
-        self.session_runtime
-            .as_ref()
+        self.runtime
+            .session()
             .map_or(self.playing, |runtime| runtime.playing())
     }
 
     /// Opaque Session route-state stamp. It changes only when displayed route
     /// state or its musical reanchor changes, and wraps; compare for equality.
     pub fn session_route_state_generation(&self) -> u64 {
-        self.session_runtime
-            .as_ref()
+        self.runtime
+            .session()
             .map_or(0, |runtime| runtime.route_state_generation())
     }
 
     /// Number of Session route entries in project order, or zero when Session
     /// playback is unavailable or this wrapper uses legacy Arrangement playback.
     pub fn session_route_count(&self) -> usize {
-        self.session_runtime
-            .as_ref()
+        self.runtime
+            .session()
             .map_or(0, |runtime| runtime.route_count())
     }
 
     /// Effective Session clock translation for revision-bound route observers.
     pub fn session_clock_anchor(&self) -> Option<crate::SessionClockAnchor> {
-        self.session_runtime
-            .as_ref()
+        self.runtime
+            .session()
             .and_then(|runtime| runtime.clock_anchor())
     }
 
     /// Read one Session route without allocation.
     pub fn session_route_status(&self, index: usize) -> Option<crate::SessionRouteStatus> {
-        self.session_runtime
-            .as_ref()
+        self.runtime
+            .session()
             .and_then(|runtime| runtime.route_status(index))
     }
 
@@ -535,8 +549,8 @@ impl Playback {
         &mut self,
         visit: impl FnMut(crate::AppliedSessionRouteTransition),
     ) -> bool {
-        self.session_runtime
-            .as_mut()
+        self.runtime
+            .session_mut()
             .is_some_and(|runtime| runtime.drain_applied_route_transitions(visit))
     }
 }

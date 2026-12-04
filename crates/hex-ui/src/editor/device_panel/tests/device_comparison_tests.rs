@@ -1980,7 +1980,7 @@ fn auto_pan_pair(
                 .unwrap()
                 .as_ref()
                 .unwrap(),
-            &hex_engine::native_auto_pan_waveform_preview(entry.state()).unwrap(),
+            &hex_ui_kit::device_previews::native_auto_pan_waveform_preview(entry.state()).unwrap(),
             "actual rendered cached preview follows the selected canonical bank"
         );
         for state in [entry.state(), other] {
@@ -2244,13 +2244,14 @@ fn assert_rms_banks(
         assert_eq!(rms_bank_values(inactive), pair[1]);
         assert_eq!(
             compressor_panel::cached_curve(view, device).unwrap(),
-            &hex_engine::native_compressor_transfer_curve(entry.state()).unwrap(),
+            &hex_ui_kit::device_previews::native_compressor_transfer_curve(entry.state()).unwrap(),
             "actual rendered cached transfer follows the selected bank and mix"
         );
         if pair[0].1 != pair[1].1 {
             assert_ne!(
-                hex_engine::native_compressor_transfer_curve(entry.state()).unwrap(),
-                hex_engine::native_compressor_transfer_curve(inactive).unwrap(),
+                hex_ui_kit::device_previews::native_compressor_transfer_curve(entry.state())
+                    .unwrap(),
+                hex_ui_kit::device_previews::native_compressor_transfer_curve(inactive).unwrap(),
                 "distinct mix makes stale-bank curve an observable discriminator"
             );
         }

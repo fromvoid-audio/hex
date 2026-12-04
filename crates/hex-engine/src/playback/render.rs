@@ -58,8 +58,8 @@ impl Playback {
         &self,
         monitor: &crate::PausedTrackMonitor,
     ) -> bool {
-        self.session_runtime
-            .as_ref()
+        self.runtime
+            .session()
             .is_some_and(|runtime| monitor.blocks_graph_replacement(runtime))
     }
 
@@ -92,7 +92,7 @@ impl Playback {
         foreign: &mut dyn hex_lattice::ForeignProcessors,
     ) -> Result<(), Invalid> {
         let settled = self.pending_transport_fade().is_none();
-        let result = match self.session_runtime.as_mut() {
+        let result = match self.runtime.session_mut() {
             Some(runtime) if settled => monitor
                 .render(runtime, output, observer, foreign)
                 .map_err(|error| Invalid(error.diagnostic_message())),
@@ -119,7 +119,7 @@ impl Playback {
             .prepared_revision
             .as_deref()
             .is_some_and(crate::PausedSourceMonitor::supports_revision_on_control)
-            && let Some(runtime) = self.session_runtime.as_mut()
+            && let Some(runtime) = self.runtime.session_mut()
         {
             runtime.defer_paused_source_monitor = true;
             return true;
@@ -144,7 +144,7 @@ impl Playback {
         &self,
         output: &mut [Frame],
     ) -> Result<&SessionPlayback, Invalid> {
-        if let Some(runtime) = self.session_runtime.as_ref()
+        if let Some(runtime) = self.runtime.session()
             && self.pending_transport_fade().is_none()
         {
             return Ok(runtime);
@@ -186,7 +186,7 @@ impl Playback {
         foreign: &mut dyn hex_lattice::ForeignProcessors,
     ) -> Result<(), Invalid> {
         let source_ref = sources.map(crate::native_device_resources::SamplerSourcesRef::Current);
-        let valid = self.session_runtime.as_ref().is_some_and(|runtime| {
+        let valid = self.runtime.session().is_some_and(|runtime| {
             runtime
                 .validate_live_audio(
                     track,
@@ -208,8 +208,8 @@ impl Playback {
                 offset,
             };
             let result = playback
-                .session_runtime
-                .as_mut()
+                .runtime
+                .session_mut()
                 .ok_or(Invalid(
                     "live track audio requires a prepared session runtime",
                 ))
@@ -299,8 +299,8 @@ impl Playback {
                 offset,
             };
             let result = playback
-                .session_runtime
-                .as_mut()
+                .runtime
+                .session_mut()
                 .ok_or(Invalid(
                     "foreign effects require a prepared session runtime",
                 ))
@@ -403,7 +403,7 @@ impl Playback {
         mut project: Option<&mut crate::ProjectOutputTap<'_, '_>>,
         wave: Option<&mut dyn crate::wave_executor::WaveExecutor>,
     ) -> Result<(), Invalid> {
-        if let Some(runtime) = self.session_runtime.as_mut() {
+        if let Some(runtime) = self.runtime.session_mut() {
             return with_part_offset(project, offset, |project| {
                 with_shifted_observer(observer, offset, |observer| {
                     runtime
@@ -415,7 +415,7 @@ impl Playback {
         if let Some(project) = project.as_mut() {
             project.unavailable();
         }
-        if self.session_unavailable.is_some()
+        if self.runtime.session_unavailable().is_some()
             && (self
                 .prepared_revision
                 .as_ref()
@@ -451,8 +451,8 @@ impl Playback {
     pub(crate) fn session_runtime_mut_for_stream_action(
         &mut self,
     ) -> Result<&mut SessionPlayback, PlaybackActionError> {
-        self.session_runtime
-            .as_deref_mut()
+        self.runtime
+            .session_mut()
             .ok_or(PlaybackActionError::SessionNotPrepared)
     }
     pub(crate) fn visit_next_stream_chunk(
@@ -461,8 +461,8 @@ impl Playback {
         playing: Option<bool>,
         visit: &mut impl FnMut(crate::StreamResourceExtent) -> Result<(), Invalid>,
     ) -> Result<crate::StreamChunkWindow, Invalid> {
-        self.session_runtime
-            .as_ref()
+        self.runtime
+            .session()
             .ok_or(Invalid("candidate session runtime unavailable"))?
             .visit_next_stream_chunk(maximum_frames, playing, visit)
     }
@@ -472,8 +472,8 @@ impl Playback {
         playing: Option<bool>,
         visit: &mut impl FnMut(crate::StreamResourceExtent) -> Result<(), Invalid>,
     ) -> Result<crate::StreamChunkWindow, Invalid> {
-        self.session_runtime
-            .as_ref()
+        self.runtime
+            .session()
             .ok_or(Invalid("ordinary session runtime unavailable"))?
             .visit_ordinary_stream_chunk(maximum_frames, playing, visit)
     }
@@ -484,8 +484,8 @@ impl Playback {
         ordinary: bool,
         visit: &mut impl FnMut(crate::StreamResourceExtent) -> Result<(), Invalid>,
     ) -> Result<usize, Invalid> {
-        self.session_runtime
-            .as_mut()
+        self.runtime
+            .session_mut()
             .ok_or(Invalid("session runtime unavailable"))?
             .visit_current_stream_quantum(maximum_frames, playing, ordinary, visit)
     }
@@ -497,8 +497,8 @@ impl Playback {
         ordinary: bool,
         visit: &mut impl FnMut(crate::StreamResourceExtent) -> Result<(), Invalid>,
     ) -> Result<usize, crate::playback::StreamQuantumProjectionError> {
-        self.session_runtime
-            .as_mut()
+        self.runtime
+            .session_mut()
             .ok_or(crate::playback::StreamQuantumProjectionError::Projection(
                 Invalid("session runtime unavailable"),
             ))?
@@ -538,8 +538,8 @@ impl Playback {
             return Err(PlaybackHandoffError::RuntimeFenceChanged);
         }
         let invalid = || PlaybackHandoffError::Session(crate::SessionPlaybackError::InvalidCommand);
-        let next = self.session_runtime.as_mut().ok_or_else(invalid)?;
-        let old = previous.session_runtime.as_mut().ok_or_else(invalid)?;
+        let next = self.runtime.session_mut().ok_or_else(invalid)?;
+        let old = previous.runtime.session_mut().ok_or_else(invalid)?;
         next.preview_stream_handoff_with_continuation_and_report(
             old,
             maximum_frames,
@@ -560,8 +560,8 @@ impl Playback {
         claimed: Option<crate::session_playback::ClaimedTempoPair>,
     ) -> Result<crate::StreamChunkWindow, PlaybackHandoffError> {
         let invalid = || PlaybackHandoffError::Session(crate::SessionPlaybackError::InvalidCommand);
-        let next = self.session_runtime.as_ref().ok_or_else(invalid)?;
-        let old = previous.session_runtime.as_ref().ok_or_else(invalid)?;
+        let next = self.runtime.session().ok_or_else(invalid)?;
+        let old = previous.runtime.session().ok_or_else(invalid)?;
         next.forecast_tempo_cut(old, maximum_frames, visit, anchor, claimed)
             .map_err(PlaybackHandoffError::Session)
     }
@@ -575,8 +575,8 @@ impl Playback {
         claimed: Option<crate::session_playback::ClaimedTempoPair>,
     ) -> Result<crate::StreamChunkWindow, PlaybackHandoffError> {
         let invalid = || PlaybackHandoffError::Session(crate::SessionPlaybackError::InvalidCommand);
-        let next = self.session_runtime.as_mut().ok_or_else(invalid)?;
-        let old = previous.session_runtime.as_mut().ok_or_else(invalid)?;
+        let next = self.runtime.session_mut().ok_or_else(invalid)?;
+        let old = previous.runtime.session_mut().ok_or_else(invalid)?;
         next.preview_tempo_cut(old, maximum_frames, visit, anchor, claimed)
             .map_err(PlaybackHandoffError::Session)
     }
@@ -589,8 +589,8 @@ impl Playback {
         visit: &mut impl FnMut(crate::StreamResourceExtent) -> Result<(), Invalid>,
     ) -> Result<crate::StreamChunkWindow, PlaybackHandoffError> {
         let invalid = || PlaybackHandoffError::Session(crate::SessionPlaybackError::InvalidCommand);
-        let next = self.session_runtime.as_mut().ok_or_else(invalid)?;
-        let old = previous.session_runtime.as_mut().ok_or_else(invalid)?;
+        let next = self.runtime.session_mut().ok_or_else(invalid)?;
+        let old = previous.runtime.session_mut().ok_or_else(invalid)?;
         let Some(states) = next.foreign_continuation.take() else {
             return Err(PlaybackHandoffError::RuntimeFenceChanged);
         };
@@ -621,7 +621,7 @@ impl Playback {
         pages: &mut P,
     ) -> Result<(), Invalid> {
         self.render_declicked(output, |playback, output, _| {
-            if let Some(runtime) = playback.session_runtime.as_mut() {
+            if let Some(runtime) = playback.runtime.session_mut() {
                 return runtime
                     .render_with_pages(output, pages)
                     .map_err(|error| Invalid(error.diagnostic_message()));
@@ -687,7 +687,7 @@ impl Playback {
         let mut project = project;
         let mut wave = wave;
         self.render_declicked(output, |playback, output, offset| {
-            let Some(runtime) = playback.session_runtime.as_mut() else {
+            let Some(runtime) = playback.runtime.session_mut() else {
                 if let Some(project) = project.as_deref_mut() {
                     project.unavailable();
                 }
@@ -719,7 +719,7 @@ impl Playback {
     /// Bounded current canonical identity check, intended once per selection or
     /// active revision change rather than once per captured sample.
     pub fn project_output_supported(&self, tracks: &[u64]) -> bool {
-        self.session_runtime.is_some() && self.project.project_track_ids.contains(tracks, || {})
+        self.runtime.session().is_some() && self.project.project_track_ids.contains(tracks, || {})
     }
 
     /// Check selected sources against the current canonical render graph.
@@ -740,7 +740,7 @@ impl Playback {
         output: &mut [Frame],
         pages: &mut P,
     ) -> Result<(), Invalid> {
-        if self.session_unavailable.is_some()
+        if self.runtime.session_unavailable().is_some()
             && (self
                 .prepared_revision
                 .as_ref()
@@ -807,7 +807,7 @@ impl Playback {
                 self.complete_transport_fade();
             }
             if self.transport_fade.apply_device_insert_cut(chunk, frames)
-                && let Some(runtime) = self.session_runtime.as_deref_mut()
+                && let Some(runtime) = self.runtime.session_mut()
             {
                 runtime.set_playing_at_device_insert_cut(false);
             }
@@ -848,8 +848,8 @@ impl Playback {
                 && let Ok(period_length) = usize::try_from(length)
             {
                 let stateful = self
-                    .linear_runtime
-                    .as_ref()
+                    .runtime
+                    .legacy_linear()
                     .is_some_and(|runtime| runtime.has_stateful_processors());
                 if period_length > 0 && period_length <= remaining && !stateful {
                     let period_end = output_offset + period_length;
@@ -903,8 +903,8 @@ impl Playback {
         pages: Option<&mut P>,
     ) -> Result<(), Invalid> {
         let runtime = self
-            .linear_runtime
-            .as_mut()
+            .runtime
+            .legacy_linear_mut()
             .ok_or(Invalid("linear renderer runtime is unavailable"))?;
         if let Some(pages) = pages {
             runtime.render_with_pages(
