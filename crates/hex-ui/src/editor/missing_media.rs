@@ -11,7 +11,6 @@
 use super::EditorView;
 use crate::theme::{self, PaletteRole};
 use gpui::{Context, Div, PathPromptOptions, Stateful, div, prelude::*, px, rgb};
-use hex_library::catalog::MissingSample;
 use hex_session::{
     DocumentAudioMode, SourcePlanReservation,
     service::{
@@ -308,12 +307,7 @@ impl EditorView {
                 .iter()
                 .take_while(|_| !cancel.load(Ordering::Relaxed))
                 .filter_map(|media| {
-                    let query = MissingSample::named(&media.expected_path)?;
-                    let paths: Vec<_> = catalog
-                        .find_candidates(&query)
-                        .into_iter()
-                        .map(|found| found.path)
-                        .collect();
+                    let paths = catalog.relink_paths_by_name(media.expected_path.file_name()?);
                     (!paths.is_empty()).then_some((media.asset, paths))
                 })
                 .collect();

@@ -139,7 +139,7 @@ fn sample_catalog_matches_are_offered_then_relinked_all_at_once(cx: &mut TestApp
     for folder in ["samples", "moved/a", "moved/b"] {
         std::fs::create_dir_all(root.join(folder)).unwrap();
     }
-    let kick = root.join("samples/kick.wav");
+    let kick = root.join("samples/Σkick.wav");
     let snare = root.join("samples/snare.wav");
     let hat = root.join("samples/hat.wav");
     wav(&kick, 64);
@@ -172,11 +172,18 @@ fn sample_catalog_matches_are_offered_then_relinked_all_at_once(cx: &mut TestApp
     });
     pump(&editor, &mut visual);
     // kick moves once; snare has two equal copies; hat is gone entirely.
-    let moved_kick = root.join("moved/a/kick.wav");
+    let moved_kick = root.join("moved/a/Σkick.wav");
     std::fs::rename(&kick, &moved_kick).unwrap();
     std::fs::copy(&snare, root.join("moved/b/snare.wav")).unwrap();
     std::fs::rename(&snare, root.join("moved/a/snare.wav")).unwrap();
     std::fs::remove_file(&hat).unwrap();
+    // These names fold together in the general catalog, but the project's relink
+    // rule only ignores ASCII case. Earlier paths must not exhaust the offer.
+    for index in 0..hex_library::catalog::MAX_CANDIDATES {
+        let earlier = root.join(format!("moved/00-{index:02}"));
+        std::fs::create_dir(&earlier).unwrap();
+        wav(&earlier.join("σkick.wav"), 64);
+    }
     let catalog =
         hex_library::catalog::scan_samples(std::slice::from_ref(&root.join("moved"))).catalog;
     let until = Instant::now() + std::time::Duration::from_secs(30);
@@ -233,7 +240,7 @@ fn sample_catalog_matches_are_offered_then_relinked_all_at_once(cx: &mut TestApp
                 .resolution
         };
         assert_eq!(
-            *by_name("kick.wav"),
+            *by_name("Σkick.wav"),
             Resolution::Found(moved_kick.clone(), CandidateFit::Matches)
         );
         assert!(matches!(by_name("snare.wav"), Resolution::Choices(paths) if paths.len() == 2));

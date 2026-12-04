@@ -49,7 +49,38 @@ pub struct CatalogMatch {
     pub kind: MatchKind,
 }
 
+fn retain_candidate<T: Ord>(matches: &mut BinaryHeap<T>, candidate: T) {
+    if matches.len() < MAX_CANDIDATES {
+        matches.push(candidate);
+    } else if let Some(mut worst) = matches.peek_mut()
+        && candidate < *worst
+    {
+        *worst = candidate;
+    }
+}
+
 impl SampleCatalog {
+    /// Return the first native paths in path order that pass the project's
+    /// ASCII case-insensitive relink name check. Apply the check before the
+    /// candidate limit so rejected names cannot displace an eligible file.
+    pub fn relink_paths_by_name(&self, name: &OsStr) -> Vec<PathBuf> {
+        let mut matches = BinaryHeap::new();
+        for entry in &self.entries {
+            if entry
+                .path
+                .file_name()
+                .is_some_and(|candidate| candidate.eq_ignore_ascii_case(name))
+            {
+                retain_candidate(&mut matches, entry.path.as_path());
+            }
+        }
+        matches
+            .into_sorted_vec()
+            .into_iter()
+            .map(Path::to_owned)
+            .collect()
+    }
+
     /// Rank catalog entries for a missing file: fingerprint, then name + size,
     /// then name. Ties keep native path order. Bounded to [`MAX_CANDIDATES`]; an
     /// empty file name matches nothing.
@@ -89,14 +120,7 @@ impl SampleCatalog {
             } else {
                 MatchKind::Name
             };
-            let candidate = (kind, entry.path.as_path());
-            if matches.len() < MAX_CANDIDATES {
-                matches.push(candidate);
-            } else if let Some(mut worst) = matches.peek_mut()
-                && candidate < *worst
-            {
-                *worst = candidate;
-            }
+            retain_candidate(&mut matches, (kind, entry.path.as_path()));
         }
         matches
             .into_sorted_vec()

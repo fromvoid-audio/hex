@@ -579,6 +579,10 @@ fn native_catalog_paths_do_not_lose_the_only_relink_match() {
         kind: EntryKind::WaveAudio,
     });
     let query = MissingSample::named(Path::new(OsStr::from_bytes(b"TAKE\xff.WAV"))).unwrap();
+    assert_eq!(
+        catalog.relink_paths_by_name(query.file_name),
+        std::slice::from_ref(&target)
+    );
     let found = catalog.find_candidates(&query);
     assert_eq!(
         found,
@@ -621,6 +625,11 @@ fn candidate_limit_keeps_the_best_late_match_and_first_paths() {
         size: None,
         fingerprint: Some(Fingerprint::of_file(&renamed).unwrap()),
     };
+    let relink = catalog.relink_paths_by_name(query.file_name);
+    let expected: Vec<_> = (0..MAX_CANDIDATES)
+        .map(|i| fixture.0.join(format!("{i:02}/kick.wav")))
+        .collect();
+    assert_eq!(relink, expected);
     let found = catalog.find_candidates(&query);
     assert_eq!(found.len(), MAX_CANDIDATES);
     assert_eq!(
