@@ -187,6 +187,95 @@ DISCOVERY_APP = "hex-vst3-host.app"
 DISCOVERY_SCANNER = "hex-vst3-scan-macos"
 INSTANCE_RECEIPT = Path("Contents/Resources/vst3-instance.json")
 INSTANCE_APP = "hex-vst3-instance.app"
+FACTORY_DEVICES_RESOURCE_DIR = Path("Contents/Resources/factory-devices")
+FACTORY_DEVICES_MANIFEST = "factory-library-manifest.json"
+FACTORY_DEVICE_FILENAMES = frozenset({
+    "hex.pkg.utility.hexdevice",
+    "hex.pkg.saturator.hexdevice",
+    "hex.pkg.compressor.hexdevice",
+    "hex.pkg.gate.hexdevice",
+    "hex.pkg.auto_pan.hexdevice",
+    "hex.pkg.eq.hexdevice",
+    "hex.pkg.eq8.hexdevice",
+    "hex.pkg.sine.hexdevice",
+    "hex.pkg.operator.hexdevice",
+    "hex.pkg.fm4.hexdevice",
+    "hex.pkg.sampler.hexdevice",
+})
+
+
+def stage_factory_devices(stage: Path, factory_dir: Path) -> dict:
+    """Validate and copy an offline 11-device factory .hexdevice library into the app bundle."""
+    if factory_dir.is_symlink() or not factory_dir.is_dir():
+        raise DeliveryError(f"factory devices directory is unavailable: {factory_dir}")
+    manifest_src = factory_dir / FACTORY_DEVICES_MANIFEST
+    if manifest_src.is_symlink() or not manifest_src.is_file():
+        raise DeliveryError(f"missing {FACTORY_DEVICES_MANIFEST} in {factory_dir}")
+    try:
+        manifest = json.loads(manifest_src.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise DeliveryError(f"invalid {FACTORY_DEVICES_MANIFEST}: {error}") from error
+    if not isinstance(manifest, dict) or manifest.get("schema_version") != 1:
+        raise DeliveryError("factory library manifest must have schema_version 1")
+    packages = manifest.get("packages")
+    if not isinstance(packages, list) or manifest.get("factory_count") != len(FACTORY_DEVICE_FILENAMES):
+        raise DeliveryError(
+            f"factory library manifest must declare exactly {len(FACTORY_DEVICE_FILENAMES)} packages"
+        )
+    seen_filenames: set[str] = set()
+    staged_entries: list[dict] = []
+    dest_dir = stage / FACTORY_DEVICES_RESOURCE_DIR
+    if dest_dir.exists():
+        shutil.rmtree(dest_dir)
+    dest_dir.mkdir(parents=True)
+    try:
+        for entry in packages:
+            if not isinstance(entry, dict):
+                raise DeliveryError("factory package entry must be an object")
+            filename = entry.get("filename")
+            expected_sha = entry.get("package_sha256")
+            type_id = entry.get("type_id")
+            version = entry.get("version")
+            if (not isinstance(filename, str) or filename not in FACTORY_DEVICE_FILENAMES
+                    or filename in seen_filenames):
+                raise DeliveryError(f"unexpected or duplicate factory package filename: {filename!r}")
+            if not isinstance(expected_sha, str) or re.fullmatch(r"[0-9a-f]{64}", expected_sha) is None:
+                raise DeliveryError(f"invalid package_sha256 for {filename}")
+            if not isinstance(type_id, str) or not type_id or not isinstance(version, str) or not version:
+                raise DeliveryError(f"missing type_id or version for {filename}")
+            archive_src = factory_dir / filename
+            if archive_src.is_symlink() or not archive_src.is_file():
+                raise DeliveryError(f"factory package archive missing or symlinked: {filename}")
+            actual_sha = sha(archive_src)
+            if actual_sha != expected_sha:
+                raise DeliveryError(
+                    f"factory package digest mismatch for {filename}: expected {expected_sha}, got {actual_sha}"
+                )
+            archive_dst = dest_dir / filename
+            shutil.copy2(archive_src, archive_dst)
+            seen_filenames.add(filename)
+            staged_entries.append({
+                "type_id": type_id,
+                "filename": filename,
+                "version": version,
+                "sha256": actual_sha,
+                "size_bytes": archive_dst.stat().st_size,
+            })
+        if seen_filenames != FACTORY_DEVICE_FILENAMES:
+            missing = sorted(FACTORY_DEVICE_FILENAMES - seen_filenames)
+            raise DeliveryError(f"incomplete factory library; missing packages: {', '.join(missing)}")
+        manifest_dst = dest_dir / FACTORY_DEVICES_MANIFEST
+        shutil.copy2(manifest_src, manifest_dst)
+        return {
+            "resource_dir": str(FACTORY_DEVICES_RESOURCE_DIR),
+            "manifest_sha256": sha(manifest_dst),
+            "publisher_id": str(manifest.get("publisher_id", "")),
+            "count": len(staged_entries),
+            "packages": sorted(staged_entries, key=lambda item: item["filename"]),
+        }
+    except Exception:
+        shutil.rmtree(dest_dir, ignore_errors=True)
+        raise
 
 
 def discovery_builder():
@@ -1279,6 +1368,10 @@ def _build(args, *, reservation=None) -> dict:
             if discovery_receipt is not None:
                 discovery_evidence = stage_discovery(
                     stage, discovery_receipt, args.candidate, release_ownership["discovery_scanner"], signing)
+            factory_devices_evidence = None
+            factory_devices_dir = getattr(args, "factory_devices_dir", None)
+            if factory_devices_dir is not None:
+                factory_devices_evidence = stage_factory_devices(stage, factory_devices_dir)
             for source, name in ((ROOT / "assets/fonts/ioskeley-mono/OFL.txt", "ioskeley-mono-OFL.txt"),
                                  (ROOT / "third_party/gpui/LICENSE-APACHE", "gpui-LICENSE-APACHE")):
                 shutil.copy2(source, contents / "Resources/licenses" / name)
@@ -1314,6 +1407,7 @@ def _build(args, *, reservation=None) -> dict:
                        "update_supervisor": update_supervisor,
                        "vst3_discovery": discovery_evidence,
                        "vst3_instance": instance_evidence,
+                       "factory_devices": factory_devices_evidence,
                        "included": included, "changelog": changelog_identity, "app_path": str(target), "created_at": ci.utc_now(),
                        "activation": ("prepared pending update; not installed or launched" if prepare_only else
                                       "installed on disk; launch or relaunch required; not launched by delivery"),
@@ -1360,6 +1454,8 @@ def main() -> int:
                                 help="reserve the explicit existing owned CARGO_TARGET_DIR and release owner before metadata")
     parser.add_argument("--vst3-instance-receipt", type=Path,
                         help="include exact-source minimal native instance helper")
+    parser.add_argument("--factory-devices-dir", type=Path,
+                        help="include verified offline 11-device factory .hexdevice library under Contents/Resources/factory-devices")
     discovery = parser.add_mutually_exclusive_group()
     discovery.add_argument("--vst3-discovery-receipt", type=Path,
                            help="use a prebuilt exact-source discovery helper instead of building with HEX_VST3_SDK")
