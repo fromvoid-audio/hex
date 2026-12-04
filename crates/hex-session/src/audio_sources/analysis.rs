@@ -46,7 +46,7 @@ impl VerifiedAudioFile {
         let limit = limits
             .max_manifest_bytes
             .checked_add(HEADER + MAX_BINS * PEAK_AND_RMS_BIN_BYTES)?;
-        let bytes = wav_analysis::load(dir, path, &stamp, limit)?;
+        let bytes = wav_analysis::load(dir, path, &stamp, limit, &mut cancel)?;
         let mut input = bytes.as_slice();
         let fingerprint = take(&mut input)?;
         let finite = match take(&mut input)? {
