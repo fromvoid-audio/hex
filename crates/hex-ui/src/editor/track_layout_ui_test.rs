@@ -32,7 +32,7 @@ fn fixture(
     (visual, editor, tracks)
 }
 
-fn project_window(
+pub(super) fn project_window(
     cx: &mut TestAppContext,
     project: Project,
 ) -> (VisualTestContext, gpui::Entity<EditorView>) {

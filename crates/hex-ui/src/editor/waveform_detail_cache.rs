@@ -370,6 +370,12 @@ fn detail_track_clips<'a>(
     let Some(index) = index else {
         return clips;
     };
+    if let (Some(first), Some(last)) = (index.clips.first(), index.clips.last())
+        && viewport.start <= first.start
+        && viewport.end >= last.prefix_max_end
+    {
+        return clips;
+    }
     let candidates = index.candidate_slice(viewport.start, viewport.end);
     if candidates.len() >= clips.len() / 2 {
         return clips;
@@ -631,10 +637,8 @@ mod tests {
         VerifiedAudioFile::inspect(path, 48_000, limits, || false).unwrap()
     }
 
-    #[test]
-    fn narrow_detail_view_prunes_offscreen_clips_in_canonical_order() {
+    fn dense_detail_project() -> hex_project::Project {
         use hex_project::{BeatTime, Command, Editor, Project};
-        use hex_ui_model::arrangement_clip_index::ArrangementClipIndex;
 
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 1).unwrap();
         editor
@@ -663,7 +667,14 @@ mod tests {
         }
         // Keep the last two clips in reverse time order in canonical storage.
         snap.tracks[0].audio_clips_mut().unwrap().swap(62, 63);
-        let project = Project::from_snapshot(snap).unwrap();
+        Project::from_snapshot(snap).unwrap()
+    }
+
+    #[test]
+    fn narrow_detail_view_prunes_offscreen_clips_in_canonical_order() {
+        use hex_ui_model::arrangement_clip_index::ArrangementClipIndex;
+
+        let project = dense_detail_project();
         let track = &project.tracks()[0];
         let mut index = ArrangementClipIndex::default();
         index.ensure_current_tracks(1, 1, 1, project.tracks(), |_| Some((62 * 128, 65 * 128)));
@@ -679,6 +690,37 @@ mod tests {
             64
         );
         assert_eq!(detail_track_clips(track, None, &view).len(), 64);
+    }
+
+    #[cfg(feature = "ui-test-support")]
+    #[gpui::test]
+    fn dense_detail_selection_ignores_another_views_index(cx: &mut gpui::TestAppContext) {
+        use crate::editor::track_layout_ui_test::project_window;
+
+        let project = dense_detail_project();
+        let mut other = project.snapshot();
+        other.tracks[0].audio_clips_mut().unwrap().clear();
+        let (other_window, other_editor) =
+            project_window(cx, hex_project::Project::from_snapshot(other).unwrap());
+        let other_state =
+            other_editor.read_with(&other_window, |v, _| Arc::clone(v.state.as_ref().unwrap()));
+        let (window, editor) = project_window(cx, project);
+        editor.read_with(&window, |view, _| {
+            let state = view.state.as_ref().unwrap();
+            let index = &view.timeline_caches.arrangement_clip_index;
+            assert!(index.borrow().is_current(view.project_generation, state));
+            let select = || {
+                view.arrangement_detail_clip_spans(state, 62 * 128..64 * 128, 800.0)
+                    .map(|(clip, _)| clip.start())
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(select(), [63 * 128, 62 * 128]);
+            index
+                .borrow_mut()
+                .ensure_current(view.project_generation, &other_state);
+            assert!(!index.borrow().is_current(view.project_generation, state));
+            assert_eq!(select(), [63 * 128, 62 * 128]);
+        });
     }
 
     #[test]
