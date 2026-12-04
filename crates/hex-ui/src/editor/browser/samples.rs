@@ -814,19 +814,25 @@ impl EditorView {
         if index >= self.browser.layout.collections.len() {
             return false;
         }
+        let deleting_active = self.browser.section == BrowserSection::Collection(index);
+        if deleting_active {
+            self.checkpoint_browser_history(cx);
+        }
+        self.browser.history.remove_collection(index);
         let removed = self.browser.layout.collections.remove(index);
         self.browser
             .samples
             .catalog_mut()
             .delete_collection(&removed.name);
-        if let BrowserSection::Collection(active) = self.browser.section {
-            if active == index {
-                self.cancel_browser_sample_playback();
-                let fallback = self.browser.layout.first_visible_section();
-                self.select_browser_source(fallback, cx);
-            } else if active > index {
-                self.browser.section = BrowserSection::Collection(active - 1);
-            }
+        if deleting_active {
+            self.cancel_browser_sample_playback();
+            let fallback = self.browser.layout.first_visible_section();
+            self.apply_browser_source(fallback, cx);
+            self.record_browser_location(cx);
+        } else if let BrowserSection::Collection(active) = &mut self.browser.section
+            && *active > index
+        {
+            *active -= 1;
         }
         self.browser.samples.invalidate_visible();
         self.persist_sample_catalog(cx);

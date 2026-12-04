@@ -1196,3 +1196,46 @@ fn back_and_forward_follow_collection_reorders(cx: &mut TestAppContext) {
     click(visual, "browser-history-forward");
     assert_eq!(name(visual), "inspiration");
 }
+
+#[gpui::test]
+fn deleted_history_collections_fall_back_while_surviving_collections_follow_their_slot(
+    cx: &mut TestAppContext,
+) {
+    let (handle, editor, _directory) = fixture(cx);
+    let visual = &mut VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+    click(visual, "browser-collection-0");
+    click(visual, "browser-collection-1");
+    click(visual, "browser-section-projects");
+    editor.update(visual, |view, cx| {
+        assert!(view.delete_browser_collection(0, cx))
+    });
+    click(visual, "browser-history-back");
+    editor.read_with(visual, |view, _| {
+        assert_eq!(view.browser.section, BrowserSection::Collection(0));
+        assert_eq!(view.browser.layout.collection_name(0), Some("inspiration"));
+    });
+    let assert_fallback = |visual: &VisualTestContext| {
+        editor.read_with(visual, |view, _| {
+            assert_eq!(view.browser.section, BrowserSection::All);
+            assert!(
+                view.browser
+                    .places_status
+                    .as_deref()
+                    .is_some_and(|notice| notice.contains("history source unavailable"))
+            );
+        })
+    };
+    click(visual, "browser-history-back");
+    assert_fallback(visual);
+    click(visual, "browser-history-forward");
+    editor.read_with(visual, |view, _| {
+        assert_eq!(view.browser.section, BrowserSection::Collection(0))
+    });
+    // Deleting the active source must not checkpoint its replacement at index zero.
+    editor.update(visual, |view, cx| {
+        assert!(view.delete_browser_collection(0, cx))
+    });
+    click(visual, "browser-history-back");
+    assert_fallback(visual);
+}
