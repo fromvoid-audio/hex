@@ -690,7 +690,11 @@ fn relocating_to_a_tagged_sample_keeps_its_tags_and_fills_only_free_slots() {
     let fixture = Fixture::new();
     let roots = [fixture.0.join("a"), fixture.0.join("b")];
     let paths = roots.each_ref().map(|root| root.join("kick.wav"));
-    let mut original = SampleCatalog::default();
+    write(&paths[0], &minimal_wav(44_100, 1, 16, 10));
+    write(&paths[1], &minimal_wav(48_000, 2, 24, 20));
+    let mut original = scan_samples(&roots).catalog;
+    // Older indexes can contain an entry without a cached file record.
+    original.records.remove(&paths[1]);
     for (i, path) in paths.iter().enumerate() {
         for tag in 0..MAX_TAGS_PER_SAMPLE {
             original
@@ -704,7 +708,14 @@ fn relocating_to_a_tagged_sample_keeps_its_tags_and_fills_only_free_slots() {
         assert!(catalog.remove_tag(&paths[to], &removed));
         let mut expected = catalog.tags_for(&paths[to]).unwrap().clone();
         expected.insert(format!("group-{from}-00"));
-        catalog.relocate_root(&roots[from], &roots[to]);
+        if from == 0 {
+            catalog.relocate_root(&roots[from], &roots[to]);
+        } else {
+            catalog.relocate_file(&paths[from], &paths[to]);
+        }
+        assert_eq!(catalog.entries().len(), 1);
+        assert_eq!(catalog.entries()[0].path, paths[to]);
+        assert_eq!(catalog.record(&paths[to]), original.record(&paths[0]));
         assert_eq!(catalog.tags_for(&paths[to]), Some(&expected));
         assert!(catalog.tags_for(&paths[from]).is_none());
         let database = fixture.0.join(format!("merged-{to}.db"));
