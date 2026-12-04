@@ -334,6 +334,61 @@ fn project_sample_history_resolves_asset_identity_after_rows_move(cx: &mut TestA
 }
 
 #[gpui::test]
+fn project_sample_label_follows_the_selected_asset_when_rows_move(cx: &mut TestAppContext) {
+    use crate::editor::rendered_test_fixture::{audio_project, editor_window};
+
+    let (project, _, _, _) = audio_project();
+    let first = project.assets().next().unwrap().id();
+    let mut model = Editor::new(project, 1).unwrap();
+    model
+        .execute(Command::ImportAudioTrack {
+            name: "second".into(),
+            path: "Zed.WAV".into(),
+            sample_rate: 48_000,
+            frames: 24,
+        })
+        .unwrap();
+    let project = model.project();
+    let (_, alternate) = editor_window(
+        cx,
+        project.clone().with_offline_assets([first]).unwrap(),
+        Arc::default(),
+    );
+    let replacement = alternate.read_with(cx, |view, _| view.state.clone().unwrap());
+    let (_, editor) = editor_window(cx, project.clone(), Arc::default());
+    editor.update(cx, |view, cx| {
+        let initial = view.state.clone().unwrap();
+        assert_eq!(initial.revision, replacement.revision);
+        for (steps, before, after) in [
+            (1, "missing.wav", "no item selected"),
+            (2, "Zed.WAV", "Zed.WAV"),
+        ] {
+            view.state = Some(initial.clone());
+            view.select_browser_source(BrowserSection::ProjectSamples, cx);
+            view.browser.auto_audition = false;
+            assert!(!view.browser.results_focused);
+            assert_eq!(
+                crate::theme::text(view.browser_selected_label(cx)).as_ref(),
+                "missing.wav"
+            );
+            for _ in 0..steps {
+                view.move_browser_selection(true, cx);
+            }
+            assert_eq!(
+                crate::theme::text(view.browser_selected_label(cx)).as_ref(),
+                before
+            );
+            view.state = Some(replacement.clone());
+            assert_eq!(view.browser_project_samples(cx).unwrap().rows.len(), 1);
+            assert_eq!(
+                crate::theme::text(view.browser_selected_label(cx)).as_ref(),
+                after
+            );
+        }
+    });
+}
+
+#[gpui::test]
 fn project_sample_rows_and_audition_recheck_a_replaced_snapshot_at_the_same_revision(
     cx: &mut TestAppContext,
 ) {

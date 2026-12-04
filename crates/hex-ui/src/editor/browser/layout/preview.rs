@@ -8,7 +8,12 @@ impl EditorView {
         {
             return hex_session::service::text::verbatim(&sample.name);
         }
-        match self.browser_item_at(self.browser.selected_index, cx) {
+        let item = if self.browser.results_focused {
+            self.browser_selected_item(cx)
+        } else {
+            self.browser_item_at(self.browser.selected_index, cx)
+        };
+        match item {
             Some(key @ BrowserItemKey::ProjectSample(..)) => self
                 .browser_history_index(&key, cx)
                 .and_then(|index| {
