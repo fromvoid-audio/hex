@@ -22,7 +22,10 @@ impl EditorView {
                 .browser_visible_plugins(cx)
                 .iter()
                 .find(|row| row.module == path && row.class == id)
-                .map_or_else(|| "no item selected".into(), |row| row.name.clone()),
+                .map_or_else(
+                    || "no item selected".into(),
+                    |row| hex_session::service::text::verbatim(&row.name),
+                ),
             Some(BrowserItemKey::File(path)) => path.file_name().map_or_else(
                 || "no item selected".into(),
                 |name| hex_session::service::text::verbatim(name.to_string_lossy()),

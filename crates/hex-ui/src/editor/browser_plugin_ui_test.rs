@@ -691,9 +691,11 @@ fn browser_vst3_restores_searchable_typed_rows_and_enter_refuses_unavailable_inv
         .expect("painted actual VST3 row");
     visual.simulate_mouse_down(bounds.center(), MouseButton::Left, Modifiers::default());
     visual.simulate_mouse_up(bounds.center(), MouseButton::Left, Modifiers::default());
-    editor.read_with(&visual,|view,cx|{
+    editor.read_with(&visual, |view, cx| {
         assert!(matches!(view.browser_selected_item(cx),Some(crate::editor::browser::BrowserItemKey::Plugin(ref path,RowClass::Vst3(id))) if path==&module && id==[1;16]));
-        assert!(view.browser_visible_devices(cx).is_empty());assert_eq!(view.browser_visible_plugins(cx)[0].name,"Original Processor");
+        assert!(view.browser_visible_devices(cx).is_empty());
+        assert_eq!(view.browser_visible_plugins(cx)[0].name, "Original Processor");
+        assert_eq!(crate::theme::text(view.browser_selected_label(cx)).as_ref(), "Original Processor");
     });
     visual.simulate_keystrokes("enter");
     editor.read_with(&visual, |view, _| {
@@ -2182,6 +2184,7 @@ fn clap_browser_click_and_catalog_refresh_follow_descriptor_id(cx: &mut TestAppC
     cx.update(crate::editor::bind_editor_keys);
     let (handle, editor, _, directory, _) = browser_drag_fixture(cx);
     let path = directory.0.canonicalize().unwrap().join("Pair.clap");
+    let second_name = "séCoNd\u{2068}FX\u{2069}";
     let descriptor = |id: &str, name: &str| {
         serde_json::json!({
             "api": [1, 2, 0], "id": id, "name": name, "vendor": "original fixture",
@@ -2196,7 +2199,7 @@ fn clap_browser_click_and_catalog_refresh_follow_descriptor_id(cx: &mut TestAppC
             "executable_relative_path": "Contents/MacOS/Pair",
             "executable_sha256": "c".repeat(64), "thin_arm64_module": true
         },
-        "descriptors": [descriptor("org.hex.first", "first"), descriptor("org.hex.second", "second")],
+        "descriptors": [descriptor("org.hex.first", "first"), descriptor("org.hex.second", second_name)],
         "failure": null
     })).unwrap());
     catalog.validate().unwrap();
@@ -2214,6 +2217,10 @@ fn clap_browser_click_and_catalog_refresh_follow_descriptor_id(cx: &mut TestAppC
         assert_eq!(
             view.browser.selected_index, 1,
             "click selected the wrong descriptor"
+        );
+        assert_eq!(
+            crate::theme::text(view.browser_selected_label(cx)).as_ref(),
+            second_name
         );
         let selected = view.browser_selected_item(cx).unwrap();
         let descriptors = &mut catalog.clap_entries[0].descriptors;
