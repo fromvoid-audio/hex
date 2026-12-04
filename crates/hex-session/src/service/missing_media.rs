@@ -341,11 +341,13 @@ fn match_candidate_header(
 /// The moved roots are the old and new paths minus their longest common
 /// trailing components, so a sample picked from a renamed parent folder also
 /// maps its siblings in other subfolders. Only matching files are returned.
+/// Cancellation stops before checking the next row and retains prior matches.
 pub fn resolve_relative(
     missing: &[MissingMedia],
     resolved: &BTreeMap<AssetId, PathBuf>,
     chosen: &MissingMedia,
     new_path: &Path,
+    mut cancelled: impl FnMut() -> bool,
 ) -> Vec<(AssetId, PathBuf)> {
     let old: Vec<_> = chosen.expected_path.components().collect();
     let new: Vec<_> = new_path.components().collect();
@@ -369,6 +371,7 @@ pub fn resolve_relative(
     }
     missing
         .iter()
+        .take_while(|_| !cancelled())
         .filter(|item| item.asset != chosen.asset && !resolved.contains_key(&item.asset))
         .filter_map(|item| {
             let relative = item.expected_path.strip_prefix(&old_root).ok()?;

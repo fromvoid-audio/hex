@@ -125,7 +125,20 @@ fn relative_resolve_maps_siblings_under_a_moved_root() {
     files.wav("library/keys/pad.wav", 48_000, 30);
     files.wav("library/keys/wrong.wav", 48_000, 41);
     files.wav("library/hat.wav", 48_000, 50);
-    let mapped = resolve_relative(&missing, &BTreeMap::new(), &missing[0], &picked);
+    let resolve = |cancelled: &mut dyn FnMut() -> bool| {
+        resolve_relative(&missing, &BTreeMap::new(), &missing[0], &picked, cancelled)
+    };
+    assert!(
+        resolve(&mut || true).is_empty(),
+        "retired locate still searched siblings"
+    );
+    let mut polls = 0;
+    let partial = resolve(&mut || {
+        polls += 1;
+        polls > 2 // Stop after the chosen row and its first sibling.
+    });
+    let mapped = resolve(&mut || false);
+    assert_eq!(partial, mapped[..1]);
     assert_eq!(
         mapped,
         vec![
@@ -136,7 +149,7 @@ fn relative_resolve_maps_siblings_under_a_moved_root() {
     let already = BTreeMap::from([(missing[1].asset, PathBuf::from("/chosen"))]);
     let renamed = files.wav("renamed/kick-v2.wav", 48_000, 10);
     files.wav("renamed/snare.wav", 48_000, 20);
-    assert!(resolve_relative(&missing, &already, &missing[0], &renamed).is_empty());
+    assert!(resolve_relative(&missing, &already, &missing[0], &renamed, || false).is_empty());
 }
 
 #[test]
