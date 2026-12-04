@@ -1983,3 +1983,371 @@ fn insight_strip_live_frames_and_crosshair_hover_do_not_rerender_editor_view(
         "vsync visual pump must self-disarm after sustained quiet frames"
     );
 }
+
+#[gpui::test]
+fn compressor_display_updates_live_across_modes_without_parameter_edits_or_editor_rerender(
+    cx: &mut TestAppContext,
+) {
+    use std::sync::atomic::Ordering::Release;
+
+    let mut model = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+    let Created::Track(track) = model
+        .execute(Command::AddTrack {
+            name: "compressor".into(),
+        })
+        .unwrap()
+    else {
+        panic!("track created");
+    };
+    let Created::Clip(clip) = model
+        .execute(Command::PlaceMidiClip {
+            track,
+            start: BeatTime::ZERO,
+            length: BeatTime::from_quarters(8).unwrap(),
+        })
+        .unwrap()
+    else {
+        panic!("midi clip created");
+    };
+    model
+        .execute(Command::InsertInstrument {
+            track,
+            state: hex_project::default_instrument_state().expect("default instrument"),
+        })
+        .unwrap();
+    model
+        .execute(Command::AddMidiNote {
+            clip,
+            start: BeatTime::ZERO,
+            duration: BeatTime::from_quarters(8).unwrap(),
+            pitch: 60,
+            velocity: 127,
+            channel: 0,
+        })
+        .unwrap();
+    let compressor_state = hex_engine::default_native_device_state(
+        hex_lattice_contract::DeviceTypeId::from_static("hex.compressor"),
+    )
+    .expect("default compressor state");
+    let compressor_state = hex_engine::patch_native_device_parameter(
+        &compressor_state,
+        hex_lattice_contract::ParameterId::from_static(1),
+        hex_lattice_contract::ParameterValue::Float(-36.0),
+    )
+    .expect("lower threshold so real audio produces gain reduction");
+    let Created::Device(device_id) = model
+        .execute(Command::InsertDevice {
+            track,
+            before: None,
+            state: compressor_state,
+        })
+        .unwrap()
+    else {
+        panic!("compressor device created");
+    };
+    let project = model.project().clone();
+    let prepared = Arc::new(
+        hex_engine::PreparedRevision::prepare(
+            &project,
+            &Default::default(),
+            Arc::new(hex_engine::SineTable::new()),
+            None,
+        )
+        .expect("prepared revision"),
+    );
+    let mut playback =
+        hex_engine::playback::Playback::try_from_prepared_with_session(Arc::clone(&prepared))
+            .expect("playback");
+    playback.set_device_metering(true);
+    playback.apply(hex_engine::PlaybackCommand::Play);
+
+    let deadline = crate::test_wait::hang_deadline();
+    let (mut output, _backend) = loop {
+        match hex_audio::worker_fixture::open(48_000) {
+            Ok(output) => break output,
+            Err(error)
+                if error == "audio output is open or still shutting down"
+                    && Instant::now() < deadline =>
+            {
+                std::thread::yield_now();
+            }
+            Err(error) => panic!("{error}"),
+        }
+    };
+    let client = output.take_client().expect("audio client");
+    client
+        .status()
+        .expect("audio status")
+        .playing
+        .store(true, Release);
+
+    let (handle, editor) = open_hosted_editor_window(cx, project);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(1200.0), px(720.0)));
+    visual.run_until_parked();
+
+    editor.update(&mut visual, |view, cx| {
+        let state = Arc::clone(view.state.as_ref().unwrap());
+        view.selected_track = Some(track);
+        view.audio_detail.clip_view_open = true;
+        view.device_panel.active = true;
+        view.audio = Some(crate::EditorAudio {
+            control: client,
+            sample_rate: 48_000,
+            label: "compressor display tick fixture".into(),
+            spectrum_error: None,
+            mode: hex_session::DocumentAudioMode::Resident,
+        });
+        view.audio_pub.audible_playback = Some(crate::editor::PlaybackCandidate {
+            clip_preview_identity: None,
+            worker_requires_preroll: None,
+            observation: None,
+            audio_revision: 1,
+            project_generation: view.project_generation,
+            state,
+            prepared_revision: Some(Arc::clone(&prepared)),
+            seek_request_id: None,
+            device_preview_identity: None,
+            tuning_preview_identity: None,
+        });
+        cx.notify();
+    });
+    visual.run_until_parked();
+    for _ in 0..2 {
+        visual.update(|window, cx| {
+            window.draw(cx).clear();
+        });
+        visual.run_until_parked();
+    }
+
+    assert!(editor.read_with(&visual, |view, _| view.uses_sibling_playback_overlay()));
+    let selector = |name: &str| -> &'static str {
+        Box::leak(format!("{name}-{}", device_id.value()).into_boxed_str())
+    };
+    assert!(
+        visual
+            .debug_bounds(selector("compressor-transfer"))
+            .is_some(),
+        "isolated compressor transfer display must mount in sibling overlay"
+    );
+    assert!(
+        visual
+            .debug_bounds(selector("compressor-detector-marker"))
+            .is_none(),
+        "detector marker should be absent before live audio arrives"
+    );
+
+    // 1. Curve mode: real compressor audio updates meters and detector marker
+    // on tick without any parameter adjustment or root EditorView re-render.
+    let baseline_editor_renders = editor.read_with(&visual, |view, _| view.render_count);
+    let baseline_display = editor
+        .read_with(&visual, |view, cx| {
+            crate::editor::device_panel::compressor_display_snapshot_for_test(view, device_id, cx)
+        })
+        .expect("mounted compressor display");
+    let mut audio_block = [[0.0_f32; 2]; 512];
+    for _ in 0..4 {
+        playback.render(&mut audio_block).expect("render audio");
+    }
+    let needs_root = editor.update(&mut visual, |view, cx| {
+        crate::editor::device_panel::tick_hovered_meter_isolated(view, cx)
+    });
+    assert!(!needs_root);
+    visual.run_until_parked();
+    visual.update(|window, cx| {
+        window.draw(cx).clear();
+    });
+    assert_eq!(
+        editor.read_with(&visual, |view, _| view.render_count),
+        baseline_editor_renders,
+        "live compressor meter/detector updates must not re-render root EditorView"
+    );
+    let after_live = editor
+        .read_with(&visual, |view, cx| {
+            crate::editor::device_panel::compressor_display_snapshot_for_test(view, device_id, cx)
+        })
+        .expect("mounted compressor display");
+    assert!(
+        after_live.render_count > baseline_display.render_count,
+        "isolated compressor display entity must repaint on live audio: baseline={:?} after={:?} audio_peak={:?}",
+        (baseline_display.render_count, baseline_display.reading),
+        (after_live.render_count, after_live.reading),
+        audio_block
+            .iter()
+            .fold(0.0_f32, |acc, f| acc.max(f[0].abs()).max(f[1].abs()))
+    );
+    let [input, output, reduction, detector] = after_live
+        .reading
+        .expect("live compressor reading populated");
+    assert!(
+        input > 0.05 && output > 0.01 && reduction > 0.1 && detector > 0.05,
+        "expected real compressor readings, got in={input} out={output} gr={reduction} det={detector}"
+    );
+    assert!(
+        visual
+            .debug_bounds(selector("compressor-detector-marker"))
+            .is_some(),
+        "live detector marker must paint in Curve mode without adjusting parameters"
+    );
+
+    // Empty tick between audio callbacks (e.g. 120 Hz ProMotion) and a 1-frame
+    // Resident handoff must decay smoothly without flashing meters or wiping history.
+    editor.update(&mut visual, |view, cx| {
+        let _ = crate::editor::device_panel::tick_hovered_meter_isolated(view, cx);
+    });
+    let after_empty_frame = editor
+        .read_with(&visual, |view, cx| {
+            crate::editor::device_panel::compressor_display_snapshot_for_test(view, device_id, cx)
+        })
+        .expect("mounted compressor display");
+    let [in2, out2, gr2, det2] = after_empty_frame
+        .reading
+        .expect("reading preserved across empty tick");
+    assert!(
+        in2 > 0.04 && out2 > 0.008 && gr2 > 0.05 && det2 > 0.04,
+        "empty tick between callbacks must not flash compressor meters to zero: [{in2}, {out2}, {gr2}, {det2}]"
+    );
+    editor.update(&mut visual, |view, cx| {
+        let audible = view.audio_pub.audible_playback.as_mut().unwrap();
+        audible.observation = None;
+        audible.prepared_revision = None;
+        let _ = crate::editor::device_panel::tick_hovered_meter_isolated(view, cx);
+        view.audio_pub
+            .audible_playback
+            .as_mut()
+            .unwrap()
+            .prepared_revision = Some(Arc::clone(&prepared));
+    });
+    let after_handoff = editor
+        .read_with(&visual, |view, cx| {
+            crate::editor::device_panel::compressor_display_snapshot_for_test(view, device_id, cx)
+        })
+        .expect("mounted compressor display");
+    assert!(
+        after_handoff.reading.is_some() && after_handoff.history_len > 0,
+        "1-frame Resident handoff must preserve compressor reading and activity history"
+    );
+
+    // 2. Meters mode updates live without re-rendering EditorView.
+    let meters_tab = visual
+        .debug_bounds(selector("compressor-view-meters"))
+        .expect("meters tab");
+    visual.simulate_click(meters_tab.center(), Modifiers::default());
+    visual.run_until_parked();
+    for _ in 0..2 {
+        visual.update(|window, cx| {
+            window.draw(cx).clear();
+        });
+        visual.run_until_parked();
+    }
+    assert!(visual.debug_bounds(selector("compressor-meters")).is_some());
+    let meters_editor_renders = editor.read_with(&visual, |view, _| view.render_count);
+    let meters_display_renders = editor
+        .read_with(&visual, |view, cx| {
+            crate::editor::device_panel::compressor_display_snapshot_for_test(view, device_id, cx)
+        })
+        .unwrap()
+        .render_count;
+    playback.render(&mut audio_block).expect("render audio");
+    editor.update(&mut visual, |view, cx| {
+        let _ = crate::editor::device_panel::tick_hovered_meter_isolated(view, cx);
+    });
+    visual.run_until_parked();
+    visual.update(|window, cx| {
+        window.draw(cx).clear();
+    });
+    assert_eq!(
+        editor.read_with(&visual, |view, _| view.render_count),
+        meters_editor_renders
+    );
+    assert!(
+        editor
+            .read_with(&visual, |view, cx| {
+                crate::editor::device_panel::compressor_display_snapshot_for_test(
+                    view, device_id, cx,
+                )
+            })
+            .unwrap()
+            .render_count
+            > meters_display_renders
+    );
+
+    // 3. Activity mode scrolls live on every tick without re-rendering EditorView.
+    let activity_tab = visual
+        .debug_bounds(selector("compressor-view-activity"))
+        .expect("activity tab");
+    visual.simulate_click(activity_tab.center(), Modifiers::default());
+    visual.run_until_parked();
+    for _ in 0..2 {
+        visual.update(|window, cx| {
+            window.draw(cx).clear();
+        });
+        visual.run_until_parked();
+    }
+    assert!(
+        visual
+            .debug_bounds(selector("compressor-activity"))
+            .is_some()
+    );
+    let activity_editor_renders = editor.read_with(&visual, |view, _| view.render_count);
+    let activity_display_renders = editor
+        .read_with(&visual, |view, cx| {
+            crate::editor::device_panel::compressor_display_snapshot_for_test(view, device_id, cx)
+        })
+        .unwrap()
+        .render_count;
+    editor.update(&mut visual, |view, cx| {
+        let _ = crate::editor::device_panel::tick_hovered_meter_isolated(view, cx);
+    });
+    visual.run_until_parked();
+    visual.update(|window, cx| {
+        window.draw(cx).clear();
+    });
+    assert_eq!(
+        editor.read_with(&visual, |view, _| view.render_count),
+        activity_editor_renders
+    );
+    let activity_after = editor
+        .read_with(&visual, |view, cx| {
+            crate::editor::device_panel::compressor_display_snapshot_for_test(view, device_id, cx)
+        })
+        .unwrap();
+    assert!(activity_after.render_count > activity_display_renders);
+    assert!(activity_after.history_len > 0);
+
+    // 4. Stop clears reading and history once, then idles with zero repaints.
+    editor.update(&mut visual, |view, cx| {
+        view.audio_status()
+            .expect("audio status")
+            .playing
+            .store(false, Release);
+        let _ = crate::editor::device_panel::tick_hovered_meter_isolated(view, cx);
+    });
+    visual.run_until_parked();
+    visual.update(|window, cx| {
+        window.draw(cx).clear();
+    });
+    let stopped = editor
+        .read_with(&visual, |view, cx| {
+            crate::editor::device_panel::compressor_display_snapshot_for_test(view, device_id, cx)
+        })
+        .unwrap();
+    assert_eq!(stopped.reading, None);
+    assert_eq!(stopped.history_len, 0);
+    editor.update(&mut visual, |view, cx| {
+        let _ = crate::editor::device_panel::tick_hovered_meter_isolated(view, cx);
+    });
+    visual.run_until_parked();
+    visual.update(|window, cx| {
+        window.draw(cx).clear();
+    });
+    let idle = editor
+        .read_with(&visual, |view, cx| {
+            crate::editor::device_panel::compressor_display_snapshot_for_test(view, device_id, cx)
+        })
+        .unwrap();
+    assert_eq!(
+        idle.render_count, stopped.render_count,
+        "stopped compressor display must idle with zero repaints"
+    );
+}
