@@ -506,8 +506,11 @@ impl AudioBatchImport {
             self.check(current)?;
             // Preserve the resident decoder's broader encoding support when a
             // fixed-frame header cannot describe a source that may still fit.
-            let Ok(reader) = hex_media::WavFrameReader::open(path, reservation.reader.reader)
-            else {
+            let limits = hex_media::WavReaderLimits {
+                max_window_frames: 0,
+                ..reservation.reader.reader
+            };
+            let Ok(reader) = hex_media::WavFrameReader::open(path, limits) else {
                 continue;
             };
             let output = hex_project::converted_frame_count(

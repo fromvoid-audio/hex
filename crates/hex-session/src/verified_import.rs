@@ -209,8 +209,11 @@ impl Session {
         let required = {
             // The resident decoder supports additional encodings. Preserve that path when
             // this fixed-frame header reader cannot inspect a source that may still fit.
-            let Ok(reader) = hex_media::WavFrameReader::open(path, reservation.reader.reader)
-            else {
+            let limits = hex_media::WavReaderLimits {
+                max_window_frames: 0,
+                ..reservation.reader.reader
+            };
+            let Ok(reader) = hex_media::WavFrameReader::open(path, limits) else {
                 return Ok(None);
             };
             // A source beyond the per-file resident decode caps can never become
