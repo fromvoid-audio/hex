@@ -120,7 +120,26 @@ fn relinks_reproduce_each_assets_saved_law() {
     let moved = files.wav("moved.wav");
     let (session, [v1, v2]) = reopened(&path);
     let relinks = BTreeMap::from([(v1, moved.clone()), (v2, moved.clone())]);
-    let prepared = decode_relinks(&session, relinks, 2 * PLAYBACK).unwrap();
+    let required = 2 * (u64::from(FRAMES) + PLAYBACK);
+    let prepared = decode_relinks(&session, relinks.clone(), required).unwrap();
+    let actual: u64 = prepared
+        .iter()
+        .map(|(_, member)| member.retained_pcm_frames().unwrap())
+        .sum();
+    assert_eq!(actual, required);
+    assert!(
+        decode_relinks(&session, relinks, required - 1).is_err(),
+        "the two relinks retained {actual} frames but their shared allowance was {}",
+        required - 1
+    );
+    let inaccessible_second =
+        BTreeMap::from([(v1, moved.clone()), (v2, files.0.join("not-present.wav"))]);
+    assert!(matches!(
+        decode_relinks(&session, inaccessible_second, required / 2),
+        Err(crate::SessionError::Invalid(
+            "resident audio frame limit reached"
+        ))
+    ));
     let by_asset: BTreeMap<_, _> = prepared.into_iter().collect();
     for (asset, version, law) in [
         (v1, SINC_CONVERSION_V1, ResampleVersion::V1),
@@ -130,6 +149,31 @@ fn relinks_reproduce_each_assets_saved_law() {
         assert_eq!(member.conversion_version, version);
         assert_eq!(member.audio.frames(), expected(&moved, law));
     }
+}
+
+#[test]
+fn same_rate_relink_counts_the_shared_buffer_once_and_bounds_source_decode() {
+    let files = Files::new();
+    let path = files.wav("source.wav");
+    let pcm = decode_wav_file(&path, Limits::new(65_536, FRAMES as usize)).unwrap();
+    let mut session = Session::new(44_100, 8, u64::from(FRAMES)).unwrap();
+    let Created::Imported { asset, .. } =
+        session.import(PreparedImport::new(pcm).unwrap()).unwrap()
+    else {
+        panic!("import");
+    };
+    let relinks = BTreeMap::from([(asset, path)]);
+    let prepared = decode_relinks(&session, relinks.clone(), u64::from(FRAMES)).unwrap();
+    assert_eq!(
+        prepared[0].1.retained_pcm_frames().unwrap(),
+        u64::from(FRAMES)
+    );
+    assert!(matches!(
+        decode_relinks(&session, relinks, u64::from(FRAMES - 1)),
+        Err(crate::SessionError::Media(
+            hex_media::ImportError::LimitExceeded("remaining resident audio frames")
+        ))
+    ));
 }
 
 #[test]
