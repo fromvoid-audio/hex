@@ -220,10 +220,9 @@ impl EditorView {
             .and_then(|key| self.project_sample_waveform(key));
         let project_key = selected_project_key;
         let volume = (sample.is_some() || project_key.is_some()).then(|| self.audition_volume(cx));
-        let active = matches!(
-            self.browser.playback_phase,
-            Phase::Preparing | Phase::Playing
-        );
+        let stops_audition = |phase| matches!(phase, Phase::Preparing | Phase::Playing);
+        let active = stops_audition(self.browser.playback_phase);
+        let generation = self.browser.playback_generation;
         let preparing = self.browser.playback_phase == Phase::Preparing;
         let audition = self.audition_control(
             "browser-audition-auto",
@@ -251,10 +250,12 @@ impl EditorView {
             },
             self.browser.playback_phase == Phase::Playing,
             move |view, cx| {
-                if matches!(
-                    view.browser.playback_phase,
-                    Phase::Preparing | Phase::Playing
-                ) {
+                if view.browser.playback_generation != generation
+                    || active != stops_audition(view.browser.playback_phase)
+                {
+                    return;
+                }
+                if active {
                     view.cancel_browser_sample_playback();
                     view.status = "sample preview stopped".into();
                 } else if let Some(key) = &transport_project_key {
