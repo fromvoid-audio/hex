@@ -2,6 +2,28 @@ use super::*;
 use crate::MidiTiming;
 mod pause_analytic;
 
+struct RouteTransitionPlan {
+    index: usize,
+    target: RouteTarget,
+    scene: Option<hex_project::SceneId>,
+    owner: RouteOwner,
+    next_owner: RouteOwner,
+    moment: TransitionMoment,
+    has_clip_volume: bool,
+    proven_current: bool,
+    has_origin_override: bool,
+    current_reservation: Option<CurrentRouteReservation>,
+}
+
+struct OutgoingCaptureContext {
+    index: usize,
+    audio_index: usize,
+    source_origin: Option<ReleaseSourceOrigin>,
+    source_frame: u64,
+    performance_frame: u64,
+    keep_current_source: bool,
+}
+
 impl SessionPlayback {
     pub fn apply(&mut self, command: SessionPlaybackCommand) -> Result<(), SessionPlaybackError> {
         self.admits_transport(&command)?;
@@ -85,10 +107,10 @@ impl SessionPlayback {
     ) -> Result<(), SessionPlaybackError> {
         match command {
             SessionPlaybackCommand::Play => {
-                if !self.playing {
+                if !self.clocks.playing {
                     self.end_paused_source_interval();
                 }
-                if !self.playing
+                if !self.clocks.playing
                     && let Some(keyboard) = &mut self.computer_keyboard
                     && self.revision.arrangement().tracks().iter().any(|track| {
                         track.canonical_track_id() == Some(keyboard.track())
@@ -97,11 +119,11 @@ impl SessionPlayback {
                 {
                     keyboard.clear_committed_muted_source_onsets();
                 }
-                self.playing = true;
+                self.clocks.playing = true;
             }
             SessionPlaybackCommand::Pause => {
                 self.invalidate_native_parameter_input();
-                if self.playing {
+                if self.clocks.playing {
                     // Pause releases every held instrument note and never
                     // re-chases it on resume; only new note-ons play (#4139).
                     // Analytic routes capture releases and suppress the held
@@ -110,8 +132,8 @@ impl SessionPlayback {
                     // cut below and rendered while paused. Only sampler-only
                     // offline export lacks one, and it refuses Pause.
                     self.pause_analytic_sources()?;
-                    self.pending_shared_chase = None;
-                    self.pending_shared_live = None;
+                    self.route_state.pending_shared_chase = None;
+                    self.route_state.pending_shared_live = None;
                     self.foreign_arrangement.cut();
                     // A removed receiver may already own a detached release.
                     // Only explicit discontinuities reset admitted monitoring.
@@ -129,19 +151,20 @@ impl SessionPlayback {
                         .flatten()
                         .filter(|runtime| runtime.is_source_owner())
                     {
-                        runtime.cut_gate_deadlines_at(self.performance_frame);
+                        runtime.cut_gate_deadlines_at(self.clocks.performance_frame);
                     }
-                    for tail in self.tail_mutable_instruments.iter_mut().flatten() {
+                    for tail in self.tails.mutable_instruments.iter_mut().flatten() {
                         if !tail.is_powering_off() && tail.runtime.is_source_owner() {
-                            tail.runtime.cut_gate_deadlines_at(self.performance_frame);
+                            tail.runtime
+                                .cut_gate_deadlines_at(self.clocks.performance_frame);
                         }
                     }
                 }
-                self.playing = false;
+                self.clocks.playing = false;
                 self.browser_audition.voices = Default::default();
             }
             SessionPlaybackCommand::Stop => {
-                self.pending_scene_follow = None;
+                self.route_state.pending_scene_follow = None;
                 self.end_paused_source_interval();
                 self.clear_gain_recording_override();
                 self.invalidate_native_parameter_input();
@@ -150,7 +173,7 @@ impl SessionPlayback {
                 }
             }
             SessionPlaybackCommand::Seek(frame) => {
-                self.pending_scene_follow = None;
+                self.route_state.pending_scene_follow = None;
                 self.seek(frame)?;
                 self.clear_gain_recording_override();
                 self.invalidate_native_parameter_input();
@@ -159,10 +182,10 @@ impl SessionPlayback {
                 let mut changed = false;
                 if let Some(track) = track {
                     let index = self.route_index(track)?;
-                    changed = self.routes[index].pending.take().is_some();
+                    changed = self.route_state.routes[index].pending.take().is_some();
                 } else {
-                    changed |= self.pending_scene_follow.take().is_some();
-                    for route in &mut self.routes {
+                    changed |= self.route_state.pending_scene_follow.take().is_some();
+                    for route in &mut self.route_state.routes {
                         changed |= route.pending.take().is_some();
                     }
                 }
@@ -181,7 +204,7 @@ impl SessionPlayback {
     pub(crate) fn activate_source_monitor_on_control(
         &mut self,
     ) -> Result<(), SessionPlaybackError> {
-        if !self.playing && !self.monitor_source_releases {
+        if !self.clocks.playing && !self.monitor_source_releases {
             self.pause_analytic_sources()?;
             for runtime in self
                 .mutable_instruments
@@ -189,11 +212,12 @@ impl SessionPlayback {
                 .flatten()
                 .filter(|runtime| runtime.is_source_owner())
             {
-                runtime.cut_gate_deadlines_at(self.performance_frame);
+                runtime.cut_gate_deadlines_at(self.clocks.performance_frame);
             }
-            for tail in self.tail_mutable_instruments.iter_mut().flatten() {
+            for tail in self.tails.mutable_instruments.iter_mut().flatten() {
                 if !tail.is_powering_off() && tail.runtime.is_source_owner() {
-                    tail.runtime.cut_gate_deadlines_at(self.performance_frame);
+                    tail.runtime
+                        .cut_gate_deadlines_at(self.clocks.performance_frame);
                 }
             }
         }
@@ -211,27 +235,27 @@ impl SessionPlayback {
         self.main_pass_delay = None;
         self.browser_audition.voices = Default::default();
         self.foreign_arrangement.cut();
-        let mut changed = self.performance_frame != 0;
-        self.playing = false;
+        let mut changed = self.clocks.performance_frame != 0;
+        self.clocks.playing = false;
         self.monitor_source_releases = false;
         if let Some(input) = &mut self.stopped_input {
             input.rendered = false;
         }
-        self.performance_frame = 0;
-        self.arrangement_frame = 0;
-        self.arrangement_loop_pass = 0;
-        self.anchor = None;
-        self.interactive_start_frame = None;
-        self.interactive_onset_floor = None;
-        self.pending_shared_chase = None;
-        self.pending_shared_live = None;
-        self.historical_floor = None;
-        self.route_historical_floors.fill(None);
+        self.clocks.performance_frame = 0;
+        self.clocks.arrangement_frame = 0;
+        self.clocks.arrangement_loop_pass = 0;
+        self.clocks.anchor = None;
+        self.clocks.interactive_start_frame = None;
+        self.clocks.interactive_onset_floor = None;
+        self.route_state.pending_shared_chase = None;
+        self.route_state.pending_shared_live = None;
+        self.clocks.historical_floor = None;
+        self.clocks.route_historical_floors.fill(None);
         self.analytic_continuations.fill(None);
-        self.analytic_continuation_scratch.fill(None);
-        self.releases.clear();
-        self.suppressions.clear();
-        self.release_order = 0;
+        self.scratch.analytic_continuations.fill(None);
+        self.route_state.releases.clear();
+        self.route_state.suppressions.clear();
+        self.route_state.release_order = 0;
         self.main_chain.reset();
         for chain in self.source_effects.chains_mut() {
             chain.reset();
@@ -246,18 +270,18 @@ impl SessionPlayback {
         if let Some(compensation) = self.compensation.as_mut() {
             compensation.delays.reset_epoch();
         }
-        for chain in self.tail_groups.iter_mut().flatten() {
+        for chain in self.tails.groups.iter_mut().flatten() {
             chain.reset();
         }
-        self.tail_output_active.fill(false);
-        self.tail_output_scratch.fill(false);
+        self.tails.output_active.fill(false);
+        self.tails.output_scratch.fill(false);
         for runtime in self.mutable_instruments.iter_mut().flatten() {
             runtime.reset();
         }
-        for tail in self.tail_mutable_instruments.iter_mut().flatten() {
+        for tail in self.tails.mutable_instruments.iter_mut().flatten() {
             tail.cancel();
         }
-        for route in &mut self.routes {
+        for route in &mut self.route_state.routes {
             route.current_first_frame = false;
             route.audio_release = None;
             changed |= route.pending.take().is_some();
@@ -286,7 +310,8 @@ impl SessionPlayback {
         frame: u64,
     ) -> Result<BeatTime, SessionPlaybackError> {
         if self
-            .tail_mutable_instruments
+            .tails
+            .mutable_instruments
             .iter()
             .flatten()
             .any(|tail| !tail.committed_is_quiescent())
@@ -300,7 +325,8 @@ impl SessionPlayback {
             if !runtime.committed_is_quiescent() {
                 return Err(SessionPlaybackError::MutableInstrumentActive);
             }
-            let owner = effective_midi_route(&self.revision, &self.routes, index)?.owner;
+            let owner =
+                effective_midi_route(&self.revision, &self.route_state.routes, index)?.owner;
             if self.mutable_destination_has_active_occurrence(index, owner, frame)? {
                 return Err(SessionPlaybackError::MutableInstrumentChase);
             }
@@ -347,9 +373,9 @@ impl SessionPlayback {
         // before mutating transport. A later tempo edit can collapse distinct
         // old frames into one candidate frame, but cannot change this admission.
         let interactive_onset_floor = self.interactive_floor_for(frame, note_chase)?;
-        let generation = self.route_state_generation;
+        let generation = self.route_state.generation;
         self.install_seek(frame, beat);
-        for route in &mut self.routes {
+        for route in &mut self.route_state.routes {
             if let RouteOwner::Session {
                 note_chase: policy, ..
             } = &mut route.owner
@@ -357,15 +383,15 @@ impl SessionPlayback {
                 *policy = note_chase;
             }
         }
-        if self.route_state_generation == generation {
+        if self.route_state.generation == generation {
             self.advance_route_state_generation();
         }
-        self.interactive_start_frame = (note_chase == crate::NoteChase::On).then_some(frame);
-        self.interactive_onset_floor = interactive_onset_floor;
+        self.clocks.interactive_start_frame = (note_chase == crate::NoteChase::On).then_some(frame);
+        self.clocks.interactive_onset_floor = interactive_onset_floor;
         self.clear_gain_recording_override();
         self.invalidate_native_parameter_input();
         self.candidate_admission_open = false;
-        self.playing = true;
+        self.clocks.playing = true;
         Ok(())
     }
 
@@ -430,8 +456,8 @@ impl SessionPlayback {
         if let Some(input) = &mut self.stopped_input {
             input.rendered = false;
         }
-        let mut changed = self.performance_frame != frame;
-        for route in &self.routes {
+        let mut changed = self.clocks.performance_frame != frame;
+        for route in &self.route_state.routes {
             changed |= route.pending.is_some();
             changed |= route.owner.note_chase() != crate::NoteChase::On;
             if let RouteOwner::Session { origin, .. } = route.owner {
@@ -441,18 +467,18 @@ impl SessionPlayback {
                 changed |= launch_frame != frame;
             }
         }
-        self.performance_frame = frame;
-        self.arrangement_frame = frame;
-        self.arrangement_loop_pass = 0;
-        self.anchor = None;
-        self.interactive_start_frame = None;
-        self.interactive_onset_floor = None;
-        self.pending_shared_chase = None;
-        self.pending_shared_live = None;
-        self.historical_floor = None;
-        self.route_historical_floors.fill(None);
+        self.clocks.performance_frame = frame;
+        self.clocks.arrangement_frame = frame;
+        self.clocks.arrangement_loop_pass = 0;
+        self.clocks.anchor = None;
+        self.clocks.interactive_start_frame = None;
+        self.clocks.interactive_onset_floor = None;
+        self.route_state.pending_shared_chase = None;
+        self.route_state.pending_shared_live = None;
+        self.clocks.historical_floor = None;
+        self.clocks.route_historical_floors.fill(None);
         self.restart_audio_history(&[false; MAX_TRACKS]);
-        for route in &mut self.routes {
+        for route in &mut self.route_state.routes {
             route.pending = None;
             if let RouteOwner::Session { clip, .. } = route.owner {
                 route.owner = RouteOwner::Session {
@@ -482,14 +508,14 @@ impl SessionPlayback {
             delay.reset();
         }
         self.foreign_arrangement.cut();
-        for route in &mut self.routes {
+        for route in &mut self.route_state.routes {
             route.audio_release = None;
         }
         self.analytic_continuations.fill(None);
-        self.analytic_continuation_scratch.fill(None);
-        self.releases.clear();
-        self.suppressions.clear();
-        self.release_order = 0;
+        self.scratch.analytic_continuations.fill(None);
+        self.route_state.releases.clear();
+        self.route_state.suppressions.clear();
+        self.route_state.release_order = 0;
         self.main_chain.reset();
         for chain in self.source_effects.chains_mut() {
             chain.reset();
@@ -504,11 +530,11 @@ impl SessionPlayback {
         if let Some(compensation) = self.compensation.as_mut() {
             compensation.delays.reset_epoch();
         }
-        for chain in self.tail_groups.iter_mut().flatten() {
+        for chain in self.tails.groups.iter_mut().flatten() {
             chain.reset();
         }
-        self.tail_output_active.fill(false);
-        self.tail_output_scratch.fill(false);
+        self.tails.output_active.fill(false);
+        self.tails.output_scratch.fill(false);
         for (runtime, retained) in self
             .mutable_instruments
             .iter_mut()
@@ -518,7 +544,7 @@ impl SessionPlayback {
                 runtime.reset();
             }
         }
-        for tail in self.tail_mutable_instruments.iter_mut().flatten() {
+        for tail in self.tails.mutable_instruments.iter_mut().flatten() {
             tail.cancel();
         }
     }
@@ -526,7 +552,7 @@ impl SessionPlayback {
     pub(crate) fn cut_retained_foreign_gates_from(&mut self, previous: &mut Self) {
         // Exact source identity also proves the prepared generator index order.
         if Arc::ptr_eq(&self.revision, &previous.revision) {
-            self.authored_clock_epoch = previous.authored_clock_epoch;
+            self.clocks.authored_epoch = previous.clocks.authored_epoch;
             self.foreign_arrangement
                 .cut_retained_gates_from(&mut previous.foreign_arrangement);
         }
@@ -562,7 +588,7 @@ impl SessionPlayback {
                     self.revision.session(),
                     self.midi_admission.as_ref(),
                 )
-                .midi_clip_for_track(clip, self.routes[index].id)
+                .midi_clip_for_track(clip, self.route_state.routes[index].id)
                 .ok_or(SessionPlaybackError::UnknownClip)?;
                 if !prepared.instrument_enabled()
                     || !prepared.instrument_template().is_event_source()
@@ -572,7 +598,7 @@ impl SessionPlayback {
                 let timing = timing_view_for(
                     self.revision.session(),
                     self.periodic_tempo_at(frame),
-                    self.anchor,
+                    self.clocks.anchor,
                 );
                 prepared
                     .instrument_template()
@@ -594,7 +620,8 @@ impl SessionPlayback {
     }
 
     fn route_index(&self, track: TrackId) -> Result<usize, SessionPlaybackError> {
-        self.routes
+        self.route_state
+            .routes
             .iter()
             .position(|route| route.id == track)
             .ok_or(SessionPlaybackError::UnknownTrack)
@@ -608,22 +635,191 @@ impl SessionPlayback {
         self.commit_route_scratch();
         match command {
             SessionPlaybackCommand::LaunchScene { scene, .. } => {
-                self.pending_scene_follow =
+                self.route_state.pending_scene_follow =
                     self.plan_scene_follow(scene, moment.target_beat, crate::NoteChase::On);
             }
             SessionPlaybackCommand::LaunchSceneWithNoteChase {
                 scene, note_chase, ..
             } => {
-                self.pending_scene_follow =
+                self.route_state.pending_scene_follow =
                     self.plan_scene_follow(scene, moment.target_beat, note_chase);
             }
             SessionPlaybackCommand::LaunchClip { .. }
             | SessionPlaybackCommand::LaunchClipWithNoteChase { .. }
             | SessionPlaybackCommand::StopAllClips { .. }
             | SessionPlaybackCommand::BackToArrangement { .. } => {
-                self.pending_scene_follow = None;
+                self.route_state.pending_scene_follow = None;
             }
             _ => {}
+        }
+        Ok(())
+    }
+
+    fn begin_route_plan_scratch(&mut self) {
+        self.scratch
+            .routes
+            .copy_from_slice(&self.route_state.routes);
+        self.route_state.transitions.begin_scratch();
+        self.scratch.releases.clear();
+        self.scratch
+            .releases
+            .extend_from_slice(&self.route_state.releases);
+        self.scratch.release_order = self.route_state.release_order;
+        self.scratch.suppressions.clear();
+        self.scratch.suppressions.extend(
+            self.route_state
+                .suppressions
+                .iter()
+                .copied()
+                .filter(|entry| entry.until_frame > self.clocks.performance_frame),
+        );
+        self.scratch
+            .releases
+            .retain(|entry| entry.end_frame() > self.clocks.performance_frame);
+    }
+
+    fn build_midi_fanout_mask(
+        &self,
+    ) -> Result<[u64; MAX_TRACKS.div_ceil(64)], SessionPlaybackError> {
+        // Only roots with downstream MIDI destinations need a fan-out scan.
+        // Build one compact mask for the action, without callback allocation.
+        let mut midi_fanout = [0u64; MAX_TRACKS.div_ceil(64)];
+        for track in self.revision.arrangement().tracks() {
+            if let Some(source) = track.midi_source_index {
+                let word = midi_fanout
+                    .get_mut(source / 64)
+                    .ok_or(SessionPlaybackError::UnknownTrack)?;
+                *word |= 1 << (source % 64);
+            }
+        }
+        Ok(midi_fanout)
+    }
+
+    fn plan_cue_midi_clip(
+        &mut self,
+        track: TrackId,
+        clip: ClipId,
+        source_beat: BeatTime,
+        expected_route_generation: u64,
+        moment: TransitionMoment,
+        note_chase: crate::NoteChase,
+    ) -> Result<(), SessionPlaybackError> {
+        if expected_route_generation != self.route_state.generation {
+            return Err(SessionPlaybackError::InvalidCommand);
+        }
+        let index = self.route_index(track)?;
+        if !matches!(self.route_state.routes[index].owner, RouteOwner::Session { clip: active, .. } if active == clip)
+        {
+            return Err(SessionPlaybackError::InvalidCommand);
+        }
+        let prepared = crate::session_inventory::EffectiveSessionMidi::new(
+            self.revision.session(),
+            self.midi_admission.as_ref(),
+        )
+        .midi_clip_for_track(clip, track)
+        .ok_or(SessionPlaybackError::UnknownClip)?;
+        let elapsed = prepared
+            .source_template()
+            .earliest_elapsed_for_source(source_beat)
+            .map_err(SessionPlaybackError::Midi)?
+            .ok_or(SessionPlaybackError::InvalidCommand)?;
+        let timing = self.timing_view();
+        if timing
+            .beat_to_frame(moment.target_beat)
+            .map_err(|_| SessionPlaybackError::TempoConversion)?
+            != self.clocks.performance_frame
+        {
+            return Err(SessionPlaybackError::TempoConversion);
+        }
+        // CURRENT's same-runtime cut is proven only for its direct destination.
+        // Other mutable fan-out has no equivalent atomic release reservation.
+        for destination in 0..self.scratch.routes.len() {
+            if destination != index
+                && self.revision.arrangement().tracks()[destination]
+                    .midi_source_index
+                    .unwrap_or(destination)
+                    == index
+                && self
+                    .mutable_instruments
+                    .get(destination)
+                    .and_then(Option::as_ref)
+                    .is_some()
+            {
+                return Err(SessionPlaybackError::MutableInstrumentDiagnostic(
+                    "midi cue does not support mutable fan-out",
+                ));
+            }
+        }
+        self.set_route(
+            index,
+            RouteTarget::Session(clip),
+            None,
+            moment,
+            Some(SessionMidiOrigin::new(moment.target_beat, elapsed)),
+            note_chase,
+        )
+    }
+
+    fn plan_launch_scene(
+        &mut self,
+        scene: hex_project::SceneId,
+        moment: TransitionMoment,
+        note_chase: crate::NoteChase,
+    ) -> Result<(), SessionPlaybackError> {
+        let (start, end) = self
+            .revision
+            .session()
+            .scene_cell_range(scene)
+            .ok_or(SessionPlaybackError::UnknownScene)?;
+        for scene_position in start..end {
+            let cell_index = self
+                .revision
+                .session()
+                .scene_cell_index(scene_position)
+                .ok_or(SessionPlaybackError::UnknownScene)?;
+            let Some(cell) = self.revision.session().cells().get(cell_index).copied() else {
+                return Err(SessionPlaybackError::UnknownScene);
+            };
+            let target = match cell.content {
+                crate::PreparedSessionCellContent::Stop => RouteTarget::Silence,
+                crate::PreparedSessionCellContent::Midi(clip) => {
+                    let prepared = crate::session_inventory::EffectiveSessionMidi::new(
+                        self.revision.session(),
+                        self.midi_admission.as_ref(),
+                    )
+                    .midi_clip(clip)
+                    .ok_or(SessionPlaybackError::UnknownClip)?;
+                    if prepared.track != cell.track {
+                        return Err(SessionPlaybackError::ClipTrackMismatch);
+                    }
+                    RouteTarget::Session(clip)
+                }
+                crate::PreparedSessionCellContent::Audio(clip) => {
+                    let prepared = self
+                        .revision
+                        .session()
+                        .audio_clip(clip)
+                        .ok_or(SessionPlaybackError::UnknownClip)?;
+                    if prepared.track != cell.track {
+                        return Err(SessionPlaybackError::ClipTrackMismatch);
+                    }
+                    RouteTarget::Session(clip)
+                }
+            };
+            // Dense scenes commonly follow route order. Sparse and
+            // reordered scenes still resolve by stable track identity.
+            let position = scene_position - start;
+            let index = if self
+                .route_state
+                .routes
+                .get(position)
+                .is_some_and(|route| route.id == cell.track)
+            {
+                position
+            } else {
+                self.route_index(cell.track)?
+            };
+            self.set_route(index, target, Some(scene), moment, None, note_chase)?;
         }
         Ok(())
     }
@@ -639,20 +835,7 @@ impl SessionPlayback {
             | SessionPlaybackCommand::LaunchSceneWithNoteChase { note_chase, .. } => note_chase,
             _ => crate::NoteChase::On,
         };
-        self.route_scratch.copy_from_slice(&self.routes);
-        self.route_transitions.begin_scratch();
-        self.release_scratch.clear();
-        self.release_scratch.extend_from_slice(&self.releases);
-        self.release_order_scratch = self.release_order;
-        self.suppression_scratch.clear();
-        self.suppression_scratch.extend(
-            self.suppressions
-                .iter()
-                .copied()
-                .filter(|entry| entry.until_frame > self.performance_frame),
-        );
-        self.release_scratch
-            .retain(|entry| entry.end_frame() > self.performance_frame);
+        self.begin_route_plan_scratch();
         let (target_frame, target_beat) = match command {
             SessionPlaybackCommand::LaunchClip { quantization, .. }
             | SessionPlaybackCommand::LaunchClipWithNoteChase { quantization, .. }
@@ -668,25 +851,14 @@ impl SessionPlayback {
             }
             _ => return Err(SessionPlaybackError::InvalidCommand),
         };
-        let immediate = !self.playing || target_frame == self.performance_frame;
-        // Only roots with downstream MIDI destinations need a fan-out scan.
-        // Build one compact mask for the action, without callback allocation.
-        let mut midi_fanout = [0u64; MAX_TRACKS.div_ceil(64)];
-        for track in self.revision.arrangement().tracks() {
-            if let Some(source) = track.midi_source_index {
-                let word = midi_fanout
-                    .get_mut(source / 64)
-                    .ok_or(SessionPlaybackError::UnknownTrack)?;
-                *word |= 1 << (source % 64);
-            }
-        }
+        let immediate = !self.clocks.playing || target_frame == self.clocks.performance_frame;
         let moment = TransitionMoment {
-            midi_fanout,
+            midi_fanout: self.build_midi_fanout_mask()?,
             target_frame,
             target_beat,
             immediate,
-            source_frame: self.arrangement_frame,
-            performance_frame: self.performance_frame,
+            source_frame: self.clocks.arrangement_frame,
+            performance_frame: self.clocks.performance_frame,
         };
         match command {
             SessionPlaybackCommand::LaunchClip { clip, .. }
@@ -720,130 +892,30 @@ impl SessionPlayback {
                 source_beat,
                 expected_route_generation,
             } => {
-                if expected_route_generation != self.route_state_generation {
-                    return Err(SessionPlaybackError::InvalidCommand);
-                }
-                let index = self.route_index(track)?;
-                if !matches!(self.routes[index].owner, RouteOwner::Session { clip: active, .. } if active == clip)
-                {
-                    return Err(SessionPlaybackError::InvalidCommand);
-                }
-                let prepared = crate::session_inventory::EffectiveSessionMidi::new(
-                    self.revision.session(),
-                    self.midi_admission.as_ref(),
-                )
-                .midi_clip_for_track(clip, track)
-                .ok_or(SessionPlaybackError::UnknownClip)?;
-                let elapsed = prepared
-                    .source_template()
-                    .earliest_elapsed_for_source(source_beat)
-                    .map_err(SessionPlaybackError::Midi)?
-                    .ok_or(SessionPlaybackError::InvalidCommand)?;
-                let timing = self.timing_view();
-                if timing
-                    .beat_to_frame(target_beat)
-                    .map_err(|_| SessionPlaybackError::TempoConversion)?
-                    != self.performance_frame
-                {
-                    return Err(SessionPlaybackError::TempoConversion);
-                }
-                // CURRENT's same-runtime cut is proven only for its direct destination.
-                // Other mutable fan-out has no equivalent atomic release reservation.
-                for destination in 0..self.route_scratch.len() {
-                    if destination != index
-                        && self.revision.arrangement().tracks()[destination]
-                            .midi_source_index
-                            .unwrap_or(destination)
-                            == index
-                        && self
-                            .mutable_instruments
-                            .get(destination)
-                            .and_then(Option::as_ref)
-                            .is_some()
-                    {
-                        return Err(SessionPlaybackError::MutableInstrumentDiagnostic(
-                            "midi cue does not support mutable fan-out",
-                        ));
-                    }
-                }
-                self.set_route(
-                    index,
-                    RouteTarget::Session(clip),
-                    None,
+                self.plan_cue_midi_clip(
+                    track,
+                    clip,
+                    source_beat,
+                    expected_route_generation,
                     moment,
-                    Some(SessionMidiOrigin::new(target_beat, elapsed)),
                     note_chase,
                 )?;
             }
             SessionPlaybackCommand::LaunchScene { scene, .. }
             | SessionPlaybackCommand::LaunchSceneWithNoteChase { scene, .. } => {
-                let (start, end) = self
-                    .revision
-                    .session()
-                    .scene_cell_range(scene)
-                    .ok_or(SessionPlaybackError::UnknownScene)?;
-                for scene_position in start..end {
-                    let cell_index = self
-                        .revision
-                        .session()
-                        .scene_cell_index(scene_position)
-                        .ok_or(SessionPlaybackError::UnknownScene)?;
-                    let Some(cell) = self.revision.session().cells().get(cell_index).copied()
-                    else {
-                        return Err(SessionPlaybackError::UnknownScene);
-                    };
-                    let target = match cell.content {
-                        crate::PreparedSessionCellContent::Stop => RouteTarget::Silence,
-                        crate::PreparedSessionCellContent::Midi(clip) => {
-                            let prepared = crate::session_inventory::EffectiveSessionMidi::new(
-                                self.revision.session(),
-                                self.midi_admission.as_ref(),
-                            )
-                            .midi_clip(clip)
-                            .ok_or(SessionPlaybackError::UnknownClip)?;
-                            if prepared.track != cell.track {
-                                return Err(SessionPlaybackError::ClipTrackMismatch);
-                            }
-                            RouteTarget::Session(clip)
-                        }
-                        crate::PreparedSessionCellContent::Audio(clip) => {
-                            let prepared = self
-                                .revision
-                                .session()
-                                .audio_clip(clip)
-                                .ok_or(SessionPlaybackError::UnknownClip)?;
-                            if prepared.track != cell.track {
-                                return Err(SessionPlaybackError::ClipTrackMismatch);
-                            }
-                            RouteTarget::Session(clip)
-                        }
-                    };
-                    // Dense scenes commonly follow route order. Sparse and
-                    // reordered scenes still resolve by stable track identity.
-                    let position = scene_position - start;
-                    let index = if self
-                        .routes
-                        .get(position)
-                        .is_some_and(|route| route.id == cell.track)
-                    {
-                        position
-                    } else {
-                        self.route_index(cell.track)?
-                    };
-                    self.set_route(index, target, Some(scene), moment, None, note_chase)?;
-                }
+                self.plan_launch_scene(scene, moment, note_chase)?;
             }
             SessionPlaybackCommand::StopTrack { track, .. } => {
                 let index = self.route_index(track)?;
                 self.set_route(index, RouteTarget::Silence, None, moment, None, note_chase)?;
             }
             SessionPlaybackCommand::StopAllClips { .. } => {
-                for index in 0..self.route_scratch.len() {
+                for index in 0..self.scratch.routes.len() {
                     self.set_route(index, RouteTarget::Silence, None, moment, None, note_chase)?;
                 }
             }
             SessionPlaybackCommand::BackToArrangement { .. } => {
-                for index in 0..self.route_scratch.len() {
+                for index in 0..self.scratch.routes.len() {
                     self.set_route(
                         index,
                         RouteTarget::Arrangement,
@@ -856,8 +928,8 @@ impl SessionPlayback {
             }
             _ => return Err(SessionPlaybackError::InvalidCommand),
         }
-        self.check_release_reservations(&self.route_scratch, self.release_scratch.len())?;
-        self.release_scratch.sort_unstable_by_key(|entry| {
+        self.check_release_reservations(&self.scratch.routes, self.scratch.releases.len())?;
+        self.scratch.releases.sort_unstable_by_key(|entry| {
             (
                 entry.location.track_index(),
                 entry.location.tail_group(),
@@ -897,7 +969,7 @@ impl SessionPlayback {
             return Ok(());
         }
         let routing = self.revision.source_routing();
-        for receiver in 0..self.route_scratch.len() {
+        for receiver in 0..self.scratch.routes.len() {
             let Some(runtime) = self.mutable_instruments[receiver].as_ref() else {
                 continue;
             };
@@ -931,7 +1003,7 @@ impl SessionPlayback {
                 let owner = if track.midi_source_index.unwrap_or(index) == root {
                     next_owner
                 } else {
-                    effective_midi_route(&self.revision, &self.route_scratch, index)?.owner
+                    effective_midi_route(&self.revision, &self.scratch.routes, index)?.owner
                 };
                 if matches!(owner, RouteOwner::Arrangement | RouteOwner::Session { .. }) {
                     charge = charge
@@ -954,33 +1026,39 @@ impl SessionPlayback {
         // Entire command/scene has passed all fallible planning. Accepted cuts
         // change only committed deadlines; DSP receives NoteOff next segment.
         if self.current_sampler_console {
-            for index in 0..self.routes.len() {
-                if self.routes[index].current_incarnation
-                    != self.route_scratch[index].current_incarnation
+            for index in 0..self.route_state.routes.len() {
+                if self.route_state.routes[index].current_incarnation
+                    != self.scratch.routes[index].current_incarnation
                     && let Some(runtime) = self
                         .mutable_instruments
                         .get_mut(index)
                         .and_then(Option::as_mut)
                 {
-                    runtime.cut_gate_deadlines_at(self.performance_frame);
+                    runtime.cut_gate_deadlines_at(self.clocks.performance_frame);
                 }
             }
         }
-        for contributor in 0..self.routes.len() {
-            if self.routes[contributor].current_incarnation
-                != self.route_scratch[contributor].current_incarnation
+        for contributor in 0..self.route_state.routes.len() {
+            if self.route_state.routes[contributor].current_incarnation
+                != self.scratch.routes[contributor].current_incarnation
                 && let Some(receiver) = self.shared_source_runtime_index(contributor)
                 && let Some(runtime) = self.mutable_instruments[receiver].as_mut()
             {
-                runtime.cut_contributor_at(self.routes[contributor].id, self.performance_frame);
+                runtime.cut_contributor_at(
+                    self.route_state.routes[contributor].id,
+                    self.clocks.performance_frame,
+                );
             }
         }
-        let route_changed = self.routes != self.route_scratch;
-        std::mem::swap(&mut self.routes, &mut self.route_scratch);
-        std::mem::swap(&mut self.releases, &mut self.release_scratch);
-        std::mem::swap(&mut self.suppressions, &mut self.suppression_scratch);
-        self.release_order = self.release_order_scratch;
-        self.route_transitions.commit_scratch();
+        let route_changed = self.route_state.routes != self.scratch.routes;
+        std::mem::swap(&mut self.route_state.routes, &mut self.scratch.routes);
+        std::mem::swap(&mut self.route_state.releases, &mut self.scratch.releases);
+        std::mem::swap(
+            &mut self.route_state.suppressions,
+            &mut self.scratch.suppressions,
+        );
+        self.route_state.release_order = self.scratch.release_order;
+        self.route_state.transitions.commit_scratch();
         if route_changed {
             self.advance_route_state_generation();
         }
@@ -994,11 +1072,139 @@ impl SessionPlayback {
             .scheduled_at(
                 &self.timing_view(),
                 self.revision.session().meter_map(),
-                self.performance_frame,
-                self.playing,
-                self.anchor.map(|anchor| anchor.old_beat),
+                self.clocks.performance_frame,
+                self.clocks.playing,
+                self.clocks.anchor.map(|anchor| anchor.old_beat),
             )
             .map_err(|_| SessionPlaybackError::TempoConversion)
+    }
+
+    fn validate_route_destinations(
+        &mut self,
+        plan: &RouteTransitionPlan,
+        destinations: std::ops::Range<usize>,
+    ) -> Result<(), SessionPlaybackError> {
+        for destination in destinations {
+            let track = &self.revision.arrangement().tracks()[destination];
+            if track.midi_source_index.unwrap_or(destination) != plan.index {
+                continue;
+            }
+            if plan.has_clip_volume
+                && track
+                    .foreign_instrument
+                    .as_ref()
+                    .is_some_and(|node| !node.bypassed)
+            {
+                return Err(SessionPlaybackError::MutableInstrumentDiagnostic(
+                    "console clip volume is unavailable for vst3 instruments",
+                ));
+            }
+            if !plan.proven_current
+                && self.shared_source_runtime_index(destination).is_none()
+                && self
+                    .mutable_instruments
+                    .get(destination)
+                    .and_then(Option::as_ref)
+                    .is_some()
+                && (plan.next_owner != plan.owner || plan.has_origin_override)
+            {
+                if plan.moment.target_frame > self.clocks.performance_frame && self.clocks.playing {
+                    return Err(SessionPlaybackError::MutableInstrumentRouteBoundary);
+                }
+                if self.mutable_instruments[destination]
+                    .as_ref()
+                    .is_some_and(|runtime| !runtime.committed_is_quiescent())
+                {
+                    return Err(SessionPlaybackError::MutableInstrumentActive);
+                }
+                if matches!(plan.next_owner, RouteOwner::Arrangement)
+                    && self.mutable_destination_has_active_occurrence(
+                        destination,
+                        plan.next_owner,
+                        plan.moment.source_frame,
+                    )?
+                {
+                    return Err(SessionPlaybackError::MutableInstrumentChase);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn apply_immediate_route_transition(
+        &mut self,
+        plan: &RouteTransitionPlan,
+        destinations: std::ops::Range<usize>,
+    ) -> Result<(), SessionPlaybackError> {
+        let fade = self.audio_release_fade();
+        if !plan.proven_current && transition_captures(plan.owner, plan.target) {
+            for destination in destinations.clone() {
+                if self.revision.arrangement().tracks()[destination]
+                    .midi_source_index
+                    .unwrap_or(destination)
+                    == plan.index
+                {
+                    if self.shared_source_runtime_index(destination).is_some() {
+                        self.scratch.routes[destination].current_incarnation = self.scratch.routes
+                            [destination]
+                            .current_incarnation
+                            .checked_add(1)
+                            .ok_or(SessionPlaybackError::ArithmeticOverflow)?;
+                    } else {
+                        self.capture_outgoing(
+                            destination,
+                            plan.owner,
+                            plan.moment.source_frame,
+                            plan.moment.performance_frame,
+                            self.interactive_note_onset_floor(),
+                        )?;
+                    }
+                }
+            }
+        }
+        let route = self
+            .scratch
+            .routes
+            .get_mut(plan.index)
+            .ok_or(SessionPlaybackError::UnknownTrack)?;
+        let track_id = route.id;
+        route.pending = None;
+        route.owner = plan.next_owner;
+        if self.clocks.playing {
+            audio_release::begin(route, plan.owner, plan.moment.performance_frame, fade)?;
+        }
+        if let Some(reservation) = plan.current_reservation {
+            route.current_incarnation = reservation.incarnation;
+            route.current_first_frame = true;
+        }
+        if plan.owner != plan.next_owner || matches!(plan.target, RouteTarget::Session(_)) {
+            self.route_state
+                .transitions
+                .stage(route_transitions::AppliedSessionRouteTransition {
+                    track: track_id,
+                    scene: plan.scene,
+                    previous: plan.owner.into(),
+                    target: plan.next_owner.into(),
+                    performance_frame: plan.moment.performance_frame,
+                    content_frame: plan.moment.source_frame,
+                    loop_pass: self.clocks.arrangement_loop_pass,
+                    beat: plan.moment.target_beat,
+                });
+        }
+        for destination in destinations {
+            if self.scratch.suppressions.is_empty() {
+                break;
+            }
+            if self.revision.arrangement().tracks()[destination]
+                .midi_source_index
+                .unwrap_or(destination)
+                == plan.index
+            {
+                let id = self.scratch.routes[destination].id;
+                self.scratch.suppressions.retain(|entry| entry.track != id);
+            }
+        }
+        Ok(())
     }
 
     fn set_route(
@@ -1011,7 +1217,8 @@ impl SessionPlayback {
         note_chase: crate::NoteChase,
     ) -> Result<(), SessionPlaybackError> {
         let owner = self
-            .route_scratch
+            .scratch
+            .routes
             .get(index)
             .ok_or(SessionPlaybackError::UnknownTrack)?
             .owner;
@@ -1067,124 +1274,29 @@ impl SessionPlayback {
             None
         };
         let destinations = if moment.midi_fanout[index / 64] & (1 << (index % 64)) != 0 {
-            0..self.route_scratch.len()
+            0..self.scratch.routes.len()
         } else {
             index..index + 1
         };
-        for destination in destinations.clone() {
-            let track = &self.revision.arrangement().tracks()[destination];
-            if track.midi_source_index.unwrap_or(destination) != index {
-                continue;
-            }
-            if has_clip_volume
-                && track
-                    .foreign_instrument
-                    .as_ref()
-                    .is_some_and(|node| !node.bypassed)
-            {
-                return Err(SessionPlaybackError::MutableInstrumentDiagnostic(
-                    "console clip volume is unavailable for vst3 instruments",
-                ));
-            }
-            if !proven_current
-                && self.shared_source_runtime_index(destination).is_none()
-                && self
-                    .mutable_instruments
-                    .get(destination)
-                    .and_then(Option::as_ref)
-                    .is_some()
-                && (next_owner != owner || origin_override.is_some())
-            {
-                if moment.target_frame > self.performance_frame && self.playing {
-                    return Err(SessionPlaybackError::MutableInstrumentRouteBoundary);
-                }
-                if self.mutable_instruments[destination]
-                    .as_ref()
-                    .is_some_and(|runtime| !runtime.committed_is_quiescent())
-                {
-                    return Err(SessionPlaybackError::MutableInstrumentActive);
-                }
-                if matches!(next_owner, RouteOwner::Arrangement)
-                    && self.mutable_destination_has_active_occurrence(
-                        destination,
-                        next_owner,
-                        moment.source_frame,
-                    )?
-                {
-                    return Err(SessionPlaybackError::MutableInstrumentChase);
-                }
-            }
-        }
-        let fade = self.audio_release_fade();
+        let plan = RouteTransitionPlan {
+            index,
+            target,
+            scene,
+            owner,
+            next_owner,
+            moment,
+            has_clip_volume,
+            proven_current,
+            has_origin_override: origin_override.is_some(),
+            current_reservation,
+        };
+        self.validate_route_destinations(&plan, destinations.clone())?;
         if moment.immediate {
-            if !proven_current && transition_captures(owner, target) {
-                for destination in destinations.clone() {
-                    if self.revision.arrangement().tracks()[destination]
-                        .midi_source_index
-                        .unwrap_or(destination)
-                        == index
-                    {
-                        if self.shared_source_runtime_index(destination).is_some() {
-                            self.route_scratch[destination].current_incarnation = self
-                                .route_scratch[destination]
-                                .current_incarnation
-                                .checked_add(1)
-                                .ok_or(SessionPlaybackError::ArithmeticOverflow)?;
-                        } else {
-                            self.capture_outgoing(
-                                destination,
-                                owner,
-                                moment.source_frame,
-                                moment.performance_frame,
-                                self.interactive_note_onset_floor(),
-                            )?;
-                        }
-                    }
-                }
-            }
-            let route = self
-                .route_scratch
-                .get_mut(index)
-                .ok_or(SessionPlaybackError::UnknownTrack)?;
-            let track_id = route.id;
-            route.pending = None;
-            route.owner = next_owner;
-            if self.playing {
-                audio_release::begin(route, owner, moment.performance_frame, fade)?;
-            }
-            if let Some(reservation) = current_reservation {
-                route.current_incarnation = reservation.incarnation;
-                route.current_first_frame = true;
-            }
-            if owner != next_owner || matches!(target, RouteTarget::Session(_)) {
-                self.route_transitions
-                    .stage(route_transitions::AppliedSessionRouteTransition {
-                        track: track_id,
-                        scene,
-                        previous: owner.into(),
-                        target: next_owner.into(),
-                        performance_frame: moment.performance_frame,
-                        content_frame: moment.source_frame,
-                        loop_pass: self.arrangement_loop_pass,
-                        beat: moment.target_beat,
-                    });
-            }
-            for destination in destinations {
-                if self.suppression_scratch.is_empty() {
-                    break;
-                }
-                if self.revision.arrangement().tracks()[destination]
-                    .midi_source_index
-                    .unwrap_or(destination)
-                    == index
-                {
-                    let id = self.route_scratch[destination].id;
-                    self.suppression_scratch.retain(|entry| entry.track != id);
-                }
-            }
+            self.apply_immediate_route_transition(&plan, destinations)?;
         } else {
             let route = self
-                .route_scratch
+                .scratch
+                .routes
                 .get_mut(index)
                 .ok_or(SessionPlaybackError::UnknownTrack)?;
             if next_owner != owner && audio_release::conflicts(route, moment.target_frame) {
@@ -1229,273 +1341,314 @@ impl SessionPlayback {
         keep_current_source: bool,
         interactive_onset_floor: Option<crate::midi_compile::InteractiveOnsetFloor>,
     ) -> Result<(), SessionPlaybackError> {
-        let arrangement = self.revision.arrangement();
         let source_origin = ReleaseSourceOrigin::capture(&self.revision, index);
         let audio_index = self
             .revision
             .source_routing()
             .receiver_index(index)
             .unwrap_or(index);
-        let audio_track = arrangement
+        let arrangement = self.revision.arrangement();
+        arrangement
             .tracks()
             .get(audio_index)
             .ok_or(SessionPlaybackError::UnknownTrack)?;
         if source_origin.is_some() && !arrangement.tracks()[index].source_input_enabled() {
             return Ok(());
         }
+        let ctx = OutgoingCaptureContext {
+            index,
+            audio_index,
+            source_origin,
+            source_frame,
+            performance_frame,
+            keep_current_source,
+        };
         match owner {
             RouteOwner::Arrangement => {
-                let track = arrangement
-                    .tracks()
-                    .get(index)
-                    .ok_or(SessionPlaybackError::UnknownTrack)?;
-                let mut failure = None;
-                let mut next_order = self.release_order_scratch;
-                track
-                    .for_each_active_midi_span(
-                        source_frame,
-                        interactive_onset_floor,
-                        |span, sampler| {
-                            // The transition boundary belongs to the incoming
-                            // owner. A note whose onset equals `source_frame` has
-                            // not rendered yet and must not be carried as an
-                            // outgoing tail.
-                            if span.start >= source_frame
-                                || is_suppressed_in(
-                                    &self.suppression_scratch,
-                                    self.routes[index].id,
-                                    ContinuationKey {
-                                        clip: span.clip,
-                                        note: span.note,
-                                        iteration: span.iteration,
-                                    },
-                                    performance_frame,
-                                )
-                            {
+                self.capture_outgoing_arrangement(ctx, interactive_onset_floor)
+            }
+            RouteOwner::Session { clip, origin, .. } => {
+                self.capture_outgoing_session(ctx, owner, clip, origin)
+            }
+            RouteOwner::SessionAudio { .. } | RouteOwner::Silence => Ok(()),
+        }
+    }
+
+    fn capture_outgoing_arrangement(
+        &mut self,
+        ctx: OutgoingCaptureContext,
+        interactive_onset_floor: Option<crate::midi_compile::InteractiveOnsetFloor>,
+    ) -> Result<(), SessionPlaybackError> {
+        let arrangement = self.revision.arrangement();
+        let audio_track = arrangement
+            .tracks()
+            .get(ctx.audio_index)
+            .ok_or(SessionPlaybackError::UnknownTrack)?;
+        let track = arrangement
+            .tracks()
+            .get(ctx.index)
+            .ok_or(SessionPlaybackError::UnknownTrack)?;
+        let mut failure = None;
+        let mut next_order = self.scratch.release_order;
+        track
+            .for_each_active_midi_span(
+                ctx.source_frame,
+                interactive_onset_floor,
+                |span, sampler| {
+                    // The transition boundary belongs to the incoming
+                    // owner. A note whose onset equals `source_frame` has
+                    // not rendered yet and must not be carried as an
+                    // outgoing tail.
+                    if span.start >= ctx.source_frame
+                        || is_suppressed_in(
+                            &self.scratch.suppressions,
+                            self.route_state.routes[ctx.index].id,
+                            ContinuationKey {
+                                clip: span.clip,
+                                note: span.note,
+                                iteration: span.iteration,
+                            },
+                            ctx.performance_frame,
+                        )
+                    {
+                        return;
+                    }
+                    let voice = match MidiReleaseVoice::from_finite_span(
+                        span.start,
+                        span.gate_end,
+                        span.end,
+                        if ctx.keep_current_source {
+                            sampler
+                        } else {
+                            sampler.detach(&self.analytic_continuations)
+                        },
+                        ctx.source_frame,
+                        ctx.performance_frame,
+                    ) {
+                        Ok(voice) => voice,
+                        Err(_) => {
+                            failure = Some(SessionPlaybackError::ArithmeticOverflow);
+                            return;
+                        }
+                    };
+                    if let Some(voice) = voice {
+                        let Some(route) = self.route_state.routes.get(ctx.index) else {
+                            failure = Some(SessionPlaybackError::UnknownTrack);
+                            return;
+                        };
+                        let clip_gain = match super::clip_gain::arrangement(
+                            track,
+                            self.revision.session().timing(),
+                            span.clip,
+                            ctx.source_frame,
+                        ) {
+                            Ok((gain, _)) => gain,
+                            Err(error) => {
+                                failure = Some(error);
                                 return;
                             }
-                            let voice = match MidiReleaseVoice::from_finite_span(
-                                span.start,
-                                span.gate_end,
-                                span.end,
-                                if keep_current_source {
-                                    sampler
-                                } else {
-                                    sampler.detach(&self.analytic_continuations)
-                                },
-                                source_frame,
-                                performance_frame,
-                            ) {
-                                Ok(voice) => voice,
-                                Err(_) => {
-                                    failure = Some(SessionPlaybackError::ArithmeticOverflow);
-                                    return;
-                                }
-                            };
-                            if let Some(voice) = voice {
-                                let Some(route) = self.routes.get(index) else {
-                                    failure = Some(SessionPlaybackError::UnknownTrack);
-                                    return;
-                                };
-                                let clip_gain = match super::clip_gain::arrangement(
-                                    track,
-                                    self.revision.session().timing(),
-                                    span.clip,
-                                    source_frame,
-                                ) {
-                                    Ok((gain, _)) => gain,
+                        };
+                        if let Err(error) = append_release(
+                            &mut self.scratch.releases,
+                            self.route_state.release_capacity,
+                            &mut next_order,
+                            ReleaseEntry {
+                                source_origin: ctx.source_origin,
+                                timeline: ReleaseTimeline::Arrangement,
+                                monitor_offset: 0,
+                                location: match ReleaseLocation::new(ctx.audio_index, None) {
+                                    Ok(location) => location,
                                     Err(error) => {
                                         failure = Some(error);
                                         return;
                                     }
-                                };
-                                if let Err(error) = append_release(
-                                    &mut self.release_scratch,
-                                    self.release_capacity,
-                                    &mut next_order,
-                                    ReleaseEntry {
-                                        source_origin,
-                                        timeline: ReleaseTimeline::Arrangement,
-                                        monitor_offset: 0,
-                                        location: match ReleaseLocation::new(audio_index, None) {
-                                            Ok(location) => location,
-                                            Err(error) => {
-                                                failure = Some(error);
-                                                return;
-                                            }
-                                        },
-                                        track_id: route.id,
-                                        order: 0,
-                                        mix: gain_recording::effective_mix(
-                                            audio_track,
-                                            source_frame,
-                                            self.revision.gain_recording_track(),
-                                            self.live_gain.audible(),
-                                        ),
-                                        continuation: keep_current_source.then_some(
-                                            SessionContinuation {
-                                                key: ContinuationKey {
-                                                    clip: span.clip,
-                                                    note: span.note,
-                                                    iteration: span.iteration,
-                                                },
-                                                onset_beat: span.onset_beat,
-                                                gate_end_beat: span.gate_end_beat,
-                                                pitch: span.pitch,
-                                                channel: span.channel,
-                                                velocity: span.velocity,
-                                            },
-                                        ),
-                                        inline_tuning_owned: false,
-                                        clip_gain,
-                                        voice,
-                                    },
-                                ) {
-                                    failure = Some(error);
-                                }
-                            }
-                        },
-                    )
-                    .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
-                self.release_order_scratch = next_order;
-                if let Some(error) = failure {
-                    return Err(error);
-                }
-            }
-            RouteOwner::Session { clip, origin, .. } => {
-                // A prior handoff may have copied active held voices into the
-                // shared release bank. Cut those copies in-place in scratch
-                // before querying the current template so they are neither
-                // left ringing nor captured twice.
-                for entry in &mut self.release_scratch {
-                    if entry.track_id != self.routes[index].id || entry.continuation.is_none() {
-                        continue;
-                    }
-                    entry.voice = entry
-                        .voice
-                        .reconcile_at(performance_frame, None)
-                        .map_err(|_| SessionPlaybackError::ArithmeticOverflow)?
-                        .ok_or(SessionPlaybackError::ArithmeticOverflow)?;
-                    if !keep_current_source {
-                        entry.voice.detach(&self.analytic_continuations);
-                    }
-                    if !keep_current_source {
-                        entry.continuation = None;
-                    }
-                }
-                let prepared = crate::session_inventory::EffectiveSessionMidi::new(
-                    self.revision.session(),
-                    self.midi_admission.as_ref(),
-                )
-                .midi_clip_for_track(clip, self.routes[index].id)
-                .ok_or(SessionPlaybackError::UnknownClip)?;
-                if prepared.track != self.routes[index].id {
-                    return Err(SessionPlaybackError::ClipTrackMismatch);
-                }
-                let end = performance_frame
-                    .checked_add(1)
-                    .ok_or(SessionPlaybackError::ArithmeticOverflow)?;
-                let timing =
-                    timing_view_for(self.revision.session(), self.periodic_tempo(), self.anchor);
-                let template = prepared.instrument_template();
-                if let Some(floor) = self.historical_floor_for(index) {
-                    template
-                        .query_after_onset_with_origin_and_note_chase(
-                            origin,
-                            &timing,
-                            (performance_frame, end),
-                            &mut self.spans,
-                            floor,
-                            owner.note_chase(),
-                        )
-                        .map_err(SessionPlaybackError::Midi)?;
-                } else {
-                    template
-                        .query_with_origin_and_note_chase(
-                            origin,
-                            &timing,
-                            (performance_frame, end),
-                            &mut self.spans,
-                            owner.note_chase(),
-                        )
-                        .map_err(SessionPlaybackError::Midi)?;
-                }
-                for span in self.spans.spans() {
-                    if is_suppressed_in(
-                        &self.suppression_scratch,
-                        self.routes[index].id,
-                        ContinuationKey {
-                            clip: span.clip,
-                            note: span.note,
-                            iteration: span.iteration,
-                        },
-                        performance_frame,
-                    ) {
-                        continue;
-                    }
-                    if span.start_frame >= performance_frame {
-                        continue;
-                    }
-                    if let Some(mut voice) = span
-                        .release_at(performance_frame, template)
-                        .map_err(|_| SessionPlaybackError::ArithmeticOverflow)?
-                    {
-                        if !keep_current_source {
-                            voice.detach(&self.analytic_continuations);
-                        }
-                        let route = self
-                            .routes
-                            .get(index)
-                            .ok_or(SessionPlaybackError::UnknownTrack)?;
-                        let mix = gain_recording::effective_mix(
-                            audio_track,
-                            source_frame,
-                            self.revision.gain_recording_track(),
-                            self.live_gain.audible(),
-                        );
-                        let clip_gain = super::clip_gain::at_cut(
-                            self,
-                            index,
-                            owner,
-                            span.clip,
-                            source_frame,
-                            performance_frame,
-                        )?
-                        .0;
-                        append_release(
-                            &mut self.release_scratch,
-                            self.release_capacity,
-                            &mut self.release_order_scratch,
-                            ReleaseEntry {
-                                source_origin,
-                                timeline: ReleaseTimeline::Session,
-                                monitor_offset: 0,
-                                location: ReleaseLocation::new(audio_index, None)?,
+                                },
                                 track_id: route.id,
                                 order: 0,
-                                mix,
-                                continuation: keep_current_source.then_some(SessionContinuation {
-                                    key: ContinuationKey {
-                                        clip: span.clip,
-                                        note: span.note,
-                                        iteration: span.iteration,
+                                mix: gain_recording::effective_mix(
+                                    audio_track,
+                                    ctx.source_frame,
+                                    self.revision.gain_recording_track(),
+                                    self.live_gain.audible(),
+                                ),
+                                continuation: ctx.keep_current_source.then_some(
+                                    SessionContinuation {
+                                        key: ContinuationKey {
+                                            clip: span.clip,
+                                            note: span.note,
+                                            iteration: span.iteration,
+                                        },
+                                        onset_beat: span.onset_beat,
+                                        gate_end_beat: span.gate_end_beat,
+                                        pitch: span.pitch,
+                                        channel: span.channel,
+                                        velocity: span.velocity,
                                     },
-                                    onset_beat: span.onset_beat,
-                                    gate_end_beat: span.gate_end_beat,
-                                    pitch: span.pitch,
-                                    channel: span.channel,
-                                    velocity: span.velocity,
-                                }),
+                                ),
                                 inline_tuning_owned: false,
                                 clip_gain,
                                 voice,
                             },
-                        )?;
+                        ) {
+                            failure = Some(error);
+                        }
                     }
-                }
+                },
+            )
+            .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
+        self.scratch.release_order = next_order;
+        if let Some(error) = failure {
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    fn capture_outgoing_session(
+        &mut self,
+        ctx: OutgoingCaptureContext,
+        owner: RouteOwner,
+        clip: ClipId,
+        origin: SessionMidiOrigin,
+    ) -> Result<(), SessionPlaybackError> {
+        // A prior handoff may have copied active held voices into the
+        // shared release bank. Cut those copies in-place in scratch
+        // before querying the current template so they are neither
+        // left ringing nor captured twice.
+        for entry in &mut self.scratch.releases {
+            if entry.track_id != self.route_state.routes[ctx.index].id
+                || entry.continuation.is_none()
+            {
+                continue;
             }
-            RouteOwner::SessionAudio { .. } => {}
-            RouteOwner::Silence => {}
+            entry.voice = entry
+                .voice
+                .reconcile_at(ctx.performance_frame, None)
+                .map_err(|_| SessionPlaybackError::ArithmeticOverflow)?
+                .ok_or(SessionPlaybackError::ArithmeticOverflow)?;
+            if !ctx.keep_current_source {
+                entry.voice.detach(&self.analytic_continuations);
+                entry.continuation = None;
+            }
+        }
+        let track_id = self.route_state.routes[ctx.index].id;
+        let prepared = crate::session_inventory::EffectiveSessionMidi::new(
+            self.revision.session(),
+            self.midi_admission.as_ref(),
+        )
+        .midi_clip_for_track(clip, track_id)
+        .ok_or(SessionPlaybackError::UnknownClip)?;
+        if prepared.track != track_id {
+            return Err(SessionPlaybackError::ClipTrackMismatch);
+        }
+        let end = ctx
+            .performance_frame
+            .checked_add(1)
+            .ok_or(SessionPlaybackError::ArithmeticOverflow)?;
+        let timing = timing_view_for(
+            self.revision.session(),
+            self.periodic_tempo(),
+            self.clocks.anchor,
+        );
+        let template = prepared.instrument_template();
+        if let Some(floor) = self.historical_floor_for(ctx.index) {
+            template
+                .query_after_onset_with_origin_and_note_chase(
+                    origin,
+                    &timing,
+                    (ctx.performance_frame, end),
+                    &mut self.spans,
+                    floor,
+                    owner.note_chase(),
+                )
+                .map_err(SessionPlaybackError::Midi)?;
+        } else {
+            template
+                .query_with_origin_and_note_chase(
+                    origin,
+                    &timing,
+                    (ctx.performance_frame, end),
+                    &mut self.spans,
+                    owner.note_chase(),
+                )
+                .map_err(SessionPlaybackError::Midi)?;
+        }
+        let audio_track = self
+            .revision
+            .arrangement()
+            .tracks()
+            .get(ctx.audio_index)
+            .ok_or(SessionPlaybackError::UnknownTrack)?;
+        for span in self.spans.spans() {
+            if is_suppressed_in(
+                &self.scratch.suppressions,
+                track_id,
+                ContinuationKey {
+                    clip: span.clip,
+                    note: span.note,
+                    iteration: span.iteration,
+                },
+                ctx.performance_frame,
+            ) || span.start_frame >= ctx.performance_frame
+            {
+                continue;
+            }
+            if let Some(mut voice) = span
+                .release_at(ctx.performance_frame, template)
+                .map_err(|_| SessionPlaybackError::ArithmeticOverflow)?
+            {
+                if !ctx.keep_current_source {
+                    voice.detach(&self.analytic_continuations);
+                }
+                let route = self
+                    .route_state
+                    .routes
+                    .get(ctx.index)
+                    .ok_or(SessionPlaybackError::UnknownTrack)?;
+                let mix = gain_recording::effective_mix(
+                    audio_track,
+                    ctx.source_frame,
+                    self.revision.gain_recording_track(),
+                    self.live_gain.audible(),
+                );
+                let clip_gain = super::clip_gain::at_cut(
+                    self,
+                    ctx.index,
+                    owner,
+                    span.clip,
+                    ctx.source_frame,
+                    ctx.performance_frame,
+                )?
+                .0;
+                append_release(
+                    &mut self.scratch.releases,
+                    self.route_state.release_capacity,
+                    &mut self.scratch.release_order,
+                    ReleaseEntry {
+                        source_origin: ctx.source_origin,
+                        timeline: ReleaseTimeline::Session,
+                        monitor_offset: 0,
+                        location: ReleaseLocation::new(ctx.audio_index, None)?,
+                        track_id: route.id,
+                        order: 0,
+                        mix,
+                        continuation: ctx.keep_current_source.then_some(SessionContinuation {
+                            key: ContinuationKey {
+                                clip: span.clip,
+                                note: span.note,
+                                iteration: span.iteration,
+                            },
+                            onset_beat: span.onset_beat,
+                            gate_end_beat: span.gate_end_beat,
+                            pitch: span.pitch,
+                            channel: span.channel,
+                            velocity: span.velocity,
+                        }),
+                        inline_tuning_owned: false,
+                        clip_gain,
+                        voice,
+                    },
+                )?;
+            }
         }
         Ok(())
     }
@@ -1514,7 +1667,7 @@ impl SessionPlayback {
                     self.revision.session(),
                     self.midi_admission.as_ref(),
                 )
-                .midi_clip_for_track(clip, self.routes[index].id)
+                .midi_clip_for_track(clip, self.route_state.routes[index].id)
                 .map_or(0, |prepared| prepared.work().active_voices)
             }
             RouteOwner::SessionAudio { .. } => 0,
@@ -1542,7 +1695,7 @@ impl SessionPlayback {
                     0
                 };
                 let audio = routes.get(index).map_or(0, |route| {
-                    audio_release::charged(route, self.performance_frame)
+                    audio_release::charged(route, self.clocks.performance_frame)
                 });
                 sum.checked_add(pending)
                     .and_then(|sum| sum.checked_add(audio))
@@ -1551,7 +1704,7 @@ impl SessionPlayback {
         if release_count
             .checked_add(reserved)
             .ok_or(SessionPlaybackError::ArithmeticOverflow)?
-            > self.release_capacity
+            > self.route_state.release_capacity
         {
             return Err(SessionPlaybackError::ReleaseBankFull);
         }

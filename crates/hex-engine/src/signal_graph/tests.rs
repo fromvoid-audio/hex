@@ -1162,10 +1162,12 @@ fn printed_audio_bypasses_source_chain_and_aligns_before_fader() {
                         0,
                         track,
                         &mut chain,
-                        audio,
-                        generator,
-                        frame - start,
-                        false,
+                        TrackFrameInput {
+                            audio,
+                            generator,
+                            offset: frame - start,
+                            metered: false,
+                        },
                         &mut None,
                     )
                     .unwrap();

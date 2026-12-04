@@ -105,10 +105,10 @@ fn playback() -> SessionPlayback {
     playback
 }
 fn seed(playback: &mut SessionPlayback, slot: usize, entries: usize, bounds: &[u64]) {
-    playback.tail_groups[slot] = Some(chain(entries, bounds));
-    playback.tail_output_active[slot] = true;
-    playback.tail_suffix_starts[slot] = 0;
-    playback.tail_mixes[slot] = crate::PreparedTrackMix::identity();
+    playback.tails.groups[slot] = Some(chain(entries, bounds));
+    playback.tails.output_active[slot] = true;
+    playback.tails.suffix_starts[slot] = 0;
+    playback.tails.mixes[slot] = crate::PreparedTrackMix::identity();
     playback.refresh_detached_tail_group_limit();
 }
 
@@ -139,7 +139,7 @@ fn finite_tail_horizon_and_overflow_refuse_without_moving_live_owners() {
         let result = candidate.try_inherit_state_from(&mut previous);
         if accepted {
             assert!(result.is_ok());
-            assert!(previous.tail_groups[0].is_none());
+            assert!(previous.tails.groups[0].is_none());
             let mut expected = [[0.0; 2]; 17];
             let mut actual = expected;
             reference.render(&mut expected).unwrap();
@@ -147,8 +147,8 @@ fn finite_tail_horizon_and_overflow_refuse_without_moving_live_owners() {
             assert_eq!(actual, expected);
         } else {
             assert_eq!(result, Err(error));
-            assert!(previous.tail_groups[0].is_some());
-            assert!(candidate.tail_groups[0].is_none());
+            assert!(previous.tails.groups[0].is_some());
+            assert!(candidate.tails.groups[0].is_none());
             let mut expected = [[0.0; 2]; 17];
             let mut actual = expected;
             reference.render(&mut expected).unwrap();
@@ -183,8 +183,8 @@ fn retained_entry_work_cap_counts_memoryless_entries_and_is_retryable() {
         );
         if extra {
             assert_eq!(preview, Err(SessionPlaybackError::ReleaseBankFull));
-            assert_eq!(previous.tail_groups.iter().flatten().count(), 65);
-            assert!(candidate.tail_groups.iter().all(Option::is_none));
+            assert_eq!(previous.tails.groups.iter().flatten().count(), 65);
+            assert!(candidate.tails.groups.iter().all(Option::is_none));
         } else {
             assert!(preview.is_ok());
         }
@@ -194,13 +194,13 @@ fn retained_entry_work_cap_counts_memoryless_entries_and_is_retryable() {
         reference.render(&mut expected).unwrap();
         if extra {
             assert_eq!(result, Err(SessionPlaybackError::ReleaseBankFull));
-            assert_eq!(previous.tail_groups.iter().flatten().count(), 65);
-            assert!(candidate.tail_groups.iter().all(Option::is_none));
+            assert_eq!(previous.tails.groups.iter().flatten().count(), 65);
+            assert!(candidate.tails.groups.iter().all(Option::is_none));
             previous.render(&mut actual).unwrap();
             assert_eq!(actual, expected);
             let mut drain = [[0.0; 2]; 2];
             previous.render(&mut drain).unwrap();
-            assert!(previous.tail_output_active.iter().all(|active| !active));
+            assert!(previous.tails.output_active.iter().all(|active| !active));
             assert!(
                 candidate
                     .preview_stream_handoff_with_scope(
@@ -215,7 +215,7 @@ fn retained_entry_work_cap_counts_memoryless_entries_and_is_retryable() {
             assert!(candidate.try_inherit_state_from(&mut previous).is_ok());
         } else {
             assert!(result.is_ok());
-            assert_eq!(candidate.tail_groups.iter().flatten().count(), 64);
+            assert_eq!(candidate.tails.groups.iter().flatten().count(), 64);
             candidate.render(&mut actual).unwrap();
             assert_eq!(actual, expected);
         }

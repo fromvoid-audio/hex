@@ -35,7 +35,6 @@ impl<'a, 'definitions> AudioCandidateEffects<'a, 'definitions> {
     }
 
     /// Compile the same editor revision using verified original/pitch metadata.
-    #[allow(clippy::too_many_arguments)] // Existing semantic source compiler inputs.
     pub fn prepare_semantic_streamed_revision(
         &self,
         project: &Project,
@@ -344,7 +343,6 @@ impl<'a, 'definitions> AudioCandidateEffects<'a, 'definitions> {
         Ok(quote)
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub fn prepare_with_native_parameter_input(
         &self,
         destination: &mut AudioCandidatePreparation,

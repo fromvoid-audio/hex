@@ -505,7 +505,6 @@ impl StreamPlayback<'_> {
     }
     /// Borrow admitted foreign endpoints while dispatching eligible independent
     /// native waves through `wave`.
-    #[allow(clippy::too_many_arguments)]
     pub fn render_with_foreign_processors_and_wave(
         &mut self,
         output: &mut [crate::Frame],
@@ -533,7 +532,6 @@ impl StreamPlayback<'_> {
     ) -> Result<(), Invalid> {
         self.render_with_pages_and_signal_observers_and_wave(output, pages, observer, project, None)
     }
-    #[allow(clippy::too_many_arguments)]
     pub fn render_with_pages_and_signal_observers_and_wave<P: crate::MediaPages + ?Sized>(
         &mut self,
         output: &mut [crate::Frame],

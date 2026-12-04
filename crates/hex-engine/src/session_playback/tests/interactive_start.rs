@@ -690,7 +690,7 @@ fn shared_chase_and_handoff(limiter: Option<bool>, handoff_frames: &[usize]) {
                 Err(SessionPlaybackError::MutableInstrumentChase)
             );
             assert_eq!(runtime.performance_frame(), 12_000);
-            assert_eq!(runtime.interactive_start_frame, Some(12_000));
+            assert_eq!(runtime.clocks.interactive_start_frame, Some(12_000));
         }
         let expected = render_checkpoint_partitioned(&mut oracle, &[256], 12_064 + latency);
         let mut actual = render_checkpoint_partitioned(&mut runtime, &[1, 7, 193], first);
@@ -778,7 +778,7 @@ mod note_chase {
                     } else {
                         runtime
                             .apply(SessionPlaybackCommand::StopTrack {
-                                track: runtime.routes[0].id,
+                                track: runtime.route_state.routes[0].id,
                                 quantization,
                             })
                             .unwrap();
@@ -819,7 +819,7 @@ mod note_chase {
                 .unwrap();
             runtime
                 .apply(SessionPlaybackCommand::StopTrack {
-                    track: runtime.routes[0].id,
+                    track: runtime.route_state.routes[0].id,
                     quantization: LaunchQuantization::ThirtySecond,
                 })
                 .unwrap();

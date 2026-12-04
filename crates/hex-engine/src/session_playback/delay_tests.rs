@@ -224,7 +224,7 @@ fn removing_frozen_delay_releases_retained_track_return_and_main_history() {
                 .unwrap();
         next.try_inherit_state_from(&mut candidate).unwrap();
         assert!(
-            next.tail_groups.iter().any(Option::is_some)
+            next.tails.groups.iter().any(Option::is_some)
                 || next.return_effect_tails.slots().iter().any(Option::is_some)
         );
         // Even with the removed authored freeze still enabled, the host's
@@ -235,7 +235,8 @@ fn removing_frozen_delay_releases_retained_track_return_and_main_history() {
             "location {location}"
         );
         assert!(
-            next.tail_groups
+            next.tails
+                .groups
                 .iter()
                 .flatten()
                 .all(|chain| chain.committed_range_is_quiescent(0..chain.len()))
@@ -253,7 +254,7 @@ fn removing_frozen_delay_releases_retained_track_return_and_main_history() {
             SessionPlayback::new(revision(&removed, Arc::new(hex_devices::SineTable::new())))
                 .unwrap();
         clean.try_inherit_state_from(&mut next).unwrap();
-        assert!(clean.tail_groups.iter().all(Option::is_none));
+        assert!(clean.tails.groups.iter().all(Option::is_none));
         assert!(
             clean
                 .return_effect_tails

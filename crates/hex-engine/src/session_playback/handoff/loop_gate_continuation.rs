@@ -39,8 +39,8 @@ pub(super) fn plan(
     old_index: usize,
     new_index: usize,
 ) -> Option<Plan> {
-    let old_route = previous.routes.get(old_index)?;
-    let new_route = candidate.routes.get(new_index)?;
+    let old_route = previous.route_state.routes.get(old_index)?;
+    let new_route = candidate.route_state.routes.get(new_index)?;
     let old = previous.mutable_instruments.get(old_index)?.as_ref()?;
     let new = candidate.mutable_instruments.get(new_index)?.as_ref()?;
     if old_route.id != new_route.id
@@ -56,7 +56,8 @@ pub(super) fn plan(
             .revision
             .mutable_arrangement_track_matches(&candidate.revision, old_route.id)
         || previous
-            .tail_mutable_instruments
+            .tails
+            .mutable_instruments
             .iter()
             .flatten()
             .any(|tail| tail.track_id == old_route.id && !tail.committed_is_quiescent())
@@ -70,9 +71,9 @@ pub(super) fn plan(
     {
         return None;
     }
-    let frame = previous.arrangement_frame;
+    let frame = previous.clocks.arrangement_frame;
     let query_end = frame.checked_add(1)?;
-    let performance = previous.performance_frame;
+    let performance = previous.clocks.performance_frame;
     let old_loop = previous
         .loop_region()
         .filter(|region| region.enabled() && frame <= region.end())?;
@@ -92,14 +93,14 @@ pub(super) fn plan(
             continue;
         }
         if proof.signature.key().track != old_route.id
-            || proof.signature.key().loop_pass != previous.arrangement_loop_pass
+            || proof.signature.key().loop_pass != previous.clocks.arrangement_loop_pass
             || proof.onset_frame >= performance
             || proof.gate_end_frame < performance
             || proof.gain_frozen
         {
             return None;
         }
-        if previous.suppressions.iter().any(|entry| {
+        if previous.route_state.suppressions.iter().any(|entry| {
             entry.mutable_signature() == Some(proof.signature)
                 && entry.gate_cutoff_frame().is_some()
         }) {
@@ -129,7 +130,7 @@ pub(super) fn plan(
                     span.clip,
                     span.note,
                     span.iteration,
-                    previous.arrangement_loop_pass,
+                    previous.clocks.arrangement_loop_pass,
                 ),
                 span.onset_beat,
                 span.gate_end_beat,
@@ -170,7 +171,12 @@ pub(super) fn plan(
     // Matched held gates are members of the candidate's admitted future stream.
     // Only old released proofs are additional occupancy. A stealing provider
     // can reclaim their voice slots, while its proof ledger must still fit them.
-    let envelope = usize::from(*candidate.source_voice_envelopes.get(new_index)?);
+    let envelope = usize::from(
+        *candidate
+            .route_state
+            .source_voice_envelopes
+            .get(new_index)?,
+    );
     if envelope == 0 {
         return None;
     }

@@ -103,10 +103,10 @@ fn assert_late_failure(automation: bool) {
         playback.apply(SessionPlaybackCommand::Play).unwrap();
         playback.render(&mut [[0.0; 2]; 4]).unwrap();
     }
-    let before_performance = tested.performance_frame;
-    let before_routes = tested.routes.clone();
-    let before_suppressions = tested.suppressions.clone();
-    tested.arrangement_frame = u64::MAX - 300;
+    let before_performance = tested.clocks.performance_frame;
+    let before_routes = tested.route_state.routes.clone();
+    let before_suppressions = tested.route_state.suppressions.clone();
+    tested.clocks.arrangement_frame = u64::MAX - 300;
     let mut output = [[9.0; 2]; 512];
     let mut observed = 0;
     assert_eq!(
@@ -121,11 +121,11 @@ fn assert_late_failure(automation: bool) {
         "first chunk must execute before the injected late failure"
     );
     assert_eq!(output, [[0.0; 2]; 512]);
-    assert_eq!(tested.performance_frame, before_performance);
-    assert_eq!(tested.arrangement_frame, u64::MAX - 300);
-    assert_eq!(tested.routes, before_routes);
-    assert_eq!(tested.suppressions, before_suppressions);
-    tested.arrangement_frame = 4;
+    assert_eq!(tested.clocks.performance_frame, before_performance);
+    assert_eq!(tested.clocks.arrangement_frame, u64::MAX - 300);
+    assert_eq!(tested.route_state.routes, before_routes);
+    assert_eq!(tested.route_state.suppressions, before_suppressions);
+    tested.clocks.arrangement_frame = 4;
     let mut expected = [[0.0; 2]; 17];
     let mut actual = expected;
     oracle.render(&mut expected).unwrap();

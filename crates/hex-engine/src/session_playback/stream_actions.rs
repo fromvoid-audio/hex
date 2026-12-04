@@ -91,12 +91,12 @@ impl SessionPlayback {
             // may be recycled while callers still retain a move-only plan.
             runtime: self.capture_runtime,
             revision: Arc::as_ptr(&self.revision).addr(),
-            performance: self.performance_frame,
-            arrangement: self.arrangement_frame,
-            loop_pass: self.arrangement_loop_pass,
-            routes: self.route_state_generation,
-            playing: self.playing,
-            anchor: self.anchor,
+            performance: self.clocks.performance_frame,
+            arrangement: self.clocks.arrangement_frame,
+            loop_pass: self.clocks.arrangement_loop_pass,
+            routes: self.route_state.generation,
+            playing: self.clocks.playing,
+            anchor: self.clocks.anchor,
             periodic: self.periodic_tempo(),
         }
     }
@@ -123,7 +123,12 @@ impl SessionPlayback {
         let Some(track) = track else {
             return Ok(true);
         };
-        if !self.routes.iter().any(|route| route.id == track) {
+        if !self
+            .route_state
+            .routes
+            .iter()
+            .any(|route| route.id == track)
+        {
             return Err(SessionPlaybackError::UnknownTrack);
         }
         let command = match prepared.action {
@@ -222,8 +227,10 @@ impl SessionPlayback {
             .map_err(|e| Invalid(e.diagnostic_message()))?;
         let (performance, arrangement, pass, anchor) = match prepared.resolved {
             Resolved::Seek { frame, beat } => {
-                self.route_scratch.copy_from_slice(&self.routes);
-                for route in &mut self.route_scratch {
+                self.scratch
+                    .routes
+                    .copy_from_slice(&self.route_state.routes);
+                for route in &mut self.scratch.routes {
                     route.pending = None;
                     route.owner = match route.owner {
                         RouteOwner::Session { clip, .. } => RouteOwner::Session {
@@ -259,11 +266,14 @@ impl SessionPlayback {
                 let (arrangement, pass) = if moment.immediate && !prepared.playing_after_commit() {
                     // A paused command does not normalize the committed cursor.
                     // Play performs that normalization at the render frontier.
-                    (self.arrangement_frame, self.arrangement_loop_pass)
+                    (
+                        self.clocks.arrangement_frame,
+                        self.clocks.arrangement_loop_pass,
+                    )
                 } else {
                     self.project_stream_arrangement(moment.target_frame)?
                 };
-                (moment.target_frame, arrangement, pass, self.anchor)
+                (moment.target_frame, arrangement, pass, self.clocks.anchor)
             }
         };
         if prepared.playing_after_commit() {
@@ -271,13 +281,15 @@ impl SessionPlayback {
         }
         self.visit_stream_chunk_with_history(
             prepared.ordinary,
-            &self.route_scratch,
-            performance,
-            arrangement,
-            self.route_state_generation,
-            pass,
-            prepared.playing_after_commit(),
-            maximum_frames,
+            super::stream_demand::StreamChunkQuery {
+                routes: &self.scratch.routes,
+                performance_frame: performance,
+                arrangement_frame: arrangement,
+                route_generation: self.route_state.generation,
+                loop_pass: pass,
+                playing: prepared.playing_after_commit(),
+                maximum_frames,
+            },
             visit,
             if matches!(&prepared.resolved, Resolved::Seek { .. }) {
                 super::stream_demand::ScalarOriginHistory::Empty
@@ -291,18 +303,19 @@ impl SessionPlayback {
         performance: u64,
     ) -> Result<(u64, u64), Invalid> {
         let delta = performance
-            .checked_sub(self.performance_frame)
+            .checked_sub(self.clocks.performance_frame)
             .ok_or(Invalid("stream projection precedes current clock"))?;
         let frame = self
+            .clocks
             .arrangement_frame
             .checked_add(delta)
             .ok_or(Invalid("stream projection overflow"))?;
         match self.active_loop_region() {
             Some(region) => {
-                render::normalize_loop_cursor(frame, region, self.arrangement_loop_pass)
+                render::normalize_loop_cursor(frame, region, self.clocks.arrangement_loop_pass)
                     .map_err(|e| Invalid(e.diagnostic_message()))
             }
-            None => Ok((frame, self.arrangement_loop_pass)),
+            None => Ok((frame, self.clocks.arrangement_loop_pass)),
         }
     }
     fn project_due_stream_routes(
@@ -310,8 +323,8 @@ impl SessionPlayback {
         performance: u64,
         anchor: Option<SessionClockAnchor>,
     ) -> Result<(), Invalid> {
-        for index in 0..self.route_scratch.len() {
-            let Some(pending) = self.route_scratch[index]
+        for index in 0..self.scratch.routes.len() {
+            let Some(pending) = self.scratch.routes[index]
                 .pending
                 .filter(|pending| pending.frame <= performance)
             else {
@@ -325,16 +338,16 @@ impl SessionPlayback {
             } else {
                 pending.beat
             };
-            let previous = self.route_scratch[index].owner;
-            self.route_scratch[index].owner = self
+            let previous = self.scratch.routes[index].owner;
+            self.scratch.routes[index].owner = self
                 .owner_for_target(pending.target, beat, pending.frame, pending.note_chase)
                 .map_err(|e| Invalid(e.diagnostic_message()))?;
-            self.route_scratch[index].pending = None;
+            self.scratch.routes[index].pending = None;
             let fade = self.audio_release_fade();
             // Other tracks may have transitioned before the requested frontier;
             // their releases start at their own due frames, not at this visit.
             super::audio_release::begin(
-                &mut self.route_scratch[index],
+                &mut self.scratch.routes[index],
                 previous,
                 pending.frame,
                 fade,
@@ -374,10 +387,11 @@ impl SessionPlayback {
             return Err(Error::Unsupported);
         }
         let frames = maximum_frames.min(256);
-        if frames == 0 || !playing.unwrap_or(self.playing) {
+        if frames == 0 || !playing.unwrap_or(self.clocks.playing) {
             return Ok(0);
         }
         let start = self
+            .clocks
             .performance_frame
             .checked_add(start_offset)
             .filter(|start| start.checked_add(frames as u64).is_some())
@@ -388,8 +402,10 @@ impl SessionPlayback {
             let (arrangement, pass) = self
                 .project_stream_arrangement(performance)
                 .map_err(Error::Projection)?;
-            self.route_scratch.copy_from_slice(&self.routes);
-            self.project_due_stream_routes(performance, self.anchor)
+            self.scratch
+                .routes
+                .copy_from_slice(&self.route_state.routes);
+            self.project_due_stream_routes(performance, self.clocks.anchor)
                 .map_err(Error::Projection)?;
             let visitor_failed = std::cell::Cell::new(false);
             let mut checked_visit =
@@ -397,13 +413,15 @@ impl SessionPlayback {
             let window = self
                 .visit_stream_chunk_in_scope(
                     ordinary,
-                    &self.route_scratch,
-                    performance,
-                    arrangement,
-                    self.route_state_generation,
-                    pass,
-                    true,
-                    frames - offset,
+                    super::stream_demand::StreamChunkQuery {
+                        routes: &self.scratch.routes,
+                        performance_frame: performance,
+                        arrangement_frame: arrangement,
+                        route_generation: self.route_state.generation,
+                        loop_pass: pass,
+                        playing: true,
+                        maximum_frames: frames - offset,
+                    },
                     &mut checked_visit,
                 )
                 .map_err(|error| {
@@ -442,6 +460,7 @@ impl SessionPlayback {
     ) -> Result<StreamChunkWindow, Invalid> {
         if (!ordinary && !self.supports_closed_stream_demand())
             || !self
+                .route_state
                 .routes
                 .iter()
                 .any(|route| route.pending.is_some_and(|pending| pending.frame == due))
@@ -449,17 +468,21 @@ impl SessionPlayback {
             return Err(Invalid("stream scheduled boundary differs"));
         }
         let (arrangement, pass) = self.project_stream_arrangement(due)?;
-        self.route_scratch.copy_from_slice(&self.routes);
-        self.project_due_stream_routes(due, self.anchor)?;
+        self.scratch
+            .routes
+            .copy_from_slice(&self.route_state.routes);
+        self.project_due_stream_routes(due, self.clocks.anchor)?;
         self.visit_stream_chunk_in_scope(
             ordinary,
-            &self.route_scratch,
-            due,
-            arrangement,
-            self.route_state_generation,
-            pass,
-            self.playing,
-            maximum_frames,
+            super::stream_demand::StreamChunkQuery {
+                routes: &self.scratch.routes,
+                performance_frame: due,
+                arrangement_frame: arrangement,
+                route_generation: self.route_state.generation,
+                loop_pass: pass,
+                playing: self.clocks.playing,
+                maximum_frames,
+            },
             visit,
         )
     }

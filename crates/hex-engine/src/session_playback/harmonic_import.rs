@@ -36,7 +36,7 @@ impl Import {
                 .get(usize::from(self.context))
                 .copied()
                 .flatten(),
-            performance_frame: previous.performance_frame,
+            performance_frame: previous.clocks.performance_frame,
             voices: &self.voices[..self.len],
         })
     }
@@ -65,12 +65,12 @@ impl Import {
         if start >= cut
             || end <= cut
             || (honor_suppression
-                && previous.suppressions.iter().any(|entry| {
+                && previous.route_state.suppressions.iter().any(|entry| {
                     entry.track == route.id
                         && entry.clip == clip
                         && entry.note == note
                         && entry.iteration == iteration
-                        && entry.until_frame > previous.performance_frame
+                        && entry.until_frame > previous.clocks.performance_frame
                 }))
         {
             return Ok(());
@@ -108,17 +108,20 @@ impl Import {
         };
         let gate_end_frame = if gate >= cut {
             previous
+                .clocks
                 .performance_frame
                 .checked_add(gate - cut)
                 .ok_or(SessionPlaybackError::ArithmeticOverflow)?
         } else {
-            previous.performance_frame.saturating_sub(cut - gate)
+            previous.clocks.performance_frame.saturating_sub(cut - gate)
         };
         let quiet_deadline_frame = previous
+            .clocks
             .performance_frame
             .checked_add(end - cut)
             .ok_or(SessionPlaybackError::ArithmeticOverflow)?;
         let index = previous
+            .route_state
             .routes
             .iter()
             .position(|r| r.id == route.id)
@@ -130,8 +133,8 @@ impl Import {
                 index,
                 route.owner,
                 clip,
-                previous.arrangement_frame,
-                previous.performance_frame,
+                previous.clocks.arrangement_frame,
+                previous.clocks.performance_frame,
             )?,
         };
         self.occurrences[self.len] = Some(MutableOccurrence {
@@ -144,7 +147,7 @@ impl Import {
                 velocity,
             ),
             id,
-            onset_frame: previous.performance_frame.saturating_sub(age),
+            onset_frame: previous.clocks.performance_frame.saturating_sub(age),
             gate_end_frame,
             quiet_deadline_frame,
             release_origin: None,
@@ -165,7 +168,7 @@ pub(super) fn at_cut(
 ) -> Result<Import, SessionPlaybackError> {
     let context = previous
         .revision
-        .analytic_context_for_track(previous.routes[index].id)
+        .analytic_context_for_track(previous.route_state.routes[index].id)
         .ok_or(SessionPlaybackError::SharedAnalyticContext)?;
     let mut out = Import {
         context,
@@ -193,6 +196,7 @@ pub(super) fn at_cut(
     if let Some(keyboard) = previous.computer_keyboard.as_ref().filter(|keyboard| {
         keyboard.has_active_analytic_source_voices()
             && previous
+                .route_state
                 .routes
                 .iter()
                 .position(|route| route.id == keyboard.track())
@@ -230,8 +234,8 @@ fn append_track(
     index: usize,
     spans: &mut MidiSpanBuffer,
 ) -> Result<(), SessionPlaybackError> {
-    let route = effective_midi_route(&previous.revision, &previous.routes, index)?;
-    if previous.playing {
+    let route = effective_midi_route(&previous.revision, &previous.route_state.routes, index)?;
+    if previous.clocks.playing {
         match route.owner {
             RouteOwner::Arrangement => {
                 let track = previous
@@ -240,7 +244,7 @@ fn append_track(
                     .tracks()
                     .get(index)
                     .ok_or(SessionPlaybackError::UnknownTrack)?;
-                let cut = previous.arrangement_frame;
+                let cut = previous.clocks.arrangement_frame;
                 let old_floor = previous.interactive_note_onset_floor();
                 let mut failure = None;
                 track
@@ -254,7 +258,7 @@ fn append_track(
                         {
                             return;
                         }
-                        if previous.arrangement_loop_pass > 0
+                        if previous.clocks.arrangement_loop_pass > 0
                             && previous.loop_region().is_some_and(|region| {
                                 region.enabled()
                                     && span.start < region.start()
@@ -267,12 +271,12 @@ fn append_track(
                             .push(
                                 previous,
                                 route,
-                                previous.arrangement_loop_pass,
+                                previous.clocks.arrangement_loop_pass,
                                 sampler,
                                 span.start,
                                 span.gate_end,
                                 span.end,
-                                previous.arrangement_frame,
+                                previous.clocks.arrangement_frame,
                                 span.clip,
                                 span.note,
                                 span.iteration,
@@ -304,9 +308,9 @@ fn append_track(
                 let clock = timing_view_for(
                     previous.revision.session(),
                     previous.periodic_tempo(),
-                    previous.anchor,
+                    previous.clocks.anchor,
                 );
-                let frame = previous.performance_frame;
+                let frame = previous.clocks.performance_frame;
                 let end = frame
                     .checked_add(1)
                     .ok_or(SessionPlaybackError::ArithmeticOverflow)?;
@@ -366,7 +370,7 @@ fn append_track(
     }
     // Current-owner bridges have already been suppressed in the route query.
     // Import them once; detached historical generations keep their original law.
-    for entry in &previous.releases {
+    for entry in &previous.route_state.releases {
         if entry.track_id != route.id || !imports_release(previous, index, entry) {
             continue;
         }
@@ -380,7 +384,7 @@ fn append_track(
             previous,
             route,
             match route.owner {
-                RouteOwner::Arrangement => previous.arrangement_loop_pass,
+                RouteOwner::Arrangement => previous.clocks.arrangement_loop_pass,
                 _ if previous.revision.source_routing().source(index).is_some() => {
                     route.current_incarnation
                 }
@@ -390,7 +394,7 @@ fn append_track(
             entry.voice.start_frame(),
             entry.voice.gate_end_frame(),
             entry.voice.end_frame(),
-            entry.sample_frame(previous.performance_frame)?,
+            entry.sample_frame(previous.clocks.performance_frame)?,
             c.key.clip,
             c.key.note,
             c.key.iteration,
@@ -411,7 +415,7 @@ pub(super) fn imports_release(
     entry: &ReleaseEntry,
 ) -> bool {
     let routing = previous.revision.source_routing();
-    let belongs = entry.track_id == previous.routes[index].id
+    let belongs = entry.track_id == previous.route_state.routes[index].id
         || (routing.is_shared(index)
             && entry
                 .source_origin
@@ -424,7 +428,7 @@ pub(super) fn imports_release(
                 .revision
                 .analytic_context_for_track(entry.track_id)
                 .map(crate::midi_note_bank::SharedContextRef::Revision)
-        && entry.end_frame() > previous.performance_frame
+        && entry.end_frame() > previous.clocks.performance_frame
 }
 
 #[inline(never)]

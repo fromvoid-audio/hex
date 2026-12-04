@@ -550,7 +550,7 @@ fn same_revision_session_release_enters_at_the_instrument_gap() {
     let project = legacy_project_from_snapshot(snapshot).unwrap();
     let mut playback = SessionPlayback::new(revision(&project, table)).unwrap();
     let clip = playback.revision.session().midi_clips()[0].id;
-    let track = playback.routes[0].id;
+    let track = playback.route_state.routes[0].id;
     playback
         .apply(SessionPlaybackCommand::LaunchClip {
             clip,
@@ -704,8 +704,8 @@ fn outgoing_arrangement_release_keeps_the_old_stateful_suffix() {
                 .instrument_config_matches(&next.revision.arrangement().tracks()[0])
         );
         next.try_inherit_state_from(&mut previous).unwrap();
-        assert!(next.releases.iter().any(|entry| {
-            entry.track_id == next.routes[0].id && entry.location.tail_group().is_some()
+        assert!(next.route_state.releases.iter().any(|entry| {
+            entry.track_id == next.route_state.routes[0].id && entry.location.tail_group().is_some()
         }));
         let mut tail = [[0.0; 2]; 64];
         next.render(&mut tail).unwrap();
@@ -752,6 +752,7 @@ fn outgoing_arrangement_release_keeps_the_old_stateful_suffix() {
     let mut detached = ordinary_mutable_playback(&detached_project, &registry);
     detached.try_inherit_state_from(&mut fading).unwrap();
     let release = detached
+        .route_state
         .releases
         .iter()
         .find(|entry| {
@@ -843,11 +844,11 @@ fn detached_arrangement_effect_suffix_renders_after_its_source_ends() {
         let mut current = SessionPlayback::new(candidate).unwrap();
         current.try_inherit_state_from(&mut previous).unwrap();
         assert_eq!(
-            current.tail_groups.iter().flatten().count(),
+            current.tails.groups.iter().flatten().count(),
             usize::from(detached)
         );
         if detached {
-            assert!(current.tail_output_active[0]);
+            assert!(current.tails.output_active[0]);
         }
         let mut output = [[0.0; 2]; 256];
         current.render(&mut output).unwrap();
@@ -913,7 +914,7 @@ fn detached_arrangement_effect_suffix_renders_after_its_source_ends() {
     assert!(during.iter().flatten().any(|sample| sample.abs() > 1e-6));
     let mut after = SessionPlayback::new(prepare(&detached)).unwrap();
     after.try_inherit_state_from(&mut fading).unwrap();
-    assert!(after.tail_output_active[0]);
+    assert!(after.tails.output_active[0]);
     let mut tail = [[0.0; 2]; 64];
     after.render(&mut tail).unwrap();
     let boundary_gain = 1.0 - 64.0 / 240.0;
@@ -1003,7 +1004,7 @@ fn eq8_parameter_edits_inherit_arrangement_effect_history_without_retaining_old_
         let mut candidate =
             SessionPlayback::new(revision(&candidate_project, Arc::clone(&table))).unwrap();
         candidate.try_inherit_state_from(&mut old).unwrap();
-        assert_eq!(candidate.tail_groups.iter().flatten().count(), 0);
+        assert_eq!(candidate.tails.groups.iter().flatten().count(), 0);
         assert!(!candidate.device_chains[0].committed_range_is_quiescent(0..1));
         let prepared = hex_devices::eq8::EQ8_DEFINITION
             .prepare_runtime_factory(
@@ -1101,7 +1102,7 @@ fn removing_track_keeps_its_unquiescent_arrangement_effect_suffix() {
         Arc::new(PreparedRevision::prepare(editor.project(), &media, table, None).unwrap());
     let mut candidate = SessionPlayback::new(candidate_revision).unwrap();
     candidate.try_inherit_state_from(&mut previous).unwrap();
-    assert_eq!(candidate.tail_groups.iter().flatten().count(), 1);
+    assert_eq!(candidate.tails.groups.iter().flatten().count(), 1);
     let mut actual = [[0.0; 2]; 256];
     candidate.render(&mut actual).unwrap();
     assert_eq!(actual, expected);
@@ -1230,7 +1231,7 @@ fn utility_mute_handoff_ramps_warmed_filter_and_keeps_its_history() {
             output, [[0.0; 2]; 16],
             "mute retained an audible old filter for return={on_return}, dc={dc}, bass={bass}, audition={audition}"
         );
-        assert!(muted.tail_groups.iter().all(Option::is_none));
+        assert!(muted.tails.groups.iter().all(Option::is_none));
         // The reference's source has ended, so both filters advance through
         // exactly sixteen zero-input frames. Unmute must recover that history.
         reference.render(&mut [[0.0; 2]; 16]).unwrap();
@@ -1433,7 +1434,7 @@ fn active_tail_group_moves_with_its_unquiescent_suffix_across_revision() {
     );
     let mut first = SessionPlayback::new(revision(&changed, Arc::clone(&table))).unwrap();
     first.try_inherit_state_from(&mut previous).unwrap();
-    assert_eq!(first.tail_groups.iter().flatten().count(), 1);
+    assert_eq!(first.tails.groups.iter().flatten().count(), 1);
 
     // This suffix is still producing residual output, so the next candidate
     // must inherit its group and continue advancing it. A quiescent group may
@@ -1441,10 +1442,10 @@ fn active_tail_group_moves_with_its_unquiescent_suffix_across_revision() {
     let changed_again = with_utility_filter_state(&base, true, false);
     let mut second = SessionPlayback::new(revision(&changed_again, table)).unwrap();
     second.try_inherit_state_from(&mut first).unwrap();
-    assert!(first.tail_groups[0].is_none());
-    assert_eq!(second.tail_groups[0].as_ref().unwrap().stateful_count(), 1);
-    assert_eq!(second.tail_groups.iter().flatten().count(), 1);
-    assert!(second.tail_output_active[0]);
+    assert!(first.tails.groups[0].is_none());
+    assert_eq!(second.tails.groups[0].as_ref().unwrap().stateful_count(), 1);
+    assert_eq!(second.tails.groups.iter().flatten().count(), 1);
+    assert!(second.tails.output_active[0]);
 }
 
 #[test]
@@ -1477,18 +1478,19 @@ fn full_stateful_tail_bank_refuses_before_mutating_the_live_graph() {
         active.render(&mut next_prefix).unwrap();
 
         let release = *active
+            .route_state
             .releases
             .first()
             .expect("first handoff captures a release");
         for slot in 1..SESSION_TAIL_GROUP_CAPACITY {
-            active.tail_groups[slot] = Some(hex_lattice::NativeRuntimeChain::empty());
+            active.tails.groups[slot] = Some(hex_lattice::NativeRuntimeChain::empty());
             let mut grouped = release;
             grouped.location = ReleaseLocation::new(
                 grouped.location.track_index(),
                 Some(u16::try_from(slot).unwrap()),
             )
             .unwrap();
-            active.releases.push(grouped);
+            active.route_state.releases.push(grouped);
         }
         active.refresh_detached_tail_group_limit();
         let mut current_chain_release = release;
@@ -1496,14 +1498,14 @@ fn full_stateful_tail_bank_refuses_before_mutating_the_live_graph() {
         // detached historical group copied above. Give it explicit custody.
         current_chain_release.source_origin = ReleaseSourceOrigin::capture(&active.revision, 0);
         current_chain_release.location = ReleaseLocation::new(0, None).unwrap();
-        active.releases.push(current_chain_release);
+        active.route_state.releases.push(current_chain_release);
         active
     };
 
     let mut active = make_full();
     let mut reference = make_full();
     assert_eq!(
-        active.tail_groups.iter().flatten().count(),
+        active.tails.groups.iter().flatten().count(),
         SESSION_TAIL_GROUP_CAPACITY
     );
     let next_project = with_utility_filter_state(&base, true, false);
@@ -1513,7 +1515,7 @@ fn full_stateful_tail_bank_refuses_before_mutating_the_live_graph() {
         Err(SessionPlaybackError::ReleaseBankFull)
     );
     assert_eq!(
-        active.tail_groups.iter().flatten().count(),
+        active.tails.groups.iter().flatten().count(),
         SESSION_TAIL_GROUP_CAPACITY
     );
     assert_eq!(active.device_chains[0].stateful_count(), 1);
@@ -1672,41 +1674,50 @@ fn session_render_failure_after_stateful_prefix_rolls_back_filter_history_and_cl
     reference.render(&mut reference_prefix).unwrap();
     assert_eq!(prefix, reference_prefix);
 
-    failed.release_scratch.clear();
-    let owner = failed.routes[0].owner;
+    failed.scratch.releases.clear();
+    let owner = failed.route_state.routes[0].owner;
     failed
         .capture_outgoing(
             0,
             owner,
-            failed.arrangement_frame,
-            failed.performance_frame,
+            failed.clocks.arrangement_frame,
+            failed.clocks.performance_frame,
             None,
         )
         .unwrap();
-    assert!(!failed.release_scratch.is_empty());
-    let mut invalid_tail = failed.release_scratch[0];
+    assert!(!failed.scratch.releases.is_empty());
+    let mut invalid_tail = failed.scratch.releases[0];
     invalid_tail.location = ReleaseLocation::corrupt_detached_tail_for_test();
-    failed.release_scratch.clear();
-    failed.release_scratch.push(invalid_tail);
-    std::mem::swap(&mut failed.releases, &mut failed.release_scratch);
+    failed.scratch.releases.clear();
+    failed.scratch.releases.push(invalid_tail);
+    std::mem::swap(
+        &mut failed.route_state.releases,
+        &mut failed.scratch.releases,
+    );
 
-    let committed_frame = failed.performance_frame;
+    let committed_frame = failed.clocks.performance_frame;
     let mut refused = [[1.0; 2]; 256];
     assert_eq!(
         failed.render(&mut refused),
         Err(SessionPlaybackError::DeviceRuntime)
     );
     assert_eq!(refused, [[0.0; 2]; 256]);
-    assert_eq!(failed.performance_frame, committed_frame);
-    assert_eq!(failed.arrangement_frame, reference.arrangement_frame);
+    assert_eq!(failed.clocks.performance_frame, committed_frame);
+    assert_eq!(
+        failed.clocks.arrangement_frame,
+        reference.clocks.arrangement_frame
+    );
 
     // Remove only the deliberately corrupt release, then verify the retry has
     // the exact same processor history and clock as the untouched twin.
-    failed.releases.clear();
+    failed.route_state.releases.clear();
     let mut retry = [[0.0; 2]; 128];
     let mut expected = [[0.0; 2]; 128];
     failed.render(&mut retry).unwrap();
     reference.render(&mut expected).unwrap();
     assert_eq!(retry, expected);
-    assert_eq!(failed.performance_frame, reference.performance_frame);
+    assert_eq!(
+        failed.clocks.performance_frame,
+        reference.clocks.performance_frame
+    );
 }

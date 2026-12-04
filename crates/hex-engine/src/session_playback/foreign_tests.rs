@@ -903,14 +903,14 @@ fn foreign_late_failure_silences_whole_callback_and_revokes_instead_of_replaying
         "missing endpoint context must refuse instead of bypassing"
     );
     assert_eq!(output, [[0.0; 2]; 5]);
-    assert_eq!(runtime.performance_frame, 0);
+    assert_eq!(runtime.clocks.performance_frame, 0);
     assert!(
         runtime
             .render_with_foreign_processors(&mut output, None, None, None, &mut foreign)
             .is_err()
     );
     assert_eq!(output, [[0.0; 2]; 5]);
-    assert_eq!(runtime.performance_frame, 0);
+    assert_eq!(runtime.clocks.performance_frame, 0);
     assert_eq!(
         foreign.processed, 2,
         "actual speculative side effects are not rollbackable"
@@ -934,7 +934,7 @@ fn foreign_preflight_refusal_revokes_without_processing_any_segment() {
     let (revision, mut foreign, _) = prepared(2, false);
     let mut runtime = SessionPlayback::new(revision).unwrap();
     runtime.apply(SessionPlaybackCommand::Play).unwrap();
-    runtime.performance_frame = u64::MAX;
+    runtime.clocks.performance_frame = u64::MAX;
     let mut output = [[9.0; 2]; 5];
     assert!(
         runtime
@@ -944,7 +944,7 @@ fn foreign_preflight_refusal_revokes_without_processing_any_segment() {
     assert_eq!(output, [[0.0; 2]; 5]);
     assert_eq!(foreign.processed, 0);
     assert!(foreign.revoked && foreign.rejections > 0);
-    assert_eq!(runtime.performance_frame, u64::MAX);
+    assert_eq!(runtime.clocks.performance_frame, u64::MAX);
 }
 
 #[test]
@@ -1040,8 +1040,8 @@ fn stopped_zero_foreign_main_replacement_uses_full_handoff_and_pure_stream_previ
     let before = (
         old.capture_epoch,
         candidate.capture_epoch,
-        old.performance_frame,
-        candidate.performance_frame,
+        old.clocks.performance_frame,
+        candidate.clocks.performance_frame,
         candidate.candidate_admission_open,
     );
     let mut extents = Vec::new();
@@ -1063,18 +1063,21 @@ fn stopped_zero_foreign_main_replacement_uses_full_handoff_and_pure_stream_previ
         (
             old.capture_epoch,
             candidate.capture_epoch,
-            old.performance_frame,
-            candidate.performance_frame,
+            old.clocks.performance_frame,
+            candidate.clocks.performance_frame,
             candidate.candidate_admission_open
         ),
         before
     );
     candidate.try_inherit_state_from(&mut old).unwrap();
     assert_eq!(
-        (candidate.performance_frame, candidate.arrangement_frame),
+        (
+            candidate.clocks.performance_frame,
+            candidate.clocks.arrangement_frame
+        ),
         (0, 0)
     );
-    assert!(!candidate.playing);
+    assert!(!candidate.clocks.playing);
     assert!(!candidate.candidate_admission_open);
 }
 
@@ -1122,7 +1125,7 @@ fn completed_foreign_main_suffix_can_be_replaced_without_retaining_it() {
     );
     old.apply(SessionPlaybackCommand::Play).unwrap();
     candidate.try_inherit_state_from(&mut old).unwrap();
-    assert!(candidate.playing);
+    assert!(candidate.clocks.playing);
     assert!(
         candidate
             .return_effect_tails
@@ -1354,7 +1357,7 @@ fn verify_latency_edit_worker_clock(location: usize, reorder: bool) {
                 matches!(approval, Err(SessionPlaybackError::LatencyLayoutChanged)),
                 "location {location}, reorder {reorder}, cut {approval:?}"
             );
-            assert_eq!(donor.performance_frame, CUT as u64);
+            assert_eq!(donor.clocks.performance_frame, CUT as u64);
             donor.set_playing_at_device_insert_cut(true);
             let mut reference = SessionPlayback::new(before).unwrap();
             let mut oracle = Borrowed::new(owner, hosted.value());
@@ -1373,14 +1376,14 @@ fn verify_latency_edit_worker_clock(location: usize, reorder: bool) {
                 let mut candidate = SessionPlayback::new(after).unwrap();
                 candidate.require_continuous_insert = true;
                 candidate.try_inherit_state_live_from(&mut donor).unwrap();
-                assert_eq!(candidate.arrangement_frame, 0);
+                assert_eq!(candidate.clocks.arrangement_frame, 0);
                 assert_eq!(binding(&candidate), original_binding);
             }
             continue;
         }
         approval.unwrap_or_else(|error| panic!("location {location}: {error:?}"));
-        assert_eq!(candidate.arrangement_frame, CUT as u64);
-        assert_eq!(candidate.performance_frame, CUT as u64);
+        assert_eq!(candidate.clocks.arrangement_frame, CUT as u64);
+        assert_eq!(candidate.clocks.performance_frame, CUT as u64);
         assert_eq!(binding(&candidate), original_binding);
         candidate.set_playing_at_device_insert_cut(true);
         // Advance a separate instance with the unchanged prefix. Then start
@@ -1522,8 +1525,8 @@ fn fitting_native_removal_keeps_a_running_hosted_return_on_one_route() {
         Ok(NativeRemovalProgress::Ready)
     );
     candidate.try_inherit_state_live_from(&mut old).unwrap();
-    assert!(candidate.playing);
-    assert_eq!(candidate.performance_frame, 304);
+    assert!(candidate.clocks.playing);
+    assert_eq!(candidate.clocks.performance_frame, 304);
     let actual = render(&mut candidate, &mut endpoint, 64);
     assert_eq!(actual, render(&mut reference, &mut oracle, 64));
     assert!(actual.iter().any(|frame| *frame != [0.0; 2]));
@@ -1700,7 +1703,7 @@ fn removing_compensated_track_keeps_the_hosted_return_worker_and_its_input_clock
             Ok(NativeRemovalProgress::Ready)
         );
         candidate.try_inherit_state_live_from(&mut running).unwrap();
-        assert_eq!(candidate.performance_frame, (CUT + DRAIN) as u64);
+        assert_eq!(candidate.clocks.performance_frame, (CUT + DRAIN) as u64);
         render(&mut candidate, &mut worker, &mut pcm[DRAIN..]);
         assert_eq!(worker.0.processed, expected.len());
         assert_eq!(worker.0.rejections, 0);
@@ -1853,12 +1856,12 @@ fn verify_effect_removal(location: usize, remove_hosted: bool, paused: bool) {
                 false,
             )
             .unwrap();
-        let cursor = predecessor.arrangement_frame;
+        let cursor = predecessor.clocks.arrangement_frame;
         candidate
             .try_inherit_state_live_from(&mut predecessor)
             .unwrap();
-        assert!(!candidate.playing);
-        assert_eq!(candidate.arrangement_frame, cursor);
+        assert!(!candidate.clocks.playing);
+        assert_eq!(candidate.clocks.arrangement_frame, cursor);
         candidate.apply(SessionPlaybackCommand::Play).unwrap();
     } else {
         let mut unapproved = prepare(f.editor.project());
@@ -1867,7 +1870,7 @@ fn verify_effect_removal(location: usize, remove_hosted: bool, paused: bool) {
             unapproved.try_inherit_state_live_from(&mut predecessor),
             Err(SessionPlaybackError::DeviceInsertNeedsConfirmation)
         );
-        assert_eq!(predecessor.performance_frame, 7);
+        assert_eq!(predecessor.clocks.performance_frame, 7);
         endpoint.next_offset = 0;
         predecessor
             .render_with_foreign_processors(&mut before_cut[7..], None, None, None, &mut endpoint)
@@ -1879,7 +1882,7 @@ fn verify_effect_removal(location: usize, remove_hosted: bool, paused: bool) {
             .unwrap();
         candidate.set_playing_at_device_insert_cut(true);
     }
-    assert_eq!(candidate.performance_frame, 8);
+    assert_eq!(candidate.clocks.performance_frame, 8);
     if remove_hosted {
         let mut reference = prepare(f.editor.project());
         reference.apply(SessionPlaybackCommand::Seek(8)).unwrap();
@@ -2074,8 +2077,8 @@ fn foreign_tail_capacity_preserves_the_playing_owner(unbounded: bool) {
         let mut next =
             SessionPlayback::new(prepared_with_tail(10, false, 512, Some(epoch), unbounded).0)
                 .unwrap();
-        let previous_position = current.performance_frame;
-        let previous_tails = current.tail_groups.iter().flatten().count();
+        let previous_position = current.clocks.performance_frame;
+        let previous_tails = current.tails.groups.iter().flatten().count();
         let before = if epoch == SESSION_TAIL_GROUP_CAPACITY as u64 + 2 {
             Some(probe.frames)
         } else {
@@ -2086,15 +2089,18 @@ fn foreign_tail_capacity_preserves_the_playing_owner(unbounded: bool) {
             let before = before.unwrap();
             assert_eq!(previous_tails, SESSION_TAIL_GROUP_CAPACITY);
             assert!(matches!(result, Err(SessionPlaybackError::ReleaseBankFull)));
-            assert!(current.playing);
-            assert_eq!(current.performance_frame, previous_position);
-            assert_eq!(current.tail_groups.iter().flatten().count(), previous_tails);
-            assert!(next.tail_groups.iter().all(Option::is_none));
+            assert!(current.clocks.playing);
+            assert_eq!(current.clocks.performance_frame, previous_position);
+            assert_eq!(
+                current.tails.groups.iter().flatten().count(),
+                previous_tails
+            );
+            assert!(next.tails.groups.iter().all(Option::is_none));
             assert_eq!(probe.frames, before);
             current
                 .render_with_foreign_processors(&mut [[0.0; 2]; 1], None, None, None, &mut probe)
                 .unwrap();
-            assert_eq!(current.performance_frame, previous_position + 1);
+            assert_eq!(current.clocks.performance_frame, previous_position + 1);
             for (after, before) in probe.frames.iter().zip(before) {
                 assert_eq!(*after, before + 1);
             }
@@ -2307,7 +2313,7 @@ fn unsafe_grouped_tail_preserves_the_previous_playback() {
         reference
             .render_with_foreign_processors(&mut [[0.0; 2]; 8], None, None, None, &mut NonQuiet)
             .unwrap();
-        let old_position = old.performance_frame;
+        let old_position = old.clocks.performance_frame;
         assert_eq!(
             old.revision.arrangement().signal_graph == next.revision.arrangement().signal_graph,
             old_location == new_location
@@ -2318,8 +2324,8 @@ fn unsafe_grouped_tail_preserves_the_previous_playback() {
                 super::handoff::COMPENSATED_TAILS_CHANGED
             ))
         ));
-        assert!(old.playing);
-        assert_eq!(old.performance_frame, old_position);
+        assert!(old.clocks.playing);
+        assert_eq!(old.clocks.performance_frame, old_position);
         let mut actual = [[0.0; 2]; 24];
         let mut expected = [[0.0; 2]; 24];
         old.render_with_foreign_processors(&mut actual, None, None, None, &mut NonQuiet)
@@ -2437,7 +2443,7 @@ fn retained_foreign_track_tail_renders_on_its_original_endpoint() {
     old.render_with_foreign_processors(&mut [[0.0; 2]; 8], None, None, None, &mut probe)
         .unwrap();
     candidate.try_inherit_state_from(&mut old).unwrap();
-    assert!(candidate.tail_groups.iter().any(Option::is_some));
+    assert!(candidate.tails.groups.iter().any(Option::is_some));
     probe.calls.clear();
     let mut output = [[0.0; 2]; 8];
     candidate
@@ -2471,7 +2477,7 @@ fn retained_foreign_track_tail_renders_on_its_original_endpoint() {
     old.render_with_foreign_processors(&mut [[0.0; 2]; 8], None, None, None, &mut probe)
         .unwrap();
     candidate.try_inherit_state_from(&mut old).unwrap();
-    let previous_frame = candidate.performance_frame;
+    let previous_frame = candidate.clocks.performance_frame;
     probe.fail_tail = true;
     output.fill([9.0; 2]);
     assert!(
@@ -2480,7 +2486,7 @@ fn retained_foreign_track_tail_renders_on_its_original_endpoint() {
             .is_err()
     );
     assert_eq!(output, [[0.0; 2]; 8]);
-    assert_eq!(candidate.performance_frame, previous_frame);
+    assert_eq!(candidate.clocks.performance_frame, previous_frame);
     assert!(probe.rejected);
 }
 impl ForeignProcessors for QuietTrackEffect {
@@ -2509,8 +2515,8 @@ fn completed_foreign_track_suffix_can_be_replaced_without_losing_history() {
     active.apply(SessionPlaybackCommand::Play).unwrap();
     assert!(!active.device_chains[0].committed_range_is_quiescent(0..1));
     match next.try_inherit_state_from(&mut active) {
-        Ok(_) => assert!(next.tail_groups.iter().any(Option::is_some)),
-        Err(_) => assert!(active.playing),
+        Ok(_) => assert!(next.tails.groups.iter().any(Option::is_some)),
+        Err(_) => assert!(active.clocks.playing),
     }
     let mut old = SessionPlayback::new(prepared_with_latency(0, false, 3, Some(1)).0).unwrap();
     let mut candidate =
@@ -2531,8 +2537,8 @@ fn completed_foreign_track_suffix_can_be_replaced_without_losing_history() {
     assert!(chain.committed_range_is_quiescent(0..chain.len()));
     old.apply(SessionPlaybackCommand::Play).unwrap();
     candidate.try_inherit_state_from(&mut old).unwrap();
-    assert!(candidate.playing);
-    assert!(candidate.tail_groups.iter().all(Option::is_none));
+    assert!(candidate.clocks.playing);
+    assert!(candidate.tails.groups.iter().all(Option::is_none));
     assert_eq!(
         candidate.device_chains[0]
             .foreign_bindings()
@@ -2567,8 +2573,8 @@ fn completed_foreign_track_suffix_does_not_reuse_a_changed_endpoint() {
         super::handoff::validate_foreign_tail_sources(&candidate, &old.device_chains[0], 0),
         Err(SessionPlaybackError::ForeignTailSourceBusy)
     ));
-    assert!(old.playing);
-    assert!(!candidate.playing);
+    assert!(old.clocks.playing);
+    assert!(!candidate.clocks.playing);
 }
 
 #[test]
@@ -2652,8 +2658,8 @@ fn completed_foreign_track_does_not_discard_native_suffix_history() {
     }
     reference.try_inherit_state_from(&mut matching_old).unwrap();
     next.try_inherit_state_from(&mut old).unwrap();
-    assert!(next.playing);
-    assert!(next.tail_groups.iter().all(Option::is_none));
+    assert!(next.clocks.playing);
+    assert!(next.tails.groups.iter().all(Option::is_none));
     assert_eq!(
         next.device_chains[0]
             .foreign_bindings()
@@ -2771,12 +2777,12 @@ fn exact_foreign_continuation_keeps_track_return_and_main_tail_in_the_running_ch
         old.apply(SessionPlaybackCommand::Play).unwrap();
         old.render_with_foreign_processors(&mut [[0.0; 2]; 8], None, None, None, &mut NonQuiet)
             .unwrap();
-        let old_frame = old.performance_frame;
+        let old_frame = old.clocks.performance_frame;
         assert!(matches!(
             refused.try_inherit_state_from(&mut old),
             Err(SessionPlaybackError::ForeignTailSourceBusy)
         ));
-        assert_eq!(old.performance_frame, old_frame);
+        assert_eq!(old.clocks.performance_frame, old_frame);
         let wrong = Arc::new(state(21).unwrap());
         old.apply(SessionPlaybackCommand::Pause).unwrap();
         assert!(old.renders_no_device_chains());
@@ -2784,7 +2790,7 @@ fn exact_foreign_continuation_keeps_track_return_and_main_tail_in_the_running_ch
         old.render_with_foreign_processors(&mut silence, None, None, None, &mut NonQuiet)
             .unwrap();
         assert_eq!(silence, [[0.0; 2]; 8]);
-        assert_eq!(old.performance_frame, old_frame);
+        assert_eq!(old.clocks.performance_frame, old_frame);
         let paused_refusal = refused
             .preview_stream_handoff_with_continuation_and_report(
                 &mut old,
@@ -2820,12 +2826,12 @@ fn exact_foreign_continuation_keeps_track_return_and_main_tail_in_the_running_ch
             refused.inherit_state_planned(&mut old, None, None, false, false, Some(&wrong_proof)),
             Err(SessionPlaybackError::ForeignTailSourceBusy)
         ));
-        assert_eq!(old.performance_frame, old_frame);
+        assert_eq!(old.clocks.performance_frame, old_frame);
         assert!(matches!(
             refused.try_inherit_state_live_with_foreign_continuation_from(&mut old, &wrong_proof),
             Err(SessionPlaybackError::ForeignTailSourceBusy)
         ));
-        assert_eq!(old.performance_frame, old_frame);
+        assert_eq!(old.clocks.performance_frame, old_frame);
         let wrong_binding = hex_lattice_contract::ForeignProcessorBinding {
             epoch: binding.epoch + 1,
             ..binding
@@ -2848,7 +2854,7 @@ fn exact_foreign_continuation_keeps_track_return_and_main_tail_in_the_running_ch
             ),
             Err(SessionPlaybackError::ForeignTailSourceBusy)
         ));
-        assert_eq!(old.performance_frame, old_frame);
+        assert_eq!(old.clocks.performance_frame, old_frame);
         let proof = hex_lattice::ForeignConfigurationContinuation::new(
             identity, binding, &previous, &candidate,
         )
@@ -2863,10 +2869,10 @@ fn exact_foreign_continuation_keeps_track_return_and_main_tail_in_the_running_ch
             Some(&proof),
         )
         .unwrap();
-        assert_eq!(old.performance_frame, old_frame);
+        assert_eq!(old.clocks.performance_frame, old_frame);
         next.try_inherit_state_live_with_foreign_continuation_from(&mut old, &proof)
             .unwrap();
-        assert_eq!(next.performance_frame, old_frame);
+        assert_eq!(next.clocks.performance_frame, old_frame);
         next.render_with_foreign_processors(&mut [[0.0; 2]; 8], None, None, None, &mut NonQuiet)
             .unwrap();
         // Exercise the public ordinary playback preview and commit facades,
@@ -3332,18 +3338,19 @@ fn unbounded_foreign_tail_keeps_playing_with_its_original_endpoint_until_stop() 
         "original unbounded endpoint must contribute to output"
     );
     let active_old_endpoints: usize = next
-        .tail_groups
+        .tails
+        .groups
         .iter()
         .enumerate()
         .filter_map(|(slot, chain)| {
             let chain = chain.as_ref()?;
-            next.tail_output_active[slot].then_some((slot, chain))
+            next.tails.output_active[slot].then_some((slot, chain))
         })
         .map(|(slot, chain)| {
             chain
                 .storage_view()
                 .entries()
-                .skip(next.tail_suffix_starts[slot])
+                .skip(next.tails.suffix_starts[slot])
                 .filter(|entry| {
                     entry
                         .foreign_processor()
@@ -3361,12 +3368,13 @@ fn unbounded_foreign_tail_keeps_playing_with_its_original_endpoint_until_stop() 
         .unwrap();
     assert!(
         !reference_next
-            .tail_output_active
+            .tails
+            .output_active
             .iter()
             .any(|active| *active)
     );
     next.apply(SessionPlaybackCommand::Stop).unwrap();
-    assert!(!next.tail_output_active.iter().any(|active| *active));
+    assert!(!next.tails.output_active.iter().any(|active| *active));
 }
 
 #[test]

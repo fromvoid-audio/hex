@@ -153,6 +153,7 @@ impl MutableRuntimeCheckpointStore {
             return Err(MutableRuntimeCheckpointError::CheckpointCountExceeded);
         };
         let requested_index = playback
+            .route_state
             .routes
             .iter()
             .position(|route| route.id == track)
@@ -163,13 +164,15 @@ impl MutableRuntimeCheckpointStore {
             .receiver_index(requested_index)
             .unwrap_or(requested_index);
         let receiver = playback
+            .route_state
             .routes
             .get(route_index)
             .map(|route| route.id)
             .ok_or(MutableRuntimeCheckpointError::UnknownTrack)?;
         if self.entries.iter().any(|entry| {
             entry.as_ref().is_some_and(|entry| {
-                entry.track == receiver && entry.performance_frame == playback.performance_frame
+                entry.track == receiver
+                    && entry.performance_frame == playback.clocks.performance_frame
             })
         }) {
             return Err(MutableRuntimeCheckpointError::DuplicateCheckpoint);
@@ -217,7 +220,7 @@ impl MutableRuntimeCheckpointStore {
 
         self.entries[slot_index] = Some(Entry {
             track: receiver,
-            performance_frame: playback.performance_frame,
+            performance_frame: playback.clocks.performance_frame,
             declared_storage_bytes: charge,
             runtime: snapshot,
         });
@@ -251,6 +254,7 @@ impl MutableRuntimeCheckpointStore {
             return Err(MutableRuntimeCheckpointError::IncompatibleSampleRate);
         }
         let requested_index = playback
+            .route_state
             .routes
             .iter()
             .position(|route| route.id == track)
@@ -261,12 +265,13 @@ impl MutableRuntimeCheckpointStore {
             .receiver_index(requested_index)
             .unwrap_or(requested_index);
         let receiver = playback
+            .route_state
             .routes
             .get(route_index)
             .map(|route| route.id)
             .ok_or(MutableRuntimeCheckpointError::UnknownTrack)?;
         let Some(entry) = self.entries.iter().flatten().find(|entry| {
-            entry.track == receiver && entry.performance_frame == playback.performance_frame
+            entry.track == receiver && entry.performance_frame == playback.clocks.performance_frame
         }) else {
             return if self
                 .entries

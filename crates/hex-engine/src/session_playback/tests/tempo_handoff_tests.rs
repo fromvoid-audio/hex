@@ -20,7 +20,7 @@ fn gain_only_handoff_preserves_route_clock_and_active_audio() {
     next.try_inherit_state_from(&mut old).unwrap();
     assert_eq!(next.performance_frame(), 64);
     assert_eq!(
-        next.owner(old.routes[0].id),
+        next.owner(old.route_state.routes[0].id),
         Some(SessionPlaybackOwner::Session {
             clip: old.revision.session().midi_clips()[0].id
         })
@@ -180,7 +180,7 @@ fn live_track_gain_automation_edit_ramps_smoothly_without_step_click() {
             Arc::new(PreparedRevision::prepare(&p4, &media, Arc::clone(&table), None).unwrap());
         let mut pb4 = SessionPlayback::new(r4).unwrap();
         pb4.try_inherit_state_from(&mut pb3).unwrap();
-        assert!(!pb4.track_faders[0].active());
+        assert!(!pb4.route_state.track_faders[0].active());
     }
 }
 
@@ -208,19 +208,25 @@ fn track_gain_handoff_ramps_midi_before_summing() {
             .retained_source_configuration_matches(&next.revision, source)
     );
     next.try_inherit_state_from(&mut old).unwrap();
-    assert!(!next.releases.is_empty());
-    assert!(next.releases.iter().all(|release| {
+    assert!(!next.route_state.releases.is_empty());
+    assert!(next.route_state.releases.iter().all(|release| {
         release.location.tail_group().is_none()
             && release
                 .source_origin
                 .is_some_and(|origin| origin.follows_current_configuration)
     }));
-    assert!(next.track_faders[0].active(), "fader was not retargeted");
+    assert!(
+        next.route_state.track_faders[0].active(),
+        "fader was not retargeted"
+    );
     let mut actual = [[0.0; 2]; 256];
     let mut expected = [[0.0; 2]; 256];
     next.render(&mut actual).unwrap();
     reference.render(&mut expected).unwrap();
-    assert!(!next.track_faders[0].active(), "fader did not advance");
+    assert!(
+        !next.route_state.track_faders[0].active(),
+        "fader did not advance"
+    );
     let duration = next.revision.arrangement().sample_rate().div_ceil(200) as usize;
     for (index, (actual, reference)) in actual.iter().zip(expected).enumerate() {
         let gain_ratio = 1.0 + 0.5 * ((index + 1).min(duration) as f32 / duration as f32);
@@ -252,7 +258,7 @@ fn paused_keyboard_monitor_uses_the_track_fader_ramp() {
         ));
         runtime.render(&mut [[0.0; 2]; 128]).unwrap();
     }
-    actual.track_faders[0].retarget([0.0; 2], 48000);
+    actual.route_state.track_faders[0].retarget([0.0; 2], 48000);
     let mut output = [[0.0; 2]; 256];
     let mut expected = output;
     actual.render(&mut output).unwrap();
@@ -344,7 +350,7 @@ fn repeated_loop_occurrence_descriptor_and_pcm_survive_tempo_handoff() {
     assert!(before_cut.iter().any(|frame| frame[0] != 0.0));
 
     let mut old_spans = MidiSpanBuffer::default();
-    let origin = match old.routes[0].owner {
+    let origin = match old.route_state.routes[0].owner {
         RouteOwner::Session { origin, .. } => origin,
         _ => panic!("Session source is selected"),
     };
@@ -372,12 +378,18 @@ fn repeated_loop_occurrence_descriptor_and_pcm_survive_tempo_handoff() {
     let mut split = SessionPlayback::new(next_revision).unwrap();
     whole.try_inherit_state_from(&mut old).unwrap();
     split.try_inherit_state_from(&mut old).unwrap();
-    assert!(whole.releases.iter().any(|entry| {
+    assert!(whole.route_state.releases.iter().any(|entry| {
         entry
             .continuation
             .is_some_and(|continuation| continuation.key.iteration == 1)
     }));
-    assert!(whole.suppressions.iter().any(|entry| entry.iteration == 1));
+    assert!(
+        whole
+            .route_state
+            .suppressions
+            .iter()
+            .any(|entry| entry.iteration == 1)
+    );
 
     let mut expected = [[0.0; 2]; 256];
     let mut actual = Vec::new();
@@ -514,7 +526,7 @@ fn stopping_after_handoff_cuts_carried_held_voice_without_requerying_history() {
     let table = Arc::new(hex_devices::SineTable::new());
     let original = project(0.5, 0, 8 << 32);
     let mut old = SessionPlayback::new(revision(&original, Arc::clone(&table))).unwrap();
-    let track = old.routes[0].id;
+    let track = old.route_state.routes[0].id;
     let clip = old.revision.session().midi_clips()[0].id;
     old.apply(SessionPlaybackCommand::Play).unwrap();
     let mut first = [[0.0; 2]; 64];
@@ -542,10 +554,11 @@ fn stopping_after_handoff_cuts_carried_held_voice_without_requerying_history() {
     assert_eq!(next.owner(track), Some(SessionPlaybackOwner::Silence));
     assert_eq!(next.release_voice_count(), 2);
     assert!(
-        next.releases
+        next.route_state
+            .releases
             .iter()
             .filter(|entry| entry.continuation.is_none())
-            .any(|entry| entry.voice.gate_end_frame() == next.performance_frame)
+            .any(|entry| entry.voice.gate_end_frame() == next.clocks.performance_frame)
     );
 }
 
@@ -554,7 +567,7 @@ fn seek_after_anchored_handoff_uses_base_clock_and_resets_history() {
     let table = Arc::new(hex_devices::SineTable::new());
     let original = project(0.5, 0, 8 << 32);
     let mut old = SessionPlayback::new(revision(&original, Arc::clone(&table))).unwrap();
-    let track = old.routes[0].id;
+    let track = old.route_state.routes[0].id;
     let clip = old.revision.session().midi_clips()[0].id;
     old.apply(SessionPlaybackCommand::LaunchClip {
         clip,
@@ -568,14 +581,14 @@ fn seek_after_anchored_handoff_uses_base_clock_and_resets_history() {
     let slower = project_at_tempo(0.5, 0, 8 << 32, Tempo::new(60_000_000).unwrap());
     let mut next = SessionPlayback::new(revision(&slower, table)).unwrap();
     next.try_inherit_state_from(&mut old).unwrap();
-    assert!(next.anchor.is_some());
+    assert!(next.clocks.anchor.is_some());
     next.apply(SessionPlaybackCommand::Seek(0)).unwrap();
     assert_eq!(next.performance_frame(), 0);
     assert_eq!(next.arrangement_frame(), 0);
-    assert!(next.anchor.is_none());
-    assert!(next.historical_floor.is_none());
-    assert!(next.releases.is_empty());
-    assert!(next.suppressions.is_empty());
+    assert!(next.clocks.anchor.is_none());
+    assert!(next.clocks.historical_floor.is_none());
+    assert!(next.route_state.releases.is_empty());
+    assert!(next.route_state.suppressions.is_empty());
     assert_eq!(
         next.owner(track),
         Some(SessionPlaybackOwner::Session { clip })
@@ -587,7 +600,7 @@ fn seek_after_anchored_handoff_uses_base_clock_and_resets_history() {
         Err(SessionPlaybackError::TempoConversion)
     );
     assert_eq!(next.performance_frame(), before);
-    assert!(next.anchor.is_none());
+    assert!(next.clocks.anchor.is_none());
 }
 
 #[test]
@@ -597,7 +610,7 @@ fn pause_and_stop_after_handoff_hold_then_reset_the_reanchored_clock() {
     let prepared = revision(&original, Arc::clone(&table));
     let mut old = SessionPlayback::new(Arc::clone(&prepared)).unwrap();
     let mut oracle = SessionPlayback::new(prepared).unwrap();
-    let track = old.routes[0].id;
+    let track = old.route_state.routes[0].id;
     let clip = old.revision.session().midi_clips()[0].id;
     for runtime in [&mut old, &mut oracle] {
         runtime
@@ -618,7 +631,7 @@ fn pause_and_stop_after_handoff_hold_then_reset_the_reanchored_clock() {
     let slower = project_at_tempo(0.5, 0, 8 << 32, Tempo::new(60_000_000).unwrap());
     let mut candidate = SessionPlayback::new(revision(&slower, table)).unwrap();
     candidate.try_inherit_state_from(&mut old).unwrap();
-    assert!(candidate.anchor.is_some());
+    assert!(candidate.clocks.anchor.is_some());
     let before = candidate.performance_frame();
     candidate.apply(SessionPlaybackCommand::Pause).unwrap();
     let mut paused = [[7.0; 2]; 32];
@@ -634,15 +647,15 @@ fn pause_and_stop_after_handoff_hold_then_reset_the_reanchored_clock() {
     candidate.apply(SessionPlaybackCommand::Stop).unwrap();
     assert_eq!(candidate.performance_frame(), 0);
     assert_eq!(candidate.arrangement_frame(), 0);
-    assert!(candidate.anchor.is_none());
-    assert!(candidate.historical_floor.is_none());
-    assert!(candidate.releases.is_empty());
+    assert!(candidate.clocks.anchor.is_none());
+    assert!(candidate.clocks.historical_floor.is_none());
+    assert!(candidate.route_state.releases.is_empty());
     assert_eq!(
         candidate.owner(track),
         Some(SessionPlaybackOwner::Session { clip })
     );
     assert!(
-        matches!(candidate.routes[0].owner, RouteOwner::Session { origin, .. } if origin == SessionMidiOrigin::launch(BeatTime::ZERO))
+        matches!(candidate.route_state.routes[0].owner, RouteOwner::Session { origin, .. } if origin == SessionMidiOrigin::launch(BeatTime::ZERO))
     );
 }
 
@@ -664,7 +677,7 @@ fn failed_handoff_capacity_is_atomic_and_can_be_retried() {
     let mut session_block = [[0.0; 2]; 64];
     old.render(&mut session_block).unwrap();
     assert!(session_block.iter().any(|frame| frame[0] != 0.0));
-    let old_frame = old.performance_frame;
+    let old_frame = old.clocks.performance_frame;
     let old_release_count = old.release_voice_count();
 
     let slower = project_at_tempo(0.5, 0, 8 << 32, Tempo::new(60_000_000).unwrap());
@@ -672,7 +685,7 @@ fn failed_handoff_capacity_is_atomic_and_can_be_retried() {
     let mut candidate = SessionPlayback::new(Arc::clone(&candidate_revision)).unwrap();
     let mut twin = SessionPlayback::new(candidate_revision).unwrap();
     twin.try_inherit_state_from(&mut old).unwrap();
-    candidate.release_capacity = 1;
+    candidate.route_state.release_capacity = 1;
     assert_eq!(
         candidate.try_inherit_state_from(&mut old),
         Err(SessionPlaybackError::ReleaseBankFull)
@@ -682,7 +695,7 @@ fn failed_handoff_capacity_is_atomic_and_can_be_retried() {
     assert_eq!(old.performance_frame(), old_frame);
     assert_eq!(old.release_voice_count(), old_release_count);
 
-    candidate.release_capacity = SESSION_RELEASE_CAPACITY;
+    candidate.route_state.release_capacity = SESSION_RELEASE_CAPACITY;
     candidate.try_inherit_state_from(&mut old).unwrap();
     assert_eq!(candidate.performance_frame(), old_frame);
     assert!(candidate.release_voice_count() > 0);
@@ -725,8 +738,9 @@ fn failed_instrument_handoff_stages_route_floor_atomically_and_retries_pcm() {
         .try_inherit_state_from(&mut old_twin)
         .unwrap();
 
-    let old_routes = old.routes.clone();
+    let old_routes = old.route_state.routes.clone();
     let old_release_facts = old
+        .route_state
         .releases
         .iter()
         .map(|entry| {
@@ -746,28 +760,32 @@ fn failed_instrument_handoff_stages_route_floor_atomically_and_retries_pcm() {
             )
         })
         .collect::<Vec<_>>();
-    let old_suppressions = old.suppressions.clone();
+    let old_suppressions = old.route_state.suppressions.clone();
     let old_clock = (
-        old.performance_frame,
-        old.arrangement_frame,
-        old.anchor,
-        old.historical_floor,
-        old.route_historical_floors,
-        old.playing,
+        old.clocks.performance_frame,
+        old.clocks.arrangement_frame,
+        old.clocks.anchor,
+        old.clocks.historical_floor,
+        old.clocks.route_historical_floors,
+        old.clocks.playing,
     );
-    candidate.release_capacity = 0;
+    candidate.route_state.release_capacity = 0;
     assert_eq!(
         candidate.try_inherit_state_from(&mut old),
         Err(SessionPlaybackError::ReleaseBankFull)
     );
-    assert_eq!(candidate.routes[0].owner, RouteOwner::Arrangement);
-    assert_eq!(candidate.performance_frame, 0);
-    assert_eq!(candidate.route_historical_floors, [None; MAX_TRACKS]);
-    assert!(candidate.releases.is_empty());
-    assert!(candidate.suppressions.is_empty());
-    assert_eq!(old.routes, old_routes);
     assert_eq!(
-        old.releases
+        candidate.route_state.routes[0].owner,
+        RouteOwner::Arrangement
+    );
+    assert_eq!(candidate.clocks.performance_frame, 0);
+    assert_eq!(candidate.clocks.route_historical_floors, [None; MAX_TRACKS]);
+    assert!(candidate.route_state.releases.is_empty());
+    assert!(candidate.route_state.suppressions.is_empty());
+    assert_eq!(old.route_state.routes, old_routes);
+    assert_eq!(
+        old.route_state
+            .releases
             .iter()
             .map(|entry| {
                 (
@@ -788,25 +806,25 @@ fn failed_instrument_handoff_stages_route_floor_atomically_and_retries_pcm() {
             .collect::<Vec<_>>(),
         old_release_facts
     );
-    assert_eq!(old.suppressions, old_suppressions);
+    assert_eq!(old.route_state.suppressions, old_suppressions);
     assert_eq!(
         (
-            old.performance_frame,
-            old.arrangement_frame,
-            old.anchor,
-            old.historical_floor,
-            old.route_historical_floors,
-            old.playing,
+            old.clocks.performance_frame,
+            old.clocks.arrangement_frame,
+            old.clocks.anchor,
+            old.clocks.historical_floor,
+            old.clocks.route_historical_floors,
+            old.clocks.playing,
         ),
         old_clock
     );
 
-    candidate.release_capacity = SESSION_RELEASE_CAPACITY;
+    candidate.route_state.release_capacity = SESSION_RELEASE_CAPACITY;
     candidate.try_inherit_state_from(&mut old).unwrap();
-    assert!(candidate.route_historical_floors[0].is_some());
+    assert!(candidate.clocks.route_historical_floors[0].is_some());
     assert_eq!(
-        candidate.route_historical_floors,
-        successful_twin.route_historical_floors
+        candidate.clocks.route_historical_floors,
+        successful_twin.clocks.route_historical_floors
     );
     let mut actual = [[0.0; 2]; 128];
     let mut expected = [[0.0; 2]; 128];
@@ -841,13 +859,13 @@ fn repeated_handoff_keeps_releasing_voice_when_new_gate_is_unrepresentable() {
         .unwrap();
     let base_beat = base_timing_for(
         final_revision.revision.session(),
-        final_revision.periodic_tempo,
+        final_revision.clocks.periodic_tempo,
     )
     .frame_to_beat(middle.performance_frame())
     .unwrap();
     let final_timing = timing_view_for(
         final_revision.revision.session(),
-        final_revision.periodic_tempo,
+        final_revision.clocks.periodic_tempo,
         Some(SessionClockAnchor {
             cut_frame: middle.performance_frame(),
             old_beat: cut_beat,
@@ -868,7 +886,7 @@ fn quantized_same_clip_retrigger_after_handoff_clears_old_occurrence_suppression
     let table = Arc::new(hex_devices::SineTable::new());
     let original = project(0.5, 0, 8 << 32);
     let mut old = SessionPlayback::new(revision(&original, Arc::clone(&table))).unwrap();
-    let track = old.routes[0].id;
+    let track = old.route_state.routes[0].id;
     let clip = old.revision.session().midi_clips()[0].id;
     old.apply(SessionPlaybackCommand::LaunchClip {
         clip,
@@ -882,23 +900,23 @@ fn quantized_same_clip_retrigger_after_handoff_clears_old_occurrence_suppression
     let slower = project_at_tempo(0.5, 0, 8 << 32, Tempo::new(60_000_000).unwrap());
     let mut playback = SessionPlayback::new(revision(&slower, Arc::clone(&table))).unwrap();
     playback.try_inherit_state_from(&mut old).unwrap();
-    assert!(!playback.suppressions.is_empty());
+    assert!(!playback.route_state.suppressions.is_empty());
     playback
         .apply(SessionPlaybackCommand::LaunchClip {
             clip,
             quantization: LaunchQuantization::FourQuarter,
         })
         .unwrap();
-    let due = playback.routes[0].pending.unwrap().frame;
-    let width = usize::try_from(due - playback.performance_frame + 64).unwrap();
+    let due = playback.route_state.routes[0].pending.unwrap().frame;
+    let width = usize::try_from(due - playback.clocks.performance_frame + 64).unwrap();
     let mut output = vec![[0.0; 2]; width];
     playback.render(&mut output).unwrap();
-    assert_eq!(playback.performance_frame, due + 64);
+    assert_eq!(playback.clocks.performance_frame, due + 64);
     assert_eq!(
         playback.owner(track),
         Some(SessionPlaybackOwner::Session { clip })
     );
-    assert!(playback.suppressions.is_empty()); // outgoing occurrence key was cleared
+    assert!(playback.route_state.suppressions.is_empty()); // outgoing occurrence key was cleared
     assert!(output[width - 64..].iter().any(|frame| frame[0] != 0.0));
 }
 
@@ -1004,7 +1022,7 @@ fn handoff_remaps_pending_quantized_target_by_beat_and_cancels_missing_clip() {
     let mut first = [[0.0; 2]; 64];
     old.render(&mut first).unwrap();
     let clip = old.revision.session().midi_clips()[0].id;
-    let track = old.routes[0].id;
+    let track = old.route_state.routes[0].id;
     old.apply(SessionPlaybackCommand::LaunchClip {
         clip,
         quantization: LaunchQuantization::FourQuarter,
@@ -1059,14 +1077,14 @@ fn pending_scene_launch_keeps_its_resolved_clip_when_scene_contents_change() {
     let mut first = [[0.0; 2]; 64];
     old.render(&mut first).unwrap();
     let clip = old.revision.session().midi_clips()[0].id;
-    let track = old.routes[0].id;
+    let track = old.route_state.routes[0].id;
     old.apply(SessionPlaybackCommand::LaunchScene {
         scene: old.revision.session().scenes()[0].id,
         quantization: LaunchQuantization::FourQuarter,
     })
     .unwrap();
     assert_eq!(
-        old.routes[0].pending.unwrap().target,
+        old.route_state.routes[0].pending.unwrap().target,
         RouteTarget::Session(clip)
     );
 
@@ -1086,6 +1104,7 @@ fn pending_scene_launch_keeps_its_resolved_clip_when_scene_contents_change() {
     let report = candidate.try_inherit_state_from(&mut old).unwrap();
     assert!(report.cancelled_pending_tracks().is_empty());
     let route = candidate
+        .route_state
         .routes
         .iter()
         .find(|route| route.id == track)
@@ -1109,7 +1128,7 @@ fn due_pending_quantization_uses_actual_cut_beat_on_shared_frame_plateau() {
     ];
     let old_project = legacy_project_from_snapshot(old_snapshot).unwrap();
     let mut old = SessionPlayback::new(revision(&old_project, Arc::clone(&table))).unwrap();
-    let track = old.routes[0].id;
+    let track = old.route_state.routes[0].id;
     let clip = old.revision.session().midi_clips()[0].id;
     old.apply(SessionPlaybackCommand::Seek(95_999)).unwrap();
     old.apply(SessionPlaybackCommand::Play).unwrap();
@@ -1118,12 +1137,15 @@ fn due_pending_quantization_uses_actual_cut_beat_on_shared_frame_plateau() {
         quantization: LaunchQuantization::FourQuarter,
     })
     .unwrap();
-    assert_eq!(old.routes[0].pending.unwrap().frame, 96_000);
-    assert_eq!(old.routes[0].pending.unwrap().beat.raw(), boundary);
+    assert_eq!(old.route_state.routes[0].pending.unwrap().frame, 96_000);
+    assert_eq!(
+        old.route_state.routes[0].pending.unwrap().beat.raw(),
+        boundary
+    );
     let mut at_cut = [[0.0; 2]; 1];
     old.render(&mut at_cut).unwrap();
     assert_eq!(old.performance_frame(), 96_000);
-    assert_eq!(old.routes[0].pending.unwrap().frame, 96_000);
+    assert_eq!(old.route_state.routes[0].pending.unwrap().frame, 96_000);
     let effective_cut = old.timing_view().frame_to_beat(96_000).unwrap();
     assert!(effective_cut.raw() > boundary);
     assert_eq!(
@@ -1139,15 +1161,21 @@ fn due_pending_quantization_uses_actual_cut_beat_on_shared_frame_plateau() {
     let new_project = legacy_project_from_snapshot(new_snapshot).unwrap();
     let mut candidate = SessionPlayback::new(revision(&new_project, table)).unwrap();
     candidate.try_inherit_state_from(&mut old).unwrap();
-    assert_eq!(candidate.routes[0].pending.unwrap().frame, 96_000);
-    assert_eq!(candidate.routes[0].pending.unwrap().beat.raw(), boundary);
+    assert_eq!(
+        candidate.route_state.routes[0].pending.unwrap().frame,
+        96_000
+    );
+    assert_eq!(
+        candidate.route_state.routes[0].pending.unwrap().beat.raw(),
+        boundary
+    );
     let mut launch = [[0.0; 2]; 1];
     candidate.render(&mut launch).unwrap();
     assert_eq!(
         candidate.owner(track),
         Some(SessionPlaybackOwner::Session { clip })
     );
-    let RouteOwner::Session { origin, .. } = candidate.routes[0].owner else {
+    let RouteOwner::Session { origin, .. } = candidate.route_state.routes[0].owner else {
         panic!("due launch selects the Session clip");
     };
     assert_eq!(origin, SessionMidiOrigin::launch(effective_cut));
@@ -1192,7 +1220,7 @@ fn later_chunk_capacity_refusal_rolls_back_carried_voice_and_retries_against_twi
     snapshot.next_id = 14;
     let old_project = legacy_project_from_snapshot(snapshot).unwrap();
     let mut old = SessionPlayback::new(revision(&old_project, Arc::clone(&table))).unwrap();
-    let track = old.routes[0].id;
+    let track = old.route_state.routes[0].id;
     let clip = old.revision.session().midi_clips()[0].id;
     old.apply(SessionPlaybackCommand::LaunchClip {
         clip,
@@ -1211,10 +1239,10 @@ fn later_chunk_capacity_refusal_rolls_back_carried_voice_and_retries_against_twi
     let changed = legacy_project_from_snapshot(changed_snapshot).unwrap();
     let candidate_revision = revision(&changed, Arc::clone(&table));
     let mut failed = SessionPlayback::new(Arc::clone(&candidate_revision)).unwrap();
-    failed.release_capacity = 1;
+    failed.route_state.release_capacity = 1;
     failed.try_inherit_state_from(&mut old).unwrap();
     assert_eq!(failed.release_voice_count(), 1);
-    failed.routes[0].pending = Some(PendingRoute {
+    failed.route_state.routes[0].pending = Some(PendingRoute {
         note_chase: crate::NoteChase::On,
         frame: 257,
         beat: BeatTime::from_raw(1 << 32),
@@ -1224,23 +1252,23 @@ fn later_chunk_capacity_refusal_rolls_back_carried_voice_and_retries_against_twi
     });
 
     let mut prefix_probe = SessionPlayback::new(Arc::clone(&candidate_revision)).unwrap();
-    prefix_probe.release_capacity = 1;
+    prefix_probe.route_state.release_capacity = 1;
     prefix_probe.try_inherit_state_from(&mut old).unwrap();
-    prefix_probe.routes[0].pending = failed.routes[0].pending;
+    prefix_probe.route_state.routes[0].pending = failed.route_state.routes[0].pending;
     let mut first_chunk = [[0.0; 2]; 256];
     prefix_probe.render(&mut first_chunk).unwrap();
     assert!(first_chunk.iter().any(|frame| frame[0] != 0.0));
     assert_eq!(prefix_probe.performance_frame(), 257);
 
     let mut twin = SessionPlayback::new(candidate_revision).unwrap();
-    twin.release_capacity = 1;
+    twin.route_state.release_capacity = 1;
     twin.try_inherit_state_from(&mut old).unwrap();
-    twin.routes[0].pending = failed.routes[0].pending;
+    twin.route_state.routes[0].pending = failed.route_state.routes[0].pending;
 
-    let routes = failed.routes.clone();
-    let releases = failed.releases.clone();
-    let suppressions = failed.suppressions.clone();
-    let release_order = failed.release_order;
+    let routes = failed.route_state.routes.clone();
+    let releases = failed.route_state.releases.clone();
+    let suppressions = failed.route_state.suppressions.clone();
+    let release_order = failed.route_state.release_order;
     let route_generation = failed.route_state_generation();
     let mut whole = [[9.0; 2]; 512];
     assert_eq!(
@@ -1251,17 +1279,17 @@ fn later_chunk_capacity_refusal_rolls_back_carried_voice_and_retries_against_twi
     assert_eq!(failed.performance_frame(), 1);
     assert_eq!(failed.arrangement_frame(), 1);
     assert_eq!(failed.route_state_generation(), route_generation);
-    assert_eq!(failed.routes, routes);
-    assert_eq!(failed.release_order, release_order);
-    assert_eq!(failed.releases.len(), releases.len());
-    assert_eq!(failed.suppressions, suppressions);
+    assert_eq!(failed.route_state.routes, routes);
+    assert_eq!(failed.route_state.release_order, release_order);
+    assert_eq!(failed.route_state.releases.len(), releases.len());
+    assert_eq!(failed.route_state.suppressions, suppressions);
     assert_eq!(
         failed.owner(track),
         Some(SessionPlaybackOwner::Session { clip })
     );
-    assert_eq!(failed.routes[0].pending, routes[0].pending);
+    assert_eq!(failed.route_state.routes[0].pending, routes[0].pending);
     assert_eq!(
-        failed.releases[0].voice.end_frame(),
+        failed.route_state.releases[0].voice.end_frame(),
         releases[0].voice.end_frame()
     );
 
@@ -1427,7 +1455,7 @@ fn streamed_later_chunk_refusal_zeros_block_and_rolls_back_after_page_requests()
         .unwrap(),
     );
     let mut failed = SessionPlayback::new(Arc::clone(&candidate_revision)).unwrap();
-    failed.release_capacity = 1;
+    failed.route_state.release_capacity = 1;
     failed.try_inherit_state_from(&mut old).unwrap();
     assert_eq!(failed.release_voice_count(), 1);
     let audio_clip = failed.revision.session().audio_clips()[0].id;
@@ -1437,7 +1465,7 @@ fn streamed_later_chunk_refusal_zeros_block_and_rolls_back_after_page_requests()
             quantization: LaunchQuantization::Immediate,
         })
         .unwrap();
-    failed.routes[1].pending = Some(PendingRoute {
+    failed.route_state.routes[1].pending = Some(PendingRoute {
         note_chase: crate::NoteChase::On,
         frame: 256,
         beat: BeatTime::from_raw(1 << 32),
@@ -1462,8 +1490,8 @@ fn streamed_later_chunk_refusal_zeros_block_and_rolls_back_after_page_requests()
         }
     }
 
-    let routes = failed.routes.clone();
-    let release_end = failed.releases[0].voice.end_frame();
+    let routes = failed.route_state.routes.clone();
+    let release_end = failed.route_state.releases[0].voice.end_frame();
     let route_generation = failed.route_state_generation();
     // The 500 bpm edit remaps the Arrangement cut by beat (Pulse #3935).
     let arrangement_frame = failed.arrangement_frame();
@@ -1478,9 +1506,12 @@ fn streamed_later_chunk_refusal_zeros_block_and_rolls_back_after_page_requests()
     assert_eq!(failed.performance_frame(), 1);
     assert_eq!(failed.arrangement_frame(), arrangement_frame);
     assert_eq!(failed.route_state_generation(), route_generation);
-    assert_eq!(failed.routes, routes);
+    assert_eq!(failed.route_state.routes, routes);
     assert_eq!(failed.release_voice_count(), 1);
-    assert_eq!(failed.releases[0].voice.end_frame(), release_end);
+    assert_eq!(
+        failed.route_state.releases[0].voice.end_frame(),
+        release_end
+    );
 }
 
 #[test]
@@ -1594,9 +1625,10 @@ fn reordered_tracks_keep_project_order_and_deleted_arrangement_tail_uses_old_mix
     let candidate_revision = revision(&candidate_project, Arc::clone(&table));
     let mut candidate = SessionPlayback::new(Arc::clone(&candidate_revision)).unwrap();
     candidate.try_inherit_state_from(&mut old).unwrap();
-    assert_eq!(candidate.routes[0].id.value(), 7);
-    assert_eq!(candidate.routes[1].id.value(), 1);
+    assert_eq!(candidate.route_state.routes[0].id.value(), 7);
+    assert_eq!(candidate.route_state.routes[1].id.value(), 1);
     let deleted_tail = candidate
+        .route_state
         .releases
         .iter()
         .find(|entry| entry.track_id.value() == 10)
@@ -1608,11 +1640,11 @@ fn reordered_tracks_keep_project_order_and_deleted_arrangement_tail_uses_old_mix
     let mut expected = [[0.0; 2]; 64];
     for track in candidate_revision.arrangement().tracks() {
         track
-            .render_additive(candidate.arrangement_frame - 64, &mut expected)
+            .render_additive(candidate.clocks.arrangement_frame - 64, &mut expected)
             .unwrap();
     }
     for (offset, frame) in expected.iter_mut().enumerate() {
-        let absolute = candidate.performance_frame - 64 + offset as u64;
+        let absolute = candidate.clocks.performance_frame - 64 + offset as u64;
         if let Some(sample) = deleted_tail.voice.sample_at(
             absolute,
             candidate_revision.arrangement().shared_contexts(),
@@ -1728,11 +1760,12 @@ fn source_start_and_loop_edit_releases_active_intro_occurrence_without_reusing_p
     let mut candidate = SessionPlayback::new(revision(&edited, table)).unwrap();
     candidate.try_inherit_state_from(&mut old).unwrap();
     assert_eq!(
-        candidate.owner(old.routes[0].id),
+        candidate.owner(old.route_state.routes[0].id),
         Some(SessionPlaybackOwner::Session { clip })
     );
     assert!(
         candidate
+            .route_state
             .releases
             .iter()
             .any(|entry| entry.continuation.is_none() && entry.voice.end_frame() > 24_000)
@@ -1744,7 +1777,7 @@ fn moving_selected_clip_to_another_track_releases_old_route() {
     let table = Arc::new(hex_devices::SineTable::new());
     let original = project(0.5, 0, 8 << 32);
     let mut old = SessionPlayback::new(revision(&original, Arc::clone(&table))).unwrap();
-    let old_track = old.routes[0].id;
+    let old_track = old.route_state.routes[0].id;
     let clip = old.revision.session().midi_clips()[0].id;
     old.apply(SessionPlaybackCommand::Play).unwrap();
     let mut before = [[0.0; 2]; 64];
@@ -1813,7 +1846,7 @@ fn unrepresentable_matching_gate_remap_refuses_without_candidate_commit() {
     }
     let long = legacy_project_from_snapshot(snapshot).unwrap();
     let mut old = SessionPlayback::new(revision(&long, Arc::clone(&table))).unwrap();
-    let track = old.routes[0].id;
+    let track = old.route_state.routes[0].id;
     let clip = old.revision.session().midi_clips()[0].id;
     old.apply(SessionPlaybackCommand::LaunchClip {
         clip,
@@ -1827,8 +1860,8 @@ fn unrepresentable_matching_gate_remap_refuses_without_candidate_commit() {
         .timing()
         .beat_to_frame(BeatTime::from_raw(1_u64 << 62))
         .unwrap();
-    old.performance_frame = cut;
-    old.arrangement_frame = cut;
+    old.clocks.performance_frame = cut;
+    old.clocks.arrangement_frame = cut;
 
     let mut faster_snapshot = long.snapshot();
     faster_snapshot.tempo_points = vec![TempoPoint::new(
@@ -1854,7 +1887,7 @@ fn reduced_shared_bank_refuses_a_cut_atomically_and_recovers_after_expiry() {
     let table = Arc::new(hex_devices::SineTable::new());
     let project = project(0.5, 0, 8 << 32);
     let mut playback = SessionPlayback::new(revision(&project, table)).unwrap();
-    let track = playback.routes[0].id;
+    let track = playback.route_state.routes[0].id;
     let clip = playback.revision.session().midi_clips()[0].id;
     playback
         .apply(SessionPlaybackCommand::LaunchClip {
@@ -1865,7 +1898,7 @@ fn reduced_shared_bank_refuses_a_cut_atomically_and_recovers_after_expiry() {
     playback.apply(SessionPlaybackCommand::Play).unwrap();
     let mut initial = [[0.0; 2]; 2_500];
     playback.render(&mut initial).unwrap();
-    playback.release_capacity = 1;
+    playback.route_state.release_capacity = 1;
     playback
         .apply(SessionPlaybackCommand::StopTrack {
             track,
@@ -1874,8 +1907,8 @@ fn reduced_shared_bank_refuses_a_cut_atomically_and_recovers_after_expiry() {
         .unwrap();
     assert_eq!(playback.release_voice_count(), 1);
     let old_release_boundaries = (
-        playback.releases[0].voice.gate_end_frame(),
-        playback.releases[0].voice.end_frame(),
+        playback.route_state.releases[0].voice.gate_end_frame(),
+        playback.route_state.releases[0].voice.end_frame(),
     );
     playback
         .apply(SessionPlaybackCommand::LaunchClip {
@@ -1896,8 +1929,8 @@ fn reduced_shared_bank_refuses_a_cut_atomically_and_recovers_after_expiry() {
     assert_eq!(playback.release_voice_count(), 1);
     assert_eq!(
         (
-            playback.releases[0].voice.gate_end_frame(),
-            playback.releases[0].voice.end_frame(),
+            playback.route_state.releases[0].voice.gate_end_frame(),
+            playback.route_state.releases[0].voice.end_frame(),
         ),
         old_release_boundaries
     );
@@ -1924,8 +1957,8 @@ fn reduced_shared_bank_refuses_a_cut_atomically_and_recovers_after_expiry() {
     assert_eq!(playback.release_voice_count(), 1);
     assert_eq!(
         (
-            playback.releases[0].voice.gate_end_frame(),
-            playback.releases[0].voice.end_frame(),
+            playback.route_state.releases[0].voice.gate_end_frame(),
+            playback.route_state.releases[0].voice.end_frame(),
         ),
         old_release_boundaries
     );

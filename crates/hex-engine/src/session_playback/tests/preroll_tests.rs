@@ -521,14 +521,21 @@ fn unsupported_operator_state_edit_waits_for_committed_quiescence() {
     previous.apply(SessionPlaybackCommand::Play).unwrap();
     let mut held_prefix = [[0.0; 2]; 128];
     previous.render(&mut held_prefix).unwrap();
-    assert!(previous.routes.iter().enumerate().any(|(index, route)| {
-        matches!(route.owner, RouteOwner::Session { .. })
-            && previous
-                .mutable_instruments
-                .get(index)
-                .and_then(Option::as_ref)
-                .is_some_and(|runtime| !runtime.committed_is_quiescent())
-    }));
+    assert!(
+        previous
+            .route_state
+            .routes
+            .iter()
+            .enumerate()
+            .any(|(index, route)| {
+                matches!(route.owner, RouteOwner::Session { .. })
+                    && previous
+                        .mutable_instruments
+                        .get(index)
+                        .and_then(Option::as_ref)
+                        .is_some_and(|runtime| !runtime.committed_is_quiescent())
+            })
+    );
     let mut successor = SessionPlayback::new(candidate).unwrap();
     assert_eq!(
         successor.try_inherit_state_from(&mut previous),
@@ -1329,10 +1336,10 @@ fn linear_audio_only_export_omits_unused_banks_preserves_pcm_and_refuses_console
     );
     let mut export = SessionPlayback::new_linear_arrangement_export(revision).unwrap();
     assert_eq!(export.release_storage_capacity(), 0);
-    assert_eq!(export.releases.capacity(), 0);
-    assert_eq!(export.release_scratch.capacity(), 0);
-    assert_eq!(export.suppressions.capacity(), 0);
-    assert_eq!(export.suppression_scratch.capacity(), 0);
+    assert_eq!(export.route_state.releases.capacity(), 0);
+    assert_eq!(export.scratch.releases.capacity(), 0);
+    assert_eq!(export.route_state.suppressions.capacity(), 0);
+    assert_eq!(export.scratch.suppressions.capacity(), 0);
     assert_eq!(
         export.accounted_runtime_storage_bytes().unwrap() + super::preroll::PREROLL_SCRATCH_BYTES,
         quote
@@ -1466,7 +1473,7 @@ fn resident_batch_storage_is_included_in_preroll_admission() {
     let revision = crate::signal_graph::tests::prepare(&fixture).unwrap();
     let preflight = super::preroll::arrangement_runtime_storage_preflight_bytes(&revision).unwrap();
     let runtime = SessionPlayback::new(revision).unwrap();
-    assert_eq!(runtime.resident_source_scratch.len(), 2);
+    assert_eq!(runtime.scratch.resident_sources.len(), 2);
     let actual =
         runtime.accounted_runtime_storage_bytes().unwrap() + super::preroll::PREROLL_SCRATCH_BYTES;
     assert!(

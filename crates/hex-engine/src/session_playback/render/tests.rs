@@ -57,12 +57,12 @@ mod observed_page_tests {
         runtime.apply(SessionPlaybackCommand::Play).unwrap();
         // Fault-inject the otherwise impractical end of a lifetime clock. No
         // production seam or new state/ownership behavior is introduced.
-        runtime.performance_frame = u64::MAX - 1;
+        runtime.clocks.performance_frame = u64::MAX - 1;
         let before = (
-            runtime.performance_frame,
-            runtime.arrangement_frame,
-            runtime.route_state_generation,
-            runtime.playing,
+            runtime.clocks.performance_frame,
+            runtime.clocks.arrangement_frame,
+            runtime.route_state.generation,
+            runtime.clocks.playing,
         );
         let owners = Arc::strong_count(&revision);
         let mut pages = NoPages { accesses: 0 };
@@ -79,10 +79,10 @@ mod observed_page_tests {
         assert_eq!(output, [[0.0; 2]; 2]);
         assert_eq!(
             (
-                runtime.performance_frame,
-                runtime.arrangement_frame,
-                runtime.route_state_generation,
-                runtime.playing
+                runtime.clocks.performance_frame,
+                runtime.clocks.arrangement_frame,
+                runtime.route_state.generation,
+                runtime.clocks.playing
             ),
             before
         );
@@ -163,7 +163,10 @@ mod native_input_transaction_tests {
         assert_eq!(capture.0, 1, "refuse after the actual target was processed");
         assert_eq!(output, [[0.0; 2]; 16]);
         assert_eq!(
-            (runtime.performance_frame, runtime.arrangement_frame),
+            (
+                runtime.clocks.performance_frame,
+                runtime.clocks.arrangement_frame
+            ),
             (0, 0)
         );
         assert!(runtime.take_native_parameter_application().is_none());

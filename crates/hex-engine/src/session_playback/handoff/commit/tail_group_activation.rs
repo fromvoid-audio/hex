@@ -20,7 +20,7 @@ impl SessionPlayback {
         // `previous` for control-side graph retirement.
         active_tail_groups.fill(false);
         receiver_power_off_slots.fill(None);
-        for release in &self.release_scratch {
+        for release in &self.scratch.releases {
             let Some(group) = release.location.tail_group() else {
                 continue;
             };
@@ -29,7 +29,8 @@ impl SessionPlayback {
                 return Err(SessionPlaybackError::DeviceRuntime);
             };
             if previous
-                .tail_groups
+                .tails
+                .groups
                 .get(group_index)
                 .is_none_or(Option::is_none)
             {
@@ -37,8 +38,8 @@ impl SessionPlayback {
             }
             *active = true;
         }
-        let mut reserved_tail_voices = self.release_scratch.len();
-        for (slot, tail) in previous.tail_mutable_instruments.iter().enumerate() {
+        let mut reserved_tail_voices = self.scratch.releases.len();
+        for (slot, tail) in previous.tails.mutable_instruments.iter().enumerate() {
             if reenabled_release_receivers[slot].is_some() {
                 continue;
             }
@@ -47,6 +48,7 @@ impl SessionPlayback {
             };
             if tail.powers_off_through_receiver() {
                 let old_receiver = previous
+                    .route_state
                     .routes
                     .iter()
                     .position(|route| route.id == tail.track_id)
@@ -96,7 +98,7 @@ impl SessionPlayback {
             let Some(active) = active_tail_groups.get_mut(slot) else {
                 return Err(SessionPlaybackError::DeviceRuntime);
             };
-            if previous.tail_groups.get(slot).is_none_or(Option::is_none) {
+            if previous.tails.groups.get(slot).is_none_or(Option::is_none) {
                 return Err(SessionPlaybackError::DeviceRuntime);
             }
             *active = true;
@@ -104,29 +106,30 @@ impl SessionPlayback {
                 .checked_add(tail.runtime.max_active_occurrences())
                 .ok_or(SessionPlaybackError::ReleaseBankFull)?;
         }
-        for (slot, output_active) in previous.tail_output_active.iter().copied().enumerate() {
+        for (slot, output_active) in previous.tails.output_active.iter().copied().enumerate() {
             if !output_active {
                 continue;
             }
             let Some(active) = active_tail_groups.get_mut(slot) else {
                 return Err(SessionPlaybackError::DeviceRuntime);
             };
-            if previous.tail_groups.get(slot).is_none_or(Option::is_none) {
+            if previous.tails.groups.get(slot).is_none_or(Option::is_none) {
                 return Err(SessionPlaybackError::DeviceRuntime);
             }
             *active = true;
         }
         if active_tail_groups.iter().enumerate().any(|(slot, active)| {
             *active
-                && (self.tail_groups.get(slot).is_none_or(Option::is_some)
+                && (self.tails.groups.get(slot).is_none_or(Option::is_some)
                     || self
-                        .tail_mutable_instruments
+                        .tails
+                        .mutable_instruments
                         .get(slot)
                         .is_none_or(Option::is_some))
         }) {
             return Err(SessionPlaybackError::DeviceRuntime);
         }
-        if reserved_tail_voices > self.release_capacity {
+        if reserved_tail_voices > self.route_state.release_capacity {
             return Err(SessionPlaybackError::ReleaseBankFull);
         }
         Ok(reserved_tail_voices)

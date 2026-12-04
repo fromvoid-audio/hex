@@ -341,7 +341,8 @@ fn stop_seek_loop_wrap_and_session_route_transitions_leave_no_stuck_notes() {
     );
     assert!(
         playback
-            .tail_mutable_instruments
+            .tails
+            .mutable_instruments
             .iter()
             .flatten()
             .all(|tail| tail.committed_is_quiescent())
@@ -416,7 +417,8 @@ fn revision_handoff_changed_processor_stale_publication_and_refusal_preserve_sta
         .unwrap();
     assert!(
         compatible_candidate
-            .tail_mutable_instruments
+            .tails
+            .mutable_instruments
             .iter()
             .all(Option::is_none)
     );

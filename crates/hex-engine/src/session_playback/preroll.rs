@@ -562,13 +562,13 @@ impl SessionPlayback {
                 candidate.play_from_with_note_chase(destination_frame, note_chase)?;
                 // Stopped candidates retain their captured note admission for
                 // the first Play, including Off at frame zero. No Pause occurs.
-                candidate.playing = start_playing;
+                candidate.clocks.playing = start_playing;
             }
             if is_cancelled() {
                 return Err(ArrangementPrerollError::Cancelled);
             }
-            if candidate.performance_frame != destination_frame
-                || candidate.arrangement_frame != destination_frame
+            if candidate.clocks.performance_frame != destination_frame
+                || candidate.clocks.arrangement_frame != destination_frame
                 || !Arc::ptr_eq(&candidate.revision, &revision)
             {
                 return Err(ArrangementPrerollError::CandidatePositionMismatch);
@@ -609,8 +609,8 @@ impl SessionPlayback {
         if is_cancelled() {
             return Err(ArrangementPrerollError::Cancelled);
         }
-        if candidate.performance_frame != destination_frame
-            || candidate.arrangement_frame != destination_frame
+        if candidate.clocks.performance_frame != destination_frame
+            || candidate.clocks.arrangement_frame != destination_frame
         {
             return Err(ArrangementPrerollError::CandidatePositionMismatch);
         }
@@ -619,7 +619,7 @@ impl SessionPlayback {
             // Restore stopped transport without performing the user Pause
             // discontinuity: preroll history must remain frozen until Play or
             // an admitted live input releases the primed clip gates.
-            candidate.playing = false;
+            candidate.clocks.playing = false;
             candidate.monitor_source_releases = false;
         }
         if !Arc::ptr_eq(&candidate.revision, &revision) {
@@ -649,27 +649,30 @@ impl SessionPlayback {
             return_effect_tails: &self.return_effect_tails,
             mutable_instruments: &self.mutable_instruments,
             foreign_arrangement: &self.foreign_arrangement,
-            tail_groups: &self.tail_groups,
-            tail_mutable_instruments: &self.tail_mutable_instruments,
-            routes: self.routes.capacity(),
-            route_scratch: self.route_scratch.capacity(),
-            current_route_cut_scratch: self.current_route_cut_scratch.capacity(),
-            return_scratch: self.return_scratch.capacity(),
-            resident_source_scratch: self.resident_source_scratch.capacity(),
-            grouped_tail_scratch: self.grouped_tail_scratch.capacity(),
+            tail_groups: &self.tails.groups,
+            tail_mutable_instruments: &self.tails.mutable_instruments,
+            routes: self.route_state.routes.capacity(),
+            route_scratch: self.scratch.routes.capacity(),
+            current_route_cut_scratch: self.scratch.current_route_cut.capacity(),
+            return_scratch: self.scratch.returns.capacity(),
+            resident_source_scratch: self.scratch.resident_sources.capacity(),
+            grouped_tail_scratch: self
+                .render_scratch
+                .as_ref()
+                .map_or(0, |s| s.grouped_tail.capacity()),
             meter_cells: self.meter_cells.capacity(),
             mutable_events: self.mutable_events.capacity(),
-            tail_mixes: self.tail_mixes.capacity(),
-            tail_suffix_starts: self.tail_suffix_starts.capacity(),
-            tail_suffix_matrices: self.tail_suffix_matrices.capacity(),
-            releases: self.releases.capacity(),
-            release_scratch: self.release_scratch.capacity(),
+            tail_mixes: self.tails.mixes.capacity(),
+            tail_suffix_starts: self.tails.suffix_starts.capacity(),
+            tail_suffix_matrices: self.tails.suffix_matrices.capacity(),
+            releases: self.route_state.releases.capacity(),
+            release_scratch: self.scratch.releases.capacity(),
             retained_contexts: self.retained_contexts.capacity(),
             context_lease_plan: self.context_lease_plan.capacity(),
             analytic_continuations: self.analytic_continuations.capacity(),
-            analytic_continuation_scratch: self.analytic_continuation_scratch.capacity(),
-            suppressions: self.suppressions.capacity(),
-            suppression_scratch: self.suppression_scratch.capacity(),
+            analytic_continuation_scratch: self.scratch.analytic_continuations.capacity(),
+            suppressions: self.route_state.suppressions.capacity(),
+            suppression_scratch: self.scratch.suppressions.capacity(),
         }
         .bytes()?
         .checked_add(self.browser_audition.retained_bytes()?)?

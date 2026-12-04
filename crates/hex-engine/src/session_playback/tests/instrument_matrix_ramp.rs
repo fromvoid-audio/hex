@@ -96,7 +96,7 @@ fn utility_gain_edit_after_a_sounding_instrument_ramps_over_five_ms() {
         let mut current = SessionPlayback::new(Arc::clone(&candidate_revision)).unwrap();
         current.try_inherit_state_from(&mut previous).unwrap();
         assert_eq!(
-            current.tail_groups.iter().flatten().count(),
+            current.tails.groups.iter().flatten().count(),
             0,
             "a static-matrix edit must not detach the instrument suffix"
         );
@@ -124,7 +124,7 @@ fn removed_suffix_after_a_sounding_instrument_keeps_a_retained_tail() {
     let mut previous = sounding(&old_revision);
     let mut current = SessionPlayback::new(candidate_revision).unwrap();
     current.try_inherit_state_from(&mut previous).unwrap();
-    assert_eq!(current.tail_groups.iter().flatten().count(), 1);
+    assert_eq!(current.tails.groups.iter().flatten().count(), 1);
     let mut output = [[0.0; 2]; 64];
     current.render(&mut output).unwrap();
     assert!(output.iter().flatten().all(|sample| sample.is_finite()));

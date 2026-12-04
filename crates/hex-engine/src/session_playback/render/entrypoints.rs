@@ -105,15 +105,17 @@ impl SessionPlayback {
         self.render_internal_with_live_audio(
             output,
             pages,
-            observer,
-            capture,
-            foreign,
+            super::dispatch::RenderHost {
+                observer,
+                capture,
+                foreign,
+                wave: None,
+            },
             RenderBlockInputs {
                 sources,
                 live_audio: Some(live_audio),
                 pending_monitor_pcm: false,
             },
-            None,
         )
     }
 
@@ -125,11 +127,15 @@ impl SessionPlayback {
         has_project_tap: bool,
         sources: Option<crate::native_device_resources::SamplerSourcesRef<'_>>,
     ) -> Result<(), SessionPlaybackError> {
-        if !self.playing
+        if !self.clocks.playing
             || has_project_tap
             || output_len != input.len()
             || input.len() > MAX_OUTPUT_CAPTURE_FRAMES
-            || !self.routes.iter().any(|route| route.id == track)
+            || !self
+                .route_state
+                .routes
+                .iter()
+                .any(|route| route.id == track)
             || input.iter().flatten().any(|sample| !sample.is_finite())
             || (self.revision.resource_scope.is_some()
                 && self.revision.resource_scope != sources.map(|source| source.id()))
@@ -182,7 +188,7 @@ impl SessionPlayback {
     ) -> bool {
         let (Some(track), Some(route)) = (
             self.revision.arrangement().tracks().get(index),
-            self.route_scratch.get(index),
+            self.scratch.routes.get(index),
         ) else {
             return false;
         };
@@ -199,16 +205,19 @@ impl SessionPlayback {
         output: &mut [Frame],
         foreign: &mut dyn hex_lattice::ForeignProcessors,
     ) -> Result<(), SessionPlaybackError> {
-        if self.playing || self.stopped_input.is_none_or(|scope| scope.track != track) {
+        if self.clocks.playing || self.stopped_input.is_none_or(|scope| scope.track != track) {
             output.fill([0.0; 2]);
             return Err(SessionPlaybackError::InvalidCommand);
         }
         self.render_internal_with_live_audio::<dyn MediaPages>(
             output,
             None,
-            None,
-            None,
-            foreign,
+            super::dispatch::RenderHost {
+                observer: None,
+                capture: None,
+                foreign,
+                wave: None,
+            },
             RenderBlockInputs {
                 sources: None,
                 live_audio: Some(LiveTrackAudio {
@@ -217,7 +226,6 @@ impl SessionPlayback {
                 }),
                 pending_monitor_pcm: false,
             },
-            None,
         )?;
         if !input.is_empty()
             && let Some(scope) = &mut self.stopped_input
@@ -260,7 +268,7 @@ impl SessionPlayback {
             return Err(SessionPlaybackError::Capture(error));
         }
         if pages.is_none()
-            && self.playing
+            && self.clocks.playing
             && !output.is_empty()
             && self.revision.arrangement().contains_streamed_sources()
         {
@@ -273,10 +281,12 @@ impl SessionPlayback {
         let result = self.render_internal_with_foreign_and_wave(
             output,
             pages,
-            None,
-            Some(capture as &mut dyn CaptureSink),
-            None,
-            foreign,
+            super::dispatch::RenderHost {
+                observer: None,
+                capture: Some(capture as &mut dyn CaptureSink),
+                foreign,
+                wave: None,
+            },
             None,
         );
         if result.is_err() {
@@ -287,7 +297,6 @@ impl SessionPlayback {
 
     /// Foreign-processor render entry that also executes eligible independent
     /// native waves through `wave`.
-    #[allow(clippy::too_many_arguments)]
     pub fn render_with_foreign_processors_and_wave(
         &mut self,
         output: &mut [Frame],
@@ -302,7 +311,15 @@ impl SessionPlayback {
             .as_mut()
             .map(|tap| &mut **tap as &mut dyn CaptureSink);
         self.render_internal_with_foreign_and_wave(
-            output, pages, observer, capture, None, foreign, wave,
+            output,
+            pages,
+            super::dispatch::RenderHost {
+                observer,
+                capture,
+                foreign,
+                wave,
+            },
+            None,
         )?;
         if let Some(project) = project {
             project.main(output);
@@ -409,7 +426,7 @@ impl SessionPlayback {
         } else {
             self.revision.contains_streamed_sources()
         };
-        if self.playing && !output.is_empty() && contains_streamed_sources {
+        if self.clocks.playing && !output.is_empty() && contains_streamed_sources {
             self.fail_midi_capture_render();
             return Err(SessionPlaybackError::MediaPagesUnavailable);
         }
@@ -419,11 +436,13 @@ impl SessionPlayback {
         self.render_internal_with_foreign_and_wave::<dyn MediaPages>(
             output,
             None,
-            observer,
-            capture,
+            super::dispatch::RenderHost {
+                observer,
+                capture,
+                foreign: &mut hex_lattice::RefuseForeign,
+                wave,
+            },
             None,
-            &mut hex_lattice::RefuseForeign,
-            wave,
         )?;
         if let Some(project) = project {
             project.main(output);
@@ -499,7 +518,7 @@ impl SessionPlayback {
             return Err(SessionPlaybackError::Capture(error));
         }
         if pages.is_none()
-            && self.playing
+            && self.clocks.playing
             && !output.is_empty()
             && self.revision.arrangement().contains_streamed_sources()
         {
@@ -512,11 +531,13 @@ impl SessionPlayback {
         self.render_internal_with_foreign_and_wave(
             output,
             pages,
+            super::dispatch::RenderHost {
+                observer: None,
+                capture: Some(capture),
+                foreign: &mut hex_lattice::RefuseForeign,
+                wave,
+            },
             None,
-            Some(capture),
-            None,
-            &mut hex_lattice::RefuseForeign,
-            wave,
         )
     }
 
@@ -563,7 +584,6 @@ impl SessionPlayback {
 
     /// Borrowed-page counterpart that also dispatches eligible independent
     /// native waves through `wave`.
-    #[allow(clippy::too_many_arguments)]
     pub fn render_with_pages_and_signal_observers_and_wave<P: MediaPages + ?Sized>(
         &mut self,
         output: &mut [Frame],
@@ -579,11 +599,13 @@ impl SessionPlayback {
         self.render_internal_with_foreign_and_wave(
             output,
             Some(pages),
-            observer,
-            capture,
+            super::dispatch::RenderHost {
+                observer,
+                capture,
+                foreign: &mut hex_lattice::RefuseForeign,
+                wave,
+            },
             None,
-            &mut hex_lattice::RefuseForeign,
-            wave,
         )?;
         if let Some(project) = project {
             project.main(output);

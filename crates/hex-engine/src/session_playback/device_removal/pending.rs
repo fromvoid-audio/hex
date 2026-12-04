@@ -99,7 +99,7 @@ impl PendingNativeRemoval {
     ) -> Option<TrackId> {
         match self.transition {
             RemovalTransition::Route { leaf, .. } if self.matches(previous) => {
-                previous.routes.get(leaf).map(|route| route.id)
+                previous.route_state.routes.get(leaf).map(|route| route.id)
             }
             _ => None,
         }
@@ -157,7 +157,7 @@ impl PendingNativeRemoval {
             | RemovalTransition::Move(StagedTrackMove::Instrument(InstrumentTrackMove {
                 source: index,
                 ..
-            })) => previous.routes.get(index).map(|route| route.id),
+            })) => previous.route_state.routes.get(index).map(|route| route.id),
             _ => None,
         }
     }
@@ -235,12 +235,13 @@ impl PendingNativeRemoval {
         id: hex_project::TrackId,
     ) -> bool {
         matches!(self.transition, RemovalTransition::Route { outgoing, .. }
-            if previous.routes.get(outgoing).is_some_and(|route| route.id == id))
+            if previous.route_state.routes.get(outgoing).is_some_and(|route| route.id == id))
             || self.reordered_track(previous) == Some(id)
             || self.faded_instrument_track(previous) == Some(id)
             || self.track_move_indices().is_some_and(|indices| {
                 indices.into_iter().any(|index| {
                     previous
+                        .route_state
                         .routes
                         .get(index)
                         .is_some_and(|route| route.id == id)
@@ -260,7 +261,9 @@ impl PendingNativeRemoval {
         previous: &SessionPlayback,
     ) -> Option<hex_project::TrackId> {
         match self.transition {
-            RemovalTransition::Reorder(index) => previous.routes.get(index).map(|route| route.id),
+            RemovalTransition::Reorder(index) => {
+                previous.route_state.routes.get(index).map(|route| route.id)
+            }
             _ => None,
         }
     }
@@ -270,7 +273,9 @@ impl PendingNativeRemoval {
         previous: &SessionPlayback,
     ) -> Option<hex_project::TrackId> {
         match self.transition {
-            RemovalTransition::Track(index) => previous.routes.get(index).map(|route| route.id),
+            RemovalTransition::Track(index) => {
+                previous.route_state.routes.get(index).map(|route| route.id)
+            }
             RemovalTransition::Device(_)
             | RemovalTransition::MainPass(_)
             | RemovalTransition::Reorder(_)
@@ -286,9 +291,10 @@ impl PendingNativeRemoval {
     pub(in crate::session_playback) fn ready_on(self, previous: &SessionPlayback) -> bool {
         match self.transition {
             RemovalTransition::Mute(mask) => {
-                !previous.playing
+                !previous.clocks.playing
                     || mask.iter_indices().all(|index| {
                         previous
+                            .route_state
                             .track_faders
                             .get(index)
                             .is_some_and(|fader| fader.mute_ready())
@@ -297,6 +303,7 @@ impl PendingNativeRemoval {
             RemovalTransition::Move(movement) => {
                 movement.indices().into_iter().all(|index| {
                     previous
+                        .route_state
                         .track_faders
                         .get(index)
                         .is_some_and(|fader| fader.removal_ready())
@@ -332,13 +339,14 @@ impl PendingNativeRemoval {
             }
             | RemovalTransition::Instrument(index) => {
                 previous
+                    .route_state
                     .track_faders
                     .get(index)
                     .is_some_and(|fader| fader.removal_ready())
                     && previous.compensation.as_ref().is_none_or(|compensation| {
                         // A zero fader can still have its last audible samples
                         // waiting in the old route's alignment ring.
-                        previous.routes.get(index).is_some_and(|route| {
+                        previous.route_state.routes.get(index).is_some_and(|route| {
                             compensation.owner_history_is_silent(FreshHistory::RemovedTrack {
                                 track: route.id,
                                 staged: true,

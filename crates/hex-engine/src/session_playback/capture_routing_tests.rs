@@ -43,7 +43,7 @@ fn automated_track_capture_and_return_feed_capture_match_post_fader_pcm() {
         let plan = runtime
             .output_capture_plan(
                 &[
-                    OutputCaptureId::Track(runtime.routes[0].id),
+                    OutputCaptureId::Track(runtime.route_state.routes[0].id),
                     OutputCaptureId::Return(revision.arrangement().return_buses()[0].id),
                     OutputCaptureId::Return(revision.arrangement().return_buses()[1].id),
                 ],

@@ -13,14 +13,14 @@ impl SessionPlayback {
         comp: &CompensationPlan,
     ) -> bool {
         (self.compensation.is_some() || previous.compensation.is_some() || preflight.force_restart)
-            && (!previous.playing || comp.running_restart || comp.running_relocate)
+            && (!previous.clocks.playing || comp.running_restart || comp.running_relocate)
             && !previous.stopped_input_has_history()
             && (comp.paused_cursor.is_some()
                 || comp.preserve_restart_clock
                 || comp.running_relocate
                 || (!previous.monitor_source_releases
-                    && previous.performance_frame == 0
-                    && previous.arrangement_frame == 0))
+                    && previous.clocks.performance_frame == 0
+                    && previous.clocks.arrangement_frame == 0))
             && self.main_chain.can_inherit_from(&previous.main_chain)
     }
 
@@ -58,8 +58,13 @@ impl SessionPlayback {
             .capture_epoch
             .checked_add(1)
             .ok_or(SessionPlaybackError::ArithmeticOverflow)?;
-        for route in &mut self.route_scratch {
-            if let Some(old) = previous.routes.iter().find(|old| old.id == route.id) {
+        for route in &mut self.scratch.routes {
+            if let Some(old) = previous
+                .route_state
+                .routes
+                .iter()
+                .find(|old| old.id == route.id)
+            {
                 route.owner = match old.owner {
                     RouteOwner::Session { clip, origin, .. }
                         if crate::session_inventory::EffectiveSessionMidi::new(
@@ -104,10 +109,13 @@ impl SessionPlayback {
         let mut cancelled_pending = [None; MAX_TRACKS];
         let mut cancelled_pending_len = 0;
         if running_restart {
-            for (slot, old) in cancelled_pending
-                .iter_mut()
-                .zip(previous.routes.iter().filter(|old| old.pending.is_some()))
-            {
+            for (slot, old) in cancelled_pending.iter_mut().zip(
+                previous
+                    .route_state
+                    .routes
+                    .iter()
+                    .filter(|old| old.pending.is_some()),
+            ) {
                 *slot = Some(old.id);
                 cancelled_pending_len += 1;
             }
@@ -115,12 +123,12 @@ impl SessionPlayback {
         let relocated = if running_relocate {
             use crate::MidiTiming as _;
             let beat = base_timing_for(previous.revision.session(), previous.periodic_tempo())
-                .frame_to_beat(previous.arrangement_frame)
+                .frame_to_beat(previous.clocks.arrangement_frame)
                 .map_err(|_| SessionPlaybackError::TempoConversion)?;
             Some(
                 base_timing_for(
                     self.revision.session(),
-                    self.periodic_tempo_at(previous.arrangement_frame),
+                    self.periodic_tempo_at(previous.clocks.arrangement_frame),
                 )
                 .beat_to_frame(beat)
                 .map_err(|_| SessionPlaybackError::TempoConversion)?,
@@ -134,7 +142,7 @@ impl SessionPlayback {
                     .frame_to_beat(frame)
                     .map_err(|_| SessionPlaybackError::TempoConversion)?;
                 // The same route relaunch `install_seek` commits below.
-                for route in &mut self.route_scratch {
+                for route in &mut self.scratch.routes {
                     route.pending = None;
                     if let RouteOwner::Session { clip, .. } = route.owner {
                         route.owner = RouteOwner::Session {
@@ -161,26 +169,28 @@ impl SessionPlayback {
             let (frame, arrangement_frame, loop_pass) = match cursor {
                 Some((frame, _)) => (frame, frame, 0),
                 None if preserve_restart_clock => (
-                    previous.performance_frame,
-                    previous.arrangement_frame,
-                    previous.arrangement_loop_pass,
+                    previous.clocks.performance_frame,
+                    previous.clocks.arrangement_frame,
+                    previous.clocks.arrangement_loop_pass,
                 ),
                 None => (
-                    self.performance_frame,
-                    self.arrangement_frame,
-                    self.arrangement_loop_pass,
+                    self.clocks.performance_frame,
+                    self.clocks.arrangement_frame,
+                    self.clocks.arrangement_loop_pass,
                 ),
             };
             demand.window = Some(
                 self.visit_stream_chunk_with_history(
                     demand.ordinary,
-                    &self.route_scratch,
-                    frame,
-                    arrangement_frame,
-                    self.route_state_generation,
-                    loop_pass,
-                    demand.playing.unwrap_or(previous.playing),
-                    demand.maximum_frames,
+                    super::super::super::stream_demand::StreamChunkQuery {
+                        routes: &self.scratch.routes,
+                        performance_frame: frame,
+                        arrangement_frame,
+                        route_generation: self.route_state.generation,
+                        loop_pass,
+                        playing: demand.playing.unwrap_or(previous.clocks.playing),
+                        maximum_frames: demand.maximum_frames,
+                    },
                     &mut demand.visit,
                     super::super::super::stream_demand::ScalarOriginHistory::Empty,
                 )
@@ -196,9 +206,9 @@ impl SessionPlayback {
             self.interactive_floor_for(frame, crate::NoteChase::On)?
         } else if preserve_restart_clock {
             if confirmed_insert || keep_foreign_gates {
-                previous.interactive_onset_floor
+                previous.clocks.interactive_onset_floor
             } else {
-                self.interactive_floor_for(previous.arrangement_frame, crate::NoteChase::On)?
+                self.interactive_floor_for(previous.clocks.arrangement_frame, crate::NoteChase::On)?
             }
         } else {
             None
@@ -218,9 +228,11 @@ impl SessionPlayback {
         } else {
             ([None; MAX_TRACKS], [false; MAX_TRACKS])
         };
-        self.routes.copy_from_slice(&self.route_scratch);
+        self.route_state
+            .routes
+            .copy_from_slice(&self.scratch.routes);
         self.capture_epoch = recipient_epoch;
-        self.authored_clock_epoch = authored_clock_epoch;
+        self.clocks.authored_epoch = authored_clock_epoch;
         previous.capture_epoch = donor_epoch;
         self.candidate_admission_open = false;
         self.main_chain
@@ -232,22 +244,22 @@ impl SessionPlayback {
             self.monitor_source_releases = monitoring;
             // Notes sounding at the cursor are chased when play resumes
             // (or on the next block when relocating while playing).
-            self.interactive_start_frame = Some(frame);
-            self.interactive_onset_floor = restart_floor;
-            self.playing = running_relocate;
+            self.clocks.interactive_start_frame = Some(frame);
+            self.clocks.interactive_onset_floor = restart_floor;
+            self.clocks.playing = running_relocate;
         } else if preserve_restart_clock {
-            self.performance_frame = previous.performance_frame;
-            self.arrangement_frame = previous.arrangement_frame;
-            self.arrangement_loop_pass = previous.arrangement_loop_pass;
-            self.anchor = previous.anchor;
-            self.historical_floor = previous.historical_floor;
-            self.route_historical_floors = previous.route_historical_floors;
+            self.clocks.performance_frame = previous.clocks.performance_frame;
+            self.clocks.arrangement_frame = previous.clocks.arrangement_frame;
+            self.clocks.arrangement_loop_pass = previous.clocks.arrangement_loop_pass;
+            self.clocks.anchor = previous.clocks.anchor;
+            self.clocks.historical_floor = previous.clocks.historical_floor;
+            self.clocks.route_historical_floors = previous.clocks.route_historical_floors;
             self.monitor_source_releases |= previous.monitor_source_releases;
-            self.interactive_onset_floor = restart_floor;
+            self.clocks.interactive_onset_floor = restart_floor;
             self.restart_audio_history(&retained_instruments);
-            self.interactive_start_frame = Some(self.performance_frame);
-            self.playing = previous.playing;
-            self.route_state_generation = previous.route_state_generation.wrapping_add(1);
+            self.clocks.interactive_start_frame = Some(self.clocks.performance_frame);
+            self.clocks.playing = previous.clocks.playing;
+            self.route_state.generation = previous.route_state.generation.wrapping_add(1);
         }
         for (new, old) in self.device_chains.iter_mut().zip(restart_track_prefixes) {
             if let Some(old) = old.and_then(|index| previous.device_chains.get_mut(index)) {

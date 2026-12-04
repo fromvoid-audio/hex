@@ -3,7 +3,8 @@ use super::*;
 
 impl SessionPlayback {
     pub(crate) fn source_voice_envelope(&self, index: usize) -> usize {
-        self.source_voice_envelopes
+        self.route_state
+            .source_voice_envelopes
             .get(index)
             .copied()
             .map_or(0, usize::from)
@@ -38,11 +39,13 @@ impl SessionPlayback {
             .chain(self.return_chains.iter())
             .chain(std::iter::once(&self.main_chain))
             .chain(
-                self.tail_groups
+                self.tails
+                    .groups
                     .iter()
                     .enumerate()
                     .filter_map(|(index, chain)| {
-                        self.tail_output_active
+                        self.tails
+                            .output_active
                             .get(index)
                             .copied()
                             .unwrap_or(false)
@@ -66,6 +69,7 @@ impl SessionPlayback {
     ) -> Result<Option<crate::native_device_resources::PreparedDeviceResourceLease>, crate::Invalid>
     {
         let index = self
+            .route_state
             .routes
             .iter()
             .position(|route| route.id == track)
@@ -89,7 +93,8 @@ impl SessionPlayback {
             .flatten()
             .filter_map(|runtime| runtime.resources.as_ref())
             .chain(
-                self.tail_mutable_instruments
+                self.tails
+                    .mutable_instruments
                     .iter()
                     .flatten()
                     .filter_map(|tail| tail.runtime.resources.as_ref()),
@@ -152,12 +157,14 @@ impl SessionPlayback {
             return Err(Error::ReservationExceeded);
         }
         playback
-            .current_route_cut_scratch
-            .try_reserve_exact(playback.routes.len())
+            .scratch
+            .current_route_cut
+            .try_reserve_exact(playback.route_state.routes.len())
             .map_err(|_| Error::Allocation)?;
         playback
-            .current_route_cut_scratch
-            .resize(playback.routes.len(), None);
+            .scratch
+            .current_route_cut
+            .resize(playback.route_state.routes.len(), None);
         if playback
             .accounted_runtime_storage_bytes()
             .is_none_or(|n| n > allowance)
@@ -229,7 +236,8 @@ impl SessionPlayback {
     pub fn profile_runtime_storage_bytes(&self) -> Option<(usize, usize)> {
         let total = self.accounted_runtime_storage_bytes()?;
         let tails = self
-            .tail_groups
+            .tails
+            .groups
             .iter()
             .flatten()
             .try_fold(0_usize, |sum, chain| {
@@ -243,7 +251,7 @@ impl SessionPlayback {
         &self,
         track: hex_project::TrackId,
     ) -> Option<(Option<usize>, Option<usize>)> {
-        let index = self.routes.iter().position(|r| r.id == track)?;
+        let index = self.route_state.routes.iter().position(|r| r.id == track)?;
         self.device_chains
             .get(index)?
             .storage_view()
@@ -260,10 +268,12 @@ impl SessionPlayback {
         track: hex_project::TrackId,
     ) -> Option<(Option<usize>, Option<usize>)> {
         let index = self
-            .tail_track_ids
+            .tails
+            .track_ids
             .iter()
             .position(|id| *id == Some(track))?;
-        self.tail_groups
+        self.tails
+            .groups
             .get(index)?
             .as_ref()?
             .storage_view()
@@ -277,18 +287,19 @@ impl SessionPlayback {
     #[cfg(any(test, feature = "instrument-test-support"))]
     pub(crate) fn test_tail_activity(&self, track: hex_project::TrackId) -> Option<(bool, bool)> {
         let slot = self
-            .tail_track_ids
+            .tails
+            .track_ids
             .iter()
             .position(|id| *id == Some(track))?;
-        let chain = self.tail_groups.get(slot)?.as_ref()?;
+        let chain = self.tails.groups.get(slot)?.as_ref()?;
         Some((
             !chain.committed_range_is_quiescent(0..chain.len()),
-            self.tail_output_active[slot],
+            self.tails.output_active[slot],
         ))
     }
     #[cfg(test)]
     pub(crate) fn test_populate_unsupported_tail(&mut self) {
-        self.tail_groups[0] = Some(hex_lattice::NativeRuntimeChain::empty());
+        self.tails.groups[0] = Some(hex_lattice::NativeRuntimeChain::empty());
         self.refresh_detached_tail_group_limit();
     }
     /// Constructor-bound inventory of independently movable runtime owner
@@ -311,12 +322,9 @@ impl SessionPlayback {
             current_sampler_keyboard_revoked: _,
             capture_runtime: _,
             capture_epoch: _,
-            authored_clock_epoch: _,
             gain_recording_override: _,
             live_gain: _,
-            live_gain_scratch: _,
             mixer_recording: _,
-            mixer_recording_scratch: _,
             native_parameter_state: _,
             live_native_input: _,
             compensation,
@@ -326,72 +334,47 @@ impl SessionPlayback {
             transient_loop: _,
             browser_audition: _,
             midi_admission: _,
-            periodic_tempo: _,
-            anchor: _,
-            interactive_start_frame: _,
-            interactive_onset_floor: _,
-            pending_shared_chase: _,
-            pending_shared_live: _,
-            historical_floor: _,
-            route_historical_floors: _,
+            clocks: _,
             stream_miss_fades: _,
-            source_voice_envelopes: _,
-            routes: _,
-            route_scratch: _,
-            route_transitions: _,
-            track_faders: _,
-            track_fader_scratch: _,
+            route_state: _,
+            scratch: _,
             source_effects: _, // retained by the Session container, not separately transferred
             device_chains,
             return_chains,
             main_chain,
-            return_scratch: _,
-            resident_source_scratch: _,
             render_scratch: _,
-            grouped_tail_scratch: _,
             meter_cells: _,
             return_effect_tails,
             mutable_instruments,
             foreign_arrangement,
             mutable_onsets: _,
             mutable_events: _,
-            current_route_cut_scratch: _,
-            tail_groups,
-            tail_track_ids: _,
-            tail_route_sends: _,
-            has_tail_route_sends: _,
-            tail_proven_grouped: _,
-            tail_mutable_instruments,
-            receiver_power_off_slots: _,
-            tail_mixes: _,
-            tail_suffix_starts: _,
-            tail_suffix_matrices: _,
-            tail_output_active: _,
-            tail_output_scratch: _,
-            detached_tail_group_limit: _,
-            releases: _,
-            release_scratch: _,
+            tails:
+                DetachedTailBank {
+                    groups: tail_groups,
+                    mutable_instruments: tail_mutable_instruments,
+                    track_ids: _,
+                    route_sends: _,
+                    has_route_sends: _,
+                    proven_grouped: _,
+                    receiver_power_off_slots: _,
+                    mixes: _,
+                    suffix_starts: _,
+                    suffix_matrices: _,
+                    output_active: _,
+                    output_scratch: _,
+                    group_limit: _,
+                },
             retained_contexts,
             context_lease_plan: _,
             analytic_continuations: _,
-            analytic_continuation_scratch: _,
-            release_capacity: _,
-            release_order: _,
-            release_order_scratch: _,
-            suppressions: _,
-            suppression_scratch: _,
             spans: _,
             handoff_scratch: _,
             analytic_import: _,
-            performance_frame: _,
-            arrangement_frame: _,
-            arrangement_loop_pass: _,
-            playing: _,
             monitor_source_releases: _,
             stopped_input: _,
             linear_arrangement_export: _,
             current_sampler_console: _,
-            route_state_generation: _,
             candidate_admission_open: _,
             require_continuous_insert: _,
             hosted_move: _,
@@ -400,8 +383,6 @@ impl SessionPlayback {
             native_removal: _,
             main_pass_delay: _,
             return_fade: _,
-            return_fade_scratch: _,
-            pending_scene_follow: _,
         } = self;
         // Fresh Main metadata must match before any location is emitted.
         // A real owning transfer can later leave an allocation-free empty
@@ -581,16 +562,18 @@ impl SessionPlayback {
     pub(super) fn interactive_note_onset_floor(
         &self,
     ) -> Option<crate::midi_compile::InteractiveOnsetFloor> {
-        (self.arrangement_loop_pass == 0)
-            .then_some(self.interactive_onset_floor)
+        (self.clocks.arrangement_loop_pass == 0)
+            .then_some(self.clocks.interactive_onset_floor)
             .flatten()
     }
 
     pub(super) fn historical_floor_for(&self, route_index: usize) -> Option<BeatTime> {
-        self.historical_floor
+        self.clocks
+            .historical_floor
             .into_iter()
             .chain(
-                self.route_historical_floors
+                self.clocks
+                    .route_historical_floors
                     .get(route_index)
                     .copied()
                     .flatten(),
@@ -599,7 +582,7 @@ impl SessionPlayback {
     }
 
     pub(super) fn advance_route_state_generation(&mut self) {
-        self.route_state_generation = self.route_state_generation.wrapping_add(1);
+        self.route_state.generation = self.route_state.generation.wrapping_add(1);
     }
 
     pub(crate) fn attach_live_expression(

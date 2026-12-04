@@ -602,10 +602,12 @@ fn prepared_frame_placement_applies_one_outer_fade_over_event_pcm() {
                 .unwrap();
             context
                 .compile_view_with_outer_fade(
-                    project.tempo_map(),
-                    clip,
-                    &candidate,
-                    asset,
+                    super::super::view::ViewCompileTarget {
+                        tempo_map: project.tempo_map(),
+                        clip,
+                        edit: &candidate,
+                        asset,
+                    },
                     super::super::PreparedAudioSourceRef::Resident(input),
                     AudioViewProjection::new(clip, project.tempo_map()).unwrap(),
                     Some(&query),

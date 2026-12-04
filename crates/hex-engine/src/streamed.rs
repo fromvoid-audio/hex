@@ -145,7 +145,6 @@ pub struct StreamedSourceMetadata {
 }
 
 impl StreamedSourceMetadata {
-    #[allow(clippy::too_many_arguments)]
     pub fn new(
         key: StreamSourceKey,
         source_rate: u32,

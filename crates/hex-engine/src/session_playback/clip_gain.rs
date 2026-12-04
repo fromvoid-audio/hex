@@ -35,13 +35,14 @@ pub(super) fn at_cut(
             let timing = timing_view_for(
                 previous.revision.session(),
                 previous.periodic_tempo(),
-                previous.anchor,
+                previous.clocks.anchor,
             );
             let facade = crate::session_inventory::EffectiveSessionMidi::new(
                 previous.revision.session(),
                 previous.midi_admission.as_ref(),
             );
             let track = previous
+                .route_state
                 .routes
                 .get(index)
                 .ok_or(SessionPlaybackError::UnknownTrack)?;
@@ -65,7 +66,7 @@ pub(super) fn at_cut(
             {
                 return Ok((endpoint.gain, true));
             }
-            let floor = previous.anchor.map_or(0, |a| a.cut_frame);
+            let floor = previous.clocks.anchor.map_or(0, |a| a.cut_frame);
             let at = performance_frame.saturating_sub(1).max(floor);
             let ramp = program
                 .segment_at(&timing, placement, at, 1)

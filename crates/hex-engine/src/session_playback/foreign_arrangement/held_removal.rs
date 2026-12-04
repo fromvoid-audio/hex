@@ -17,7 +17,11 @@ pub(in crate::session_playback) fn candidate(
         || ![previous, next].into_iter().all(|playback| {
             playback.revision.gain_recording_track().is_none()
                 && playback.revision.native_parameter_input_target().is_none()
-                && playback.routes.iter().all(|route| route.pending.is_none())
+                && playback
+                    .route_state
+                    .routes
+                    .iter()
+                    .all(|route| route.pending.is_none())
         })
     {
         return None;

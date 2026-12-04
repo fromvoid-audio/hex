@@ -83,7 +83,6 @@ impl PreparedRevision {
     /// Prepare a bounded group of recorded targets against the actual stage
     /// origins and one optional, independent live-input arm. Source metadata
     /// grants no page lease or native publication authority.
-    #[allow(clippy::too_many_arguments)]
     pub fn prepare_with_scalar_automation_bindings(
         project: &Project,
         sources: &BTreeMap<AssetId, crate::compile::PreparedAudioSource>,
@@ -382,7 +381,6 @@ impl PreparedRevision {
         )
     }
     /// Same transient input with the control worker's existing transform lifecycle.
-    #[allow(clippy::too_many_arguments)]
     pub fn prepare_for_native_parameter_input_with_audio_transforms(
         project: &Project,
         media: &BTreeMap<AssetId, crate::Audio>,
@@ -487,7 +485,6 @@ impl PreparedRevision {
     /// Prepare a resident revision whose armed tracks admit all automatable
     /// native device parameters for live callback-timed automation capture
     /// without per-parameter `ArmNativeParameterRecording`.
-    #[allow(clippy::too_many_arguments)]
     pub fn prepare_with_armed_automation_tracks(
         project: &Project,
         media: &BTreeMap<AssetId, crate::Audio>,
@@ -685,16 +682,18 @@ impl PreparedRevision {
                 crate::compile::project_with_source_bank_and_instruments(
                     project,
                     sources,
-                    Some(Arc::clone(&sine_table)),
-                    effects,
-                    instruments,
-                    Arc::clone(&shared_contexts),
-                    &mut preprepared_instruments,
-                    true,
-                    Some(transforms),
-                    samplers,
-                    native_input,
-                    external_inputs,
+                    crate::compile::CompileOptions {
+                        sine_table: Some(Arc::clone(&sine_table)),
+                        registry: effects,
+                        instrument_registry: instruments,
+                        shared_contexts: Some(Arc::clone(&shared_contexts)),
+                        preprepared_instruments: Some(&mut preprepared_instruments),
+                        gain_envelope_validated: true,
+                        transforms: Some(transforms),
+                        samplers,
+                        native_input,
+                        external_inputs,
+                    },
                 )?;
             let session = PreparedSessionInventory::prepare_with_source_bank_and_instruments(
                 project,
@@ -904,13 +903,21 @@ impl PreparedRevision {
         let (mut arrangement, midi_preview) =
             crate::compile::project_with_pitch_sources_and_effects(
                 project,
-                sources,
-                pitched,
-                expected_generation,
-                Some(Arc::clone(&sine_table)),
-                Some(Arc::clone(&shared_contexts)),
-                transforms,
-                effects,
+                if pitched.is_empty() {
+                    crate::compile::SourceBank::Mixed(sources, expected_generation)
+                } else {
+                    crate::compile::SourceBank::MixedWithPitch(
+                        sources,
+                        pitched,
+                        expected_generation,
+                    )
+                },
+                crate::compile::CompileOptions {
+                    sine_table: Some(Arc::clone(&sine_table)),
+                    shared_contexts: Some(Arc::clone(&shared_contexts)),
+                    transforms,
+                    ..crate::compile::CompileOptions::new(effects, &instruments)
+                },
             )?;
         let session =
             PreparedSessionInventory::prepare_with_prepared_audio_sources_and_shared_contexts(

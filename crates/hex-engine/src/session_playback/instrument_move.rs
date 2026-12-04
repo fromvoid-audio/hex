@@ -81,9 +81,9 @@ impl SessionPlayback {
         }
         // A release already on either current output needs a separate proof
         // before this direct cut can retire it.
-        if previous.releases.iter().any(|release| {
+        if previous.route_state.releases.iter().any(|release| {
             let output = release.location.track_index();
-            release.end_frame() > previous.performance_frame
+            release.end_frame() > previous.clocks.performance_frame
                 && release.location.tail_group().is_none()
                 && [source, destination].contains(&output)
         }) {

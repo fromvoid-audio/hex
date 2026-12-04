@@ -3642,7 +3642,7 @@ fn loop_edit_accepts_inactive_linear_range_mixed_automation_and_silent_track() {
     let (mut silent_editor, silent_id) = fixture();
     let silent_initial = prepare(&silent_editor, silent_id, true).unwrap();
     let mut silent_playing = SessionPlayback::new(silent_initial).unwrap();
-    silent_playing.routes[0].owner = super::super::RouteOwner::Silence;
+    silent_playing.route_state.routes[0].owner = super::super::RouteOwner::Silence;
     silent_playing.apply(SessionPlaybackCommand::Play).unwrap();
     endpoint.next_offset = 0;
     silent_playing

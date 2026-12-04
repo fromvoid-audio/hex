@@ -33,8 +33,9 @@ pub(in crate::session_playback::handoff) fn handoff_session_midi_route_changes(
         suppressions,
         capacity,
     } = candidate;
-    for (old_index, _) in previous.routes.iter().enumerate() {
-        let old_route = effective_midi_route(&previous.revision, &previous.routes, old_index)?;
+    for (old_index, _) in previous.route_state.routes.iter().enumerate() {
+        let old_route =
+            effective_midi_route(&previous.revision, &previous.route_state.routes, old_index)?;
         if !midi_route_changed.get(old_index).copied().unwrap_or(false) {
             continue;
         }
@@ -48,17 +49,21 @@ pub(in crate::session_playback::handoff) fn handoff_session_midi_route_changes(
         .midi_clip_for_track(clip, old_route.id)
         .ok_or(SessionPlaybackError::UnknownClip)?;
         let end = previous
+            .clocks
             .performance_frame
             .checked_add(1)
             .ok_or(SessionPlaybackError::ArithmeticOverflow)?;
         let old_template = old_clip.instrument_template();
-        if previous.playing && old_clip.instrument_enabled() && !old_template.is_event_source() {
+        if previous.clocks.playing
+            && old_clip.instrument_enabled()
+            && !old_template.is_event_source()
+        {
             if let Some(floor) = previous.historical_floor_for(old_index) {
                 old_template
                     .query_after_onset_with_origin_and_note_chase(
                         origin,
                         old_clock,
-                        (previous.performance_frame, end),
+                        (previous.clocks.performance_frame, end),
                         spans,
                         floor,
                         old_route.owner.note_chase(),
@@ -69,7 +74,7 @@ pub(in crate::session_playback::handoff) fn handoff_session_midi_route_changes(
                     .query_with_origin_and_note_chase(
                         origin,
                         old_clock,
-                        (previous.performance_frame, end),
+                        (previous.clocks.performance_frame, end),
                         spans,
                         old_route.owner.note_chase(),
                     )
@@ -79,7 +84,7 @@ pub(in crate::session_playback::handoff) fn handoff_session_midi_route_changes(
                 // A note whose onset is exactly the publication boundary
                 // belongs to the candidate graph; it has not yet sounded
                 // under the old instrument configuration.
-                if span.start_frame >= previous.performance_frame {
+                if span.start_frame >= previous.clocks.performance_frame {
                     continue;
                 }
                 let key = ContinuationKey {
@@ -114,7 +119,7 @@ pub(in crate::session_playback::handoff) fn handoff_session_midi_route_changes(
                     // Device power fades the original waveform independently
                     // of the instrument's authored MIDI note-off envelope.
                     Some(span.gate_end_frame)
-                } else if matches && span.gate_end_frame > previous.performance_frame {
+                } else if matches && span.gate_end_frame > previous.clocks.performance_frame {
                     Some(
                         candidate_timing
                             .beat_to_frame(span.gate_end_beat)
@@ -124,7 +129,7 @@ pub(in crate::session_playback::handoff) fn handoff_session_midi_route_changes(
                     None
                 };
                 let Some(mut voice) = span
-                    .reconcile_at(previous.performance_frame, mapped_gate, old_template)
+                    .reconcile_at(previous.clocks.performance_frame, mapped_gate, old_template)
                     .map_err(|_| SessionPlaybackError::ArithmeticOverflow)?
                 else {
                     continue;
@@ -155,7 +160,7 @@ pub(in crate::session_playback::handoff) fn handoff_session_midi_route_changes(
                     .ok_or(SessionPlaybackError::UnknownTrack)?;
                 let mix = gain_recording::effective_mix(
                     old_track,
-                    previous.arrangement_frame,
+                    previous.clocks.arrangement_frame,
                     previous.revision.gain_recording_track(),
                     previous.live_gain.audible(),
                 );
@@ -184,8 +189,8 @@ pub(in crate::session_playback::handoff) fn handoff_session_midi_route_changes(
                             old_index,
                             old_route.owner,
                             span.clip,
-                            previous.arrangement_frame,
-                            previous.performance_frame,
+                            previous.clocks.arrangement_frame,
+                            previous.clocks.performance_frame,
                         )?
                         .0,
                         continuation,
@@ -247,7 +252,7 @@ pub(in crate::session_playback::handoff) fn is_suppressed(
     key: ContinuationKey,
 ) -> bool {
     let target = (track, key.clip, key.note, key.iteration, 0);
-    let start = playback.suppressions.partition_point(|entry| {
+    let start = playback.route_state.suppressions.partition_point(|entry| {
         (
             entry.track,
             entry.clip,
@@ -256,7 +261,7 @@ pub(in crate::session_playback::handoff) fn is_suppressed(
             entry.loop_pass,
         ) < target
     });
-    playback.suppressions[start..]
+    playback.route_state.suppressions[start..]
         .iter()
         .take_while(|entry| {
             (
@@ -268,7 +273,8 @@ pub(in crate::session_playback::handoff) fn is_suppressed(
             ) == target
         })
         .any(|entry| {
-            entry.mutable_signature().is_none() && entry.until_frame > playback.performance_frame
+            entry.mutable_signature().is_none()
+                && entry.until_frame > playback.clocks.performance_frame
         })
 }
 
@@ -278,7 +284,12 @@ pub(in crate::session_playback::handoff) fn mutable_proof_deadline(
     signature: crate::mutable_instrument::MutableOccurrenceSignature,
 ) -> Option<u64> {
     let mut deadline = None;
-    if let Some(index) = playback.routes.iter().position(|route| route.id == track) {
+    if let Some(index) = playback
+        .route_state
+        .routes
+        .iter()
+        .position(|route| route.id == track)
+    {
         let index = playback
             .revision
             .source_routing()
@@ -292,8 +303,8 @@ pub(in crate::session_playback::handoff) fn mutable_proof_deadline(
             .flat_map(|runtime| runtime.proofs())
         {
             if proof.signature == signature
-                && proof.onset_frame < playback.performance_frame
-                && proof.quiet_deadline_frame > playback.performance_frame
+                && proof.onset_frame < playback.clocks.performance_frame
+                && proof.quiet_deadline_frame > playback.clocks.performance_frame
             {
                 deadline = Some(deadline.map_or(proof.quiet_deadline_frame, |current: u64| {
                     current.max(proof.quiet_deadline_frame)
@@ -301,11 +312,11 @@ pub(in crate::session_playback::handoff) fn mutable_proof_deadline(
             }
         }
     }
-    for tail in playback.tail_mutable_instruments.iter().flatten() {
+    for tail in playback.tails.mutable_instruments.iter().flatten() {
         for proof in tail.runtime.proofs() {
             if proof.signature == signature
-                && proof.onset_frame < playback.performance_frame
-                && proof.quiet_deadline_frame > playback.performance_frame
+                && proof.onset_frame < playback.clocks.performance_frame
+                && proof.quiet_deadline_frame > playback.clocks.performance_frame
             {
                 deadline = Some(deadline.map_or(proof.quiet_deadline_frame, |current: u64| {
                     current.max(proof.quiet_deadline_frame)
@@ -329,7 +340,8 @@ pub(in crate::session_playback::handoff) fn arrangement_voices_finish_before_loo
         || candidate.revision.arrangement().main_latency_frames() != 0
         || previous.revision.arrangement().main_latency_frames() != 0
         || previous
-            .tail_mutable_instruments
+            .tails
+            .mutable_instruments
             .iter()
             .any(Option::is_some)
     {
@@ -343,14 +355,14 @@ pub(in crate::session_playback::handoff) fn arrangement_voices_finish_before_loo
         .min()
         .unwrap_or(u64::MAX);
     let Some(wrap_deadline) = boundary
-        .checked_sub(previous.arrangement_frame)
+        .checked_sub(previous.clocks.arrangement_frame)
         .filter(|remaining| *remaining > 0)
-        .and_then(|remaining| previous.performance_frame.checked_add(remaining))
+        .and_then(|remaining| previous.clocks.performance_frame.checked_add(remaining))
     else {
         return false;
     };
     for playback in [previous, candidate] {
-        for (index, route) in playback.routes.iter().enumerate() {
+        for (index, route) in playback.route_state.routes.iter().enumerate() {
             if route.owner != RouteOwner::Arrangement
                 || route.pending.is_some()
                 || playback.revision.source_routing().is_shared(index)
@@ -367,7 +379,7 @@ pub(in crate::session_playback::handoff) fn arrangement_voices_finish_before_loo
             let Some(runtime) = runtime else {
                 return true;
             };
-            let Some(route) = previous.routes.get(index) else {
+            let Some(route) = previous.route_state.routes.get(index) else {
                 return false;
             };
             previous
@@ -375,7 +387,7 @@ pub(in crate::session_playback::handoff) fn arrangement_voices_finish_before_loo
                 .mutable_arrangement_track_matches(&candidate.revision, route.id)
                 && !runtime.has_committed_live_occurrences()
                 && runtime.proofs().all(|proof| {
-                    proof.signature.key().loop_pass == previous.arrangement_loop_pass
+                    proof.signature.key().loop_pass == previous.clocks.arrangement_loop_pass
                         && proof.gate_end_frame < wrap_deadline
                         && proof.quiet_deadline_frame < wrap_deadline
                 })
@@ -391,11 +403,12 @@ pub(in crate::session_playback::handoff) fn arrangement_only_proofs(
     runtime.proofs().all(|proof| {
         let track = proof.signature.key().track;
         previous
+            .route_state
             .routes
             .iter()
             .position(|route| route.id == track)
             .is_some_and(|index| {
-                effective_midi_route(&previous.revision, &previous.routes, index)
+                effective_midi_route(&previous.revision, &previous.route_state.routes, index)
                     .is_ok_and(|route| route.owner == RouteOwner::Arrangement)
             })
     })
@@ -408,10 +421,11 @@ pub(in crate::session_playback::handoff) fn mutable_key_has_live_proof(
 ) -> bool {
     let matches_key = |proof: crate::mutable_instrument::MutableOccurrence| {
         proof.signature.key() == key
-            && proof.onset_frame < playback.performance_frame
-            && proof.quiet_deadline_frame > playback.performance_frame
+            && proof.onset_frame < playback.clocks.performance_frame
+            && proof.quiet_deadline_frame > playback.clocks.performance_frame
     };
     playback
+        .route_state
         .routes
         .iter()
         .position(|route| route.id == track)
@@ -426,7 +440,8 @@ pub(in crate::session_playback::handoff) fn mutable_key_has_live_proof(
         .and_then(Option::as_ref)
         .is_some_and(|runtime| runtime.proofs().any(matches_key))
         || playback
-            .tail_mutable_instruments
+            .tails
+            .mutable_instruments
             .iter()
             .flatten()
             .any(|tail| tail.runtime.proofs().any(matches_key))

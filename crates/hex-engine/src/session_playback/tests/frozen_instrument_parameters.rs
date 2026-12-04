@@ -143,12 +143,13 @@ fn detached_fm4_freezes_latest_target_across_pause_bypass_removal_and_revision()
                     }
                     let mut actual = playback(&editor);
                     actual.try_inherit_state_from(&mut old).unwrap();
-                    assert_eq!(actual.tail_mutable_instruments.iter().flatten().count(), 1);
+                    assert_eq!(actual.tails.mutable_instruments.iter().flatten().count(), 1);
                     // A refused tail render must restore the borrowed frame before
                     // rollback; the retry below must match uninterrupted audio.
-                    let cut = actual.performance_frame;
+                    let cut = actual.clocks.performance_frame;
                     let tail = actual
-                        .tail_mutable_instruments
+                        .tails
+                        .mutable_instruments
                         .iter_mut()
                         .flatten()
                         .next()
@@ -384,7 +385,8 @@ fn second_capture_refusal_preserves_both_donor_voices_and_retry() {
             assert_eq!(old.mutable_instruments.iter().flatten().count(), 2);
             assert!(
                 candidate
-                    .tail_mutable_instruments
+                    .tails
+                    .mutable_instruments
                     .iter()
                     .all(Option::is_none)
             );
@@ -393,7 +395,7 @@ fn second_capture_refusal_preserves_both_donor_voices_and_retry() {
             let mut candidate = playback(&editor);
             candidate.try_inherit_state_from(&mut old).unwrap();
             assert_eq!(
-                candidate.tail_mutable_instruments.iter().flatten().count(),
+                candidate.tails.mutable_instruments.iter().flatten().count(),
                 2
             );
             assert!(

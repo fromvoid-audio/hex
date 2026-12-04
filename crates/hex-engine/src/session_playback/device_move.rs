@@ -92,7 +92,7 @@ impl SessionPlayback {
         for playback in [self, previous] {
             for index in [source, destination] {
                 let track = playback.revision.arrangement().tracks().get(index)?;
-                let route = playback.routes.get(index)?;
+                let route = playback.route_state.routes.get(index)?;
                 if !matches!(route.owner, RouteOwner::Arrangement)
                     || route.pending.is_some()
                     || route.audio_release.is_some()
@@ -255,16 +255,21 @@ mod tests {
             assert!(next.direct_audio_track_move_from(&old).is_none());
             assert!(!next.plan_native_removal_from(&old).unwrap());
             assert!(!next.native_removal_pending());
-            assert!(old.track_faders.iter().all(|fader| !fader.active()));
+            assert!(
+                old.route_state
+                    .track_faders
+                    .iter()
+                    .all(|fader| !fader.active())
+            );
         }
         let mut old = SessionPlayback::new(before).unwrap();
         old.apply(SessionPlaybackCommand::Play).unwrap();
         old.render(&mut [[0.0; 2]; 32]).unwrap();
         let mut next = SessionPlayback::new(after).unwrap();
         assert!(next.direct_audio_track_move_from(&old).is_some());
-        next.routes[1].owner = RouteOwner::Silence;
+        next.route_state.routes[1].owner = RouteOwner::Silence;
         assert!(next.direct_audio_track_move_from(&old).is_none());
-        next.routes[1].owner = RouteOwner::Arrangement;
+        next.route_state.routes[1].owner = RouteOwner::Arrangement;
         next.require_continuous_insert = true;
         assert_eq!(
             next.advance_native_removal_from(&mut old).unwrap(),
@@ -274,14 +279,21 @@ mod tests {
         old.render(&mut faded).unwrap();
         assert_eq!(faded[239], [0.0; 2]);
         assert!(
-            old.track_faders
+            old.route_state
+                .track_faders
                 .iter()
                 .take(2)
                 .all(|fader| fader.removal_ready())
         );
         next.cancel_native_removal_from(&mut old);
         old.render(&mut faded).unwrap();
-        assert!(old.track_faders.iter().take(2).all(|fader| !fader.active()));
+        assert!(
+            old.route_state
+                .track_faders
+                .iter()
+                .take(2)
+                .all(|fader| !fader.active())
+        );
         assert!(faded[239][0] > 0.25);
         assert_eq!(
             next.advance_native_removal_from(&mut old).unwrap(),

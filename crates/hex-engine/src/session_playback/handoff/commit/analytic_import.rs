@@ -25,7 +25,7 @@ impl SessionPlayback {
         analytic_imported_old.fill(false);
         analytic_import_new_for_old.fill(usize::MAX);
         if !timing_changed && old_loop == new_loop {
-            for (new_index, new_route) in self.routes.iter().enumerate() {
+            for (new_index, new_route) in self.route_state.routes.iter().enumerate() {
                 let Some(target) = self
                     .mutable_instruments
                     .get(new_index)
@@ -36,15 +36,21 @@ impl SessionPlayback {
                 let source = self.revision.source_routing().source(new_index);
                 let old_index = source
                     .and_then(|source| {
-                        previous.routes.iter().enumerate().find_map(|(index, _)| {
-                            (previous.revision.source_routing().source(index) == Some(source)
-                                && previous.revision.source_routing().receiver_index(index)
-                                    == Some(index))
-                            .then_some(index)
-                        })
+                        previous
+                            .route_state
+                            .routes
+                            .iter()
+                            .enumerate()
+                            .find_map(|(index, _)| {
+                                (previous.revision.source_routing().source(index) == Some(source)
+                                    && previous.revision.source_routing().receiver_index(index)
+                                        == Some(index))
+                                .then_some(index)
+                            })
                     })
                     .or_else(|| {
                         previous
+                            .route_state
                             .routes
                             .iter()
                             .position(|old| old.id == new_route.id)
@@ -52,8 +58,11 @@ impl SessionPlayback {
                 let Some(old_index) = old_index else {
                     continue;
                 };
-                let old_route =
-                    effective_midi_route(&previous.revision, &previous.routes, old_index)?;
+                let old_route = effective_midi_route(
+                    &previous.revision,
+                    &previous.route_state.routes,
+                    old_index,
+                )?;
                 if previous
                     .mutable_instruments
                     .get(old_index)
@@ -155,13 +164,17 @@ impl SessionPlayback {
         }
 
         if !timing_changed {
-            for (old_index, _) in previous.routes.iter().enumerate() {
+            for (old_index, _) in previous.route_state.routes.iter().enumerate() {
                 if analytic_import_new_for_old[old_index] != usize::MAX {
                     continue;
                 }
-                let old_route =
-                    effective_midi_route(&previous.revision, &previous.routes, old_index)?;
+                let old_route = effective_midi_route(
+                    &previous.revision,
+                    &previous.route_state.routes,
+                    old_index,
+                )?;
                 let Some(new_index) = self
+                    .route_state
                     .routes
                     .iter()
                     .position(|route| route.id == old_route.id && route.pending.is_none())

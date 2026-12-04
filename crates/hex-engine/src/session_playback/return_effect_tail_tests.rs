@@ -441,7 +441,10 @@ fn unchanged_main_configuration_with_incompatible_history_refuses_without_losing
     previous.render(&mut actual).unwrap();
     oracle.render(&mut expected).unwrap();
     assert_eq!(actual, expected);
-    assert_eq!(previous.performance_frame, oracle.performance_frame);
+    assert_eq!(
+        previous.clocks.performance_frame,
+        oracle.clocks.performance_frame
+    );
 }
 
 #[test]
@@ -496,7 +499,7 @@ fn capture_retired_only_and_same_id_replacement_preserve_original_tail_routing()
             Arc::new(PreparedRevision::prepare(project, &media, Arc::clone(&table), None).unwrap())
         };
         let mut old = SessionPlayback::new(prepare(&source_project)).unwrap();
-        let track_id = old.routes[0].id;
+        let track_id = old.route_state.routes[0].id;
         let return_id = old.revision.arrangement().return_buses()[0].id;
         let mut track_instances = processor_instances(return_id, StereoMatrix::identity());
         for instance in &mut track_instances {
@@ -559,7 +562,8 @@ fn capture_retired_only_and_same_id_replacement_preserve_original_tail_routing()
         assert!(donor_main.iter().flatten().all(|sample| *sample == 0.0));
         assert_eq!(
             candidate
-                .tail_track_ids
+                .tails
+                .track_ids
                 .iter()
                 .flatten()
                 .copied()
@@ -599,7 +603,7 @@ fn capture_retired_only_and_same_id_replacement_preserve_original_tail_routing()
                 );
             }
             candidate = next;
-            assert!(candidate.tail_track_ids.contains(&Some(track_id)));
+            assert!(candidate.tails.track_ids.contains(&Some(track_id)));
         }
         // Capture plans are separate control owners of their revision, not transferred tails.
         // The exhausted capture is no longer borrowed after its stale-plan assertions above.
@@ -627,9 +631,9 @@ fn capture_retired_only_and_same_id_replacement_preserve_original_tail_routing()
         candidate.set_device_metering(true);
         let observation =
             crate::PreparedPlaybackObservation::prepare_on_control(&candidate.revision).unwrap();
-        let arrangement_before = candidate.arrangement_frame;
-        let performance_before = candidate.performance_frame;
-        candidate.arrangement_frame = u64::MAX - 300;
+        let arrangement_before = candidate.clocks.arrangement_frame;
+        let performance_before = candidate.clocks.performance_frame;
+        candidate.clocks.arrangement_frame = u64::MAX - 300;
         let mut refused_main = [[9.0; 2]; 512];
         let mut refused_track = refused_main;
         let mut refused_return = refused_main;
@@ -641,8 +645,8 @@ fn capture_retired_only_and_same_id_replacement_preserve_original_tail_routing()
                 .is_err()
         );
         assert_eq!(refused_capture.valid_frames(), 0);
-        assert_eq!(candidate.performance_frame, performance_before);
-        assert_eq!(candidate.arrangement_frame, u64::MAX - 300);
+        assert_eq!(candidate.clocks.performance_frame, performance_before);
+        assert_eq!(candidate.clocks.arrangement_frame, u64::MAX - 300);
         assert!(refused_main.iter().flatten().all(|sample| *sample == 0.0));
         assert!(refused_capture.output(0).unwrap().is_empty());
         if replacement {
@@ -661,7 +665,7 @@ fn capture_retired_only_and_same_id_replacement_preserve_original_tail_routing()
                 0.0
             );
         }
-        candidate.arrangement_frame = arrangement_before;
+        candidate.clocks.arrangement_frame = arrangement_before;
         let mut main = [[0.0; 2]; 8];
         let mut track = main;
         let mut returned = main;
@@ -1153,7 +1157,7 @@ fn compensated_return_tail_matches_scalar_through_completion() {
     let run = |scalar: bool| {
         let mut runtime = playback(editor.project());
         if scalar {
-            runtime.resident_source_scratch.clear();
+            runtime.scratch.resident_sources.clear();
         }
         warm(&mut runtime);
         let route = &runtime.revision.arrangement().return_buses()[0];
@@ -1256,32 +1260,35 @@ fn check_compensated_track_tail(group_send: Option<bool>) {
     let render = |scalar| {
         let mut playback = SessionPlayback::new(Arc::clone(&revision)).unwrap();
         let expected_windows = if group_send.is_some() {
-            2 * playback.route_scratch.len()
+            2 * playback.scratch.routes.len()
         } else {
             0
         };
-        assert_eq!(playback.grouped_tail_scratch.len(), expected_windows);
+        assert_eq!(
+            playback.render_scratch.as_ref().unwrap().grouped_tail.len(),
+            expected_windows
+        );
         let quoted = crate::session_playback::preroll::arrangement_runtime_storage_preflight_bytes(
             &revision,
         )
         .unwrap();
         assert!(playback.accounted_runtime_storage_bytes().unwrap() <= quoted);
         if scalar {
-            playback.resident_source_scratch.clear();
+            playback.scratch.resident_sources.clear();
         }
         playback.apply(SessionPlaybackCommand::Play).unwrap();
         playback.render(&mut [[0.0; 2]; 256]).unwrap();
-        playback.tail_groups[0] = Some(active_tail_chain(
+        playback.tails.groups[0] = Some(active_tail_chain(
             bus,
             1,
             4,
             std::mem::size_of::<HoldRuntime>(),
         ));
-        playback.tail_track_ids[0] = Some(track);
-        playback.tail_mixes[0] = crate::PreparedTrackMix::new(0.5, 0.25, false).unwrap();
-        playback.tail_output_active[0] = true;
-        playback.tail_route_sends[0] = group_send == Some(true);
-        playback.has_tail_route_sends = playback.tail_route_sends[0];
+        playback.tails.track_ids[0] = Some(track);
+        playback.tails.mixes[0] = crate::PreparedTrackMix::new(0.5, 0.25, false).unwrap();
+        playback.tails.output_active[0] = true;
+        playback.tails.route_sends[0] = group_send == Some(true);
+        playback.tails.has_route_sends = playback.tails.route_sends[0];
         playback.refresh_detached_tail_group_limit();
         let mut first = [[0.0; 2]; 2];
         let mut width = 0;
@@ -1292,7 +1299,7 @@ fn check_compensated_track_tail(group_send: Option<bool>) {
             )
             .unwrap();
         assert_eq!(width, if scalar { 1 } else { 2 });
-        assert!(playback.tail_output_active[0]);
+        assert!(playback.tails.output_active[0]);
         let mut main = [[0.0; 2]; 257];
         let mut track_tap = main;
         let mut return_tap = main;
@@ -1318,16 +1325,16 @@ fn check_compensated_track_tail(group_send: Option<bool>) {
         for ((sample, track), bus) in main.iter().zip(track_tap).zip(return_tap) {
             assert_eq!(*sample, [track[0] + bus[0], track[1] + bus[1]]);
         }
-        assert!(!playback.tail_output_active[0]);
+        assert!(!playback.tails.output_active[0]);
         // Re-prime the four-frame tail and observe the normal full-size
         // current-track slice while the old suffix expires inside it.
-        playback.tail_groups[0] = Some(active_tail_chain(
+        playback.tails.groups[0] = Some(active_tail_chain(
             bus,
             1,
             4,
             std::mem::size_of::<HoldRuntime>(),
         ));
-        playback.tail_output_active[0] = true;
+        playback.tails.output_active[0] = true;
         playback.refresh_detached_tail_group_limit();
         let mut wide = [[0.0; 2]; 256];
         let mut first_width = None;
@@ -1340,7 +1347,7 @@ fn check_compensated_track_tail(group_send: Option<bool>) {
             )
             .unwrap();
         assert_eq!(first_width, Some(if scalar { 1 } else { 256 }));
-        assert!(!playback.tail_output_active[0]);
+        assert!(!playback.tails.output_active[0]);
         (
             first.map(|f| f.map(f32::to_bits)),
             main.map(|f| f.map(f32::to_bits)),
@@ -1743,16 +1750,16 @@ fn detached_track_tail_reaches_group_once_and_unsafe_reparent_refuses() {
     let mut old = SessionPlayback::new(Arc::clone(&revision)).unwrap();
     old.apply(SessionPlaybackCommand::Play).unwrap();
     old.render(&mut [[0.0; 2]; 1]).unwrap();
-    old.tail_groups[0] = Some(active_tail_chain(
+    old.tails.groups[0] = Some(active_tail_chain(
         return_id,
         1,
         4,
         std::mem::size_of::<HoldRuntime>(),
     ));
-    old.tail_track_ids[0] = Some(track);
-    old.tail_mixes[0] = crate::PreparedTrackMix::new(1.0, 0.0, false).unwrap();
-    old.tail_suffix_starts[0] = 0;
-    old.tail_output_active[0] = true;
+    old.tails.track_ids[0] = Some(track);
+    old.tails.mixes[0] = crate::PreparedTrackMix::new(1.0, 0.0, false).unwrap();
+    old.tails.suffix_starts[0] = 0;
+    old.tails.output_active[0] = true;
     old.refresh_detached_tail_group_limit();
     let mut refused = SessionPlayback::new(prepare(false)).unwrap();
     assert!(matches!(
@@ -1763,7 +1770,7 @@ fn detached_track_tail_reaches_group_once_and_unsafe_reparent_refuses() {
         refused.try_inherit_state_from(&mut old),
         Err(SessionPlaybackError::GroupTailRoutingBusy)
     ));
-    assert!(old.tail_groups[0].is_some());
+    assert!(old.tails.groups[0].is_some());
     let mut changed = Editor::new(grouped.clone(), 8).unwrap();
     changed
         .execute(Command::InsertDevice {
@@ -1789,7 +1796,7 @@ fn detached_track_tail_reaches_group_once_and_unsafe_reparent_refuses() {
         changed_candidate.try_inherit_state_from(&mut old),
         Err(SessionPlaybackError::GroupTailRoutingBusy)
     ));
-    assert!(old.tail_groups[0].is_some());
+    assert!(old.tails.groups[0].is_some());
     let mut next = SessionPlayback::new(revision).unwrap();
     next.try_inherit_state_from(&mut old).unwrap();
     let plan = next
@@ -2128,12 +2135,12 @@ fn disconnect_send_preserves_detached_real_return_tail() {
         })
         .unwrap();
     let mut stale = SessionPlayback::new(prepare(editor.project())).unwrap();
-    detached.performance_frame += 1;
+    detached.clocks.performance_frame += 1;
     assert!(matches!(
         stale.try_inherit_state_live_from(&mut detached),
         Err(SessionPlaybackError::LatencyLayoutChanged)
     ));
-    detached.performance_frame -= 1;
+    detached.clocks.performance_frame -= 1;
     editor
         .execute(Command::SetReturnSend {
             track,
@@ -2443,7 +2450,7 @@ fn native_insert_case(location: NativeInsertLocation, middle: bool) {
                 .all(Option::is_none)
         );
 
-        assert!(candidate.tail_groups.iter().all(Option::is_none));
+        assert!(candidate.tails.groups.iter().all(Option::is_none));
         let capture = |playback: &mut SessionPlayback| {
             let plan = capture_id.map(|id| playback.output_capture_plan(&[id], partition).unwrap());
             let mut main = vec![[0.0; 2]; OUTPUT_FRAMES];
@@ -2735,7 +2742,7 @@ fn main_only_latency_preserves_real_return_reverb_through_loop_wrap() {
         heard_tail |= actual.iter().flatten().any(|sample| *sample != 0.0);
     }
     assert!(heard_tail);
-    assert!((6000..6032).contains(&candidate.arrangement_frame));
+    assert!((6000..6032).contains(&candidate.clocks.arrangement_frame));
 }
 
 #[test]
@@ -2754,14 +2761,14 @@ fn main_only_latency_rejects_a_stale_return_tail_clock() {
     }
     editor.execute(Command::RemoveDevice(device)).unwrap();
     let mut candidate = SessionPlayback::new(prepare(editor.project())).unwrap();
-    previous.performance_frame += 1;
-    let stale_frame = previous.performance_frame;
+    previous.clocks.performance_frame += 1;
+    let stale_frame = previous.clocks.performance_frame;
     assert!(matches!(
         candidate.try_inherit_state_live_from(&mut previous),
         Err(SessionPlaybackError::LatencyLayoutChanged)
     ));
-    assert_eq!(previous.performance_frame, stale_frame);
-    previous.performance_frame -= 1;
+    assert_eq!(previous.clocks.performance_frame, stale_frame);
+    previous.clocks.performance_frame -= 1;
     let mut actual = [[0.0; 2]; 257];
     let mut expected = actual;
     previous.render(&mut actual).unwrap();
@@ -2852,13 +2859,13 @@ fn main_only_latency_rejects_missing_return_tail_clock_history() {
     let mut candidate = SessionPlayback::new(prepare(editor.project())).unwrap();
     previous.compensation.as_mut().unwrap().delays.reset_epoch();
     oracle.compensation.as_mut().unwrap().delays.reset_epoch();
-    let stale_frame = previous.performance_frame;
+    let stale_frame = previous.clocks.performance_frame;
     let result = candidate.try_inherit_state_live_from(&mut previous);
     assert!(
         matches!(result, Err(SessionPlaybackError::LatencyLayoutChanged)),
         "{result:?}"
     );
-    assert_eq!(previous.performance_frame, stale_frame);
+    assert_eq!(previous.clocks.performance_frame, stale_frame);
     let mut actual = [[0.0; 2]; 257];
     let mut expected = actual;
     previous.render(&mut actual).unwrap();
@@ -2989,12 +2996,12 @@ fn removing_unused_return_refuses_stale_or_missing_tail_clock() {
     with_tail.try_inherit_state_live_from(&mut source).unwrap();
     editor.execute(Command::RemoveReturnTrack(unused)).unwrap();
     let mut candidate = SessionPlayback::new(prepare(editor.project())).unwrap();
-    with_tail.performance_frame += 1;
+    with_tail.clocks.performance_frame += 1;
     assert!(matches!(
         candidate.try_inherit_state_live_from(&mut with_tail),
         Err(SessionPlaybackError::LatencyLayoutChanged)
     ));
-    with_tail.performance_frame -= 1;
+    with_tail.clocks.performance_frame -= 1;
     with_tail
         .compensation
         .as_mut()
@@ -3098,12 +3105,12 @@ fn removing_the_return_keeps_its_real_detached_tail() {
         .unwrap();
     editor.execute(Command::RemoveReturnTrack(bus)).unwrap();
     let mut stale = SessionPlayback::new(prepare(editor.project())).unwrap();
-    disconnected.performance_frame += 1;
+    disconnected.clocks.performance_frame += 1;
     assert!(matches!(
         stale.try_inherit_state_live_from(&mut disconnected),
         Err(SessionPlaybackError::LatencyLayoutChanged)
     ));
-    disconnected.performance_frame -= 1;
+    disconnected.clocks.performance_frame -= 1;
     let mut forced = SessionPlayback::new(prepare(editor.project())).unwrap();
     forced.request_live_restart();
     assert!(matches!(
@@ -3315,7 +3322,7 @@ fn native_removal_fades_its_stage_and_keeps_the_running_downstream_delay() {
         assert!(!report.running_audio_restart);
         assert_eq!(candidate.performance_frame(), CUT + RAMP as u64);
         assert!(candidate.playing());
-        assert!(candidate.tail_groups.iter().all(Option::is_none));
+        assert!(candidate.tails.groups.iter().all(Option::is_none));
         assert!(
             candidate
                 .return_effect_tails

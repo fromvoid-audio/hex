@@ -109,27 +109,28 @@ impl SessionPlayback {
         let old_loop = previous.loop_region().filter(|region| region.enabled());
         let new_loop = self.loop_region().filter(|region| region.enabled());
         let same_base = same_base_timing;
-        let candidate_periodic = self
-            .periodic_tempo_at(carried_cut.map_or(previous.arrangement_frame, |(frame, _)| frame));
+        let candidate_periodic = self.periodic_tempo_at(
+            carried_cut.map_or(previous.clocks.arrangement_frame, |(frame, _)| frame),
+        );
         let same_periodic = previous.periodic_tempo() == candidate_periodic;
         let old_clock = previous.timing_view();
-        let old_frame = previous.arrangement_frame;
+        let old_frame = previous.clocks.arrangement_frame;
         let old_floor = previous.interactive_note_onset_floor();
         let old_beat = old_clock
-            .frame_to_beat(previous.performance_frame)
+            .frame_to_beat(previous.clocks.performance_frame)
             .map_err(|_| SessionPlaybackError::TempoConversion)?;
         let new_base_view = base_timing_for(self.revision.session(), candidate_periodic);
         // Keep the original canonical beat bucket. Candidate frame rounding
         // must not turn a previously rejected onset into an admitted boundary.
         let new_beat = new_base_view
-            .frame_to_beat(previous.performance_frame)
+            .frame_to_beat(previous.clocks.performance_frame)
             .map_err(|_| SessionPlaybackError::TempoConversion)?;
-        let linear_first_pass = previous.anchor.is_none()
-            && previous.arrangement_loop_pass == 0
-            && previous.performance_frame == previous.arrangement_frame
+        let linear_first_pass = previous.clocks.anchor.is_none()
+            && previous.clocks.arrangement_loop_pass == 0
+            && previous.clocks.performance_frame == previous.clocks.arrangement_frame
             && old_beat == new_beat;
         let live_scope_move = live
-            && previous.playing
+            && previous.clocks.playing
             && old_loop.is_some()
             && new_loop.is_some()
             && carried_cut.is_none();
@@ -155,15 +156,22 @@ impl SessionPlayback {
             && !arrangement_loop_continuity
             && !arrangement_loop_cut
             && old_loop != new_loop
-            && previous.routes.iter().enumerate().any(|(index, _)| {
-                effective_midi_route(&previous.revision, &previous.routes, index)
-                    .is_ok_and(|route| matches!(route.owner, RouteOwner::Arrangement))
-                    && previous
-                        .mutable_instruments
-                        .get(index)
-                        .and_then(Option::as_ref)
-                        .is_some_and(|runtime| runtime.proofs().any(|proof| !proof.note_off_sent))
-            })
+            && previous
+                .route_state
+                .routes
+                .iter()
+                .enumerate()
+                .any(|(index, _)| {
+                    effective_midi_route(&previous.revision, &previous.route_state.routes, index)
+                        .is_ok_and(|route| matches!(route.owner, RouteOwner::Arrangement))
+                        && previous
+                            .mutable_instruments
+                            .get(index)
+                            .and_then(Option::as_ref)
+                            .is_some_and(|runtime| {
+                                runtime.proofs().any(|proof| !proof.note_off_sent)
+                            })
+                })
         {
             return Err(SessionPlaybackError::MutableInstrumentLoopBoundsActive);
         }
@@ -175,7 +183,10 @@ impl SessionPlayback {
         let (arrangement_cut, arrangement_cut_pass) = if let Some(cut) = carried_cut {
             cut
         } else if same_base {
-            (previous.arrangement_frame, previous.arrangement_loop_pass)
+            (
+                previous.clocks.arrangement_frame,
+                previous.clocks.arrangement_loop_pass,
+            )
         } else {
             candidate_arrangement_cut(previous, &new_base_view, self.loop_region())?
         };
@@ -197,10 +208,10 @@ impl SessionPlayback {
             }
         } else {
             ArrangementQueryCut {
-                frame: previous.arrangement_frame,
-                loop_pass: previous.arrangement_loop_pass,
+                frame: previous.clocks.arrangement_frame,
+                loop_pass: previous.clocks.arrangement_loop_pass,
                 wrapped_loop_start: old_loop
-                    .filter(|_| previous.arrangement_loop_pass > 0)
+                    .filter(|_| previous.clocks.arrangement_loop_pass > 0)
                     .map(hex_project::LoopRegion::start),
             }
         };
@@ -208,9 +219,9 @@ impl SessionPlayback {
             && carried_cut.is_none()
             && (self.revision.arrangement().main_latency_frames() > 0
                 || previous.revision.arrangement().main_latency_frames() > 0)
-            && (previous.playing
-                || previous.performance_frame != 0
-                || previous.arrangement_frame != 0)
+            && (previous.clocks.playing
+                || previous.clocks.performance_frame != 0
+                || previous.clocks.arrangement_frame != 0)
         {
             return Err(SessionPlaybackError::Arrangement(
                 COMPENSATED_TIMING_CHANGED,
@@ -220,15 +231,22 @@ impl SessionPlayback {
             && !arrangement_loop_continuity
             && !cut_arrangement_mutable_gates
             && old_loop.is_some()
-            && previous.routes.iter().enumerate().any(|(index, _)| {
-                effective_midi_route(&previous.revision, &previous.routes, index)
-                    .is_ok_and(|route| matches!(route.owner, RouteOwner::Arrangement))
-                    && previous
-                        .mutable_instruments
-                        .get(index)
-                        .and_then(Option::as_ref)
-                        .is_some_and(|runtime| runtime.proofs().any(|proof| !proof.note_off_sent))
-            })
+            && previous
+                .route_state
+                .routes
+                .iter()
+                .enumerate()
+                .any(|(index, _)| {
+                    effective_midi_route(&previous.revision, &previous.route_state.routes, index)
+                        .is_ok_and(|route| matches!(route.owner, RouteOwner::Arrangement))
+                        && previous
+                            .mutable_instruments
+                            .get(index)
+                            .and_then(Option::as_ref)
+                            .is_some_and(|runtime| {
+                                runtime.proofs().any(|proof| !proof.note_off_sent)
+                            })
+                })
         {
             // A tempo-map edit changes the frame deadline represented by an
             // active loop gate. Keep the old graph audible until a later
@@ -237,7 +255,7 @@ impl SessionPlayback {
         }
         // Pure preflight against the actual applied revision and absolute
         // boundary. Scratch changes are never committed on refusal.
-        self.analytic_continuation_scratch.fill(None);
+        self.scratch.analytic_continuations.fill(None);
         let analytic_new_for_old = &mut out.analytic_new_for_old;
         analytic_new_for_old.fill(None);
         let analytic_owner_matches = &mut out.analytic_owner_matches;
@@ -258,14 +276,14 @@ impl SessionPlayback {
             // Stop resets the performance clock and all voices/transitions.
             // There is no audible boundary to continue at that endpoint. A
             // paused, previously rendered runtime still needs its frozen ramp.
-            let transition = if previous.playing || previous.performance_frame != 0 {
+            let transition = if previous.clocks.playing || previous.clocks.performance_frame != 0 {
                 target
-                    .continue_from(source, prior, previous.performance_frame)
+                    .continue_from(source, prior, previous.clocks.performance_frame)
                     .map_err(|_| SessionPlaybackError::SharedAnalyticContext)?
             } else {
                 None
             };
-            self.analytic_continuation_scratch[usize::from(new_context_index)] = transition;
+            self.scratch.analytic_continuations[usize::from(new_context_index)] = transition;
             let same_opted_in_configuration = target.same_configuration(source)
                 && target
                     .context()
@@ -290,8 +308,12 @@ impl SessionPlayback {
                             .map_err(|_| SessionPlaybackError::SharedAnalyticContext)?;
                     }
                 }
-                for index in 0..previous.routes.len() {
-                    let route = effective_midi_route(&previous.revision, &previous.routes, index)?;
+                for index in 0..previous.route_state.routes.len() {
+                    let route = effective_midi_route(
+                        &previous.revision,
+                        &previous.route_state.routes,
+                        index,
+                    )?;
                     if let RouteOwner::Session { clip, .. } = route.owner
                         && let Some(clip) = crate::session_inventory::EffectiveSessionMidi::new(
                             previous.revision.session(),
@@ -323,9 +345,9 @@ impl SessionPlayback {
         SharedSourceHandoff::prepare_into(
             &self.revision,
             &self.mutable_instruments,
-            &self.routes,
+            &self.route_state.routes,
             self.midi_admission.as_ref(),
-            &self.source_voice_envelopes,
+            &self.route_state.source_voice_envelopes,
             self.loop_region().is_some(),
             previous,
             timing_changed,
@@ -344,12 +366,15 @@ impl SessionPlayback {
         // mutable runtimes: their held gates are cut at the cut, so no stale
         // frame deadline survives.
         if !timing_changed || cut_arrangement_mutable_gates || arrangement_loop_continuity {
-            for (old_index, _) in previous.routes.iter().enumerate() {
+            for (old_index, _) in previous.route_state.routes.iter().enumerate() {
                 if source_handoff.handles_old(old_index) {
                     continue;
                 }
-                let old_route =
-                    effective_midi_route(&previous.revision, &previous.routes, old_index)?;
+                let old_route = effective_midi_route(
+                    &previous.revision,
+                    &previous.route_state.routes,
+                    old_index,
+                )?;
                 if timing_changed && old_route.owner != RouteOwner::Arrangement {
                     continue;
                 }
@@ -364,6 +389,7 @@ impl SessionPlayback {
                     continue;
                 }
                 let Some(new_index) = self
+                    .route_state
                     .routes
                     .iter()
                     .position(|route| route.id == old_route.id)
@@ -371,6 +397,7 @@ impl SessionPlayback {
                     continue;
                 };
                 if self
+                    .route_state
                     .routes
                     .get(new_index)
                     .is_none_or(|route| route.pending.is_some())
@@ -386,7 +413,8 @@ impl SessionPlayback {
                 };
                 let exact_source_matches = match old_route.owner {
                     RouteOwner::Arrangement if timing_changed => {
-                        self.routes
+                        self.route_state
+                            .routes
                             .get(new_index)
                             .is_some_and(|route| route.owner == RouteOwner::Arrangement)
                             && arrangement_only_proofs(previous, old_runtime)
@@ -512,17 +540,17 @@ impl SessionPlayback {
         out.preserved_loop_gates.fill(false);
         let candidate_anchor = if timing_changed {
             Some(SessionClockAnchor {
-                cut_frame: previous.performance_frame,
+                cut_frame: previous.clocks.performance_frame,
                 old_beat,
                 new_beat,
             })
         } else {
-            previous.anchor
+            previous.clocks.anchor
         };
         let candidate_floor = if timing_changed {
             Some(old_beat)
         } else {
-            previous.historical_floor
+            previous.clocks.historical_floor
         };
         self.plan_analytic_and_harmonic_imports_into(
             previous,

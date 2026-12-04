@@ -17,15 +17,15 @@ pub(crate) use effects::{
     CompiledEffectPlan, compile_device_effects, compile_effect_devices,
     prepare_source_effect_recipes,
 };
+pub(crate) use entrypoints::{
+    CompileOptions, PreparedAudioSourceRef, SourceBank, project_with_pitch_sources_and_effects,
+    project_with_source_bank_and_instruments, resolve_prepared, resolve_resident,
+};
 pub use entrypoints::{
     PreparedAudioSource, project, project_with_instrument_registry, project_with_midi_preview,
     project_with_midi_preview_and_table, project_with_prepared_audio_sources,
     project_with_prepared_audio_sources_and_midi_preview_and_table,
     project_with_prepared_pitch_sources, project_with_registry,
-};
-pub(crate) use entrypoints::{
-    PreparedAudioSourceRef, SourceBank, project_with_pitch_sources_and_effects,
-    project_with_source_bank_and_instruments, resolve_prepared, resolve_resident,
 };
 #[cfg(test)]
 pub(crate) use entrypoints::{

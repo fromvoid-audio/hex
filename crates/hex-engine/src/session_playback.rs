@@ -391,18 +391,21 @@ thread_local! {
     pub(crate) static CURRENT_SAMPLER_RUNTIME_TEST_LIMIT: std::cell::Cell<usize> = const { std::cell::Cell::new(MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES) };
 }
 
+mod substructs;
+use substructs::{DetachedTailBank, RouteState, TransactionScratch, TransportClocks};
+
 /// Independent, headless mixed Arrangement/Session render kernel.
 ///
 /// Routes and release storage are allocated at construction. Rendering uses
 /// copied route state and commits clocks/routes/releases only after the entire
 /// requested block succeeds. The existing native `Playback` remains unchanged.
 #[derive(Clone, Copy)]
-struct PendingSharedChase {
+pub(super) struct PendingSharedChase {
     signature: crate::mutable_instrument::MutableOccurrenceSignature,
     frame: u64,
 }
 #[derive(Clone, Copy)]
-struct PendingSharedLive {
+pub(super) struct PendingSharedLive {
     input: crate::mutable_instrument::LiveInputId,
     token: u64,
     frame: u64,
@@ -436,16 +439,18 @@ pub(in crate::session_playback) struct RenderScratch {
     pub(in crate::session_playback) arr_beats: [BeatTime; 256],
     pub(in crate::session_playback) perf_beats: [BeatTime; 256],
     pub(in crate::session_playback) route: RouteBlockScratch,
+    pub(in crate::session_playback) grouped_tail: Vec<[Frame; 256]>,
 }
 
 impl RenderScratch {
-    pub(in crate::session_playback) fn zeroed() -> Self {
+    pub(in crate::session_playback) fn zeroed(grouped_tail: Vec<[Frame; 256]>) -> Self {
         Self {
             stamps: [None; 256],
             aligned_main: [[0.0; 2]; 256],
             arr_beats: [BeatTime::ZERO; 256],
             perf_beats: [BeatTime::ZERO; 256],
             route: RouteBlockScratch::zeroed(),
+            grouped_tail,
         }
     }
 }
@@ -462,13 +467,9 @@ pub struct SessionPlayback {
         Vec<Box<crate::computer_keyboard::ComputerKeyboardRuntime>>,
     capture_runtime: u64,
     capture_epoch: u64,
-    /// Frame-coordinate identity for this retained Arrangement render history.
-    authored_clock_epoch: NonZeroU64,
     gain_recording_override: Option<f32>,
     live_gain: gain_recording::LiveGain,
-    live_gain_scratch: gain_recording::LiveGain,
     mixer_recording: gain_recording::LiveMixerState,
-    mixer_recording_scratch: gain_recording::LiveMixerState,
     // Optional control allocation; the callback mutates Copy contents only.
     native_parameter_state: Option<Box<native_parameter_input::State>>,
     live_native_input: native_parameter_input::InlineTransient,
@@ -480,82 +481,32 @@ pub struct SessionPlayback {
     pub(crate) transient_loop: Option<hex_project::LoopRegion>,
     browser_audition: browser_audition::BrowserAudition,
     pub(crate) midi_admission: Option<crate::session_inventory::PreparedSessionMidiAdmission>,
-    periodic_tempo: Option<PreparedPeriodicSessionTempo>,
-    anchor: Option<SessionClockAnchor>,
-    /// Reset-and-chase frontier, retained until a successful nonempty render.
-    interactive_start_frame: Option<u64>,
-    /// One interactive start's inclusive Arrangement onset floor. Only the
-    /// first loop pass uses it; later authored loop occurrences remain eligible.
-    interactive_onset_floor: Option<crate::midi_compile::InteractiveOnsetFloor>,
-    // One exact muted-onset chase, retained until a successful render.
-    pending_shared_chase: Option<PendingSharedChase>,
-    /// Bounded inline next-scene follow action scheduled on the performance clock.
-    pending_scene_follow: Option<PendingSceneFollow>,
-    pending_shared_live: Option<PendingSharedLive>,
-    historical_floor: Option<BeatTime>,
-    route_historical_floors: [Option<BeatTime>; MAX_TRACKS],
-    source_voice_envelopes: [u16; MAX_TRACKS],
     /// Per-voice streamed page-miss fades, lent to the page view for each
     /// render; see `crate::stream_miss_fade` for ownership and resets.
     stream_miss_fades: crate::StreamMissFades,
-    routes: Vec<TrackRoute>,
-    route_scratch: Vec<TrackRoute>,
-    route_transitions: Box<route_transitions::RouteTransitionLog>,
-    track_faders: [track_fader::TrackFader; MAX_TRACKS],
-    track_fader_scratch: [track_fader::TrackFader; MAX_TRACKS],
+    clocks: TransportClocks,
+    route_state: RouteState,
+    scratch: TransactionScratch,
+    tails: DetachedTailBank,
     source_effects: crate::source_effect_stage::SourceEffectStages,
     device_chains: Vec<hex_lattice::NativeRuntimeChain>,
     return_chains: Vec<hex_lattice::NativeRuntimeChain>,
     main_chain: hex_lattice::NativeRuntimeChain,
-    return_scratch: Vec<[Frame; 256]>,
-    // Constructor-owned, transaction-local resident source windows.
-    resident_source_scratch: Vec<[Frame; 256]>,
     /// Preallocated per-block render scratch moved out during `render_playing`
     /// and restored on every return path (zero per-block stack zeroing or
     /// callback allocations).
     render_scratch: Option<Box<RenderScratch>>,
-    grouped_tail_scratch: Vec<[Frame; 256]>,
     meter_cells: Vec<meter_capture::Cell>,
     return_effect_tails: ReturnEffectTailBank,
     mutable_instruments: Vec<Option<MutableInstrumentTrackRuntime>>,
     foreign_arrangement: foreign_arrangement::ForeignArrangement,
     mutable_onsets: MutableOnsetBuffer,
     mutable_events: Vec<hex_lattice::NativeInstrumentEvent>,
-    current_route_cut_scratch: Vec<Option<CurrentPendingCut>>,
-    tail_groups: Vec<Option<hex_lattice::NativeRuntimeChain>>,
-    // Immutable original ownership, including effect-only suffixes. Inline
-    // slots are charged by size_of::<Self>() in actual and paired preflight.
-    tail_track_ids: [Option<TrackId>; SESSION_TAIL_GROUP_CAPACITY],
-    // Only tails admitted against the identical compensated group graph may
-    // contribute to that graph's current send and feed edges.
-    tail_route_sends: [bool; SESSION_TAIL_GROUP_CAPACITY],
-    has_tail_route_sends: bool,
-    // A pure foreign suffix admitted with an unchanged grouped clock and graph.
-    tail_proven_grouped: [bool; SESSION_TAIL_GROUP_CAPACITY],
-    tail_mutable_instruments: Vec<Option<MutableInstrumentTail>>,
-    // A routed fade owns just the source. The receiver's active path keeps
-    // the single processor chain and routes its own sends as usual.
-    receiver_power_off_slots: [Option<u16>; MAX_TRACKS],
-    tail_mixes: Vec<crate::PreparedTrackMix>,
-    tail_suffix_starts: Vec<usize>,
-    tail_suffix_matrices: Vec<Option<hex_lattice::StereoMatrix>>,
-    tail_output_active: [bool; SESSION_TAIL_GROUP_CAPACITY],
-    tail_output_scratch: [bool; SESSION_TAIL_GROUP_CAPACITY],
-    // Occupied tail prefix for the current render transaction.
-    detached_tail_group_limit: usize,
-    releases: Vec<ReleaseEntry>,
-    release_scratch: Vec<ReleaseEntry>,
     retained_contexts: Vec<Option<Arc<crate::shared_analytic::SharedContextOwner>>>,
     context_lease_plan: Vec<crate::shared_analytic::ContextLeasePlan>,
     // Fixed MAX_TRACKS slots, allocated on control and indexed by immutable
     // revision context. Actual capacities are charged in preroll accounting.
     analytic_continuations: Vec<Option<hex_lattice::AnalyticContinuation>>,
-    analytic_continuation_scratch: Vec<Option<hex_lattice::AnalyticContinuation>>,
-    release_capacity: usize,
-    release_order: u64,
-    release_order_scratch: u64,
-    suppressions: Vec<MidiOccurrenceSuppression>,
-    suppression_scratch: Vec<MidiOccurrenceSuppression>,
     // Keep the fixed large span payload out of by-value constructor temporaries.
     // Its stable Box is allocated on control and retired with this runtime.
     spans: Box<MidiSpanBuffer>,
@@ -563,10 +514,6 @@ pub struct SessionPlayback {
     // CoreAudio's 512 KB IOThread stack without allocating during publication.
     handoff_scratch: Option<Box<handoff::HandoffScratch>>,
     analytic_import: analytic_import::ImportPlan,
-    performance_frame: u64,
-    arrangement_frame: u64,
-    arrangement_loop_pass: u64,
-    playing: bool,
     // Pause/live activation admits source/FX draining. That intent survives
     // handoffs, input removal and later Pause even after receiver removal;
     // Stop/seek/preroll reset it. A stopped seek keeps authored history frozen
@@ -578,7 +525,6 @@ pub struct SessionPlayback {
     stopped_input: Option<StoppedInputHistory>,
     linear_arrangement_export: bool,
     current_sampler_console: bool,
-    route_state_generation: u64,
     candidate_admission_open: bool,
     pub(crate) require_continuous_insert: bool,
     pub(crate) hosted_move: Option<crate::playback::HostedMoveRequest>,
@@ -589,20 +535,19 @@ pub struct SessionPlayback {
     native_removal: Option<device_removal::PendingNativeRemoval>,
     main_pass_delay: Option<hex_lattice::MainPassDelay>,
     return_fade: Option<device_removal::ReturnFade>,
-    return_fade_scratch: Option<device_removal::ReturnFade>,
 }
 
 impl fmt::Debug for SessionPlayback {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("SessionPlayback")
-            .field("track_count", &self.routes.len())
-            .field("release_count", &self.releases.len())
-            .field("release_capacity", &self.release_capacity)
-            .field("performance_frame", &self.performance_frame)
-            .field("arrangement_frame", &self.arrangement_frame)
-            .field("playing", &self.playing)
+            .field("track_count", &self.route_state.routes.len())
+            .field("release_count", &self.route_state.releases.len())
+            .field("release_capacity", &self.route_state.release_capacity)
+            .field("performance_frame", &self.clocks.performance_frame)
+            .field("arrangement_frame", &self.clocks.arrangement_frame)
+            .field("playing", &self.clocks.playing)
             .field("linear_arrangement_export", &self.linear_arrangement_export)
-            .field("route_state_generation", &self.route_state_generation)
+            .field("route_state_generation", &self.route_state.generation)
             .field("candidate_admission_open", &self.candidate_admission_open)
             .finish()
     }
@@ -634,7 +579,8 @@ fn effective_midi_route(
 impl SessionPlayback {
     /// Pending deterministic next-scene follow trigger `(source_scene, next_scene, trigger_frame)`, if armed.
     pub fn pending_scene_follow(&self) -> Option<(SceneId, SceneId, u64)> {
-        self.pending_scene_follow
+        self.route_state
+            .pending_scene_follow
             .map(|follow| (follow.source_scene, follow.next_scene, follow.trigger_frame))
     }
 
@@ -651,10 +597,11 @@ impl SessionPlayback {
         identity: NonZeroU64,
         prepared: &dyn hex_lattice::PreparedNativeMidiProcessor,
     ) -> Result<(), SessionPlaybackError> {
-        if self.playing || self.performance_frame != 0 {
+        if self.clocks.playing || self.clocks.performance_frame != 0 {
             return Err(SessionPlaybackError::InvalidCommand);
         }
         let index = self
+            .route_state
             .routes
             .iter()
             .position(|route| route.id == track)
@@ -762,15 +709,16 @@ impl SessionPlayback {
     }
 
     pub(crate) fn periodic_tempo(&self) -> Option<PreparedPeriodicSessionTempo> {
-        self.periodic_tempo_at(self.arrangement_frame)
+        self.periodic_tempo_at(self.clocks.arrangement_frame)
     }
 
     fn periodic_tempo_at(&self, frame: u64) -> Option<PreparedPeriodicSessionTempo> {
-        self.active_loop_region_at(frame).and(self.periodic_tempo)
+        self.active_loop_region_at(frame)
+            .and(self.clocks.periodic_tempo)
     }
 
     pub fn performance_frame(&self) -> u64 {
-        self.performance_frame
+        self.clocks.performance_frame
     }
 
     /// Configured loop law for capability/admission checks. Rendering and demand
@@ -796,7 +744,7 @@ impl SessionPlayback {
     /// retain their independent contracts.
     /// This query does not change loop settings or introduce transport state.
     pub(crate) fn active_loop_region(&self) -> Option<hex_project::LoopRegion> {
-        self.active_loop_region_at(self.arrangement_frame)
+        self.active_loop_region_at(self.clocks.arrangement_frame)
     }
 
     fn active_loop_region_at(&self, frame: u64) -> Option<hex_project::LoopRegion> {
@@ -813,26 +761,26 @@ impl SessionPlayback {
     }
 
     pub fn arrangement_frame(&self) -> u64 {
-        self.arrangement_frame
+        self.clocks.arrangement_frame
     }
 
     /// Current pass and active loop law at the Arrangement cursor. The pass
     /// distinguishes loop wraps but can reset on a seek; this is not a fence.
     pub fn arrangement_loop_state(&self) -> ArrangementLoopState {
         ArrangementLoopState {
-            pass: self.arrangement_loop_pass,
+            pass: self.clocks.arrangement_loop_pass,
             active_region: self.active_loop_region().map(|r| (r.start(), r.end())),
         }
     }
 
     pub fn playing(&self) -> bool {
-        self.playing
+        self.clocks.playing
     }
 
     /// Freeze or restore the clock at a silent publication boundary. Preserve
     /// route, voice and processor history for handoff or resumption.
     pub(crate) fn set_playing_at_device_insert_cut(&mut self, playing: bool) {
-        self.playing = playing;
+        self.clocks.playing = playing;
     }
 
     pub(crate) fn retired_foreign_instrument(
@@ -844,18 +792,18 @@ impl SessionPlayback {
     /// Scalar translation used by the effective performance clock. Observers
     /// must correlate it with this runtime's applied revision and route snapshot.
     pub fn clock_anchor(&self) -> Option<SessionClockAnchor> {
-        self.anchor
+        self.clocks.anchor
     }
 
     /// Opaque change stamp for the displayed route state. It wraps on change;
     /// callers compare for equality and must not use it for musical arithmetic.
     pub fn route_state_generation(&self) -> u64 {
-        self.route_state_generation
+        self.route_state.generation
     }
 
     /// Number of stable-track route entries in project order.
     pub fn route_count(&self) -> usize {
-        self.routes.len()
+        self.route_state.routes.len()
     }
 
     /// Drain all committed applied Session route transitions in FIFO order
@@ -865,12 +813,12 @@ impl SessionPlayback {
         &mut self,
         visit: impl FnMut(route_transitions::AppliedSessionRouteTransition),
     ) -> bool {
-        self.route_transitions.drain(visit)
+        self.route_state.transitions.drain(visit)
     }
 
     /// Read one route without allocation. `None` means the index is out of range.
     pub fn route_status(&self, index: usize) -> Option<SessionRouteStatus> {
-        let route = self.routes.get(index)?;
+        let route = self.route_state.routes.get(index)?;
         let (owner, active_origin, audio_launch_frame) = match route.owner {
             RouteOwner::Arrangement => (SessionPlaybackOwner::Arrangement, None, None),
             RouteOwner::Session { clip, origin, .. } => {
@@ -902,7 +850,8 @@ impl SessionPlayback {
     }
 
     pub fn owner(&self, track: TrackId) -> Option<SessionPlaybackOwner> {
-        self.routes
+        self.route_state
+            .routes
             .iter()
             .find(|route| route.id == track)
             .map(|route| match route.owner {
@@ -914,7 +863,11 @@ impl SessionPlayback {
     }
 
     pub(super) fn timing_view(&self) -> SessionTimingView<'_> {
-        timing_view_for(self.revision.session(), self.periodic_tempo(), self.anchor)
+        timing_view_for(
+            self.revision.session(),
+            self.periodic_tempo(),
+            self.clocks.anchor,
+        )
     }
 
     fn owner_for_target(

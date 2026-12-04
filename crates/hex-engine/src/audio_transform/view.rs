@@ -26,6 +26,15 @@ pub struct AudioPreviewRoot {
     pub event_source_peaks: Option<Arc<PreparedEventSourcePeaks>>,
 }
 
+/// Borrowed clip, edit, asset, and tempo-map inputs for audio view compilation.
+#[derive(Clone, Copy)]
+pub(super) struct ViewCompileTarget<'a> {
+    pub(super) tempo_map: &'a hex_project::TempoMap,
+    pub(super) clip: &'a hex_project::Clip,
+    pub(super) edit: &'a AudioClipEdit,
+    pub(super) asset: &'a Asset,
+}
+
 impl AudioTransformPreparation {
     /// Prepare a resident, uncommitted frame-clock repeat-period preview.
     ///
@@ -53,14 +62,13 @@ impl AudioTransformPreparation {
         edit.validate(clip, project.tempo_map(), asset.playback_frames())?;
         let projection = AudioViewProjection::new(clip, project.tempo_map())?
             .preview_frame_repeat_period(period)?;
-        self.compile_view_projection(
-            project.tempo_map(),
+        let target = ViewCompileTarget {
+            tempo_map: project.tempo_map(),
             clip,
             edit,
             asset,
-            PreparedAudioSourceRef::Resident(source),
-            projection,
-        )
+        };
+        self.compile_view_projection(target, PreparedAudioSourceRef::Resident(source), projection)
     }
 
     /// Resolve the retained first forward processing root for an accepted finite
@@ -244,68 +252,49 @@ impl AudioTransformPreparation {
     #[allow(dead_code)]
     pub(super) fn compile_view(
         &self,
-        tempo_map: &hex_project::TempoMap,
-        clip: &hex_project::Clip,
-        edit: &AudioClipEdit,
-        asset: &Asset,
+        target: ViewCompileTarget<'_>,
         source: PreparedAudioSourceRef<'_>,
     ) -> Result<Clip, Invalid> {
-        self.compile_view_with_window(tempo_map, clip, edit, asset, source, 0)
+        self.compile_view_with_window(target, source, 0)
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn compile_view_with_window(
         &self,
-        tempo_map: &hex_project::TempoMap,
-        clip: &hex_project::Clip,
-        edit: &AudioClipEdit,
-        asset: &Asset,
+        target: ViewCompileTarget<'_>,
         source: PreparedAudioSourceRef<'_>,
         window_offset: u64,
     ) -> Result<Clip, Invalid> {
         if self.cancelled() {
             return Err(Invalid("audio preparation cancelled"));
         }
-        let projection = AudioViewProjection::new(clip, tempo_map)?;
-        self.compile_view_projection_with_window(
-            tempo_map,
-            clip,
-            edit,
-            asset,
-            source,
-            projection,
-            window_offset,
-        )
+        let projection = AudioViewProjection::new(target.clip, target.tempo_map)?;
+        self.compile_view_projection_with_window(target, source, projection, window_offset)
     }
 
     // A preview can differ from the canonical edit, so it must never use the
     // canonical view cache key. Root processing remains shared as before.
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn compile_view_projection(
         &self,
-        tempo_map: &hex_project::TempoMap,
-        clip: &hex_project::Clip,
-        edit: &AudioClipEdit,
-        asset: &Asset,
+        target: ViewCompileTarget<'_>,
         source: PreparedAudioSourceRef<'_>,
         projection: AudioViewProjection<'_>,
     ) -> Result<Clip, Invalid> {
-        self.compile_view_projection_with_window(
-            tempo_map, clip, edit, asset, source, projection, 0,
-        )
+        self.compile_view_projection_with_window(target, source, projection, 0)
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn compile_view_projection_with_window(
         &self,
-        tempo_map: &hex_project::TempoMap,
-        clip: &hex_project::Clip,
-        edit: &AudioClipEdit,
-        asset: &Asset,
+        target: ViewCompileTarget<'_>,
         source: PreparedAudioSourceRef<'_>,
         projection: AudioViewProjection<'_>,
         window_offset: u64,
     ) -> Result<Clip, Invalid> {
+        let ViewCompileTarget {
+            tempo_map,
+            clip,
+            edit,
+            asset,
+        } = target;
         if self.cancelled() {
             return Err(Invalid("audio preparation cancelled"));
         }
@@ -326,10 +315,7 @@ impl AudioTransformPreparation {
         }
         let outer = clip.projected_outer_fade(tempo_map)?;
         self.compile_view_with_outer_fade_and_window(
-            tempo_map,
-            clip,
-            edit,
-            asset,
+            target,
             source,
             projection,
             outer.as_ref(),
@@ -341,34 +327,30 @@ impl AudioTransformPreparation {
     /// follows the source placement. The cached view PCM retains
     /// only its processing-root law, including the repeated event fades.
     #[cfg(test)]
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn compile_view_with_outer_fade(
         &self,
-        tempo_map: &hex_project::TempoMap,
-        clip: &hex_project::Clip,
-        edit: &AudioClipEdit,
-        asset: &Asset,
+        target: ViewCompileTarget<'_>,
         source: PreparedAudioSourceRef<'_>,
         projection: AudioViewProjection<'_>,
         outer: Option<&ProjectedOuterAudioFade<'_>>,
     ) -> Result<Clip, Invalid> {
-        self.compile_view_with_outer_fade_and_window(
-            tempo_map, clip, edit, asset, source, projection, outer, 0,
-        )
+        self.compile_view_with_outer_fade_and_window(target, source, projection, outer, 0)
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn compile_view_with_outer_fade_and_window(
         &self,
-        tempo_map: &hex_project::TempoMap,
-        clip: &hex_project::Clip,
-        edit: &AudioClipEdit,
-        asset: &Asset,
+        target: ViewCompileTarget<'_>,
         source: PreparedAudioSourceRef<'_>,
         projection: AudioViewProjection<'_>,
         outer: Option<&ProjectedOuterAudioFade<'_>>,
         window_offset: u64,
     ) -> Result<Clip, Invalid> {
+        let ViewCompileTarget {
+            tempo_map,
+            clip,
+            edit,
+            asset,
+        } = target;
         if outer.is_some() != (edit.domain.fade_clock == hex_project::AudioClipFadeClock::Outer) {
             return Err(Invalid(
                 "audio placement fade differs from its processing clock",
@@ -491,10 +473,12 @@ impl AudioTransformPreparation {
         }
         if matches!(edit.domain.clock, AudioDomainClock::Beats(_))
             && let Some((root, shape)) = self.shared_musical_root(
-                tempo_map,
-                clip,
-                edit,
-                asset,
+                ViewCompileTarget {
+                    tempo_map,
+                    clip,
+                    edit,
+                    asset,
+                },
                 source,
                 window_offset,
                 &projection,
@@ -694,17 +678,19 @@ impl AudioTransformPreparation {
     /// cached render). Only when all of them are that one PCM can the placement
     /// play it as a loop; otherwise the caller materializes as before, reusing
     /// the roots prepared here through the cache.
-    #[allow(clippy::too_many_arguments)]
     fn shared_musical_root(
         &self,
-        tempo_map: &hex_project::TempoMap,
-        clip: &hex_project::Clip,
-        edit: &AudioClipEdit,
-        asset: &Asset,
+        target: ViewCompileTarget<'_>,
         source: &Audio,
         window_offset: u64,
         projection: &AudioViewProjection,
     ) -> Result<Option<(Audio, RootLoop)>, Invalid> {
+        let ViewCompileTarget {
+            tempo_map,
+            clip,
+            edit,
+            asset,
+        } = target;
         let mut shared: Option<Audio> = None;
         for index in 0..projection.occurrence_count() {
             if self.cancelled() {

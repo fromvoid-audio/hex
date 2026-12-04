@@ -20,7 +20,7 @@ fn session_audio_matches_direct_frame_oracle_over_irregular_blocks_and_ends_sile
     );
     let clip = prepared.session().audio_clips()[0].id;
     let mut playback = SessionPlayback::new(prepared).unwrap();
-    let track = playback.routes[0].id;
+    let track = playback.route_state.routes[0].id;
     playback
         .apply(SessionPlaybackCommand::LaunchClip {
             clip,
@@ -235,7 +235,7 @@ fn session_audio_quantization_cancel_and_tempo_handoff_keep_frame_domain() {
     ))
     .unwrap();
     let clip = playback.revision.session().audio_clips()[0].id;
-    let track = playback.routes[0].id;
+    let track = playback.route_state.routes[0].id;
     playback.apply(SessionPlaybackCommand::Play).unwrap();
     let mut initial_frame = [[0.0; 2]; 1];
     playback.render(&mut initial_frame).unwrap();
@@ -588,50 +588,57 @@ fn accepted_session_candidate_refuses_second_handoff_before_either_runtime_chang
         playback.render(&mut prefix).unwrap();
     }
 
-    let accepted_frame = accepted.performance_frame;
-    let accepted_routes = accepted.routes.clone();
+    let accepted_frame = accepted.clocks.performance_frame;
+    let accepted_routes = accepted.route_state.routes.clone();
     let accepted_release_signature: Vec<_> = accepted
+        .route_state
         .releases
         .iter()
         .map(|entry| (entry.track_id, entry.order, entry.voice.end_frame()))
         .collect();
-    let accepted_generation = accepted.route_state_generation;
-    let previous_frame = previous.performance_frame;
-    let previous_arrangement_frame = previous.arrangement_frame;
-    let previous_routes = previous.routes.clone();
+    let accepted_generation = accepted.route_state.generation;
+    let previous_frame = previous.clocks.performance_frame;
+    let previous_arrangement_frame = previous.clocks.arrangement_frame;
+    let previous_routes = previous.route_state.routes.clone();
     let previous_release_signature: Vec<_> = previous
+        .route_state
         .releases
         .iter()
         .map(|entry| (entry.track_id, entry.order, entry.voice.end_frame()))
         .collect();
-    let previous_generation = previous.route_state_generation;
+    let previous_generation = previous.route_state.generation;
     assert_eq!(
         accepted.try_inherit_state_from(&mut previous),
         Err(SessionPlaybackError::CandidateAlreadyUsed)
     );
-    assert_eq!(accepted.performance_frame, accepted_frame);
-    assert_eq!(accepted.routes, accepted_routes);
+    assert_eq!(accepted.clocks.performance_frame, accepted_frame);
+    assert_eq!(accepted.route_state.routes, accepted_routes);
     assert_eq!(
         accepted
+            .route_state
             .releases
             .iter()
             .map(|entry| (entry.track_id, entry.order, entry.voice.end_frame()))
             .collect::<Vec<_>>(),
         accepted_release_signature
     );
-    assert_eq!(accepted.route_state_generation, accepted_generation);
-    assert_eq!(previous.performance_frame, previous_frame);
-    assert_eq!(previous.arrangement_frame, previous_arrangement_frame);
-    assert_eq!(previous.routes, previous_routes);
+    assert_eq!(accepted.route_state.generation, accepted_generation);
+    assert_eq!(previous.clocks.performance_frame, previous_frame);
+    assert_eq!(
+        previous.clocks.arrangement_frame,
+        previous_arrangement_frame
+    );
+    assert_eq!(previous.route_state.routes, previous_routes);
     assert_eq!(
         previous
+            .route_state
             .releases
             .iter()
             .map(|entry| (entry.track_id, entry.order, entry.voice.end_frame()))
             .collect::<Vec<_>>(),
         previous_release_signature
     );
-    assert_eq!(previous.route_state_generation, previous_generation);
+    assert_eq!(previous.route_state.generation, previous_generation);
 
     let mut previous_output = [[0.0; 2]; 128];
     let mut twin_output = [[0.0; 2]; 128];
@@ -658,7 +665,7 @@ fn release_bank_refusal_keeps_fresh_candidate_retryable_after_predecessor_drains
     let original_revision = revision(&original, Arc::clone(&table));
     let mut previous = SessionPlayback::new(Arc::clone(&original_revision)).unwrap();
     let mut uninterrupted = SessionPlayback::new(original_revision).unwrap();
-    let track = previous.routes[0].id;
+    let track = previous.route_state.routes[0].id;
     let clip = previous.revision.session().midi_clips()[0].id;
     let mut prefix = [[0.0; 2]; 64];
     for playback in [&mut previous, &mut uninterrupted] {
@@ -674,7 +681,7 @@ fn release_bank_refusal_keeps_fresh_candidate_retryable_after_predecessor_drains
 
     let removed_clip_revision = revision(&without_session_cells(&original), table);
     let mut candidate = SessionPlayback::new(removed_clip_revision).unwrap();
-    candidate.release_capacity = 0;
+    candidate.route_state.release_capacity = 0;
     assert_eq!(
         candidate.try_inherit_state_from(&mut previous),
         Err(SessionPlaybackError::ReleaseBankFull)

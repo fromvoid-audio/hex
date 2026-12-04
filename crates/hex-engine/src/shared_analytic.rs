@@ -340,7 +340,6 @@ impl SharedAnalyticContextTable {
         Self::prepare_scoped(project, registry, previous, None)
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn prepare_scoped(
         project: &Project,
         registry: &NativeInstrumentRegistry<'_>,
@@ -351,7 +350,6 @@ impl SharedAnalyticContextTable {
             .map(|(table, _)| table)
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn prepare_scoped_with_instruments(
         project: &Project,
         registry: &NativeInstrumentRegistry<'_>,

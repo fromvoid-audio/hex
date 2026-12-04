@@ -105,10 +105,11 @@ fn cue_captures_old_origin_release_then_matches_literal_start_without_chasing_an
         before.1
     );
     assert!(
-        !actual.releases.is_empty(),
+        !actual.route_state.releases.is_empty(),
         "outgoing sounding gate has bounded old-origin release custody"
     );
     let release_end = actual
+        .route_state
         .releases
         .iter()
         .map(|entry| entry.voice.end_frame())
@@ -226,16 +227,16 @@ fn stale_invalid_inactive_and_release_capacity_cues_refuse_without_audible_state
     launch(&mut reference);
     reference.apply(SessionPlaybackCommand::Play).unwrap();
     reference.render(&mut [[0.0; 2]; 1000]).unwrap();
-    let saved_capacity = playback.release_capacity;
-    playback.release_capacity = 0;
+    let saved_capacity = playback.route_state.release_capacity;
+    playback.route_state.release_capacity = 0;
     assert_eq!(
         cue(&mut playback, track, clip, beat(10)),
         Err(SessionPlaybackError::ReleaseBankFull)
     );
-    playback.release_capacity = saved_capacity;
+    playback.route_state.release_capacity = saved_capacity;
     assert_eq!(playback.route_status(0).unwrap(), status);
     assert_eq!(playback.route_state_generation(), generation);
-    assert!(playback.releases.is_empty());
+    assert!(playback.route_state.releases.is_empty());
     let mut actual = [[0.0; 2]; 256];
     let mut expected = [[0.0; 2]; 256];
     playback.render(&mut actual).unwrap();

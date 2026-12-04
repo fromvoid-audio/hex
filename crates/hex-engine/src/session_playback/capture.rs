@@ -334,7 +334,7 @@ impl OutputCapturePlan {
             // must still have a live release or tail in this runtime.
             entry
                 .route
-                .and_then(|i| runtime.routes.get(usize::from(i)))
+                .and_then(|i| runtime.route_state.routes.get(usize::from(i)))
                 .is_some_and(|r| OutputCaptureId::Track(r.id) == id)
                 || runtime.has_capture_owner(id)
         })
@@ -514,6 +514,7 @@ impl SessionPlayback {
             for (index, id) in ids.iter().enumerate() {
                 let route = match id {
                     OutputCaptureId::Track(track) => self
+                        .route_state
                         .routes
                         .iter()
                         .position(|r| r.id == *track)
@@ -539,8 +540,8 @@ impl SessionPlayback {
     fn has_capture_owner(&self, id: OutputCaptureId) -> bool {
         match id {
             OutputCaptureId::Track(id) => {
-                self.routes.iter().any(|route| route.id == id)
-                    || self.releases.iter().any(|release| {
+                self.route_state.routes.iter().any(|route| route.id == id)
+                    || self.route_state.releases.iter().any(|release| {
                         release.location.tail_group().is_none()
                             && release
                                 .source_origin
@@ -548,20 +549,22 @@ impl SessionPlayback {
                                 == id
                     })
                     || self
-                        .tail_groups
+                        .tails
+                        .groups
                         .iter()
-                        .zip(&self.tail_track_ids)
+                        .zip(&self.tails.track_ids)
                         .enumerate()
                         .any(|(index, (group, owner))| {
                             *owner == Some(id)
                                 && group.as_ref().is_some_and(|chain| {
                                     !chain.is_empty()
-                                        || self.releases.iter().any(|release| {
+                                        || self.route_state.releases.iter().any(|release| {
                                             release.location.tail_group().map(usize::from)
                                                 == Some(index)
                                         })
                                         || self
-                                            .tail_mutable_instruments
+                                            .tails
+                                            .mutable_instruments
                                             .get(index)
                                             .and_then(Option::as_ref)
                                             .is_some_and(|tail| !tail.committed_is_quiescent())
@@ -589,7 +592,7 @@ impl SessionPlayback {
     fn capture_cut_supported(&self) -> bool {
         (self.linear_arrangement_export
             || !self.loop_region().is_some_and(|region| region.enabled()))
-            && self.routes.iter().all(|route| {
+            && self.route_state.routes.iter().all(|route| {
                 route.owner == super::RouteOwner::Arrangement && route.pending.is_none()
             })
     }

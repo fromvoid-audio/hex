@@ -4,6 +4,7 @@ impl SessionPlayback {
     pub(super) fn native_removal_ready(&self, transition: NativeRemovalTransition) -> bool {
         let chain = match transition.identity().owner() {
             ProcessorChainOwner::Track(id) => self
+                .route_state
                 .routes
                 .iter()
                 .position(|route| route.id.value() == id)
@@ -29,6 +30,7 @@ impl SessionPlayback {
     ) -> Option<&mut NativeRuntimeChain> {
         match owner {
             ProcessorChainOwner::Track(id) => self
+                .route_state
                 .routes
                 .iter()
                 .position(|route| route.id.value() == id)
@@ -83,7 +85,7 @@ impl SessionPlayback {
         }
         let track = old.get(index)?;
         let id = track.canonical_track_id()?;
-        let route = previous.routes.get(index)?;
+        let route = previous.route_state.routes.get(index)?;
         let direct_audio = match route.owner {
             RouteOwner::Arrangement => !track.clips.is_empty(),
             RouteOwner::SessionAudio { clip, .. } => previous
@@ -218,7 +220,7 @@ impl SessionPlayback {
             return None;
         };
         let main_latency = before.main_latency_frames();
-        if !previous.playing
+        if !previous.clocks.playing
             || main_latency == 0
             || main_latency != after.main_latency_frames()
             || self.revision.contains_streamed_sources()
@@ -236,7 +238,7 @@ impl SessionPlayback {
             || previous
                 .return_fade
                 .is_some_and(|fade| fade.id != old_bus.id)
-            || previous.track_faders[..previous.routes.len()]
+            || previous.route_state.track_faders[..previous.route_state.routes.len()]
                 .iter()
                 .any(|fader| fader.active())
             || previous
@@ -245,8 +247,8 @@ impl SessionPlayback {
                 .iter()
                 .flatten()
                 .any(|tail| tail.output_active)
-            || previous.tail_output_active.iter().any(|active| *active)
-            || !previous.releases.is_empty()
+            || previous.tails.output_active.iter().any(|active| *active)
+            || !previous.route_state.releases.is_empty()
             || previous.foreign_runtime_bindings().next().is_some()
             || old_bus.id != new_bus.id
             || old_bus.muted
@@ -267,8 +269,8 @@ impl SessionPlayback {
                 .is_some_and(|frames| frames > 0 && frames <= main_latency)
             || before.tracks().len() != after.tracks().len()
             || !(1..=2).contains(&before.tracks().len())
-            || previous.routes.len() != before.tracks().len()
-            || self.routes.len() != after.tracks().len()
+            || previous.route_state.routes.len() != before.tracks().len()
+            || self.route_state.routes.len() != after.tracks().len()
             || previous.revision.gain_recording_track().is_some()
             || self.revision.gain_recording_track().is_some()
         {
@@ -277,7 +279,7 @@ impl SessionPlayback {
         let mut fed_return = false;
         for (index, (left, right)) in before.tracks().iter().zip(after.tracks()).enumerate() {
             let direct_arrangement = |playback: &SessionPlayback, track: &crate::Track| {
-                playback.routes.get(index).is_some_and(|route| {
+                playback.route_state.routes.get(index).is_some_and(|route| {
                     matches!(route.owner, RouteOwner::Arrangement)
                         && route.pending.is_none()
                         && route.audio_release.is_none()

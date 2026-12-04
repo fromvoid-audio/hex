@@ -4,7 +4,6 @@
 use crate::{Frame, NodeSignalObserver, PostNodeIdentity};
 use hex_lattice::{NativeInstrumentClock, NativeRuntimeChain};
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn process_with_native_input_and_external(
     chain: &mut NativeRuntimeChain,
     frames: &mut [Frame],
@@ -16,18 +15,17 @@ pub(crate) fn process_with_native_input_and_external(
 ) -> Result<(), crate::Invalid> {
     let range = 0..chain.len();
     crate::native_parameter_input::process_range_with_external(
-        input,
-        external,
         chain,
         range,
         frames,
-        offset,
-        clock,
-        clock,
-        0,
-        0,
-        &mut hex_lattice::RefuseForeign,
-        observer,
+        crate::native_parameter_input::StageTiming::zero_latency(offset, clock),
+        crate::native_parameter_input::StageIo {
+            input,
+            external,
+            foreign: &mut hex_lattice::RefuseForeign,
+            key: None,
+            observer,
+        },
     )
 }
 

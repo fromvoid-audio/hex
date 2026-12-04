@@ -69,10 +69,12 @@ impl PrintedBranchProbe {
                 self.index,
                 &self.track,
                 &mut self.chain,
-                *frame,
-                [0.0; 2],
-                offset,
-                false,
+                TrackFrameInput {
+                    audio: *frame,
+                    generator: [0.0; 2],
+                    offset,
+                    metered: false,
+                },
                 &mut None,
             )?;
             *frame = self.runtime.fader(&self.track, self.index, None, mixed)?;

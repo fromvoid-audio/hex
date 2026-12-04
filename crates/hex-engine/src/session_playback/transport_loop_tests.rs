@@ -275,12 +275,12 @@ fn compensated_tempo_anchor_preserves_samples_and_clock_inner() {
             Err(SessionPlaybackError::InvalidCommand)
         );
         relocated.transient_loop = None;
-        running.playing = false;
+        running.clocks.playing = false;
         assert_eq!(
             relocated.try_inherit_state_with_tempo_anchor(&mut running, &anchor),
             Err(SessionPlaybackError::InvalidCommand)
         );
-        running.playing = true;
+        running.clocks.playing = true;
         let planned = relocated
             .try_inherit_state_with_tempo_anchor(&mut running, &anchor)
             .unwrap();
@@ -984,7 +984,10 @@ fn loop_edited_behind_a_wrapped_cursor_continues_linearly() {
     active.apply(SessionPlaybackCommand::Play).unwrap();
     active.render(&mut [[0.0; 2]; 3072]).unwrap();
     assert_eq!(
-        (active.arrangement_frame(), active.arrangement_loop_pass),
+        (
+            active.arrangement_frame(),
+            active.clocks.arrangement_loop_pass
+        ),
         (1024, 1)
     );
 
@@ -1002,7 +1005,7 @@ fn loop_edited_behind_a_wrapped_cursor_continues_linearly() {
     ahead.try_inherit_state_from(&mut behind).unwrap();
     ahead.render(&mut [[0.0; 2]; 3000]).unwrap();
     assert_eq!(ahead.arrangement_frame(), 4096 + (5024 - 4608));
-    assert_eq!(ahead.arrangement_loop_pass, 2);
+    assert_eq!(ahead.clocks.arrangement_loop_pass, 2);
 }
 
 #[test]
@@ -1491,7 +1494,7 @@ fn mutable_source_and_transport_loops_match_authored_linear_occurrences_across_w
         .render(&mut expected_audio)
         .expect("render uninterrupted loop");
     assert_eq!(actual, expected_audio);
-    assert_eq!(successor.arrangement_loop_pass, 4);
+    assert_eq!(successor.clocks.arrangement_loop_pass, 4);
     assert_eq!(
         successor.mutable_instruments[0]
             .as_ref()
@@ -1541,7 +1544,7 @@ fn finite_bounce_preserves_mutable_source_phase_and_ignores_transport_wrapping()
                 break;
             }
         }
-        assert_eq!(bounce.arrangement_loop_pass, 0);
+        assert_eq!(bounce.clocks.arrangement_loop_pass, 0);
         let playback = crate::playback::Playback::from_arrangement_preroll(bounce).unwrap();
         assert_eq!(playback.automation_capture_loop(), None);
         for frames in [0, MAX_FINITE_BOUNCE_FRAMES + 1, u64::MAX] {
@@ -2020,21 +2023,21 @@ fn mutable_transport_handoff_ignores_pre_loop_release_only_candidate() {
     previous
         .render(&mut through_wrap)
         .expect("render release through the first wrap");
-    assert_eq!(previous.arrangement_loop_pass, 1);
+    assert_eq!(previous.clocks.arrangement_loop_pass, 1);
     assert!(
         previous.mutable_instruments[0]
             .as_ref()
             .expect("old mutable runtime")
             .proofs()
             .any(|proof| proof.note_off_sent
-                && proof.quiet_deadline_frame > previous.performance_frame)
+                && proof.quiet_deadline_frame > previous.clocks.performance_frame)
     );
 
     let mut candidate = SessionPlayback::new(prepare_mutable(&new_project)).expect("new loop");
     candidate
         .try_inherit_state_from(&mut previous)
         .expect("release-only source span must not be treated as a new chase");
-    assert_eq!(candidate.arrangement_loop_pass, 1);
+    assert_eq!(candidate.clocks.arrangement_loop_pass, 1);
 }
 
 #[test]
@@ -2082,9 +2085,9 @@ fn resident_session_batch_loop_overflow_preserves_pending_launch_for_retry() {
                 quantization: LaunchQuantization::Immediate,
             })
             .unwrap();
-        runtime.arrangement_frame = 23;
-        runtime.performance_frame = 23;
-        runtime.arrangement_loop_pass = u64::MAX;
+        runtime.clocks.arrangement_frame = 23;
+        runtime.clocks.performance_frame = 23;
+        runtime.clocks.arrangement_loop_pass = u64::MAX;
     }
     let mut rejected = [[7.0; 2]; 2];
     assert_eq!(
@@ -2094,14 +2097,14 @@ fn resident_session_batch_loop_overflow_preserves_pending_launch_for_retry() {
     assert_eq!(rejected, [[0.0; 2]; 2]);
     assert_eq!(
         (
-            failed.performance_frame,
-            failed.arrangement_frame,
-            failed.arrangement_loop_pass
+            failed.clocks.performance_frame,
+            failed.clocks.arrangement_frame,
+            failed.clocks.arrangement_loop_pass
         ),
         (23, 23, u64::MAX)
     );
-    failed.arrangement_loop_pass = 0;
-    reference.arrangement_loop_pass = 0;
+    failed.clocks.arrangement_loop_pass = 0;
+    reference.clocks.arrangement_loop_pass = 0;
     let mut actual = [[0.0; 2]; 16];
     let mut expected = [[0.0; 2]; 16];
     failed.render(&mut actual).unwrap();
@@ -2113,14 +2116,14 @@ fn resident_session_batch_loop_overflow_preserves_pending_launch_for_retry() {
     }
     assert_eq!(
         (
-            failed.performance_frame,
-            failed.arrangement_frame,
-            failed.arrangement_loop_pass
+            failed.clocks.performance_frame,
+            failed.clocks.arrangement_frame,
+            failed.clocks.arrangement_loop_pass
         ),
         (
-            reference.performance_frame,
-            reference.arrangement_frame,
-            reference.arrangement_loop_pass
+            reference.clocks.performance_frame,
+            reference.clocks.arrangement_frame,
+            reference.clocks.arrangement_loop_pass
         )
     );
 }
@@ -2141,10 +2144,10 @@ fn resident_batch_loop_overflow_rolls_back_before_retry() {
     let mut reference = SessionPlayback::new(revision).unwrap();
     for runtime in [&mut failed, &mut reference] {
         runtime.apply(SessionPlaybackCommand::Play).unwrap();
-        assert_eq!(runtime.resident_source_scratch.len(), 1);
-        runtime.arrangement_frame = 23;
-        runtime.performance_frame = 23;
-        runtime.arrangement_loop_pass = u64::MAX;
+        assert_eq!(runtime.scratch.resident_sources.len(), 1);
+        runtime.clocks.arrangement_frame = 23;
+        runtime.clocks.performance_frame = 23;
+        runtime.clocks.arrangement_loop_pass = u64::MAX;
     }
     let mut rejected = [[7.0; 2]; 2];
     assert_eq!(
@@ -2154,14 +2157,14 @@ fn resident_batch_loop_overflow_rolls_back_before_retry() {
     assert_eq!(rejected, [[0.0; 2]; 2]);
     assert_eq!(
         (
-            failed.performance_frame,
-            failed.arrangement_frame,
-            failed.arrangement_loop_pass
+            failed.clocks.performance_frame,
+            failed.clocks.arrangement_frame,
+            failed.clocks.arrangement_loop_pass
         ),
         (23, 23, u64::MAX)
     );
-    failed.arrangement_loop_pass = 0;
-    reference.arrangement_loop_pass = 0;
+    failed.clocks.arrangement_loop_pass = 0;
+    reference.clocks.arrangement_loop_pass = 0;
     let mut actual = [[0.0; 2]; 16];
     let mut expected = [[0.0; 2]; 16];
     failed.render(&mut actual).unwrap();
@@ -2169,14 +2172,14 @@ fn resident_batch_loop_overflow_rolls_back_before_retry() {
     assert_eq!(actual, expected);
     assert_eq!(
         (
-            failed.performance_frame,
-            failed.arrangement_frame,
-            failed.arrangement_loop_pass
+            failed.clocks.performance_frame,
+            failed.clocks.arrangement_frame,
+            failed.clocks.arrangement_loop_pass
         ),
         (
-            reference.performance_frame,
-            reference.arrangement_frame,
-            reference.arrangement_loop_pass
+            reference.clocks.performance_frame,
+            reference.clocks.arrangement_frame,
+            reference.clocks.arrangement_loop_pass
         )
     );
 }
@@ -2190,9 +2193,9 @@ fn mutable_transport_pass_overflow_rolls_back_block_and_clock_for_retry() {
         playback
             .apply(SessionPlaybackCommand::Play)
             .expect("start transport loop");
-        playback.arrangement_frame = 4 * 24_000 - 1;
-        playback.performance_frame = playback.arrangement_frame;
-        playback.arrangement_loop_pass = u64::MAX;
+        playback.clocks.arrangement_frame = 4 * 24_000 - 1;
+        playback.clocks.performance_frame = playback.clocks.arrangement_frame;
+        playback.clocks.arrangement_loop_pass = u64::MAX;
     }
 
     let mut rejected = [[7.0; 2]; 2];
@@ -2203,14 +2206,14 @@ fn mutable_transport_pass_overflow_rolls_back_block_and_clock_for_retry() {
     assert_eq!(rejected, [[0.0; 2]; 2]);
     assert_eq!(failed.performance_frame(), 4 * 24_000 - 1);
     assert_eq!(failed.arrangement_frame(), 4 * 24_000 - 1);
-    assert_eq!(failed.arrangement_loop_pass, u64::MAX);
+    assert_eq!(failed.clocks.arrangement_loop_pass, u64::MAX);
     let runtime = failed.mutable_instruments[0]
         .as_mut()
         .expect("mutable instrument runtime");
     assert!(runtime.occurrence_proofs().is_empty());
 
-    failed.arrangement_loop_pass = 0;
-    oracle.arrangement_loop_pass = 0;
+    failed.clocks.arrangement_loop_pass = 0;
+    oracle.clocks.arrangement_loop_pass = 0;
     let mut retried = [[0.0; 2]; 2];
     let mut reference = [[0.0; 2]; 2];
     failed.render(&mut retried).expect("retry wrapped block");
@@ -2218,7 +2221,10 @@ fn mutable_transport_pass_overflow_rolls_back_block_and_clock_for_retry() {
         .render(&mut reference)
         .expect("render oracle wrapped block");
     assert_eq!(retried, reference);
-    assert_eq!(failed.arrangement_loop_pass, oracle.arrangement_loop_pass);
+    assert_eq!(
+        failed.clocks.arrangement_loop_pass,
+        oracle.clocks.arrangement_loop_pass
+    );
 }
 
 #[test]
@@ -2241,7 +2247,7 @@ fn mutable_transport_wrap_pass_and_live_gate_survive_revision_handoff() {
         .render(&mut reference_prefix)
         .expect("render reference through first wrap");
     assert_eq!(prefix, reference_prefix);
-    assert_eq!(active.arrangement_loop_pass, 1);
+    assert_eq!(active.clocks.arrangement_loop_pass, 1);
     assert!(
         active.mutable_instruments[0]
             .as_ref()
@@ -2259,7 +2265,7 @@ fn mutable_transport_wrap_pass_and_live_gate_survive_revision_handoff() {
         refused.try_inherit_state_from(&mut active),
         Err(SessionPlaybackError::MutableInstrumentLoopBoundsActive)
     );
-    assert_eq!(active.arrangement_loop_pass, 1);
+    assert_eq!(active.clocks.arrangement_loop_pass, 1);
 
     let mut tempo_active =
         SessionPlayback::new(prepare_mutable(&project)).expect("active tempo fixture");
@@ -2326,7 +2332,7 @@ fn mutable_transport_wrap_pass_and_live_gate_survive_revision_handoff() {
     successor
         .try_inherit_state_from(&mut active)
         .expect("preserve loop pass on handoff");
-    assert_eq!(successor.arrangement_loop_pass, 1);
+    assert_eq!(successor.clocks.arrangement_loop_pass, 1);
     let mut actual = [[0.0; 2]; 128];
     let mut expected = [[0.0; 2]; 128];
     successor.render(&mut actual).expect("render successor");
@@ -2498,7 +2504,7 @@ fn live_loop_edit_away_from_wrap_keeps_held_note_output_continuous() {
         new_reference.render(expected).unwrap();
     }
     assert_eq!(actual, expected);
-    assert_eq!(successor.arrangement_loop_pass, 1);
+    assert_eq!(successor.clocks.arrangement_loop_pass, 1);
 }
 
 #[test]
@@ -2514,7 +2520,10 @@ fn moving_enabled_scope_after_wrap_keeps_sounding_arrangement_note() {
         playback.apply(SessionPlaybackCommand::Play).unwrap();
         playback.render(&mut prefix).unwrap();
         assert_eq!(
-            (playback.arrangement_frame(), playback.arrangement_loop_pass),
+            (
+                playback.arrangement_frame(),
+                playback.clocks.arrangement_loop_pass
+            ),
             (50_000, 1)
         );
     }
@@ -2543,7 +2552,10 @@ fn moving_enabled_scope_after_wrap_keeps_sounding_arrangement_note() {
     );
     moved.render(&mut vec![[0.0; 2]; 108_001 - 72_017]).unwrap();
     assert_eq!(
-        (moved.arrangement_frame(), moved.arrangement_loop_pass),
+        (
+            moved.arrangement_frame(),
+            moved.clocks.arrangement_loop_pass
+        ),
         (60_001, 2)
     );
 }
@@ -2573,7 +2585,7 @@ fn canonical_loop_edit_rejects_gate_tail_boundary_and_anchor_without_consuming_d
         }
         if anchored {
             let beat = active.timing_view().frame_to_beat(30_000).unwrap();
-            active.anchor = Some(crate::prepared_tempo::SessionClockAnchor {
+            active.clocks.anchor = Some(crate::prepared_tempo::SessionClockAnchor {
                 cut_frame: 30_000,
                 old_beat: beat,
                 new_beat: beat,

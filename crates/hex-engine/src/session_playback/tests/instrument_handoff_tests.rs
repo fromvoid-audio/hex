@@ -26,8 +26,8 @@ fn changing_session_instrument_identity_carries_old_held_voice_once() {
     let replaced = with_replaced_instrument_id(&original);
     let mut candidate = SessionPlayback::new(revision(&replaced, table)).unwrap();
     candidate.try_inherit_state_from(&mut previous).unwrap();
-    assert!(candidate.releases.iter().any(|entry| {
-        entry.track_id == candidate.routes[0].id
+    assert!(candidate.route_state.releases.iter().any(|entry| {
+        entry.track_id == candidate.route_state.routes[0].id
             && entry.continuation.is_some()
             && entry.timeline == ReleaseTimeline::Session
     }));
@@ -73,12 +73,12 @@ fn session_bypass_releases_old_held_voice_and_reenable_does_not_chase_it() {
     muted_revision
         .try_inherit_state_from(&mut previous)
         .unwrap();
-    assert!(muted_revision.releases.iter().any(|entry| {
-        entry.track_id == muted_revision.routes[0].id
+    assert!(muted_revision.route_state.releases.iter().any(|entry| {
+        entry.track_id == muted_revision.route_state.routes[0].id
             && entry.continuation.is_none()
-            && entry.end_frame() == muted_revision.performance_frame + 240
+            && entry.end_frame() == muted_revision.clocks.performance_frame + 240
     }));
-    assert!(muted_revision.suppressions.is_empty());
+    assert!(muted_revision.route_state.suppressions.is_empty());
 
     let mut tail = vec![[0.0; 2]; 320];
     muted_revision.render(&mut tail).unwrap();
@@ -102,7 +102,7 @@ fn session_bypass_releases_old_held_voice_and_reenable_does_not_chase_it() {
     let mut after_reenable = [[0.0; 2]; 64];
     reenabled.render(&mut after_reenable).unwrap();
     assert!(after_reenable.iter().all(|frame| *frame == [0.0; 2]));
-    assert!(reenabled.route_historical_floors[0].is_some());
+    assert!(reenabled.clocks.route_historical_floors[0].is_some());
 
     let removed = without_instrument_slot(&enabled);
     let mut removed_playback =
@@ -110,7 +110,7 @@ fn session_bypass_releases_old_held_voice_and_reenable_does_not_chase_it() {
     removed_playback
         .try_inherit_state_from(&mut reenabled)
         .unwrap();
-    assert!(removed_playback.route_historical_floors[0].is_some());
+    assert!(removed_playback.clocks.route_historical_floors[0].is_some());
     let readded = with_inserted_instrument_slot(
         &removed,
         original.snapshot().tracks[0]
@@ -124,21 +124,21 @@ fn session_bypass_releases_old_held_voice_and_reenable_does_not_chase_it() {
     readded_playback
         .try_inherit_state_from(&mut removed_playback)
         .unwrap();
-    assert!(readded_playback.route_historical_floors[0].is_some());
+    assert!(readded_playback.clocks.route_historical_floors[0].is_some());
     let mut after_readd = [[0.0; 2]; 64];
     readded_playback.render(&mut after_readd).unwrap();
     assert!(after_readd.iter().all(|frame| *frame == [0.0; 2]));
     readded_playback
         .apply(SessionPlaybackCommand::Seek(0))
         .unwrap();
-    assert_eq!(readded_playback.route_historical_floors[0], None);
+    assert_eq!(readded_playback.clocks.route_historical_floors[0], None);
     let mut after_seek = [[0.0; 2]; 64];
     readded_playback.render(&mut after_seek).unwrap();
     assert!(after_seek.iter().any(|frame| frame[0] != 0.0));
     readded_playback
         .apply(SessionPlaybackCommand::Stop)
         .unwrap();
-    assert_eq!(readded_playback.route_historical_floors[0], None);
+    assert_eq!(readded_playback.clocks.route_historical_floors[0], None);
 }
 
 #[test]
@@ -163,7 +163,10 @@ fn reenable_floor_excludes_old_onsets_but_keeps_note_at_exact_cut() {
     let enabled = with_instrument_bypassed(&with_notes, false);
     let mut candidate = SessionPlayback::new(revision(&enabled, Arc::clone(&table))).unwrap();
     candidate.try_inherit_state_from(&mut previous).unwrap();
-    assert_eq!(candidate.route_historical_floors[0], Some(BeatTime::ONE));
+    assert_eq!(
+        candidate.clocks.route_historical_floors[0],
+        Some(BeatTime::ONE)
+    );
 
     let mut oracle_snapshot = enabled.snapshot();
     if let SessionCellContentSnapshot::Midi(clip) = &mut oracle_snapshot.session.cells[0].content {
@@ -233,7 +236,7 @@ fn reenabled_loop_source_skips_old_occurrences_and_plays_future_iteration() {
     let mut candidate = SessionPlayback::new(revision(&enabled, table)).unwrap();
     candidate.try_inherit_state_from(&mut previous).unwrap();
     assert_eq!(
-        candidate.route_historical_floors[0],
+        candidate.clocks.route_historical_floors[0],
         Some(BeatTime::from_ratio(3, 2).unwrap())
     );
 
@@ -265,12 +268,10 @@ fn removing_session_instrument_releases_old_voice_without_candidate_suppression(
     let removed = without_instrument_slot(&original);
     let mut candidate = SessionPlayback::new(revision(&removed, Arc::clone(&table))).unwrap();
     candidate.try_inherit_state_from(&mut previous).unwrap();
-    assert!(candidate.suppressions.is_empty());
-    assert!(
-        candidate.releases.iter().any(|entry| {
-            entry.track_id == candidate.routes[0].id && entry.continuation.is_none()
-        })
-    );
+    assert!(candidate.route_state.suppressions.is_empty());
+    assert!(candidate.route_state.releases.iter().any(|entry| {
+        entry.track_id == candidate.route_state.routes[0].id && entry.continuation.is_none()
+    }));
     let mut tail = vec![[0.0; 2]; 2_500];
     candidate.render(&mut tail).unwrap();
     assert!(tail.iter().any(|frame| frame[0] != 0.0));
@@ -304,7 +305,7 @@ fn session_instrument_change_at_note_onset_leaves_boundary_note_to_candidate() {
     let replaced = with_replaced_instrument_id(&original);
     let mut candidate = SessionPlayback::new(revision(&replaced, Arc::clone(&table))).unwrap();
     candidate.try_inherit_state_from(&mut previous).unwrap();
-    assert!(candidate.releases.is_empty());
+    assert!(candidate.route_state.releases.is_empty());
     let mut expected = [[0.0; 2]; 2];
     let mut actual = [[0.0; 2]; 2];
     reference.render(&mut expected).unwrap();
@@ -424,11 +425,13 @@ fn instrument_edit_suppressions_end_at_the_loop_wrap_across_block_sizes() {
             candidate.try_inherit_state_from(&mut playback).unwrap();
             assert!(
                 candidate
+                    .route_state
                     .suppressions
                     .iter()
                     .all(|entry| entry.until_frame <= wrap),
                 "block={block} edit={edit}: {:?}",
                 candidate
+                    .route_state
                     .suppressions
                     .iter()
                     .map(|entry| entry.until_frame)
@@ -558,15 +561,18 @@ fn arrangement_handoff_suppresses_through_candidate_release_end() {
     candidate.try_inherit_state_from(&mut previous).unwrap();
     let old_voice_end = 24_000 + old_definition.release_frames;
     let candidate_occurrence_end = 24_000 + new_definition.release_frames;
-    assert_eq!(candidate.releases.len(), 1);
-    assert_eq!(candidate.releases[0].voice.end_frame(), old_voice_end);
-    assert_eq!(candidate.suppressions.len(), 1);
+    assert_eq!(candidate.route_state.releases.len(), 1);
     assert_eq!(
-        candidate.suppressions[0].until_frame,
+        candidate.route_state.releases[0].voice.end_frame(),
+        old_voice_end
+    );
+    assert_eq!(candidate.route_state.suppressions.len(), 1);
+    assert_eq!(
+        candidate.route_state.suppressions[0].until_frame,
         candidate_occurrence_end
     );
 
-    let start = candidate.performance_frame;
+    let start = candidate.clocks.performance_frame;
     let mut rest = vec![[0.0; 2]; (candidate_occurrence_end - start) as usize];
     candidate.render(&mut rest).unwrap();
     let after_old_voice = (old_voice_end - start) as usize;
@@ -632,8 +638,11 @@ fn later_arrangement_handoffs_extend_suppression_after_old_voice_ends() {
         .unwrap();
     let mut until_old_end = vec![[0.0; 2]; 24_020 - 64];
     medium_revision.render(&mut until_old_end).unwrap();
-    assert!(medium_revision.releases.is_empty());
-    assert_eq!(medium_revision.suppressions[0].until_frame, 24_256);
+    assert!(medium_revision.route_state.releases.is_empty());
+    assert_eq!(
+        medium_revision.route_state.suppressions[0].until_frame,
+        24_256
+    );
 
     let mut long_revision = SessionPlayback::new(revision_with_instrument_registry(
         &with_test_instrument(&base, long.id, 0),
@@ -644,8 +653,11 @@ fn later_arrangement_handoffs_extend_suppression_after_old_voice_ends() {
     long_revision
         .try_inherit_state_from(&mut medium_revision)
         .unwrap();
-    assert!(long_revision.releases.is_empty());
-    assert_eq!(long_revision.suppressions[0].until_frame, 25_024);
+    assert!(long_revision.route_state.releases.is_empty());
+    assert_eq!(
+        long_revision.route_state.suppressions[0].until_frame,
+        25_024
+    );
     let mut rest = vec![[0.0; 2]; 25_024 - 24_020];
     long_revision.render(&mut rest).unwrap();
     assert!(rest.iter().all(|frame| *frame == [0.0; 2]));
@@ -734,11 +746,11 @@ fn reordered_multitrack_handoff_extends_carried_suppression_after_new_entry() {
     ))
     .unwrap();
     middle.try_inherit_state_from(&mut previous).unwrap();
-    assert_eq!(middle.suppressions.len(), 1);
-    assert_eq!(middle.suppressions[0].track.value(), 20);
+    assert_eq!(middle.route_state.suppressions.len(), 1);
+    assert_eq!(middle.route_state.suppressions[0].track.value(), 20);
     let mut until_old_release_ends = vec![[0.0; 2]; 24_020 - 64];
     middle.render(&mut until_old_release_ends).unwrap();
-    assert!(middle.releases.is_empty());
+    assert!(middle.route_state.releases.is_empty());
 
     // The candidate reorders tracks. The old route order still processes Track
     // 1 first, appending its new suppression after Track 8's carried entry;
@@ -753,11 +765,13 @@ fn reordered_multitrack_handoff_extends_carried_suppression_after_new_entry() {
     final_revision.try_inherit_state_from(&mut middle).unwrap();
 
     let first_suppression = final_revision
+        .route_state
         .suppressions
         .iter()
         .find(|entry| entry.track.value() == 1)
         .unwrap();
     let later_suppression = final_revision
+        .route_state
         .suppressions
         .iter()
         .find(|entry| entry.track.value() == 20)
@@ -765,7 +779,7 @@ fn reordered_multitrack_handoff_extends_carried_suppression_after_new_entry() {
     assert_eq!(first_suppression.track.value(), 1);
     assert_eq!(later_suppression.track.value(), 20);
     assert_eq!(later_suppression.until_frame, 25_024);
-    assert_eq!(final_revision.suppressions.len(), 2);
+    assert_eq!(final_revision.route_state.suppressions.len(), 2);
 }
 
 #[test]
@@ -817,9 +831,9 @@ fn repeated_arrangement_instrument_edits_do_not_recapture_suppressed_occurrences
     third_revision
         .try_inherit_state_from(&mut second_revision)
         .unwrap();
-    assert_eq!(third_revision.releases.len(), 1);
+    assert_eq!(third_revision.route_state.releases.len(), 1);
     assert_eq!(
-        third_revision.releases[0].timeline,
+        third_revision.route_state.releases[0].timeline,
         ReleaseTimeline::Arrangement
     );
     let mut after_two_edits = [[0.0; 2]; 64];
@@ -875,7 +889,7 @@ fn removing_track_after_arrangement_handoff_keeps_only_the_copied_voice() {
     ))
     .unwrap();
     removed.try_inherit_state_from(&mut intermediate).unwrap();
-    assert_eq!(removed.releases.len(), 1);
+    assert_eq!(removed.route_state.releases.len(), 1);
     let mut after_removal = [[0.0; 2]; 64];
     removed.render(&mut after_removal).unwrap();
     assert_eq!(after_removal, [[0.2; 2]; 64]);
@@ -926,7 +940,7 @@ fn bypass_after_arrangement_handoff_does_not_recapture_the_old_occurrence() {
     ))
     .unwrap();
     bypassed.try_inherit_state_from(&mut intermediate).unwrap();
-    assert_eq!(bypassed.releases.len(), 1);
+    assert_eq!(bypassed.route_state.releases.len(), 1);
     let mut after_bypass = [[0.0; 2]; 64];
     bypassed.render(&mut after_bypass).unwrap();
     assert_eq!(after_bypass, [[0.2; 2]; 64]);
@@ -1112,7 +1126,7 @@ fn mutable_handoff_refuses_pre_cut_note_on_new_track_then_allows_cleared_retry()
         &registry,
     ))
     .unwrap();
-    assert_eq!(candidate.routes.len(), 2);
+    assert_eq!(candidate.route_state.routes.len(), 2);
     assert!(candidate.mutable_instruments[1].is_some());
     let mut candidate_span_active = false;
     candidate.revision.arrangement().tracks()[1]
@@ -1126,7 +1140,7 @@ fn mutable_handoff_refuses_pre_cut_note_on_new_track_then_allows_cleared_retry()
         Err(SessionPlaybackError::MutableInstrumentChase)
     );
     assert_eq!(previous.performance_frame(), 2);
-    let old_track = previous.routes[0].id;
+    let old_track = previous.route_state.routes[0].id;
     assert_eq!(
         previous.owner(old_track),
         Some(SessionPlaybackOwner::Arrangement)
@@ -1168,8 +1182,8 @@ fn mutable_handoff_refuses_inherited_future_analytic_route_boundary() {
             quantization: LaunchQuantization::FourQuarter,
         })
         .unwrap();
-    let pending = previous.routes[0].pending;
-    assert!(pending.is_some_and(|entry| entry.frame > previous.performance_frame));
+    let pending = previous.route_state.routes[0].pending;
+    assert!(pending.is_some_and(|entry| entry.frame > previous.clocks.performance_frame));
 
     let changed = with_test_instrument(&original, definition.metadata.id, 0);
     let mut candidate = SessionPlayback::new(revision_with_instrument_registry(
@@ -1183,8 +1197,8 @@ fn mutable_handoff_refuses_inherited_future_analytic_route_boundary() {
         Err(SessionPlaybackError::MutableInstrumentRouteBoundary)
     );
     assert_eq!(previous.performance_frame(), 1);
-    assert_eq!(previous.routes[0].pending, pending);
-    let track = previous.routes[0].id;
+    assert_eq!(previous.route_state.routes[0].pending, pending);
+    let track = previous.route_state.routes[0].id;
     assert_eq!(
         previous.owner(track),
         Some(SessionPlaybackOwner::Arrangement)
@@ -1369,7 +1383,7 @@ fn arrangement_instrument_release_capacity_refusal_is_atomic_and_retryable() {
         revision_with_instrument_registry(&changed_project, Arc::clone(&table), &registry);
     let mut retry = SessionPlayback::new(Arc::clone(&changed_revision)).unwrap();
     let mut success = SessionPlayback::new(changed_revision).unwrap();
-    retry.release_capacity = 0;
+    retry.route_state.release_capacity = 0;
     assert_eq!(
         retry.try_inherit_state_from(&mut old),
         Err(SessionPlaybackError::ReleaseBankFull)
@@ -1377,13 +1391,13 @@ fn arrangement_instrument_release_capacity_refusal_is_atomic_and_retryable() {
     assert_eq!(old.performance_frame(), 64);
     assert_eq!(old.arrangement_frame(), 64);
     assert_eq!(old.release_voice_count(), 0);
-    assert_eq!(old.suppressions.len(), 0);
+    assert_eq!(old.route_state.suppressions.len(), 0);
     assert_eq!(retry.performance_frame(), 0);
     assert_eq!(retry.arrangement_frame(), 0);
     assert_eq!(retry.release_voice_count(), 0);
-    assert_eq!(retry.suppressions.len(), 0);
+    assert_eq!(retry.route_state.suppressions.len(), 0);
 
-    retry.release_capacity = 1;
+    retry.route_state.release_capacity = 1;
     retry.try_inherit_state_from(&mut old).unwrap();
     success.try_inherit_state_from(&mut old_reference).unwrap();
     let mut retry_output = [[0.0; 2]; 64];
@@ -1439,8 +1453,8 @@ fn session_state_and_type_changes_keep_old_voice_law_and_use_new_law_for_later_o
         ))
         .unwrap();
         candidate.try_inherit_state_from(&mut previous).unwrap();
-        assert!(candidate.releases.iter().any(|entry| {
-            entry.track_id == candidate.routes[0].id && entry.continuation.is_some()
+        assert!(candidate.route_state.releases.iter().any(|entry| {
+            entry.track_id == candidate.route_state.routes[0].id && entry.continuation.is_some()
         }));
 
         let mut immediate = [[0.0; 2]; 8];
@@ -1500,13 +1514,14 @@ fn changed_instrument_does_not_rewrite_an_already_releasing_session_voice() {
     .unwrap();
     candidate.try_inherit_state_from(&mut previous).unwrap();
     let release = candidate
+        .route_state
         .releases
         .iter()
         .find(|entry| entry.continuation.is_some())
         .expect("matching candidate preserves suppression for the old release");
     assert_eq!(release.voice.gate_end_frame(), 24_000);
     assert_eq!(release.voice.end_frame(), 24_008);
-    assert_eq!(candidate.suppressions.len(), 1);
+    assert_eq!(candidate.route_state.suppressions.len(), 1);
 
     let mut tail = [[0.0; 2]; 8];
     candidate.render(&mut tail).unwrap();
@@ -1650,35 +1665,43 @@ fn instrument_edit_captures_only_the_changed_session_track() {
     candidate.try_inherit_state_from(&mut previous).unwrap();
     assert!(
         candidate
+            .route_state
             .releases
             .iter()
             .any(|entry| { entry.track_id == first && entry.continuation.is_some() })
     );
     assert!(
         !candidate
+            .route_state
             .releases
             .iter()
             .any(|entry| entry.track_id == second)
     );
     assert!(
         candidate
+            .route_state
             .suppressions
             .iter()
             .all(|entry| entry.track == first)
     );
     assert!(candidate.revision.session().midi_clip(first_clip).is_some());
     let first_route_index = candidate
+        .route_state
         .routes
         .iter()
         .position(|route| route.id == first)
         .unwrap();
     let second_route_index = candidate
+        .route_state
         .routes
         .iter()
         .position(|route| route.id == second)
         .unwrap();
-    assert!(candidate.route_historical_floors[first_route_index].is_some());
-    assert_eq!(candidate.route_historical_floors[second_route_index], None);
+    assert!(candidate.clocks.route_historical_floors[first_route_index].is_some());
+    assert_eq!(
+        candidate.clocks.route_historical_floors[second_route_index],
+        None
+    );
     let mut output = [[0.0; 2]; 64];
     candidate.render(&mut output).unwrap();
     assert!(
@@ -1686,9 +1709,9 @@ fn instrument_edit_captures_only_the_changed_session_track() {
         "unrelated route changed across instrument edit: {:?}",
         (
             &output[..4],
-            &candidate.releases,
-            &candidate.suppressions,
-            &candidate.routes
+            &candidate.route_state.releases,
+            &candidate.route_state.suppressions,
+            &candidate.route_state.routes
         )
     );
 
@@ -1752,6 +1775,7 @@ fn instrument_edit_captures_only_the_changed_session_track() {
         .unwrap();
     assert!(
         source_candidate
+            .route_state
             .releases
             .iter()
             .any(|entry| { entry.track_id == second && entry.continuation.is_some() })

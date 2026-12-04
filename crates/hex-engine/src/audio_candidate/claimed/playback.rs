@@ -278,7 +278,6 @@ impl ClaimedAudioCandidateRuntime {
             output, pages, observer, project, foreign, None,
         )
     }
-    #[allow(clippy::too_many_arguments)]
     pub fn render_with_foreign_processors_and_wave(
         &mut self,
         output: &mut [crate::Frame],
@@ -339,7 +338,6 @@ impl ClaimedAudioCandidateRuntime {
     ) -> Result<(), crate::Invalid> {
         self.render_with_pages_and_signal_observers_and_wave(output, pages, observer, project, None)
     }
-    #[allow(clippy::too_many_arguments)]
     pub fn render_with_pages_and_signal_observers_and_wave<P: crate::MediaPages + ?Sized>(
         &mut self,
         output: &mut [crate::Frame],

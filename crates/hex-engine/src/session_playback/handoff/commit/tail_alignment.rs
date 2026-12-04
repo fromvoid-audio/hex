@@ -57,8 +57,8 @@ impl SessionPlayback {
         // the predecessor can drain and retry without losing its tail.
         let old_graph = previous.revision.arrangement().signal_graph.as_deref();
         let new_graph = self.revision.arrangement().signal_graph.as_deref();
-        let has_detached = self.release_scratch.iter().any(|release| {
-            release.location.track_index() >= self.routes.len()
+        let has_detached = self.scratch.releases.iter().any(|release| {
+            release.location.track_index() >= self.route_state.routes.len()
                 || release.location.tail_group().is_some()
         }) || old_track_tail_slots.iter().any(Option::is_some)
             || active_tail_groups.iter().any(|active| *active);
@@ -77,6 +77,7 @@ impl SessionPlayback {
                     return false;
                 };
                 if previous
+                    .route_state
                     .routes
                     .get(index)
                     .is_none_or(|route| route.id != id)
@@ -98,8 +99,8 @@ impl SessionPlayback {
                 *slot = Some(result);
                 result
             };
-            if self.release_scratch.iter().any(|release| {
-                (release.location.track_index() >= self.routes.len()
+            if self.scratch.releases.iter().any(|release| {
+                (release.location.track_index() >= self.route_state.routes.len()
                     || release.location.tail_group().is_some())
                     && !compatible(release.track_id)
             }) || old_track_tail_slots
@@ -108,12 +109,13 @@ impl SessionPlayback {
                 .any(|(index, slot)| {
                     slot.is_some()
                         && previous
+                            .route_state
                             .routes
                             .get(index)
                             .is_none_or(|route| !compatible(route.id))
                 })
                 || active_tail_groups.iter().enumerate().any(|(slot, active)| {
-                    *active && previous.tail_track_ids[slot].is_none_or(|id| !compatible(id))
+                    *active && previous.tails.track_ids[slot].is_none_or(|id| !compatible(id))
                 })
             {
                 return Err(SessionPlaybackError::GroupTailRoutingBusy);
@@ -125,7 +127,8 @@ impl SessionPlayback {
             if !self.context_lease_plan.is_empty()
                 || previous.mutable_instruments.iter().any(Option::is_some)
                 || previous
-                    .tail_mutable_instruments
+                    .tails
+                    .mutable_instruments
                     .iter()
                     .any(Option::is_some)
                 || previous.retained_contexts.iter().any(Option::is_some)
@@ -152,11 +155,11 @@ impl SessionPlayback {
                     .ok_or(SessionPlaybackError::DeviceRuntime)?;
                 groups.plan_compensation_swap(old, self.compensation.as_ref(), graph)?;
             }
-            for slot in 0..previous.tail_groups.len() {
+            for slot in 0..previous.tails.groups.len() {
                 if active_tail_groups.get(slot).copied().unwrap_or(false)
-                    && previous.tail_groups[slot].is_some()
+                    && previous.tails.groups[slot].is_some()
                 {
-                    let chain = previous.tail_groups[slot]
+                    let chain = previous.tails.groups[slot]
                         .as_ref()
                         .ok_or(SessionPlaybackError::DeviceRuntime)?;
                     groups.plan(L::TailChain(slot), L::TailChain(slot), chain)?;
@@ -180,11 +183,12 @@ impl SessionPlayback {
         // signal graph and the copied compensation history are unchanged.
         // Group-path and ancestor custody were checked above.
         let has_new_track_tail = old_track_tail_slots.iter().any(Option::is_some);
-        let needs_prior_tail_proof = previous.tail_output_active.iter().any(|&active| active)
+        let needs_prior_tail_proof = previous.tails.output_active.iter().any(|&active| active)
             || active_tail_groups.iter().enumerate().any(|(slot, active)| {
                 *active
                     && previous
-                        .tail_route_sends
+                        .tails
+                        .route_sends
                         .get(slot)
                         .copied()
                         .unwrap_or(false)
@@ -203,7 +207,8 @@ impl SessionPlayback {
             && active_tail_groups.iter().enumerate().all(|(slot, active)| {
                 !*active
                     || previous
-                        .tail_proven_grouped
+                        .tails
+                        .proven_grouped
                         .get(slot)
                         .copied()
                         .unwrap_or(false)
@@ -273,20 +278,22 @@ impl SessionPlayback {
                 || previous.revision.arrangement().main_latency_frames() > 0);
         if let Some(demand) = demand {
             let generation = if visible_state_changed {
-                previous.route_state_generation.wrapping_add(1)
+                previous.route_state.generation.wrapping_add(1)
             } else {
-                previous.route_state_generation
+                previous.route_state.generation
             };
             demand.window = Some(
                 self.visit_stream_chunk_with_history(
                     demand.ordinary,
-                    &self.route_scratch,
-                    previous.performance_frame,
-                    arrangement_cut,
-                    generation,
-                    arrangement_cut_pass,
-                    demand.playing.unwrap_or(previous.playing),
-                    demand.maximum_frames,
+                    super::super::super::stream_demand::StreamChunkQuery {
+                        routes: &self.scratch.routes,
+                        performance_frame: previous.clocks.performance_frame,
+                        arrangement_frame: arrangement_cut,
+                        route_generation: generation,
+                        loop_pass: arrangement_cut_pass,
+                        playing: demand.playing.unwrap_or(previous.clocks.playing),
+                        maximum_frames: demand.maximum_frames,
+                    },
                     &mut demand.visit,
                     if clock_transfer == 0 {
                         super::super::super::stream_demand::ScalarOriginHistory::Empty

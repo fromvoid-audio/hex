@@ -66,7 +66,7 @@ fn live_eq8_bypass_inherits_sounding_filter_without_detached_tail_or_click() {
     );
     let mut next = SessionPlayback::new(changed).unwrap();
     next.try_inherit_state_from(&mut previous).unwrap();
-    assert_eq!(next.tail_groups.iter().flatten().count(), 0);
+    assert_eq!(next.tails.groups.iter().flatten().count(), 0);
     let mut after = vec![[0.0; 2]; 512];
     next.render(&mut after).unwrap();
     let boundary = (after[0][0] - before[2047][0]).abs();
@@ -146,7 +146,7 @@ fn combined_live_parameter_edit_and_bypass_preserves_filter_history_and_continui
         let mut next = SessionPlayback::new(changed).unwrap();
         next.try_inherit_state_from(&mut previous).unwrap();
         assert_eq!(
-            next.tail_groups.iter().flatten().count(),
+            next.tails.groups.iter().flatten().count(),
             0,
             "a compatible retarget must not detach the old filter"
         );
@@ -183,7 +183,7 @@ fn combined_live_parameter_edit_and_bypass_preserves_filter_history_and_continui
         );
         let mut interim = SessionPlayback::new(interim_revision).unwrap();
         interim.try_inherit_state_from(&mut next).unwrap();
-        assert!(interim.tail_groups.iter().all(Option::is_none));
+        assert!(interim.tails.groups.iter().all(Option::is_none));
         assert!(
             interim
                 .return_effect_tails
@@ -225,7 +225,7 @@ fn combined_live_parameter_edit_and_bypass_preserves_filter_history_and_continui
         );
         let mut reversed = SessionPlayback::new(reversed_revision).unwrap();
         reversed.try_inherit_state_from(&mut interim).unwrap();
-        assert!(reversed.tail_groups.iter().all(Option::is_none));
+        assert!(reversed.tails.groups.iter().all(Option::is_none));
         assert!(
             reversed
                 .return_effect_tails
@@ -302,8 +302,8 @@ fn eq8_second_mode_switch_defers_until_the_first_fade_drains() {
         Some(SessionPlaybackError::DeviceTransitionBusy)
     );
     assert!(third.require_fresh_candidate().is_ok());
-    assert!(second.playing);
-    assert!(second.tail_groups.iter().all(Option::is_none));
+    assert!(second.clocks.playing);
+    assert!(second.tails.groups.iter().all(Option::is_none));
     // 256 fade frames at 48 kHz, 64 already rendered: drain in odd blocks.
     let mut rendered = 64;
     while third.device_transition_busy(&second) {
@@ -317,7 +317,7 @@ fn eq8_second_mode_switch_defers_until_the_first_fade_drains() {
     third
         .try_inherit_state_from(&mut second)
         .expect("drained fade admits the second switch");
-    assert_eq!(third.tail_groups.iter().flatten().count(), 0);
+    assert_eq!(third.tails.groups.iter().flatten().count(), 0);
     let mut after = vec![[0.0; 2]; 2048];
     third.render(&mut after).expect("left/right render");
     output.extend_from_slice(&after);
@@ -368,7 +368,7 @@ fn eq8_mode_switch_retargets_live_chain_without_a_detached_tail() {
     changed
         .try_inherit_state_from(&mut previous)
         .expect("mode switch retargets");
-    assert_eq!(changed.tail_groups.iter().flatten().count(), 0);
+    assert_eq!(changed.tails.groups.iter().flatten().count(), 0);
 
     let mut after = vec![[0.0; 2]; 2048];
     changed.render(&mut after).expect("changed render");

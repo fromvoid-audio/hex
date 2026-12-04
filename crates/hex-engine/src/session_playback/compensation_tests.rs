@@ -2251,23 +2251,26 @@ fn compensated_fader_waits_for_origin_and_rolls_back_on_failure() {
     let mut tested = SessionPlayback::new(Arc::clone(&revision)).unwrap();
     let mut oracle = SessionPlayback::new(revision).unwrap();
     for runtime in [&mut tested, &mut oracle] {
-        runtime.track_faders[0].retarget([0.0; 2], 48000);
+        runtime.route_state.track_faders[0].retarget([0.0; 2], 48000);
         runtime.apply(SessionPlaybackCommand::Play).unwrap();
     }
-    let initial = tested.track_faders[0];
+    let initial = tested.route_state.track_faders[0];
     tested.render(&mut [[0.0; 2]; 6]).unwrap();
     oracle.render(&mut [[0.0; 2]; 6]).unwrap();
-    assert_eq!(tested.track_faders[0], initial);
-    tested.arrangement_frame = u64::MAX - 300;
+    assert_eq!(tested.route_state.track_faders[0], initial);
+    tested.clocks.arrangement_frame = u64::MAX - 300;
     assert!(tested.render(&mut [[0.0; 2]; 512]).is_err());
-    assert_eq!(tested.track_faders[0], initial);
-    tested.arrangement_frame = 6;
+    assert_eq!(tested.route_state.track_faders[0], initial);
+    tested.clocks.arrangement_frame = 6;
     let mut actual = [[0.0; 2]; 32];
     let mut expected = actual;
     tested.render(&mut actual).unwrap();
     oracle.render(&mut expected).unwrap();
     assert_eq!(actual, expected);
-    assert_eq!(tested.track_faders[0], oracle.track_faders[0]);
+    assert_eq!(
+        tested.route_state.track_faders[0],
+        oracle.route_state.track_faders[0]
+    );
 }
 
 #[test]
@@ -2381,7 +2384,7 @@ fn compensation_late_failure_rolls_back_all_rings_and_node_histories() {
         runtime.apply(SessionPlaybackCommand::Play).unwrap();
         runtime.render(&mut [[0.0; 2]; 4]).unwrap();
     }
-    tested.arrangement_frame = u64::MAX - 300;
+    tested.clocks.arrangement_frame = u64::MAX - 300;
     let mut observed = [0; 2];
     let mut output = [[9.0; 2]; 512];
     assert!(
@@ -2403,9 +2406,9 @@ fn compensation_late_failure_rolls_back_all_rings_and_node_histories() {
         "fault must occur after speculative processing"
     );
     assert_eq!(output, [[0.0; 2]; 512]);
-    assert_eq!(tested.performance_frame, 4);
-    assert_eq!(tested.arrangement_frame, u64::MAX - 300);
-    tested.arrangement_frame = 4;
+    assert_eq!(tested.clocks.performance_frame, 4);
+    assert_eq!(tested.clocks.arrangement_frame, u64::MAX - 300);
+    tested.clocks.arrangement_frame = 4;
     let mut actual = [[0.0; 2]; 32];
     let mut expected = actual;
     tested.render(&mut actual).unwrap();
@@ -3111,8 +3114,8 @@ fn ordinary_stopped_compensation_preview_is_pure_and_retains_candidate_admission
     let before = (
         old.capture_epoch,
         candidate.capture_epoch,
-        old.performance_frame,
-        candidate.performance_frame,
+        old.clocks.performance_frame,
+        candidate.clocks.performance_frame,
         candidate.candidate_admission_open,
     );
     let mut pages = Vec::new();
@@ -3136,8 +3139,8 @@ fn ordinary_stopped_compensation_preview_is_pure_and_retains_candidate_admission
         (
             old.capture_epoch,
             candidate.capture_epoch,
-            old.performance_frame,
-            candidate.performance_frame,
+            old.clocks.performance_frame,
+            candidate.clocks.performance_frame,
             candidate.candidate_admission_open
         ),
         before
@@ -3150,8 +3153,8 @@ fn ordinary_stopped_compensation_preview_is_pure_and_retains_candidate_admission
         (
             old.capture_epoch,
             candidate.capture_epoch,
-            old.performance_frame,
-            candidate.performance_frame,
+            old.clocks.performance_frame,
+            candidate.clocks.performance_frame,
             candidate.candidate_admission_open
         ),
         before

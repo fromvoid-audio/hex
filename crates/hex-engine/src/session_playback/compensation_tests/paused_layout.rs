@@ -39,7 +39,7 @@ fn paused_latency_layout_change_applies_at_the_cursor_and_later_edits_follow() {
     old.render(&mut [[0.0; 2]; 40]).unwrap();
     old.apply(SessionPlaybackCommand::Pause).unwrap();
     old.render(&mut [[0.0; 2]; 16]).unwrap();
-    assert_eq!(old.performance_frame, 40);
+    assert_eq!(old.clocks.performance_frame, 40);
 
     f.editor
         .execute(Command::InsertDevice {
@@ -55,8 +55,11 @@ fn paused_latency_layout_change_applies_at_the_cursor_and_later_edits_follow() {
     );
     let mut next = SessionPlayback::new(Arc::clone(&latency)).unwrap();
     next.try_inherit_state_from(&mut old).unwrap();
-    assert!(!next.playing);
-    assert_eq!((next.performance_frame, next.arrangement_frame), (40, 40));
+    assert!(!next.clocks.playing);
+    assert_eq!(
+        (next.clocks.performance_frame, next.clocks.arrangement_frame),
+        (40, 40)
+    );
 
     // The following edit (another track) compares against the applied
     // revision above, not the stale pre-latency one.
@@ -69,7 +72,7 @@ fn paused_latency_layout_change_applies_at_the_cursor_and_later_edits_follow() {
     let edited = prepare(&f);
     let mut later = SessionPlayback::new(Arc::clone(&edited)).unwrap();
     later.try_inherit_state_from(&mut next).unwrap();
-    assert_eq!(later.performance_frame, 40);
+    assert_eq!(later.clocks.performance_frame, 40);
 
     let mut oracle = SessionPlayback::new(edited).unwrap();
     oracle.apply(SessionPlaybackCommand::Seek(40)).unwrap();
@@ -113,8 +116,11 @@ fn playing_latency_layout_change_restarts_audio_without_stopping() {
         .unwrap();
     let mut next = SessionPlayback::new(prepare(&f)).unwrap();
     next.try_inherit_state_from(&mut old).unwrap();
-    assert!(next.playing);
-    assert_eq!((next.performance_frame, next.arrangement_frame), (40, 40));
+    assert!(next.clocks.playing);
+    assert_eq!(
+        (next.clocks.performance_frame, next.clocks.arrangement_frame),
+        (40, 40)
+    );
     f.editor
         .execute(Command::Gain {
             track: f.tracks[1],
@@ -124,8 +130,8 @@ fn playing_latency_layout_change_restarts_audio_without_stopping() {
     let edited = prepare(&f);
     let mut later = SessionPlayback::new(Arc::clone(&edited)).unwrap();
     later.try_inherit_state_from(&mut next).unwrap();
-    assert!(later.playing);
-    assert_eq!(later.performance_frame, 40);
+    assert!(later.clocks.playing);
+    assert_eq!(later.clocks.performance_frame, 40);
 
     let mut oracle = SessionPlayback::new(edited).unwrap();
     oracle.play_from(40).unwrap();
@@ -225,7 +231,7 @@ fn primed_pcm_origin_requires_processing_clock_offset() {
                 .render(&mut vec![[0.0; 2]; new_delay as usize])
                 .unwrap();
             let expected_processing_frame = 1024 - old_delay + new_delay;
-            assert_eq!(aligned.arrangement_frame, expected_processing_frame);
+            assert_eq!(aligned.clocks.arrangement_frame, expected_processing_frame);
             let mut aligned_pcm = [[0.0; 2]; 257];
             for chunk in aligned_pcm.chunks_mut(partition) {
                 aligned.render(chunk).unwrap();
@@ -254,14 +260,14 @@ fn content_aligned_latency_priming_changes_the_quantized_route_cut() {
         primed.play_from(origin).unwrap();
         let latency = revisions[new].arrangement().main_latency_frames() as usize;
         primed.render(&mut vec![[0.0; 2]; latency]).unwrap();
-        assert_eq!(primed.performance_frame, primed_cut);
-        assert_eq!(primed.arrangement_frame, primed_cut);
-        assert_eq!(donor.performance_frame, host_cut as u64);
+        assert_eq!(primed.clocks.performance_frame, primed_cut);
+        assert_eq!(primed.clocks.arrangement_frame, primed_cut);
+        assert_eq!(donor.clocks.performance_frame, host_cut as u64);
         assert!(matches!(
             primed.try_inherit_state_live_from(&mut donor),
             Err(SessionPlaybackError::CandidateAlreadyUsed)
         ));
-        assert_eq!(donor.performance_frame, host_cut as u64);
+        assert_eq!(donor.clocks.performance_frame, host_cut as u64);
         for (playback, target) in [(&mut donor, host_target), (&mut primed, primed_target)] {
             playback
                 .apply(SessionPlaybackCommand::StopTrack {

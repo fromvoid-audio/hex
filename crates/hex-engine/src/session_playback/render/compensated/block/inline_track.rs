@@ -21,7 +21,7 @@ impl SessionPlayback {
         let count = ctx.count;
         let work_start = self.render_work.track(index);
         let inline_res: Result<(), SessionPlaybackError> = (|| {
-            let route = self.route_scratch[index];
+            let route = self.scratch.routes[index];
             let generator = &mut scratch.generator[..count];
 
             let (
@@ -55,7 +55,7 @@ impl SessionPlayback {
             let in_place_resident = !ctx.has_group_input[index]
                 && !track_has_key
                 && !has_live_audio_for_track
-                && index < self.resident_source_scratch.len();
+                && index < self.scratch.resident_sources.len();
             let historical_floor = self.historical_floor_for(index);
             let has_mutable_instrument = self
                 .mutable_instruments
@@ -70,9 +70,10 @@ impl SessionPlayback {
             // Release entries are sorted by track, tail group and voice order.
             // The graph visits tracks in topological rather than index order.
             let first_release = self
-                .release_scratch
+                .scratch
+                .releases
                 .partition_point(|entry| entry.location.track_index() < index);
-            let remaining = &self.release_scratch[first_release..];
+            let remaining = &self.scratch.releases[first_release..];
             let releases = &remaining
                 [..remaining.partition_point(|entry| entry.location.track_index() == index)];
             let keyboard_track = self
@@ -89,7 +90,7 @@ impl SessionPlayback {
 
             {
                 let audio = if in_place_resident {
-                    &mut self.resident_source_scratch[index][..count]
+                    &mut self.scratch.resident_sources[index][..count]
                 } else {
                     &mut scratch.audio[..count]
                 };
@@ -113,9 +114,9 @@ impl SessionPlayback {
                             route,
                             historical_floor,
                             interactive_onset_floor: (ctx.loop_pass == 0)
-                                .then_some(self.interactive_onset_floor)
+                                .then_some(self.clocks.interactive_onset_floor)
                                 .flatten(),
-                            suppressions: &self.suppression_scratch,
+                            suppressions: &self.scratch.suppressions,
                             continuations: &self.analytic_continuations,
                             index,
                             raw: true,
@@ -160,12 +161,12 @@ impl SessionPlayback {
                             self.revision.session(),
                             self.midi_admission.as_ref(),
                         ),
-                        route: effective_midi_route(&self.revision, &self.route_scratch, index)?,
+                        route: effective_midi_route(&self.revision, &self.scratch.routes, index)?,
                         historical_floor: self.historical_floor_for(index),
                         interactive_onset_floor: (ctx.loop_pass == 0)
-                            .then_some(self.interactive_onset_floor)
+                            .then_some(self.clocks.interactive_onset_floor)
                             .flatten(),
-                        suppressions: &self.suppression_scratch,
+                        suppressions: &self.scratch.suppressions,
                         continuations: &self.analytic_continuations,
                         index,
                         raw: true,
@@ -173,9 +174,9 @@ impl SessionPlayback {
                         timing: &ctx.timing,
                         table: self.revision.session().sine_table(),
                     },
-                    &self.route_scratch,
-                    self.historical_floor,
-                    &self.route_historical_floors,
+                    &self.scratch.routes,
+                    self.clocks.historical_floor,
+                    &self.clocks.route_historical_floors,
                     &mut self.spans,
                     ctx.performance_frame,
                     ctx.arrangement_frame,
@@ -197,7 +198,7 @@ impl SessionPlayback {
                     &ctx.timing,
                     true,
                     None,
-                    self.pending_shared_live,
+                    self.route_state.pending_shared_live,
                 )?;
             }
 
@@ -210,21 +211,22 @@ impl SessionPlayback {
                             self.midi_admission.as_ref(),
                         ),
                         sources: inputs.sources,
-                        routes: &self.route_scratch,
+                        routes: &self.scratch.routes,
                         runtimes: &mut self.mutable_instruments,
                         onsets: &mut self.mutable_onsets,
-                        suppressions: &self.suppression_scratch,
+                        suppressions: &self.scratch.suppressions,
                         events: &mut self.mutable_events,
                         spans: &mut self.spans,
                         performance_frame: ctx.performance_frame,
                         arrangement_frame: ctx.arrangement_frame,
                         arrangement_loop_pass: ctx.loop_pass,
                         transient: None,
-                        chase_at_start: self.interactive_start_frame == Some(ctx.performance_frame),
+                        chase_at_start: self.clocks.interactive_start_frame
+                            == Some(ctx.performance_frame),
                         interactive_onset_floor: (ctx.loop_pass == 0)
-                            .then_some(self.interactive_onset_floor)
+                            .then_some(self.clocks.interactive_onset_floor)
                             .flatten(),
-                        pending_shared_chase: self.pending_shared_chase,
+                        pending_shared_chase: self.route_state.pending_shared_chase,
                         loop_region: if self.linear_arrangement_export {
                             None
                         } else {
@@ -270,7 +272,7 @@ impl SessionPlayback {
 
             if has_foreign_instrument {
                 let track = &self.revision.arrangement().tracks()[index];
-                let midi_route = effective_midi_route(&self.revision, &self.route_scratch, index)?;
+                let midi_route = effective_midi_route(&self.revision, &self.scratch.routes, index)?;
                 for (i, dst) in generator.iter_mut().enumerate().take(count) {
                     let stamp = ctx.stamps.stamp(i);
                     let clock = crate::signal_graph::OriginClock(stamp.as_ref());
@@ -283,10 +285,10 @@ impl SessionPlayback {
                             arrangement: ctx.arrangement_frame + i as u64,
                             loop_pass: ctx.loop_pass,
                             playing: true,
-                            chase: self.interactive_start_frame
+                            chase: self.clocks.interactive_start_frame
                                 == Some(ctx.performance_frame + i as u64),
                             interactive_onset_floor: (ctx.loop_pass == 0)
-                                .then_some(self.interactive_onset_floor)
+                                .then_some(self.clocks.interactive_onset_floor)
                                 .flatten(),
                         },
                         foreign_arrangement::SessionRoute {
@@ -341,9 +343,9 @@ impl SessionPlayback {
             let generator_merge_edge = compensation.graph.tracks[index].generator_merge;
 
             let (audio, key_taps): (&mut [Frame], &[[Frame; 256]]) = if in_place_resident {
-                (&mut self.resident_source_scratch[index][..count], &[])
+                (&mut self.scratch.resident_sources[index][..count], &[])
             } else {
-                (&mut scratch.audio[..count], &self.resident_source_scratch)
+                (&mut scratch.audio[..count], &self.scratch.resident_sources)
             };
 
             compensation
@@ -362,6 +364,13 @@ impl SessionPlayback {
                     .edge_block(audio_merge_edge, audio)
                     .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
             } else {
+                let mut stage_window = crate::signal_graph::BlockStageWindow {
+                    offset: ctx.frame_offset,
+                    stamps: ctx.stamps,
+                    stamp_summary: ctx.stamp_summary,
+                    key_taps,
+                    key_buf: &mut scratch.key,
+                };
                 for stage in 0..slot {
                     let node = compensation.graph.tracks[index].devices[stage];
                     compensation
@@ -370,18 +379,17 @@ impl SessionPlayback {
                             stage,
                             &mut self.device_chains[index],
                             audio,
-                            ctx.frame_offset,
-                            ctx.stamps,
-                            ctx.stamp_summary,
-                            key_taps,
-                            &mut scratch.key,
-                            foreign,
-                            observer,
-                            native_parameter_input::active_processing_mut(
-                                &mut self.native_parameter_state,
-                                &mut self.live_native_input,
-                            ),
-                            external,
+                            &mut stage_window,
+                            crate::native_parameter_input::StageIo {
+                                input: native_parameter_input::active_processing_mut(
+                                    &mut self.native_parameter_state,
+                                    &mut self.live_native_input,
+                                ),
+                                external,
+                                foreign,
+                                key: None,
+                                observer,
+                            },
                         )
                         .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
                 }
@@ -421,18 +429,17 @@ impl SessionPlayback {
                             stage,
                             &mut self.device_chains[index],
                             audio,
-                            ctx.frame_offset,
-                            ctx.stamps,
-                            ctx.stamp_summary,
-                            key_taps,
-                            &mut scratch.key,
-                            foreign,
-                            observer,
-                            native_parameter_input::active_processing_mut(
-                                &mut self.native_parameter_state,
-                                &mut self.live_native_input,
-                            ),
-                            external,
+                            &mut stage_window,
+                            crate::native_parameter_input::StageIo {
+                                input: native_parameter_input::active_processing_mut(
+                                    &mut self.native_parameter_state,
+                                    &mut self.live_native_input,
+                                ),
+                                external,
+                                foreign,
+                                key: None,
+                                observer,
+                            },
                         )
                         .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
                 }

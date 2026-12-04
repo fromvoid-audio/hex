@@ -33,34 +33,36 @@ impl SessionPlayback {
             for &index in arrangement.return_feed_plan.order() {
                 let work_start = self.render_work.return_bus(index);
                 let bus = &arrangement.return_buses()[index];
-                let frames = &mut self.return_scratch[index][..output.len()];
+                let frames = &mut self.scratch.returns[index][..output.len()];
                 let chain = self
                     .return_chains
                     .get_mut(index)
                     .ok_or(SessionPlaybackError::DeviceRuntime)?;
                 let range = 0..chain.len();
                 crate::native_parameter_input::process_range_with_external(
-                    native_parameter_input::active_processing_mut(
-                        &mut self.native_parameter_state,
-                        &mut self.live_native_input,
-                    ),
-                    external,
                     chain,
                     range,
                     frames,
-                    frame_offset,
-                    effect_clock,
-                    effect_clock,
-                    0,
-                    0,
-                    foreign,
-                    observer,
+                    crate::native_parameter_input::StageTiming::zero_latency(
+                        frame_offset,
+                        effect_clock,
+                    ),
+                    crate::native_parameter_input::StageIo {
+                        input: native_parameter_input::active_processing_mut(
+                            &mut self.native_parameter_state,
+                            &mut self.live_native_input,
+                        ),
+                        external,
+                        foreign,
+                        key: None,
+                        observer,
+                    },
                 )
                 .map_err(|_| SessionPlaybackError::DeviceRuntime)?;
                 if let Some(matrix) = bus.matrix {
                     matrix.apply_block(frames);
                 }
-                apply_return_fade(&mut self.return_fade_scratch, bus.id, frames);
+                apply_return_fade(&mut self.scratch.return_fade, bus.id, frames);
                 if bus.muted {
                     frames.fill([0.0; 2]);
                 } else {
@@ -73,25 +75,25 @@ impl SessionPlayback {
                     capture.add(
                         OutputCaptureId::Return(bus.id),
                         frame_offset,
-                        &self.return_scratch[index][..output.len()],
+                        &self.scratch.returns[index][..output.len()],
                     )?;
                 }
                 arrangement.return_feed_plan.propagate(
                     index,
-                    &mut self.return_scratch,
+                    &mut self.scratch.returns,
                     output.len(),
                 );
                 self.render_work.finish(work_start);
             }
             let count = output.len();
-            for frames in &self.return_scratch {
+            for frames in &self.scratch.returns {
                 for (destination, source) in output.iter_mut().zip(&frames[..count]) {
                     destination[0] += source[0];
                     destination[1] += source[1];
                 }
             }
             // Captured chains feed Main only, never any current or old edge.
-            if self.playing {
+            if self.clocks.playing {
                 self.return_effect_tails
                     .render_chunk(output, frame_offset, capture, foreign)?;
             }
@@ -152,7 +154,7 @@ impl SessionPlayback {
                             &mut self.return_chains[index],
                             hex_lattice::NativeRuntimeChain::empty(),
                         );
-                        let frames = &self.return_scratch[index][..output.len()];
+                        let frames = &self.scratch.returns[index][..output.len()];
                         match exec.push_task(index, moved, frames, frame_offset, 0, len, false, &[])
                         {
                             Ok(slot) => *slot_out = Some(slot),
@@ -168,7 +170,7 @@ impl SessionPlayback {
                 for (index, slot_opt) in staged[..bus_count].iter().enumerate() {
                     if let Some(slot) = *slot_opt {
                         let (owner_index, chain, err) =
-                            exec.reclaim_task(slot, &mut self.return_scratch[index][..count]);
+                            exec.reclaim_task(slot, &mut self.scratch.returns[index][..count]);
                         self.return_chains[owner_index] = chain;
                         if first_err.is_none() && err.is_some() {
                             first_err = Some(SessionPlaybackError::DeviceRuntime);
@@ -188,7 +190,8 @@ impl SessionPlayback {
                 {
                     let work_start = self.render_work.return_bus(index);
                     let frames = self
-                        .return_scratch
+                        .scratch
+                        .returns
                         .get_mut(index)
                         .ok_or(SessionPlaybackError::DeviceRuntime)?;
                     let frames = &mut frames[..count];
@@ -199,28 +202,30 @@ impl SessionPlayback {
                             .ok_or(SessionPlaybackError::DeviceRuntime)?;
                         let range = 0..chain.len();
                         crate::native_parameter_input::process_range_with_external(
-                            native_parameter_input::active_processing_mut(
-                                &mut self.native_parameter_state,
-                                &mut self.live_native_input,
-                            ),
-                            external,
                             chain,
                             range,
                             frames,
-                            frame_offset,
-                            effect_clock,
-                            effect_clock,
-                            0,
-                            0,
-                            foreign,
-                            observer,
+                            crate::native_parameter_input::StageTiming::zero_latency(
+                                frame_offset,
+                                effect_clock,
+                            ),
+                            crate::native_parameter_input::StageIo {
+                                input: native_parameter_input::active_processing_mut(
+                                    &mut self.native_parameter_state,
+                                    &mut self.live_native_input,
+                                ),
+                                external,
+                                foreign,
+                                key: None,
+                                observer,
+                            },
                         )
                         .map_err(|_| SessionPlaybackError::DeviceRuntime)?;
                     }
                     if let Some(matrix) = bus.matrix {
                         matrix.apply_block(frames);
                     }
-                    apply_return_fade(&mut self.return_fade_scratch, bus.id, frames);
+                    apply_return_fade(&mut self.scratch.return_fade, bus.id, frames);
                     if !bus.muted {
                         for (destination, source) in output.iter_mut().zip(frames.iter()) {
                             destination[0] += source[0] * bus.gain;
@@ -241,7 +246,7 @@ impl SessionPlayback {
                     }
                     self.render_work.finish(work_start);
                 }
-                if self.playing {
+                if self.clocks.playing {
                     self.return_effect_tails.render_chunk(
                         output,
                         frame_offset,
@@ -261,7 +266,8 @@ impl SessionPlayback {
         {
             let work_start = self.render_work.return_bus(index);
             let frames = self
-                .return_scratch
+                .scratch
+                .returns
                 .get_mut(index)
                 .ok_or(SessionPlaybackError::DeviceRuntime)?;
             let frames = &mut frames[..output.len()];
@@ -271,27 +277,29 @@ impl SessionPlayback {
                 .ok_or(SessionPlaybackError::DeviceRuntime)?;
             let range = 0..chain.len();
             crate::native_parameter_input::process_range_with_external(
-                native_parameter_input::active_processing_mut(
-                    &mut self.native_parameter_state,
-                    &mut self.live_native_input,
-                ),
-                external,
                 chain,
                 range,
                 frames,
-                frame_offset,
-                effect_clock,
-                effect_clock,
-                0,
-                0,
-                foreign,
-                observer,
+                crate::native_parameter_input::StageTiming::zero_latency(
+                    frame_offset,
+                    effect_clock,
+                ),
+                crate::native_parameter_input::StageIo {
+                    input: native_parameter_input::active_processing_mut(
+                        &mut self.native_parameter_state,
+                        &mut self.live_native_input,
+                    ),
+                    external,
+                    foreign,
+                    key: None,
+                    observer,
+                },
             )
             .map_err(|_| SessionPlaybackError::DeviceRuntime)?;
             if let Some(matrix) = bus.matrix {
                 matrix.apply_block(frames);
             }
-            apply_return_fade(&mut self.return_fade_scratch, bus.id, frames);
+            apply_return_fade(&mut self.scratch.return_fade, bus.id, frames);
             if !bus.muted {
                 for (destination, source) in output.iter_mut().zip(frames.iter()) {
                     destination[0] += source[0] * bus.gain;
@@ -312,7 +320,7 @@ impl SessionPlayback {
             }
             self.render_work.finish(work_start);
         }
-        if self.playing {
+        if self.clocks.playing {
             self.return_effect_tails
                 .render_chunk(output, frame_offset, capture, foreign)?;
         }

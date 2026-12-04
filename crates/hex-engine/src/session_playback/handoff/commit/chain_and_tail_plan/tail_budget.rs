@@ -220,12 +220,14 @@ impl SessionPlayback {
                 continue;
             }
             let chain = previous
-                .tail_groups
+                .tails
+                .groups
                 .get(slot)
                 .and_then(Option::as_ref)
                 .ok_or(SessionPlaybackError::DeviceRuntime)?;
             let suffix_start = previous
-                .tail_suffix_starts
+                .tails
+                .suffix_starts
                 .get(slot)
                 .copied()
                 .ok_or(SessionPlaybackError::DeviceRuntime)?;
@@ -243,7 +245,8 @@ impl SessionPlayback {
                 .checked_add(chain.declared_pair_bytes())
                 .ok_or(SessionPlaybackError::ReleaseBankFull)?;
             if let Some(tail) = previous
-                .tail_mutable_instruments
+                .tails
+                .mutable_instruments
                 .get(slot)
                 .and_then(Option::as_ref)
                 .filter(|tail| !tail.committed_is_quiescent())
@@ -261,7 +264,7 @@ impl SessionPlayback {
                 return Err(SessionPlaybackError::ReleaseBankFull);
             }
         }
-        for release in &mut self.release_scratch {
+        for release in &mut self.scratch.releases {
             if release.location.tail_group().is_some() {
                 continue;
             }
@@ -284,7 +287,7 @@ impl SessionPlayback {
             // The source receiver owns Power Off, including voices from other
             // MIDI contributors. Previously detached suffixes were skipped above.
             if powered_off_receivers[old_index] {
-                let cut = release.sample_frame(previous.performance_frame)?;
+                let cut = release.sample_frame(previous.clocks.performance_frame)?;
                 release.voice.power_off_at(cut, sample_rate);
                 release.voice.detach(&previous.analytic_continuations);
                 release.continuation = None;
@@ -318,8 +321,8 @@ impl SessionPlayback {
                 .copied()
                 .flatten()
                 .or_else(|| {
-                    (0..self.tail_groups.len()).find(|slot| {
-                        self.tail_groups.get(*slot).is_some_and(Option::is_none)
+                    (0..self.tails.groups.len()).find(|slot| {
+                        self.tails.groups.get(*slot).is_some_and(Option::is_none)
                             && !active_tail_groups.get(*slot).copied().unwrap_or(true)
                             && !old_track_tail_slots.contains(&Some(*slot))
                     })
@@ -371,7 +374,7 @@ impl SessionPlayback {
         // mute and solo only change the output mix: an otherwise compatible
         // chain inherits history under those new controls, without capturing
         // duplicate tails or consuming the finite retirement bank.
-        for old_index in 0..previous.routes.len() {
+        for old_index in 0..previous.route_state.routes.len() {
             // The donor's fade already ended its contribution. The fresh
             // receiver must never inherit or render a detached donor tail.
             if hosted_effect_move.is_some_and(|movement| old_index == movement.source)
@@ -381,6 +384,7 @@ impl SessionPlayback {
                 continue;
             }
             let old_route = previous
+                .route_state
                 .routes
                 .get(old_index)
                 .ok_or(SessionPlaybackError::UnknownTrack)?;
@@ -412,6 +416,7 @@ impl SessionPlayback {
                 .ok_or(SessionPlaybackError::DeviceRuntime)? =
                 !old_chain.committed_range_is_quiescent(suffix_start..old_chain.len());
             let candidate_index = self
+                .route_state
                 .routes
                 .iter()
                 .position(|route| route.id == old_route.id);
@@ -555,10 +560,11 @@ impl SessionPlayback {
                 }
                 continue;
             }
-            let Some(slot) = (0..self.tail_groups.len()).find(|slot| {
-                self.tail_groups.get(*slot).is_some_and(Option::is_none)
+            let Some(slot) = (0..self.tails.groups.len()).find(|slot| {
+                self.tails.groups.get(*slot).is_some_and(Option::is_none)
                     && self
-                        .tail_mutable_instruments
+                        .tails
+                        .mutable_instruments
                         .get(*slot)
                         .is_some_and(Option::is_none)
                     && !active_tail_groups.get(*slot).copied().unwrap_or(true)
@@ -598,7 +604,7 @@ impl SessionPlayback {
         // Mutable occurrences keep their original absolute performance-frame
         // deadlines. Reserve one old chain/suffix group for each nonquiescent
         // active runtime before moving any owner out of `previous`.
-        for old_index in 0..previous.routes.len() {
+        for old_index in 0..previous.route_state.routes.len() {
             if mutable_continuity_new_for_old
                 .get(old_index)
                 .is_some_and(|new_index| *new_index != usize::MAX)
@@ -609,6 +615,7 @@ impl SessionPlayback {
                 continue;
             }
             let old_route = previous
+                .route_state
                 .routes
                 .get(old_index)
                 .ok_or(SessionPlaybackError::UnknownTrack)?;
@@ -632,6 +639,7 @@ impl SessionPlayback {
                 .get(old_index)
                 .ok_or(SessionPlaybackError::UnknownTrack)?;
             let candidate_track = self
+                .route_state
                 .routes
                 .iter()
                 .position(|route| route.id == old_route.id)
@@ -706,7 +714,7 @@ impl SessionPlayback {
                     || old_sends.is_none()
                     || old_sends != candidate_sends
                     || old_track.has_gain_automation()
-                    || previous.track_faders[old_index].active()
+                    || previous.route_state.track_faders[old_index].active()
                     || previous.revision.gain_recording_track() == Some(old_route.id)
                     || !old_chain.static_processing_matches(old_chain)
                 {
@@ -724,10 +732,11 @@ impl SessionPlayback {
             }
             let existing_slot = old_track_tail_slots.get(old_index).copied().flatten();
             let slot = existing_slot.or_else(|| {
-                (0..self.tail_groups.len()).find(|slot| {
-                    self.tail_groups.get(*slot).is_some_and(Option::is_none)
+                (0..self.tails.groups.len()).find(|slot| {
+                    self.tails.groups.get(*slot).is_some_and(Option::is_none)
                         && self
-                            .tail_mutable_instruments
+                            .tails
+                            .mutable_instruments
                             .get(*slot)
                             .is_some_and(Option::is_none)
                         && !active_tail_groups.get(*slot).copied().unwrap_or(true)
@@ -739,10 +748,11 @@ impl SessionPlayback {
                 return Err(SessionPlaybackError::ReleaseBankFull);
             };
             if self
-                .tail_mutable_instruments
+                .tails
+                .mutable_instruments
                 .get(slot)
                 .is_none_or(Option::is_some)
-                || self.tail_groups.get(slot).is_none_or(Option::is_some)
+                || self.tails.groups.get(slot).is_none_or(Option::is_some)
             {
                 return Err(SessionPlaybackError::ReleaseBankFull);
             }
@@ -776,7 +786,7 @@ impl SessionPlayback {
             if tail_processor_count > hex_lattice::MAX_STATEFUL_PROCESSORS
                 || tail_runtime_bytes > crate::mutable_instrument::MAX_GRAPH_RUNTIME_PAIR_BYTES
                 || suffix_entry_count > MAX_RETAINED_SUFFIX_ENTRIES
-                || reserved_tail_voices > self.release_capacity
+                || reserved_tail_voices > self.route_state.release_capacity
             {
                 return Err(SessionPlaybackError::ReleaseBankFull);
             }
@@ -785,7 +795,7 @@ impl SessionPlayback {
                 .map_err(|error| error.render_error())?;
             old_track_mutable_tail_slots[old_index] = Some(slot);
         }
-        self.release_scratch.sort_unstable_by_key(|entry| {
+        self.scratch.releases.sort_unstable_by_key(|entry| {
             (
                 entry.location.track_index(),
                 entry.location.tail_group(),
@@ -802,12 +812,14 @@ impl SessionPlayback {
         for (slot, active) in active_tail_groups.iter().copied().enumerate() {
             if active {
                 let chain = previous
-                    .tail_groups
+                    .tails
+                    .groups
                     .get(slot)
                     .and_then(Option::as_ref)
                     .ok_or(SessionPlaybackError::DeviceRuntime)?;
                 let start = previous
-                    .tail_suffix_starts
+                    .tails
+                    .suffix_starts
                     .get(slot)
                     .copied()
                     .ok_or(SessionPlaybackError::DeviceRuntime)?;
@@ -832,14 +844,16 @@ impl SessionPlayback {
 
         // Check every candidate history copy against the final tail-retention
         // plan before any runtime owner is moved or mutated.
-        for (old_index, _) in previous.routes.iter().enumerate() {
+        for (old_index, _) in previous.route_state.routes.iter().enumerate() {
             // The proved hosted reorder starts both stages fresh. Its dry
             // sibling still goes through the ordinary inheritance check.
             if hosted_reorder.is_some_and(|(index, _)| index == old_index) {
                 continue;
             }
-            let old_route = effective_midi_route(&previous.revision, &previous.routes, old_index)?;
+            let old_route =
+                effective_midi_route(&previous.revision, &previous.route_state.routes, old_index)?;
             let Some(new_index) = self
+                .route_state
                 .routes
                 .iter()
                 .position(|route| route.id == old_route.id)
@@ -903,19 +917,26 @@ impl SessionPlayback {
         {
             return Err(SessionPlaybackError::DeviceRuntime);
         }
-        self.release_scratch.retain(|release| {
-            !previous.routes.iter().enumerate().any(|(old_index, _)| {
-                analytic_import_new_for_old[old_index] != usize::MAX
-                    && super::super::harmonic_import::imports_release(previous, old_index, release)
-            })
+        self.scratch.releases.retain(|release| {
+            !previous
+                .route_state
+                .routes
+                .iter()
+                .enumerate()
+                .any(|(old_index, _)| {
+                    analytic_import_new_for_old[old_index] != usize::MAX
+                        && super::super::harmonic_import::imports_release(
+                            previous, old_index, release,
+                        )
+                })
         });
         // These copies are private scratch. Every provider refusal precedes any
         // source/runtime mutation; bank samplers remain immutable and interned.
-        for release in &mut self.release_scratch {
+        for release in &mut self.scratch.releases {
             retune_inline_release(
                 previous,
                 &self.revision,
-                &self.route_scratch,
+                &self.scratch.routes,
                 arrangement_cut,
                 release,
             )?;
@@ -930,6 +951,7 @@ impl SessionPlayback {
                     .index_for_id(id)
             });
             let old_route = previous
+                .route_state
                 .routes
                 .iter()
                 .position(|route| route.id == release.track_id);

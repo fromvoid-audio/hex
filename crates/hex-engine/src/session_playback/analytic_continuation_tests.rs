@@ -341,7 +341,7 @@ fn detached_scene_tail_snapshots_ramp_and_keeps_context_lease_across_later_enabl
         render_checkpoint_prefix(&mut old, 96);
         let mut disabled = handoff(&mut old, &off);
         render_checkpoint_prefix(&mut disabled, 80);
-        let track = disabled.routes[0].id;
+        let track = disabled.route_state.routes[0].id;
         disabled
             .apply(SessionPlaybackCommand::StopTrack {
                 track,
@@ -351,11 +351,19 @@ fn detached_scene_tail_snapshots_ramp_and_keeps_context_lease_across_later_enabl
         // The pending cut is committed by this sample, age/gate are unchanged.
         render_checkpoint_prefix(&mut disabled, 1);
         assert_eq!(disabled.release_voice_count(), 1);
-        let detached_id = disabled.releases[0].voice.sampler().context_id();
-        assert!(!disabled.releases[0].voice.sampler().is_current());
+        let detached_id = disabled.route_state.releases[0]
+            .voice
+            .sampler()
+            .context_id();
+        assert!(
+            !disabled.route_state.releases[0]
+                .voice
+                .sampler()
+                .is_current()
+        );
         let mut enabled = handoff(&mut disabled, &on);
         assert_eq!(
-            enabled.releases[0].voice.sampler().context_id(),
+            enabled.route_state.releases[0].voice.sampler().context_id(),
             detached_id
         );
         assert!(enabled.retained_contexts.iter().any(Option::is_some));
@@ -403,14 +411,17 @@ fn provider_render_refusal_rolls_back_absolute_clock_and_seek_resets_transition(
         let mut old = playing(&on, session);
         render_checkpoint_prefix(&mut old, 96);
         let mut disabled = handoff(&mut old, &off);
-        let routes = disabled.routes.clone();
+        let routes = disabled.route_state.routes.clone();
         let before = disabled.analytic_continuations.clone();
         let mut output = [[9.0; 2]; 512];
         if session {
             assert!(disabled.render(&mut output).is_err());
         } else {
             let plan = disabled
-                .output_capture_plan(&[OutputCaptureId::Track(disabled.routes[0].id)], 512)
+                .output_capture_plan(
+                    &[OutputCaptureId::Track(disabled.route_state.routes[0].id)],
+                    512,
+                )
                 .unwrap();
             let mut captured = [[9.0; 2]; 512];
             let mut buffers: [&mut [Frame]; 1] = [&mut captured];
@@ -425,7 +436,7 @@ fn provider_render_refusal_rolls_back_absolute_clock_and_seek_resets_transition(
         }
         assert_eq!(output, [[0.0; 2]; 512]);
         assert_eq!(disabled.performance_frame(), 96);
-        assert_eq!(disabled.routes, routes);
+        assert_eq!(disabled.route_state.routes, routes);
         assert_eq!(disabled.analytic_continuations, before);
         disabled.apply(SessionPlaybackCommand::Seek(0)).unwrap();
         assert!(disabled.analytic_continuations.iter().all(Option::is_none));
@@ -443,8 +454,11 @@ fn continuation_storage_preserves_sampler_footprint_and_preroll_cap() {
     );
     assert_eq!(runtime.analytic_continuations.len(), MAX_TRACKS);
     assert_eq!(runtime.analytic_continuations.capacity(), MAX_TRACKS);
-    assert_eq!(runtime.analytic_continuation_scratch.len(), MAX_TRACKS);
-    assert_eq!(runtime.analytic_continuation_scratch.capacity(), MAX_TRACKS);
+    assert_eq!(runtime.scratch.analytic_continuations.len(), MAX_TRACKS);
+    assert_eq!(
+        runtime.scratch.analytic_continuations.capacity(),
+        MAX_TRACKS
+    );
     let actual = runtime.accounted_runtime_storage_bytes().unwrap();
     let seeds = std::mem::take(&mut runtime.analytic_import.seeds);
     let proofs = std::mem::take(&mut runtime.analytic_import.proofs);
@@ -465,9 +479,9 @@ fn continuation_storage_preserves_sampler_footprint_and_preroll_cap() {
         std::mem::size_of::<crate::midi_note_bank::PreparedMidiNote>(),
         std::mem::size_of::<Option<hex_lattice::AnalyticContinuation>>(),
         runtime.analytic_continuations.capacity(),
-        runtime.analytic_continuation_scratch.capacity(),
+        runtime.scratch.analytic_continuations.capacity(),
         (runtime.analytic_continuations.capacity()
-            + runtime.analytic_continuation_scratch.capacity())
+            + runtime.scratch.analytic_continuations.capacity())
             * std::mem::size_of::<Option<hex_lattice::AnalyticContinuation>>(),
         actual,
         admitted,
@@ -590,7 +604,7 @@ fn deleted_owner_mid_ramp_retains_target_context_until_original_release_expires(
             &Project::from_legacy_snapshot(removed).unwrap(),
         );
         assert_eq!(deleted.release_voice_count(), 1);
-        assert!(!deleted.releases[0].voice.sampler().is_current());
+        assert!(!deleted.route_state.releases[0].voice.sampler().is_current());
         assert!(deleted.retained_contexts.iter().any(Option::is_some));
         let actual = render_checkpoint_prefix(&mut deleted, 520);
         for (offset, frame) in actual.iter().enumerate() {
@@ -627,7 +641,7 @@ fn analytic_polyphony_above_mutable_limit_and_capture_single_sample_order_are_pr
     render_checkpoint_prefix(&mut old, 96);
     let mut disabled = handoff(&mut old, &off);
     assert!(disabled.mutable_instruments.iter().all(Option::is_none));
-    let track = disabled.routes[0].id;
+    let track = disabled.route_state.routes[0].id;
     let plan = disabled
         .output_capture_plan(&[OutputCaptureId::Track(track)], 241)
         .unwrap();
@@ -667,7 +681,12 @@ fn reconstructed_matching_session_sources_keep_current_ownership_through_histori
         1,
         "fresh source identity needs the established historical bridge"
     );
-    assert!(disabled.releases[0].voice.sampler().is_current());
+    assert!(
+        disabled.route_state.releases[0]
+            .voice
+            .sampler()
+            .is_current()
+    );
     let actual = render_checkpoint_prefix(&mut disabled, 80);
     for (offset, frame) in actual.iter().enumerate() {
         assert_eq!(

@@ -434,18 +434,17 @@ impl SourceEffectStages {
         if let Some(stage) = self.chains.get_mut(index).and_then(Option::as_mut) {
             let chain = &mut stage.chain;
             crate::native_parameter_input::process_range_with_external(
-                input,
-                None,
                 chain,
                 0..chain.len(),
                 frames,
-                offset,
-                Some(clock),
-                Some(clock),
-                0,
-                0,
-                &mut hex_lattice::RefuseForeign,
-                &mut None,
+                crate::native_parameter_input::StageTiming::zero_latency(offset, Some(clock)),
+                crate::native_parameter_input::StageIo {
+                    input,
+                    external: None,
+                    foreign: &mut hex_lattice::RefuseForeign,
+                    key: None,
+                    observer: &mut None,
+                },
             )?;
         }
         Ok(())

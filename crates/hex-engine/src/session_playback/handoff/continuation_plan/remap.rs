@@ -13,6 +13,7 @@ pub(in crate::session_playback::handoff) fn remap_release_gate(
     };
     let key = continuation.key;
     let Some(index) = previous
+        .route_state
         .routes
         .iter()
         .position(|route| route.id == entry.track_id)
@@ -20,7 +21,7 @@ pub(in crate::session_playback::handoff) fn remap_release_gate(
         return Ok(None);
     };
     let RouteOwner::Session { clip, origin, .. } =
-        effective_midi_route(&previous.revision, &previous.routes, index)?.owner
+        effective_midi_route(&previous.revision, &previous.route_state.routes, index)?.owner
     else {
         return Ok(None);
     };
@@ -51,7 +52,7 @@ pub(in crate::session_playback::handoff) fn remap_release_gate(
     if !matches {
         return Ok(None);
     }
-    if entry.voice.gate_end_frame() <= previous.performance_frame {
+    if entry.voice.gate_end_frame() <= previous.clocks.performance_frame {
         // A voice already in release keeps its original gate and sampler law;
         // the matching candidate occurrence remains suppressed until it ends.
         return Ok(Some(entry.voice.gate_end_frame()));
@@ -94,9 +95,9 @@ pub(in crate::session_playback::handoff) fn cut_arrangement_voices_for_remap(
         cut: candidate_cut,
         loop_end,
     } = candidate;
-    let old_cut = previous.arrangement_frame;
+    let old_cut = previous.clocks.arrangement_frame;
     let old_floor = previous.interactive_note_onset_floor();
-    let performance = previous.performance_frame;
+    let performance = previous.clocks.performance_frame;
     // The candidate's next pass starts at this performance frame.
     let wrap_frame = loop_end
         .map(|end| {
@@ -105,8 +106,9 @@ pub(in crate::session_playback::handoff) fn cut_arrangement_voices_for_remap(
                 .ok_or(SessionPlaybackError::ArithmeticOverflow)
         })
         .transpose()?;
-    for (old_index, _) in previous.routes.iter().enumerate() {
-        let old_route = effective_midi_route(&previous.revision, &previous.routes, old_index)?;
+    for (old_index, _) in previous.route_state.routes.iter().enumerate() {
+        let old_route =
+            effective_midi_route(&previous.revision, &previous.route_state.routes, old_index)?;
         if old_route.owner != RouteOwner::Arrangement {
             continue;
         }
@@ -118,7 +120,7 @@ pub(in crate::session_playback::handoff) fn cut_arrangement_voices_for_remap(
             continue;
         };
         let mut failure = None;
-        if previous.playing
+        if previous.clocks.playing
             && !instrument_changed.get(old_index).copied().unwrap_or(true)
             && shared_sources::track_has_analytic_source(&previous.revision, old_index)
         {
@@ -254,8 +256,8 @@ pub(in crate::session_playback::handoff) fn candidate_arrangement_cut(
     map_arrangement_cut(
         &base_timing_for(previous.revision.session(), previous.periodic_tempo()),
         candidate_timing,
-        previous.arrangement_frame,
-        previous.arrangement_loop_pass,
+        previous.clocks.arrangement_frame,
+        previous.clocks.arrangement_loop_pass,
         candidate_loop.filter(|_| previous.active_loop_region().is_some()),
     )
 }
@@ -309,6 +311,7 @@ pub(in crate::session_playback::handoff) fn retune_inline_release(
         return Ok(());
     };
     let Some(old_index) = previous
+        .route_state
         .routes
         .iter()
         .position(|route| route.id == release.track_id)
@@ -320,7 +323,8 @@ pub(in crate::session_playback::handoff) fn retune_inline_release(
         release.inline_tuning_owned = false;
         return Ok(());
     };
-    let old_route = effective_midi_route(&previous.revision, &previous.routes, old_index)?;
+    let old_route =
+        effective_midi_route(&previous.revision, &previous.route_state.routes, old_index)?;
     let new_route = effective_midi_route(candidate, routes, new_index)?;
     let source = &previous.revision.arrangement().tracks()[old_index];
     let target = &candidate.arrangement().tracks()[new_index];
@@ -380,6 +384,7 @@ pub(in crate::session_playback::handoff) fn retune_inline_release(
         return Err(SessionPlaybackError::SharedAnalyticContext);
     };
     let age = previous
+        .clocks
         .performance_frame
         .checked_sub(release.voice.start_frame())
         .ok_or(SessionPlaybackError::ArithmeticOverflow)?;

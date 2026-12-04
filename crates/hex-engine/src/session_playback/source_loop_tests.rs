@@ -500,7 +500,7 @@ fn source_loop_beat_domain_exhaustion_rolls_back_audio_clocks_and_ledger_for_ret
     }
 
     let frames = 24_001;
-    failed.performance_frame = u64::MAX - frames as u64;
+    failed.clocks.performance_frame = u64::MAX - frames as u64;
     let mut rejected = [[7.0; 2]; 24_001];
     assert_eq!(
         failed.render(&mut rejected),
@@ -517,7 +517,7 @@ fn source_loop_beat_domain_exhaustion_rolls_back_audio_clocks_and_ledger_for_ret
     assert!(failed_runtime.occurrence_proofs().is_empty());
     assert_eq!(failed_runtime.next_occurrence_id(), 0);
 
-    failed.performance_frame = 0;
+    failed.clocks.performance_frame = 0;
     let mut retried = [[0.0; 2]; 24_001];
     let mut expected = [[0.0; 2]; 24_001];
     failed

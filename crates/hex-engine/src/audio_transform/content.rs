@@ -10,36 +10,21 @@ impl AudioTransformPreparation {
     #[allow(dead_code)]
     pub(super) fn compile_content(
         &self,
-        tempo_map: &hex_project::TempoMap,
-        clip: &hex_project::Clip,
-        edit: &AudioClipEdit,
-        asset: &Asset,
+        target: super::view::ViewCompileTarget<'_>,
         source: PreparedAudioSourceRef<'_>,
     ) -> Result<Clip, Invalid> {
-        self.compile_content_with_window(tempo_map, clip, edit, asset, source, 0)
+        self.compile_content_with_window(target, source, 0)
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn compile_content_with_window(
         &self,
-        tempo_map: &hex_project::TempoMap,
-        clip: &hex_project::Clip,
-        edit: &AudioClipEdit,
-        asset: &Asset,
+        target: super::view::ViewCompileTarget<'_>,
         source: PreparedAudioSourceRef<'_>,
         window_offset: u64,
     ) -> Result<Clip, Invalid> {
-        let projection = clip.projected_outer_fade(tempo_map)?;
-        let fade = OuterPlaybackFade::projected(projection.as_ref(), edit.domain.clock)?;
-        self.compile_content_with_outer_fade_and_window(
-            tempo_map,
-            clip,
-            edit,
-            asset,
-            source,
-            fade,
-            window_offset,
-        )
+        let projection = target.clip.projected_outer_fade(target.tempo_map)?;
+        let fade = OuterPlaybackFade::projected(projection.as_ref(), target.edit.domain.clock)?;
+        self.compile_content_with_outer_fade_and_window(target, source, fade, window_offset)
     }
 
     /// The destination envelope belongs to the prepared clip, after reflection
@@ -55,21 +40,31 @@ impl AudioTransformPreparation {
         fade: Option<OuterPlaybackFade<'_>>,
     ) -> Result<Clip, Invalid> {
         self.compile_content_with_outer_fade_and_window(
-            tempo_map, clip, edit, asset, source, fade, 0,
+            super::view::ViewCompileTarget {
+                tempo_map,
+                clip,
+                edit,
+                asset,
+            },
+            source,
+            fade,
+            0,
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn compile_content_with_outer_fade_and_window(
         &self,
-        tempo_map: &hex_project::TempoMap,
-        clip: &hex_project::Clip,
-        edit: &AudioClipEdit,
-        asset: &Asset,
+        target: super::view::ViewCompileTarget<'_>,
         source: PreparedAudioSourceRef<'_>,
         fade: Option<OuterPlaybackFade<'_>>,
         window_offset: u64,
     ) -> Result<Clip, Invalid> {
+        let super::view::ViewCompileTarget {
+            tempo_map,
+            clip,
+            edit,
+            asset,
+        } = target;
         if fade.is_some() != (edit.domain.fade_clock == hex_project::AudioClipFadeClock::Outer) {
             return Err(Invalid("directed fade differs from its processing clock"));
         }
@@ -174,9 +169,12 @@ impl AudioTransformPreparation {
         frames.resize(length, [0.0; 2]);
         let event_source_occurrences = if musical {
             self.render_musical_content(
-                tempo_map,
-                clip,
-                asset,
+                super::view::ViewCompileTarget {
+                    tempo_map,
+                    clip,
+                    edit,
+                    asset,
+                },
                 source,
                 window_offset,
                 &mut frames,
@@ -360,17 +358,20 @@ impl AudioTransformPreparation {
     /// interpolation/filter rates at a crop boundary would alter retained PCM.
     /// Whole windows render directly; cropped windows charge one bounded full
     /// output scratch buffer to the existing control-side preparation budget.
-    #[allow(clippy::too_many_arguments)]
     fn render_musical_content(
         &self,
-        tempo_map: &hex_project::TempoMap,
-        clip: &hex_project::Clip,
-        asset: &Asset,
+        target: super::view::ViewCompileTarget<'_>,
         source: &Audio,
         window_offset: u64,
         frames: &mut [crate::Frame],
         capture_sources: bool,
     ) -> Result<Option<PreparedEventOccurrences>, Invalid> {
+        let super::view::ViewCompileTarget {
+            tempo_map,
+            clip,
+            asset,
+            ..
+        } = target;
         let edit = clip
             .audio_edit()
             .ok_or(Invalid("directed audio edit missing"))?;

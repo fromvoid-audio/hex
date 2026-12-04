@@ -328,11 +328,12 @@ fn shared_analytic_release_through_receiver_suffix(
             return;
         }
         candidate.try_inherit_state_from(&mut actual).unwrap();
-        assert_eq!(candidate.releases.len(), 2);
-        let group = candidate.releases[0].location.tail_group();
+        assert_eq!(candidate.route_state.releases.len(), 2);
+        let group = candidate.route_state.releases[0].location.tail_group();
         assert!(group.is_some());
         assert!(
             candidate
+                .route_state
                 .releases
                 .iter()
                 .all(|release| release.location.tail_group() == group)
@@ -442,8 +443,8 @@ fn analytic_pause_advances_release_age_without_clock_or_resume_retrigger() {
             for chunk in expected.chunks_mut(31) {
                 baseline.render(chunk).unwrap();
             }
-            assert_eq!(actual.performance_frame, 129);
-            assert_eq!(actual.arrangement_frame, 129);
+            assert_eq!(actual.clocks.performance_frame, 129);
+            assert_eq!(actual.clocks.arrangement_frame, 129);
             assert!(expected.iter().any(|frame| frame[0].abs() > 0.001));
             for (actual, expected) in monitored.iter().zip(expected) {
                 for channel in 0..2 {
@@ -453,14 +454,14 @@ fn analytic_pause_advances_release_age_without_clock_or_resume_retrigger() {
                     );
                 }
             }
-            assert!(actual.releases.is_empty());
+            assert!(actual.route_state.releases.is_empty());
             actual.apply(SessionPlaybackCommand::Play).unwrap();
             let mut resumed = [[1.0; 2]; 64];
             actual.render(&mut resumed).unwrap();
             assert_eq!(resumed, [[0.0; 2]; 64]);
             actual.apply(SessionPlaybackCommand::Pause).unwrap();
             assert!(
-                actual.releases.is_empty(),
+                actual.route_state.releases.is_empty(),
                 "already suppressed clip notes are not recaptured"
             );
         }
@@ -501,7 +502,7 @@ fn analytic_pause_suppresses_only_the_current_arrangement_loop_pass() {
         actual.render(&mut resumed).unwrap();
         assert!(resumed[..49].iter().all(|frame| *frame == [0.0; 2]));
         assert!(resumed[49..].iter().any(|frame| frame[0].abs() > 0.000_001));
-        assert_eq!(actual.arrangement_loop_pass, 1);
+        assert_eq!(actual.clocks.arrangement_loop_pass, 1);
     });
 }
 
@@ -2281,7 +2282,13 @@ fn singleton_clip_activation_and_effect_edit_keep_live_source_phase_and_key_off(
             .unwrap();
         let runtime = effected.session_runtime_mut_for_stream_action().unwrap();
         assert_eq!(runtime.mutable_instruments.iter().flatten().count(), 1);
-        assert!(runtime.tail_mutable_instruments.iter().all(Option::is_none));
+        assert!(
+            runtime
+                .tails
+                .mutable_instruments
+                .iter()
+                .all(Option::is_none)
+        );
         assert!(
             runtime.mutable_instruments[0]
                 .as_ref()
@@ -2379,7 +2386,7 @@ fn reenable_refuses_a_second_source_kernel_until_retired_tail_is_quiet() {
         disabled.try_inherit_state_from(&mut old).unwrap();
         assert!(disabled.mutable_instruments.iter().all(Option::is_none));
         assert_eq!(
-            disabled.tail_mutable_instruments.iter().flatten().count(),
+            disabled.tails.mutable_instruments.iter().flatten().count(),
             1
         );
         f.editor
@@ -2516,7 +2523,8 @@ fn check_mutable_power_restart(f: &mut Fixture, device: hex_project::DeviceId) {
     // The provider would still render the held note. The host has ended
     // its authority and keeps the allocation parked for control retirement.
     let tail = successor
-        .tail_mutable_instruments
+        .tails
+        .mutable_instruments
         .iter()
         .flatten()
         .next()
@@ -2537,7 +2545,13 @@ fn check_mutable_power_restart(f: &mut Fixture, device: hex_project::DeviceId) {
             .flatten()
             .all(|runtime| runtime.committed_is_quiescent())
     );
-    assert!(enabled.tail_mutable_instruments.iter().all(Option::is_none));
+    assert!(
+        enabled
+            .tails
+            .mutable_instruments
+            .iter()
+            .all(Option::is_none)
+    );
 }
 
 #[test]
@@ -2607,7 +2621,8 @@ fn power_fade_enters_the_live_stateful_receiver_once() {
         );
         assert!(
             disabled
-                .tail_groups
+                .tails
+                .groups
                 .iter()
                 .flatten()
                 .all(|chain| chain.is_empty())
@@ -2709,7 +2724,7 @@ fn source_owned_gate_keeps_its_single_path_through_mutable_power_cycles() {
             .unwrap();
         let mut disabled = playback(&f);
         disabled.try_inherit_state_live_from(&mut previous).unwrap();
-        assert!(disabled.receiver_power_off_slots[0].is_some());
+        assert!(disabled.tails.receiver_power_off_slots[0].is_some());
         let mut output = [[0.0; 2]; 64];
         disabled.render(&mut output[..13]).unwrap();
         let mut successor = playback(&f);
@@ -2733,7 +2748,8 @@ fn source_owned_gate_keeps_its_single_path_through_mutable_power_cycles() {
         assert_eq!(output[40..], [[0.0; 2]; 24]);
         assert!(
             successor
-                .tail_groups
+                .tails
+                .groups
                 .iter()
                 .flatten()
                 .all(|chain| chain.is_empty())
@@ -3348,8 +3364,8 @@ fn pause_after_removing_all_receivers_keeps_the_detached_source_release() {
         assert!(expected.iter().any(|frame| *frame != [0.0; 2]));
         assert_eq!(output, expected);
         assert!(output[quiet_from..].iter().all(|frame| *frame == [0.0; 2]));
-        assert_eq!(actual.performance_frame, 7);
-        assert_eq!(actual.arrangement_frame, 7);
+        assert_eq!(actual.clocks.performance_frame, 7);
+        assert_eq!(actual.clocks.arrangement_frame, 7);
     });
 }
 
@@ -3399,7 +3415,7 @@ fn shared_sampler_scalar_retarget_preserves_ages_and_owns_no_outgoing_kernel() {
                 .occurrence_proofs(),
             before
         );
-        assert!(next.tail_mutable_instruments.iter().all(Option::is_none));
+        assert!(next.tails.mutable_instruments.iter().all(Option::is_none));
         check_pcm(&mut next, 7, 5, 0.25);
 
         // The new envelope is evaluated at each actual voice's existing
@@ -3417,7 +3433,8 @@ fn shared_sampler_scalar_retarget_preserves_ages_and_owns_no_outgoing_kernel() {
         assert_eq!(attacked.mutable_instruments.iter().flatten().count(), 1);
         assert!(
             attacked
-                .tail_mutable_instruments
+                .tails
+                .mutable_instruments
                 .iter()
                 .all(Option::is_none)
         );
@@ -3439,7 +3456,8 @@ fn shared_sampler_scalar_retarget_preserves_ages_and_owns_no_outgoing_kernel() {
         detached.try_inherit_state_from(&mut attacked).unwrap();
         assert!(
             detached
-                .tail_mutable_instruments
+                .tails
+                .mutable_instruments
                 .iter()
                 .all(Option::is_none)
         );
@@ -3867,7 +3885,7 @@ fn pending_shared_unmute_clears_on_stop_and_seek() {
                     next.apply(SessionPlaybackCommand::Seek(0)),
                     Err(SessionPlaybackError::MutableInstrumentActive)
                 ));
-                assert!(next.pending_shared_chase.is_some());
+                assert!(next.route_state.pending_shared_chase.is_some());
                 next.apply(SessionPlaybackCommand::Stop).unwrap();
                 next.apply(SessionPlaybackCommand::Seek(0)).unwrap();
                 next.apply(SessionPlaybackCommand::Play).unwrap();
@@ -3969,12 +3987,13 @@ fn failed_shared_unmute_render_retries_the_same_fade() {
             .try_inherit_state_from(&mut reference_old)
             .unwrap();
         let route = failed
+            .route_state
             .routes
             .iter()
             .position(|route| route.id == f.contributor)
             .unwrap();
-        failed.routes[route].current_incarnation = u64::MAX;
-        failed.routes[route].pending = Some(crate::session_playback::PendingRoute {
+        failed.route_state.routes[route].current_incarnation = u64::MAX;
+        failed.route_state.routes[route].pending = Some(crate::session_playback::PendingRoute {
             note_chase: crate::NoteChase::On,
             frame: 39,
             beat: BeatTime::ZERO,
@@ -3988,8 +4007,9 @@ fn failed_shared_unmute_render_retries_the_same_fade() {
             Err(SessionPlaybackError::ArithmeticOverflow)
         );
         assert_eq!(rejected, [[0.0; 2]; 64]);
-        failed.routes[route].pending = None;
-        failed.routes[route].current_incarnation = reference.routes[route].current_incarnation;
+        failed.route_state.routes[route].pending = None;
+        failed.route_state.routes[route].current_incarnation =
+            reference.route_state.routes[route].current_incarnation;
         let mut retried = [[0.0; 2]; 64];
         let mut expected = [[0.0; 2]; 64];
         failed.render(&mut retried).unwrap();
@@ -4590,13 +4610,14 @@ fn resumed_live_key_rolls_back_when_later_route_fails() {
             .unwrap();
         let runtime = failed.session_runtime_mut_for_stream_action().unwrap();
         let route = runtime
+            .route_state
             .routes
             .iter()
             .position(|route| route.id == f.contributor)
             .unwrap();
-        let incarnation = runtime.routes[route].current_incarnation;
-        runtime.routes[route].current_incarnation = u64::MAX;
-        runtime.routes[route].pending = Some(crate::session_playback::PendingRoute {
+        let incarnation = runtime.route_state.routes[route].current_incarnation;
+        runtime.route_state.routes[route].current_incarnation = u64::MAX;
+        runtime.route_state.routes[route].pending = Some(crate::session_playback::PendingRoute {
             note_chase: crate::NoteChase::On,
             frame: 39,
             beat: BeatTime::ZERO,
@@ -4606,8 +4627,8 @@ fn resumed_live_key_rolls_back_when_later_route_fails() {
         });
         assert!(failed.render(&mut [[0.0; 2]; 64]).is_err());
         let runtime = failed.session_runtime_mut_for_stream_action().unwrap();
-        runtime.routes[route].pending = None;
-        runtime.routes[route].current_incarnation = incarnation;
+        runtime.route_state.routes[route].pending = None;
+        runtime.route_state.routes[route].current_incarnation = incarnation;
         let mut actual = [[0.0; 2]; 64];
         let mut expected = [[0.0; 2]; 64];
         failed.render(&mut actual).unwrap();
@@ -4922,7 +4943,7 @@ fn shared_sampler_tuning_uses_actual_cursor_through_skipped_preview_and_cancel()
         let mut tuned = playback_with_tuning(&f, Some((&skipped_project, &skipped.revision)));
         tuned.try_inherit_state_from(&mut old).unwrap();
         assert_eq!(tuned.mutable_instruments.iter().flatten().count(), 1);
-        assert!(tuned.tail_mutable_instruments.iter().all(Option::is_none));
+        assert!(tuned.tails.mutable_instruments.iter().all(Option::is_none));
         octave(&mut tuned, 21);
         f.editor
             .execute(Command::SetTuning(neutral.tuning()))
@@ -4933,7 +4954,8 @@ fn shared_sampler_tuning_uses_actual_cursor_through_skipped_preview_and_cancel()
         assert_eq!(cancelled.mutable_instruments.iter().flatten().count(), 1);
         assert!(
             cancelled
-                .tail_mutable_instruments
+                .tails
+                .mutable_instruments
                 .iter()
                 .all(Option::is_none)
         );

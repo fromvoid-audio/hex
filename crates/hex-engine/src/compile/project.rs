@@ -30,21 +30,12 @@ fn validate_serial_effect_units(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn compile_project_inner<'a>(
     snapshot: &'a hex_project::Project,
     mut resolve_source: impl FnMut(&'a Asset, u32) -> Result<PreparedAudioSourceRef<'a>, Invalid>,
     mut previews: Option<&mut Vec<crate::MidiClipPreview>>,
-    _prepared_sine_table: Option<Arc<hex_devices::SineTable>>,
-    registry: &hex_lattice::NativeDeviceRegistry<'_>,
-    instrument_registry: &hex_lattice::NativeInstrumentRegistry<'_>,
-    shared_contexts: Option<Arc<crate::shared_analytic::SharedAnalyticContextTable>>,
-    preprepared_instruments: Option<&mut crate::shared_analytic::PrePreparedInstruments>,
-    gain_envelope_validated: bool,
+    options: super::CompileOptions<'_, '_>,
     transforms: &crate::audio_transform::AudioTransformPreparation,
-    samplers: Option<&dyn crate::native_device_resources::InstrumentResourcePreparation>,
-    native_input: Option<crate::device_automation::NativeParameterInputTarget>,
-    external_inputs: &[crate::device_automation::NativeParameterInputTarget],
 ) -> Result<
     (
         Project,
@@ -53,6 +44,18 @@ pub(super) fn compile_project_inner<'a>(
     ),
     Invalid,
 > {
+    let super::CompileOptions {
+        sine_table: _prepared_sine_table,
+        registry,
+        instrument_registry,
+        shared_contexts,
+        preprepared_instruments,
+        gain_envelope_validated,
+        transforms: _,
+        samplers,
+        native_input,
+        external_inputs,
+    } = options;
     // #2740 supplies the pitch-aware runtime. Refuse until then rather than
     // accepting a saved tuned project and silently playing equal temperament.
     validate_serial_effect_units(snapshot, registry)?;

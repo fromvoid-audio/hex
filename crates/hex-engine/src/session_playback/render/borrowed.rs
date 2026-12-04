@@ -3,17 +3,19 @@
 use super::*;
 
 impl SessionPlayback {
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn render_internal_borrowed<P: MediaPages + ?Sized>(
         &mut self,
         output: &mut [Frame],
         pages: Option<&mut P>,
-        observer: Option<&mut crate::NodeSignalObserver<'_>>,
-        mut capture: Option<&mut dyn CaptureSink>,
-        foreign: &mut dyn hex_lattice::ForeignProcessors,
+        host: super::dispatch::RenderHost<'_, '_, '_, '_, '_>,
         inputs: RenderBlockInputs<'_>,
-        mut wave: Option<&mut dyn crate::wave_executor::WaveExecutor>,
     ) -> Result<(), SessionPlaybackError> {
+        let super::dispatch::RenderHost {
+            observer,
+            mut capture,
+            foreign,
+            mut wave,
+        } = host;
         let RenderBlockInputs {
             sources,
             live_audio,
@@ -21,10 +23,10 @@ impl SessionPlayback {
         } = inputs;
         if let Some(state) = self.native_parameter_state.as_deref_mut() {
             state.application = None;
-            state.processing = state.input.filter(|_| self.playing).map(|input| {
+            state.processing = state.input.filter(|_| self.clocks.playing).map(|input| {
                 crate::native_parameter_input::Processing::new(
                     input,
-                    self.performance_frame,
+                    self.clocks.performance_frame,
                     self.revision.arrangement().main_latency_frames(),
                 )
             });
@@ -33,11 +35,11 @@ impl SessionPlayback {
         self.live_native_input.processing = self
             .live_native_input
             .input
-            .filter(|_| self.playing)
+            .filter(|_| self.clocks.playing)
             .map(|input| {
                 crate::native_parameter_input::Processing::new(
                     input,
-                    self.performance_frame,
+                    self.clocks.performance_frame,
                     self.revision.arrangement().main_latency_frames(),
                 )
             });
@@ -61,7 +63,7 @@ impl SessionPlayback {
                     .is_some_and(|runtime| !runtime.delays.pcm_history_is_silent()));
         if output.is_empty()
             || (live_audio.is_none() && self.renders_no_device_chains())
-            || (!self.playing
+            || (!self.clocks.playing
                 && live_audio.is_none()
                 && !pending_monitor_pcm
                 && !self.foreign_arrangement.has_started()
@@ -92,9 +94,10 @@ impl SessionPlayback {
                 && self
                     .main_chain
                     .committed_range_is_quiescent(0..self.main_chain.len())
-                && !self.tail_output_active.iter().any(|active| *active)
+                && !self.tails.output_active.iter().any(|active| *active)
                 && self
-                    .tail_mutable_instruments
+                    .tails
+                    .mutable_instruments
                     .iter()
                     .flatten()
                     .all(|tail| tail.committed_is_quiescent()))
@@ -108,18 +111,18 @@ impl SessionPlayback {
         // them, but only a handoff can install a new detached owner (which
         // refreshes `detached_tail_group_limit`). Shrink monotonically so
         // blocks with no active tails touch zero detached-tail storage.
-        while self.detached_tail_group_limit > 0 {
-            let last = self.detached_tail_group_limit - 1;
-            if self.tail_groups[last].is_some()
-                || self.tail_mutable_instruments[last].is_some()
-                || self.tail_output_active[last]
+        while self.tails.group_limit > 0 {
+            let last = self.tails.group_limit - 1;
+            if self.tails.groups[last].is_some()
+                || self.tails.mutable_instruments[last].is_some()
+                || self.tails.output_active[last]
             {
                 break;
             }
-            self.tail_output_scratch[last] = false;
-            self.detached_tail_group_limit = last;
+            self.tails.output_scratch[last] = false;
+            self.tails.group_limit = last;
         }
-        let tail_limit = self.detached_tail_group_limit;
+        let tail_limit = self.tails.group_limit;
         let selected = self
             .live_expression
             .as_ref()
@@ -129,7 +132,12 @@ impl SessionPlayback {
                 .published_snapshot()
                 .map(|snapshot| (input.track, input.instrument, snapshot))
         });
-        for (route, runtime) in self.routes.iter().zip(self.mutable_instruments.iter_mut()) {
+        for (route, runtime) in self
+            .route_state
+            .routes
+            .iter()
+            .zip(self.mutable_instruments.iter_mut())
+        {
             if let Some(runtime) = runtime {
                 runtime.expression = match if runtime.is_source_owner() {
                     source_selected
@@ -148,7 +156,7 @@ impl SessionPlayback {
                 };
             }
         }
-        for tail in self.tail_mutable_instruments[..tail_limit]
+        for tail in self.tails.mutable_instruments[..tail_limit]
             .iter_mut()
             .flatten()
         {
@@ -186,7 +194,7 @@ impl SessionPlayback {
             keyboard.begin_block();
         }
         self.foreign_arrangement.begin();
-        let main_tails_only = !self.playing
+        let main_tails_only = !self.clocks.playing
             && live_audio.is_none()
             && !self.foreign_arrangement.has_started()
             && !self.foreign_arrangement.has_keyboard()
@@ -201,26 +209,24 @@ impl SessionPlayback {
                 .iter()
                 .flatten()
                 .any(|tail| tail.output_active && tail.return_id().is_some());
-        let ordinary_monitor = !self.playing && !main_tails_only;
+        let ordinary_monitor = !self.clocks.playing && !main_tails_only;
         let audition_before = self.browser_audition.voices;
-        let track_count = self.routes.len();
-        self.track_fader_scratch[..track_count].copy_from_slice(&self.track_faders[..track_count]);
-        for fader in &mut self.track_fader_scratch[..track_count] {
+        let track_count = self.route_state.routes.len();
+        self.scratch.track_faders[..track_count]
+            .copy_from_slice(&self.route_state.track_faders[..track_count]);
+        for fader in &mut self.scratch.track_faders[..track_count] {
             fader.reset_mute_touched();
         }
-        self.return_fade_scratch = self.return_fade;
-        self.live_gain_scratch = self.live_gain;
-        self.mixer_recording_scratch = self.mixer_recording;
-        let result = if self.playing {
-            self.render_playing(
-                output,
-                pages,
-                &mut observer,
-                &mut capture,
-                &mut wave,
-                foreign,
-                inputs,
-            )
+        self.scratch.return_fade = self.return_fade;
+        self.scratch.live_gain = self.live_gain;
+        self.scratch.mixer_recording = self.mixer_recording;
+        let result = if self.clocks.playing {
+            let mut sinks = RenderSinks {
+                observer: &mut observer,
+                capture: &mut capture,
+                wave: &mut wave,
+            };
+            self.render_playing(output, pages, &mut sinks, foreign, inputs)
         } else if main_tails_only {
             // No admitted source monitoring can still feed the current chain.
             // Its flag survives input removal until an explicit discontinuity.
@@ -250,7 +256,7 @@ impl SessionPlayback {
             {
                 chain.rollback_block();
             }
-            for chain in self.tail_groups[..tail_limit].iter_mut().flatten() {
+            for chain in self.tails.groups[..tail_limit].iter_mut().flatten() {
                 chain.rollback_block();
             }
             if let Some(keyboard) = &mut self.computer_keyboard {
@@ -266,7 +272,7 @@ impl SessionPlayback {
             for runtime in self.mutable_instruments.iter_mut().flatten() {
                 runtime.rollback_block();
             }
-            for tail in self.tail_mutable_instruments[..tail_limit]
+            for tail in self.tails.mutable_instruments[..tail_limit]
                 .iter_mut()
                 .flatten()
             {
@@ -292,25 +298,25 @@ impl SessionPlayback {
                 return Err(SessionPlaybackError::DeviceRuntime);
             }
             self.foreign_arrangement.commit();
-            if self.playing {
-                for fader in &mut self.track_fader_scratch[..track_count] {
+            if self.clocks.playing {
+                for fader in &mut self.scratch.track_faders[..track_count] {
                     if fader.mute_active() && !fader.mute_touched() {
                         fader.advance_mute_silent(output.len());
                     }
                     fader.reset_mute_touched();
                 }
             }
-            self.track_faders[..track_count]
-                .copy_from_slice(&self.track_fader_scratch[..track_count]);
-            self.return_fade = self.return_fade_scratch.filter(|fade| fade.fader.active());
-            self.live_gain = self.live_gain_scratch;
-            self.mixer_recording = self.mixer_recording_scratch;
+            self.route_state.track_faders[..track_count]
+                .copy_from_slice(&self.scratch.track_faders[..track_count]);
+            self.return_fade = self.scratch.return_fade.filter(|fade| fade.fader.active());
+            self.live_gain = self.scratch.live_gain;
+            self.mixer_recording = self.scratch.mixer_recording;
             if ordinary_monitor {
                 // Main-only draining never staged these source/tail buffers.
-                std::mem::swap(&mut self.releases, &mut self.release_scratch);
+                std::mem::swap(&mut self.route_state.releases, &mut self.scratch.releases);
                 if tail_limit > 0 {
-                    self.tail_output_active[..tail_limit]
-                        .copy_from_slice(&self.tail_output_scratch[..tail_limit]);
+                    self.tails.output_active[..tail_limit]
+                        .copy_from_slice(&self.tails.output_scratch[..tail_limit]);
                 }
             }
             if let Some(keyboard) = &mut self.computer_keyboard {
@@ -325,7 +331,7 @@ impl SessionPlayback {
             for transition in &mut self.analytic_continuations {
                 if transition.as_ref().is_some_and(|transition| {
                     transition
-                        .elapsed_at(self.performance_frame)
+                        .elapsed_at(self.clocks.performance_frame)
                         .is_ok_and(|elapsed| elapsed == transition.duration())
                 }) {
                     *transition = None;

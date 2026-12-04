@@ -78,7 +78,9 @@ impl SessionPlayback {
         let newly_authored_notes = &chase.newly_authored_notes;
         let old_clock = previous.timing_view();
         let candidate_timing = timing.candidate_timing(&self.revision);
-        self.route_scratch.copy_from_slice(&self.routes);
+        self.scratch
+            .routes
+            .copy_from_slice(&self.route_state.routes);
         let candidate_route_floors = &mut out.candidate_route_floors;
         candidate_route_floors.fill(None);
         let report = &mut out.report;
@@ -96,15 +98,17 @@ impl SessionPlayback {
         // when the clip/track is removed, its note content changes, or timing
         // remaps the route's clock (which re-derives active suppressions below).
         drop_analytic_suppressions.fill(timing_changed);
-        self.release_scratch.clear();
-        let mut next_order = previous.release_order;
+        self.scratch.releases.clear();
+        let mut next_order = previous.route_state.release_order;
         let track_map = &mut out.track_map;
         track_map.fill(usize::MAX);
         let arrangement_instrument_changed = &mut out.arrangement_instrument_changed;
         arrangement_instrument_changed.fill(false);
-        for (old_index, _) in previous.routes.iter().enumerate() {
-            let old_route = effective_midi_route(&previous.revision, &previous.routes, old_index)?;
+        for (old_index, _) in previous.route_state.routes.iter().enumerate() {
+            let old_route =
+                effective_midi_route(&previous.revision, &previous.route_state.routes, old_index)?;
             let Some(new_index) = self
+                .route_state
                 .routes
                 .iter()
                 .position(|route| route.id == old_route.id)
@@ -122,7 +126,9 @@ impl SessionPlayback {
                             *drop_entry = true;
                         }
                     }
-                } else if previous.playing && matches!(old_route.owner, RouteOwner::Arrangement) {
+                } else if previous.clocks.playing
+                    && matches!(old_route.owner, RouteOwner::Arrangement)
+                {
                     let old_track = previous
                         .revision
                         .arrangement()
@@ -148,14 +154,14 @@ impl SessionPlayback {
                                 span.gate_end,
                                 span.end,
                                 sampler.detach(&previous.analytic_continuations),
-                                previous.arrangement_frame,
-                                previous.performance_frame,
+                                previous.clocks.arrangement_frame,
+                                previous.clocks.performance_frame,
                             );
                             match voice {
                                 Ok(Some(voice)) => {
                                     if let Err(error) = append_release(
-                                        &mut self.release_scratch,
-                                        self.release_capacity,
+                                        &mut self.scratch.releases,
+                                        self.route_state.release_capacity,
                                         &mut next_order,
                                         ReleaseEntry {
                                             timeline: ReleaseTimeline::Arrangement,
@@ -175,7 +181,7 @@ impl SessionPlayback {
                                             order: 0,
                                             mix: gain_recording::effective_mix(
                                                 old_track,
-                                                previous.arrangement_frame,
+                                                previous.clocks.arrangement_frame,
                                                 previous.revision.gain_recording_track(),
                                                 previous.live_gain.audible(),
                                             ),
@@ -186,8 +192,8 @@ impl SessionPlayback {
                                                 old_index,
                                                 old_route.owner,
                                                 span.clip,
-                                                previous.arrangement_frame,
-                                                previous.performance_frame,
+                                                previous.clocks.arrangement_frame,
+                                                previous.clocks.performance_frame,
                                             ) {
                                                 Ok((gain, _)) => gain,
                                                 Err(error) => {
@@ -218,7 +224,7 @@ impl SessionPlayback {
                 }
                 continue;
             };
-            let Some(route) = self.route_scratch.get_mut(new_index) else {
+            let Some(route) = self.scratch.routes.get_mut(new_index) else {
                 return Err(SessionPlaybackError::UnknownTrack);
             };
             let Some(mapped_index) = track_map.get_mut(old_index) else {
@@ -290,6 +296,7 @@ impl SessionPlayback {
                 }
             }
             if let Some(floor) = previous
+                .clocks
                 .route_historical_floors
                 .get(old_index)
                 .copied()
@@ -439,18 +446,18 @@ impl SessionPlayback {
                 } else {
                     pending.frame = if old_route
                         .pending
-                        .is_some_and(|old| old.frame <= previous.performance_frame)
+                        .is_some_and(|old| old.frame <= previous.clocks.performance_frame)
                     {
-                        previous.performance_frame
+                        previous.clocks.performance_frame
                     } else {
                         candidate_timing
                             .beat_to_frame(pending.beat)
                             .map_err(|_| SessionPlaybackError::TempoConversion)?
-                            .max(previous.performance_frame)
+                            .max(previous.clocks.performance_frame)
                     };
                     if continuous_insert
                         && old_route.pending.is_some_and(|old| {
-                            old.frame.max(previous.performance_frame) != pending.frame
+                            old.frame.max(previous.clocks.performance_frame) != pending.frame
                         })
                     {
                         return Err(SessionPlaybackError::DeviceInsertNeedsConfirmation);
@@ -467,8 +474,12 @@ impl SessionPlayback {
         // that floor. Instrument-only edits leave this global flag false and
         // remain scoped to their own stable track IDs.
         if source_changed {
-            for (old_index, _) in previous.routes.iter().enumerate() {
-                let route = effective_midi_route(&previous.revision, &previous.routes, old_index)?;
+            for (old_index, _) in previous.route_state.routes.iter().enumerate() {
+                let route = effective_midi_route(
+                    &previous.revision,
+                    &previous.route_state.routes,
+                    old_index,
+                )?;
                 if matches!(route.owner, RouteOwner::Session { .. })
                     && !analytic_imported_old[old_index]
                     && let Some(changed) = midi_route_changed.get_mut(old_index)
@@ -478,27 +489,36 @@ impl SessionPlayback {
             }
         }
 
-        self.suppression_scratch.clear();
-        self.suppression_scratch
-            .extend(previous.suppressions.iter().copied().filter(|entry| {
-                entry.until_frame > previous.performance_frame
-                    && previous
-                        .routes
-                        .iter()
-                        .position(|route| route.id == entry.track)
-                        .and_then(|index| {
-                            if entry.mutable_signature().is_some() {
-                                midi_route_changed.get(index)
-                            } else {
-                                drop_analytic_suppressions.get(index)
-                            }
-                        })
-                        .is_none_or(|changed| !changed)
-            }));
+        self.scratch.suppressions.clear();
+        self.scratch
+            .suppressions
+            .extend(
+                previous
+                    .route_state
+                    .suppressions
+                    .iter()
+                    .copied()
+                    .filter(|entry| {
+                        entry.until_frame > previous.clocks.performance_frame
+                            && previous
+                                .route_state
+                                .routes
+                                .iter()
+                                .position(|route| route.id == entry.track)
+                                .and_then(|index| {
+                                    if entry.mutable_signature().is_some() {
+                                        midi_route_changed.get(index)
+                                    } else {
+                                        drop_analytic_suppressions.get(index)
+                                    }
+                                })
+                                .is_none_or(|changed| !changed)
+                    }),
+            );
         // Previous suppressions are sorted by their occurrence key. Keep this
         // boundary: later tracks may append fresh entries before an existing
         // carried key is extended, so the full scratch vector is not sorted.
-        let carried_suppression_count = self.suppression_scratch.len();
+        let carried_suppression_count = self.scratch.suppressions.len();
         let powered_off_receivers = &mut out.powered_off_receivers;
         for (index, slot) in powered_off_receivers.iter_mut().enumerate() {
             let old = previous.revision.arrangement().tracks().get(index);
@@ -519,9 +539,9 @@ impl SessionPlayback {
         handoff_arrangement_instrument_changes(
             ArrangementInstrumentHandoff {
                 revision: &self.revision,
-                releases: &mut self.release_scratch,
-                suppressions: &mut self.suppression_scratch,
-                capacity: self.release_capacity,
+                releases: &mut self.scratch.releases,
+                suppressions: &mut self.scratch.suppressions,
+                capacity: self.route_state.release_capacity,
                 arrangement_cut,
                 candidate_loop_end,
             },
@@ -534,7 +554,7 @@ impl SessionPlayback {
             powered_off_receivers,
             &mut next_order,
         )?;
-        if arrangement_cut != previous.arrangement_frame {
+        if arrangement_cut != previous.clocks.arrangement_frame {
             let loop_end = self
                 .active_loop_region_at(arrangement_cut)
                 .map(hex_project::LoopRegion::end);
@@ -542,9 +562,9 @@ impl SessionPlayback {
                 previous,
                 RemapCandidate {
                     revision: &self.revision,
-                    releases: &mut self.release_scratch,
-                    suppressions: &mut self.suppression_scratch,
-                    capacity: self.release_capacity,
+                    releases: &mut self.scratch.releases,
+                    suppressions: &mut self.scratch.suppressions,
+                    capacity: self.route_state.release_capacity,
                     cut: arrangement_cut,
                     loop_end,
                 },
@@ -557,7 +577,7 @@ impl SessionPlayback {
             .iter()
             .copied()
             .enumerate()
-            .take(self.routes.len())
+            .take(self.route_state.routes.len())
         {
             let receiver = self
                 .revision
@@ -575,7 +595,8 @@ impl SessionPlayback {
                 continue;
             }
             let route = self
-                .route_scratch
+                .scratch
+                .routes
                 .get(new_index)
                 .copied()
                 .ok_or(SessionPlaybackError::UnknownTrack)?;
@@ -616,8 +637,8 @@ impl SessionPlayback {
                     // Its donor voice, if any, is released at the cut below.
                     if candidate.source_frame < source_frame {
                         add_or_extend_suppression(
-                            &mut self.suppression_scratch,
-                            self.release_capacity,
+                            &mut self.scratch.suppressions,
+                            self.route_state.release_capacity,
                             MidiOccurrenceSuppression::mutable(
                                 candidate.signature,
                                 candidate.end_frame,
@@ -637,6 +658,7 @@ impl SessionPlayback {
                     && !midi_layout_changed
                     && route.pending.is_none()
                     && previous
+                        .route_state
                         .routes
                         .iter()
                         .any(|old| old.id == route.id && old.pending.is_none())
@@ -645,8 +667,8 @@ impl SessionPlayback {
                     && mutable_prefix_restoration(previous, &self.revision, candidate)
                 {
                     add_or_extend_suppression(
-                        &mut self.suppression_scratch,
-                        self.release_capacity,
+                        &mut self.scratch.suppressions,
+                        self.route_state.release_capacity,
                         MidiOccurrenceSuppression::mutable(
                             candidate.signature,
                             candidate.end_frame,
@@ -671,8 +693,8 @@ impl SessionPlayback {
                 .flatten();
                 if let Some(shortening) = shortening {
                     add_or_extend_suppression(
-                        &mut self.suppression_scratch,
-                        self.release_capacity,
+                        &mut self.scratch.suppressions,
+                        self.route_state.release_capacity,
                         MidiOccurrenceSuppression::mutable_shortening(
                             candidate.signature,
                             candidate.end_frame,
@@ -684,11 +706,12 @@ impl SessionPlayback {
                 let proof_deadline =
                     mutable_proof_deadline(previous, route.id, candidate.signature);
                 let carried_deadline = previous
+                    .route_state
                     .suppressions
                     .iter()
                     .filter(|entry| {
                         entry.mutable_signature() == Some(candidate.signature)
-                            && entry.until_frame > previous.performance_frame
+                            && entry.until_frame > previous.clocks.performance_frame
                     })
                     .map(|entry| entry.until_frame)
                     .max();
@@ -710,8 +733,8 @@ impl SessionPlayback {
                     continue;
                 };
                 add_or_extend_suppression(
-                    &mut self.suppression_scratch,
-                    self.release_capacity,
+                    &mut self.scratch.suppressions,
+                    self.route_state.release_capacity,
                     MidiOccurrenceSuppression::mutable(
                         candidate.signature,
                         old_deadline.max(candidate.end_frame),
@@ -719,19 +742,20 @@ impl SessionPlayback {
                 )?;
             }
         }
-        for entry in &previous.releases {
+        for entry in &previous.route_state.releases {
             // Only the already-faded current route is cut. Detached suffixes
             // and every unrelated release retain their ordinary lifecycle.
             if (faded_instrument_track == Some(entry.track_id)
                 && entry.location.tail_group().is_none())
-                || entry.end_frame() <= previous.performance_frame
+                || entry.end_frame() <= previous.clocks.performance_frame
             {
                 continue;
             }
-            if self.release_scratch.len() >= self.release_capacity {
+            if self.scratch.releases.len() >= self.route_state.release_capacity {
                 return Err(SessionPlaybackError::ReleaseBankFull);
             }
             let contributor_index = previous
+                .route_state
                 .routes
                 .iter()
                 .position(|route| route.id == entry.track_id);
@@ -739,7 +763,7 @@ impl SessionPlayback {
                 .and_then(|index| midi_route_changed.get(index))
                 .copied()
                 .unwrap_or(false);
-            let arrangement_remapped = arrangement_cut != previous.arrangement_frame
+            let arrangement_remapped = arrangement_cut != previous.clocks.arrangement_frame
                 && entry.timeline == ReleaseTimeline::Arrangement;
             let remapped_gate = if route_changed && !arrangement_remapped {
                 remap_release_gate(previous, self, entry, candidate_timing)?
@@ -751,12 +775,12 @@ impl SessionPlayback {
                 // paused; cut at its actual source age, not the raw clock.
                 entry
                     .voice
-                    .reconcile_at(entry.sample_frame(previous.performance_frame)?, None)
+                    .reconcile_at(entry.sample_frame(previous.clocks.performance_frame)?, None)
                     .map_err(|_| SessionPlaybackError::ArithmeticOverflow)?
             } else if route_changed && entry.continuation.is_some() {
                 entry
                     .voice
-                    .reconcile_at(previous.performance_frame, remapped_gate)
+                    .reconcile_at(previous.clocks.performance_frame, remapped_gate)
                     .map_err(|_| SessionPlaybackError::ArithmeticOverflow)?
             } else {
                 Some(entry.voice)
@@ -772,7 +796,9 @@ impl SessionPlayback {
                         region
                             .end()
                             .checked_sub(arrangement_cut)
-                            .and_then(|remaining| previous.performance_frame.checked_add(remaining))
+                            .and_then(|remaining| {
+                                previous.clocks.performance_frame.checked_add(remaining)
+                            })
                             .ok_or(SessionPlaybackError::ArithmeticOverflow)
                     })
                     .transpose()?;
@@ -800,11 +826,11 @@ impl SessionPlayback {
                 new_index.unwrap_or(usize::MAX)
             };
             copied.location = ReleaseLocation::new(audio_index, copied.location.tail_group())?;
-            self.release_scratch.push(copied);
+            self.scratch.releases.push(copied);
             if route_changed && let Some(continuation) = copied.continuation {
                 add_or_extend_suppression(
-                    &mut self.suppression_scratch,
-                    self.release_capacity,
+                    &mut self.scratch.suppressions,
+                    self.route_state.release_capacity,
                     MidiOccurrenceSuppression::analytic(
                         crate::mutable_instrument::MutableOccurrenceKey {
                             track: entry.track_id,
@@ -825,9 +851,9 @@ impl SessionPlayback {
                     revision: &self.revision,
                     midi_admission: self.midi_admission.as_ref(),
                     spans: &mut self.spans,
-                    releases: &mut self.release_scratch,
-                    suppressions: &mut self.suppression_scratch,
-                    capacity: self.release_capacity,
+                    releases: &mut self.scratch.releases,
+                    suppressions: &mut self.scratch.suppressions,
+                    capacity: self.route_state.release_capacity,
                 },
                 previous,
                 midi_route_changed,
@@ -839,14 +865,14 @@ impl SessionPlayback {
                 &mut next_order,
             )?;
         }
-        self.release_scratch.sort_unstable_by_key(|entry| {
+        self.scratch.releases.sort_unstable_by_key(|entry| {
             (
                 entry.location.track_index(),
                 entry.location.tail_group(),
                 entry.order,
             )
         });
-        self.suppression_scratch.sort_unstable_by_key(|entry| {
+        self.scratch.suppressions.sort_unstable_by_key(|entry| {
             (
                 entry.track,
                 entry.clip,

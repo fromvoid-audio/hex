@@ -2,43 +2,24 @@
 use super::*;
 
 impl SessionPlayback {
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn render_playing<P: MediaPages + ?Sized>(
+    fn with_render_scratch_and_scalar<T>(
         &mut self,
-        output: &mut [Frame],
-        pages: Option<&mut P>,
-        observer: &mut Option<&mut crate::NodeSignalObserver<'_>>,
-        capture: &mut Option<&mut dyn CaptureSink>,
-        wave: &mut Option<&mut dyn crate::wave_executor::WaveExecutor>,
-        foreign: &mut dyn hex_lattice::ForeignProcessors,
-        inputs: RenderBlockInputs<'_>,
-    ) -> Result<(), SessionPlaybackError> {
+        f: impl FnOnce(
+            &mut Self,
+            &mut RenderScratch,
+            Option<&mut crate::scalar_automation::StateSet>,
+        ) -> Result<T, SessionPlaybackError>,
+    ) -> Result<T, SessionPlaybackError> {
         // Move only the existing scratch Boxes, then restore them on every result.
         // No callback allocation, new owner, or final source/graph drop occurs.
+        let Some(mut render_scratch) = self.render_scratch.take() else {
+            return Err(SessionPlaybackError::DeviceRuntime);
+        };
         let mut scalar = self
             .native_parameter_state
             .as_deref_mut()
             .and_then(|state| state.scalar.take());
-        let Some(mut render_scratch) = self.render_scratch.take() else {
-            if let Some(state) = self.native_parameter_state.as_deref_mut() {
-                state.scalar = scalar;
-            }
-            return Err(SessionPlaybackError::DeviceRuntime);
-        };
-        let mut sinks = RenderSinks {
-            observer,
-            capture,
-            wave,
-        };
-        let result = self.render_playing_with_scalar(
-            output,
-            pages,
-            &mut sinks,
-            foreign,
-            scalar.as_deref_mut(),
-            &mut render_scratch,
-            inputs,
-        );
+        let result = f(self, &mut render_scratch, scalar.as_deref_mut());
         self.render_scratch = Some(render_scratch);
         if let Some(state) = self.native_parameter_state.as_deref_mut() {
             state.scalar = scalar;
@@ -46,15 +27,84 @@ impl SessionPlayback {
         result
     }
 
-    #[allow(clippy::too_many_arguments)]
+    fn fill_scalar_automation_window<P: MediaPages + ?Sized>(
+        &self,
+        scalar: &mut Option<&mut crate::scalar_automation::StateSet>,
+        pages: &mut Option<&mut P>,
+        arrangement_frame: u64,
+        frame_count: usize,
+        output_offset: usize,
+    ) -> Result<(), SessionPlaybackError> {
+        let Some(scalar) = scalar.as_deref_mut() else {
+            return Ok(());
+        };
+        let bindings = self
+            .revision
+            .scalar_automation
+            .as_deref()
+            .ok_or(SessionPlaybackError::DeviceRuntime)?;
+        let endpoint = pages
+            .as_deref_mut()
+            .ok_or(SessionPlaybackError::MediaPagesUnavailable)?;
+        let history = self.compensation.as_ref().map(|runtime| &runtime.delays);
+        let origin = |source_offset| {
+            arrangement_frame
+                .checked_add(source_offset)
+                .map(Some)
+                .ok_or(crate::Invalid("scalar automation origin overflow"))
+        };
+        scalar
+            .fill(
+                bindings,
+                endpoint,
+                frame_count,
+                output_offset,
+                |delay, index| {
+                    if delay == 0 {
+                        origin(index as u64)
+                    } else {
+                        crate::compensation::CompensationRuntime::preview_stage_frame(
+                            history,
+                            delay,
+                            index as u64,
+                            origin,
+                        )
+                    }
+                },
+            )
+            .map_err(|_| SessionPlaybackError::MediaPagesUnavailable)
+    }
+
+    pub(super) fn render_playing<P: MediaPages + ?Sized>(
+        &mut self,
+        output: &mut [Frame],
+        pages: Option<&mut P>,
+        sinks: &mut RenderSinks<'_, '_, '_, '_, '_>,
+        foreign: &mut dyn hex_lattice::ForeignProcessors,
+        inputs: RenderBlockInputs<'_>,
+    ) -> Result<(), SessionPlaybackError> {
+        self.with_render_scratch_and_scalar(|playback, render_scratch, scalar| {
+            playback.render_playing_with_scalar(
+                output,
+                pages,
+                sinks,
+                foreign,
+                (render_scratch, scalar),
+                inputs,
+            )
+        })
+    }
+
     fn render_playing_with_scalar<P: MediaPages + ?Sized>(
         &mut self,
         output: &mut [Frame],
         mut pages: Option<&mut P>,
         sinks: &mut RenderSinks<'_, '_, '_, '_, '_>,
         foreign: &mut dyn hex_lattice::ForeignProcessors,
-        mut scalar: Option<&mut crate::scalar_automation::StateSet>,
-        render_scratch: &mut RenderScratch,
+        (render_scratch, mut scalar): (
+            &mut RenderScratch,
+            Option<&mut crate::scalar_automation::StateSet>,
+        ),
         inputs: RenderBlockInputs<'_>,
     ) -> Result<(), SessionPlaybackError> {
         let RenderBlockInputs {
@@ -67,7 +117,8 @@ impl SessionPlayback {
         let wave = &mut *sinks.wave;
         let width =
             u64::try_from(output.len()).map_err(|_| SessionPlaybackError::ArithmeticOverflow)?;
-        self.performance_frame
+        self.clocks
+            .performance_frame
             .checked_add(width)
             .ok_or(SessionPlaybackError::ArithmeticOverflow)?;
         for chain in &mut self.device_chains {
@@ -84,37 +135,43 @@ impl SessionPlayback {
         for runtime in self.mutable_instruments.iter_mut().flatten() {
             runtime.begin_block();
         }
-        let tail_limit = self.detached_tail_group_limit;
-        for tail in self.tail_mutable_instruments[..tail_limit]
+        let tail_limit = self.tails.group_limit;
+        for tail in self.tails.mutable_instruments[..tail_limit]
             .iter_mut()
             .flatten()
         {
             tail.begin_block();
         }
-        for chain in self.tail_groups[..tail_limit].iter_mut().flatten() {
+        for chain in self.tails.groups[..tail_limit].iter_mut().flatten() {
             chain.begin_block();
         }
         if tail_limit > 0 {
-            self.tail_output_scratch[..tail_limit]
-                .copy_from_slice(&self.tail_output_active[..tail_limit]);
+            self.tails.output_scratch[..tail_limit]
+                .copy_from_slice(&self.tails.output_active[..tail_limit]);
         }
-        self.route_scratch.copy_from_slice(&self.routes);
-        self.route_transitions.begin_scratch();
-        self.release_scratch.clear();
-        self.release_scratch.extend_from_slice(&self.releases);
-        self.release_order_scratch = self.release_order;
-        self.release_scratch
-            .retain(|entry| entry.end_frame() > self.performance_frame);
-        self.suppression_scratch.clear();
-        self.suppression_scratch.extend(
-            self.suppressions
+        self.scratch
+            .routes
+            .copy_from_slice(&self.route_state.routes);
+        self.route_state.transitions.begin_scratch();
+        self.scratch.releases.clear();
+        self.scratch
+            .releases
+            .extend_from_slice(&self.route_state.releases);
+        self.scratch.release_order = self.route_state.release_order;
+        self.scratch
+            .releases
+            .retain(|entry| entry.end_frame() > self.clocks.performance_frame);
+        self.scratch.suppressions.clear();
+        self.scratch.suppressions.extend(
+            self.route_state
+                .suppressions
                 .iter()
                 .copied()
-                .filter(|entry| entry.until_frame > self.performance_frame),
+                .filter(|entry| entry.until_frame > self.clocks.performance_frame),
         );
-        let mut performance_frame = self.performance_frame;
-        let mut arrangement_frame = self.arrangement_frame;
-        let mut arrangement_loop_pass = self.arrangement_loop_pass;
+        let mut performance_frame = self.clocks.performance_frame;
+        let mut arrangement_frame = self.clocks.arrangement_frame;
+        let mut arrangement_loop_pass = self.clocks.arrangement_loop_pass;
         let mut output_offset = 0;
         let mut timing_run = capture
             .as_ref()
@@ -125,9 +182,13 @@ impl SessionPlayback {
         // Pending route frames only change when apply_due_routes consumes them.
         // Keep the next deadline for this render transaction so compensated
         // graphs do not rescan every track several times for every sample.
-        let mut next_route = next_pending_frame(&self.route_scratch)
+        let mut next_route = next_pending_frame(&self.scratch.routes)
             .into_iter()
-            .chain(self.pending_scene_follow.map(|f| f.trigger_frame))
+            .chain(
+                self.route_state
+                    .pending_scene_follow
+                    .map(|f| f.trigger_frame),
+            )
             .min();
         let mut resident_source_index = 0;
         let mut resident_source_end = 0;
@@ -141,7 +202,8 @@ impl SessionPlayback {
         // Shared-source contributions can cross track ownership; retain the
         // scalar route for that graph until its live-input batching is proven.
         let live_source_batch_safe = live_audio.is_none_or(|input| {
-            self.route_scratch
+            self.scratch
+                .routes
                 .iter()
                 .position(|route| route.id == input.track)
                 .is_some_and(|index| {
@@ -188,12 +250,16 @@ impl SessionPlayback {
                     arrangement_frame,
                     arrangement_loop_pass,
                     (arrangement_loop_pass == 0)
-                        .then_some(self.interactive_onset_floor)
+                        .then_some(self.clocks.interactive_onset_floor)
                         .flatten(),
                 )?;
-                next_route = next_pending_frame(&self.route_scratch)
+                next_route = next_pending_frame(&self.scratch.routes)
                     .into_iter()
-                    .chain(self.pending_scene_follow.map(|f| f.trigger_frame))
+                    .chain(
+                        self.route_state
+                            .pending_scene_follow
+                            .map(|f| f.trigger_frame),
+                    )
                     .min();
                 result
             } else {
@@ -201,7 +267,7 @@ impl SessionPlayback {
             };
             route_changed |= applied_route;
             if captured_release {
-                self.release_scratch.sort_unstable_by_key(|entry| {
+                self.scratch.releases.sort_unstable_by_key(|entry| {
                     (
                         entry.location.track_index(),
                         entry.location.tail_group(),
@@ -276,47 +342,16 @@ impl SessionPlayback {
                     let chunk_end = output_offset
                         .checked_add(block_count)
                         .ok_or(SessionPlaybackError::ArithmeticOverflow)?;
-                    if let Some(scalar) = scalar.as_deref_mut() {
-                        let bindings = self
-                            .revision
-                            .scalar_automation
-                            .as_deref()
-                            .ok_or(SessionPlaybackError::DeviceRuntime)?;
-                        let endpoint = pages
-                            .as_deref_mut()
-                            .ok_or(SessionPlaybackError::MediaPagesUnavailable)?;
-                        let history = self.compensation.as_ref().map(|runtime| &runtime.delays);
-                        let origin = |source_offset| {
-                            arrangement_frame
-                                .checked_add(source_offset)
-                                .map(Some)
-                                .ok_or(crate::Invalid("scalar automation origin overflow"))
-                        };
-                        scalar
-                            .fill(
-                                bindings,
-                                endpoint,
-                                block_count,
-                                output_offset,
-                                |delay, index| {
-                                    if delay == 0 {
-                                        origin(index as u64)
-                                    } else {
-                                        crate::compensation::CompensationRuntime::preview_stage_frame(
-                                            history,
-                                            delay,
-                                            index as u64,
-                                            origin,
-                                        )
-                                    }
-                                },
-                            )
-                            .map_err(|_| SessionPlaybackError::MediaPagesUnavailable)?;
-                    }
+                    self.fill_scalar_automation_window(
+                        &mut scalar,
+                        &mut pages,
+                        arrangement_frame,
+                        block_count,
+                        output_offset,
+                    )?;
                     let external = scalar
                         .as_deref()
                         .map(|state| state as &dyn hex_lattice::NativeExternalAutomationSet);
-                    let mut tail_scratch = std::mem::take(&mut self.grouped_tail_scratch);
                     let rendered = self.render_compensated_route_block(
                         &revision,
                         performance_frame,
@@ -331,10 +366,8 @@ impl SessionPlayback {
                         inputs,
                         foreign,
                         external,
-                        &mut tail_scratch,
                         render_scratch,
                     );
-                    self.grouped_tail_scratch = tail_scratch;
                     rendered?;
                     let chunk = u64::try_from(block_count)
                         .map_err(|_| SessionPlaybackError::ArithmeticOverflow)?;
@@ -351,9 +384,10 @@ impl SessionPlayback {
                             arrangement_loop_pass,
                         )?;
                     }
-                    self.release_scratch
+                    self.scratch
+                        .releases
                         .retain(|entry| entry.end_frame() > performance_frame);
-                    for route in &mut self.route_scratch {
+                    for route in &mut self.scratch.routes {
                         route.audio_release = route
                             .audio_release
                             .filter(|release| release.active_at(performance_frame));
@@ -363,8 +397,8 @@ impl SessionPlayback {
                 }
             }
             let use_resident_sources = upstream_frame_routing
-                && self.playing
-                && !self.resident_source_scratch.is_empty()
+                && self.clocks.playing
+                && !self.scratch.resident_sources.is_empty()
                 && self.computer_keyboard.is_none()
                 && self.current_sampler_keyboards.is_empty()
                 && !self.current_sampler_console
@@ -395,12 +429,12 @@ impl SessionPlayback {
                     && sources.is_none()
                     && scalar.is_none()
                     && live_audio.is_none()
-                    && self.release_scratch.is_empty()
+                    && self.scratch.releases.is_empty()
                     && !native_parameter_input::has_active_processing(
                         &self.native_parameter_state,
                         &self.live_native_input,
                     )
-                    && !self.mixer_recording_scratch.is_active()
+                    && !self.scratch.mixer_recording.is_active()
                     && self
                         .compensation
                         .as_ref()
@@ -413,9 +447,10 @@ impl SessionPlayback {
                         frames: count,
                         mutable_loop_pass,
                         interactive_onset_floor: (arrangement_loop_pass == 0)
-                            .then_some(self.interactive_onset_floor)
+                            .then_some(self.clocks.interactive_onset_floor)
                             .flatten(),
-                        chase_at_start: self.interactive_start_frame == Some(performance_frame),
+                        chase_at_start: self.clocks.interactive_start_frame
+                            == Some(performance_frame),
                     },
                     if capture.is_none() {
                         pages.as_deref_mut()
@@ -445,7 +480,7 @@ impl SessionPlayback {
                     &mut aligned,
                 )?;
                 passthrough.fill(compensated::ResidentRoute::Scalar);
-                if !self.tail_output_scratch.iter().any(|active| *active)
+                if !self.tails.output_scratch.iter().any(|active| *active)
                     && !self
                         .return_effect_tails
                         .slots()
@@ -467,9 +502,9 @@ impl SessionPlayback {
                 // send path, can sum track PCM in Main order ahead of time.
                 main_is_batched = count > 1
                     && capture.is_none()
-                    && !self.route_scratch.is_empty()
+                    && !self.scratch.routes.is_empty()
                     && (batched_sends
-                        || aligned[..self.route_scratch.len()]
+                        || aligned[..self.scratch.routes.len()]
                             .iter()
                             .all(|ready| *ready));
                 if main_is_batched {
@@ -478,7 +513,7 @@ impl SessionPlayback {
                     if batched_sends {
                         self.prepare_resident_return_main(main, &passthrough)?;
                     } else {
-                        for track in &self.resident_source_scratch {
+                        for track in &self.scratch.resident_sources {
                             compensated::add_main_track(main, track);
                         }
                     }
@@ -498,7 +533,7 @@ impl SessionPlayback {
                 chunk_frames = keyboard.source_input_span(chunk_frames);
             }
             let current_first_frame = self.current_sampler_console
-                && self.route_scratch.iter().any(|r| r.current_first_frame);
+                && self.scratch.routes.iter().any(|r| r.current_first_frame);
             if current_first_frame {
                 chunk_frames = chunk_frames.min(1);
             }
@@ -527,43 +562,13 @@ impl SessionPlayback {
             let chunk_end = output_offset
                 .checked_add(chunk_frames)
                 .ok_or(SessionPlaybackError::ArithmeticOverflow)?;
-            if let Some(scalar) = scalar.as_deref_mut() {
-                let bindings = self
-                    .revision
-                    .scalar_automation
-                    .as_deref()
-                    .ok_or(SessionPlaybackError::DeviceRuntime)?;
-                let endpoint = pages
-                    .as_deref_mut()
-                    .ok_or(SessionPlaybackError::MediaPagesUnavailable)?;
-                let history = self.compensation.as_ref().map(|runtime| &runtime.delays);
-                let origin = |source_offset| {
-                    arrangement_frame
-                        .checked_add(source_offset)
-                        .map(Some)
-                        .ok_or(crate::Invalid("scalar automation origin overflow"))
-                };
-                scalar
-                    .fill(
-                        bindings,
-                        endpoint,
-                        chunk_frames,
-                        output_offset,
-                        |delay, index| {
-                            if delay == 0 {
-                                origin(index as u64)
-                            } else {
-                                crate::compensation::CompensationRuntime::preview_stage_frame(
-                                    history,
-                                    delay,
-                                    index as u64,
-                                    origin,
-                                )
-                            }
-                        },
-                    )
-                    .map_err(|_| SessionPlaybackError::MediaPagesUnavailable)?;
-            }
+            self.fill_scalar_automation_window(
+                &mut scalar,
+                &mut pages,
+                arrangement_frame,
+                chunk_frames,
+                output_offset,
+            )?;
             let external = scalar
                 .as_deref()
                 .map(|state| state as &dyn hex_lattice::NativeExternalAutomationSet);
@@ -618,7 +623,7 @@ impl SessionPlayback {
                 )?;
             }
             if current_first_frame {
-                for route in &mut self.route_scratch {
+                for route in &mut self.scratch.routes {
                     route.current_first_frame = false;
                 }
             }
@@ -672,13 +677,16 @@ impl SessionPlayback {
                             &mut self.main_chain,
                             &mut output[index..index + 1],
                             index,
-                            foreign,
-                            observer,
-                            native_parameter_input::active_processing_mut(
-                                &mut self.native_parameter_state,
-                                &mut self.live_native_input,
-                            ),
-                            external,
+                            crate::native_parameter_input::StageIo {
+                                input: native_parameter_input::active_processing_mut(
+                                    &mut self.native_parameter_state,
+                                    &mut self.live_native_input,
+                                ),
+                                external,
+                                foreign,
+                                key: None,
+                                observer,
+                            },
                         )
                         .map_err(|_| SessionPlaybackError::DeviceRuntime)?;
                     let clock = crate::effect_clock::ArrangementEffectClock::session(
@@ -702,13 +710,16 @@ impl SessionPlayback {
                             &mut self.main_chain,
                             &mut output[output_offset..chunk_end],
                             output_offset,
-                            foreign,
-                            observer,
-                            native_parameter_input::active_processing_mut(
-                                &mut self.native_parameter_state,
-                                &mut self.live_native_input,
-                            ),
-                            external,
+                            crate::native_parameter_input::StageIo {
+                                input: native_parameter_input::active_processing_mut(
+                                    &mut self.native_parameter_state,
+                                    &mut self.live_native_input,
+                                ),
+                                external,
+                                foreign,
+                                key: None,
+                                observer,
+                            },
                         )
                         .map_err(|_| SessionPlaybackError::DeviceRuntime)?;
                 } else {
@@ -759,14 +770,16 @@ impl SessionPlayback {
                 (arrangement_frame, arrangement_loop_pass) =
                     normalize_loop_cursor(arrangement_frame, region, arrangement_loop_pass)?;
             }
-            self.release_scratch
+            self.scratch
+                .releases
                 .retain(|entry| entry.end_frame() > performance_frame);
-            for route in &mut self.route_scratch {
+            for route in &mut self.scratch.routes {
                 route.audio_release = route
                     .audio_release
                     .filter(|release| release.active_at(performance_frame));
             }
-            self.suppression_scratch
+            self.scratch
+                .suppressions
                 .retain(|entry| entry.until_frame > performance_frame);
             output_offset = chunk_end;
         }
@@ -799,30 +812,33 @@ impl SessionPlayback {
         for runtime in self.mutable_instruments.iter_mut().flatten() {
             runtime.commit_block();
         }
-        for tail in self.tail_mutable_instruments[..tail_limit]
+        for tail in self.tails.mutable_instruments[..tail_limit]
             .iter_mut()
             .flatten()
         {
             tail.commit_block();
         }
-        for chain in self.tail_groups[..tail_limit].iter_mut().flatten() {
+        for chain in self.tails.groups[..tail_limit].iter_mut().flatten() {
             chain.commit_block();
         }
         if tail_limit > 0 {
-            self.tail_output_active[..tail_limit]
-                .copy_from_slice(&self.tail_output_scratch[..tail_limit]);
+            self.tails.output_active[..tail_limit]
+                .copy_from_slice(&self.tails.output_scratch[..tail_limit]);
         }
-        std::mem::swap(&mut self.routes, &mut self.route_scratch);
-        std::mem::swap(&mut self.releases, &mut self.release_scratch);
-        std::mem::swap(&mut self.suppressions, &mut self.suppression_scratch);
-        self.release_order = self.release_order_scratch;
-        self.route_transitions.commit_scratch();
-        self.performance_frame = performance_frame;
-        self.arrangement_frame = arrangement_frame;
-        self.arrangement_loop_pass = arrangement_loop_pass;
-        self.interactive_start_frame = None;
-        self.pending_shared_chase = None;
-        self.pending_shared_live = None;
+        std::mem::swap(&mut self.route_state.routes, &mut self.scratch.routes);
+        std::mem::swap(&mut self.route_state.releases, &mut self.scratch.releases);
+        std::mem::swap(
+            &mut self.route_state.suppressions,
+            &mut self.scratch.suppressions,
+        );
+        self.route_state.release_order = self.scratch.release_order;
+        self.route_state.transitions.commit_scratch();
+        self.clocks.performance_frame = performance_frame;
+        self.clocks.arrangement_frame = arrangement_frame;
+        self.clocks.arrangement_loop_pass = arrangement_loop_pass;
+        self.clocks.interactive_start_frame = None;
+        self.route_state.pending_shared_chase = None;
+        self.route_state.pending_shared_live = None;
         if route_changed {
             self.advance_route_state_generation();
         }
@@ -850,13 +866,13 @@ impl SessionPlayback {
     /// Stage a due deterministic next-scene follow action into `self.route_scratch`
     /// right before `apply_due_routes` executes, performing zero heap allocations.
     fn stage_due_scene_follow(&mut self, performance_frame: u64) {
-        let Some(follow) = self.pending_scene_follow else {
+        let Some(follow) = self.route_state.pending_scene_follow else {
             return;
         };
         if follow.trigger_frame > performance_frame {
             return;
         }
-        self.pending_scene_follow = None;
+        self.route_state.pending_scene_follow = None;
         let Some((start, end)) = self.revision.session().scene_cell_range(follow.next_scene) else {
             return;
         };
@@ -896,17 +912,18 @@ impl SessionPlayback {
                 }
             };
             let Some(track_index) = self
-                .route_scratch
+                .scratch
+                .routes
                 .iter()
                 .position(|route| route.id == cell.track)
             else {
                 continue;
             };
-            if self.route_scratch[track_index]
+            if self.scratch.routes[track_index]
                 .pending
                 .is_none_or(|existing| existing.frame > performance_frame)
             {
-                self.route_scratch[track_index].pending = Some(PendingRoute {
+                self.scratch.routes[track_index].pending = Some(PendingRoute {
                     note_chase: follow.note_chase,
                     frame: performance_frame,
                     beat: follow.trigger_beat,
@@ -916,7 +933,7 @@ impl SessionPlayback {
                 });
             }
         }
-        self.pending_scene_follow =
+        self.route_state.pending_scene_follow =
             self.plan_scene_follow(follow.next_scene, follow.trigger_beat, follow.note_chase);
     }
 
@@ -933,21 +950,21 @@ impl SessionPlayback {
         self.preflight_shared_due_routes(performance_frame)?;
         // Validate every shared restart identity before cutting any speculative
         // gate. Selected MIDI roots may own several independent destinations.
-        for (index, route) in self.route_scratch.iter().enumerate() {
+        for (index, route) in self.scratch.routes.iter().enumerate() {
             if route
                 .pending
                 .is_none_or(|pending| pending.frame > performance_frame)
             {
                 continue;
             }
-            for destination in 0..self.route_scratch.len() {
+            for destination in 0..self.scratch.routes.len() {
                 if self.revision.source_routing().is_shared(destination)
                     && self.revision.arrangement().tracks()[destination]
                         .midi_source_index
                         .unwrap_or(destination)
                         == index
                 {
-                    self.route_scratch[destination]
+                    self.scratch.routes[destination]
                         .current_incarnation
                         .checked_add(1)
                         .ok_or(SessionPlaybackError::ArithmeticOverflow)?;
@@ -955,15 +972,15 @@ impl SessionPlayback {
             }
         }
 
-        for index in 0..self.route_scratch.len() {
-            let Some(pending) = self.route_scratch[index]
+        for index in 0..self.scratch.routes.len() {
+            let Some(pending) = self.scratch.routes[index]
                 .pending
                 .filter(|pending| pending.frame <= performance_frame)
             else {
                 continue;
             };
-            let owner = self.route_scratch[index].owner;
-            let current_plan = self.current_route_cut_scratch.get(index).copied().flatten();
+            let owner = self.scratch.routes[index].owner;
+            let current_plan = self.scratch.current_route_cut.get(index).copied().flatten();
             if self.current_sampler_route_track(index) {
                 let plan = current_plan.ok_or(SessionPlaybackError::InvalidCommand)?;
                 if plan.current_sampler_cut {
@@ -972,25 +989,28 @@ impl SessionPlayback {
                         .and_then(Option::as_mut)
                         .ok_or(SessionPlaybackError::MutableInstrumentRuntime)?
                         .cut_speculative_gate_deadlines_at(plan.frame);
-                    self.route_scratch[index].current_incarnation = plan.incarnation;
-                    self.route_scratch[index].current_first_frame = true;
+                    self.scratch.routes[index].current_incarnation = plan.incarnation;
+                    self.scratch.routes[index].current_first_frame = true;
                 }
-                self.route_scratch[index].owner = plan.owner;
-                self.route_scratch[index].pending = None;
+                self.scratch.routes[index].owner = plan.owner;
+                self.scratch.routes[index].pending = None;
                 let fade = self.audio_release_fade();
                 super::audio_release::begin(
-                    &mut self.route_scratch[index],
+                    &mut self.scratch.routes[index],
                     owner,
                     performance_frame,
                     fade,
                 )?;
-                let track = self.route_scratch[index].id;
-                let applied_beat =
-                    timing_view_for(self.revision.session(), self.periodic_tempo(), self.anchor)
-                        .frame_to_beat(performance_frame)
-                        .unwrap_or(pending.beat);
+                let track = self.scratch.routes[index].id;
+                let applied_beat = timing_view_for(
+                    self.revision.session(),
+                    self.periodic_tempo(),
+                    self.clocks.anchor,
+                )
+                .frame_to_beat(performance_frame)
+                .unwrap_or(pending.beat);
                 if owner != plan.owner || matches!(pending.target, RouteTarget::Session(_)) {
-                    self.route_transitions.stage(
+                    self.route_state.transitions.stage(
                         route_transitions::AppliedSessionRouteTransition {
                             track,
                             scene: pending.scene,
@@ -1003,11 +1023,11 @@ impl SessionPlayback {
                         },
                     );
                 }
-                self.suppression_scratch.retain(|e| e.track != track);
+                self.scratch.suppressions.retain(|e| e.track != track);
                 applied_route = true;
                 continue;
             }
-            for destination in 0..self.route_scratch.len() {
+            for destination in 0..self.scratch.routes.len() {
                 if self.revision.arrangement().tracks()[destination]
                     .midi_source_index
                     .unwrap_or(destination)
@@ -1016,7 +1036,7 @@ impl SessionPlayback {
                     continue;
                 }
                 if self.revision.source_routing().is_shared(destination) {
-                    self.route_scratch[destination].current_incarnation = self.route_scratch
+                    self.scratch.routes[destination].current_incarnation = self.scratch.routes
                         [destination]
                         .current_incarnation
                         .checked_add(1)
@@ -1029,7 +1049,7 @@ impl SessionPlayback {
                             .and_then(Option::as_mut)
                     {
                         runtime.cut_contributor_speculative_at(
-                            self.route_scratch[destination].id,
+                            self.scratch.routes[destination].id,
                             performance_frame,
                         );
                         continue;
@@ -1056,9 +1076,13 @@ impl SessionPlayback {
             }
             let is_audio = matches!(pending.target, RouteTarget::Session(clip) if self.revision.session().audio_clip(clip).is_some());
             let target_beat = if matches!(pending.target, RouteTarget::Session(_)) && !is_audio {
-                timing_view_for(self.revision.session(), self.periodic_tempo(), self.anchor)
-                    .frame_to_beat(performance_frame)
-                    .map_err(|_| SessionPlaybackError::TempoConversion)?
+                timing_view_for(
+                    self.revision.session(),
+                    self.periodic_tempo(),
+                    self.clocks.anchor,
+                )
+                .frame_to_beat(performance_frame)
+                .map_err(|_| SessionPlaybackError::TempoConversion)?
             } else {
                 pending.beat
             };
@@ -1072,11 +1096,11 @@ impl SessionPlayback {
                     pending.note_chase,
                 )?
             };
-            self.route_scratch[index].owner = next_owner;
-            self.route_scratch[index].pending = None;
+            self.scratch.routes[index].owner = next_owner;
+            self.scratch.routes[index].pending = None;
             let fade = self.audio_release_fade();
             super::audio_release::begin(
-                &mut self.route_scratch[index],
+                &mut self.scratch.routes[index],
                 owner,
                 performance_frame,
                 fade,
@@ -1084,14 +1108,18 @@ impl SessionPlayback {
             let applied_beat = if matches!(pending.target, RouteTarget::Session(_)) && !is_audio {
                 target_beat
             } else {
-                timing_view_for(self.revision.session(), self.periodic_tempo(), self.anchor)
-                    .frame_to_beat(performance_frame)
-                    .unwrap_or(pending.beat)
+                timing_view_for(
+                    self.revision.session(),
+                    self.periodic_tempo(),
+                    self.clocks.anchor,
+                )
+                .frame_to_beat(performance_frame)
+                .unwrap_or(pending.beat)
             };
             if owner != next_owner || matches!(pending.target, RouteTarget::Session(_)) {
-                self.route_transitions
-                    .stage(route_transitions::AppliedSessionRouteTransition {
-                        track: self.route_scratch[index].id,
+                self.route_state.transitions.stage(
+                    route_transitions::AppliedSessionRouteTransition {
+                        track: self.scratch.routes[index].id,
                         scene: pending.scene,
                         previous: owner.into(),
                         target: next_owner.into(),
@@ -1099,18 +1127,20 @@ impl SessionPlayback {
                         content_frame: arrangement_frame,
                         loop_pass: arrangement_loop_pass,
                         beat: applied_beat,
-                    });
+                    },
+                );
             }
             applied_route = true;
             if transition_captures(owner, pending.target) {
-                for destination in 0..self.route_scratch.len() {
+                for destination in 0..self.scratch.routes.len() {
                     if self.revision.arrangement().tracks()[destination]
                         .midi_source_index
                         .unwrap_or(destination)
                         == index
                     {
-                        let track = self.route_scratch[destination].id;
-                        self.suppression_scratch
+                        let track = self.scratch.routes[destination].id;
+                        self.scratch
+                            .suppressions
                             .retain(|entry| entry.track != track);
                     }
                 }

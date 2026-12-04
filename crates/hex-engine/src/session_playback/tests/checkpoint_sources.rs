@@ -76,11 +76,13 @@ fn shared_source_checkpoint_preserves_live_age_and_occurrence_identity() {
     let mut source = SessionPlayback::new(Arc::clone(&revision)).unwrap();
     let mut target = SessionPlayback::new(Arc::clone(&revision)).unwrap();
     let source_index = source
+        .route_state
         .routes
         .iter()
         .position(|route| route.id == receiver)
         .unwrap();
     let target_index = target
+        .route_state
         .routes
         .iter()
         .position(|route| route.id == receiver)

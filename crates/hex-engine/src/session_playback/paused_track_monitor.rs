@@ -140,8 +140,11 @@ impl PausedTrackMonitor {
         if self.cursor != Some(cursor) {
             self.end_resident_interval();
             self.set_cursor_on_private_playback(cursor);
-            self.playback.track_faders = arrangement.track_faders;
-            self.playback.routes.copy_from_slice(&arrangement.routes);
+            self.playback.route_state.track_faders = arrangement.route_state.track_faders;
+            self.playback
+                .route_state
+                .routes
+                .copy_from_slice(&arrangement.route_state.routes);
             self.cursor = Some(cursor);
         }
         swap_pause_sources(&mut self.playback, arrangement);
@@ -251,7 +254,10 @@ fn swap_pause_sources(private: &mut SessionPlayback, arrangement: &mut SessionPl
         &mut private.live_expression,
         &mut arrangement.live_expression,
     );
-    swap(&mut private.releases, &mut arrangement.releases);
+    swap(
+        &mut private.route_state.releases,
+        &mut arrangement.route_state.releases,
+    );
     // The source pair, occurrence ledger, and resource lease travel as one
     // owner. Pausing cuts gates on that owner, even when it renders elsewhere.
     swap(
@@ -265,8 +271,8 @@ fn swap_pause_sources(private: &mut SessionPlayback, arrangement: &mut SessionPl
         &mut arrangement.foreign_arrangement,
     );
     swap(
-        &mut private.release_scratch,
-        &mut arrangement.release_scratch,
+        &mut private.scratch.releases,
+        &mut arrangement.scratch.releases,
     );
     swap(
         &mut private.retained_contexts,
@@ -421,10 +427,10 @@ struct Cursor {
 impl Cursor {
     fn of(playback: &SessionPlayback) -> Self {
         Self {
-            performance: playback.performance_frame,
-            arrangement: playback.arrangement_frame,
-            loop_pass: playback.arrangement_loop_pass,
-            routes: playback.route_state_generation,
+            performance: playback.clocks.performance_frame,
+            arrangement: playback.clocks.arrangement_frame,
+            loop_pass: playback.clocks.arrangement_loop_pass,
+            routes: playback.route_state.generation,
             capture_epoch: playback.capture_epoch,
         }
     }
@@ -859,7 +865,7 @@ impl PausedTrackMonitor {
         if !Arc::ptr_eq(&self.playback.revision, &arrangement.revision)
             || !arrangement.renders_no_device_chains()
             || arrangement.linear_arrangement_export
-            || arrangement.anchor.is_some()
+            || arrangement.clocks.anchor.is_some()
             || arrangement.transient_loop.is_some()
             || self.cursor.is_some_and(|bound| bound != cursor)
         {
@@ -870,9 +876,9 @@ impl PausedTrackMonitor {
     }
 
     fn set_cursor_on_private_playback(&mut self, cursor: Cursor) {
-        self.playback.performance_frame = cursor.performance;
-        self.playback.arrangement_frame = cursor.arrangement;
-        self.playback.arrangement_loop_pass = cursor.loop_pass;
+        self.playback.clocks.performance_frame = cursor.performance;
+        self.playback.clocks.arrangement_frame = cursor.arrangement;
+        self.playback.clocks.arrangement_loop_pass = cursor.loop_pass;
     }
 
     fn render_input(

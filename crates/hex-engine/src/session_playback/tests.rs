@@ -1656,6 +1656,7 @@ pub(super) fn render_checkpoint_partitioned(
 
 fn reset_checkpoint_track(playback: &mut SessionPlayback, track: hex_project::TrackId) {
     let route = playback
+        .route_state
         .routes
         .iter()
         .position(|route| route.id == track)
@@ -2114,7 +2115,7 @@ fn assert_loop_preroll_continuation(
         &AtomicBool::new(false),
     )
     .expect("loop-enabled mutable and stateful seek is admitted");
-    assert_eq!(runtime.arrangement_loop_pass, 0);
+    assert_eq!(runtime.clocks.arrangement_loop_pass, 0);
     assert_eq!(runtime.device_chains[0].stateful_count(), 1);
     assert_eq!(runtime.return_chains[0].stateful_count(), 1);
     let mut candidate = Playback::from_interactive_arrangement_preroll(runtime).unwrap();
@@ -2419,7 +2420,7 @@ fn mixed_streamed_resident_and_midi_compensation_case(
             + super::preroll::PREROLL_SCRATCH_BYTES;
         assert!(actual <= preflight, "actual={actual} preflight={preflight}");
         assert_eq!(
-            runtime.resident_source_scratch.len(),
+            runtime.scratch.resident_sources.len(),
             project.tracks().len()
         );
         let clip = revision.session().midi_clips()[0].id;

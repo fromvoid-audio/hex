@@ -5,23 +5,25 @@ use super::*;
 
 impl SessionPlayback {
     pub(super) fn has_analytic_release_output(&self) -> bool {
-        self.releases
+        self.route_state
+            .releases
             .iter()
-            .any(|release| release.end_frame() > self.performance_frame)
+            .any(|release| release.end_frame() > self.clocks.performance_frame)
     }
     pub(super) fn advance_paused_analytic_releases(
         &mut self,
         frames: usize,
     ) -> Result<(), SessionPlaybackError> {
         let frames = u64::try_from(frames).map_err(|_| SessionPlaybackError::ArithmeticOverflow)?;
-        for release in &mut self.release_scratch {
+        for release in &mut self.scratch.releases {
             release.monitor_offset = release
                 .monitor_offset
                 .checked_add(frames)
                 .ok_or(SessionPlaybackError::ArithmeticOverflow)?;
         }
-        self.release_scratch
-            .retain(|release| release.end_frame() > self.performance_frame);
+        self.scratch
+            .releases
+            .retain(|release| release.end_frame() > self.clocks.performance_frame);
         Ok(())
     }
 }
@@ -36,19 +38,20 @@ impl SessionPlayback {
     ) -> Result<(), SessionPlaybackError> {
         if !self.revision.source_routing().has_shared_sources()
             || !self
-                .route_scratch
+                .scratch
+                .routes
                 .iter()
                 .any(|route| route.pending.is_some_and(|pending| pending.frame <= frame))
         {
             return Ok(());
         }
         let mut original = [RouteOwner::Silence; MAX_TRACKS];
-        for (index, route) in self.route_scratch.iter().enumerate() {
+        for (index, route) in self.scratch.routes.iter().enumerate() {
             original[index] = route.owner;
         }
         let result = (|| {
-            for index in 0..self.route_scratch.len() {
-                let Some(pending) = self.route_scratch[index]
+            for index in 0..self.scratch.routes.len() {
+                let Some(pending) = self.scratch.routes[index]
                     .pending
                     .filter(|pending| pending.frame <= frame)
                 else {
@@ -56,23 +59,27 @@ impl SessionPlayback {
                 };
                 let is_audio = matches!(pending.target, RouteTarget::Session(clip) if self.revision.session().audio_clip(clip).is_some());
                 let beat = if matches!(pending.target, RouteTarget::Session(_)) && !is_audio {
-                    timing_view_for(self.revision.session(), self.periodic_tempo(), self.anchor)
-                        .frame_to_beat(frame)
-                        .map_err(|_| SessionPlaybackError::TempoConversion)?
+                    timing_view_for(
+                        self.revision.session(),
+                        self.periodic_tempo(),
+                        self.clocks.anchor,
+                    )
+                    .frame_to_beat(frame)
+                    .map_err(|_| SessionPlaybackError::TempoConversion)?
                 } else {
                     pending.beat
                 };
-                self.route_scratch[index].owner =
+                self.scratch.routes[index].owner =
                     self.owner_for_target(pending.target, beat, frame, pending.note_chase)?;
             }
-            for index in 0..self.route_scratch.len() {
-                if self.route_scratch[index]
+            for index in 0..self.scratch.routes.len() {
+                if self.scratch.routes[index]
                     .pending
                     .is_some_and(|pending| pending.frame <= frame)
                 {
                     self.check_shared_transition_capacity(
                         index,
-                        self.route_scratch[index].owner,
+                        self.scratch.routes[index].owner,
                         frame,
                         true,
                     )?;
@@ -80,7 +87,7 @@ impl SessionPlayback {
             }
             Ok(())
         })();
-        for (route, owner) in self.route_scratch.iter_mut().zip(original) {
+        for (route, owner) in self.scratch.routes.iter_mut().zip(original) {
             route.owner = owner;
         }
         result
@@ -730,8 +737,8 @@ mod tests {
                             );
                         }
                     }
-                    assert_eq!(playback.performance_frame, 8);
-                    assert_eq!(playback.arrangement_frame, 8);
+                    assert_eq!(playback.clocks.performance_frame, 8);
+                    assert_eq!(playback.clocks.arrangement_frame, 8);
                     input.set_key(0, None).unwrap();
                     // Silence follows the released key's prepared release.
                     let mut silence = vec![[0.0; 2]; 32 + release_frames_of_fixture()];

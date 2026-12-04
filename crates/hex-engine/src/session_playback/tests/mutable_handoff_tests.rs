@@ -105,13 +105,14 @@ fn held_eq8_audition_transfers_from_mutable_release_suffix_without_transferring_
         .try_inherit_state_from(&mut reference_previous)
         .unwrap();
     let tail_slot = candidate
-        .tail_mutable_instruments
+        .tails
+        .mutable_instruments
         .iter()
         .position(Option::is_some)
         .expect("live mutable note should own a release tail");
-    assert_eq!(candidate.tail_suffix_starts[tail_slot], 0);
+    assert_eq!(candidate.tails.suffix_starts[tail_slot], 0);
     assert!(
-        candidate.tail_groups[tail_slot]
+        candidate.tails.groups[tail_slot]
             .as_mut()
             .is_some_and(|chain| chain.processor_audition_is_active(
                 identity.owner,
@@ -130,20 +131,20 @@ fn held_eq8_audition_transfers_from_mutable_release_suffix_without_transferring_
     } else {
         tail_slot
     };
-    let track_id = candidate.tail_mutable_instruments[tail_slot]
+    let track_id = candidate.tails.mutable_instruments[tail_slot]
         .as_ref()
         .expect("mutable release owner")
         .track_id;
-    let current_chain = candidate.tail_groups[tail_slot]
+    let current_chain = candidate.tails.groups[tail_slot]
         .take()
         .expect("release suffix chain");
-    let current_mutable_tail = candidate.tail_mutable_instruments[tail_slot]
+    let current_mutable_tail = candidate.tails.mutable_instruments[tail_slot]
         .take()
         .expect("mutable release tail");
-    let suffix_start = candidate.tail_suffix_starts[tail_slot];
-    candidate.tail_groups[stale_slot] = Some(hex_lattice::NativeRuntimeChain::empty());
-    candidate.tail_suffix_starts[stale_slot] = suffix_start;
-    candidate.tail_mutable_instruments[stale_slot] = Some(MutableInstrumentTail::new(
+    let suffix_start = candidate.tails.suffix_starts[tail_slot];
+    candidate.tails.groups[stale_slot] = Some(hex_lattice::NativeRuntimeChain::empty());
+    candidate.tails.suffix_starts[stale_slot] = suffix_start;
+    candidate.tails.mutable_instruments[stale_slot] = Some(MutableInstrumentTail::new(
         track_id,
         crate::mutable_instrument::MutableInstrumentTrackRuntime::new(
             &ZeroTailMutableFactory,
@@ -153,15 +154,15 @@ fn held_eq8_audition_transfers_from_mutable_release_suffix_without_transferring_
         Default::default(),
         None,
     ));
-    candidate.tail_groups[current_slot] = Some(current_chain);
-    candidate.tail_suffix_starts[current_slot] = suffix_start;
-    candidate.tail_mutable_instruments[current_slot] = Some(current_mutable_tail);
+    candidate.tails.groups[current_slot] = Some(current_chain);
+    candidate.tails.suffix_starts[current_slot] = suffix_start;
+    candidate.tails.mutable_instruments[current_slot] = Some(current_mutable_tail);
     candidate.refresh_detached_tail_group_limit();
 
     assert!(candidate.transfer_processor_audition_from_release_tail(identity, selection));
     assert!(candidate.processor_audition_is_active(identity, selection));
     assert!(
-        candidate.tail_groups[current_slot]
+        candidate.tails.groups[current_slot]
             .as_mut()
             .is_some_and(|chain| chain.processor_audition_is_active(
                 identity.owner,
@@ -175,7 +176,7 @@ fn held_eq8_audition_transfers_from_mutable_release_suffix_without_transferring_
     reference_candidate.cancel_retired_processor_auditions();
     assert!(candidate.processor_audition_is_active(identity, selection));
     assert!(
-        !candidate.tail_groups[current_slot]
+        !candidate.tails.groups[current_slot]
             .as_mut()
             .is_some_and(|chain| chain.processor_audition_is_active(
                 identity.owner,
@@ -185,7 +186,7 @@ fn held_eq8_audition_transfers_from_mutable_release_suffix_without_transferring_
             ))
     );
     assert!(
-        !candidate.tail_groups[stale_slot]
+        !candidate.tails.groups[stale_slot]
             .as_mut()
             .is_some_and(|chain| chain.processor_audition_is_active(
                 identity.owner,
@@ -195,19 +196,20 @@ fn held_eq8_audition_transfers_from_mutable_release_suffix_without_transferring_
             ))
     );
     let reference_slot = reference_candidate
-        .tail_groups
+        .tails
+        .groups
         .iter()
         .position(Option::is_some)
         .expect("reference mutable release suffix");
     let mut actual_tail_pcm = [[0.1, -0.2]; 256];
     let mut reference_tail_pcm = actual_tail_pcm;
-    let actual_chain = candidate.tail_groups[current_slot]
+    let actual_chain = candidate.tails.groups[current_slot]
         .as_mut()
         .expect("actual release suffix chain");
     actual_chain.begin_block();
     actual_chain.process_block(&mut actual_tail_pcm).unwrap();
     actual_chain.commit_block();
-    let reference_chain = reference_candidate.tail_groups[reference_slot]
+    let reference_chain = reference_candidate.tails.groups[reference_slot]
         .as_mut()
         .expect("reference release suffix chain");
     reference_chain.begin_block();
@@ -273,6 +275,7 @@ fn mutable_device_replacement_suppresses_exact_candidate_occurrence_across_repea
     let mut candidate = SessionPlayback::new(Arc::clone(&changed_revision)).unwrap();
     candidate.try_inherit_state_from(&mut previous).unwrap();
     let suppression = candidate
+        .route_state
         .suppressions
         .iter()
         .find(|entry| entry.mutable_signature() == Some(proof.signature))
@@ -291,14 +294,15 @@ fn mutable_device_replacement_suppresses_exact_candidate_occurrence_across_repea
     let mut next = SessionPlayback::new(Arc::clone(&changed_revision)).unwrap();
     next.try_inherit_state_from(&mut candidate).unwrap();
     assert_eq!(
-        next.tail_mutable_instruments
+        next.tails
+            .mutable_instruments
             .iter()
             .flatten()
             .filter(|tail| tail.track_id == track)
             .count(),
         1
     );
-    assert!(next.suppressions.iter().any(|entry| {
+    assert!(next.route_state.suppressions.iter().any(|entry| {
         entry.mutable_signature() == Some(proof.signature)
             && entry.until_frame >= suppression.until_frame
     }));
@@ -382,7 +386,7 @@ fn profile_mutable_occurrence_suppression_handoff() {
             .try_inherit_state_from(black_box(&mut playback))
             .unwrap();
         timings.push(start.elapsed().as_nanos());
-        black_box(candidate.suppressions.len());
+        black_box(candidate.route_state.suppressions.len());
         playback = candidate;
     }
     timings.sort_unstable();
@@ -395,7 +399,7 @@ fn profile_mutable_occurrence_suppression_handoff() {
         playback.mutable_instruments[0]
             .as_ref()
             .map_or(0, |runtime| runtime.proofs().count()),
-        playback.suppressions.len(),
+        playback.route_state.suppressions.len(),
         2 * crate::mutable_instrument::MAX_MUTABLE_OCCURRENCE_PROOFS
             * std::mem::size_of::<crate::mutable_instrument::MutableOccurrence>(),
         crate::mutable_instrument::host_storage_upper_bound(hex_project::MAX_TRACKS).unwrap(),
@@ -634,7 +638,8 @@ fn mutable_to_analytic_handoff_refuses_active_chase_then_preserves_old_gate_and_
     assert_eq!(candidate.performance_frame(), tail_frame);
     assert!(
         candidate
-            .tail_mutable_instruments
+            .tails
+            .mutable_instruments
             .iter()
             .flatten()
             .any(|tail| !tail.runtime.committed_is_quiescent())
@@ -725,11 +730,11 @@ pub(super) fn mutable_handoff_keeps_old_suffix_and_refusal_is_retryable_after_ta
     let mut candidate = SessionPlayback::new(candidate_revision).unwrap();
 
     // A full preallocated tail bank refuses before either graph is mutated.
-    for slot in &mut candidate.tail_groups {
+    for slot in &mut candidate.tails.groups {
         *slot = Some(hex_lattice::NativeRuntimeChain::empty());
     }
-    let previous_frame = previous.performance_frame;
-    let previous_routes = previous.routes.clone();
+    let previous_frame = previous.clocks.performance_frame;
+    let previous_routes = previous.route_state.routes.clone();
     let previous_proofs: Vec<_> = previous.mutable_instruments[0]
         .as_ref()
         .unwrap()
@@ -745,14 +750,14 @@ pub(super) fn mutable_handoff_keeps_old_suffix_and_refusal_is_retryable_after_ta
             )
         })
         .collect();
-    let previous_suppressions = previous.suppressions.clone();
+    let previous_suppressions = previous.route_state.suppressions.clone();
     assert_eq!(
         candidate.try_inherit_state_from(&mut previous),
         Err(SessionPlaybackError::ReleaseBankFull)
     );
-    assert_eq!(previous.performance_frame, previous_frame);
-    assert_eq!(previous.routes, previous_routes);
-    assert_eq!(previous.suppressions, previous_suppressions);
+    assert_eq!(previous.clocks.performance_frame, previous_frame);
+    assert_eq!(previous.route_state.routes, previous_routes);
+    assert_eq!(previous.route_state.suppressions, previous_suppressions);
     assert_eq!(
         previous.mutable_instruments[0]
             .as_ref()
@@ -776,7 +781,7 @@ pub(super) fn mutable_handoff_keeps_old_suffix_and_refusal_is_retryable_after_ta
             .as_ref()
             .is_some_and(|runtime| !runtime.committed_is_quiescent())
     );
-    for slot in &mut candidate.tail_groups {
+    for slot in &mut candidate.tails.groups {
         *slot = None;
     }
     // Replacing the source releases the old clip gate. The independent
@@ -790,25 +795,29 @@ pub(super) fn mutable_handoff_keeps_old_suffix_and_refusal_is_retryable_after_ta
     candidate.try_inherit_state_from(&mut previous).unwrap();
     assert!(previous.mutable_instruments[0].is_none());
     let tail_group = candidate
-        .tail_mutable_instruments
+        .tails
+        .mutable_instruments
         .iter()
         .position(Option::is_some)
         .unwrap();
-    assert_eq!(candidate.tail_suffix_starts[tail_group], 1);
-    assert_eq!(candidate.tail_groups[tail_group].as_ref().unwrap().len(), 2);
+    assert_eq!(candidate.tails.suffix_starts[tail_group], 1);
+    assert_eq!(
+        candidate.tails.groups[tail_group].as_ref().unwrap().len(),
+        2
+    );
 
     // Fail after the mutable tail has processed but before the captured suffix
     // completes. The block transaction must roll its runtime back for retry.
-    candidate.tail_suffix_starts[tail_group] = usize::MAX;
-    let frame_before_failure = candidate.performance_frame;
+    candidate.tails.suffix_starts[tail_group] = usize::MAX;
+    let frame_before_failure = candidate.clocks.performance_frame;
     let mut failed = [[1.0; 2]; 16];
     assert_eq!(
         candidate.render(&mut failed),
         Err(SessionPlaybackError::DeviceRuntime)
     );
     assert_eq!(failed, [[0.0; 2]; 16]);
-    assert_eq!(candidate.performance_frame, frame_before_failure);
-    candidate.tail_suffix_starts[tail_group] = 1;
+    assert_eq!(candidate.clocks.performance_frame, frame_before_failure);
+    candidate.tails.suffix_starts[tail_group] = 1;
 
     let mut actual = [[0.0; 2]; 16];
     let mut expected = [[0.0; 2]; 16];
@@ -817,7 +826,7 @@ pub(super) fn mutable_handoff_keeps_old_suffix_and_refusal_is_retryable_after_ta
     assert_eq!(actual, expected);
     assert!(actual.iter().any(|frame| frame[0].abs() > 1.0e-6));
     assert!(
-        candidate.tail_mutable_instruments[tail_group]
+        candidate.tails.mutable_instruments[tail_group]
             .as_ref()
             .is_some_and(|tail| !tail.runtime.committed_is_quiescent())
     );
@@ -832,7 +841,8 @@ pub(super) fn mutable_handoff_keeps_old_suffix_and_refusal_is_retryable_after_ta
     reference.render(&mut reference_pcm).unwrap();
     assert_eq!(next_pcm, reference_pcm);
     assert!(
-        next.tail_mutable_instruments
+        next.tails
+            .mutable_instruments
             .iter()
             .flatten()
             .any(|tail| { !tail.runtime.committed_is_quiescent() })
@@ -1000,7 +1010,8 @@ fn activation_mute_cuts_held_mutable_gate_with_instrument_still_enabled() {
         // Clip activation changes the authored gate, not the source DSP owner.
         assert!(
             candidate
-                .tail_mutable_instruments
+                .tails
+                .mutable_instruments
                 .iter()
                 .all(Option::is_none)
         );
@@ -1196,7 +1207,8 @@ fn activation_time_span_shortens_mutable_prefix_and_retriggers_right_window() {
         let expected_gate = 32u64.max(publish as u64);
         assert!(
             candidate
-                .tail_mutable_instruments
+                .tails
+                .mutable_instruments
                 .iter()
                 .all(Option::is_none)
         );
@@ -1221,7 +1233,7 @@ fn activation_time_span_shortens_mutable_prefix_and_retriggers_right_window() {
                 .proofs()
                 .any(|proof| proof.onset_frame == 64)
         );
-        assert!(next.tail_mutable_instruments.iter().all(Option::is_none));
+        assert!(next.tails.mutable_instruments.iter().all(Option::is_none));
         assert!(
             next.mutable_instruments[0]
                 .as_ref()
@@ -1283,7 +1295,8 @@ fn activation_of_other_clip_keeps_existing_mutable_gate_deadline() {
     candidate.try_inherit_state_from(&mut old).unwrap();
     assert!(
         candidate
-            .tail_mutable_instruments
+            .tails
+            .mutable_instruments
             .iter()
             .all(Option::is_none)
     );
