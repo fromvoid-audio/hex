@@ -250,3 +250,45 @@ fn descendant_expansion_includes_exactly_the_normalized_branch() {
     }
     assert!(catalog.tag_descendants("y").contains(&parent));
 }
+
+#[test]
+fn full_taxonomy_accepts_only_merges_that_fit_after_replacing_the_source() {
+    use crate::boundary::{LibraryCommand, LibraryCommandEnvelope, MAX_TAXONOMY_TAGS};
+    let dir = temp_dir("merge-at-capacity");
+    let sample = dir.join("kick.wav");
+    let database = dir.join("catalog.db");
+    let mut catalog = SampleCatalog::default();
+    catalog.define_tag("source", None).unwrap();
+    catalog.define_tag("child", Some("source")).unwrap();
+    for index in 2..MAX_TAXONOMY_TAGS {
+        catalog.define_tag(&format!("tag-{index}"), None).unwrap();
+    }
+    for name in ["source", "flat-a", "flat-b"] {
+        catalog.add_tag(&sample, name).unwrap();
+    }
+    let original = catalog.clone();
+    assert_eq!(
+        catalog.merge_tag("flat-a", "flat-b"),
+        Err("taxonomy tag limit reached")
+    );
+    assert_eq!(catalog, original);
+    let mut adapter = CatalogLibraryAdapter::from_catalog(catalog, &[], Some(database.clone()));
+    let source = adapter.tag_id_for_name("source").unwrap();
+    let target = adapter.tag_id_for_name("flat-b").unwrap();
+    let receipt = adapter
+        .execute(LibraryCommandEnvelope {
+            expected_revision: adapter.revision(),
+            command: LibraryCommand::MergeTag { source, target },
+        })
+        .unwrap();
+    assert!(receipt.changed);
+    let reopened = SampleCatalog::load(&database).unwrap();
+    assert_eq!(&reopened, adapter.catalog());
+    assert_eq!(reopened.tag_taxonomy().len(), MAX_TAXONOMY_TAGS);
+    assert_eq!(reopened.tag_taxonomy()["child"].as_deref(), Some("flat-b"));
+    assert!(!reopened.tag_taxonomy().contains_key("source"));
+    assert_eq!(
+        reopened.tags_for(&sample).unwrap(),
+        &BTreeSet::from(["flat-a".into(), "flat-b".into()])
+    );
+}
