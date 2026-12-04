@@ -169,7 +169,7 @@ pub fn scan_directory(directory: impl AsRef<Path>) -> Result<DirectoryListing, S
         });
     }
 
-    sort_entries(&mut entries, false);
+    sort_first_entries(&mut entries, MAX_RETAINED_ENTRIES, false);
     let enumeration_truncated = if enumerated_entries == MAX_ENUMERATED_ENTRIES {
         iterator
             .next()
@@ -225,6 +225,16 @@ fn is_project(extension: Option<&OsStr>) -> bool {
 /// Fold display names once, leaving original names and native paths untouched.
 /// `with_path` adds the catalog's native-path tie break; folder ties retain input order.
 fn sort_entries(entries: &mut [LibraryEntry], with_path: bool) {
+    sort_first_entries(entries, entries.len(), with_path);
+}
+
+/// Put the first `limit` entries of the full stable ordering at the front.
+/// Folder scans discard the remaining suffix. Catalogs retain every entry.
+fn sort_first_entries(entries: &mut [LibraryEntry], limit: usize, with_path: bool) {
+    type Key<'a> = (u8, Cow<'a, str>, usize);
+    if limit == 0 || entries.len() < 2 {
+        return;
+    }
     let rank = |kind| match kind {
         EntryKind::Directory => 0_u8,
         EntryKind::WaveAudio | EntryKind::Project => 1,
@@ -245,7 +255,7 @@ fn sort_entries(entries: &mut [LibraryEntry], with_path: bool) {
             (rank(entry.kind), folded, index)
         })
         .collect();
-    keys.sort_by(|a, b| {
+    let compare = |a: &Key, b: &Key| {
         a.0.cmp(&b.0)
             .then_with(|| a.1.cmp(&b.1))
             .then_with(|| entries[a.2].name.cmp(&entries[b.2].name))
@@ -257,7 +267,21 @@ fn sort_entries(entries: &mut [LibraryEntry], with_path: bool) {
                 }
             })
             .then_with(|| a.2.cmp(&b.2))
-    });
+    };
+    if keys.len() > limit {
+        if keys.is_sorted_by(|a, b| compare(a, b).is_le()) {
+            return;
+        }
+        if keys.is_sorted_by(|a, b| compare(a, b).is_ge()) {
+            drop(keys);
+            entries.reverse();
+            return;
+        }
+        // The original index breaks every tie, including across the cutoff.
+        keys.select_nth_unstable_by(limit, compare);
+        keys.truncate(limit);
+    }
+    keys.sort_by(compare);
     // Release the borrowed names before moving entries into their sorted slots.
     let mut order: Vec<_> = keys.into_iter().map(|(_, _, index)| index).collect();
     // Swaps displace earlier originals;
