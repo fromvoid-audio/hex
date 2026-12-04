@@ -513,6 +513,12 @@ impl AudioBatchImport {
             let Ok(reader) = hex_media::WavFrameReader::open(path, limits) else {
                 continue;
             };
+            if crate::resident_import::exceeds_file_limits(
+                reader.file_len(),
+                reader.source_frames(),
+            ) {
+                return Ok(true);
+            }
             let output = hex_project::converted_frame_count(
                 reader.source_frames(),
                 reader.sample_rate(),

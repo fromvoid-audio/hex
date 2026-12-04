@@ -114,6 +114,11 @@ impl WavFrameReader {
         )
     }
 
+    /// Encoded byte length captured from the same open file as the source frames.
+    pub const fn file_len(&self) -> u64 {
+        self.identity.len()
+    }
+
     pub const fn sample_rate(&self) -> u32 {
         self.layout.sample_rate()
     }
@@ -708,7 +713,7 @@ mod tests {
         let moved_path = temp_path();
         fs::rename(original.path(), &moved_path).expect("rename open source");
         let _moved = TempFile(moved_path);
-        let replacement = TempFile::create(&wave(1, 1, 16, 8));
+        let replacement = TempFile::create(&wave(1, 1, 16, 4));
         fs::rename(replacement.path(), original.path()).expect("replace lexical path");
         let decoded = reader
             .read_frames(0, 8)
@@ -717,6 +722,7 @@ mod tests {
             .expect("resident decode");
         assert_eq!(decoded, render_audio(&expected_audio, 8));
         assert_eq!(reader.path(), pinned_path);
+        assert_eq!(reader.file_len(), original_bytes.len() as u64);
     }
 
     #[test]
