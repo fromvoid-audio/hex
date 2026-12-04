@@ -8,12 +8,12 @@
 //!
 //! Matching rules and limits:
 //! - candidates are matched by file name (ASCII case-insensitive), then by the
-//!   WAV header's source frame count and sample rate against saved asset
+//!   audio header's source frame count and sample rate against saved asset
 //!   metadata. Ordinary assets store no content fingerprint, so two different
 //!   files with equal name, length and rate are indistinguishable here.
 //!   Device-original assets carry a content digest that the open path verifies.
-//! - headers that cannot be read without decoding (e.g. adpcm) are reported as
-//!   unverified rather than mismatched; the open path remains the authority.
+//! - compressed WAV timing uses the declared audio frames. An unreadable or
+//!   unsupported header stays unverified. Opening validates the full payload.
 //! - folder search is bounded by entry count, depth and candidates per item,
 //!   follows directory symlinks at most once per canonical directory, counts
 //!   unreadable entries instead of failing, and stops promptly when cancelled.
@@ -27,8 +27,8 @@ use std::{
 };
 
 /// Header scan ceilings for candidate checks; no PCM is decoded.
-const CANDIDATE_LIMITS: hex_media::WavReaderLimits =
-    hex_media::WavReaderLimits::new(4 * 1024 * 1024 * 1024, u64::MAX, 64, 1);
+const MAX_CANDIDATE_FILE_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+const MAX_CANDIDATE_HEADERS: usize = 64;
 /// Usage rows retained per missing file; further uses are only counted.
 const MAX_USAGES: usize = 16;
 
@@ -315,7 +315,7 @@ fn record_device_usages(
     }
 }
 
-/// Compares a candidate's WAV header with the saved asset metadata.
+/// Compares a candidate's audio header with the saved asset metadata.
 pub fn check_candidate(missing: &MissingMedia, path: &Path) -> CandidateFit {
     match_candidate_header(missing, read_candidate_header(path))
 }
@@ -326,7 +326,12 @@ fn read_candidate_header(path: &Path) -> Result<(u32, u64), CandidateFit> {
         Ok(_) => return Err(CandidateFit::Unusable("not a regular file".into())),
         Err(error) => return Err(CandidateFit::Unusable(error.to_string())),
     }
-    let reader = hex_media::WavFrameReader::open(path, CANDIDATE_LIMITS).map_err(|error| {
+    let (frames, rate) = hex_media::source_duration_with_limits(
+        path,
+        MAX_CANDIDATE_FILE_BYTES,
+        MAX_CANDIDATE_HEADERS,
+    )
+    .map_err(|error| {
         // A regular directory entry can still deny reads or disappear before open.
         if let hex_media::ImportError::Io(cause) = &error
             && (path_is_absent(cause) || cause.kind() == std::io::ErrorKind::PermissionDenied)
@@ -335,7 +340,7 @@ fn read_candidate_header(path: &Path) -> Result<(u32, u64), CandidateFit> {
         }
         CandidateFit::Unverified(error.to_string())
     })?;
-    Ok((reader.sample_rate(), reader.source_frames()))
+    Ok((rate, frames))
 }
 
 fn match_candidate_header(

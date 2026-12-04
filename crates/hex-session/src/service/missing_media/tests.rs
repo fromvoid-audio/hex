@@ -109,6 +109,40 @@ fn candidate_fit_flags_rate_and_length_mismatches() {
     assert!(matches!(unverified, CandidateFit::Unverified(_)));
 }
 
+#[test]
+fn folder_search_matches_compressed_wave_duration_without_block_padding() {
+    let files = Files::new();
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../hex-media/tests/fixtures");
+    let mut missing = Vec::new();
+    for (index, name) in ["adpcm_ima_wav-1.wav", "adpcm_ms-2.wav"]
+        .into_iter()
+        .enumerate()
+    {
+        let path = files.0.join(name);
+        fs::copy(fixtures.join(name), &path).unwrap();
+        let original = item(index as u64 + 1, Path::new("/gone").join(name), 2_200);
+        let mut wrong = original.clone();
+        wrong.source_frames += 1;
+        assert!(
+            matches!(check_candidate(&wrong,&path), CandidateFit::Mismatch(reason) if reason.contains("length"))
+        );
+        wrong.source_sample_rate = 44_100;
+        assert!(
+            matches!(check_candidate(&wrong,&path), CandidateFit::Mismatch(reason) if reason.contains("rate"))
+        );
+        missing.push(original);
+    }
+    let outcome = search(
+        &missing,
+        std::slice::from_ref(&files.0),
+        SearchLimits::default(),
+    );
+    for item in &missing {
+        let expected = files.0.join(item.expected_path.file_name().unwrap());
+        assert_eq!(outcome.unique_match(item.asset), Some(expected.as_path()));
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn candidate_access_tracks_real_read_permission_changes() {

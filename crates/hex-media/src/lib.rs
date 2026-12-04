@@ -68,7 +68,7 @@ fn cancelled(cancel: &AtomicBool) -> Result<(), ImportError> {
     }
 }
 
-pub use duration::source_duration;
+pub use duration::{source_duration, source_duration_with_limits};
 pub use flac::{FLAC_DEFAULT_BLOCK_SIZE, FlacStreamWriter};
 pub use resample::{
     ResampleLimits, ResamplePlan, resample, resample_cancellable, resample_with_progress,
