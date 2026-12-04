@@ -215,19 +215,23 @@ impl SpectrumTargetCallback {
             self.active = SpectrumTargets::empty();
             self.active_epoch = observed_epoch;
         }
-        for _ in 0..MAX_TARGET_COMMANDS_PER_BLOCK {
-            let Ok(command) = self.consumer.pop() else {
-                break;
-            };
-            if command.epoch < observed_epoch {
-                continue;
-            }
-            if self
-                .future
-                .is_none_or(|future| command.epoch >= future.epoch)
+        let count = self.consumer.slots().min(MAX_TARGET_COMMANDS_PER_BLOCK);
+        if count != 0
+            && let Ok(batch) = self.consumer.read_chunk(count)
+        {
+            // The single publisher queues complete sets in increasing epoch
+            // order. Only the last set in this bounded batch can take effect.
+            let (first, wrapped) = batch.as_slices();
+            if let Some(command) = wrapped.last().or_else(|| first.last())
+                && command.epoch >= observed_epoch
+                && self
+                    .future
+                    .as_ref()
+                    .is_none_or(|future| command.epoch >= future.epoch)
             {
-                self.future = Some(command);
+                self.future = Some(*command);
             }
+            batch.commit_all();
         }
 
         let current_epoch = self.desired_epoch.load(Acquire);
@@ -235,7 +239,7 @@ impl SpectrumTargetCallback {
             self.active = SpectrumTargets::empty();
             self.active_epoch = current_epoch;
         }
-        match self.future {
+        match self.future.as_ref() {
             Some(command) if command.epoch == current_epoch => {
                 self.active = command.targets;
                 self.future = None;
