@@ -1645,12 +1645,14 @@ fn skips_protected_home_media_containers_and_bundle_directories() {
     let movies = fixture.0.join("Movies");
     let kick = fixture.file("Music/Samples/kick.wav");
     let foley = fixture.file("Movies/Foley/rain.wav");
+    let nested_tv = fixture.file("Music/Samples/TV/theme.wav");
+    let ordinary_folder = fixture.file("Movies/Podcasts/voice.wav");
     fixture.file("Music/Music/AppleMedia.wav");
     fixture.file("Music/TV/Show.wav");
     fixture.file("Music/Podcasts/Episode.wav");
     fixture.file("Music/Library.musiclibrary/Track.wav");
     fixture.file("Music/Tool.app/Contents/click.wav");
-    fixture.file("Music/Plugin.vst3/Contents/ping.wav");
+    fixture.file("Music/Plugin.VsT3/Contents/ping.wav");
     fixture.file("Movies/TV/Clip.wav");
 
     let scan = scan_samples_with(
@@ -1669,7 +1671,15 @@ fn skips_protected_home_media_containers_and_bundle_directories() {
         .iter()
         .map(|entry| entry.path.as_path())
         .collect();
-    assert_eq!(paths, [kick.as_path(), foley.as_path()]);
+    assert_eq!(
+        paths,
+        [
+            kick.as_path(),
+            foley.as_path(),
+            nested_tv.as_path(),
+            ordinary_folder.as_path()
+        ]
+    );
 }
 
 #[cfg(unix)]
