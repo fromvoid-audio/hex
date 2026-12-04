@@ -588,6 +588,15 @@ fn editor_window_options(cx: &App) -> WindowOptions {
     }
 }
 
+pub(super) fn window_editor_entity(window: &Window, cx: &App) -> Option<gpui::Entity<EditorView>> {
+    window.root::<EditorView>().flatten().or_else(|| {
+        window
+            .root::<playback_subviews::EditorWindowRoot>()
+            .flatten()
+            .map(|root| root.read(cx).editor_entity())
+    })
+}
+
 fn install_close_guard(window: &mut Window, cx: &mut App, view: gpui::WeakEntity<EditorView>) {
     window.on_window_should_close(cx, move |window, cx| {
         view.update(cx, |view, cx| view.request_window_close(window, cx))

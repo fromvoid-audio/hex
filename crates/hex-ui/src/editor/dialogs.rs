@@ -40,13 +40,7 @@ pub(super) fn install_project_actions(cx: &mut gpui::App) {
             // root once that dispatch completes, keeping this exact window ID.
             cx.defer(move |cx| {
                 let _ = window.update(cx, |_, window, cx| {
-                    let editor = window.root::<EditorView>().flatten().or_else(|| {
-                        window
-                            .root::<super::playback_subviews::EditorWindowRoot>()
-                            .flatten()
-                            .map(|root| root.read(cx).editor_entity())
-                    });
-                    if let Some(view) = editor {
+                    if let Some(view) = super::window_editor_entity(window, cx) {
                         view.update(cx, |view, cx| {
                             let _scope = crate::diagnostics::action_scope(cx, A::name_for_type());
                             handler(view, window, cx);
@@ -64,12 +58,7 @@ pub(super) fn install_project_actions(cx: &mut gpui::App) {
         };
         cx.defer(move |cx| {
             let _ = window.update(cx, |_, window, cx| {
-                if let Some(view) = window.root::<EditorView>().flatten().or_else(|| {
-                    window
-                        .root::<super::playback_subviews::EditorWindowRoot>()
-                        .flatten()
-                        .map(|root| root.read(cx).editor_entity())
-                }) {
+                if let Some(view) = super::window_editor_entity(window, cx) {
                     view.update(cx, |view, cx| {
                         let _scope =
                             crate::diagnostics::action_scope(cx, "hex_editor::SearchBrowser");

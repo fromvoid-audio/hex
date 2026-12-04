@@ -17,7 +17,7 @@ fn settle_close(cx: &mut TestAppContext) {
         let mut pending = false;
         for handle in cx.windows() {
             let _ = cx.update_window(handle, |_, window, cx| {
-                if let Some(editor) = window.root::<EditorView>().flatten() {
+                if let Some(editor) = super::super::window_editor_entity(window, cx) {
                     editor.update(cx, |view, cx| {
                         if matches!(
                             view.persistence.automation_close_preflight.state,
@@ -725,6 +725,59 @@ fn os_quit_of_a_clean_project_terminates_at_once(cx: &mut TestAppContext) {
         view.service.submit(Request::Undo),
         Err(hex_session::service::SubmitError::Closed(_))
     )));
+    assert!(cx.windows().is_empty());
+}
+
+#[gpui::test]
+fn os_quit_with_unsaved_work_prompts_through_editor_window_root(cx: &mut TestAppContext) {
+    cx.update(install_quit_gate);
+    let bootstrap = cx.add_window(|_, _| Empty);
+    let handle = *bootstrap;
+    let editor = cx
+        .update_window(handle, |_, window, cx| {
+            let service = Service::new(48_000, 32, 8_000_000).expect("disposable service");
+            let _ = next_service_event(&service);
+            service
+                .submit(Request::Edit(hex_project::Command::AddTrack {
+                    name: "wrapped close fixture".into(),
+                }))
+                .unwrap();
+            let dirty = next_service_event(&service);
+            let editor = cx
+                .new(|cx| EditorView::new(window, cx, service, Err("test offline output".into())));
+            super::super::install_close_guard(window, cx, editor.downgrade());
+            let _ = window.replace_root(cx, |_, cx| {
+                super::super::playback_subviews::EditorWindowRoot::new(editor.clone(), cx)
+            });
+            editor.update(cx, |view, cx| {
+                view.receive(dirty);
+                cx.notify();
+            });
+            editor
+        })
+        .expect("wrapped root window");
+
+    assert!(cx.simulate_should_quit());
+    settle_close(cx);
+    assert!(
+        cx.has_pending_prompt(),
+        "OS quit on production EditorWindowRoot must open unsaved-work prompt"
+    );
+    assert!(cx.quit_request_pending());
+    assert!(cx.quit_replies().is_empty(), "no answer before the prompt");
+
+    cx.simulate_prompt_answer("cancel");
+    settle_close(cx);
+    assert_eq!(cx.quit_replies(), [false]);
+    assert_eq!(cx.windows().len(), 1);
+    assert!(!editor.read_with(cx, |view, _| view.persistence.close_prompt_open));
+
+    assert!(cx.simulate_should_quit());
+    settle_close(cx);
+    assert!(cx.has_pending_prompt());
+    cx.simulate_prompt_answer("discard");
+    settle_close(cx);
+    assert_eq!(cx.quit_replies(), [false, true]);
     assert!(cx.windows().is_empty());
 }
 
