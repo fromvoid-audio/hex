@@ -330,7 +330,9 @@ impl EditorView {
             return true;
         }
         let Some(region) = gesture.preview else {
-            self.error = Some("scope needs a non-empty time range".into());
+            if gesture.moved {
+                self.error = Some("scope needs a non-empty time range".into());
+            }
             return true;
         };
         if Some(region) == gesture.loop_region {
