@@ -328,18 +328,20 @@ impl EditorView {
             });
         }
         let files = self.browser_visible_entries(cx);
+        let devices_first = self.browser_devices_first(cx);
+        let file_key = |local: usize| {
+            files
+                .get(local)
+                .map(|entry| BrowserItemKey::Entry(entry.path.clone(), entry.kind))
+        };
+        if !devices_first && index < files.len() {
+            return file_key(index);
+        }
         let devices = self.browser_visible_devices(cx);
         let plugins = self.browser_visible_plugins(cx);
-        let rows = BrowserRows::new(
-            files.len(),
-            devices.len(),
-            plugins.len(),
-            self.browser_devices_first(cx),
-        );
+        let rows = BrowserRows::new(files.len(), devices.len(), plugins.len(), devices_first);
         if rows.files.contains(&index) {
-            return files
-                .get(index - rows.files.start)
-                .map(|entry| BrowserItemKey::Entry(entry.path.clone(), entry.kind));
+            return file_key(index - rows.files.start);
         }
         if rows.devices.contains(&index) {
             return devices
@@ -369,6 +371,12 @@ impl EditorView {
             return rows.iter().position(|row| row.asset == *asset);
         }
         let files = self.browser_visible_entries(cx);
+        if let BrowserItemKey::Entry(path, kind) = key {
+            return files
+                .iter()
+                .position(|entry| &entry.path == path && &entry.kind == kind)
+                .map(|local| self.browser_file_row_start(cx) + local);
+        }
         let devices = self.browser_visible_devices(cx);
         let plugins = self.browser_visible_plugins(cx);
         let rows = BrowserRows::new(
@@ -378,11 +386,7 @@ impl EditorView {
             self.browser_devices_first(cx),
         );
         match key {
-            BrowserItemKey::ProjectSample(..) => None,
-            BrowserItemKey::Entry(path, kind) => files
-                .iter()
-                .position(|entry| &entry.path == path && &entry.kind == kind)
-                .map(|i| rows.files.start + i),
+            BrowserItemKey::ProjectSample(..) | BrowserItemKey::Entry(..) => None,
             BrowserItemKey::Device(class, id) => devices
                 .iter()
                 .position(|(candidate, entry)| candidate == class && entry.type_id == *id)
