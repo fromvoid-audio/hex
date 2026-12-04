@@ -587,7 +587,8 @@ impl EditorView {
             .as_ref()
             .filter(|cached| cached.is_current(self.project_generation, state));
         if let Some(cached) = current
-            && cached.query.eq_ignore_ascii_case(text)
+            && (cached.query == text
+                || (text.is_ascii() && cached.query.eq_ignore_ascii_case(text)))
         {
             return Some(Rc::clone(cached));
         }
