@@ -27,6 +27,14 @@ struct Binding {
     entity: Entity<NumericControl>,
     _subscription: Subscription,
 }
+const MAX_DEFERRED_MIXER_TAKES: usize = 64;
+
+struct DeferredTake {
+    track: TrackId,
+    take: SealedTake,
+    events: Vec<AppliedGain>,
+}
+
 #[derive(Default)]
 pub(super) struct Recorder {
     mode: Mode,
@@ -41,6 +49,7 @@ pub(super) struct Recorder {
     cancelled: bool,
     binding: Option<Binding>,
     sealed: Option<SealedTake>,
+    deferred_takes: std::collections::VecDeque<DeferredTake>,
     retired: Option<retirement::RetiredCapture>,
     gesture_target: Option<hex_session::device_gesture::GestureTarget>,
 }
@@ -57,6 +66,9 @@ impl Recorder {
         self.binding = None;
         self.gesture_target = None;
         self.cancelled = true;
+    }
+    pub(super) fn has_deferred_takes(&self) -> bool {
+        !self.deferred_takes.is_empty()
     }
     pub(super) fn busy(&self) -> bool {
         matches!(self.mode, Mode::Arming | Mode::Touching | Mode::Finishing)
@@ -446,7 +458,36 @@ impl EditorView {
     }
     pub(super) fn tick_gain_recording(&mut self) -> bool {
         let retired_changed = self.poll_retired_gain_receipts();
+        self.gain_recorder
+            .deferred_takes
+            .retain(|entry| entry.take.project_generation() == self.project_generation);
         if self.gain_recorder.mode == Mode::Idle {
+            if !self.gain_recorder.has_retained_take()
+                && !self.gain_recorder.deferred_takes.is_empty()
+                && !self.midi_editor.recorder.blocks_edits()
+                && !self.audio_recorder.blocks_edits()
+                && !self.native_automation_recorder.has_deferred_or_busy()
+                && !self.edit_pending()
+                && self.device_panel.gesture.snapshot().is_none()
+                && let Some(state) = self.state.as_ref()
+                && let Some(mut next) = self.gain_recorder.deferred_takes.pop_front()
+            {
+                let track_gain_epoch = state
+                    .project
+                    .track(next.track)
+                    .map(|track| track.gain_lane().recording_epoch());
+                next.take.resume_after_normal_record(
+                    self.project_generation,
+                    state.revision,
+                    track_gain_epoch,
+                );
+                self.gain_recorder.track = Some(next.track);
+                self.gain_recorder.events = next.events;
+                self.gain_recorder.sealed = Some(next.take);
+                self.gain_recorder.mode = Mode::Retained;
+                self.retry_gain_take();
+                return true;
+            }
             return retired_changed;
         }
         if self.gain_recorder.has_retained_take() {
@@ -456,12 +497,22 @@ impl EditorView {
                 .as_ref()
                 .is_some_and(|take| take.is_deferred_for_normal_record())
                 && !self.midi_editor.recorder.blocks_edits()
-                && !self.audio_recorder.blocks_edits();
+                && !self.audio_recorder.blocks_edits()
+                && !self.native_automation_recorder.has_deferred_or_busy();
             if ready_deferred {
                 if let Some(state) = self.state.as_ref()
                     && let Some(take) = self.gain_recorder.sealed.as_mut()
                 {
-                    take.resume_after_normal_record(self.project_generation, state.revision);
+                    let track_gain_epoch = self
+                        .gain_recorder
+                        .track
+                        .and_then(|id| state.project.track(id))
+                        .map(|track| track.gain_lane().recording_epoch());
+                    take.resume_after_normal_record(
+                        self.project_generation,
+                        state.revision,
+                        track_gain_epoch,
+                    );
                 }
                 self.retry_gain_take();
                 return true;

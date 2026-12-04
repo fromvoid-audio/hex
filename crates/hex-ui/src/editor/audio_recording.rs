@@ -91,11 +91,18 @@ enum Stage {
     },
 }
 
+struct PendingCommit {
+    binding: Binding,
+    path: PathBuf,
+    timeline_start: u64,
+}
+
 #[derive(Default)]
 pub(super) struct Recorder {
     stage: Stage,
     paused_input: PausedInput,
     record_after_monitor: Option<Binding>,
+    pending_commit: Option<PendingCommit>,
     stop_transport_after: bool,
     retiring_monitor_output: Option<u64>,
     pub(super) pending_commit_path: Option<PathBuf>,
@@ -105,8 +112,11 @@ pub(super) struct Recorder {
     armed_track: Option<(u64, hex_project::TrackId)>,
 }
 impl Recorder {
-    pub(super) fn blocks_edits(&self) -> bool {
+    pub(super) fn capture_active_on_audio(&self) -> bool {
         !matches!(self.stage, Stage::Idle) || self.record_after_monitor.is_some()
+    }
+    pub(super) fn blocks_edits(&self) -> bool {
+        self.capture_active_on_audio() || self.pending_commit.is_some()
     }
     #[cfg(all(test, feature = "ui-test-support"))]
     pub(super) fn set_test_blocks_edits(&mut self, track: hex_project::TrackId, blocking: bool) {

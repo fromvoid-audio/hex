@@ -736,3 +736,230 @@ fn group_delivery_seals_through_the_same_lane_and_never_offers_half_an_edit() {
     assert_eq!(failed.path, path);
     assert_eq!(session.project(), &original_state);
 }
+
+#[test]
+fn deferred_poll_queues_multiple_native_touches_and_commits_in_order() {
+    use hex_engine::{NativeParameterApplication, NativeTransientOperation, NativeTransientValue};
+    use hex_lattice_contract::{DeviceAutomationTarget, DeviceTypeId, HostGain};
+    use hex_project::Command;
+
+    let files = Files(std::env::temp_dir().join(format!(
+        "hex-deferred-native-touches-{}",
+        std::process::id()
+    )));
+    let _ = std::fs::remove_dir_all(&files.0);
+    std::fs::create_dir(&files.0).unwrap();
+    let mut session = Session::new(48_000, 16, 4096).unwrap();
+    let state =
+        hex_engine::default_native_device_state(DeviceTypeId::from_static("hex.utility")).unwrap();
+    let hex_project::Created::Device(device) = session
+        .editor
+        .execute(Command::InsertMainDevice {
+            before: None,
+            state,
+        })
+        .unwrap()
+    else {
+        panic!("utility device");
+    };
+    let original_project = session.project().clone();
+    let input_gain = hex_engine::native_parameter_input_target(
+        session.project(),
+        device,
+        DeviceAutomationTarget::HostInputGain,
+    )
+    .unwrap();
+    let output_gain = hex_engine::native_parameter_input_target(
+        session.project(),
+        device,
+        DeviceAutomationTarget::HostOutputGain,
+    )
+    .unwrap();
+    let base_context = AudioSourceContext {
+        project_generation: 1,
+        editor_revision: 1,
+    };
+    let make_scope = |target, serial| DeviceAutomationTakeScope {
+        target: DeviceCaptureTarget::Native(target),
+        stamp: DraftProvenance {
+            sample_rate: 48_000,
+            output_identity: 1,
+            project_generation: base_context.project_generation,
+            editor_revision: base_context.editor_revision,
+            audio_revision: 2,
+            transport_epoch: 1,
+            gesture_serial: serial,
+        },
+    };
+    let make_source = |scope: DeviceAutomationTakeScope| DeviceAutomationSource {
+        sample_rate: 48_000,
+        output_identity: 1,
+        audio_revision: 2,
+        transport_epoch: 1,
+        target: scope.target,
+        section_loop: None,
+    };
+    let scope1 = make_scope(input_gain, 1);
+    let scope2 = make_scope(output_gain, 2);
+    let mut lane = Lane::default();
+
+    // First touch seals with PollDeferred: frees active slot without mutating session.
+    lane.begin(&session, None, scope1, make_source(scope1), &files.0)
+        .unwrap();
+    let app1 = NativeParameterApplication {
+        identity: input_gain.identity(),
+        operation: NativeTransientOperation::Set(NativeTransientValue::HostInputGain(
+            HostGain::from_db(-6.0).unwrap(),
+        )),
+        arrangement_frame: 0,
+        performance_frame: 0,
+        loop_pass: 0,
+        remaining_latency_frames: 0,
+    };
+    let end1 = NativeParameterApplication {
+        identity: input_gain.identity(),
+        operation: NativeTransientOperation::Clear(DeviceAutomationTarget::HostInputGain),
+        arrangement_frame: 24_000,
+        performance_frame: 24_000,
+        loop_pass: 0,
+        remaining_latency_frames: 0,
+    };
+    lane.receive(
+        &session,
+        None,
+        base_context,
+        scope1,
+        &DeviceAutomationTakeAction::Append(Arc::from([(1, app1)])),
+    )
+    .unwrap();
+    lane.receive(
+        &session,
+        None,
+        base_context,
+        scope1,
+        &DeviceAutomationTakeAction::Finish(end1),
+    )
+    .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(1);
+    loop {
+        match lane
+            .receive(
+                &session,
+                None,
+                base_context,
+                scope1,
+                &DeviceAutomationTakeAction::PollDeferred,
+            )
+            .unwrap()
+        {
+            Step::Progress(DeviceAutomationTakeProgress::Pending) => {
+                assert!(Instant::now() < deadline);
+                std::thread::yield_now();
+            }
+            Step::Progress(DeviceAutomationTakeProgress::Deferred) => break,
+            _ => panic!("expected Deferred progress for touch 1"),
+        }
+    }
+    assert!(
+        !lane.busy(),
+        "deferred touch must free active slot for next touch"
+    );
+    assert!(
+        !lane.close_safe(),
+        "deferred commit must block close until flushed"
+    );
+    assert_eq!(session.project(), &original_project);
+
+    // Second touch begins immediately while first is deferred.
+    lane.begin(&session, None, scope2, make_source(scope2), &files.0)
+        .unwrap();
+    let app2 = NativeParameterApplication {
+        identity: output_gain.identity(),
+        operation: NativeTransientOperation::Set(NativeTransientValue::HostOutputGain(
+            HostGain::from_db(-3.0).unwrap(),
+        )),
+        arrangement_frame: 24_000,
+        performance_frame: 24_000,
+        loop_pass: 0,
+        remaining_latency_frames: 0,
+    };
+    let end2 = NativeParameterApplication {
+        identity: output_gain.identity(),
+        operation: NativeTransientOperation::Clear(DeviceAutomationTarget::HostOutputGain),
+        arrangement_frame: 48_000,
+        performance_frame: 48_000,
+        loop_pass: 0,
+        remaining_latency_frames: 0,
+    };
+    lane.receive(
+        &session,
+        None,
+        base_context,
+        scope2,
+        &DeviceAutomationTakeAction::Append(Arc::from([(1, app2)])),
+    )
+    .unwrap();
+    lane.receive(
+        &session,
+        None,
+        base_context,
+        scope2,
+        &DeviceAutomationTakeAction::Finish(end2),
+    )
+    .unwrap();
+    loop {
+        match lane
+            .receive(
+                &session,
+                None,
+                base_context,
+                scope2,
+                &DeviceAutomationTakeAction::PollDeferred,
+            )
+            .unwrap()
+        {
+            Step::Progress(DeviceAutomationTakeProgress::Pending) => {
+                assert!(Instant::now() < deadline);
+                std::thread::yield_now();
+            }
+            Step::Progress(DeviceAutomationTakeProgress::Deferred) => break,
+            _ => panic!("expected Deferred progress for touch 2"),
+        }
+    }
+
+    // Flush both deferred takes in FIFO order after recording stops.
+    let Step::Commit(cmd1, _) = lane
+        .receive(
+            &session,
+            None,
+            base_context,
+            scope1,
+            &DeviceAutomationTakeAction::CommitDeferred,
+        )
+        .unwrap()
+    else {
+        panic!("expected Commit for first deferred take");
+    };
+    session.editor.execute(*cmd1).unwrap();
+    let next_context = AudioSourceContext {
+        project_generation: base_context.project_generation,
+        editor_revision: base_context.editor_revision + 1,
+    };
+    let Step::Commit(cmd2, _) = lane
+        .receive(
+            &session,
+            None,
+            next_context,
+            scope2,
+            &DeviceAutomationTakeAction::CommitDeferred,
+        )
+        .unwrap()
+    else {
+        panic!("expected Commit for second deferred take");
+    };
+    session.editor.execute(*cmd2).unwrap();
+    assert!(lane.close_safe());
+    assert!(session.editor.undo());
+    assert!(session.editor.undo());
+    assert_eq!(session.project(), &original_project);
+}

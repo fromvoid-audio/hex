@@ -141,6 +141,7 @@ impl EditorView {
             && self.midi_editor.recorder.pending_commit.is_none()
             && self.audio_pub.stopped_playback_restore.is_none()
             && self.audio_pub.recovery.generation().is_none()
+            && !self.native_automation_recorder.has_deferred_or_busy()
             && !self.has_output_fault_requiring_recovery()
         {
             self.midi_editor.recorder.commit_deferred_for_restore = false;

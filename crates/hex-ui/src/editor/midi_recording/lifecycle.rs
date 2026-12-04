@@ -327,11 +327,11 @@ impl EditorView {
         // CommitMidiTake until restoration completes so the graph source is live.
         if self.audio_pub.stopped_playback_restore.is_some()
             || self.audio_pub.recovery.generation().is_some()
-            || self.native_automation_recorder.busy()
+            || self.native_automation_recorder.has_deferred_or_busy()
         {
             self.midi_editor.recorder.commit_deferred_for_restore = true;
-            self.status = if self.native_automation_recorder.busy() {
-                "finishing automation take · committing midi take next"
+            self.status = if self.native_automation_recorder.has_deferred_or_busy() {
+                "finishing automation takes · committing midi take next"
             } else {
                 "restoring audio · committing midi take next"
             }

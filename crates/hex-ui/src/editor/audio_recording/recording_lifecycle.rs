@@ -1,7 +1,8 @@
 //! Live Arrangement audio recording take lifecycle: start, monitor gating,
 //! poll tick, stop/retirement, and session take commit.
 use super::{
-    Binding, EditorMode, EditorView, MonitorAction, Monitoring, PreparedTake, Stage, monitor_action,
+    Binding, EditorMode, EditorView, MonitorAction, Monitoring, PendingCommit, PreparedTake, Stage,
+    monitor_action,
 };
 use hex_audio::input_capture::{CoordinatedOutcome, spawn_selected_take_setup};
 use hex_session::{import_batch_decode::AudioBatchContext, service::Request};
@@ -255,7 +256,25 @@ impl EditorView {
         }
         let stage = std::mem::take(&mut self.audio_recorder.stage);
         match stage {
-            Stage::Idle => paused_changed,
+            Stage::Idle => {
+                if self.audio_recorder.pending_commit.is_some()
+                    && !self.native_automation_recorder.has_deferred_or_busy()
+                    && !self.edit_pending()
+                    && self.persistence.audio_batch.is_none()
+                    && self.device_panel.gesture.snapshot().is_none()
+                    && let Some(mut pending) = self.audio_recorder.pending_commit.take()
+                {
+                    if let Some(state) = self.state.as_ref()
+                        && self.project_generation == pending.binding.context.project_generation
+                        && state.revision >= pending.binding.context.revision
+                    {
+                        pending.binding.context.revision = state.revision;
+                    }
+                    self.commit_audio_take(pending.binding, pending.path, pending.timeline_start);
+                    return true;
+                }
+                paused_changed
+            }
             Stage::Opening { binding, mut setup } => match setup.try_recv() {
                 Ok(Ok(PreparedTake { job, monitor })) => {
                     let mut stopping = setup.is_canceled()
@@ -576,6 +595,15 @@ impl EditorView {
                 return;
             }
         };
+        if self.native_automation_recorder.has_deferred_or_busy() {
+            self.audio_recorder.pending_commit = Some(PendingCommit {
+                binding,
+                path: take.path.to_owned(),
+                timeline_start: take.timeline_start,
+            });
+            self.status = "finishing automation takes · committing audio take next".into();
+            return;
+        }
         self.commit_audio_take(binding, take.path.to_owned(), take.timeline_start);
     }
 

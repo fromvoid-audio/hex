@@ -60,6 +60,8 @@ enum ArmTarget {
 pub(super) struct Recorder {
     arm: Option<Arm>,
     touch: Option<Touch>,
+    deferred_scopes: std::collections::VecDeque<DeviceAutomationTakeScope>,
+    deferred_in_flight: Option<u64>,
     serial: u64,
     request: u64,
     plugin_take: Option<(GestureKey, Arm)>,
@@ -77,7 +79,7 @@ enum Phase {
     Retained,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Submission {
     Begin,
     Append,
@@ -409,6 +411,14 @@ impl Recorder {
         let key = client.begin_plugin_recording(origin)?;
         self.plugin_take = Some((key, arm));
         Ok(key)
+    }
+
+    pub(super) fn has_deferred(&self) -> bool {
+        !self.deferred_scopes.is_empty() || self.deferred_in_flight.is_some()
+    }
+
+    pub(super) fn has_deferred_or_busy(&self) -> bool {
+        self.busy() || self.has_deferred()
     }
 
     pub(super) fn owns(&self, target: GestureTarget, key: Option<GestureKey>) -> bool {
@@ -892,6 +902,24 @@ impl EditorView {
         if self.plugin_editor_take_completion(event, completion) {
             return;
         }
+        if self.native_automation_recorder.deferred_in_flight == Some(completion.request_id) {
+            self.native_automation_recorder.deferred_in_flight = None;
+            if completion.progress != Progress::Pending {
+                self.native_automation_recorder.deferred_scopes.pop_front();
+            }
+            if let Progress::Retained(path) = &completion.progress
+                && event.error.is_none()
+            {
+                self.error = Some(
+                    format!(
+                        "automation take retained at {}",
+                        hex_session::service::text::verbatim(path.display())
+                    )
+                    .into(),
+                );
+            }
+            return;
+        }
         let Some(mut touch) = self.native_automation_recorder.touch.take() else {
             return;
         };
@@ -935,6 +963,13 @@ impl EditorView {
             }
             (Submission::Terminal, _) => touch.retain_after_refusal(),
             (Submission::Poll, Progress::Pending) => {}
+            (Submission::Poll, Progress::Deferred) => {
+                self.native_automation_recorder
+                    .deferred_scopes
+                    .push_back(touch.scope);
+                self.status = "device automation captured · commits when recording ends".into();
+                return;
+            }
             (Submission::Poll, Progress::Committed) => {
                 if let Some(arm) = self.native_automation_recorder.arm.as_mut()
                     && arm.generation == touch.scope.stamp.project_generation
@@ -990,6 +1025,13 @@ impl EditorView {
         let Request::DeviceAutomationTake { request_id, .. } = request else {
             return;
         };
+        if self.native_automation_recorder.deferred_in_flight == Some(*request_id) {
+            self.native_automation_recorder.deferred_in_flight = None;
+            if worker_closed {
+                self.native_automation_recorder.deferred_scopes.clear();
+            }
+            return;
+        }
         let Some(touch) = self
             .native_automation_recorder
             .touch
@@ -1013,7 +1055,31 @@ impl EditorView {
 
     pub(super) fn tick_native_automation_recording(&mut self) -> bool {
         let mut changed = self.tick_plugin_editor_recording();
+        self.native_automation_recorder
+            .deferred_scopes
+            .retain(|scope| scope.stamp.project_generation == self.project_generation);
+        let defer_commit = self.midi_editor.recorder.capture_active_on_audio()
+            || self.audio_recorder.capture_active_on_audio();
         let Some(mut touch) = self.native_automation_recorder.touch.take() else {
+            if !defer_commit
+                && self.native_automation_recorder.deferred_in_flight.is_none()
+                && !self.edit_pending()
+                && self.device_panel.gesture.snapshot().is_none()
+                && let Some(&scope) = self.native_automation_recorder.deferred_scopes.front()
+                && let Some(id) = self.native_automation_recorder.request.checked_add(1)
+            {
+                self.native_automation_recorder.request = id;
+                self.native_automation_recorder.deferred_in_flight = Some(id);
+                if self.enqueue(Request::DeviceAutomationTake {
+                    request_id: id,
+                    scope,
+                    action: Action::CommitDeferred,
+                }) {
+                    changed = true;
+                } else {
+                    self.native_automation_recorder.deferred_in_flight = None;
+                }
+            }
             return changed;
         };
         if matches!(touch.phase, Phase::Delivering | Phase::Orphaned) {
@@ -1044,8 +1110,12 @@ impl EditorView {
             touch.phase = Phase::Retained;
             changed = true;
         }
-        let proposal = touch.next_submission().filter(|(kind, _)| {
-            !(*kind == Submission::Poll && self.midi_editor.recorder.capture_active_on_audio())
+        let proposal = touch.next_submission().map(|(kind, action)| {
+            if kind == Submission::Poll && defer_commit {
+                (kind, Action::PollDeferred)
+            } else {
+                (kind, action)
+            }
         });
         let scope = touch.scope;
         self.native_automation_recorder.touch = Some(touch);
@@ -1330,5 +1400,93 @@ mod tests {
             window.remove_window();
         })
         .unwrap();
+    }
+
+    #[gpui::test]
+    fn concurrent_audio_recording_uses_deferred_poll_and_frees_touch_for_next_gesture(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let mut editor_model = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
+        let Created::Track(audio_track) = editor_model
+            .execute(Command::AddTrack {
+                name: "audio".into(),
+            })
+            .unwrap()
+        else {
+            panic!("audio track");
+        };
+        let (_, editor) = crate::editor::rendered_test_fixture::editor_window(
+            cx,
+            editor_model.project().clone(),
+            Arc::default(),
+        );
+        let service = Service::new(48_000, 8, 8_000_000).unwrap();
+        let deadline = crate::test_wait::hang_deadline();
+        let mut event = loop {
+            if let Ok(event) = service.try_event() {
+                break event;
+            }
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::yield_now();
+        };
+        editor.update(cx, |view, _| {
+            view.audio_recorder.set_test_blocks_edits(audio_track, true);
+            assert!(view.audio_recorder.capture_active_on_audio());
+
+            let mut capture = touch();
+            capture.scope.stamp.project_generation = view.project_generation;
+            capture.phase = Phase::Sealing;
+            capture.in_flight = None;
+            let scope = capture.scope;
+            view.native_automation_recorder.touch = Some(capture);
+
+            // While audio capture is active, Sealing must submit PollDeferred (not immediate Poll).
+            assert!(view.tick_native_automation_recording());
+            let (poll_req_id, kind) = view
+                .native_automation_recorder
+                .touch
+                .as_ref()
+                .unwrap()
+                .in_flight
+                .unwrap();
+            assert_eq!(kind, Submission::Poll);
+            let queued = view.pending_requests.back();
+            assert!(
+                queued.is_none()
+                    || matches!(
+                        queued,
+                        Some(Request::DeviceAutomationTake {
+                            action: Action::PollDeferred,
+                            ..
+                        })
+                    ),
+                "concurrent audio recording must defer automation commit via PollDeferred"
+            );
+
+            // Receiving Progress::Deferred frees `touch` so a 2nd automation touch can start
+            // immediately without "finish the current automation touch first".
+            event.device_automation_take_complete = Some(DeviceAutomationTakeCompletion {
+                request_id: poll_req_id,
+                progress: Progress::Deferred,
+            });
+            view.native_automation_take_completion(&event);
+            assert!(
+                !view.native_automation_recorder.busy(),
+                "deferred touch must clear active touch slot"
+            );
+            assert!(view.native_automation_recorder.has_deferred());
+            assert_eq!(
+                view.native_automation_recorder.deferred_scopes.front(),
+                Some(&scope)
+            );
+
+            // Once audio capture ends and pending requests clear, CommitDeferred is submitted.
+            view.audio_recorder
+                .set_test_blocks_edits(audio_track, false);
+            view.worker_requests_pending = 0;
+            view.pending_requests.clear();
+            assert!(view.tick_native_automation_recording());
+            assert!(view.native_automation_recorder.deferred_in_flight.is_some());
+        });
     }
 }

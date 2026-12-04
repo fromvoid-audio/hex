@@ -172,6 +172,11 @@ pub enum DeviceAutomationTakeAction {
     /// Poll without waiting for disk. A sealed matching take commits during
     /// this request through the ordinary Session edit transaction.
     Poll,
+    /// Poll without waiting for disk, queuing a validated commit for later
+    /// adoption while concurrent audio or MIDI recording owns the audio source.
+    PollDeferred,
+    /// Commit the next queued deferred take once concurrent recording finishes.
+    CommitDeferred,
     /// Start a non-adoptable checkpoint of the retained failed writer custody.
     CopyFailed {
         destination: PathBuf,
@@ -223,6 +228,9 @@ pub enum DeviceAutomationTakeProgress {
     Backpressured,
     Sealing,
     Pending,
+    /// The take sealed cleanly and its validated edit is queued until
+    /// concurrent recording ends.
+    Deferred,
     /// The original editor scope ended without a confirmed point or edit.
     Unchanged,
     Committed,
@@ -267,9 +275,18 @@ pub struct DeviceAutomationTakeCompletion {
     pub progress: DeviceAutomationTakeProgress,
 }
 
+const MAX_DEFERRED_AUTOMATION_TAKES: usize = 64;
+
+struct DeferredCommit {
+    scope: DeviceAutomationTakeScope,
+    command: Box<hex_project::Command>,
+    path: PathBuf,
+}
+
 #[derive(Default)]
 pub(super) struct Lane {
     active: Option<Active>,
+    deferred: std::collections::VecDeque<DeferredCommit>,
     // Failed writers own unsynced batches; explicitly interrupted native
     // writers keep their prefix while the caller retains its continuation.
     failed: Option<Failed>,
@@ -337,7 +354,10 @@ pub(super) enum Step {
 
 impl Lane {
     pub(super) fn close_safe(&self) -> bool {
-        self.active.is_none() && self.failed.is_none() && self.copy_destination.is_none()
+        self.active.is_none()
+            && self.deferred.is_empty()
+            && self.failed.is_none()
+            && self.copy_destination.is_none()
     }
     pub(super) fn failed_plugin_identity(&self) -> Option<(DeviceAutomationTakeScope, &Path)> {
         let failed = self.failed.as_ref()?;
@@ -549,6 +569,9 @@ impl Lane {
     ) -> Result<Step, String> {
         use DeviceAutomationTakeProgress as Progress;
         match action {
+            DeviceAutomationTakeAction::CommitDeferred => {
+                return self.commit_deferred(session, current, scope);
+            }
             DeviceAutomationTakeAction::PrepareNativeRecovery => {
                 return self.prepare_native_recovery(scope);
             }
@@ -675,7 +698,8 @@ impl Lane {
                 active.input.inject_next_append_failure()?;
                 Progress::Appended
             }
-            DeviceAutomationTakeAction::CopyFailed { .. }
+            DeviceAutomationTakeAction::CommitDeferred
+            | DeviceAutomationTakeAction::CopyFailed { .. }
             | DeviceAutomationTakeAction::CopyFailedPlugin { .. }
             | DeviceAutomationTakeAction::PollFailedCopy
             | DeviceAutomationTakeAction::InspectFailedPluginCopy
@@ -793,7 +817,7 @@ impl Lane {
                 active.worker.request_interruption_on_control()?;
                 Progress::Sealing
             }
-            DeviceAutomationTakeAction::Poll => {
+            DeviceAutomationTakeAction::Poll | DeviceAutomationTakeAction::PollDeferred => {
                 if active.input.progress().failed {
                     // A failed append has no natural terminal until its
                     // owner closes the input. Preserve its original batches.
@@ -804,13 +828,78 @@ impl Lane {
                 };
                 let source = active.source;
                 self.active = None;
-                return self.resolve(session, document_base, current, scope, source, outcome);
+                let step = self.resolve(session, document_base, current, scope, source, outcome)?;
+                if matches!(action, DeviceAutomationTakeAction::PollDeferred)
+                    && let Step::Commit(command, path) = step
+                {
+                    if self.deferred.len() < MAX_DEFERRED_AUTOMATION_TAKES {
+                        self.deferred.push_back(DeferredCommit {
+                            scope,
+                            command,
+                            path,
+                        });
+                        return Ok(Step::Progress(Progress::Deferred));
+                    }
+                    return Ok(Step::Progress(Progress::Retained(path)));
+                }
+                return Ok(step);
             }
         };
         Ok(Step::Progress(progress))
     }
 
-    pub(super) fn interrupt_if_source_changed(&self, current: AudioSourceContext) {
+    fn commit_deferred(
+        &mut self,
+        session: &Session,
+        current: AudioSourceContext,
+        scope: DeviceAutomationTakeScope,
+    ) -> Result<Step, String> {
+        if self.active.is_some() {
+            return Err("finish the active device automation take first".into());
+        }
+        let Some(front) = self.deferred.front() else {
+            return Ok(Step::Progress(DeviceAutomationTakeProgress::Unchanged));
+        };
+        if front.scope != scope {
+            return Err("deferred device automation take belongs to another gesture".into());
+        }
+        let Some(deferred) = self.deferred.pop_front() else {
+            return Ok(Step::Progress(DeviceAutomationTakeProgress::Unchanged));
+        };
+        let target_valid = current.project_generation == deferred.scope.stamp.project_generation
+            && current.editor_revision >= deferred.scope.stamp.editor_revision
+            && match deferred.scope.target {
+                DeviceCaptureTarget::Native(target) => hex_engine::native_parameter_input_target(
+                    session.project(),
+                    target.device(),
+                    target.target(),
+                )
+                .is_ok(),
+                DeviceCaptureTarget::Vst3(target) => {
+                    hex_storage::automation_draft::DraftTarget::Device {
+                        device: target.device,
+                        target: hex_project::DeviceAutomationTarget::Vst3 {
+                            parameter: target.parameter,
+                        },
+                    }
+                    .vst3_class_in_source(session.project())
+                    .is_ok()
+                }
+                DeviceCaptureTarget::Vst3Group(target) => {
+                    hex_storage::automation_draft::DraftTarget::Vst3Group(target.draft)
+                        .vst3_class_in_source(session.project())
+                        .is_ok()
+                }
+            };
+        if !target_valid {
+            return Ok(Step::Progress(DeviceAutomationTakeProgress::Retained(
+                deferred.path,
+            )));
+        }
+        Ok(Step::Commit(deferred.command, deferred.path))
+    }
+
+    pub(super) fn interrupt_if_source_changed(&mut self, current: AudioSourceContext) {
         if let Some(active) = self
             .active
             .as_ref()
@@ -818,6 +907,8 @@ impl Lane {
         {
             let _ = active.worker.request_interruption_on_control();
         }
+        self.deferred
+            .retain(|entry| entry.scope.stamp.project_generation == current.project_generation);
     }
 
     fn resolve(
