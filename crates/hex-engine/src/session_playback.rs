@@ -467,8 +467,11 @@ pub struct SessionPlayback {
     gain_recording_override: Option<f32>,
     live_gain: gain_recording::LiveGain,
     live_gain_scratch: gain_recording::LiveGain,
+    mixer_recording: gain_recording::LiveMixerState,
+    mixer_recording_scratch: gain_recording::LiveMixerState,
     // Optional control allocation; the callback mutates Copy contents only.
     native_parameter_state: Option<Box<native_parameter_input::State>>,
+    live_native_input: native_parameter_input::InlineTransient,
     compensation: Option<crate::signal_graph::SignalRuntime>,
     device_metering: bool,
     render_work: render_work::Sampler,
@@ -1038,6 +1041,7 @@ fn append_release(
 }
 
 mod gain_recording;
+pub use gain_recording::MixerRecordingControl;
 mod native_parameter_input;
 #[cfg(test)]
 mod return_feed_tests;

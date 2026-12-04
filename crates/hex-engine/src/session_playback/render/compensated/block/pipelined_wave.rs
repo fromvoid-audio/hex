@@ -150,10 +150,11 @@ impl SessionPlayback {
                 .route_scratch
                 .iter()
                 .any(|route| route.audio_release.is_some())
-            || self
-                .native_parameter_state
-                .as_deref()
-                .is_some_and(|state| state.processing.is_some())
+            || native_parameter_input::has_active_processing(
+                &self.native_parameter_state,
+                &self.live_native_input,
+            )
+            || self.mixer_recording_scratch.is_active()
             || self.return_effect_tails.slots().iter().any(Option::is_some)
             || !self.can_block_compensated_route(WAVE_MAX_FRAMES)
         {

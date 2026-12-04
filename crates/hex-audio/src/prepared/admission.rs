@@ -45,26 +45,32 @@ impl PublicationAdmission {
     }
     pub(super) fn reserve_gain(&self) -> bool {
         self.0
-            .compare_exchange(0, GAIN, Ordering::AcqRel, Ordering::Acquire)
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+                (current & (PUBLICATION | NATIVE_EPOCH | GAIN | PARAMETER_INPUT) == 0)
+                    .then_some(current | GAIN)
+            })
             .is_ok()
     }
     pub(super) fn reserve_legacy_gain(&self) -> bool {
-        let current = self.0.load(Ordering::Acquire);
-        current & (GAIN | MIDI | NATIVE_EPOCH | PARAMETER_INPUT) == 0
-            && self
-                .0
-                .compare_exchange(current, current | GAIN, Ordering::AcqRel, Ordering::Acquire)
-                .is_ok()
+        self.0
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+                (current & (GAIN | NATIVE_EPOCH | PARAMETER_INPUT) == 0).then_some(current | GAIN)
+            })
+            .is_ok()
     }
     pub(super) fn recording_active(&self) -> bool {
         self.0.load(Ordering::Acquire) & (GAIN | MIDI | PARAMETER_INPUT) != 0
     }
+    #[allow(dead_code)]
     pub(super) fn midi_active(&self) -> bool {
         self.0.load(Ordering::Acquire) & MIDI != 0
     }
     pub(super) fn reserve_parameter_input(&self) -> bool {
         self.0
-            .compare_exchange(0, PARAMETER_INPUT, Ordering::AcqRel, Ordering::Acquire)
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+                (current & (PUBLICATION | NATIVE_EPOCH | GAIN | PARAMETER_INPUT) == 0)
+                    .then_some(current | PARAMETER_INPUT)
+            })
             .is_ok()
     }
     pub(super) fn parameter_input_finished(&self) {
@@ -72,7 +78,9 @@ impl PublicationAdmission {
     }
     pub(super) fn reserve_midi(&self) -> bool {
         self.0
-            .compare_exchange(0, MIDI, Ordering::AcqRel, Ordering::Acquire)
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+                (current & (PUBLICATION | NATIVE_EPOCH | MIDI) == 0).then_some(current | MIDI)
+            })
             .is_ok()
     }
     pub(super) fn midi_finished(&self) {

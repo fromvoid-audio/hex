@@ -191,6 +191,7 @@ fn gain_fixture() -> (Control, Callback, crate::gain_recording::Target) {
     callback.finish_gain_recording_quantum(true);
     let target = crate::gain_recording::Target {
         track_id: track.value(),
+        control: hex_engine::MixerRecordingControl::Gain,
         project_generation: 0,
         canonical_revision: 1,
         audio_revision: revision,

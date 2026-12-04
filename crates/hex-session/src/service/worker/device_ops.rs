@@ -131,7 +131,8 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
         | Request::QueryDeviceAutomationCloseSafety { .. }
         | Request::PreparePluginEditorClose { .. }
         | Request::RecoverDeviceAutomationTake { .. }
-        | Request::ArmNativeParameterRecording { .. } => automation_ops::handle(ctx, request),
+        | Request::ArmNativeParameterRecording { .. }
+        | Request::SetAutomationRecordTracks { .. } => automation_ops::handle(ctx, request),
 
         Request::ReloadPlugin { .. }
         | Request::TogglePluginEditor { .. }

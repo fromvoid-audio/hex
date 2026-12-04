@@ -232,9 +232,11 @@ fn return_send_control_with_presentation(
                 numeric.set_label(theme::text(label), cx);
             }
         }
+        let live_auto = view.can_record_unarmed_mixer_control(track, target);
         numeric.set_enabled(
-            !view.gain_recorder.blocks_edits()
-                && !view.midi_editor.recorder.blocks_edits()
+            (live_auto
+                || (!view.gain_recorder.blocks_edits()
+                    && !view.midi_editor.recorder.blocks_edits()))
                 && !view.persistence.opening_project
                 && !view.persistence.close_prompt_open,
             cx,

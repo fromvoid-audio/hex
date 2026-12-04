@@ -494,6 +494,13 @@ impl ClaimedAudioCandidateRuntime {
     pub fn native_parameter_input_target(&self) -> Option<crate::NativeParameterInputTarget> {
         self.current_playback()?.native_parameter_input_target()
     }
+    pub fn supports_native_parameter_input(
+        &self,
+        target: crate::NativeParameterInputTarget,
+    ) -> bool {
+        self.current_playback()
+            .is_some_and(|p| p.supports_native_parameter_input(target))
+    }
     pub fn set_native_parameter_input(
         &mut self,
         operation: hex_lattice::NativeTransientOperation,
@@ -501,6 +508,15 @@ impl ClaimedAudioCandidateRuntime {
         self.current_playback_mut()
             .ok_or(crate::Invalid("candidate runtime is not current"))?
             .set_native_parameter_input(operation)
+    }
+    pub fn set_native_parameter_input_for_target(
+        &mut self,
+        target: crate::NativeParameterInputTarget,
+        operation: hex_lattice::NativeTransientOperation,
+    ) -> Result<(), crate::Invalid> {
+        self.current_playback_mut()
+            .ok_or(crate::Invalid("candidate runtime is not current"))?
+            .set_native_parameter_input_for_target(target, operation)
     }
     pub fn invalidate_native_parameter_input(&mut self) {
         if let Some(playback) = self.current_playback_mut() {
@@ -553,6 +569,42 @@ impl ClaimedAudioCandidateRuntime {
     }
     pub fn gain_recording_clock(&self, track: u64) -> Option<(u64, u64, u64)> {
         self.current_playback()?.gain_recording_clock(track)
+    }
+    pub fn mixer_recording_ready(&self, track: u64, control: crate::MixerRecordingControl) -> bool {
+        self.current_playback()
+            .is_some_and(|p| p.mixer_recording_ready(track, control))
+    }
+    pub fn mixer_recording_clock(
+        &self,
+        track: u64,
+        control: crate::MixerRecordingControl,
+    ) -> Option<(u64, u64, u64)> {
+        self.current_playback()?
+            .mixer_recording_clock(track, control)
+    }
+    pub fn set_mixer_recording_override(
+        &mut self,
+        track: u64,
+        control: crate::MixerRecordingControl,
+        value: f32,
+    ) -> Result<(), crate::Invalid> {
+        self.current_playback_mut()
+            .ok_or(crate::Invalid("candidate runtime is not current"))?
+            .set_mixer_recording_override(track, control, value)
+    }
+    pub fn clear_mixer_recording_override(&mut self) -> bool {
+        let Some(playback) = self.current_playback_mut() else {
+            return false;
+        };
+        playback.clear_mixer_recording_override();
+        true
+    }
+    pub fn release_mixer_recording_override(&mut self) -> bool {
+        let Some(playback) = self.current_playback_mut() else {
+            return false;
+        };
+        playback.release_mixer_recording_override();
+        true
     }
     pub fn select_processor_audition(
         &mut self,

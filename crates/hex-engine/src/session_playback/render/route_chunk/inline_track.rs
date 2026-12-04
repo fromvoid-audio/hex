@@ -186,6 +186,9 @@ impl SessionPlayback {
         let capture_id = OutputCaptureId::Track(self.route_scratch[index].id);
         let recording_track =
             self.revision.gain_recording_track() == Some(self.route_scratch[index].id);
+        let mixer_recording_track = self
+            .mixer_recording_scratch
+            .affects_track(self.route_scratch[index].id);
         let recording_override = self.gain_recording_override.filter(|_| recording_track);
         let stateful_effects = self
             .device_chains
@@ -215,7 +218,8 @@ impl SessionPlayback {
         let shared_source = ctx.revision.source_routing().is_shared(index);
         let smoothing = self.track_fader_scratch[index].active()
             && !track.has_gain_automation()
-            && recording_override.is_none();
+            && recording_override.is_none()
+            && !mixer_recording_track;
         let has_source_effects = self.source_effects.has_chain(index);
         let power_off_slot = self.receiver_power_off_slots[index]
             .map(usize::from)
@@ -232,6 +236,7 @@ impl SessionPlayback {
             || mutable_active
             || !track.sends().is_empty()
             || track.has_gain_automation()
+            || mixer_recording_track
             || smoothing
             || self.device_metering;
         let ordered = has_source_effects
@@ -239,12 +244,14 @@ impl SessionPlayback {
             || shared_source
             || live_target
             || smoothing
+            || mixer_recording_track
             || track.requires_ordered_processing();
         let already_mixed = self.device_metering
             && !ordered
             && !stateful_effects
             && track.sends().is_empty()
-            && !track.has_gain_automation();
+            && !track.has_gain_automation()
+            && !mixer_recording_track;
         let release_range = advance_release_range(&self.release_scratch, release_cursor, index);
         let has_current_release = self.release_scratch[release_range.clone()]
             .iter()
@@ -283,6 +290,7 @@ impl SessionPlayback {
                             live_target,
                             shared_source,
                             smoothing,
+                            mixer_recording_track,
                             power_off_slot,
                         },
                         release_range,
@@ -432,8 +440,11 @@ impl SessionPlayback {
             arrangement_loop_pass,
             frame_offset,
         } = ctx.chunk_timing;
-        let raw =
-            flags.has_source_effects || flags.live_target || flags.shared_source || flags.smoothing;
+        let raw = flags.has_source_effects
+            || flags.live_target
+            || flags.shared_source
+            || flags.smoothing
+            || flags.mixer_recording_track;
 
         render_route_source_chunk(
             RouteSourceContext {
@@ -480,9 +491,10 @@ impl SessionPlayback {
         }
         if flags.stateful_effects {
             crate::native_parameter_input::process_range_with_external(
-                self.native_parameter_state
-                    .as_deref_mut()
-                    .and_then(|state| state.processing.as_mut()),
+                native_parameter_input::active_processing_mut(
+                    &mut self.native_parameter_state,
+                    &mut self.live_native_input,
+                ),
                 external,
                 &mut self.device_chains[index],
                 0..track.instrument_position(),
@@ -603,9 +615,10 @@ impl SessionPlayback {
             },
             index,
             generator,
-            self.native_parameter_state
-                .as_deref_mut()
-                .and_then(|state| state.processing.as_mut()),
+            native_parameter_input::active_processing_mut(
+                &mut self.native_parameter_state,
+                &mut self.live_native_input,
+            ),
         )?;
         if let Some(keyboard) = self.computer_keyboard.as_mut().filter(|keyboard| {
             !keyboard.is_source_input() && keyboard.track() == self.route_scratch[index].id
@@ -650,9 +663,10 @@ impl SessionPlayback {
                     generated,
                     ctx.effect_clock,
                     frame_offset,
-                    self.native_parameter_state
-                        .as_deref_mut()
-                        .and_then(|state| state.processing.as_mut()),
+                    native_parameter_input::active_processing_mut(
+                        &mut self.native_parameter_state,
+                        &mut self.live_native_input,
+                    ),
                 )
                 .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
             for (target, source) in render_output.iter_mut().zip(generated) {
@@ -671,9 +685,10 @@ impl SessionPlayback {
                 .ok_or(SessionPlaybackError::UnknownTrack)?;
             let effect_count = chain.len();
             crate::native_parameter_input::process_range_with_external(
-                self.native_parameter_state
-                    .as_deref_mut()
-                    .and_then(|state| state.processing.as_mut()),
+                native_parameter_input::active_processing_mut(
+                    &mut self.native_parameter_state,
+                    &mut self.live_native_input,
+                ),
                 external,
                 chain,
                 track.instrument_position()..effect_count,
@@ -818,9 +833,10 @@ impl SessionPlayback {
         }
         let range = 0..chain.len();
         crate::native_parameter_input::process_range_with_external(
-            self.native_parameter_state
-                .as_deref_mut()
-                .and_then(|state| state.processing.as_mut()),
+            native_parameter_input::active_processing_mut(
+                &mut self.native_parameter_state,
+                &mut self.live_native_input,
+            ),
             external,
             chain,
             range,
@@ -844,5 +860,6 @@ struct OrderedTrackFlags {
     live_target: bool,
     shared_source: bool,
     smoothing: bool,
+    mixer_recording_track: bool,
     power_off_slot: Option<usize>,
 }

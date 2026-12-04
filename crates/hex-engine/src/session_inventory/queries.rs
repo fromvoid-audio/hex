@@ -151,6 +151,18 @@ impl PreparedSessionInventory {
         self.instrument_automation_at(self.armed_instrument_index?, target.device())
     }
 
+    /// Look up any receiving instrument automation program by canonical device ID.
+    pub(crate) fn instrument_automation_for_device(
+        &self,
+        device: DeviceId,
+    ) -> Option<&hex_lattice::PreparedParameterAutomation> {
+        self.mutable_instruments
+            .iter()
+            .filter_map(|entry| entry.automation.as_ref())
+            .find(|program| program.device == device)
+            .map(|program| &program.values)
+    }
+
     pub(crate) fn resource_factory_inline_bytes(&self) -> Result<usize, crate::AudioStorageError> {
         self.mutable_instruments
             .iter()

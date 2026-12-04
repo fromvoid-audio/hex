@@ -91,6 +91,14 @@ impl Playback {
             .as_ref()?
             .native_parameter_input_target()
     }
+    pub fn supports_native_parameter_input(
+        &self,
+        target: crate::NativeParameterInputTarget,
+    ) -> bool {
+        self.session_runtime
+            .as_ref()
+            .is_some_and(|runtime| runtime.supports_native_parameter_input(target))
+    }
     pub fn set_native_parameter_input(
         &mut self,
         operation: hex_lattice::NativeTransientOperation,
@@ -99,6 +107,16 @@ impl Playback {
             .as_mut()
             .ok_or(Invalid("native parameter input requires session playback"))?
             .set_native_parameter_input(operation)
+    }
+    pub fn set_native_parameter_input_for_target(
+        &mut self,
+        target: crate::NativeParameterInputTarget,
+        operation: hex_lattice::NativeTransientOperation,
+    ) -> Result<(), Invalid> {
+        self.session_runtime
+            .as_mut()
+            .ok_or(Invalid("native parameter input requires session playback"))?
+            .set_native_parameter_input_for_target(target, operation)
     }
     pub fn invalidate_native_parameter_input(&mut self) {
         if let Some(runtime) = self.session_runtime.as_mut() {
@@ -147,6 +165,43 @@ impl Playback {
         self.session_runtime
             .as_ref()
             .and_then(|runtime| runtime.gain_recording_clock(track))
+    }
+    /// True when any canonical track's Gain, Balance, or Return Send can record
+    /// callback-timed automation without requiring `ArmGainRecording`.
+    pub fn mixer_recording_ready(&self, track: u64, control: crate::MixerRecordingControl) -> bool {
+        self.session_runtime
+            .as_ref()
+            .is_some_and(|runtime| runtime.mixer_recording_ready(track, control))
+    }
+    pub fn mixer_recording_clock(
+        &self,
+        track: u64,
+        control: crate::MixerRecordingControl,
+    ) -> Option<(u64, u64, u64)> {
+        self.session_runtime
+            .as_ref()
+            .and_then(|runtime| runtime.mixer_recording_clock(track, control))
+    }
+    pub fn set_mixer_recording_override(
+        &mut self,
+        track: u64,
+        control: crate::MixerRecordingControl,
+        value: f32,
+    ) -> Result<(), Invalid> {
+        self.session_runtime
+            .as_mut()
+            .ok_or(Invalid("mixer recording requires session playback"))?
+            .set_mixer_recording_override(track, control, value)
+    }
+    pub fn clear_mixer_recording_override(&mut self) {
+        if let Some(runtime) = self.session_runtime.as_mut() {
+            runtime.clear_mixer_recording_override();
+        }
+    }
+    pub fn release_mixer_recording_override(&mut self) {
+        if let Some(runtime) = self.session_runtime.as_mut() {
+            runtime.release_mixer_recording_override();
+        }
     }
 
     /// Set or smoothly release one transient post-node processor audition on

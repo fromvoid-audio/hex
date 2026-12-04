@@ -553,8 +553,9 @@ impl WorkerAudioSink for NativeAudioSink {
         &mut self,
         context: AudioSourceContext,
         target: hex_session::service::DeviceCaptureTarget,
+        unarmed_native_submission: Option<hex_session::service::ResidentGraphSubmission>,
     ) -> Result<Option<hex_session::service::DeviceAutomationSource>, String> {
-        self.sink_device_automation_source(context, target)
+        self.sink_device_automation_source(context, target, unarmed_native_submission)
     }
 
     fn verified_track_gain_source(

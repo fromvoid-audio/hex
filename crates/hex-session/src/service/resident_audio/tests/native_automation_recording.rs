@@ -529,3 +529,202 @@ fn successive_native_takes_keep_the_arm_and_refusals_keep_the_recovery_file() {
         "include the originals retained after keep-copy"
     );
 }
+
+#[test]
+fn set_automation_record_tracks_enables_unarmed_native_device_take_commit() {
+    use DeviceAutomationTakeAction as Action;
+    use DeviceAutomationTakeProgress as Progress;
+    use hex_lattice_contract::ParameterValue;
+
+    let scratch = Scratch::new();
+    let observed = Arc::new(Observed::default());
+    observed.auto_output_identity.store(7, Ordering::Release);
+    let runtime = hex_engine::MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES;
+    let service = Service::with_audio_sink_and_native_reservation(
+        16,
+        1024,
+        Some(scratch.0.join("recovery.hex-journal")),
+        Box::new(OfflineSink {
+            observed: Arc::clone(&observed),
+            pending: None,
+        }),
+        crate::ResidentNativeReservation {
+            storage: hex_engine::AudioStorageLedgerReservation {
+                data_rows: 512,
+                handle_rows: 64,
+                root_rows: 64,
+                max_retained_bytes: 2 * runtime,
+                max_construction_peak_bytes: 3 * runtime,
+            },
+            max_scan_frames: 1024,
+        },
+    )
+    .unwrap();
+    let receive = || {
+        service
+            .events
+            .recv_timeout(crate::test_wait::HANG_BOUND)
+            .unwrap()
+    };
+    receive();
+    let submit = |request| {
+        service.submit(request).unwrap();
+        receive()
+    };
+
+    let added_armed = submit(Request::Edit(Command::AddTrack {
+        name: "armed".into(),
+    }));
+    let armed_track = added_armed.state.project.tracks()[0].id();
+    let added_unarmed = submit(Request::Edit(Command::AddTrack {
+        name: "unarmed".into(),
+    }));
+    let unarmed_track = added_unarmed.state.project.tracks()[1].id();
+
+    let utility =
+        hex_engine::default_native_device_state(DeviceTypeId::from_static("hex.utility")).unwrap();
+    let with_armed_dev = submit(Request::Edit(Command::InsertDevice {
+        track: armed_track,
+        before: None,
+        state: utility.clone(),
+    }));
+    let armed_device = with_armed_dev
+        .state
+        .project
+        .track(armed_track)
+        .unwrap()
+        .devices()[0]
+        .id();
+    let with_unarmed_dev = submit(Request::Edit(Command::InsertDevice {
+        track: unarmed_track,
+        before: None,
+        state: utility,
+    }));
+    let unarmed_device = with_unarmed_dev
+        .state
+        .project
+        .track(unarmed_track)
+        .unwrap()
+        .devices()[0]
+        .id();
+    let revision = with_unarmed_dev.state.revision;
+    observed
+        .native_capture_playing
+        .store(true, Ordering::Release);
+
+    // Prepare automation record tracks — NO ArmNativeParameterRecording!
+    let prepared = submit(Request::SetAutomationRecordTracks {
+        project_generation: 0,
+        revision,
+        tracks: vec![armed_track],
+    });
+    assert!(prepared.error.is_none(), "{:?}", prepared.error);
+    assert_eq!(*observed.native_parameter_input.lock().unwrap(), None);
+    let audio_revision = observed.publications.lock().unwrap().len() as u64;
+
+    let gain_param = hex_lattice_contract::ParameterId::from_static(1);
+    let armed_target = hex_engine::native_parameter_input_target(
+        &prepared.state.project,
+        armed_device,
+        DeviceAutomationTarget::Parameter(gain_param),
+    )
+    .unwrap();
+    let unarmed_target = hex_engine::native_parameter_input_target(
+        &prepared.state.project,
+        unarmed_device,
+        DeviceAutomationTarget::Parameter(gain_param),
+    )
+    .unwrap();
+
+    let mut request_id = 1_u64;
+    let mut send = |scope, action| {
+        let id = request_id;
+        request_id += 1;
+        let event = submit(Request::DeviceAutomationTake {
+            request_id: id,
+            scope,
+            action,
+        });
+        let progress = event
+            .device_automation_take_complete
+            .as_ref()
+            .unwrap()
+            .progress
+            .clone();
+        (event, progress)
+    };
+
+    // Unarmed track's parameter must still be refused.
+    let unarmed_scope = DeviceAutomationTakeScope {
+        target: unarmed_target.into(),
+        stamp: DraftProvenance {
+            sample_rate: 48_000,
+            output_identity: 7,
+            project_generation: 0,
+            editor_revision: revision,
+            audio_revision,
+            transport_epoch: 3,
+            gesture_serial: 1,
+        },
+    };
+    assert_eq!(send(unarmed_scope, Action::Begin).1, Progress::Refused);
+
+    // Armed track's parameter starts, appends, finishes, and commits without per-parameter arm.
+    let armed_scope = DeviceAutomationTakeScope {
+        target: armed_target.into(),
+        stamp: DraftProvenance {
+            gesture_serial: 2,
+            ..unarmed_scope.stamp
+        },
+    };
+    assert_eq!(send(armed_scope, Action::Begin).1, Progress::Started);
+    let set_op = NativeTransientOperation::Set(NativeTransientValue::Parameter {
+        id: gain_param,
+        value: ParameterValue::Float(1.5),
+    });
+    let app = |frame, op| NativeParameterApplication {
+        identity: armed_target.identity(),
+        operation: op,
+        arrangement_frame: frame,
+        performance_frame: frame,
+        loop_pass: 0,
+        remaining_latency_frames: 0,
+    };
+    assert_eq!(
+        send(
+            armed_scope,
+            Action::Append(Arc::from([(1, app(16, set_op))]))
+        )
+        .1,
+        Progress::Appended
+    );
+    assert_eq!(
+        send(
+            armed_scope,
+            Action::Finish(app(
+                32,
+                NativeTransientOperation::Clear(DeviceAutomationTarget::Parameter(gain_param))
+            ))
+        )
+        .1,
+        Progress::Sealing
+    );
+    let committed = loop {
+        let (event, progress) = send(armed_scope, Action::Poll);
+        match progress {
+            Progress::Pending => std::thread::sleep(std::time::Duration::from_millis(2)),
+            Progress::Committed => break event,
+            other => panic!("unexpected progress: {other:?} ({:?})", event.error),
+        }
+    };
+    assert_eq!(committed.state.revision, revision + 1);
+    let lane = committed
+        .state
+        .project
+        .track(armed_track)
+        .unwrap()
+        .devices()[0]
+        .automation_target(DeviceAutomationTarget::Parameter(gain_param))
+        .unwrap();
+    assert!(!lane.touch.is_empty());
+}

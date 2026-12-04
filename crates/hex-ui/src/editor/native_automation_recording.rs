@@ -701,9 +701,6 @@ impl EditorView {
         value: ParameterValue,
         end: Option<End>,
     ) -> Result<Option<GestureKey>, &'static str> {
-        if self.audio_recorder.blocks_edits() {
-            return Err("finish the audio recording before automation recording");
-        }
         if self.persistence.automation_close_preflight.frozen() {
             return Err("close is pending · automation recording is unavailable");
         }
@@ -714,12 +711,16 @@ impl EditorView {
             return Ok(None);
         };
         let kind = automation_target(parameter);
-        let Some(arm) = self.native_automation_recorder.arm.filter(|arm| {
+        let explicit_arm = self.native_automation_recorder.arm.filter(|arm| {
             arm.target == (ArmTarget::Native { device, kind })
                 && arm.generation == self.project_generation
-        }) else {
+        });
+        let unarmed_eligible = explicit_arm.is_none()
+            && self.automation_record_enabled()
+            && self.device_belongs_to_armed_track(device);
+        if explicit_arm.is_none() && !unarmed_eligible {
             return Ok(None);
-        };
+        }
         let audio = self
             .audio
             .as_ref()
@@ -737,17 +738,16 @@ impl EditorView {
         if self.automation_take_recovery.unresolved() {
             return Err("finish or recover the current automation take first");
         }
-        if self.device_gesture_pending()
-            || self.gain_recorder.blocks_edits()
-            || self.midi_editor.recorder.blocks_edits()
-        {
+        if self.device_gesture_pending() || self.gain_recorder.blocks_edits() {
             return Err("another gesture owns the current source");
         }
         let state = self
             .state
             .as_ref()
             .ok_or("automation source is unavailable")?;
-        if state.revision != arm.revision {
+        if let Some(arm) = explicit_arm
+            && state.revision != arm.revision
+        {
             return Err("automation arm changed · arm this parameter again");
         }
         let input = hex_engine::native_parameter_input_target(&state.project, device, kind)
@@ -759,19 +759,21 @@ impl EditorView {
                     && source.context.editor_revision == state.revision
             })
             .ok_or("automation arm is still applying")?;
-        let applied = self
-            .audio_pub
-            .audible_playback
-            .as_ref()
-            .filter(|candidate| {
-                candidate.audio_revision == source.audio_revision
-                    && candidate.project_generation == self.project_generation
-            })
-            .and_then(|candidate| candidate.observation.as_ref());
-        if applied.and_then(|observation| observation.native_parameter_input_target())
-            != Some(input)
-        {
-            return Err("automation arm is still applying");
+        if explicit_arm.is_some() {
+            let applied = self
+                .audio_pub
+                .audible_playback
+                .as_ref()
+                .filter(|candidate| {
+                    candidate.audio_revision == source.audio_revision
+                        && candidate.project_generation == self.project_generation
+                })
+                .and_then(|candidate| candidate.observation.as_ref());
+            if applied.and_then(|observation| observation.native_parameter_input_target())
+                != Some(input)
+            {
+                return Err("automation arm is still applying");
+            }
         }
         let transport_epoch = status.transport_epoch.load(Acquire);
         if transport_epoch == 0 {
@@ -1042,7 +1044,9 @@ impl EditorView {
             touch.phase = Phase::Retained;
             changed = true;
         }
-        let proposal = touch.next_submission();
+        let proposal = touch.next_submission().filter(|(kind, _)| {
+            !(*kind == Submission::Poll && self.midi_editor.recorder.capture_active_on_audio())
+        });
         let scope = touch.scope;
         self.native_automation_recorder.touch = Some(touch);
         if let Some((kind, action)) = proposal

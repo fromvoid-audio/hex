@@ -4,7 +4,7 @@ pub struct ParameterAutomationBlock<'a> {
     pub(super) program: &'a PreparedParameterAutomation,
     pub(super) clock: Option<&'a dyn NativeInstrumentClock>,
     pub(super) frames: usize,
-    pub(super) input: Option<CanonicalValue>,
+    pub(super) input: Option<(DeviceAutomationTarget, CanonicalValue)>,
     pub(super) external: Option<&'a dyn ExternalParameterAutomation>,
 }
 impl ParameterAutomationBlock<'_> {
@@ -34,8 +34,8 @@ impl ParameterAutomationBlock<'_> {
         if offset >= self.frames {
             return None;
         }
-        if self.program.input_target == Some(target)
-            && let Some(input) = self.input
+        if let Some((input_target, input)) = self.input
+            && input_target == target
         {
             return input.host_gain();
         }
@@ -161,11 +161,10 @@ impl ParameterAutomationBlock<'_> {
         }
     }
     fn clockless_lane_value(&self, index: usize) -> Option<ParameterValue> {
-        if self.program.input_target
-            == Some(DeviceAutomationTarget::Parameter(self.program.ids[index]))
-            && self.input.is_some()
+        if let Some((input_target, input)) = self.input
+            && input_target == DeviceAutomationTarget::Parameter(self.program.ids[index])
         {
-            self.input.and_then(CanonicalValue::provider)
+            input.provider()
         } else {
             None
         }
@@ -178,11 +177,10 @@ impl ParameterAutomationBlock<'_> {
         min_beat: u64,
         max_beat: u64,
     ) -> Option<Option<ParameterValue>> {
-        if self.program.input_target
-            == Some(DeviceAutomationTarget::Parameter(self.program.ids[index]))
-            && self.input.is_some()
+        if let Some((input_target, input)) = self.input
+            && input_target == DeviceAutomationTarget::Parameter(self.program.ids[index])
         {
-            return Some(self.input.and_then(CanonicalValue::provider));
+            return Some(input.provider());
         }
         let lane = self.program.lanes.get(index)?;
         if !lane.touch.is_empty() {
@@ -250,9 +248,7 @@ impl NativeParameterAutomation for ParameterAutomationBlock<'_> {
         if frames > self.frames {
             return false;
         }
-        if let (Some(DeviceAutomationTarget::Parameter(input_id)), Some(input)) =
-            (self.program.input_target, self.input)
-        {
+        if let Some((DeviceAutomationTarget::Parameter(input_id), input)) = self.input {
             let Ok(index) = descriptors.binary_search_by_key(&input_id, |d| d.id) else {
                 return false;
             };
@@ -278,8 +274,8 @@ impl NativeParameterAutomation for ParameterAutomationBlock<'_> {
         if offset >= self.frames {
             return None;
         }
-        if self.program.input_target == Some(DeviceAutomationTarget::Parameter(parameter))
-            && let Some(input) = self.input
+        if let Some((input_target, input)) = self.input
+            && input_target == DeviceAutomationTarget::Parameter(parameter)
         {
             return input.provider();
         }
@@ -293,7 +289,10 @@ impl NativeParameterAutomation for ParameterAutomationBlock<'_> {
             return None;
         }
         let target = DeviceAutomationTarget::Parameter(parameter);
-        if self.program.input_target == Some(target) && self.input.is_some() {
+        if self
+            .input
+            .is_some_and(|(input_target, _)| input_target == target)
+        {
             return None;
         }
         let index = self.program.ids.binary_search(&parameter).ok()?;
@@ -303,7 +302,10 @@ impl NativeParameterAutomation for ParameterAutomationBlock<'_> {
     }
     fn fill_normalized_slice(&self, parameter: ParameterId, output: &mut [Option<f32>]) -> bool {
         let target = DeviceAutomationTarget::Parameter(parameter);
-        if self.program.input_target == Some(target) && self.input.is_some() {
+        if self
+            .input
+            .is_some_and(|(input_target, _)| input_target == target)
+        {
             return false;
         }
         let Ok(index) = self.program.ids.binary_search(&parameter) else {
@@ -409,8 +411,8 @@ impl NativeParameterAutomation for ParameterAutomationBlock<'_> {
             output[valid_len..].fill(None);
         }
         let target = DeviceAutomationTarget::Parameter(parameter);
-        if self.program.input_target == Some(target)
-            && let Some(input) = self.input
+        if let Some((input_target, input)) = self.input
+            && input_target == target
         {
             output[..valid_len].fill(input.provider());
             return Ok(());
@@ -701,11 +703,10 @@ impl NativeParameterAutomation for ParameterAutomationBlock<'_> {
             return Ok(());
         }
         for (index, slot) in output.iter_mut().enumerate() {
-            *slot = if has_input
-                && self.program.input_target
-                    == Some(DeviceAutomationTarget::Parameter(self.program.ids[index]))
+            *slot = if let Some((input_target, input)) = self.input
+                && input_target == DeviceAutomationTarget::Parameter(self.program.ids[index])
             {
-                self.input.and_then(CanonicalValue::provider)
+                input.provider()
             } else {
                 let external = if has_external {
                     self.external_value(

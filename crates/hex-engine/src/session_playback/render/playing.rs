@@ -396,10 +396,11 @@ impl SessionPlayback {
                     && scalar.is_none()
                     && live_audio.is_none()
                     && self.release_scratch.is_empty()
-                    && self
-                        .native_parameter_state
-                        .as_deref()
-                        .is_none_or(|state| state.processing.is_none())
+                    && !native_parameter_input::has_active_processing(
+                        &self.native_parameter_state,
+                        &self.live_native_input,
+                    )
+                    && !self.mixer_recording_scratch.is_active()
                     && self
                         .compensation
                         .as_ref()
@@ -445,10 +446,11 @@ impl SessionPlayback {
                 passthrough.fill(compensated::ResidentRoute::Scalar);
                 if observer.is_none()
                     && scalar.is_none()
-                    && self
-                        .native_parameter_state
-                        .as_deref()
-                        .is_none_or(|state| state.processing.is_none())
+                    && !native_parameter_input::has_active_processing(
+                        &self.native_parameter_state,
+                        &self.live_native_input,
+                    )
+                    && !self.mixer_recording_scratch.is_active()
                     && !self.tail_output_scratch.iter().any(|active| *active)
                     && !self
                         .return_effect_tails
@@ -676,9 +678,10 @@ impl SessionPlayback {
                             index,
                             foreign,
                             observer,
-                            self.native_parameter_state
-                                .as_deref_mut()
-                                .and_then(|state| state.processing.as_mut()),
+                            native_parameter_input::active_processing_mut(
+                                &mut self.native_parameter_state,
+                                &mut self.live_native_input,
+                            ),
                             external,
                         )
                         .map_err(|_| SessionPlaybackError::DeviceRuntime)?;
@@ -705,9 +708,10 @@ impl SessionPlayback {
                             output_offset,
                             foreign,
                             observer,
-                            self.native_parameter_state
-                                .as_deref_mut()
-                                .and_then(|state| state.processing.as_mut()),
+                            native_parameter_input::active_processing_mut(
+                                &mut self.native_parameter_state,
+                                &mut self.live_native_input,
+                            ),
                             external,
                         )
                         .map_err(|_| SessionPlaybackError::DeviceRuntime)?;
@@ -724,9 +728,10 @@ impl SessionPlayback {
                         &mut output[output_offset..chunk_end],
                         output_offset,
                         Some(&main_clock),
-                        self.native_parameter_state
-                            .as_deref_mut()
-                            .and_then(|state| state.processing.as_mut()),
+                        native_parameter_input::active_processing_mut(
+                            &mut self.native_parameter_state,
+                            &mut self.live_native_input,
+                        ),
                         external,
                         observer,
                     )

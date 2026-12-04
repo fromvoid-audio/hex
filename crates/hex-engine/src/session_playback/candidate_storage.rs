@@ -29,7 +29,10 @@ impl SessionPlayback {
             gain_recording_override: _,
             live_gain: _,
             live_gain_scratch: _,
+            mixer_recording: _,
+            mixer_recording_scratch: _,
             native_parameter_state,
+            live_native_input: _,
             compensation,
             device_metering: _,
             render_work: _, // inline scalar timing scratch, charged by size_of::<Self>()

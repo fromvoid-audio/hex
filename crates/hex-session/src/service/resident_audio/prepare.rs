@@ -369,6 +369,7 @@ impl Inputs<'_> {
     ) -> Result<Option<Snapshot>, SessionError> {
         if !(offline.is_none()
             && self.native_parameter_input.is_none()
+            && self.automation_record_tracks.is_empty()
             && self.plugin_effect.is_none()
             && self.device_insert_control.is_none()
             && !self.restoring_plugin_state
@@ -696,9 +697,17 @@ impl Inputs<'_> {
     ) -> Result<PreparedRevision, SessionError> {
         let offline = options.offline;
         let work = resources.compiler_scan_work_on_control(project)?;
+        let external_inputs = if offline.is_none() && !self.automation_record_tracks.is_empty() {
+            hex_engine::armed_track_native_parameter_targets(
+                project,
+                self.automation_record_tracks,
+            )?
+        } else {
+            Vec::new()
+        };
         let prepare = |effects: Option<&hex_engine::AudioCandidateEffects<'_, '_>>| {
             crate::prepare_with_waveforms_using(project, media, transforms, waveforms, || {
-                media.prepare_with_device_resources_and_catalog(
+                media.prepare_with_device_resources_catalog_and_inputs(
                     project,
                     Arc::clone(&table),
                     self.current
@@ -711,6 +720,7 @@ impl Inputs<'_> {
                     file_sources.map(|sources| sources.metadata()),
                     effects,
                     self.native_parameter_input,
+                    &external_inputs,
                 )
             })
         };

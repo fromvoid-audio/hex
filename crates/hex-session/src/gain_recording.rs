@@ -200,6 +200,195 @@ pub fn finish_take(
     Ok(spans)
 }
 
+/// Normalize successful sink receipts for a Balance or Return Send live touch
+/// into a validated, sorted breakpoint list spliced over the existing lane.
+/// Existing points outside the recorded span(s) are preserved, and a rejoin
+/// breakpoint restores the pre-take lane/static value at the release boundary.
+pub fn finish_mixer_take(
+    project: &Project,
+    track: TrackId,
+    target: hex_project::MixerLaneTarget,
+    sample_rate: u32,
+    events: &[AppliedGain],
+    end: GainTakeEnd,
+) -> Result<Vec<hex_project::MixerAutomationPoint>, &'static str> {
+    use hex_project::{
+        AutomationInterpolation, MAX_MIXER_AUTOMATION_POINTS_PER_LANE, MixerAutomationPoint,
+        MixerLaneTarget,
+    };
+    let owner = project
+        .track(track)
+        .ok_or("recorded track no longer exists")?;
+    if sample_rate != project.sample_rate() {
+        return Err("mixer take sample rate changed");
+    }
+    let valid_range = match target {
+        MixerLaneTarget::Balance => -1.0_f32..=1.0_f32,
+        MixerLaneTarget::Send(return_id) => {
+            if !project
+                .return_tracks()
+                .iter()
+                .any(|bus| bus.id() == return_id)
+            {
+                return Err("recorded send return no longer exists");
+            }
+            0.0_f32..=2.0_f32
+        }
+        MixerLaneTarget::Mute => return Err("mute lane does not use continuous mixer capture"),
+    };
+    let existing = match target {
+        MixerLaneTarget::Balance => owner.balance_lane().points(),
+        MixerLaneTarget::Send(return_id) => owner
+            .send_lane(return_id)
+            .map_or(&[][..], hex_project::MixerAutomationLane::points),
+        MixerLaneTarget::Mute => &[],
+    };
+    if events.is_empty() {
+        return Ok(existing.to_vec());
+    }
+    if events.len() > MAX_MIXER_AUTOMATION_POINTS_PER_LANE {
+        return Err("mixer take exceeds its event bound");
+    }
+    let first = events[0];
+    let loop_region = project.loop_region().filter(|region| region.enabled());
+    let position = |delta: u64| -> Result<(u64, u64), &'static str> {
+        advance(first.content_frame, first.loop_pass, delta, loop_region)
+    };
+    let mut previous = None;
+    for event in events {
+        if event.sequence == 0
+            || !event.gain.is_finite()
+            || !valid_range.contains(&event.gain)
+            || event.performance_frame < first.performance_frame
+            || event.performance_frame >= end.performance_frame
+            || previous.is_some_and(|old: AppliedGain| {
+                old.sequence >= event.sequence || old.performance_frame >= event.performance_frame
+            })
+        {
+            return Err("mixer take events are invalid or unordered");
+        }
+        if position(event.performance_frame - first.performance_frame)?
+            != (event.content_frame, event.loop_pass)
+        {
+            return Err("mixer take transport history is discontinuous");
+        }
+        previous = Some(*event);
+    }
+    if position(end.performance_frame - first.performance_frame)?
+        != (end.content_frame, end.loop_pass)
+    {
+        return Err("mixer take release history is discontinuous");
+    }
+    let duration = end.performance_frame - first.performance_frame;
+    let pieces = if let Some(region) = loop_region {
+        if first.content_frame >= region.end() {
+            return Err("mixer take loop origin is invalid");
+        }
+        let initial = region.end() - first.content_frame;
+        if duration <= initial {
+            1
+        } else {
+            let width = region.end() - region.start();
+            1_u64
+                .checked_add((duration - initial - 1) / width + 1)
+                .ok_or("mixer take loop count overflow")?
+        }
+    } else {
+        1
+    };
+    let pieces = usize::try_from(pieces).map_err(|_| "mixer take loop count overflow")?;
+    if pieces > hex_project::MAX_GAIN_TOUCH_SPANS_PER_TRACK {
+        return Err("mixer take exceeds its bounded loop capacity");
+    }
+    let frame_to_beat = |frame| {
+        project
+            .tempo_map()
+            .frame_to_beat(frame)
+            .map_err(|error| error.0)
+    };
+    let static_base = match target {
+        MixerLaneTarget::Balance => owner.balance(),
+        MixerLaneTarget::Send(return_id) => owner
+            .sends()
+            .iter()
+            .find(|send| send.return_track() == return_id)
+            .map_or(0.0, hex_project::SendLevel::gain),
+        MixerLaneTarget::Mute => 0.0,
+    };
+    let eval_at = |points: &[MixerAutomationPoint], beat: hex_project::BeatTime| -> f32 {
+        hex_project::MixerAutomationLane::new(target, points.to_vec())
+            .ok()
+            .and_then(|lane| lane.value_at(beat))
+            .unwrap_or(static_base)
+    };
+    let mut current = existing.to_vec();
+    let mut cursor = first.performance_frame;
+    let mut event_index = 0;
+    let mut held = first.gain;
+    for _ in 0..pieces {
+        let (start_frame, _) = position(cursor - first.performance_frame)?;
+        let until = loop_region.map_or(end.performance_frame - cursor, |region| {
+            (region.end() - start_frame).min(end.performance_frame - cursor)
+        });
+        let finish = cursor
+            .checked_add(until)
+            .ok_or("mixer take frame overflow")?;
+        let end_frame = start_frame
+            .checked_add(until)
+            .ok_or("mixer take frame overflow")?;
+        while event_index < events.len() && events[event_index].performance_frame <= cursor {
+            held = events[event_index].gain;
+            event_index += 1;
+        }
+        let start_beat = frame_to_beat(start_frame)?;
+        let end_beat = frame_to_beat(end_frame)?;
+        let rejoin_value = eval_at(&current, end_beat);
+        let remaining =
+            events[event_index..].partition_point(|event| event.performance_frame < finish);
+        let mut next_points = Vec::with_capacity(current.len() + remaining + 2);
+        for &pt in &current {
+            if pt.beat < start_beat {
+                next_points.push(pt);
+            }
+        }
+        let mut push_dedup = |beat: hex_project::BeatTime, value: f32| {
+            if let Some(last) = next_points.last_mut()
+                && last.beat == beat
+            {
+                last.value = value;
+                return;
+            }
+            next_points.push(MixerAutomationPoint {
+                beat,
+                value,
+                outgoing: AutomationInterpolation::Linear,
+            });
+        };
+        push_dedup(start_beat, held);
+        for event in &events[event_index..event_index + remaining] {
+            let beat = frame_to_beat(start_frame + (event.performance_frame - cursor))?;
+            push_dedup(beat, event.gain);
+            held = event.gain;
+        }
+        event_index += remaining;
+        if end_beat > start_beat {
+            push_dedup(end_beat, rejoin_value);
+        }
+        for &pt in &current {
+            if pt.beat > end_beat {
+                next_points.push(pt);
+            }
+        }
+        if next_points.len() > MAX_MIXER_AUTOMATION_POINTS_PER_LANE {
+            return Err("mixer take exceeds its bounded lane point capacity");
+        }
+        current = next_points;
+        cursor = finish;
+    }
+    hex_project::MixerAutomationLane::new(target, current.clone()).map_err(|error| error.0)?;
+    Ok(current)
+}
+
 fn advance(
     frame: u64,
     pass: u64,
@@ -226,4 +415,136 @@ fn advance(
         .and_then(|n| n.checked_add(remaining / width))
         .ok_or("gain take loop pass exhausted")?;
     Ok((region.start() + remaining % width, pass))
+}
+
+#[cfg(test)]
+mod mixer_take_tests {
+    use super::*;
+    use hex_project::{
+        AutomationInterpolation, BeatTime, Command, Created, Editor, MixerAutomationPoint,
+        MixerLaneTarget,
+    };
+
+    #[test]
+    fn finish_mixer_take_splices_balance_and_send_with_rejoin_and_validation() {
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+        let Created::Track(track) = editor
+            .execute(Command::AddTrack {
+                name: "mixer".into(),
+            })
+            .unwrap()
+        else {
+            panic!("track")
+        };
+        let Created::ReturnTrack(ret) = editor
+            .execute(Command::AddReturnTrack { name: "rev".into() })
+            .unwrap()
+        else {
+            panic!("return")
+        };
+        editor
+            .execute(Command::Balance {
+                track,
+                balance: -0.25,
+            })
+            .unwrap();
+        let b0 = BeatTime::ZERO;
+        let b4 = BeatTime::from_quarters(4).unwrap();
+        editor
+            .execute(Command::SetTrackMixerAutomation {
+                track,
+                target: MixerLaneTarget::Balance,
+                points: vec![
+                    MixerAutomationPoint {
+                        beat: b0,
+                        value: -0.25,
+                        outgoing: AutomationInterpolation::Linear,
+                    },
+                    MixerAutomationPoint {
+                        beat: b4,
+                        value: 0.75,
+                        outgoing: AutomationInterpolation::Linear,
+                    },
+                ],
+            })
+            .unwrap();
+        // Record Balance from 1 beat (24_000 frames at 120 BPM / 48 kHz) to 2 beats (48_000 frames).
+        let events = [
+            AppliedGain {
+                sequence: 1,
+                performance_frame: 24_000,
+                content_frame: 24_000,
+                loop_pass: 0,
+                gain: -0.8,
+            },
+            AppliedGain {
+                sequence: 2,
+                performance_frame: 36_000,
+                content_frame: 36_000,
+                loop_pass: 0,
+                gain: 0.9,
+            },
+        ];
+        let end = GainTakeEnd {
+            performance_frame: 48_000,
+            content_frame: 48_000,
+            loop_pass: 0,
+        };
+        let points = finish_mixer_take(
+            editor.project(),
+            track,
+            MixerLaneTarget::Balance,
+            48_000,
+            &events,
+            end,
+        )
+        .unwrap();
+        assert_eq!(points.len(), 5);
+        assert_eq!(points[0].beat, b0);
+        assert_eq!(points[0].value, -0.25);
+        assert_eq!(points[1].value, -0.8);
+        assert_eq!(points[2].value, 0.9);
+        // Rejoin point at beat 2 restores the pre-take interpolated balance (midpoint of -0.25 and 0.75 = 0.25).
+        assert!((points[3].value - 0.25).abs() < 1e-5, "got {:?}", points[3]);
+        assert_eq!(points[4].beat, b4);
+        assert_eq!(points[4].value, 0.75);
+
+        // Out-of-range Balance rejected.
+        let bad = [AppliedGain {
+            gain: 1.5,
+            ..events[0]
+        }];
+        assert!(
+            finish_mixer_take(
+                editor.project(),
+                track,
+                MixerLaneTarget::Balance,
+                48_000,
+                &bad,
+                end,
+            )
+            .is_err()
+        );
+
+        // Send take within 0..=2 succeeds and rejoins static 0.0 send level.
+        let send_events = [AppliedGain {
+            sequence: 1,
+            performance_frame: 24_000,
+            content_frame: 24_000,
+            loop_pass: 0,
+            gain: 1.25,
+        }];
+        let send_points = finish_mixer_take(
+            editor.project(),
+            track,
+            MixerLaneTarget::Send(ret),
+            48_000,
+            &send_events,
+            end,
+        )
+        .unwrap();
+        assert_eq!(send_points.len(), 2);
+        assert_eq!(send_points[0].value, 1.25);
+        assert_eq!(send_points[1].value, 0.0);
+    }
 }

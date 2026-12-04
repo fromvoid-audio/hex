@@ -79,7 +79,7 @@ pub(super) fn construction_bytes(
             continue;
         };
         let (bytes, temporary) =
-            quote_with_modulation(device, armed_parameter(device, native_input))?;
+            quote_with_modulation(device, armed_parameter(device, native_input), &[])?;
         retained = add_budget(retained, bytes)?;
         peak = peak.max(add_budget(retained, temporary)?);
     }
@@ -88,7 +88,7 @@ pub(super) fn construction_bytes(
 
 #[cfg(test)]
 pub(super) fn quote(device: &hex_project::Device) -> Result<(usize, usize), Invalid> {
-    quote_lanes(device.automation(), None)
+    quote_lanes(device.automation(), None, &[])
 }
 
 fn armed_parameter(
@@ -103,16 +103,46 @@ fn armed_parameter(
         .and_then(|input| input.target().provider_parameter())
 }
 
+fn external_parameters(
+    device: &hex_project::Device,
+    external: &[crate::NativeParameterInputTarget],
+) -> Vec<ParameterId> {
+    let mut ids = Vec::new();
+    for target in external {
+        if target.device() == device.id()
+            && target.device_class() == crate::NativeDeviceClass::Instrument
+            && let Some(id) = target.target().provider_parameter()
+            && !ids.contains(&id)
+        {
+            ids.push(id);
+        }
+    }
+    ids
+}
+
 fn quote_lanes(
     automation: &[hex_project::DeviceAutomation],
     armed: Option<ParameterId>,
+    external: &[ParameterId],
 ) -> Result<(usize, usize), Invalid> {
-    let extra = armed.is_some_and(|id| {
+    let extra_armed = armed.is_some_and(|id| {
         !automation
             .iter()
             .any(|lane| lane.target == DeviceAutomationTarget::Parameter(id))
     });
-    let lanes = add_budget(automation.len(), usize::from(extra))?;
+    let extra_external = external
+        .iter()
+        .filter(|&&id| {
+            armed != Some(id)
+                && !automation
+                    .iter()
+                    .any(|lane| lane.target == DeviceAutomationTarget::Parameter(id))
+        })
+        .count();
+    let lanes = add_budget(
+        automation.len(),
+        add_budget(usize::from(extra_armed), extra_external)?,
+    )?;
     let points = automation
         .iter()
         .filter(|lane| lane.is_reading())
@@ -181,7 +211,7 @@ fn prepare_lanes(
     definition: &dyn NativeDeviceMetadata,
     factory: &dyn PreparedMutableInstrumentRuntime,
 ) -> Result<Option<Program>, Invalid> {
-    prepare_lanes_with_input(device, state, automation, definition, factory, None)
+    prepare_lanes_with_input(device, state, automation, definition, factory, None, &[])
 }
 
 fn prepare_lanes_with_input(
@@ -191,13 +221,14 @@ fn prepare_lanes_with_input(
     definition: &dyn NativeDeviceMetadata,
     factory: &dyn PreparedMutableInstrumentRuntime,
     armed: Option<ParameterId>,
+    external: &[ParameterId],
 ) -> Result<Option<Program>, Invalid> {
     hex_project::validate_device_automation(automation)
         .map_err(|_| Invalid("instrument automation lanes are invalid"))?;
-    if automation.is_empty() && armed.is_none() {
+    if automation.is_empty() && armed.is_none() && external.is_empty() {
         return Ok(None);
     }
-    let (retained, _) = quote_lanes(automation, armed)?;
+    let (retained, _) = quote_lanes(automation, armed, external)?;
     let descriptors = hex_lattice_contract::validated_state_descriptors(definition, state)
         .map_err(|_| Invalid("instrument automation metadata is invalid"))?;
     let grants = factory.parameter_automation_descriptors();
@@ -320,6 +351,26 @@ fn prepare_lanes_with_input(
             .arm_provider_input(descriptor, semantics)
             .map_err(|_| Invalid("instrument live parameter input is unsupported"))?;
     }
+    for &id in external {
+        if armed == Some(id) {
+            continue;
+        }
+        let Some(&descriptor) = descriptors.iter().find(|descriptor| descriptor.id == id) else {
+            continue;
+        };
+        if !grants.contains(&descriptor) {
+            continue;
+        }
+        let Some(semantics) = definition
+            .parameter_semantics_for_state(state, id)
+            .map_err(|_| Invalid("instrument external semantics are invalid"))?
+        else {
+            continue;
+        };
+        values
+            .prepare_external_provider(descriptor, semantics)
+            .map_err(|_| Invalid("instrument live parameter slot is unsupported"))?;
+    }
     if values.storage_bytes().is_none_or(|n| n > retained) {
         return Err(Invalid(
             "instrument automation actual storage exceeds quote",
@@ -338,18 +389,23 @@ pub(super) fn prepare_for_receiver(
     factory: Option<&dyn PreparedMutableInstrumentRuntime>,
     registry: &hex_lattice::NativeInstrumentRegistry<'_>,
     native_input: Option<crate::NativeParameterInputTarget>,
+    external_inputs: &[crate::NativeParameterInputTarget],
     stored_bytes: &mut usize,
 ) -> Result<Option<Program>, Invalid> {
     let (Some(device), Some(factory)) = (track.instrument(), factory) else {
         return Ok(None);
     };
     let armed = armed_parameter(device, native_input);
+    let external = external_parameters(device, external_inputs);
     if !track.receives_source_audio()
-        || device.automation().is_empty() && armed.is_none() && device.modulation().is_empty()
+        || device.automation().is_empty()
+            && armed.is_none()
+            && external.is_empty()
+            && device.modulation().is_empty()
     {
         return Ok(None);
     }
-    let (retained, overlap) = quote_with_modulation(device, armed)?;
+    let (retained, overlap) = quote_with_modulation(device, armed, &external)?;
     add_budget(add_budget(*stored_bytes, retained)?, overlap)?;
     let definition = registry
         .definition(device.state().type_id())
@@ -361,6 +417,7 @@ pub(super) fn prepare_for_receiver(
         definition,
         factory,
         armed,
+        &external,
     )?;
     let automation_ids = program
         .as_ref()
@@ -398,8 +455,9 @@ pub(super) fn prepare_for_receiver(
 fn quote_with_modulation(
     device: &hex_project::Device,
     armed: Option<hex_lattice_contract::ParameterId>,
+    external: &[hex_lattice_contract::ParameterId],
 ) -> Result<(usize, usize), Invalid> {
-    let (retained, overlap) = quote_lanes(device.automation(), armed)?;
+    let (retained, overlap) = quote_lanes(device.automation(), armed, external)?;
     let (modulation, staging) =
         EffectModulation::quote(device).ok_or(Invalid("instrument modulation storage overflow"))?;
     Ok((

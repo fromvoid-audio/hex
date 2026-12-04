@@ -197,6 +197,7 @@ pub(super) fn is_graph_republishing_edit(request: &Request) -> bool {
         | Request::QueryDeviceAutomationCloseSafety { .. }
         | Request::PreparePluginEditorClose { .. }
         | Request::ArmNativeParameterRecording { .. }
+        | Request::SetAutomationRecordTracks { .. }
         | Request::ArmGainRecording { .. }
         | Request::Export(_)
         | Request::ExportRange { .. } => false,

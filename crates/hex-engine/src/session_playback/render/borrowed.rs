@@ -29,6 +29,18 @@ impl SessionPlayback {
                 )
             });
         }
+        self.live_native_input.application = None;
+        self.live_native_input.processing = self
+            .live_native_input
+            .input
+            .filter(|_| self.playing)
+            .map(|input| {
+                crate::native_parameter_input::Processing::new(
+                    input,
+                    self.performance_frame,
+                    self.revision.arrangement().main_latency_frames(),
+                )
+            });
         self.begin_midi_capture_render(output.len());
         if self.revision.resource_scope.is_some()
             && self.revision.resource_scope != sources.map(|s| s.id())
@@ -198,6 +210,7 @@ impl SessionPlayback {
         }
         self.return_fade_scratch = self.return_fade;
         self.live_gain_scratch = self.live_gain;
+        self.mixer_recording_scratch = self.mixer_recording;
         let result = if self.playing {
             self.render_playing(
                 output,
@@ -291,6 +304,7 @@ impl SessionPlayback {
                 .copy_from_slice(&self.track_fader_scratch[..track_count]);
             self.return_fade = self.return_fade_scratch.filter(|fade| fade.fader.active());
             self.live_gain = self.live_gain_scratch;
+            self.mixer_recording = self.mixer_recording_scratch;
             if ordinary_monitor {
                 // Main-only draining never staged these source/tail buffers.
                 std::mem::swap(&mut self.releases, &mut self.release_scratch);
@@ -325,6 +339,11 @@ impl SessionPlayback {
             if let Some(state) = self.native_parameter_state.as_deref_mut() {
                 state.application = state.processing.as_ref().and_then(|input| input.applied);
             }
+            self.live_native_input.application = self
+                .live_native_input
+                .processing
+                .as_ref()
+                .and_then(|input| input.applied);
             self.seal_midi_capture_render();
         }
         result

@@ -265,22 +265,7 @@ impl EditorView {
             self.error = Some("finish the current open action before editing".into());
             return false;
         }
-        if self.native_automation_recorder.busy()
-            && !self
-                .native_automation_recorder
-                .permits_original_editor_window(&request)
-            && !matches!(
-                &request,
-                Request::DeviceAutomationTake { .. }
-                    | Request::StartPluginEditorRecording { .. }
-                    | Request::StopPluginEditorRecording { .. }
-                    | Request::RestartAudio { .. }
-                    | Request::RestartRecovery(_)
-            )
-        {
-            self.error = Some("finish the automation touch before another project action".into());
-            return false;
-        }
+        let own_gain_take = self.pending_gain_take_matches(&request);
         let audio_lifecycle_restore = matches!(
             &request,
             Request::RestoreStoppedPlayback
@@ -299,18 +284,45 @@ impl EditorView {
             }
             _ => audio_lifecycle_restore,
         };
-        if self.midi_editor.recorder.blocks_edits() && !own_midi_request {
+        let concurrent_automation_request = own_gain_take
+            || matches!(
+                &request,
+                Request::DeviceAutomationTake { .. }
+                    | Request::StartPluginEditorRecording { .. }
+                    | Request::StopPluginEditorRecording { .. }
+            );
+        if self.native_automation_recorder.busy()
+            && !self
+                .native_automation_recorder
+                .permits_original_editor_window(&request)
+            && !own_midi_request
+            && !concurrent_automation_request
+            && !audio_lifecycle_restore
+        {
+            self.error = Some("finish the automation touch before another project action".into());
+            return false;
+        }
+        if self.midi_editor.recorder.blocks_edits()
+            && !own_midi_request
+            && !concurrent_automation_request
+        {
             self.error = Some(
                 "finish or explicitly discard the midi take before another project action".into(),
             );
             return false;
         }
-        if self.audio_recorder.blocks_edits() && !audio_lifecycle_restore {
+        if self.audio_recorder.blocks_edits()
+            && !audio_lifecycle_restore
+            && !concurrent_automation_request
+        {
             self.error = Some("finish the audio recording before another project action".into());
             return false;
         }
-        let own_gain_take = self.pending_gain_take_matches(&request);
-        if self.gain_recorder.blocks_edits() && !own_gain_take && !audio_lifecycle_restore {
+        if self.gain_recorder.blocks_edits()
+            && !own_gain_take
+            && !own_midi_request
+            && !audio_lifecycle_restore
+        {
             self.error = Some(if self.gain_recorder.has_retained_take() {
                 "retry or explicitly discard the retained gain take before another project action"
                     .into()

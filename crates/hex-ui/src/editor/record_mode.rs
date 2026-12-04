@@ -62,6 +62,9 @@ pub(super) struct RecordMode {
     /// Prevents repeating the same failed capture-start check on every tick until
     /// arming, transport, revision, or MIDI input state changes.
     blocked_capture_attempt: Option<CaptureAttemptKey>,
+    /// Last armed-track set submitted to the resident worker for unarmed
+    /// native device automation preparation (`project_generation`, sorted tracks).
+    synced_automation_tracks: Option<(u64, Vec<TrackId>)>,
 }
 
 impl RecordMode {
@@ -123,6 +126,7 @@ impl RecordMode {
         if replaced {
             self.normal_record = false;
             self.armed_tracks.clear();
+            self.synced_automation_tracks = None;
         }
         self.blocked_capture_attempt = None;
         self.first_midi = None;
@@ -288,6 +292,44 @@ impl EditorView {
             .reconcile(self.project_generation, project, replaced);
         self.audio_recorder.reconcile_audio_arm(project, replaced);
         self.audio_recorder.set_armed_track(audio);
+        self.sync_automation_record_tracks();
+    }
+
+    pub(super) fn sync_automation_record_tracks(&mut self) {
+        let mut tracks = Vec::new();
+        if self.automation_record_enabled() {
+            tracks.extend(self.record_mode.armed_tracks_for(self.project_generation));
+            if let Some(audio_track) = self.audio_recorder.armed_track_for(self.project_generation)
+            {
+                tracks.push(audio_track);
+            }
+            tracks.sort_unstable();
+            tracks.dedup();
+        }
+        if self.record_mode.synced_automation_tracks.as_ref()
+            == Some(&(self.project_generation, tracks.clone()))
+        {
+            return;
+        }
+        let Some(state) = self.state.as_ref() else {
+            return;
+        };
+        if self.audio_pub.document_audio_mode != hex_session::DocumentAudioMode::Resident
+            || self.native_automation_recorder.busy()
+            || self.device_panel.gesture.snapshot().is_some()
+            || self.midi_editor.recorder.blocks_edits()
+            || self.audio_recorder.blocks_edits()
+            || self.gain_recorder.blocks_edits()
+        {
+            return;
+        }
+        if self.enqueue(hex_session::service::Request::SetAutomationRecordTracks {
+            project_generation: self.project_generation,
+            revision: state.revision,
+            tracks: tracks.clone(),
+        }) {
+            self.record_mode.synced_automation_tracks = Some((self.project_generation, tracks));
+        }
     }
 
     pub(super) fn toggle_track_arm(&mut self, track: TrackId, generation: u64, additive: bool) {
@@ -345,6 +387,7 @@ impl EditorView {
         }
         .into();
         self.error = None;
+        self.sync_automation_record_tracks();
         self.wake_poll();
     }
 
@@ -362,6 +405,7 @@ impl EditorView {
             self.disarm_automation_record_idle_targets();
             self.status = "automation record disabled".into();
         }
+        self.sync_automation_record_tracks();
         self.wake_poll();
     }
 
@@ -390,6 +434,7 @@ impl EditorView {
         self.error = None;
         if self.automation_record_with_record_enabled() {
             self.record_mode.set_automation_record(true);
+            self.sync_automation_record_tracks();
         }
 
         let has_armed = self.mode == EditorMode::Session || self.has_any_armed_track();
@@ -476,8 +521,7 @@ impl EditorView {
             || self.audio_pub.pending_playback.is_some()
             || !self.audio_pub.playback_candidates.is_empty()
             || self.device_panel.gesture.snapshot().is_some()
-            || self.gain_recorder.blocks_edits()
-            || self.native_automation_recorder.busy()
+            || self.gain_recorder.has_retained_take()
             || self.automation_take_recovery.unresolved()
         {
             return false;
@@ -591,6 +635,7 @@ impl EditorView {
     }
 
     pub(super) fn tick_record_mode(&mut self) -> bool {
+        self.sync_automation_record_tracks();
         self.try_begin_normal_record_capture()
     }
 }

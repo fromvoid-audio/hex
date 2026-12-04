@@ -2,6 +2,7 @@ use super::*;
 fn target() -> Target {
     Target {
         track_id: 1,
+        control: hex_engine::MixerRecordingControl::Gain,
         project_generation: 0,
         canonical_revision: 2,
         audio_revision: 3,
@@ -23,7 +24,10 @@ fn clock(frame: u64, delay: u64) -> Clock {
 fn only_written_compensated_samples_ack_values_and_release() {
     let (mut control, mut callback) = channel();
     control.begin(target(), 0.25).unwrap();
-    assert_eq!(callback.prepare(|_| Ok(clock(0, 7))), Some((1, 0.25)));
+    assert_eq!(
+        callback.prepare(|_| Ok(clock(0, 7))),
+        Some((1, hex_engine::MixerRecordingControl::Gain, 0.25))
+    );
     assert!(control.try_receipt().is_none());
     callback.finish_quantum(7, true);
     assert!(control.try_receipt().is_none());
@@ -62,7 +66,10 @@ fn latest_boundary_value_wins_and_unwritten_or_cancelled_takes_never_commit() {
     let (mut control, mut callback) = channel();
     control.begin(target(), 0.1).unwrap();
     control.change(0.8).unwrap();
-    assert_eq!(callback.prepare(|_| Ok(clock(10, 0))), Some((1, 0.8)));
+    assert_eq!(
+        callback.prepare(|_| Ok(clock(10, 0))),
+        Some((1, hex_engine::MixerRecordingControl::Gain, 0.8))
+    );
     assert!(matches!(
         control.try_receipt(),
         Some(Receipt::Superseded { sequence: 1, .. })

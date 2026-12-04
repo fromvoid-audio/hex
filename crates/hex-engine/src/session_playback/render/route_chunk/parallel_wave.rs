@@ -36,10 +36,11 @@ impl SessionPlayback {
         let mut staged_slots = [None; crate::wave_executor::MAX_WAVE_TASKS];
         let tracks = ctx.revision.arrangement().tracks();
         let can_parallel_tracks = !ctx.external_active
-            && self
-                .native_parameter_state
-                .as_deref()
-                .is_none_or(|state| state.processing.is_none())
+            && !native_parameter_input::has_active_processing(
+                &self.native_parameter_state,
+                &self.live_native_input,
+            )
+            && !self.mixer_recording_scratch.is_active()
             && ctx.frame_count <= crate::wave_executor::WAVE_MAX_FRAMES
             && (crate::wave_executor::PARALLEL_WAVE_MIN_TASKS
                 ..=crate::wave_executor::MAX_WAVE_TASKS)

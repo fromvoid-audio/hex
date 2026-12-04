@@ -392,6 +392,7 @@ impl WorkerAudioSink for OfflineSink {
         &mut self,
         context: hex_engine::AudioSourceContext,
         requested: DeviceCaptureTarget,
+        unarmed_native_submission: Option<ResidentGraphSubmission>,
     ) -> Result<Option<DeviceAutomationSource>, String> {
         let publications = self.observed.publications.lock().unwrap();
         if !self.observed.native_capture_playing.load(Ordering::Acquire)
@@ -401,20 +402,31 @@ impl WorkerAudioSink for OfflineSink {
         {
             return Ok(None);
         }
-        Ok(self
+        let audio_revision = publications.len() as u64;
+        let output_identity = 7;
+        let armed_match = self
             .observed
             .native_parameter_input
             .lock()
             .unwrap()
-            .filter(|target| Some(*target) == requested.native())
-            .map(|target| DeviceAutomationSource {
-                target: target.into(),
-                sample_rate: 48_000,
-                output_identity: 7,
-                audio_revision: publications.len() as u64,
-                transport_epoch: 3,
-                section_loop: None,
-            }))
+            .filter(|target| Some(*target) == requested.native());
+        let target = armed_match.or_else(|| {
+            let native = requested.native()?;
+            let expected = ResidentGraphSubmission {
+                context,
+                audio_revision,
+                output_identity,
+            };
+            (unarmed_native_submission == Some(expected)).then_some(native)
+        });
+        Ok(target.map(|target| DeviceAutomationSource {
+            target: target.into(),
+            sample_rate: 48_000,
+            output_identity,
+            audio_revision,
+            transport_epoch: 3,
+            section_loop: None,
+        }))
     }
     fn native_sampler_hold(&self) -> NativeSamplerReservationHold {
         let bytes = self

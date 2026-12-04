@@ -241,6 +241,7 @@ fn shared_contributors_compile_only_the_receiver_and_unbound_tracks_compile_noth
             Some(factory.as_ref()),
             &registry,
             None,
+            &[],
             &mut bytes,
         )
         .unwrap()
@@ -272,6 +273,7 @@ fn shared_contributors_compile_only_the_receiver_and_unbound_tracks_compile_noth
                 Some(factory.as_ref()),
                 &registry,
                 None,
+                &[],
                 &mut bytes
             )
             .unwrap()

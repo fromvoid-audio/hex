@@ -190,6 +190,91 @@ pub fn native_parameter_input_target(
         source_effect_receiver: None,
     })
 }
+/// Collect all automatable native device parameter targets owned by `tracks`
+/// (track effects, receiving native instruments, and post-instrument source
+/// effects) so armed tracks can capture callback-timed live automation without
+/// per-parameter graph re-arming. Capped at `MAX_EXTERNAL_PARAMETER_TARGETS`.
+pub fn armed_track_native_parameter_targets(
+    project: &hex_project::Project,
+    tracks: &[hex_project::TrackId],
+) -> Result<Vec<NativeParameterInputTarget>, Invalid> {
+    if tracks.is_empty() {
+        return Ok(Vec::new());
+    }
+    let effect_registry =
+        hex_devices::native_registry().map_err(|_| Invalid("native effect registry is invalid"))?;
+    let instrument_registry = hex_devices::native_instrument_registry()
+        .map_err(|_| Invalid("native instrument registry is invalid"))?;
+    let mut targets = Vec::new();
+    let mut push_device_params =
+        |device: &hex_project::Device, is_instrument: bool| -> Result<(), Invalid> {
+            if targets.len() >= MAX_EXTERNAL_PARAMETER_TARGETS {
+                return Ok(());
+            }
+            if device.state().type_id() == DeviceTypeId::from_static("hex.vst3") {
+                return Ok(());
+            }
+            let descriptors = if is_instrument {
+                let Some(def) = instrument_registry.definition(device.state().type_id()) else {
+                    return Ok(());
+                };
+                hex_lattice_contract::validated_state_descriptors(def, device.state())
+                    .map_err(|_| Invalid("instrument descriptor metadata is invalid"))?
+            } else {
+                let Some(def) = effect_registry.definition(device.state().type_id()) else {
+                    return Ok(());
+                };
+                hex_lattice_contract::validated_state_descriptors(def, device.state())
+                    .map_err(|_| Invalid("device descriptor metadata is invalid"))?
+            };
+            for descriptor in descriptors {
+                if targets.len() >= MAX_EXTERNAL_PARAMETER_TARGETS {
+                    break;
+                }
+                let kind = DeviceAutomationTarget::Parameter(descriptor.id);
+                if let Ok(resolved) = native_parameter_input_target(project, device.id(), kind)
+                    && !targets.contains(&resolved)
+                {
+                    targets.push(resolved);
+                }
+            }
+            if !is_instrument {
+                for kind in [
+                    DeviceAutomationTarget::HostInputGain,
+                    DeviceAutomationTarget::HostOutputGain,
+                ] {
+                    if targets.len() >= MAX_EXTERNAL_PARAMETER_TARGETS {
+                        break;
+                    }
+                    if let Ok(resolved) = native_parameter_input_target(project, device.id(), kind)
+                        && !targets.contains(&resolved)
+                    {
+                        targets.push(resolved);
+                    }
+                }
+            }
+            Ok(())
+        };
+    for &track_id in tracks {
+        let Some(track) = project.track(track_id) else {
+            continue;
+        };
+        if let Some(source_id) = track.source_id()
+            && let Some(source) = project.native_source(source_id)
+            && source.receiver() == Some(track_id)
+        {
+            push_device_params(source.instrument(), true)?;
+            for effect in source.post_instrument_effects() {
+                push_device_params(effect, false)?;
+            }
+        }
+        for device in track.devices() {
+            push_device_params(device, false)?;
+        }
+    }
+    Ok(targets)
+}
+
 fn effect_device_owners(
     project: &hex_project::Project,
 ) -> impl Iterator<Item = (&hex_project::Device, ProcessorChainOwner)> {

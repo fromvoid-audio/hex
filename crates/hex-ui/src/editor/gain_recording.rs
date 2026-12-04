@@ -42,6 +42,7 @@ pub(super) struct Recorder {
     binding: Option<Binding>,
     sealed: Option<SealedTake>,
     retired: Option<retirement::RetiredCapture>,
+    gesture_target: Option<hex_session::device_gesture::GestureTarget>,
 }
 impl Recorder {
     pub(super) fn discard(&mut self) {
@@ -54,10 +55,17 @@ impl Recorder {
         self.sealed = None;
         self.retired = None;
         self.binding = None;
+        self.gesture_target = None;
         self.cancelled = true;
     }
     pub(super) fn busy(&self) -> bool {
         matches!(self.mode, Mode::Arming | Mode::Touching | Mode::Finishing)
+    }
+    pub(super) fn owns_active_gesture(
+        &self,
+        target: hex_session::device_gesture::GestureTarget,
+    ) -> bool {
+        self.mode == Mode::Touching && self.gesture_target == Some(target)
     }
     pub(super) fn blocks_edits(&self) -> bool {
         self.busy() || self.mode == Mode::Ready || self.has_retained_take()
@@ -188,6 +196,7 @@ impl EditorView {
         }
         let target = Target {
             track_id: track.id().value(),
+            control: hex_engine::MixerRecordingControl::Gain,
             project_generation: self.project_generation,
             canonical_revision: state.revision,
             audio_revision,
@@ -205,6 +214,174 @@ impl EditorView {
                 self.status = "recording gain touch · release to return to read".into();
             }
             Err(reason) => self.error = Some(reason.into()),
+        }
+    }
+
+    pub(super) fn begin_unarmed_mixer_automation_touch(
+        &mut self,
+        gesture: hex_session::device_gesture::GestureTarget,
+        value: hex_lattice_contract::ParameterValue,
+    ) -> Result<Option<hex_session::device_gesture::GestureKey>, &'static str> {
+        use hex_engine::MixerRecordingControl;
+        use hex_session::device_gesture::{GestureKey, GestureTarget};
+        let (track_id, control) = match gesture {
+            GestureTarget::TrackGain { track } => (track, MixerRecordingControl::Gain),
+            GestureTarget::TrackBalance { track } => (track, MixerRecordingControl::Balance),
+            GestureTarget::ReturnSend {
+                track,
+                return_track,
+            } => (track, MixerRecordingControl::Send(return_track.value())),
+            _ => return Ok(None),
+        };
+        if !self.automation_record_enabled() || !self.is_track_armed(track_id) {
+            return Ok(None);
+        }
+        if self.persistence.automation_close_preflight.frozen() {
+            return Err("close is pending · automation recording is unavailable");
+        }
+        if self.gain_recorder.mode != Mode::Idle
+            || self.gain_recorder.has_retained_take()
+            || self.native_automation_recorder.busy()
+        {
+            return Err("finish the current automation touch first");
+        }
+        if self.audio_pub.document_audio_mode != hex_session::DocumentAudioMode::Resident {
+            return Ok(None);
+        }
+        let hex_lattice_contract::ParameterValue::Float(initial) = value else {
+            return Err("mixer automation requires a numeric value");
+        };
+        let Some(state) = self.state.as_ref() else {
+            return Ok(None);
+        };
+        let Some(track) = state.project.track(track_id) else {
+            return Ok(None);
+        };
+        let Some(audio) = self.audio.as_mut() else {
+            return Ok(None);
+        };
+        let Some(status) = audio.control.status() else {
+            return Ok(None);
+        };
+        if !status.playing.load(Acquire)
+            || status.device_fault.load(Acquire)
+            || status.render_fault.load(Acquire)
+            || status.gain_recording_fault.load(Acquire)
+        {
+            return Ok(None);
+        }
+        let Some(source) = status.recording_source().filter(|source| {
+            source.context.project_generation == self.project_generation
+                && source.context.editor_revision == state.revision
+        }) else {
+            return Ok(None);
+        };
+        let transport_epoch = status.transport_epoch.load(Acquire);
+        if transport_epoch == 0 {
+            return Ok(None);
+        }
+        let recording_epoch = match control {
+            MixerRecordingControl::Gain => track
+                .gain_lane()
+                .recording_epoch()
+                .checked_add(1)
+                .ok_or("gain recording epoch exhausted")?,
+            MixerRecordingControl::Balance | MixerRecordingControl::Send(_) => 1,
+        };
+        let serial = self
+            .gain_recorder
+            .serial
+            .checked_add(1)
+            .ok_or("gain recording gesture identity exhausted")?;
+        self.gain_recorder.events.clear();
+        self.gain_recorder.pending_gain = None;
+        if self
+            .gain_recorder
+            .events
+            .try_reserve_exact(hex_audio::gain_recording::MAX_TAKE_EVENTS as usize)
+            .is_err()
+        {
+            return Err("could not reserve mixer automation take events");
+        }
+        let target = Target {
+            track_id: track.id().value(),
+            control,
+            project_generation: self.project_generation,
+            canonical_revision: state.revision,
+            audio_revision: source.audio_revision,
+            recording_epoch,
+            transport_epoch,
+            gesture_serial: serial,
+            sample_rate: state.project.sample_rate(),
+        };
+        audio.control.gain_begin(target, initial)?;
+        self.gain_recorder.serial = serial;
+        self.gain_recorder.track = Some(track_id);
+        self.gain_recorder.generation = self.project_generation;
+        self.gain_recorder.revision = state.revision;
+        self.gain_recorder.audio_revision = Some(source.audio_revision);
+        self.gain_recorder.target = Some(target);
+        self.gain_recorder.gesture_target = Some(gesture);
+        self.gain_recorder.mode = Mode::Touching;
+        self.gain_recorder.cancelled = false;
+        self.status = "recording mixer automation · release to commit".into();
+        Ok(Some(GestureKey {
+            generation: self.project_generation,
+            token: serial,
+        }))
+    }
+
+    pub(super) fn owns_unarmed_mixer_automation(
+        &self,
+        gesture: hex_session::device_gesture::GestureTarget,
+        key: hex_session::device_gesture::GestureKey,
+    ) -> bool {
+        self.gain_recorder.mode == Mode::Touching
+            && self.gain_recorder.gesture_target == Some(gesture)
+            && self.gain_recorder.target.is_some_and(|target| {
+                target.project_generation == key.generation && target.gesture_serial == key.token
+            })
+    }
+
+    pub(super) fn can_record_unarmed_mixer_control(
+        &self,
+        track: TrackId,
+        target: hex_session::device_gesture::GestureTarget,
+    ) -> bool {
+        if self.gain_recorder.owns_active_gesture(target) {
+            return true;
+        }
+        self.automation_record_enabled()
+            && self.is_track_armed(track)
+            && self.audio_pub.document_audio_mode == hex_session::DocumentAudioMode::Resident
+            && !self.gain_recorder.blocks_edits()
+            && !self.native_automation_recorder.busy()
+            && self
+                .audio_status()
+                .is_some_and(|status| status.playing.load(Acquire))
+    }
+
+    pub(super) fn update_unarmed_mixer_automation_touch(
+        &mut self,
+        phase: NumericEventPhase,
+        value: hex_lattice_contract::ParameterValue,
+    ) -> Result<(), &'static str> {
+        match phase {
+            NumericEventPhase::Cancel => {
+                self.cancel_gain_recording();
+                Ok(())
+            }
+            NumericEventPhase::Change | NumericEventPhase::Commit => {
+                let hex_lattice_contract::ParameterValue::Float(val) = value else {
+                    return Err("mixer automation requires a numeric value");
+                };
+                self.change_gain_touch(val);
+                if phase == NumericEventPhase::Commit {
+                    self.end_gain_touch();
+                }
+                Ok(())
+            }
+            NumericEventPhase::Begin => Ok(()),
         }
     }
     fn change_gain_touch(&mut self, gain: f32) {
@@ -269,7 +446,26 @@ impl EditorView {
     }
     pub(super) fn tick_gain_recording(&mut self) -> bool {
         let retired_changed = self.poll_retired_gain_receipts();
-        if self.gain_recorder.mode == Mode::Idle || self.gain_recorder.has_retained_take() {
+        if self.gain_recorder.mode == Mode::Idle {
+            return retired_changed;
+        }
+        if self.gain_recorder.has_retained_take() {
+            let ready_deferred = self
+                .gain_recorder
+                .sealed
+                .as_ref()
+                .is_some_and(|take| take.is_deferred_for_normal_record())
+                && !self.midi_editor.recorder.blocks_edits()
+                && !self.audio_recorder.blocks_edits();
+            if ready_deferred {
+                if let Some(state) = self.state.as_ref()
+                    && let Some(take) = self.gain_recorder.sealed.as_mut()
+                {
+                    take.resume_after_normal_record(self.project_generation, state.revision);
+                }
+                self.retry_gain_take();
+                return true;
+            }
             return retired_changed;
         }
         let Some(state) = self.state.as_ref() else {
@@ -739,6 +935,7 @@ mod tests {
             view.gain_recorder.serial = 7;
             view.gain_recorder.target = Some(Target {
                 track_id: track.value(),
+                control: hex_engine::MixerRecordingControl::Gain,
                 project_generation: view.project_generation,
                 canonical_revision: revision,
                 audio_revision: 1,

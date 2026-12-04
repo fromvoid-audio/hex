@@ -189,10 +189,10 @@ impl SessionPlayback {
             detached,
             detached_sends,
         };
-        let parallel_wave_allowed = self
-            .native_parameter_state
-            .as_deref()
-            .is_none_or(|state| state.processing.is_none())
+        let parallel_wave_allowed = !native_parameter_input::has_active_processing(
+            &self.native_parameter_state,
+            &self.live_native_input,
+        ) && !self.mixer_recording_scratch.is_active()
             && wave.as_deref().is_some_and(|exec| exec.worker_count() > 0);
 
         for wave_index in 0..wave_count {
@@ -349,9 +349,10 @@ impl SessionPlayback {
                 key_buf,
                 foreign,
                 observer,
-                self.native_parameter_state
-                    .as_deref_mut()
-                    .and_then(|state| state.processing.as_mut()),
+                native_parameter_input::active_processing_mut(
+                    &mut self.native_parameter_state,
+                    &mut self.live_native_input,
+                ),
                 external,
             )
             .map_err(|_| SessionPlaybackError::DeviceRuntime)?;

@@ -250,9 +250,6 @@ impl Status {
         if self.constructor_mode.load(Acquire) {
             return Err("gain recording is unavailable for streamed documents");
         }
-        if self.publication_pending.midi_active() {
-            return Err("finish midi recording before gain recording");
-        }
         if self.split_endpoints.load(Acquire) {
             if !self.publication_pending.reserve_gain() {
                 return Err("playback publication or gain recording is pending");

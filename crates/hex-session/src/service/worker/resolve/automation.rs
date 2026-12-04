@@ -19,6 +19,7 @@ impl WorkerLoop {
             pending_sampler_parameter,
             native_automation_take,
             plugin_recording,
+            resident_snapshot,
             ..
         } = core;
         let revision = *revision;
@@ -357,10 +358,24 @@ impl WorkerLoop {
                                     .into(),
                             );
                         }
+                        let unarmed_native_submission = match scope.target {
+                            DeviceCaptureTarget::Native(native) => resident_snapshot
+                                .as_ref()
+                                .filter(|snap| {
+                                    snap.prepared.supports_native_parameter_input(native)
+                                })
+                                .and_then(|snap| snap.submission)
+                                .filter(|sub| sub.context == current),
+                            _ => None,
+                        };
                         let source = events
                             .resident_audio()
                             .ok_or("native automation output unavailable")?
-                            .device_automation_source(current, scope.target)?
+                            .device_automation_source(
+                                current,
+                                scope.target,
+                                unarmed_native_submission,
+                            )?
                             .ok_or("automation target is not available on the playing output")?;
                         let directory = match recovery.as_deref().and_then(Path::parent) {
                             Some(directory) => directory.join("automation-drafts"),
@@ -425,7 +440,7 @@ impl WorkerLoop {
                         let source = events
                             .resident_audio()
                             .ok_or("vst3 recovery output unavailable")?
-                            .device_automation_source(current, scope.target)?;
+                            .device_automation_source(current, scope.target, None)?;
                         let (command, adoption) = plugin_recording::prepare_failed_adoption(
                             plugin_recording,
                             native_automation_take,

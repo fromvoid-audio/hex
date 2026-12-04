@@ -234,6 +234,7 @@ fn recording_callback_with_main_limiter(
     assert!(control.status.gain_recording_ready.load(Acquire));
     let target = Target {
         track_id: track.value(),
+        control: hex_engine::MixerRecordingControl::Gain,
         project_generation: 0,
         canonical_revision: 1,
         audio_revision: revision,

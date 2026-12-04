@@ -223,18 +223,13 @@ impl RuntimeRef<'_> {
             Self::Eligible(p) => p.midi_capture_fault(take_id),
         }
     }
-    pub(super) fn native_parameter_input_target(
+    pub(super) fn supports_native_parameter_input(
         &self,
-    ) -> Option<hex_engine::NativeParameterInputTarget> {
+        target: hex_engine::NativeParameterInputTarget,
+    ) -> bool {
         match self {
-            Self::Legacy(p) => p.native_parameter_input_target(),
-            Self::Eligible(p) => p.native_parameter_input_target(),
-        }
-    }
-    pub(super) fn gain_recording_ready(&self, track: u64) -> bool {
-        match self {
-            Self::Legacy(p) => p.gain_recording_ready(track),
-            Self::Eligible(p) => p.gain_recording_ready(track),
+            Self::Legacy(p) => p.supports_native_parameter_input(target),
+            Self::Eligible(p) => p.supports_native_parameter_input(target),
         }
     }
     pub(super) fn gain_recording_track(&self) -> Option<u64> {
@@ -252,6 +247,16 @@ impl RuntimeRef<'_> {
             Self::Eligible(p) => p.gain_recording_clock(track),
         }
     }
+    pub(super) fn mixer_recording_clock(
+        &self,
+        track: u64,
+        control: hex_engine::MixerRecordingControl,
+    ) -> Option<(u64, u64, u64)> {
+        match self {
+            Self::Legacy(p) => p.mixer_recording_clock(track, control),
+            Self::Eligible(p) => p.mixer_recording_clock(track, control),
+        }
+    }
 }
 impl RuntimeMut<'_> {
     fn read(&self) -> RuntimeRef<'_> {
@@ -260,10 +265,11 @@ impl RuntimeMut<'_> {
             Self::Eligible(p) => RuntimeRef::Eligible(p),
         }
     }
-    pub(super) fn native_parameter_input_target(
+    pub(super) fn supports_native_parameter_input(
         &self,
-    ) -> Option<hex_engine::NativeParameterInputTarget> {
-        self.read().native_parameter_input_target()
+        target: hex_engine::NativeParameterInputTarget,
+    ) -> bool {
+        self.read().supports_native_parameter_input(target)
     }
     pub(super) fn set_native_parameter_input(
         &mut self,
@@ -272,6 +278,16 @@ impl RuntimeMut<'_> {
         match self {
             Self::Legacy(p) => p.set_native_parameter_input(operation),
             Self::Eligible(p) => p.set_native_parameter_input(operation),
+        }
+    }
+    pub(super) fn set_native_parameter_input_for_target(
+        &mut self,
+        target: hex_engine::NativeParameterInputTarget,
+        operation: hex_lattice::NativeTransientOperation,
+    ) -> Result<(), Invalid> {
+        match self {
+            Self::Legacy(p) => p.set_native_parameter_input_for_target(target, operation),
+            Self::Eligible(p) => p.set_native_parameter_input_for_target(target, operation),
         }
     }
     pub(super) fn invalidate_native_parameter_input(&mut self) {
@@ -348,11 +364,12 @@ impl RuntimeMut<'_> {
     pub(super) fn performance_frame(&self) -> u64 {
         self.read().performance_frame()
     }
-    pub(super) fn gain_recording_ready(&self, track: u64) -> bool {
-        self.read().gain_recording_ready(track)
-    }
-    pub(super) fn gain_recording_clock(&self, track: u64) -> Option<(u64, u64, u64)> {
-        self.read().gain_recording_clock(track)
+    pub(super) fn mixer_recording_clock(
+        &self,
+        track: u64,
+        control: hex_engine::MixerRecordingControl,
+    ) -> Option<(u64, u64, u64)> {
+        self.read().mixer_recording_clock(track, control)
     }
     pub(super) fn try_apply_action(
         &mut self,
@@ -485,7 +502,31 @@ impl RuntimeMut<'_> {
             Self::Eligible(p) => p.set_gain_recording_override(track, gain),
         }
     }
+    /// Apply one desired mixer input (Gain, Balance, or Return Send) without
+    /// requiring `ArmGainRecording` or clearing a still-active override.
+    pub(super) fn set_mixer_recording_input(
+        &mut self,
+        input: Option<(u64, hex_engine::MixerRecordingControl, f32)>,
+    ) -> Result<(), Invalid> {
+        match input {
+            Some((track, control, value)) => match self {
+                Self::Legacy(p) => p.set_mixer_recording_override(track, control, value),
+                Self::Eligible(p) => p.set_mixer_recording_override(track, control, value),
+            },
+            None => match self {
+                Self::Legacy(p) => {
+                    p.release_gain_recording_override();
+                    Ok(())
+                }
+                Self::Eligible(p) => p
+                    .release_gain_recording_override()
+                    .then_some(())
+                    .ok_or(Invalid("candidate runtime is not current")),
+            },
+        }
+    }
     /// Apply one desired input without clearing a still-active override.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(super) fn set_gain_recording_input(
         &mut self,
         input: Option<(u64, f32)>,

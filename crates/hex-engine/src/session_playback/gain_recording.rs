@@ -2,6 +2,304 @@
 use super::*;
 use crate::Invalid;
 
+/// Track mixer control eligible for callback-timed live automation recording
+/// without requiring per-track graph re-arming (`ArmGainRecording`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MixerRecordingControl {
+    #[default]
+    Gain,
+    Balance,
+    Send(u64),
+}
+
+impl MixerRecordingControl {
+    pub fn validate_value(self, value: f32) -> Result<(), Invalid> {
+        if !value.is_finite() {
+            return Err(Invalid("mixer recording value must be finite"));
+        }
+        match self {
+            Self::Gain | Self::Send(_) => {
+                if !(0.0..=2.0).contains(&value) {
+                    return Err(Invalid(
+                        "mixer recording gain/send value must be within 0..2",
+                    ));
+                }
+            }
+            Self::Balance => {
+                if !(-1.0..=1.0).contains(&value) {
+                    return Err(Invalid(
+                        "mixer recording balance value must be within -1..1",
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum MixerRampMode {
+    #[default]
+    Read,
+    Touch,
+    Rejoin,
+}
+
+/// Inline Copy live mixer override (Gain, Balance, or Return Send) that works on
+/// any canonical track without per-track `arm_gain_recording` preparation.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct LiveMixerState {
+    track: Option<TrackId>,
+    control: MixerRecordingControl,
+    desired: Option<f32>,
+    mode: MixerRampMode,
+    current: f32,
+    from: f32,
+    target: f32,
+    elapsed: u32,
+    duration: u32,
+}
+
+impl Default for LiveMixerState {
+    fn default() -> Self {
+        Self {
+            track: None,
+            control: MixerRecordingControl::Gain,
+            desired: None,
+            mode: MixerRampMode::Read,
+            current: 0.0,
+            from: 0.0,
+            target: 0.0,
+            elapsed: 0,
+            duration: 1,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) struct LiveMixerValues {
+    pub(super) gain: Option<f32>,
+    pub(super) balance: Option<f32>,
+    pub(super) send: Option<(usize, f32)>,
+    pub(super) extra_send: Option<(usize, f32)>,
+}
+
+impl LiveMixerValues {
+    pub(super) fn has_mix_override(self) -> bool {
+        self.gain.is_some() || self.balance.is_some()
+    }
+}
+
+impl LiveMixerState {
+    pub(super) fn affects_track(&self, track: TrackId) -> bool {
+        self.track == Some(track)
+            && (self.desired.is_some() || !matches!(self.mode, MixerRampMode::Read))
+    }
+
+    pub(super) fn affects_send(
+        &self,
+        track: TrackId,
+        send_index: usize,
+        return_buses: &[crate::track::ReturnBus],
+        track_ref: &crate::Track,
+    ) -> bool {
+        if !self.affects_track(track) {
+            return false;
+        }
+        matches!(self.control, MixerRecordingControl::Send(ret_id) if track_ref.send_index_for_return(return_buses, ret_id) == Some(send_index))
+    }
+
+    pub(super) fn extra_return_send_index(
+        &self,
+        track: TrackId,
+        return_buses: &[crate::track::ReturnBus],
+        track_ref: &crate::Track,
+    ) -> Option<usize> {
+        if !self.affects_track(track) {
+            return None;
+        }
+        let MixerRecordingControl::Send(ret_id) = self.control else {
+            return None;
+        };
+        if track_ref
+            .send_index_for_return(return_buses, ret_id)
+            .is_some()
+        {
+            return None;
+        }
+        return_buses.iter().position(|bus| bus.id.value() == ret_id)
+    }
+
+    pub(super) fn next_extra_send(&mut self, rate: u32) -> f32 {
+        self.advance_value(0.0, 0.0, rate).unwrap_or(0.0)
+    }
+
+    pub(super) fn is_active(&self) -> bool {
+        self.track.is_some()
+            && (self.desired.is_some() || !matches!(self.mode, MixerRampMode::Read))
+    }
+
+    fn retarget(&mut self, target: f32, force: bool, rate: u32) {
+        if force || self.target != target {
+            self.from = self.current;
+            self.target = target;
+            self.elapsed = 0;
+            self.duration = rate.div_ceil(200).max(1);
+        }
+    }
+
+    fn advance_value(&mut self, read: f32, prev_read: f32, rate: u32) -> Option<f32> {
+        if matches!(self.mode, MixerRampMode::Read) && self.desired.is_none() {
+            return None;
+        }
+        match (self.mode, self.desired) {
+            (MixerRampMode::Read, None) => return None,
+            (MixerRampMode::Read, Some(target)) => {
+                self.current = prev_read;
+                self.retarget(target, true, rate);
+                self.mode = MixerRampMode::Touch;
+            }
+            (_, Some(target)) => {
+                self.retarget(target, !matches!(self.mode, MixerRampMode::Touch), rate);
+                self.mode = MixerRampMode::Touch;
+            }
+            (mode, None) => {
+                let changed = !matches!(mode, MixerRampMode::Rejoin) || self.target != read;
+                if changed {
+                    self.retarget(read, !matches!(mode, MixerRampMode::Rejoin), rate);
+                    self.mode = MixerRampMode::Rejoin;
+                }
+            }
+        }
+        self.elapsed = self.elapsed.saturating_add(1).min(self.duration);
+        self.current = if self.elapsed == self.duration {
+            self.target
+        } else {
+            (f64::from(self.from)
+                + (f64::from(self.target) - f64::from(self.from)) * f64::from(self.elapsed)
+                    / f64::from(self.duration)) as f32
+        };
+        if matches!(self.mode, MixerRampMode::Rejoin)
+            && self.elapsed == self.duration
+            && self.current == read
+        {
+            self.mode = MixerRampMode::Read;
+            self.track = None;
+        }
+        Some(self.current)
+    }
+
+    pub(super) fn next_for_track(
+        &mut self,
+        track: &crate::Track,
+        return_buses: &[crate::track::ReturnBus],
+        frame: u64,
+        rate: u32,
+    ) -> LiveMixerValues {
+        let Some(track_id) = track.canonical_track_id() else {
+            return LiveMixerValues::default();
+        };
+        if !self.affects_track(track_id) {
+            return LiveMixerValues::default();
+        }
+        match self.control {
+            MixerRecordingControl::Gain => {
+                let read = track.read_gain_or_base_at(frame);
+                let prev = track.read_gain_or_base_at(frame.saturating_sub(1));
+                LiveMixerValues {
+                    gain: self.advance_value(read, prev, rate),
+                    ..Default::default()
+                }
+            }
+            MixerRecordingControl::Balance => {
+                let read = track.read_balance_or_base_at(frame);
+                let prev = track.read_balance_or_base_at(frame.saturating_sub(1));
+                LiveMixerValues {
+                    balance: self.advance_value(read, prev, rate),
+                    ..Default::default()
+                }
+            }
+            MixerRecordingControl::Send(return_id) => {
+                if let Some(send_index) = track.send_index_for_return(return_buses, return_id) {
+                    let read = track.send_gain_at(send_index, frame);
+                    let prev = track.send_gain_at(send_index, frame.saturating_sub(1));
+                    LiveMixerValues {
+                        send: self
+                            .advance_value(read, prev, rate)
+                            .map(|val| (send_index, val)),
+                        ..Default::default()
+                    }
+                } else if let Some(return_index) = return_buses
+                    .iter()
+                    .position(|bus| bus.id.value() == return_id)
+                {
+                    LiveMixerValues {
+                        extra_send: self
+                            .advance_value(0.0, 0.0, rate)
+                            .map(|val| (return_index, val)),
+                        ..Default::default()
+                    }
+                } else {
+                    *self = Self::default();
+                    LiveMixerValues::default()
+                }
+            }
+        }
+    }
+
+    /// Advance only Gain or Balance overrides (never Send, which advances in
+    /// the send routing loop via `next_send_for_track`).
+    pub(super) fn next_mix_for_track(
+        &mut self,
+        track: &crate::Track,
+        frame: u64,
+        rate: u32,
+    ) -> LiveMixerValues {
+        let Some(track_id) = track.canonical_track_id() else {
+            return LiveMixerValues::default();
+        };
+        if !self.affects_track(track_id) {
+            return LiveMixerValues::default();
+        }
+        match self.control {
+            MixerRecordingControl::Gain => {
+                let read = track.read_gain_or_base_at(frame);
+                let prev = track.read_gain_or_base_at(frame.saturating_sub(1));
+                LiveMixerValues {
+                    gain: self.advance_value(read, prev, rate),
+                    ..Default::default()
+                }
+            }
+            MixerRecordingControl::Balance => {
+                let read = track.read_balance_or_base_at(frame);
+                let prev = track.read_balance_or_base_at(frame.saturating_sub(1));
+                LiveMixerValues {
+                    balance: self.advance_value(read, prev, rate),
+                    ..Default::default()
+                }
+            }
+            MixerRecordingControl::Send(_) => LiveMixerValues::default(),
+        }
+    }
+
+    pub(super) fn next_send_for_track(
+        &mut self,
+        track: &crate::Track,
+        return_buses: &[crate::track::ReturnBus],
+        send_index: usize,
+        frame: u64,
+        rate: u32,
+    ) -> Option<f32> {
+        let track_id = track.canonical_track_id()?;
+        if !self.affects_send(track_id, send_index, return_buses, track) {
+            return None;
+        }
+        let read = track.send_gain_at(send_index, frame);
+        let prev = track.send_gain_at(send_index, frame.saturating_sub(1));
+        self.advance_value(read, prev, rate)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum GainMode {
     Read,
@@ -172,9 +470,116 @@ impl SessionPlayback {
         self.gain_recording_override = None;
         self.live_gain = LiveGain::default();
         self.live_gain_scratch = LiveGain::default();
+        self.clear_mixer_recording_override();
     }
     pub(crate) fn release_gain_recording_override(&mut self) {
         self.gain_recording_override = None;
+        self.release_mixer_recording_override();
+    }
+    /// Unarmed mixer recording readiness (Gain, Balance, or Return Send) on any
+    /// canonical track without requiring `arm_gain_recording`.
+    pub(crate) fn mixer_recording_ready(&self, track: u64, control: MixerRecordingControl) -> bool {
+        self.mixer_recording_clock(track, control).is_some()
+    }
+    pub(crate) fn set_mixer_recording_override(
+        &mut self,
+        track: u64,
+        control: MixerRecordingControl,
+        value: f32,
+    ) -> Result<(), Invalid> {
+        if !self.mixer_recording_ready(track, control) {
+            return Err(Invalid("mixer recording target is unavailable"));
+        }
+        control.validate_value(value)?;
+        // Preserve exact existing armed-gain path when explicitly armed for Gain.
+        if control == MixerRecordingControl::Gain
+            && self
+                .revision
+                .gain_recording_track()
+                .is_some_and(|id| id.value() == track)
+        {
+            self.mixer_recording = LiveMixerState::default();
+            self.mixer_recording_scratch = LiveMixerState::default();
+            return self.set_gain_recording_override(track, value);
+        }
+        let track_id = self
+            .revision
+            .arrangement()
+            .tracks()
+            .iter()
+            .find_map(|t| t.canonical_track_id().filter(|id| id.value() == track))
+            .ok_or(Invalid("mixer recording track no longer exists"))?;
+        if self.mixer_recording.track != Some(track_id) || self.mixer_recording.control != control {
+            self.mixer_recording = LiveMixerState {
+                track: Some(track_id),
+                control,
+                desired: Some(value),
+                ..LiveMixerState::default()
+            };
+        } else {
+            self.mixer_recording.desired = Some(value);
+        }
+        Ok(())
+    }
+    pub(crate) fn clear_mixer_recording_override(&mut self) {
+        self.mixer_recording = LiveMixerState::default();
+        self.mixer_recording_scratch = LiveMixerState::default();
+    }
+    pub(crate) fn release_mixer_recording_override(&mut self) {
+        self.mixer_recording.desired = None;
+    }
+    /// Arrangement content frame, known Main delivery delay, and loop pass for
+    /// any canonical track's Gain, Balance, or Return Send — without requiring
+    /// `arm_gain_recording`.
+    pub(crate) fn mixer_recording_clock(
+        &self,
+        track: u64,
+        control: MixerRecordingControl,
+    ) -> Option<(u64, u64, u64)> {
+        if self.linear_arrangement_export {
+            return None;
+        }
+        let arrangement = self.revision.arrangement();
+        let _compiled_track = arrangement
+            .tracks()
+            .iter()
+            .find(|t| t.canonical_track_id().is_some_and(|id| id.value() == track))?;
+        if let MixerRecordingControl::Send(return_id) = control
+            && !arrangement
+                .return_buses()
+                .iter()
+                .any(|bus| bus.id.value() == return_id)
+        {
+            return None;
+        }
+        let final_arrival = arrangement.main_latency_frames();
+        if let Some(compensation) = &self.compensation {
+            let target = compensation
+                .graph
+                .tracks
+                .iter()
+                .find(|plan| plan.id.is_some_and(|id| id.value() == track))?;
+            let arrival = compensation
+                .graph
+                .plan
+                .nodes()
+                .get(target.fader)?
+                .output_arrival_frames;
+            let delay = final_arrival.checked_sub(arrival)?;
+            let (frame, pass) = if arrival == 0 {
+                (self.arrangement_frame, self.arrangement_loop_pass)
+            } else {
+                let origin = compensation.delays.stamp_at_delay(arrival - 1)?;
+                (origin.arrangement_frame, origin.loop_pass)
+            };
+            Some((frame, u64::from(delay), pass))
+        } else {
+            Some((
+                self.arrangement_frame,
+                u64::from(final_arrival),
+                self.arrangement_loop_pass,
+            ))
+        }
     }
     pub(crate) fn gain_recording_clock(&self, track: u64) -> Option<(u64, u64, u64)> {
         if self.linear_arrangement_export
@@ -427,5 +832,107 @@ mod tests {
         {
             assert!((actual - expected).abs() < 1e-6);
         }
+    }
+
+    #[test]
+    fn unarmed_mixer_override_renders_gain_balance_and_return_send_and_rejoins_smoothly() {
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+        let Created::Imported { track, asset, .. } = editor
+            .execute(Command::ImportPreparedAudioTrack {
+                name: "unarmed-mixer".into(),
+                path: "memory/tone.wav".into(),
+                source_sample_rate: 48_000,
+                source_frames: 4096,
+                playback_frames: 4096,
+                conversion_version: hex_project::IDENTITY_CONVERSION,
+            })
+            .unwrap()
+        else {
+            panic!("import")
+        };
+        let Created::ReturnTrack(ret) = editor
+            .execute(Command::AddReturnTrack { name: "ret".into() })
+            .unwrap()
+        else {
+            panic!("return")
+        };
+        editor.execute(Command::Gain { track, gain: 0.5 }).unwrap();
+        let media = BTreeMap::from([(
+            asset,
+            crate::Audio::new(48_000, vec![[0.5, 0.5]; 4096]).unwrap(),
+        )]);
+        // Ordinary preparation — NO arm_gain_recording!
+        let revision = Arc::new(
+            PreparedRevision::prepare(
+                editor.project(),
+                &media,
+                Arc::new(crate::SineTable::new()),
+                None,
+            )
+            .unwrap(),
+        );
+        let mut runtime = SessionPlayback::new(revision).unwrap();
+        assert!(!runtime.gain_recording_ready(track.value()));
+        assert!(runtime.mixer_recording_ready(track.value(), MixerRecordingControl::Gain));
+        assert!(runtime.mixer_recording_ready(track.value(), MixerRecordingControl::Balance));
+        assert!(
+            runtime.mixer_recording_ready(track.value(), MixerRecordingControl::Send(ret.value()))
+        );
+        assert!(!runtime.mixer_recording_ready(track.value(), MixerRecordingControl::Send(999)));
+
+        runtime.apply(SessionPlaybackCommand::Play).unwrap();
+
+        // 1. Unarmed Gain override ramps to 1.0 (audible output doubles from 0.25 to 0.5).
+        runtime
+            .set_mixer_recording_override(track.value(), MixerRecordingControl::Gain, 1.0)
+            .unwrap();
+        let mut buf = [[0.0_f32; 2]; 256];
+        runtime.render(&mut buf).unwrap();
+        assert!((buf[255][0] - 0.5).abs() < 1e-5, "got {:?}", buf[255]);
+        assert!((buf[255][1] - 0.5).abs() < 1e-5, "got {:?}", buf[255]);
+        runtime.release_mixer_recording_override();
+        runtime.render(&mut buf).unwrap();
+        assert!((buf[255][0] - 0.25).abs() < 1e-5, "rejoin {:?}", buf[255]);
+
+        // 2. Unarmed Balance override pans hard right (+1.0 -> left becomes 0.0, right stays 0.25).
+        runtime
+            .set_mixer_recording_override(track.value(), MixerRecordingControl::Balance, 1.0)
+            .unwrap();
+        runtime.render(&mut buf).unwrap();
+        assert!(buf[255][0].abs() < 1e-5, "hard right L {:?}", buf[255]);
+        assert!(
+            (buf[255][1] - 0.25).abs() < 1e-5,
+            "hard right R {:?}",
+            buf[255]
+        );
+        runtime.release_mixer_recording_override();
+        runtime.render(&mut buf).unwrap();
+        assert!(
+            (buf[255][0] - 0.25).abs() < 1e-5,
+            "balance rejoin {:?}",
+            buf[255]
+        );
+
+        // 3. Unarmed Return Send override adds post-fader send (0.25 * 1.0) onto Main mix (= 0.5).
+        runtime
+            .set_mixer_recording_override(
+                track.value(),
+                MixerRecordingControl::Send(ret.value()),
+                1.0,
+            )
+            .unwrap();
+        runtime.render(&mut buf).unwrap();
+        assert!(
+            (buf[255][0] - 0.5).abs() < 1e-5,
+            "send active {:?}",
+            buf[255]
+        );
+        runtime.release_mixer_recording_override();
+        runtime.render(&mut buf).unwrap();
+        assert!(
+            (buf[255][0] - 0.25).abs() < 1e-5,
+            "send rejoin {:?}",
+            buf[255]
+        );
     }
 }

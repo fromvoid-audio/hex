@@ -53,6 +53,7 @@ impl Session {
     ) -> Result<Inputs<'a>, SessionError> {
         Ok(Inputs {
             native_parameter_input: None,
+            automation_record_tracks: &self.automation_record_tracks,
             plugin_effect: None,
             device_insert_control: None,
             restoring_plugin_state: false,
@@ -89,6 +90,7 @@ impl Session {
     ) -> Result<Snapshot, SessionError> {
         let inputs = Inputs {
             native_parameter_input: None,
+            automation_record_tracks: &self.automation_record_tracks,
             plugin_effect: None,
             device_insert_control: None,
             restoring_plugin_state: false,
@@ -441,6 +443,27 @@ impl Session {
     ) -> Result<Snapshot, SessionError> {
         let inputs = Inputs {
             native_parameter_input: input,
+            stopped_history: true,
+            ..self.resident_seek_inputs(admission, Some(current), None)?
+        };
+        let result = (|| {
+            let mut snapshot = inputs.prepare_for_session(self.project(), self, sink, context)?;
+            inputs.publish(&mut snapshot, self.project(), sink, context)?;
+            Ok(snapshot)
+        })();
+        sink.finish_resident_effect_edit(context, result.is_ok());
+        result
+    }
+
+    pub(in crate::service) fn prepare_resident_automation_record_tracks(
+        &self,
+        context: hex_engine::AudioSourceContext,
+        sink: &mut dyn WorkerAudioSink,
+        admission: sampler_export::Admission<'_>,
+        current: &Snapshot,
+    ) -> Result<Snapshot, SessionError> {
+        let inputs = Inputs {
+            native_parameter_input: current.prepared.native_parameter_input_target(),
             stopped_history: true,
             ..self.resident_seek_inputs(admission, Some(current), None)?
         };

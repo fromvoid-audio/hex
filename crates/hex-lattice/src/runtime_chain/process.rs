@@ -262,7 +262,9 @@ impl NativeRuntimeChain {
             return Ok(false);
         };
         if matching.next().is_some()
-            || entry.automation.input_target() != Some(input.operation.target())
+            || !entry
+                .automation
+                .supports_transient_input(input.operation.target())
         {
             return Err(DeviceContractError::InvalidDescriptor);
         }
@@ -425,7 +427,10 @@ impl NativeRuntimeChain {
                         })
                         .map(|requested| requested.operation);
                     if let Some(operation) = input {
-                        if entry.automation.input_target() != Some(operation.target()) {
+                        if !entry
+                            .automation
+                            .supports_transient_input(operation.target())
+                        {
                             return Err(DeviceContractError::InvalidDescriptor);
                         }
                         if let Some(value) = operation.value() {

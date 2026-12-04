@@ -443,6 +443,67 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
             }
         }
 
+        Request::SetAutomationRecordTracks {
+            project_generation: expected_generation,
+            revision: expected_revision,
+            tracks,
+        } => {
+            if expected_generation != ctx.worker.project_generation
+                || expected_revision != ctx.worker.revision
+            {
+                return ControlFlow::Continue(());
+            }
+            if !ctx.worker.session.set_automation_record_tracks(tracks) {
+                return ControlFlow::Continue(());
+            }
+            if ctx.worker.native_automation_take.busy()
+                || ctx.worker.device_gesture.snapshot().is_some()
+                || !ctx.worker.events.resident_publication_enabled()
+                || ctx.worker.session.audio_mode() != DocumentAudioMode::Resident
+            {
+                return ControlFlow::Continue(());
+            }
+            let Some(current) = ctx.worker.resident_snapshot.as_ref() else {
+                return ControlFlow::Continue(());
+            };
+            let Some(sink) = ctx.worker.events.resident_audio() else {
+                return ControlFlow::Continue(());
+            };
+            let result = ctx
+                .worker
+                .session
+                .prepare_resident_automation_record_tracks(
+                    hex_engine::AudioSourceContext {
+                        project_generation: ctx.worker.project_generation,
+                        editor_revision: ctx.worker.revision,
+                    },
+                    sink,
+                    ctx.worker.export_lane.admission_with_resident_owners(
+                        ctx.worker.compiled.as_ref().map(|(_, prepared)| {
+                            hex_engine::native_device_resources::ControlSamplerSelection {
+                                sources: ctx.worker.current_sources.as_ref(),
+                                prepared: Some(prepared),
+                            }
+                        }),
+                        ctx.worker.resident_seek.as_ref(),
+                        ctx.worker.resident_preview.as_ref(),
+                    ),
+                    current,
+                );
+            match result {
+                Ok(snapshot) => {
+                    ctx.worker.compiled =
+                        Some((ctx.worker.revision, Arc::clone(&snapshot.prepared)));
+                    ctx.worker.resident_snapshot = Some(snapshot);
+                }
+                Err(reason) => {
+                    ctx.outcome.error = Some(hex_storage::text::lowercase_outside_verbatim(
+                        &reason.to_string(),
+                    ));
+                }
+            }
+        }
+
         _ => {
             ctx.outcome.error = Some("unexpected worker dispatch route".into());
         }

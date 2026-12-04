@@ -658,7 +658,7 @@ fn midi_recording_finite_end_and_pending_stop_return_exact_reserved_terminals() 
     }
 }
 #[test]
-fn midi_recording_unknown_source_and_mutual_publication_gain_admission_refuse() {
+fn midi_recording_unknown_source_allows_concurrent_mixer_recording_while_blocking_publication() {
     let (mut control, mut callback, _input, target) = fixture(48_000);
     control
         .midi_recording
@@ -685,6 +685,7 @@ fn midi_recording_unknown_source_and_mutual_publication_gain_admission_refuse() 
     control.midi_recording.begin(next).unwrap();
     let gain = crate::gain_recording::Target {
         track_id: target.capture.track.value(),
+        control: hex_engine::MixerRecordingControl::Gain,
         project_generation: 7,
         canonical_revision: 11,
         audio_revision: target.audio_revision,
@@ -693,13 +694,20 @@ fn midi_recording_unknown_source_and_mutual_publication_gain_admission_refuse() 
         gesture_serial: 1,
         sample_rate: 48_000,
     };
-    assert!(control.gain_recording.begin(gain, 1.0).is_err());
+    assert!(control.gain_recording.begin(gain, 1.0).is_ok());
     let graph = Playback::new(hex_engine::Project::new(48_000, vec![]).unwrap());
     assert!(control.publish(graph).is_err());
     control.midi_recording.cancel();
     assert!(deliver(&mut callback, &mut [[0.0; 2]; 8], 2));
     receipts(&mut control);
-    assert!(control.gain_recording.begin(gain, 1.0).is_ok());
+    // Publication remains blocked until the concurrent mixer take also ends.
+    let graph = Playback::new(hex_engine::Project::new(48_000, vec![]).unwrap());
+    assert!(control.publish(graph).is_err());
+    control.gain_recording.cancel().unwrap();
+    assert!(deliver(&mut callback, &mut [[0.0; 2]; 8], 2));
+    while control.gain_recording.try_receipt().is_some() {}
+    let graph = Playback::new(hex_engine::Project::new(48_000, vec![]).unwrap());
+    assert!(control.publish(graph).is_ok());
 }
 
 #[test]
@@ -1684,4 +1692,195 @@ fn rolling_60s_ram_recorder_isolates_selected_track_without_altering_mix_at_zero
     assert!(deliver(&mut callback, &mut [[0.0_f32; 2]; 16], 2));
     control.rolling_recorder.reclaim();
     assert!(!control.rolling_recorder.is_active());
+}
+
+#[test]
+fn concurrent_midi_and_unarmed_mixer_plus_native_parameter_capture_make_zero_callback_allocations()
+{
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+    let Created::Track(track) = editor
+        .execute(Command::AddTrack {
+            name: "synth".into(),
+        })
+        .unwrap()
+    else {
+        panic!("track")
+    };
+    let fm4 = hex_engine::default_native_device_state_for_class(
+        hex_engine::NativeDeviceClass::Instrument,
+        hex_engine::DeviceTypeId::from_static("hex.instrument.fm4"),
+    )
+    .unwrap();
+    let Created::Device(instrument) = editor
+        .execute(Command::InsertInstrument { track, state: fm4 })
+        .unwrap()
+    else {
+        panic!("instrument")
+    };
+    let utility = hex_engine::default_native_device_state_for_class(
+        hex_engine::NativeDeviceClass::Effect,
+        hex_engine::DeviceTypeId::from_static("hex.utility"),
+    )
+    .unwrap();
+    let Created::Device(effect) = editor
+        .execute(Command::InsertDevice {
+            track,
+            before: None,
+            state: utility,
+        })
+        .unwrap()
+    else {
+        panic!("utility")
+    };
+    let prepared = Arc::new(
+        PreparedRevision::prepare_with_armed_automation_tracks(
+            editor.project(),
+            &BTreeMap::new(),
+            Arc::new(hex_engine::SineTable::new()),
+            None,
+            &hex_engine::audio_transform::AudioTransformPreparation::default(),
+            &[track],
+        )
+        .unwrap(),
+    );
+    let (mut control, mut callback) = prepared::channel(48_000).unwrap();
+    control
+        .configure_device_resource_publication_on_control(
+            hex_engine::AudioStorageLedgerReservation {
+                data_rows: 512,
+                handle_rows: 256,
+                root_rows: 128,
+                max_retained_bytes: 32_000_000,
+                max_construction_peak_bytes: 32_000_000,
+            },
+        )
+        .unwrap();
+    let input = Arc::new(
+        control
+            .new_computer_keyboard_input_on_control()
+            .unwrap()
+            .with_recording_support()
+            .unwrap(),
+    );
+    let mut playback = Playback::try_from_prepared_with_session(prepared).unwrap();
+    playback
+        .prepare_computer_keyboard(editor.project(), track, Arc::clone(&input))
+        .unwrap();
+    let context = hex_engine::AudioSourceContext {
+        project_generation: 3,
+        editor_revision: 5,
+    };
+    let audio_revision = control
+        .publish_with_admission_and_source_on_control(
+            playback,
+            prepared::PublicationPolicy::InheritRuntime,
+            context,
+            |_| Ok::<_, ()>(()),
+        )
+        .unwrap();
+    control.command(hex_engine::PlaybackCommand::Play).unwrap();
+    assert!(deliver(&mut callback, &mut [[0.0; 2]; 16], 2));
+    let source = control.status.recording_source().unwrap();
+    assert_eq!(source.audio_revision, audio_revision);
+    let transport_epoch = control.status.transport_epoch.load(Acquire);
+
+    // Begin MIDI recording on the armed synth track.
+    let midi_target = Target {
+        capture: hex_engine::midi_capture::MidiCaptureBinding {
+            take_id: 1,
+            track,
+            device: instrument,
+            sample_rate: 48_000,
+            output_epoch: input.output_epoch_on_control().unwrap(),
+            keys: input.begin_ordered_keys_on_control().unwrap(),
+            hardware: None,
+            first_frame: 0,
+            end_frame: 48_000,
+            loop_region: None,
+            route: hex_engine::midi_capture::MidiCaptureRoute::Arrangement,
+        },
+        project_generation: context.project_generation,
+        canonical_revision: context.editor_revision,
+        audio_revision,
+        transport_epoch,
+        output_identity: source.output_identity,
+    };
+    control.midi_recording.begin(midi_target).unwrap();
+
+    // 1. Concurrent unarmed mixer (Balance) capture while MIDI is recording!
+    let mixer_target = crate::gain_recording::Target {
+        track_id: track.value(),
+        control: hex_engine::MixerRecordingControl::Balance,
+        project_generation: context.project_generation,
+        canonical_revision: context.editor_revision,
+        audio_revision,
+        recording_epoch: 1,
+        transport_epoch,
+        gesture_serial: 1,
+        sample_rate: 48_000,
+    };
+    control.gain_recording.begin(mixer_target, -0.5).unwrap();
+    input.set_key(0, Some((60, 100, 1))).unwrap();
+    assert!(deliver(&mut callback, &mut [[0.0; 2]; 16], 2));
+    assert!(matches!(
+        control.gain_recording.try_receipt(),
+        Some(crate::gain_recording::Receipt::Applied { gain, .. }) if (gain - (-0.5)).abs() < 1e-6
+    ));
+    control.gain_recording.release().unwrap();
+    for _ in 0..18 {
+        assert!(deliver(&mut callback, &mut [[0.0; 2]; 16], 2));
+    }
+    assert!(matches!(
+        control.gain_recording.try_receipt(),
+        Some(crate::gain_recording::Receipt::Finished { .. })
+    ));
+
+    // 2. Concurrent unarmed native device parameter capture while the SAME MIDI take continues!
+    let gain_param = hex_lattice_contract::ParameterId::from_static(1);
+    let param_target = hex_engine::native_parameter_input_target(
+        editor.project(),
+        effect,
+        hex_lattice_contract::DeviceAutomationTarget::Parameter(gain_param),
+    )
+    .unwrap();
+    let native_target = crate::native_parameter_input::Target {
+        source,
+        input: param_target,
+        transport_epoch,
+        gesture_serial: 2,
+    };
+    control
+        .native_parameter_input
+        .begin(
+            native_target,
+            hex_engine::NativeTransientValue::Parameter {
+                id: gain_param,
+                value: hex_lattice_contract::ParameterValue::Float(1.5),
+            },
+        )
+        .unwrap();
+    assert!(deliver(&mut callback, &mut [[0.0; 2]; 16], 2));
+    assert!(matches!(
+        control.native_parameter_input.try_receipt(),
+        Some(crate::native_parameter_input::Receipt::Applied { .. })
+    ));
+    control.native_parameter_input.release().unwrap();
+    assert!(deliver(&mut callback, &mut [[0.0; 2]; 16], 2));
+    assert!(matches!(
+        control.native_parameter_input.try_receipt(),
+        Some(crate::native_parameter_input::Receipt::Finished { .. })
+    ));
+
+    // Finish MIDI recording and confirm MIDI note delivery succeeded alongside both automation takes.
+    input.set_key(0, None).unwrap();
+    assert!(deliver(&mut callback, &mut [[0.0; 2]; 16], 2));
+    control.midi_recording.finish();
+    assert!(deliver(&mut callback, &mut [[0.0; 2]; 16], 2));
+    let midi_receipts = receipts(&mut control);
+    assert!(
+        midi_receipts
+            .iter()
+            .any(|r| matches!(r, Receipt::Finished { .. })),
+        "expected MIDI finish receipt: {midi_receipts:?}"
+    );
 }
