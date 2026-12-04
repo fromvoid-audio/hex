@@ -1381,7 +1381,7 @@ impl Walk<'_> {
         }
     }
 
-    fn is_protected_subdir(path: &Path, name: &std::ffi::OsStr, media_children: &[&str]) -> bool {
+    fn is_protected_subdir(name: &std::ffi::OsStr, media_children: &[&str]) -> bool {
         const BUNDLE_EXTENSIONS: &[&str] = &[
             "musiclibrary",
             "photoslibrary",
@@ -1397,7 +1397,7 @@ impl Walk<'_> {
             "dsym",
             "xcarchive",
         ];
-        path.extension().is_some_and(|ext| {
+        Path::new(name).extension().is_some_and(|ext| {
             BUNDLE_EXTENSIONS
                 .iter()
                 .any(|kind| ext.eq_ignore_ascii_case(kind))
@@ -1503,21 +1503,27 @@ impl Walk<'_> {
             if is_hidden(&file_name) {
                 continue;
             }
-            let path = directory.join(&file_name);
             let kind = match item.kind(&items) {
                 Ok(kind) => kind,
                 Err(error) => {
-                    self.report(&path, error, depth + 1);
+                    self.report(&directory.join(&file_name), error, depth + 1);
                     continue;
                 }
             };
-            if kind == directory::Kind::Directory {
-                if Self::is_protected_subdir(&path, &file_name, media_children) {
-                    continue;
+            match kind {
+                directory::Kind::Directory
+                    if !Self::is_protected_subdir(&file_name, media_children) =>
+                {
+                    self.visit(
+                        &directory.join(&file_name),
+                        depth + 1,
+                        VisitSource::Child(&item, &items),
+                    );
                 }
-                self.visit(&path, depth + 1, VisitSource::Child(&item, &items));
-            } else if kind == directory::Kind::File && is_wav(path.extension()) {
-                self.add_sample(path, file_name, &item, &items);
+                directory::Kind::File if is_wav(Path::new(&file_name).extension()) => {
+                    self.add_sample(directory.join(&file_name), file_name, &item, &items);
+                }
+                _ => {}
             }
         }
     }
