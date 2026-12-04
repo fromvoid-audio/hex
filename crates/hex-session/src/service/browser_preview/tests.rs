@@ -431,6 +431,10 @@ fn browser_preview_refuses_excess_source_and_converted_frames() {
             .unwrap_err()
             .contains("output frames")
     );
+    assert!(matches!(
+        PreviewWindowSource::open(&path, 192_000, &RUNNING),
+        Err(PreviewFailure::OutputFrameLimit)
+    ));
     // The unconverted waveform applies the same converted-length refusal.
     assert!(
         waveform(&path, 192_000)
