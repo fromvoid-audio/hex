@@ -298,26 +298,37 @@ fn with_usages(project: &Project, mut missing: Vec<MissingMedia>) -> Vec<Missing
 
 /// Compares a candidate's WAV header with the saved asset metadata.
 pub fn check_candidate(missing: &MissingMedia, path: &Path) -> CandidateFit {
+    match_candidate_header(missing, read_candidate_header(path))
+}
+
+fn read_candidate_header(path: &Path) -> Result<(u32, u64), CandidateFit> {
     match std::fs::metadata(path) {
         Ok(metadata) if metadata.is_file() => {}
-        Ok(_) => return CandidateFit::Unusable("not a regular file".into()),
-        Err(error) => return CandidateFit::Unusable(error.to_string()),
+        Ok(_) => return Err(CandidateFit::Unusable("not a regular file".into())),
+        Err(error) => return Err(CandidateFit::Unusable(error.to_string())),
     }
-    let reader = match hex_media::WavFrameReader::open(path, CANDIDATE_LIMITS) {
-        Ok(reader) => reader,
-        Err(error) => return CandidateFit::Unverified(error.to_string()),
+    let reader = hex_media::WavFrameReader::open(path, CANDIDATE_LIMITS)
+        .map_err(|error| CandidateFit::Unverified(error.to_string()))?;
+    Ok((reader.sample_rate(), reader.source_frames()))
+}
+
+fn match_candidate_header(
+    missing: &MissingMedia,
+    header: Result<(u32, u64), CandidateFit>,
+) -> CandidateFit {
+    let (rate, frames) = match header {
+        Ok(header) => header,
+        Err(fit) => return fit,
     };
-    if reader.sample_rate() != missing.source_sample_rate {
+    if rate != missing.source_sample_rate {
         return CandidateFit::Mismatch(format!(
-            "sample rate {} hz, expected {} hz",
-            reader.sample_rate(),
+            "sample rate {rate} hz, expected {} hz",
             missing.source_sample_rate
         ));
     }
-    if reader.source_frames() != missing.source_frames {
+    if frames != missing.source_frames {
         return CandidateFit::Mismatch(format!(
-            "length {} frames, expected {} frames",
-            reader.source_frames(),
+            "length {frames} frames, expected {} frames",
             missing.source_frames
         ));
     }
@@ -514,10 +525,16 @@ pub fn search_folders(
                 continue;
             };
             let path = entry.path();
+            let mut observed = None;
             for item in items {
+                if cancel.load(Ordering::Relaxed) {
+                    outcome.stopped = Some(SearchStop::Cancelled);
+                    return outcome;
+                }
                 let list = outcome.candidates.entry(item.asset).or_default();
                 if list.len() < limits.max_candidates {
-                    list.push((path.clone(), check_candidate(item, &path)));
+                    let header = observed.get_or_insert_with(|| read_candidate_header(&path));
+                    list.push((path.clone(), match_candidate_header(item, header.clone())));
                 } else {
                     outcome.truncated_candidates.insert(item.asset);
                 }
