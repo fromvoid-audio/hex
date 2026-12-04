@@ -471,11 +471,9 @@ impl EditorView {
     pub(in crate::editor) fn test_replace_sample_catalog(
         &mut self,
         catalog: hex_library::catalog::SampleCatalog,
-    ) -> bool {
-        let settled = !self.browser.samples.history_loading();
+    ) {
         self.browser.samples.loaded = true;
         self.browser.samples.replace(catalog);
-        settled
     }
 
     pub(super) fn browser_place_unavailable(&self) -> bool {
