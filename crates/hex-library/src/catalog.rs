@@ -566,6 +566,11 @@ impl SampleCatalog {
                 moved_records.push((path.clone(), record));
             }
             seen_destinations.insert(path.clone(), false);
+            if let Some(name) = path.file_name()
+                && entry.path.file_name() != Some(name)
+            {
+                entry.name = name.to_string_lossy().into_owned();
+            }
             entry.path = path;
         }
         self.records.extend(moved_records);

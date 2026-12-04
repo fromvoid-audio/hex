@@ -65,7 +65,17 @@ impl SampleCatalog {
     /// candidate limit so rejected names cannot displace an eligible file.
     pub fn relink_paths_by_name(&self, name: &OsStr) -> Vec<PathBuf> {
         let mut matches = BinaryHeap::new();
-        for entry in &self.entries {
+        let mut entries = self.entries.as_slice();
+        if entries.len() > MAX_CANDIDATES {
+            // The catalog sorts by folded display name first. Narrow the scan,
+            // then check native filenames within that group, including lossy ties.
+            let folded = name.to_string_lossy().to_lowercase();
+            let start = entries.partition_point(|entry| entry.name.to_lowercase() < folded);
+            let tail = &entries[start..];
+            let end = tail.partition_point(|entry| entry.name.to_lowercase() == folded);
+            entries = &tail[..end];
+        }
+        for entry in entries {
             if entry
                 .path
                 .file_name()
