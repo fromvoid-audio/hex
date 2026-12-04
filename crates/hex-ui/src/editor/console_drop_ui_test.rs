@@ -1133,11 +1133,13 @@ fn console_column_paged_narrow_target_uses_painted_anchor_and_rejects_stale_sour
     let anchor = before.tracks()[3].id();
     // Toggling the I/O strip changes the fixed mixer height. Both configurations
     // must keep the actual scene rows available beside the browser.
-    for _ in 0..2 {
+    let original_io = editor.read_with(&visual, |view, _| view.session_grid.mixer_show_io);
+    for enabled in [!original_io, original_io] {
         let toggle = visual.debug_bounds("console-toggle-io").unwrap().center();
         visual.simulate_click(toggle, Modifiers::default());
         visual.run_until_parked();
         let scene_area = editor.read_with(&visual, |view, _| {
+            assert_eq!(view.session_grid.mixer_show_io, enabled);
             view.session_grid
                 .scene_scroll
                 .0
