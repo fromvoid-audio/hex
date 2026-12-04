@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 
 const CAP: u64 = 16 * GIB;
 const ENTRIES: usize = 512;
+const COPY_BLOCK_BYTES: u64 = 256 * 1024;
 
 // Leave descriptor headroom for original WAV readers, plugins and the editor.
 // Once these slots are in use, copy from the verified local snapshot into
@@ -124,7 +125,7 @@ impl PlaybackCache {
         let Some(slot) = SnapshotDescriptor::claim(fd_limit) else {
             let mut writer = PlaybackWriter::new(key)?;
             let target = writer.cache.segment.file.lock().ok()?.try_clone().ok()?;
-            let mut bytes = vec![0; 256 * 1024];
+            let mut bytes = vec![0; size.min(COPY_BLOCK_BYTES) as usize];
             let mut cursor = 0;
             while cursor < size {
                 if cancel() {
@@ -258,7 +259,7 @@ impl PlaybackCache {
                 .map_err(|_| io::ErrorKind::Other)?
                 .try_clone()?;
             let mut cursor = 0u64;
-            let mut bytes = vec![0; 256 * 1024];
+            let mut bytes = vec![0; size.min(COPY_BLOCK_BYTES) as usize];
             while cursor < size {
                 if cancel() {
                     return Err(io::ErrorKind::Interrupted.into());
