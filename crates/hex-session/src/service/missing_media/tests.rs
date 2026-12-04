@@ -637,6 +637,53 @@ fn offline_media_relinks_in_place_as_one_undo_step_and_saves_new_paths() {
 }
 
 #[test]
+fn offline_report_counts_all_arrangement_uses_and_keeps_the_first_names() {
+    use hex_project::{Command, Created, Editor};
+    let mut editor = Editor::new(Project::new(48000).unwrap(), 1).unwrap();
+    let Created::Imported { asset, .. } = editor
+        .execute(Command::ImportAudioTrack {
+            name: "Kit".into(),
+            path: "kit.wav".into(),
+            sample_rate: 48000,
+            frames: 1,
+        })
+        .unwrap()
+    else {
+        panic!("import");
+    };
+    let mut snapshot = editor.project().snapshot();
+    let clips = snapshot.tracks[0].audio_clips_mut().unwrap();
+    let mut clip = clips[0].clone();
+    for i in 1..=MAX_USAGES {
+        clip.id = snapshot.next_id;
+        snapshot.next_id += 1;
+        clip.start = i as u64;
+        clip.name = format!("take {i}");
+        clips.push(clip.clone());
+    }
+    let project = Project::from_snapshot(snapshot)
+        .unwrap()
+        .with_offline_assets([asset])
+        .unwrap();
+    let report = offline_media_report(&project, None);
+    let [item] = report.as_slice() else {
+        panic!("one missing file");
+    };
+    assert_eq!(item.usage_count, MAX_USAGES + 1);
+    let track = &project.tracks()[0];
+    let expected: Vec<_> = track
+        .clips()
+        .iter()
+        .take(MAX_USAGES)
+        .map(|clip| MediaUsage::ArrangementClip {
+            track: track.name().into(),
+            clip: clip.name().into(),
+        })
+        .collect();
+    assert_eq!(item.usages, expected);
+}
+
+#[test]
 fn offline_media_report_attributes_assets_inside_nested_grouped_clips() {
     use hex_project::{Command, Created, Editor};
     let mut editor = Editor::new(Project::new(48000).unwrap(), 16).unwrap();

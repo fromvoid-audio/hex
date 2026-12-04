@@ -191,48 +191,17 @@ fn with_usages(project: &Project, mut missing: Vec<MissingMedia>) -> Vec<Missing
     if missing.is_empty() {
         return missing;
     }
-    let index: HashMap<u64, usize> = missing
-        .iter()
-        .enumerate()
-        .map(|(i, item)| (item.asset.value(), i))
+    let mut by_asset: HashMap<_, _> = missing
+        .iter_mut()
+        .map(|item| (item.asset.value(), item))
         .collect();
-    let mut record = |asset: u64, usage: MediaUsage| {
-        if let Some(item) = index.get(&asset).and_then(|i| missing.get_mut(*i)) {
-            item.record_usage(|| usage);
-        }
-    };
-    let device_uses =
-        |track: &str, device: &hex_project::Device, record: &mut dyn FnMut(u64, MediaUsage)| {
-            let type_id = device.state().type_id();
-            let name = type_id
-                .as_str()
-                .ok()
-                .and_then(|id| id.rsplit('.').next())
-                .unwrap_or("device");
-            let mut seen = HashSet::new();
-            for state in device.authored_states() {
-                for reference in state.asset_references() {
-                    let asset = reference.asset.value();
-                    if index.contains_key(&asset) && seen.insert(asset) {
-                        record(
-                            asset,
-                            MediaUsage::Device {
-                                track: track.to_owned(),
-                                device: name.to_owned(),
-                            },
-                        );
-                    }
-                }
-            }
-        };
     for track in project.tracks() {
-        if let Some(frozen) = track.frozen() {
-            record(
-                frozen.asset.value(),
-                MediaUsage::FrozenTrack {
-                    track: track.name().to_owned(),
-                },
-            );
+        if let Some(frozen) = track.frozen()
+            && let Some(item) = by_asset.get_mut(&frozen.asset.value())
+        {
+            item.record_usage(|| MediaUsage::FrozenTrack {
+                track: track.name().to_owned(),
+            });
         }
         for clip in track.clips() {
             let usage = || MediaUsage::ArrangementClip {
@@ -240,29 +209,32 @@ fn with_usages(project: &Project, mut missing: Vec<MissingMedia>) -> Vec<Missing
                 clip: clip.name().to_owned(),
             };
             let anchor = clip.asset().value();
-            if index.contains_key(&anchor) {
-                record(anchor, usage());
+            if let Some(item) = by_asset.get_mut(&anchor) {
+                item.record_usage(usage);
             }
             // A sample may occur in multiple retained roots of one visible clip.
             let mut seen = HashSet::new();
             for root in clip.retained_audio_roots() {
                 let asset = root.clip.asset().value();
-                if asset != anchor && index.contains_key(&asset) && seen.insert(asset) {
-                    record(asset, usage());
+                if asset != anchor
+                    && let Some(item) = by_asset.get_mut(&asset)
+                    && seen.insert(asset)
+                {
+                    item.record_usage(usage);
                 }
             }
         }
         for device in track.midi_processor().into_iter().chain(track.devices()) {
-            device_uses(track.name(), device, &mut record);
+            record_device_usages(&mut by_asset, track.name(), device);
         }
     }
     for track in project.return_tracks() {
         for device in track.devices() {
-            device_uses(track.name(), device, &mut record);
+            record_device_usages(&mut by_asset, track.name(), device);
         }
     }
     for device in project.main_devices() {
-        device_uses("main", device, &mut record);
+        record_device_usages(&mut by_asset, "main", device);
     }
     for source in project.native_sources() {
         let owner = source
@@ -270,15 +242,15 @@ fn with_usages(project: &Project, mut missing: Vec<MissingMedia>) -> Vec<Missing
             .and_then(|id| project.track(id))
             .map_or(source.name(), |track| track.name());
         for device in source.devices() {
-            device_uses(owner, device, &mut record);
+            record_device_usages(&mut by_asset, owner, device);
         }
     }
     for cell in project.session_cells() {
         if let hex_project::SessionCellContent::Audio(clip) = cell.content() {
-            let Some(&row) = index.get(&clip.asset().value()) else {
+            let Some(item) = by_asset.get_mut(&clip.asset().value()) else {
                 continue;
             };
-            missing[row].record_usage(|| {
+            item.record_usage(|| {
                 let track = project.track(cell.track()).map_or("", |track| track.name());
                 let scene = project
                     .scenes()
@@ -294,6 +266,33 @@ fn with_usages(project: &Project, mut missing: Vec<MissingMedia>) -> Vec<Missing
         }
     }
     missing
+}
+
+fn record_device_usages(
+    by_asset: &mut HashMap<u64, &mut MissingMedia>,
+    track: &str,
+    device: &hex_project::Device,
+) {
+    let type_id = device.state().type_id();
+    let name = type_id
+        .as_str()
+        .ok()
+        .and_then(|id| id.rsplit('.').next())
+        .unwrap_or("device");
+    let mut seen = HashSet::new();
+    for state in device.authored_states() {
+        for reference in state.asset_references() {
+            let asset = reference.asset.value();
+            if let Some(item) = by_asset.get_mut(&asset)
+                && seen.insert(asset)
+            {
+                item.record_usage(|| MediaUsage::Device {
+                    track: track.to_owned(),
+                    device: name.to_owned(),
+                });
+            }
+        }
+    }
 }
 
 /// Compares a candidate's WAV header with the saved asset metadata.
