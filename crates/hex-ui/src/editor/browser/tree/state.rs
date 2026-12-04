@@ -118,23 +118,19 @@ impl Tree {
     }
 
     pub(in crate::editor::browser) fn history_loading_for(&self, entries: &[LibraryEntry]) -> bool {
+        if self.dirty.get() {
+            return true;
+        }
         if !self.history_loading() {
             return false;
         }
-        // Cached rows may augment indexed results too. Only expanded directories
-        // actually present in this projection can change its saved row identities.
-        let relevant = |path: &Path| {
-            self.expanded.contains(path)
-                && entries
-                    .iter()
-                    .any(|entry| entry.kind == EntryKind::Directory && entry.path == path)
-        };
-        self.dirty.get()
-            || self.queue.iter().any(|path| relevant(path))
-            || self
-                .in_flight
-                .as_ref()
-                .is_some_and(|request| self.request_current(request) && relevant(&request.path))
+        // A node stays queued from admission until its matching completion.
+        // File rows and obsolete or collapsed requests cannot move the saved row.
+        entries.iter().any(|entry| {
+            entry.kind == EntryKind::Directory
+                && self.nodes.get(&entry.path).is_some_and(|node| node.queued)
+                && self.expanded.contains(&entry.path)
+        })
     }
 
     pub(in crate::editor::browser) fn source_changed(&mut self) {
@@ -650,6 +646,36 @@ mod tests {
             tree.nodes[&peer].listing.as_ref().unwrap().entries[0].path,
             sample
         );
+    }
+
+    #[test]
+    fn history_waits_only_for_visible_current_directory_requests() {
+        let mut tree = Tree::default();
+        let first = PathBuf::from("/kits/first");
+        let later = PathBuf::from("/kits/later");
+        let first_row = [entry(&first, EntryKind::Directory)];
+        let later_row = [entry(&later, EntryKind::Directory)];
+        tree.open(first.clone(), true);
+        let obsolete = tree.next().unwrap();
+        tree.open(later.clone(), true);
+        assert!(tree.history_loading_for(&first_row));
+        assert!(tree.history_loading_for(&later_row));
+        assert!(!tree.history_loading_for(&[entry(&later, EntryKind::WaveAudio)]));
+
+        tree.source_changed();
+        assert!(tree.history_loading_for(&[]));
+        tree.dirty.set(false);
+        assert!(!tree.history_loading_for(&first_row));
+        tree.queue(later.clone());
+        assert!(!tree.history_loading_for(&first_row));
+        assert!(tree.history_loading_for(&later_row));
+        tree.complete(obsolete, Ok(listing(&first, Vec::new())));
+        tree.dirty.set(false);
+        let current = tree.next().unwrap();
+        assert_eq!(current.path, later);
+        assert!(tree.history_loading_for(&later_row));
+        tree.close(&later);
+        assert!(!tree.history_loading_for(&later_row));
     }
 
     #[test]
