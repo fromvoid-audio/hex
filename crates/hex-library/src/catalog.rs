@@ -8,7 +8,6 @@ use std::{
     fs,
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, AtomicUsize, Ordering as AtomicOrdering},
-    time::UNIX_EPOCH,
 };
 
 mod database;
@@ -1448,14 +1447,14 @@ impl Walk<'_> {
             return;
         }
         self.path_bytes += identity_bytes;
-        let items = match opened.entries(directory) {
+        let mut items = match opened.entries(directory) {
             Ok(items) => items,
             Err(error) => {
                 self.report(directory, error, depth);
                 return;
             }
         };
-        for item in items {
+        while let Some(item) = items.next() {
             if self.cancelled() || self.full() {
                 break;
             }
@@ -1475,7 +1474,7 @@ impl Walk<'_> {
                 continue;
             }
             let path = directory.join(&file_name);
-            let kind = match item.kind(&path) {
+            let kind = match item.kind(&items) {
                 Ok(kind) => kind,
                 Err(error) => {
                     self.report(&path, error, depth + 1);
@@ -1488,48 +1487,59 @@ impl Walk<'_> {
                 }
                 self.visit(&path, depth + 1);
             } else if kind == directory::Kind::File && is_wav(path.extension()) {
-                let size = path.as_os_str().as_encoded_bytes().len();
-                if size > MAX_PATH_BYTES || self.path_bytes + size > MAX_CATALOG_BYTES / 2 {
-                    self.result.truncated = true;
-                    continue;
-                }
-                self.path_bytes += size;
-                if let Some(record) = self.record(&path) {
-                    self.result.catalog.records.insert(path.clone(), record);
-                }
-                self.result.catalog.entries.push(LibraryEntry {
-                    name: display_name(file_name.into_owned()),
-                    path,
-                    kind: EntryKind::WaveAudio,
-                });
+                self.add_sample(path, file_name, &item, &items);
             }
         }
     }
 
+    fn add_sample(
+        &mut self,
+        path: PathBuf,
+        name: std::borrow::Cow<'_, std::ffi::OsStr>,
+        entry: &directory::Entry,
+        parent: &directory::Entries,
+    ) {
+        let path_bytes = path.as_os_str().as_encoded_bytes().len();
+        if path_bytes > MAX_PATH_BYTES || self.path_bytes + path_bytes > MAX_CATALOG_BYTES / 2 {
+            self.result.truncated = true;
+            return;
+        }
+        // Keep unreadable WAVs visible, but skip a confirmed replacement symlink or special file.
+        let Some(sample) = entry.sample(parent, &path).transpose() else {
+            return;
+        };
+        self.path_bytes += path_bytes;
+        if let Some(record) = self.record(&path, sample) {
+            self.result.catalog.records.insert(path.clone(), record);
+        }
+        self.result.catalog.entries.push(LibraryEntry {
+            name: display_name(name.into_owned()),
+            path,
+            kind: EntryKind::WaveAudio,
+        });
+    }
+
     /// Reuse a readable file's previous record when size and mtime match; otherwise
     /// fingerprint the file. Unreadable files stay listed without a fingerprint.
-    fn record(&mut self, path: &Path) -> Option<SampleRecord> {
-        let (file, metadata) = match fingerprint::open_sample_file(path) {
-            Ok((file, metadata)) => (Ok(file), Ok(metadata)),
-            Err(error) => (Err(error), fs::symlink_metadata(path)),
-        };
-        let Ok(metadata) = metadata else {
+    fn record(
+        &mut self,
+        path: &Path,
+        sample: std::io::Result<directory::SampleFile>,
+    ) -> Option<SampleRecord> {
+        let Ok(directory::SampleFile {
+            file,
+            size,
+            modified_ns,
+        }) = sample
+        else {
             self.result.unreadable += 1;
             return None;
         };
-        let size = metadata.len();
-        let modified_ns = metadata
-            .modified()
-            .ok()
-            .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
-            .map_or(0, |since| {
-                u64::try_from(since.as_nanos()).unwrap_or(u64::MAX)
-            });
         if let Some(previous) = self
             .control
             .previous
             .and_then(|catalog| catalog.records.get(path))
-            && file.is_ok()
+            && file.is_some()
             && previous.size == size
             && previous.modified_ns == modified_ns
             && modified_ns != 0
@@ -1539,13 +1549,13 @@ impl Walk<'_> {
             self.result.reused += 1;
             return Some(*previous);
         }
-        let inspected = file.and_then(|mut file| Fingerprint::inspect_reader(&mut file, size));
+        let inspected = file.and_then(|mut file| Fingerprint::inspect_reader(&mut file, size).ok());
         let (fingerprint, audio, audio_inspected) = match inspected {
-            Ok((fingerprint, audio)) => {
+            Some((fingerprint, audio)) => {
                 self.result.fingerprinted += 1;
                 (Some(fingerprint), audio, true)
             }
-            Err(_) => {
+            None => {
                 self.result.unreadable += 1;
                 (None, None, false)
             }
