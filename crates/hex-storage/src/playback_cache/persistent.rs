@@ -198,6 +198,11 @@ impl PlaybackCache {
             }
             let entry = entry?;
             let entry_path = entry.path();
+            // The staged extent replaces this path. Its final bytes and slot
+            // are already represented by the candidate.
+            if entry_path == path {
+                continue;
+            }
             let fname = entry.file_name();
             let Some(stem) = fname.to_str().and_then(|s| s.strip_suffix(".pcm")) else {
                 continue;
@@ -279,6 +284,42 @@ impl PlaybackCache {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn repairing_a_cache_extent_does_not_evict_an_unrelated_sealed_extent() {
+        let dir = tempfile::tempdir().unwrap();
+        let make = |n: u8| {
+            let key = PlaybackKey {
+                fingerprint: [n; 32],
+                frames: 2,
+                rate: 44_100,
+                conversion: 0,
+            };
+            let mut writer = PlaybackWriter::new(key).unwrap();
+            writer.append(&[[f32::from(n); 2]; 2]).unwrap();
+            writer.finish().unwrap()
+        };
+        let other = make(1);
+        let repair = make(2);
+        other.retain_with_cap(dir.path(), 32, || false).unwrap();
+        repair.retain_with_cap(dir.path(), 32, || false).unwrap();
+        let path = dir.path().join(name(repair.key()));
+        std::fs::write(&path, [0; 16]).unwrap();
+        File::open(&path)
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(60))
+            .unwrap();
+        assert!(super::verified(dir.path(), repair.key()).is_none());
+        assert!(super::verified(dir.path(), other.key()).is_some());
+        repair.retain_with_cap(dir.path(), 32, || false).unwrap();
+        for cache in [other, repair] {
+            let retained = PlaybackCache::reopen_local(dir.path(), cache.key(), || false)
+                .expect("retained verified extent");
+            let mut read = [[0.; 2]; 2];
+            retained.read(0, &mut read).unwrap();
+            assert_eq!(read, [[f32::from(cache.key().fingerprint[0]); 2]; 2]);
+        }
+    }
+
     #[test]
     fn eviction_replacement_and_cancel_preserve_active_audio() {
         let dir = tempfile::tempdir().unwrap();
