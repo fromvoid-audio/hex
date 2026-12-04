@@ -427,6 +427,89 @@ fn project_sample_placement_retires_worker_seek_before_edit_response(cx: &mut Te
 }
 
 #[gpui::test]
+fn project_sample_audition_uses_resident_audio_after_a_device_comparison(cx: &mut TestAppContext) {
+    use hex_project::{DeviceComparisonAction, DeviceVariant, TrackDeviceSlot};
+
+    let _serial = hex_audio::worker_fixture::serial_output();
+    let (mut output, mut backend) =
+        hex_audio::worker_fixture::open_after_retirement(48_000, false).unwrap();
+    let (handle, editor, _directory, path) = fixture(cx);
+    cx.run_until_parked();
+    for request in [
+        Request::Import(path),
+        Request::Edit(Command::InsertTrackWithDevice {
+            name: "comparison".into(),
+            before_track: None,
+            slot: TrackDeviceSlot::Instrument,
+            state: hex_project::default_instrument_state().unwrap(),
+        }),
+    ] {
+        editor.update(cx, |view, _| {
+            assert!(view.enqueue(request), "{:?}", view.error)
+        });
+        receive_worker(&editor, cx, false);
+    }
+    let previous = editor.update(cx, |view, _| {
+        let state = view.state.clone().unwrap();
+        let device = state.project.tracks().last().unwrap().instrument().unwrap();
+        assert!(view.enqueue(Request::CompareDevice {
+            owner: hex_session::service::preset::Owner {
+                project_generation: view.project_generation,
+                revision: state.revision,
+                device: device.id(),
+                class: hex_engine::NativeDeviceClass::Instrument,
+                type_id: device.state().type_id(),
+            },
+            expected: DeviceVariant::A,
+            action: DeviceComparisonAction::Switch,
+        }));
+        state
+    });
+    receive_worker(&editor, cx, false);
+    let visual = &mut VisualTestContext::from_window(handle, cx);
+    editor.update(visual, |view, cx| {
+        let state = view.state.as_ref().unwrap();
+        assert!(state.comparison_audio.as_ref().unwrap().follows(
+            &previous,
+            state,
+            view.project_generation
+        ));
+        view.audio = Some(crate::editor_backend::EditorAudio {
+            control: output.take_client().unwrap(),
+            sample_rate: 48_000,
+            label: "test output".into(),
+            spectrum_error: None,
+            mode: hex_session::DocumentAudioMode::Resident,
+        });
+        view.select_browser_source(BrowserSection::ProjectSamples, cx);
+        view.browser.auto_audition = true;
+        cx.notify();
+    });
+    visual.run_until_parked();
+    let row = visual.debug_bounds("browser-project-sample-0").unwrap();
+    visual.simulate_click(row.center(), Modifiers::default());
+    visual.run_until_parked();
+    let mut frames = [[0.0; 2]; 25];
+    backend.render(&mut frames).unwrap();
+    editor.update(visual, |view, cx| {
+        assert!(view.error.is_none(), "{:?}", view.error);
+        let asset = previous.project.assets().next().unwrap().id();
+        let stale =
+            BrowserItemKey::ProjectSample(view.project_generation, previous.revision, asset);
+        view.play_browser_project_sample_from(&stale, 0.0, cx);
+        assert!(view.browser.playback_output.is_none());
+        assert_eq!(
+            view.error.as_deref(),
+            Some("sample preview unavailable · current resident source required")
+        );
+        view.audio.take().unwrap().control.close();
+    });
+    backend.close();
+    assert_eq!(frames[..24], [[4_000.0 / 32_768.0; 2]; 24]);
+    assert_eq!(frames[24], [0.0; 2]);
+}
+
+#[gpui::test]
 fn project_sample_enter_reuses_asset_and_undoes_placement(cx: &mut TestAppContext) {
     let (handle, editor, _directory, path) = fixture(cx);
     let visual = &mut VisualTestContext::from_window(handle, cx);

@@ -207,7 +207,9 @@ impl EditorView {
             }
             let snapshot = state.canonical_audio_source.as_ref()?;
             let context = snapshot.context();
-            if context.project_generation != *generation || context.editor_revision != *revision {
+            if context.project_generation != *generation
+                || state.audio_authoring_revision(context) != Some(*revision)
+            {
                 return None;
             }
             match snapshot.sources().get(asset)? {
