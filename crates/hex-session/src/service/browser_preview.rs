@@ -72,6 +72,8 @@ pub enum PreviewFailure {
     Cancelled,
     /// The opened file no longer matches its observed path or identity.
     SourceChanged,
+    /// Converted audio exceeds the frame budget shared by windowed and resident playback.
+    OutputFrameLimit,
     /// A lowercase, user-presentable explanation.
     Failed(String),
 }
@@ -79,6 +81,7 @@ pub enum PreviewFailure {
 impl PreviewFailure {
     fn from_import(error: ImportError) -> Self {
         match error {
+            ImportError::LimitExceeded("output frames") => Self::OutputFrameLimit,
             ImportError::Cancelled => Self::Cancelled,
             ImportError::SourceChanged => Self::SourceChanged,
             other => Self::Failed(hex_storage::text::lowercase_outside_verbatim(
@@ -95,6 +98,7 @@ impl fmt::Display for PreviewFailure {
             Self::SourceChanged => {
                 f.write_str("audio file changed while preparing preview · retry")
             }
+            Self::OutputFrameLimit => ImportError::LimitExceeded("output frames").fmt(f),
             Self::Failed(reason) => f.write_str(reason),
         }
     }

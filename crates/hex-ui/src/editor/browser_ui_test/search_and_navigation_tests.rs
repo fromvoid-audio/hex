@@ -472,6 +472,63 @@ fn browser_windowed_audition_reports_source_change_and_stops(cx: &mut TestAppCon
 }
 
 #[gpui::test]
+fn over_limit_browser_audition_stops_after_the_window_probe(cx: &mut TestAppContext) {
+    let _serial = hex_audio::worker_fixture::serial_output();
+    let (mut output, mut backend) =
+        hex_audio::worker_fixture::open_after_retirement(48_000, false).unwrap();
+    let (handle, editor, _, directory, _) = browser_drag_fixture(cx);
+    let path = directory.0.join("long.wav");
+    // A sparse twelve-minute mono WAV fits the source budget at 8 kHz but
+    // exceeds the converted frame budget at 48 kHz.
+    let payload_bytes: u32 = 12 * 60 * 8_000 * 2;
+    let mut header = mono_pcm_wav(0);
+    header[4..8].copy_from_slice(&(36 + payload_bytes).to_le_bytes());
+    header[24..28].copy_from_slice(&8_000_u32.to_le_bytes());
+    header[28..32].copy_from_slice(&16_000_u32.to_le_bytes());
+    header[40..44].copy_from_slice(&payload_bytes.to_le_bytes());
+    std::fs::write(&path, header).unwrap();
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_len(44 + u64::from(payload_bytes))
+        .unwrap();
+    let mut log = hex_diagnostics::SessionLog::start(directory.0.join("diagnostics")).unwrap();
+    cx.update(|cx| {
+        crate::diagnostics::install_session_log(cx, Ok(log.handle()));
+        crate::diagnostics::install_action_diagnostics(cx, true);
+    });
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+    editor.update(&mut visual, |view, cx| {
+        view.audio = Some(crate::editor_backend::EditorAudio {
+            control: output.take_client().unwrap(),
+            sample_rate: 48_000,
+            label: "test output".into(),
+            spectrum_error: None,
+            mode: hex_session::DocumentAudioMode::Resident,
+        });
+        view.play_browser_sample_from(path, 0.0, cx);
+    });
+    visual.run_until_parked();
+    editor.update(&mut visual, |view, _| {
+        assert_eq!(view.status, "sample preview failed");
+        assert!(view.error.as_ref().unwrap().contains("output frames"));
+        assert!(view.browser.playback_in_flight.is_none());
+        view.audio.take().unwrap().control.close();
+    });
+    backend.close();
+    log.shutdown().unwrap();
+    let contents = std::fs::read_to_string(log.path()).unwrap();
+    assert!(
+        contents
+            .lines()
+            .any(|line| line.contains("stage=worker_start") && line.contains("mode=windowed"))
+    );
+    assert!(!contents.contains("mode=resident"), "{contents}");
+}
+
+#[gpui::test]
 fn browser_adpcm_audition_keeps_resident_fallback(cx: &mut TestAppContext) {
     use hex_audio::sample_preview::Phase;
     use std::sync::atomic::AtomicBool;
