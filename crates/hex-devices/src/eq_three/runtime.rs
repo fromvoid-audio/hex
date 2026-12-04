@@ -166,7 +166,7 @@ impl PreparedEqThree {
 }
 
 impl PreparedNativeProcessor for PreparedEqThree {
-    fn supports_latency_aligned_bypass(&self) -> bool {
+    fn supports_smoothed_bypass(&self) -> bool {
         true
     }
     fn supports_power_off(&self) -> bool {

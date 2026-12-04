@@ -624,8 +624,10 @@ impl NativeRuntimeChain {
                     entry.matrix,
                     entry.sample_rate,
                     !excluded.skips(index, old)
-                        && !entry.bypassed
-                        && !old.bypassed
+                        && ((!entry.bypassed && !old.bypassed)
+                            || (entry.bypassed
+                                && old.bypassed
+                                && old.committed_bypass_ramp.is_active()))
                         && entry.automation.is_empty()
                         && old.automation.is_empty()
                         && !matches!(entry.runtime, RuntimeOwnership::Foreign(_)),
@@ -652,12 +654,24 @@ impl NativeRuntimeChain {
                         && entry.output_gain == old.output_gain
                         && !matches!(entry.runtime, RuntimeOwnership::Foreign(_))
                         && !matches!(old.runtime, RuntimeOwnership::Foreign(_))
-                        && entry.matrix == old.matrix
+                        && (entry.matrix == old.matrix
+                            || (entry.bypassed == old.bypassed
+                                && entry.automation.is_empty()
+                                && old.automation.is_empty()
+                                && ((!entry.runtime.is_stateful()
+                                    && !old.runtime.is_stateful())
+                                    || (entry.runtime.can_inherit_from(&old.runtime)
+                                        && entry.runtime.can_retarget_from(&old.runtime)))))
                         && entry.automation == old.automation
                         && match (&entry.configuration, &old.configuration) {
                             (Some(a), Some(b)) => {
                                 std::sync::Arc::ptr_eq(a, b)
                                     || a.processing_eq_on_callback(b)
+                                    || (entry.bypassed == old.bypassed
+                                        && entry.automation.is_empty()
+                                        && old.automation.is_empty()
+                                        && !entry.runtime.is_stateful()
+                                        && !old.runtime.is_stateful())
                                     || (entry.runtime.can_inherit_from(&old.runtime)
                                         && entry.runtime.can_retarget_from(&old.runtime))
                             }

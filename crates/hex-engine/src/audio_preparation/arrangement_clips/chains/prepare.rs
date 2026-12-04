@@ -329,8 +329,7 @@ impl ChainCustody {
                 || automation.parameter_ids(),
                 EffectModulation::parameter_ids,
             );
-            let matrix = if bypassed
-                || !native
+            let matrix = if !native
                 || !parameters.is_empty()
                 || saturator
                 || auto_pan
@@ -361,10 +360,10 @@ impl ChainCustody {
                     .prepare_effect_matrix(&migrated)
                     .map_err(|_| AudioStorageError::UnsupportedGraph)?
             };
-            admission = admission
-                .then(matrix)
-                .map_err(|_| AudioStorageError::UnsupportedGraph)?;
             if !bypassed {
+                admission = admission
+                    .then(matrix)
+                    .map_err(|_| AudioStorageError::UnsupportedGraph)?;
                 let gain = migrated.input_gain_linear() * migrated.output_gain_linear();
                 let trim = StereoMatrix::new([[gain, 0.0], [0.0, gain]])
                     .map_err(|_| AudioStorageError::UnsupportedGraph)?;

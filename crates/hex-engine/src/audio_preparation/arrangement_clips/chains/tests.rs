@@ -41,9 +41,17 @@ fn serial_parent_power_reaches_prepared_flags_and_matrices_without_mutating_auth
         prepared.iter().map(|d| d.bypassed).collect::<Vec<_>>(),
         [true, true, false]
     );
-    assert_eq!(prepared[0].matrix, hex_lattice::StereoMatrix::identity());
-    assert_eq!(prepared[1].matrix, hex_lattice::StereoMatrix::identity());
+    // Bypassed stages retain their authored matrix so live bypass handoffs can
+    // crossfade dry <-> wet, while settled bypassed processing passes dry audio.
+    assert_eq!(prepared[0].matrix, prepared[2].matrix);
+    assert_eq!(prepared[1].matrix, prepared[2].matrix);
     assert_ne!(prepared[2].matrix, hex_lattice::StereoMatrix::identity());
+    let mut chain = hex_lattice::NativeRuntimeChain::new_prepared(prepared.to_vec()).unwrap();
+    let mut frames = [[0.25_f32, -0.5_f32]; 4];
+    chain.begin_block();
+    chain.process_block(&mut frames).unwrap();
+    chain.commit_block();
+    assert_eq!(frames, [[0.5, -1.0]; 4]);
     assert_eq!(
         prepared.iter().map(|d| d.device_id).collect::<Vec<_>>(),
         devices.iter().map(|d| d.id().value()).collect::<Vec<_>>()

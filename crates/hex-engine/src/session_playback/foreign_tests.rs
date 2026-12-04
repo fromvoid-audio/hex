@@ -3835,3 +3835,164 @@ fn confirmed_return_latency_append_keeps_surviving_return_vst3_and_rejects_shift
         }
     }
 }
+
+#[test]
+fn main_utility_bypass_and_gain_edits_before_foreign_vst3_apply_live_without_rejecting() {
+    use hex_devices::utility::{UTILITY_DEFINITION, parameter};
+    use hex_lattice_contract::{NativeDeviceMetadata, ParameterValue};
+    use hex_project::{Command, Created};
+
+    let mut f = fixture(&[&[]], 4096);
+    let asset = f.editor.project().assets().next().unwrap().id();
+    f.media.insert(
+        asset,
+        crate::Audio::new(48_000, vec![[0.25_f32, -0.25_f32]; 4096]).unwrap(),
+    );
+    let utility_state = |gain: f32| {
+        UTILITY_DEFINITION
+            .patch_parameter(
+                &UTILITY_DEFINITION.default_state().unwrap(),
+                parameter::GAIN,
+                ParameterValue::Float(gain),
+            )
+            .unwrap()
+    };
+    let Created::Device(utility) = f
+        .editor
+        .execute(Command::InsertMainDevice {
+            before: None,
+            state: utility_state(2.0),
+        })
+        .unwrap()
+    else {
+        panic!("main utility");
+    };
+    let Created::Device(hosted) = f
+        .editor
+        .execute(Command::InsertMainDevice {
+            before: None,
+            state: state(19).unwrap(),
+        })
+        .unwrap()
+    else {
+        panic!("main vst3");
+    };
+    let definition = BorrowedDefinition {
+        binding_epoch: Some(1),
+        instances: vec![(
+            ProcessorInstanceIdentity::new(ProcessorChainOwner::Main, hosted.value()).unwrap(),
+            3,
+        )],
+        unbounded_tail: false,
+    };
+    let definitions: [&dyn NativeDeviceDefinition; 2] = [&definition, &UTILITY_DEFINITION];
+    let registry = NativeDeviceRegistry::new(&definitions).unwrap();
+    let prepare = |project: &hex_project::Project| {
+        Arc::new(
+            PreparedRevision::prepare_with_effect_registry(
+                project,
+                &f.media,
+                Arc::new(SineTable::new()),
+                None,
+                &registry,
+            )
+            .unwrap(),
+        )
+    };
+    let mut worker = Borrowed::new(ProcessorChainOwner::Main, hosted.value());
+    let mut active = SessionPlayback::new(prepare(f.editor.project())).unwrap();
+    active.apply(SessionPlaybackCommand::Play).unwrap();
+    let mut buf = [[0.0; 2]; 64];
+    active
+        .render_with_foreign_processors(&mut buf, None, None, None, &mut worker)
+        .unwrap();
+    // Borrowed delays by 19 frames and multiplies by 0.25: 0.25 * 2.0 * 0.25 = 0.125.
+    assert!((buf[63][0] - 0.125).abs() < 1e-5, "got {:?}", buf[63]);
+    assert!((buf[63][1] + 0.125).abs() < 1e-5, "got {:?}", buf[63]);
+
+    // 1. Bypass non-unity Utility on Main while a foreign VST3 follows it.
+    f.editor
+        .execute(Command::ToggleDeviceBypass { device: utility })
+        .unwrap();
+    let mut bypassed = SessionPlayback::new(prepare(f.editor.project())).unwrap();
+    bypassed
+        .try_inherit_state_live_from(&mut active)
+        .expect("bypassing non-unity Main Utility before VST3 must apply live");
+    worker.next_offset = 0;
+    let mut fade_off = [[0.0; 2]; 300];
+    bypassed
+        .render_with_foreign_processors(&mut fade_off, None, None, None, &mut worker)
+        .unwrap();
+    // Sample 25 (past 19-frame VST3 latency) is mid-fade between 0.125 and 0.0625.
+    assert!(
+        fade_off[25][0] > 0.0625 && fade_off[25][0] < 0.125,
+        "got {:?}",
+        fade_off[25]
+    );
+    assert!((fade_off[299][0] - 0.0625).abs() < 1e-5);
+    assert!((fade_off[299][1] + 0.0625).abs() < 1e-5);
+
+    // 2. Adjust Utility gain while bypassed on Main before the foreign VST3.
+    f.editor
+        .execute(Command::ReplaceDeviceState {
+            device: utility,
+            state: utility_state(0.5),
+        })
+        .unwrap();
+    let mut bypassed_edited = SessionPlayback::new(prepare(f.editor.project())).unwrap();
+    bypassed_edited
+        .try_inherit_state_live_from(&mut bypassed)
+        .expect("adjusting bypassed Main Utility before VST3 must apply live");
+    worker.next_offset = 0;
+    let mut dry = [[0.0; 2]; 64];
+    bypassed_edited
+        .render_with_foreign_processors(&mut dry, None, None, None, &mut worker)
+        .unwrap();
+    assert!((dry[63][0] - 0.0625).abs() < 1e-5);
+    assert!((dry[63][1] + 0.0625).abs() < 1e-5);
+
+    // 3. Re-enable Utility on Main; output fades smoothly to the new 0.5x gain (0.03125).
+    f.editor
+        .execute(Command::ToggleDeviceBypass { device: utility })
+        .unwrap();
+    let mut reenabled = SessionPlayback::new(prepare(f.editor.project())).unwrap();
+    reenabled
+        .try_inherit_state_live_from(&mut bypassed_edited)
+        .expect("re-enabling Main Utility before VST3 must apply live");
+    worker.next_offset = 0;
+    let mut fade_on = [[0.0; 2]; 300];
+    reenabled
+        .render_with_foreign_processors(&mut fade_on, None, None, None, &mut worker)
+        .unwrap();
+    assert!(
+        fade_on[25][0] < 0.0625 && fade_on[25][0] > 0.03125,
+        "got {:?}",
+        fade_on[25]
+    );
+    assert!((fade_on[299][0] - 0.03125).abs() < 1e-5);
+    assert!((fade_on[299][1] + 0.03125).abs() < 1e-5);
+
+    // 4. Adjust active Utility gain on Main before the foreign VST3 (3.0x -> 0.1875).
+    f.editor
+        .execute(Command::ReplaceDeviceState {
+            device: utility,
+            state: utility_state(3.0),
+        })
+        .unwrap();
+    let mut active_edited = SessionPlayback::new(prepare(f.editor.project())).unwrap();
+    active_edited
+        .try_inherit_state_live_from(&mut reenabled)
+        .expect("adjusting active Main Utility before VST3 must apply live");
+    worker.next_offset = 0;
+    let mut ramp_up = [[0.0; 2]; 300];
+    active_edited
+        .render_with_foreign_processors(&mut ramp_up, None, None, None, &mut worker)
+        .unwrap();
+    assert!(
+        ramp_up[25][0] > 0.03125 && ramp_up[25][0] < 0.1875,
+        "got {:?}",
+        ramp_up[25]
+    );
+    assert!((ramp_up[299][0] - 0.1875).abs() < 1e-5);
+    assert!((ramp_up[299][1] + 0.1875).abs() < 1e-5);
+}

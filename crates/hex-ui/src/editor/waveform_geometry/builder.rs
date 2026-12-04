@@ -772,13 +772,15 @@ pub(in crate::editor) fn build_waveform_geometry(
                     if projection.has_exact_pcm() && end - start <= frame_detail_budget as u64 {
                         waveform_frame::detail(frame, waveform, start..end, frame_detail_budget)?
                     } else {
-                        waveform_frame::coarse(
+                        let (peaks, rms) = waveform_frame::coarse_and_rms(
                             frame,
                             waveform,
                             projection.grouped_sources(),
                             start..end,
                             &mut range_budget,
-                        )?
+                        )?;
+                        rms_raw = rms;
+                        peaks
                     };
                 Some(peaks)
             }

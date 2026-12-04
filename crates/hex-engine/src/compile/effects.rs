@@ -349,17 +349,13 @@ pub(crate) fn compile_effect_devices(
             return Err(Invalid("authored vst3 source metadata is unavailable"));
         }
 
-        let prepared = if bypassed {
-            hex_lattice::StereoMatrix::identity()
-        } else {
-            prepared_device.matrix
-        };
-        // Retain the existing finite-composition admission guard even though
-        // runtime processing now preserves individual device boundaries.
-        admission_matrix = admission_matrix
-            .then(prepared)
-            .map_err(|error| Invalid(error.0))?;
+        // Retain the existing finite-composition admission guard for active
+        // stages while preserving the authored stage matrix on bypassed
+        // entries so live bypass transitions can ramp dry <-> wet smoothly.
         if !bypassed {
+            admission_matrix = admission_matrix
+                .then(prepared_device.matrix)
+                .map_err(|error| Invalid(error.0))?;
             let gain = migrated.output_gain_linear() * migrated.input_gain_linear();
             let trim = hex_lattice::StereoMatrix::new([[gain, 0.0], [0.0, gain]])
                 .map_err(|error| Invalid(error.0))?;
@@ -374,7 +370,7 @@ pub(crate) fn compile_effect_devices(
             owner: identity.owner(),
             device_id: device.id().value(),
             device_type: migrated.type_id(),
-            matrix: prepared,
+            matrix: prepared_device.matrix,
             bypassed,
             sample_rate,
             configuration: Some(std::sync::Arc::new(migrated)),
