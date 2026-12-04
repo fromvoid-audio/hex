@@ -114,8 +114,11 @@ impl EditorView {
             return;
         }
         let Some(source) = status.recording_source().filter(|source| {
-            source.context.project_generation == context.project_generation
-                && source.context.editor_revision == context.revision
+            super::super::record_mode::recording_source_is_current(
+                state,
+                context.project_generation,
+                source.context,
+            )
         }) else {
             self.error = Some("wait for the current project audio before recording".into());
             return;

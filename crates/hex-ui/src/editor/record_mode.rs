@@ -4,6 +4,18 @@ use super::{EditorMode, EditorView};
 use hex_project::{DeviceId, Project, Track, TrackId};
 use std::sync::{Arc, Weak, atomic::Ordering::Acquire};
 
+/// A take keeps the exact applied source. Only an audio-equivalent comparison
+/// can relate an older preparation revision to the current authored project.
+pub(super) fn recording_source_is_current(
+    state: &hex_session::service::ViewState,
+    generation: u64,
+    context: hex_engine::AudioSourceContext,
+) -> bool {
+    context.project_generation == generation
+        && (context.editor_revision == state.revision
+            || state.audio_authoring_revision(context) == Some(state.revision))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum TrackRecordKind {
     Midi,
@@ -453,8 +465,7 @@ impl EditorView {
         }
         let revision = state.revision;
         let source_ready = status.recording_source().is_some_and(|source| {
-            source.context.project_generation == self.project_generation
-                && source.context.editor_revision == revision
+            recording_source_is_current(state, self.project_generation, source.context)
         });
         if !source_ready {
             return false;
