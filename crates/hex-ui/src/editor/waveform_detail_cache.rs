@@ -55,6 +55,12 @@ struct CachedDetailEntry {
     frames: usize,
 }
 
+struct FailedRead {
+    key: DetailWindowKey,
+    path: OsString,
+    visible: bool,
+}
+
 struct InFlightDetailRequest {
     generation: u64,
     key: DetailWindowKey,
@@ -76,7 +82,7 @@ pub(in crate::editor) struct WaveformDetailCache {
     in_flight: Vec<InFlightDetailRequest>,
     waiting_for_slot: bool,
     // PCM is shared by content, but a failed reopen belongs to the exact path.
-    failed: VecDeque<(DetailWindowKey, OsString)>,
+    failed: VecDeque<FailedRead>,
 }
 
 impl Drop for WaveformDetailCache {
@@ -133,6 +139,18 @@ impl WaveformDetailCache {
         true
     }
 
+    fn mark_visible_failure(&mut self, key: DetailWindowKey, file: &VerifiedAudioFile) -> bool {
+        if let Some(failed) = self
+            .failed
+            .iter_mut()
+            .find(|f| f.key == key && f.path == file.path().as_os_str())
+        {
+            failed.visible = true;
+            return true;
+        }
+        false
+    }
+
     fn plan_requests<'a>(
         &mut self,
         desired: impl IntoIterator<Item = (u64, u64, &'a VerifiedAudioFile)>,
@@ -141,12 +159,17 @@ impl WaveformDetailCache {
         // window beyond either limit would evict one the next repaint needs.
         let mut visible: Vec<(DetailWindowKey, &VerifiedAudioFile)> = Vec::new();
         let mut frames = 0;
+        for failed in &mut self.failed {
+            failed.visible = false;
+        }
         for (start, end, file) in desired {
             let identity = file.waveform_detail_identity();
-            if visible
+            if let Some((key, _)) = visible
                 .iter()
-                .any(|(key, _)| key.covers(identity, start, end))
+                .find(|(key, _)| key.covers(identity, start, end))
             {
+                // Both paths remain wanted when their shared PCM window is deduplicated.
+                self.mark_visible_failure(*key, file);
                 continue;
             }
             let covering = self
@@ -175,12 +198,10 @@ impl WaveformDetailCache {
                 }
             };
             let count = (key.end - key.start) as usize;
-            if count > MAX_CACHED_DETAIL_FRAMES - frames
-                || (covering.is_none()
-                    && self.failed.iter().any(|(failed_key, path)| {
-                        *failed_key == key && path == file.path().as_os_str()
-                    }))
-            {
+            if count > MAX_CACHED_DETAIL_FRAMES - frames {
+                continue;
+            }
+            if self.mark_visible_failure(key, file) && covering.is_none() {
                 continue;
             }
             visible.push((key, file));
@@ -222,7 +243,7 @@ impl WaveformDetailCache {
         to_spawn
     }
 
-    /// Repaint for newly cached detail or to refill capacity needed by the last plan.
+    /// Repaint for new detail, returned capacity or another eligible path after a refusal.
     pub(in crate::editor) fn complete(
         &mut self,
         generation: u64,
@@ -245,14 +266,23 @@ impl WaveformDetailCache {
                 true
             }
             Err(path) => {
-                let failed = (key, path);
-                if !self.failed.contains(&failed) {
-                    if self.failed.len() >= MAX_FAILED_KEYS {
+                let mut replan = true;
+                if self.failed.len() == MAX_FAILED_KEYS {
+                    if let Some(index) = self.failed.iter().position(|failed| !failed.visible) {
+                        self.failed.remove(index);
+                    } else {
+                        // Repainting would immediately retry the visible entry
+                        // displaced by this failure.
                         self.failed.pop_front();
+                        replan = false;
                     }
-                    self.failed.push_back(failed);
                 }
-                false
+                self.failed.push_back(FailedRead {
+                    key,
+                    path,
+                    visible: true,
+                });
+                replan
             }
         }
     }
@@ -825,6 +855,79 @@ mod tests {
                 .plan_requests([(100, 228, &missing), (100, 228, &intact)])
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn failed_reads_advance_to_visible_windows_and_alternate_paths() {
+        let missing_dir = crate::test_temp::TestTempDir::new("waiting-missing-detail");
+        let intact_dir = crate::test_temp::TestTempDir::new("waiting-intact-detail");
+        let missing = verified_detail_file(&missing_dir, 200_000);
+        let intact = verified_detail_file(&intact_dir, 200_000);
+        std::fs::remove_file(missing.path()).unwrap();
+        for first in [0, 100_000] {
+            let demand = [
+                (0, 128, &missing),
+                (25_000, 25_128, &missing),
+                (50_000, 50_128, &missing),
+                (75_000, 75_128, &missing),
+                (first, first + 128, &intact),
+            ];
+            let mut cache = WaveformDetailCache::default();
+            let requests = cache.plan_requests(demand);
+            assert_eq!(requests.len(), 4);
+            let mut wake = false;
+            for (g, k, f, t) in requests {
+                let error = k.read(&f, &t).unwrap_err();
+                wake |= cache.complete(g, k, &t, Err(error));
+            }
+            assert!(wake, "all workers failed without waking the intact window");
+            let [(g, k, f, t)] = cache.plan_requests(demand).try_into().unwrap();
+            assert_eq!(f.path(), intact.path());
+            assert!(cache.complete(g, k, &t, k.read(&f, &t)));
+            assert!(
+                cache
+                    .lookup_covering(intact.waveform_detail_identity(), first, first + 128)
+                    .is_some()
+            );
+            assert!(cache.plan_requests(demand).is_empty());
+        }
+    }
+
+    #[test]
+    fn a_full_visible_failure_cache_does_not_schedule_an_endless_retry() {
+        let dir = crate::test_temp::TestTempDir::new("saturated-detail-failures");
+        let file = verified_detail_file(&dir, 1_200_000);
+        std::fs::remove_file(file.path()).unwrap();
+        let demands = (0..48u64)
+            .map(|i| (i * 25_000, i * 25_000 + 128, &file))
+            .collect::<Vec<_>>();
+        let mut cache = WaveformDetailCache::default();
+        let mut attempts = 0;
+        loop {
+            let mut wake = false;
+            for (g, k, f, t) in cache.plan_requests(demands.iter().copied()) {
+                let err = k.read(&f, &t).unwrap_err();
+                attempts += 1;
+                wake |= cache.complete(g, k, &t, Err(err));
+            }
+            if !wake {
+                break;
+            }
+            assert!(
+                attempts <= MAX_FAILED_KEYS,
+                "the failed working set never settled"
+            );
+        }
+        assert_eq!(cache.failed.len(), MAX_FAILED_KEYS);
+        assert!(attempts <= MAX_FAILED_KEYS + MAX_IN_FLIGHT_DETAIL_REQUESTS);
+
+        let other_dir = crate::test_temp::TestTempDir::new("post-failure-viewport");
+        let intact = verified_detail_file(&other_dir, 40_000);
+        let [(g, k, f, t)] = cache
+            .plan_requests([(100, 228, &intact)])
+            .try_into()
+            .unwrap();
+        assert!(cache.complete(g, k, &t, k.read(&f, &t)));
     }
 
     #[test]
