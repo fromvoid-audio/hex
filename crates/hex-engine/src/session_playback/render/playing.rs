@@ -457,7 +457,7 @@ impl SessionPlayback {
                         .flatten()
                         .any(|tail| tail.output_active)
                 {
-                    self.classify_resident_return_tracks(
+                    self.classify_resident_passthrough_tracks(
                         &resident_source_eligible,
                         &mut passthrough,
                     );

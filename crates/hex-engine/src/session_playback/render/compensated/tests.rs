@@ -2,6 +2,72 @@ use super::*;
 use crate::signal_graph::tests::fixture;
 
 #[test]
+fn grouped_passthrough_preserves_nested_inputs_and_delayed_stereo_pcm() {
+    use hex_project::{Command, Created, TrackSelectionIds};
+
+    let mut f = fixture(&[&[19], &[], &[]], 512);
+    for audio in f.media.values_mut() {
+        let samples = (0..512).map(|i| [i as f32 / 1024.0, -0.25]).collect();
+        *audio = crate::Audio::new(48_000, samples).unwrap();
+    }
+    let dry = f.tracks[1];
+    let group = |editor: &mut hex_project::Editor, tracks: &[hex_project::TrackId]| {
+        let result = editor
+            .execute(Command::GroupTracks {
+                tracks: TrackSelectionIds::new(tracks).unwrap(),
+                name: "bus".into(),
+            })
+            .unwrap();
+        let Created::Track(id) = result else {
+            panic!("expected group track")
+        };
+        id
+    };
+    let inner = group(&mut f.editor, &f.tracks[..2]);
+    let outer = group(&mut f.editor, &[inner, f.tracks[2]]);
+    for (track, gain) in [(dry, 0.25), (inner, 0.5), (outer, 0.75)] {
+        f.editor.execute(Command::Gain { track, gain }).unwrap();
+    }
+    let revision = crate::signal_graph::tests::prepare(&f).unwrap();
+    let mut block = SessionPlayback::new(Arc::clone(&revision)).unwrap();
+    let mut scalar = SessionPlayback::new(revision).unwrap();
+    scalar.resident_source_scratch.clear();
+    for runtime in [&mut block, &mut scalar] {
+        runtime.apply(SessionPlaybackCommand::Play).unwrap();
+        runtime.render(&mut [[0.; 2]; 1]).unwrap();
+    }
+    let mut routes = [ResidentRoute::Scalar; MAX_TRACKS];
+    block.classify_resident_passthrough_tracks(&[true; MAX_TRACKS], &mut routes);
+    for (i, track) in block.revision.arrangement().tracks().iter().enumerate() {
+        let id = track.canonical_track_id().unwrap();
+        let eligible = id == dry || id == f.tracks[2];
+        assert_eq!(
+            routes[i] == ResidentRoute::Passthrough,
+            eligible,
+            "track {id:?}"
+        );
+    }
+    for size in [8, 32, 128] {
+        for runtime in [&mut block, &mut scalar] {
+            runtime.apply(SessionPlaybackCommand::Stop).unwrap();
+            runtime.apply(SessionPlaybackCommand::Play).unwrap();
+        }
+        let mut actual = [[0.; 2]; 257];
+        let mut expected = actual;
+        for chunk in actual.chunks_mut(size) {
+            block.render(chunk).unwrap();
+        }
+        for frame in expected.chunks_mut(1) {
+            scalar.render(frame).unwrap();
+        }
+        assert!(expected.iter().any(|f| f[0] > 0.1 && f[1] < -0.1));
+        for (a, e) in actual.into_iter().zip(expected) {
+            assert_eq!(a.map(f32::to_bits), e.map(f32::to_bits), "block {size}");
+        }
+    }
+}
+
+#[test]
 fn aligned_main_sum_preserves_sample_order_across_a_loop() {
     let mut f = fixture(&[&[], &[], &[], &[7]], 384);
     let small = f32::EPSILON / 4.0;
