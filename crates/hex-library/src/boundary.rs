@@ -435,7 +435,7 @@ impl CatalogLibraryAdapter {
             fingerprint: record.and_then(|r| r.fingerprint),
             audio: record.and_then(|r| r.audio),
             tags,
-            missing: !entry.path.exists(),
+            missing: !entry.path.is_file(),
         })
     }
 
