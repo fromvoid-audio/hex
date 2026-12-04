@@ -500,10 +500,14 @@ impl Tree {
 
 /// Collision-free element identity from native path bytes; display labels remain names only.
 pub(in crate::editor::browser) fn row_id(path: &Path) -> String {
-    use std::fmt::Write;
-    let mut id = String::from("browser-path-");
-    for byte in path.as_os_str().as_encoded_bytes() {
-        let _ = write!(id, "{byte:02x}");
+    const PREFIX: &str = "browser-path-";
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let bytes = path.as_os_str().as_encoded_bytes();
+    let mut id = String::with_capacity(PREFIX.len() + 2 * bytes.len());
+    id.push_str(PREFIX);
+    for &byte in bytes {
+        id.push(char::from(HEX[usize::from(byte >> 4)]));
+        id.push(char::from(HEX[usize::from(byte & 0x0f)]));
     }
     id
 }
