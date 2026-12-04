@@ -72,6 +72,105 @@ fn destination() -> AudioBatchDestination {
 fn capture(s: &Session, paths: Vec<PathBuf>) -> AudioBatchImport {
     AudioBatchImport::capture(paths, destination(), s, context()).unwrap()
 }
+/// A valid mono PCM WAV with optional sparse JUNK after its audio data.
+fn sparse_batch_member(path: &Path, frames: u32, file_bytes: u32) {
+    use std::io::{Seek, SeekFrom, Write};
+    let mut wav = header(48_000, frames);
+    wav[4..8].copy_from_slice(&(file_bytes - 8).to_le_bytes());
+    let mut file = fs::File::create(path).unwrap();
+    file.write_all(&wav).unwrap();
+    let audio_end = 44 + 2 * frames;
+    if file_bytes > audio_end {
+        file.seek(SeekFrom::Start(u64::from(audio_end))).unwrap();
+        file.write_all(b"JUNK").unwrap();
+        file.write_all(&(file_bytes - audio_end - 8).to_le_bytes())
+            .unwrap();
+    }
+    file.set_len(u64::from(file_bytes)).unwrap();
+}
+
+#[test]
+fn ordinary_batch_selects_file_backing_at_either_per_file_limit() {
+    use crate::{
+        DocumentAudioMode, SourcePlanReservation,
+        resident_import::{IMPORT_FILE_LIMIT, IMPORT_FRAME_LIMIT},
+    };
+    let files = Files::new();
+    let path = files.0.join("large.wav");
+    let bytes = u32::try_from(IMPORT_FILE_LIMIT).unwrap();
+    let frames = u32::try_from(IMPORT_FRAME_LIMIT).unwrap();
+    let reservation = SourcePlanReservation {
+        reader: hex_media::VerifiedWavReaderLimits::new(
+            hex_media::WavReaderLimits::new(u64::from(bytes) + 2, u64::from(frames) + 1, 32, 4096),
+            1024 * 1024,
+        ),
+        max_retained_sources: 4,
+        max_path_bytes: 4096,
+        max_manifest_bytes: 1024 * 1024,
+    };
+    let session = || {
+        Session::new_with_audio_mode(
+            48_000,
+            16,
+            16_000_000,
+            DocumentAudioMode::Resident,
+            Some(reservation),
+        )
+        .unwrap()
+    };
+    let s = session();
+    for (count, len, needs_file) in [
+        (frames, 44 + 2 * frames, false),
+        (frames + 1, 46 + 2 * frames, true),
+        (8, bytes, false),
+        (8, bytes + 2, true),
+    ] {
+        sparse_batch_member(&path, count, len);
+        let job = capture(&s, vec![path.clone()]);
+        assert_eq!(
+            job.requires_file_backing(Some(reservation), &mut context)
+                .unwrap(),
+            needs_file,
+            "{count} frames, {len} bytes"
+        );
+    }
+    // The final source has eight audio frames and crosses only the encoded byte cap.
+    for background in [false, true] {
+        let mut s = session();
+        let mut job = capture(&s, vec![path.clone()]);
+        if background {
+            let request = BackgroundAudioRead::new(job, &s).unwrap().read();
+            let crate::service::Request::ImportAudioBatch {
+                work: AudioBatchWork::Install(prepared),
+                paths,
+                destination,
+                context,
+                control,
+                options,
+                ..
+            } = request
+            else {
+                panic!("expected prepared batch install")
+            };
+            job = AudioBatchImport::capture_with_control(
+                paths,
+                destination,
+                &s,
+                context,
+                control,
+                options,
+            )
+            .unwrap();
+            prepared.attach(&mut job, &s).unwrap();
+        }
+        let (_, graph) = job.run(&mut s, None, context).unwrap();
+        assert!(graph.arrangement().contains_streamed_sources());
+        assert_eq!(s.resident_frames(), 0);
+        let clip = &s.project().tracks()[0].clips()[0];
+        assert_eq!((clip.start(), clip.duration()), (8, 8));
+    }
+}
+
 fn unchanged(s: &Session, before: &Project, bank: usize, frames: u64) {
     assert_eq!(s.project(), before);
     assert_eq!(s.media.len(), bank);

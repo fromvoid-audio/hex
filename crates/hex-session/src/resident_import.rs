@@ -1,6 +1,10 @@
 //! Shared per-file resident decoding for service and batch import.
 pub(crate) const IMPORT_FILE_LIMIT: usize = 64 * 1024 * 1024;
 pub(crate) const IMPORT_FRAME_LIMIT: usize = 8_000_000;
+pub(crate) fn exceeds_file_limits(bytes: u64, frames: u64) -> bool {
+    bytes > IMPORT_FILE_LIMIT as u64 || frames > IMPORT_FRAME_LIMIT as u64
+}
+
 /// A resident decode limit can affect any WAV when streaming is unavailable.
 pub(crate) const RESIDENT_ONLY_LIMIT: &str = "resident audio import is limited to 64 mib and \
     8000000 frames per file (about 2:46 at 48 khz); use a shorter file, or convert \
