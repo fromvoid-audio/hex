@@ -447,3 +447,38 @@ fn cmd_r_respects_search_and_tag_filters_from_search_focus_and_preserves_editor_
         assert_eq!(view.browser.playback_generation, before_empty.0);
     });
 }
+#[gpui::test]
+fn cmd_r_in_all_keeps_the_picked_import_across_plugin_refresh(cx: &mut TestAppContext) {
+    cx.update(super::super::super::bind_editor_keys);
+    let (handle, editor, track, directory, path) = browser_drag_fixture(cx);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+    editor.update(&mut visual, |view, cx| {
+        view.selected_track = Some(track);
+        view.browser.auto_audition = false;
+        view.browser.section = BrowserSection::All;
+        view.browser.places = vec![directory.0.clone()];
+        cx.notify();
+    });
+    visual.run_until_parked();
+    visual.update(|window, cx| editor.read(cx).browser.results_focus.focus(window));
+    visual.simulate_keystrokes("cmd-r");
+    editor.update(&mut visual, |view, cx| {
+        assert_eq!(view.browser_selected_sample(cx).as_ref(), Some(&path));
+        assert_eq!(
+            view.browser_selected_entry(cx).unwrap().kind,
+            EntryKind::Directory
+        );
+        view.apply_plugin_catalog(hex_plugin_catalog::Catalog::default(), cx);
+    });
+    visual.simulate_keystrokes("enter");
+    editor.read_with(&visual, |view, _| {
+        assert!(
+            matches!(
+                view.test_probes.last_enqueued_import_to_track.as_ref(),
+                Some((source, target, _, _)) if source == &path && *target == track
+            ),
+            "Enter lost the picked sample after a plug-in refresh"
+        );
+    });
+}
