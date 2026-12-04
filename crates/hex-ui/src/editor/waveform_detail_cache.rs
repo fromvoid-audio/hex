@@ -14,6 +14,7 @@ use hex_session::{
 };
 use std::{
     collections::VecDeque,
+    ffi::OsString,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -36,6 +37,15 @@ pub(in crate::editor) struct DetailWindowKey {
 impl DetailWindowKey {
     fn covers(self, identity: WaveformDetailIdentity, start: u64, end: u64) -> bool {
         self.identity == identity && self.start <= start && end <= self.end
+    }
+
+    fn read(
+        self,
+        file: &VerifiedAudioFile,
+        cancelled: &AtomicBool,
+    ) -> Result<Arc<CachedWaveform>, OsString> {
+        file.read_waveform_detail_window(self.start, self.end, || cancelled.load(Ordering::Acquire))
+            .map_err(|_| file.path().as_os_str().to_owned())
     }
 }
 
@@ -65,7 +75,8 @@ pub(in crate::editor) struct WaveformDetailCache {
     cached_frames: usize,
     in_flight: Vec<InFlightDetailRequest>,
     waiting_for_slot: bool,
-    failed: VecDeque<DetailWindowKey>,
+    // PCM is shared by content, but a failed reopen belongs to the exact path.
+    failed: VecDeque<(DetailWindowKey, OsString)>,
 }
 
 impl Drop for WaveformDetailCache {
@@ -164,7 +175,12 @@ impl WaveformDetailCache {
                 }
             };
             let count = (key.end - key.start) as usize;
-            if self.failed.contains(&key) || count > MAX_CACHED_DETAIL_FRAMES - frames {
+            if count > MAX_CACHED_DETAIL_FRAMES - frames
+                || (covering.is_none()
+                    && self.failed.iter().any(|(failed_key, path)| {
+                        *failed_key == key && path == file.path().as_os_str()
+                    }))
+            {
                 continue;
             }
             visible.push((key, file));
@@ -212,7 +228,7 @@ impl WaveformDetailCache {
         generation: u64,
         key: DetailWindowKey,
         cancelled: &Arc<AtomicBool>,
-        result: Result<Arc<CachedWaveform>, hex_session::SessionError>,
+        result: Result<Arc<CachedWaveform>, OsString>,
     ) -> bool {
         let Some(pos) = self.in_flight.iter().position(|req| {
             req.generation == generation && req.key == key && Arc::ptr_eq(&req.cancelled, cancelled)
@@ -228,12 +244,13 @@ impl WaveformDetailCache {
                 self.insert(key, waveform);
                 true
             }
-            Err(_) => {
-                if !self.failed.contains(&key) {
+            Err(path) => {
+                let failed = (key, path);
+                if !self.failed.contains(&failed) {
                     if self.failed.len() >= MAX_FAILED_KEYS {
                         self.failed.pop_front();
                     }
-                    self.failed.push_back(key);
+                    self.failed.push_back(failed);
                 }
                 false
             }
@@ -467,11 +484,9 @@ impl EditorView {
 
         for (generation, key, file, cancelled) in to_spawn {
             let worker_cancel = Arc::clone(&cancelled);
-            let task = cx.background_executor().spawn(async move {
-                file.read_waveform_detail_window(key.start, key.end, || {
-                    worker_cancel.load(Ordering::Acquire)
-                })
-            });
+            let task = cx
+                .background_executor()
+                .spawn(async move { key.read(&file, &worker_cancel) });
             cx.spawn(async move |this, cx| {
                 let result = task.await;
                 let _ = this.update(cx, |view, cx| {
@@ -637,6 +652,46 @@ mod tests {
                 assert_eq!(requests.len(), 1);
             }
         }
+    }
+
+    #[test]
+    fn failed_detail_read_allows_an_identical_recording_at_another_path() {
+        let missing_dir = crate::test_temp::TestTempDir::new("missing-detail-copy");
+        let intact_dir = crate::test_temp::TestTempDir::new("intact-detail-copy");
+        let missing = verified_detail_file(&missing_dir, 40_000);
+        let intact = verified_detail_file(&intact_dir, 40_000);
+        assert_eq!(
+            missing.waveform_detail_identity(),
+            intact.waveform_detail_identity()
+        );
+        std::fs::remove_file(missing.path()).unwrap();
+        let mut cache = WaveformDetailCache::default();
+        let [(generation, key, file, token)] = cache
+            .plan_requests([(100, 228, &missing)])
+            .try_into()
+            .unwrap();
+        let failure = key.read(&file, &token).unwrap_err();
+        cache.complete(generation, key, &token, Err(failure));
+        assert!(cache.plan_requests([(100, 228, &missing)]).is_empty());
+
+        let mut available = cache.plan_requests([(100, 228, &missing), (100, 228, &intact)]);
+        assert_eq!(available.len(), 1, "an intact copy must get its own read");
+        let (generation, key, file, token) = available.pop().unwrap();
+        assert_eq!(file.path(), intact.path());
+        // While the intact reader is active either clip can keep it alive.
+        assert!(cache.plan_requests([(100, 228, &missing)]).is_empty());
+        assert!(!token.load(Ordering::Acquire));
+        let waveform = key.read(&file, &token).unwrap();
+        assert!(cache.complete(generation, key, &token, Ok(Arc::clone(&waveform))));
+        let (_, cached) = cache
+            .lookup_covering(missing.waveform_detail_identity(), 100, 228)
+            .unwrap();
+        assert!(Arc::ptr_eq(&cached, &waveform));
+        assert!(
+            cache
+                .plan_requests([(100, 228, &missing), (100, 228, &intact)])
+                .is_empty()
+        );
     }
 
     #[test]
