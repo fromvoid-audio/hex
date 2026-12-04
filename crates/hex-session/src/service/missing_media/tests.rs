@@ -127,7 +127,7 @@ fn candidate_access_tracks_real_read_permission_changes() {
         )
     };
     let permissions = fs::metadata(&path).unwrap().permissions();
-    fs::set_permissions(&path, fs::Permissions::from_mode(0)).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
     // Privileged test users may still read mode-zero files.
     match fs::File::open(&path) {
         Err(error) => {
