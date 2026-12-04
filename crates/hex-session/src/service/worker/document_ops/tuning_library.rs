@@ -287,16 +287,16 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) {
             let effective_revision = super::super::reconcile_barrier_revision(
                 expected_revision,
                 ctx.outcome.revision_before_request,
-                ctx.worker.revision,
+                ctx.worker.doc.revision,
             );
             let (result, prepared) = run_tuning_library_operation(
-                &mut ctx.worker.session,
+                &mut ctx.worker.doc.session,
                 TuningLibraryContext {
                     request_generation: expected_generation,
                     request_revision: effective_revision,
                     operation_id,
-                    current_generation: ctx.worker.project_generation,
-                    current_revision: ctx.worker.revision,
+                    current_generation: ctx.worker.doc.project_generation,
+                    current_revision: ctx.worker.doc.revision,
                 },
                 operation,
                 |session, command| {
@@ -304,24 +304,25 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) {
                         session,
                         command,
                         ctx.worker
+                            .media
                             .compiled
                             .as_ref()
                             .map(|(_, artifact)| artifact.as_ref()),
                         hex_engine::AudioSourceContext {
-                            project_generation: ctx.worker.project_generation,
-                            editor_revision: ctx.worker.revision.saturating_add(1),
+                            project_generation: ctx.worker.doc.project_generation,
+                            editor_revision: ctx.worker.doc.revision.saturating_add(1),
                         },
-                        &mut ctx.worker.events,
-                        &mut ctx.worker.resident_snapshot,
-                        ctx.worker.export_lane.admission_with_resident_owners(
-                            ctx.worker.compiled.as_ref().map(|(_, prepared)| {
+                        &mut ctx.worker.io.events,
+                        &mut ctx.worker.media.resident_snapshot,
+                        ctx.worker.io.export_lane.admission_with_resident_owners(
+                            ctx.worker.media.compiled.as_ref().map(|(_, prepared)| {
                                 hex_engine::native_device_resources::ControlSamplerSelection {
-                                    sources: ctx.worker.current_sources.as_ref(),
+                                    sources: ctx.worker.media.current_sources.as_ref(),
                                     prepared: Some(prepared),
                                 }
                             }),
-                            ctx.worker.resident_seek.as_ref(),
-                            ctx.worker.resident_preview.as_ref(),
+                            ctx.worker.media.resident_seek.as_ref(),
+                            ctx.worker.media.resident_preview.as_ref(),
                         ),
                     )
                     .map(|(_, prepared)| prepared)
@@ -329,7 +330,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) {
             );
             ctx.outcome.tuning_library = Some(result);
             if let Some(prepared) = prepared {
-                ctx.worker.unsaved = true;
+                ctx.worker.doc.unsaved = true;
                 ctx.outcome.replacement_revision = Some(prepared);
             }
         }

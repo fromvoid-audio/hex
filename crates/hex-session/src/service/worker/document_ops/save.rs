@@ -238,26 +238,27 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
             // but FIFO still saves its resulting canonical project.
             // Only a new intent during this capture cancels this Save.
             let save_cancellation = RequestCancellation::new(
-                Arc::clone(&ctx.worker.session.shutdown),
-                Arc::clone(&ctx.worker.document_intent),
-                ctx.worker.document_intent.load(Ordering::Acquire),
+                Arc::clone(&ctx.worker.doc.session.shutdown),
+                Arc::clone(&ctx.worker.doc.document_intent),
+                ctx.worker.doc.document_intent.load(Ordering::Acquire),
             );
             let save_context = hex_engine::AudioSourceContext {
-                project_generation: ctx.worker.project_generation,
-                editor_revision: ctx.worker.revision,
+                project_generation: ctx.worker.doc.project_generation,
+                editor_revision: ctx.worker.doc.revision,
             };
             let mut save_committed = false;
             match plugin_state_save::project_for_save_with_capture(
-                &ctx.worker.session,
-                ctx.worker.media_base.as_deref(),
+                &ctx.worker.doc.session,
+                ctx.worker.doc.media_base.as_deref(),
                 save_context,
                 &save_cancellation,
-                ctx.worker.events.sampler_edit_audio(),
+                ctx.worker.io.events.sampler_edit_audio(),
             ) {
                 Ok(project) => match absolute_document_path(&path) {
                     Ok(path)
                         if ctx
                             .worker
+                            .doc
                             .document
                             .as_ref()
                             .is_some_and(|handle| is_open_document(handle, &path)) =>
@@ -272,37 +273,37 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                             path,
                             extension_added,
                             project,
-                            ctx.worker.recovery.as_deref(),
+                            ctx.worker.doc.recovery.as_deref(),
                             &save_cancellation,
                         )
                     } else {
                         save_document_as(path, &project)
                     } {
                         Ok((handle, commit)) => {
-                            ctx.worker.document = Some(handle);
-                            ctx.worker.unsaved = commit.dirty;
+                            ctx.worker.doc.document = Some(handle);
+                            ctx.worker.doc.unsaved = commit.dirty;
                             save_committed = !commit.dirty;
                             ctx.outcome.error = commit.error;
-                            ctx.worker.state =
-                                view_state_bound(
-                                    &ctx.worker.session,
-                                    Arc::clone(&ctx.worker.midi_preview),
-                                    ctx.worker.revision,
-                                    ctx.worker.project_generation,
-                                    ctx.worker.unsaved,
-                                    ctx.worker
-                                        .document
-                                        .as_ref()
-                                        .map(|handle| handle.path.as_path()),
-                                    ctx.worker.state.canonical_audio_source.as_ref().map(
-                                        |source| {
-                                            (
-                                                Arc::clone(source),
-                                                ctx.worker.state.comparison_audio.clone(),
-                                            )
-                                        },
-                                    ),
-                                );
+                            ctx.worker.doc.state = view_state_bound(
+                                &ctx.worker.doc.session,
+                                Arc::clone(&ctx.worker.media.midi_preview),
+                                ctx.worker.doc.revision,
+                                ctx.worker.doc.project_generation,
+                                ctx.worker.doc.unsaved,
+                                ctx.worker
+                                    .doc
+                                    .document
+                                    .as_ref()
+                                    .map(|handle| handle.path.as_path()),
+                                ctx.worker.doc.state.canonical_audio_source.as_ref().map(
+                                    |source| {
+                                        (
+                                            Arc::clone(source),
+                                            ctx.worker.doc.state.comparison_audio.clone(),
+                                        )
+                                    },
+                                ),
+                            );
                             ctx.outcome.status = Some(commit.status);
                         }
                         Err(reason) => ctx.outcome.error = Some(reason),
@@ -311,7 +312,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                 },
                 Err(reason) => ctx.outcome.error = Some(reason),
             }
-            if let Some(audio) = ctx.worker.events.sampler_edit_audio() {
+            if let Some(audio) = ctx.worker.io.events.sampler_edit_audio() {
                 audio.finish_plugin_state_save(save_context, save_committed);
             }
         }
@@ -322,18 +323,19 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
             // but FIFO still saves its resulting canonical project.
             // Only a new intent during this capture cancels this Save.
             let save_cancellation = RequestCancellation::new(
-                Arc::clone(&ctx.worker.session.shutdown),
-                Arc::clone(&ctx.worker.document_intent),
-                ctx.worker.document_intent.load(Ordering::Acquire),
+                Arc::clone(&ctx.worker.doc.session.shutdown),
+                Arc::clone(&ctx.worker.doc.document_intent),
+                ctx.worker.doc.document_intent.load(Ordering::Acquire),
             );
             let consent = match &request {
                 Request::SaveCurrentWithFormatUpgrade {
                     project_generation: expected,
                     path,
                 } => {
-                    *expected == ctx.worker.project_generation
+                    *expected == ctx.worker.doc.project_generation
                         && ctx
                             .worker
+                            .doc
                             .document
                             .as_ref()
                             .is_some_and(|handle| handle.path == *path)
@@ -343,36 +345,37 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
             let stale_consent =
                 matches!(request, Request::SaveCurrentWithFormatUpgrade { .. }) && !consent;
             let save_context = hex_engine::AudioSourceContext {
-                project_generation: ctx.worker.project_generation,
-                editor_revision: ctx.worker.revision,
+                project_generation: ctx.worker.doc.project_generation,
+                editor_revision: ctx.worker.doc.revision,
             };
             let mut save_committed = false;
             let save_project = if stale_consent {
                 Err("project changed · format upgrade cancelled".to_owned())
-            } else if ctx.worker.document.is_none() {
+            } else if ctx.worker.doc.document.is_none() {
                 Err("cannot save current project before it has a file path".to_owned())
             } else {
                 plugin_state_save::project_for_save_with_capture(
-                    &ctx.worker.session,
-                    ctx.worker.media_base.as_deref(),
+                    &ctx.worker.doc.session,
+                    ctx.worker.doc.media_base.as_deref(),
                     save_context,
                     &save_cancellation,
-                    ctx.worker.events.sampler_edit_audio(),
+                    ctx.worker.io.events.sampler_edit_audio(),
                 )
             };
             let image = save_project.and_then(|project| {
                 let handle = ctx
                     .worker
+                    .doc
                     .document
                     .as_ref()
                     .ok_or("project has no file path")?;
                 project_save::Image::for_document(
                     project,
                     &handle.path,
-                    ctx.worker.recovery.as_deref(),
+                    ctx.worker.doc.recovery.as_deref(),
                 )
             });
-            match (ctx.worker.document.as_mut(), image) {
+            match (ctx.worker.doc.document.as_mut(), image) {
                 (None, _) => {
                     ctx.outcome.error =
                         Some("cannot save current project before it has a file path".into())
@@ -401,7 +404,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                         &handle.path,
                         &handle.token,
                         &image.project,
-                        ctx.worker.events.legacy_reader_limit(),
+                        ctx.worker.io.events.legacy_reader_limit(),
                     ) {
                         Ok(prepared) if !consent && prepared.requires_confirmation() => {
                             ctx.outcome.save_confirmation_required = true;
@@ -415,25 +418,26 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                                 Ok(outcome) => {
                                     let commit =
                                         apply_current_save_outcome(handle, outcome, &image.project);
-                                    ctx.worker.unsaved = commit.dirty;
+                                    ctx.worker.doc.unsaved = commit.dirty;
                                     save_committed = !commit.dirty;
                                     ctx.outcome.status = Some(commit.status);
                                     ctx.outcome.error = commit.error;
-                                    ctx.worker.state = view_state_bound(
-                                        &ctx.worker.session,
-                                        Arc::clone(&ctx.worker.midi_preview),
-                                        ctx.worker.revision,
-                                        ctx.worker.project_generation,
-                                        ctx.worker.unsaved,
+                                    ctx.worker.doc.state = view_state_bound(
+                                        &ctx.worker.doc.session,
+                                        Arc::clone(&ctx.worker.media.midi_preview),
+                                        ctx.worker.doc.revision,
+                                        ctx.worker.doc.project_generation,
+                                        ctx.worker.doc.unsaved,
                                         ctx.worker
+                                            .doc
                                             .document
                                             .as_ref()
                                             .map(|current| current.path.as_path()),
-                                        ctx.worker.state.canonical_audio_source.as_ref().map(
+                                        ctx.worker.doc.state.canonical_audio_source.as_ref().map(
                                             |source| {
                                                 (
                                                     Arc::clone(source),
-                                                    ctx.worker.state.comparison_audio.clone(),
+                                                    ctx.worker.doc.state.comparison_audio.clone(),
                                                 )
                                             },
                                         ),
@@ -450,7 +454,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                     }
                 }
             }
-            if let Some(audio) = ctx.worker.events.sampler_edit_audio() {
+            if let Some(audio) = ctx.worker.io.events.sampler_edit_audio() {
                 audio.finish_plugin_state_save(save_context, save_committed);
             }
         }
@@ -460,6 +464,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
             if let Some((path, frames, controlled)) = request.into_export_range() {
                 let job = if ctx
                     .worker
+                    .doc
                     .document
                     .as_ref()
                     .is_some_and(|document| is_open_document(document, &path))
@@ -467,21 +472,29 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                     Err("export destination is the open project; choose another path".to_owned())
                 } else if is_recovery_destination(
                     &path,
-                    ctx.worker.document.as_ref().map(|doc| doc.path.as_path()),
-                    ctx.worker.recovery.as_deref(),
-                    ctx.worker.journal.as_ref().map(hex_storage::Journal::path),
+                    ctx.worker
+                        .doc
+                        .document
+                        .as_ref()
+                        .map(|doc| doc.path.as_path()),
+                    ctx.worker.doc.recovery.as_deref(),
+                    ctx.worker
+                        .doc
+                        .journal
+                        .as_ref()
+                        .map(hex_storage::Journal::path),
                 ) {
                     Err(
                         "export destination is project recovery data; choose another path"
                             .to_owned(),
                     )
                 } else if export_destination_is_original_media(
-                    ctx.worker.session.project(),
+                    ctx.worker.doc.session.project(),
                     &path,
-                    ctx.worker.media_base.as_deref(),
+                    ctx.worker.doc.media_base.as_deref(),
                 ) {
                     Err("export destination is original media; choose another path".to_owned())
-                } else if let Some(document) = ctx.worker.document.as_ref()
+                } else if let Some(document) = ctx.worker.doc.document.as_ref()
                     && let Err(error) = check_saved_export_destination(
                         document,
                         &path,
@@ -490,9 +503,9 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                 {
                     Err(error)
                 } else {
-                    match ctx.worker.compiled.as_ref() {
+                    match ctx.worker.media.compiled.as_ref() {
                         Some((compiled_revision, prepared))
-                            if *compiled_revision == ctx.worker.revision =>
+                            if *compiled_revision == ctx.worker.doc.revision =>
                         {
                             hex_export::controlled_frame_count(
                                 prepared.arrangement(),
@@ -507,7 +520,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                                 foreign: None,
                                 sources: None,
                                 resources: None,
-                                revision: ctx.worker.revision,
+                                revision: ctx.worker.doc.revision,
                                 path: path.clone(),
                                 prepared: Arc::clone(prepared),
                                 frames,
@@ -518,15 +531,15 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                     }
                 }
                 .and_then(|mut job| {
-                    if ctx.worker.session.audio_mode() == DocumentAudioMode::VerifiedStreaming
+                    if ctx.worker.doc.session.audio_mode() == DocumentAudioMode::VerifiedStreaming
                         || job.prepared.arrangement().contains_streamed_sources()
                     {
                         job.streamed = Some(streamed_export::StreamedExportJob::capture(
-                            &ctx.worker.session,
-                            &ctx.worker.state.project,
-                            ctx.worker.project_generation,
-                            ctx.worker.revision,
-                            ctx.worker.events.streamed_exporter(),
+                            &ctx.worker.doc.session,
+                            &ctx.worker.doc.state.project,
+                            ctx.worker.doc.project_generation,
+                            ctx.worker.doc.revision,
+                            ctx.worker.io.events.streamed_exporter(),
                         )?);
                     }
                     Ok(job)
@@ -538,7 +551,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                     }
                     Err(reason) => {
                         ctx.outcome.export_completion = Some(ExportEvent {
-                            revision: ctx.worker.revision,
+                            revision: ctx.worker.doc.revision,
                             path,
                             result: Err(reason.into()),
                         })

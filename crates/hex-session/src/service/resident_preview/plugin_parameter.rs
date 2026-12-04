@@ -6,32 +6,28 @@ use crate::device_gesture::{GestureTarget, PluginGesturePreparation};
 use hex_lattice_contract::{DeviceAutomationTarget, DeviceTypeId};
 use resident_audio::PluginParameterCommit;
 
-#[allow(clippy::too_many_arguments)] // Same actual canonical/preview/publication owners as device_operation.
 pub(super) fn operation(
     session: &mut Session,
     operation: PluginGesturePreparation,
     context: hex_engine::AudioSourceContext,
-    current: &mut Option<resident_audio::Snapshot>,
-    preview: &mut Option<Preview>,
-    sink: &mut dyn WorkerAudioSink,
-    admission: sampler_export::Admission<'_>,
+    target: PreviewTarget<'_, '_>,
 ) -> crate::device_gesture::PreparedGesture {
-    operation_using(
-        session, operation, context, current, preview, sink, admission, None,
-    )
+    operation_using(session, operation, context, target, None)
 }
 
-#[allow(clippy::too_many_arguments)] // Same canonical owners, with the shared take coordinator.
 pub(in crate::service) fn operation_using(
     session: &mut Session,
     operation: PluginGesturePreparation,
     context: hex_engine::AudioSourceContext,
-    current: &mut Option<resident_audio::Snapshot>,
-    preview: &mut Option<Preview>,
-    sink: &mut dyn WorkerAudioSink,
-    admission: sampler_export::Admission<'_>,
+    target: PreviewTarget<'_, '_>,
     mut recording: Option<&mut super::super::plugin_recording::Preparation<'_>>,
 ) -> crate::device_gesture::PreparedGesture {
+    let PreviewTarget {
+        current,
+        preview,
+        sink,
+        admission,
+    } = target;
     let records = recording
         .as_ref()
         .is_some_and(|recording| recording.handles(operation));
@@ -175,7 +171,15 @@ pub(in crate::service) fn operation_using(
         });
         if records && let Some(recording) = recording.as_mut() {
             return recording.after(
-                session, operation, context, sink, result, current, admission,
+                session,
+                operation,
+                context,
+                result,
+                super::super::plugin_recording::RecordingAfterTarget {
+                    sink,
+                    current,
+                    admission,
+                },
             );
         }
         let result = result.map_err(|error| match error {
@@ -619,10 +623,12 @@ mod tests {
                 recording: true,
             },
             context,
-            &mut None,
-            &mut None,
-            &mut sink,
-            sampler_export::Admission::default(),
+            PreviewTarget {
+                current: &mut None,
+                preview: &mut None,
+                sink: &mut sink,
+                admission: sampler_export::Admission::default(),
+            },
         );
         assert!(matches!(
             recording,
@@ -647,10 +653,12 @@ mod tests {
             &mut session,
             PluginGesturePreparation::Commit(draft),
             context,
-            &mut None,
-            &mut None,
-            &mut sink,
-            sampler_export::Admission::default(),
+            PreviewTarget {
+                current: &mut None,
+                preview: &mut None,
+                sink: &mut sink,
+                admission: sampler_export::Admission::default(),
+            },
         );
         assert!(matches!(result, Err(SessionError::Invalid(_))));
         assert_eq!(session.project(), &before);

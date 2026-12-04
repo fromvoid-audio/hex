@@ -2,22 +2,22 @@
 use super::*;
 
 impl WorkerLoop {
-    #[allow(clippy::too_many_arguments)] // Existing worker composition plus private ownership of the seek lane.
-    pub(super) fn new(
-        session: Session,
-        history_capacity: usize,
-        requests: Receiver<QueuedRequest>,
-        document_intent: Arc<std::sync::atomic::AtomicU64>,
-        events: WorkerEvents,
-        export_lane: ExportLane,
-        export_events: SyncSender<ExportEvent>,
-        recovery: Option<PathBuf>,
-        resident_seek: Option<resident_seek::Lane>,
-        track_switch_views: track_switch_views::Sender,
-        arrangement_edit_views: arrangement_edit_views::Sender,
-        clip_audition: Arc<clip_audition::Mailbox>,
-        automation_locked: Arc<AtomicBool>,
-    ) -> Self {
+    pub(super) fn new(init: WorkerInit) -> Self {
+        let WorkerInit {
+            session,
+            history_capacity,
+            requests,
+            document_intent,
+            events,
+            export_lane,
+            export_events,
+            recovery,
+            resident_seek,
+            track_switch_views,
+            arrangement_edit_views,
+            clip_audition,
+            automation_locked,
+        } = init;
         let revision = 0_u64;
         let unsaved = false;
         let project_generation = 0_u64;

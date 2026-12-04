@@ -2191,10 +2191,12 @@ fn captured_seek_refuses_a_later_accepted_input_selection_at_the_same_project_re
         &mut session,
         crate::device_gesture::GesturePreparation::Preview(draft),
         context,
-        &mut current,
-        &mut preview,
-        &mut sink,
-        sampler_export::Admission::default(),
+        resident_preview::PreviewTarget {
+            current: &mut current,
+            preview: &mut preview,
+            sink: &mut sink,
+            admission: sampler_export::Admission::default(),
+        },
     )
     .unwrap();
     let identity = preview.as_ref().unwrap().device_identity().unwrap();
@@ -2242,12 +2244,14 @@ fn captured_seek_refuses_a_later_accepted_input_selection_at_the_same_project_re
             },
         ),
         context,
-        &mut current,
-        &mut preview,
-        &mut sink,
-        sampler_export::Admission {
-            seeks: Some(&lane),
-            ..Default::default()
+        resident_preview::PreviewTarget {
+            current: &mut current,
+            preview: &mut preview,
+            sink: &mut sink,
+            admission: sampler_export::Admission {
+                seeks: Some(&lane),
+                ..Default::default()
+            },
         },
     )
     .unwrap();

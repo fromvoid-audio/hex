@@ -8,17 +8,18 @@ fn actual_worker_old_view_survives_new_open_remains_charged_until_last_reference
     let standard = OverviewBudget::standard().unwrap().usage();
     let budget = OverviewBudget::with_limits(4 * 16, standard.max_metadata_bytes).unwrap();
     let baseline = budget.usage();
-    let service = Service::start_configured_in_overview_domain(
-        16000,
-        16,
-        1024,
-        None,
-        canonical_exporter(),
-        None,
-        Some(reservation()),
-        budget.clone(),
-    )
-    .unwrap();
+    let service =
+        Service::start_configured_in_overview_domain(crate::service::client::ServiceStartConfig {
+            sample_rate: 16000,
+            history_capacity: 16,
+            max_resident_frames: 1024,
+            recovery: None,
+            exporter: canonical_exporter(),
+            audio: None,
+            native: Some(reservation()),
+            overview_budget: budget.clone(),
+        })
+        .unwrap();
     let (track, before) = authored(&service);
     service
         .submit(request(&before, track, files.source.clone()))

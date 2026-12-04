@@ -2,7 +2,6 @@
 use super::*;
 use crate::service::{RequestCancellation, plugin_state_save};
 
-#[allow(clippy::too_many_arguments)]
 pub(in crate::service) fn bounce_clip(
     session: &mut Session,
     clip: hex_project::ClipId,
@@ -372,7 +371,6 @@ pub(in crate::service) fn bounce_arrangement(
 }
 
 /// Undo and Redo of in-place bakes have the same live-voice replacement boundary.
-#[allow(clippy::too_many_arguments)]
 pub(in crate::service) fn bounce_history(
     session: &mut Session,
     redo: bool,

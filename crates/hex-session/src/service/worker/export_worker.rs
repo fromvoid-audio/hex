@@ -105,6 +105,20 @@ pub(crate) fn latest_timeline_content_end(project: &Project) -> u64 {
         .max(locator_end)
 }
 
+/// Dependencies passed to [`run_export_worker_with_recovery`].
+pub(crate) struct ExportWorkerConfig {
+    pub(crate) work: Receiver<ExportWork>,
+    pub(crate) events: SyncSender<ExportEvent>,
+    pub(crate) exporter: Exporter,
+    pub(crate) finished: SyncSender<u64>,
+    pub(crate) shutdown: Arc<AtomicBool>,
+    pub(crate) wake_hook: client::WakeHook,
+    pub(crate) drain_signal: Arc<WakeSignal>,
+    pub(crate) recovery: Option<Arc<crate::ExportRecoveryJournal>>,
+    #[cfg(test)]
+    pub(crate) test_hook: ExportTestHook,
+}
+
 #[cfg(test)]
 pub(crate) fn run_export_worker(
     work: Receiver<ExportWork>,
@@ -115,32 +129,33 @@ pub(crate) fn run_export_worker(
     wake_hook: client::WakeHook,
     #[cfg(test)] test_hook: ExportTestHook,
 ) {
-    run_export_worker_with_recovery(
+    run_export_worker_with_recovery(ExportWorkerConfig {
         work,
         events,
         exporter,
         finished,
         shutdown,
         wake_hook,
-        Arc::new(WakeSignal::default()),
-        None,
+        drain_signal: Arc::new(WakeSignal::default()),
+        recovery: None,
         #[cfg(test)]
         test_hook,
-    );
+    });
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn run_export_worker_with_recovery(
-    work: Receiver<ExportWork>,
-    events: SyncSender<ExportEvent>,
-    exporter: Exporter,
-    finished: SyncSender<u64>,
-    shutdown: Arc<AtomicBool>,
-    wake_hook: client::WakeHook,
-    drain_signal: Arc<WakeSignal>,
-    recovery: Option<Arc<crate::ExportRecoveryJournal>>,
-    #[cfg(test)] test_hook: ExportTestHook,
-) {
+pub(crate) fn run_export_worker_with_recovery(config: ExportWorkerConfig) {
+    let ExportWorkerConfig {
+        work,
+        events,
+        exporter,
+        finished,
+        shutdown,
+        wake_hook,
+        drain_signal,
+        recovery,
+        #[cfg(test)]
+        test_hook,
+    } = config;
     while let Ok(work) = work.recv() {
         #[cfg(test)]
         if let Some(hook) = test_hook.lock().unwrap().take() {

@@ -1006,10 +1006,12 @@ fn failed_admission_releases_the_empty_sdk_gesture_before_any_point() {
             },
         },
         scope.context(),
-        &mut sink,
         Ok(PluginParameterGestureResult::Applied),
-        &mut None,
-        sampler_export::Admission::default(),
+        RecordingAfterTarget {
+            sink: &mut sink,
+            current: &mut None,
+            admission: sampler_export::Admission::default(),
+        },
     );
     assert!(result.is_err());
     assert_eq!(sink.restorations, 1);
@@ -1160,12 +1162,14 @@ fn source_loss_drains_original_then_interruption_and_releases_the_completed_writ
         &mut session,
         PluginGesturePreparation::Preview(snapshot),
         scope.context(),
-        &mut sink,
         Err(PluginParameterGestureError::SourceLost(
             "model output closed".into(),
         )),
-        &mut None,
-        sampler_export::Admission::default(),
+        RecordingAfterTarget {
+            sink: &mut sink,
+            current: &mut None,
+            admission: sampler_export::Admission::default(),
+        },
     );
     assert!(
         matches!(result, Err(SessionError::PluginSourceLost(ref reason)) if reason.contains(&path.display().to_string()))

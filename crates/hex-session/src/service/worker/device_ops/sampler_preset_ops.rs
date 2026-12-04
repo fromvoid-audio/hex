@@ -14,23 +14,24 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
         } => {
             let mut loaded_resident = None;
             let result = (|| -> Result<_, SessionError> {
-                if target_generation != ctx.worker.project_generation
+                if target_generation != ctx.worker.doc.project_generation
                     || super::reconcile_barrier_revision(
                         target_revision,
                         ctx.outcome.revision_before_request,
-                        ctx.worker.revision,
-                    ) != ctx.worker.revision
+                        ctx.worker.doc.revision,
+                    ) != ctx.worker.doc.revision
                 {
                     return Err(SessionError::Invalid("sampler load target changed"));
                 }
-                validate_sampler_load_target(ctx.worker.session.project(), &target)?;
-                if ctx.outcome.private_sampler && !ctx.worker.events.resident_publication_enabled()
+                validate_sampler_load_target(ctx.worker.doc.session.project(), &target)?;
+                if ctx.outcome.private_sampler
+                    && !ctx.worker.io.events.resident_publication_enabled()
                 {
                     return Err(SessionError::Invalid(
                         "first sampler load only; active sampler replacement is unavailable",
                     ));
                 }
-                if ctx.worker.session.native_reservation.is_none() {
+                if ctx.worker.doc.session.native_reservation.is_none() {
                     return Err(SessionError::Invalid(
                         "sampler requires explicit native document admission",
                     ));
@@ -43,9 +44,9 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                 if cancel.load(Ordering::Acquire) {
                     return Err(SessionError::Invalid("sampler load cancelled"));
                 }
-                let current = ctx.worker.compiled.as_ref().map(|(_, p)| {
+                let current = ctx.worker.media.compiled.as_ref().map(|(_, p)| {
                     hex_engine::native_device_resources::ControlSamplerSelection {
-                        sources: ctx.worker.current_sources.as_ref(),
+                        sources: ctx.worker.media.current_sources.as_ref(),
                         prepared: Some(p),
                     }
                 });
@@ -84,24 +85,24 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                         }
                     }
                 };
-                if let Some(sink) = ctx.worker.events.resident_audio() {
-                    let (created, snapshot) = ctx.worker.session.import_resident_sampler(
+                if let Some(sink) = ctx.worker.io.events.resident_audio() {
+                    let (created, snapshot) = ctx.worker.doc.session.import_resident_sampler(
                         decoded,
                         &cancel,
                         destination,
                         resident_audio::ResidentSinkContext {
                             context: hex_engine::AudioSourceContext {
-                                project_generation: ctx.worker.project_generation,
-                                editor_revision: ctx.worker.revision.saturating_add(1),
+                                project_generation: ctx.worker.doc.project_generation,
+                                editor_revision: ctx.worker.doc.revision.saturating_add(1),
                             },
                             sink,
-                            admission: ctx.worker.export_lane.admission_with_resident_owners(
+                            admission: ctx.worker.io.export_lane.admission_with_resident_owners(
                                 current,
-                                ctx.worker.resident_seek.as_ref(),
-                                ctx.worker.resident_preview.as_ref(),
+                                ctx.worker.media.resident_seek.as_ref(),
+                                ctx.worker.media.resident_preview.as_ref(),
                             ),
                         },
-                        ctx.worker.resident_snapshot.as_ref(),
+                        ctx.worker.media.resident_snapshot.as_ref(),
                     )?;
                     let prepared = Arc::clone(&snapshot.prepared);
                     loaded_resident = Some(snapshot);
@@ -113,13 +114,13 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                         },
                     ));
                 }
-                ctx.worker.session.import_service_snapshot_destination(
+                ctx.worker.doc.session.import_service_snapshot_destination(
                     decoded,
                     &cancel,
-                    ctx.worker.export_lane.admission_with_resident_owners(
+                    ctx.worker.io.export_lane.admission_with_resident_owners(
                         current,
-                        ctx.worker.resident_seek.as_ref(),
-                        ctx.worker.resident_preview.as_ref(),
+                        ctx.worker.media.resident_seek.as_ref(),
+                        ctx.worker.media.resident_preview.as_ref(),
                     ),
                     destination,
                     None,
@@ -128,13 +129,13 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
             match result {
                 Ok((asset, snapshot)) => {
                     if let Some(snapshot) = loaded_resident {
-                        ctx.worker.resident_snapshot = Some(snapshot);
+                        ctx.worker.media.resident_snapshot = Some(snapshot);
                     }
                     ctx.outcome.created = Some(asset);
-                    ctx.worker.unsaved = true;
+                    ctx.worker.doc.unsaved = true;
                     ctx.outcome.replacement_revision = Some(snapshot.prepared);
                     ctx.outcome.replacement_sources = Some(snapshot.sources);
-                    ctx.outcome.status = Some(if ctx.worker.events.native_audio_requested() {
+                    ctx.outcome.status = Some(if ctx.worker.io.events.native_audio_requested() {
                         "sample loaded into sampler · preparing audio"
                     } else { "sample loaded into sampler · offline export supported · native playback unavailable" }.into());
                 }
@@ -147,23 +148,24 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
         }
 
         Request::AssignSampler { track, asset } => {
-            let current = ctx.worker.compiled.as_ref().map(|(_, p)| {
+            let current = ctx.worker.media.compiled.as_ref().map(|(_, p)| {
                 hex_engine::native_device_resources::ControlSamplerSelection {
-                    sources: ctx.worker.current_sources.as_ref(),
+                    sources: ctx.worker.media.current_sources.as_ref(),
                     prepared: Some(p.as_ref()),
                 }
             });
-            let admission = ctx.worker.export_lane.admission_with_resident_owners(
+            let admission = ctx.worker.io.export_lane.admission_with_resident_owners(
                 current,
-                ctx.worker.resident_seek.as_ref(),
-                ctx.worker.resident_preview.as_ref(),
+                ctx.worker.media.resident_seek.as_ref(),
+                ctx.worker.media.resident_preview.as_ref(),
             );
-            let assignment = if ctx.worker.session.native_reservation.is_none() {
+            let assignment = if ctx.worker.doc.session.native_reservation.is_none() {
                 Err(SessionError::Invalid(
                     "sampler requires an explicit resident reservation",
                 ))
             } else {
                 ctx.worker
+                    .doc
                     .session
                     .native_assets
                     .sampler_state_on_control(asset)
@@ -172,6 +174,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
             let result = assignment.and_then(|state| {
                 let target = ctx
                     .worker
+                    .doc
                     .session
                     .project()
                     .track(track)
@@ -186,23 +189,24 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                         state,
                     },
                 );
-                if ctx.worker.events.resident_publication_enabled()
-                    && (ctx.worker.session.uses_ordinary_worker_publication()
-                        || ctx.worker.resident_snapshot.is_some())
+                if ctx.worker.io.events.resident_publication_enabled()
+                    && (ctx.worker.doc.session.uses_ordinary_worker_publication()
+                        || ctx.worker.media.resident_snapshot.is_some())
                 {
                     resident_audio::execute_command(
-                        &mut ctx.worker.session,
+                        &mut ctx.worker.doc.session,
                         command,
                         ctx.worker
+                            .media
                             .compiled
                             .as_ref()
                             .map(|(_, prepared)| prepared.as_ref()),
                         hex_engine::AudioSourceContext {
-                            project_generation: ctx.worker.project_generation,
-                            editor_revision: ctx.worker.revision.saturating_add(1),
+                            project_generation: ctx.worker.doc.project_generation,
+                            editor_revision: ctx.worker.doc.revision.saturating_add(1),
                         },
-                        &mut ctx.worker.events,
-                        &mut ctx.worker.resident_snapshot,
+                        &mut ctx.worker.io.events,
+                        &mut ctx.worker.media.resident_snapshot,
                         admission,
                     )
                     .map(|(new, prepared)| {
@@ -216,6 +220,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                     })
                 } else {
                     ctx.worker
+                        .doc
                         .session
                         .command_service_snapshot(command, admission)
                 }
@@ -223,15 +228,15 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
             match result {
                 Ok((new, snapshot)) => {
                     ctx.outcome.created = Some(new);
-                    if ctx.worker.session.project() != ctx.worker.state.project.as_ref() {
-                        ctx.worker.unsaved = true;
+                    if ctx.worker.doc.session.project() != ctx.worker.doc.state.project.as_ref() {
+                        ctx.worker.doc.unsaved = true;
                         ctx.outcome.replacement_revision = Some(snapshot.prepared);
                         ctx.outcome.replacement_sources = Some(snapshot.sources);
                     }
                     ctx.outcome.status = Some(
-                        if ctx.worker.events.resident_publication_enabled() {
+                        if ctx.worker.io.events.resident_publication_enabled() {
                             "sampler assigned · waiting for audio"
-                        } else if ctx.worker.events.native_audio_requested() {
+                        } else if ctx.worker.io.events.native_audio_requested() {
                             "sampler assigned · preparing frame-zero native arrangement"
                         } else {
                             "sampler offline export supported · native playback unavailable"
@@ -244,8 +249,8 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
         }
 
         Request::ImportDeviceAsset { path, cancel }
-            if ctx.worker.events.resident_publication_enabled()
-                && ctx.worker.session.native_reservation.is_some() =>
+            if ctx.worker.io.events.resident_publication_enabled()
+                && ctx.worker.doc.session.native_reservation.is_some() =>
         {
             let result = (|| {
                 if cancel.load(Ordering::Acquire) {
@@ -255,40 +260,41 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                     decode_wav_file(path, Limits::new(IMPORT_FILE_LIMIT, IMPORT_FRAME_LIMIT))?;
                 let sink = ctx
                     .worker
+                    .io
                     .events
                     .resident_audio()
                     .ok_or(SessionError::Invalid("native worker unavailable"))?;
-                ctx.worker.session.import_resident_sampler(
+                ctx.worker.doc.session.import_resident_sampler(
                     decoded,
                     &cancel,
                     crate::native_assets::NativeAssetDestination::Unassigned,
                     resident_audio::ResidentSinkContext {
                         context: hex_engine::AudioSourceContext {
-                            project_generation: ctx.worker.project_generation,
-                            editor_revision: ctx.worker.revision.saturating_add(1),
+                            project_generation: ctx.worker.doc.project_generation,
+                            editor_revision: ctx.worker.doc.revision.saturating_add(1),
                         },
                         sink,
-                        admission: ctx.worker.export_lane.admission_with_resident_owners(
-                            ctx.worker.compiled.as_ref().map(|(_, prepared)| {
+                        admission: ctx.worker.io.export_lane.admission_with_resident_owners(
+                            ctx.worker.media.compiled.as_ref().map(|(_, prepared)| {
                                 hex_engine::native_device_resources::ControlSamplerSelection {
-                                    sources: ctx.worker.current_sources.as_ref(),
+                                    sources: ctx.worker.media.current_sources.as_ref(),
                                     prepared: Some(prepared),
                                 }
                             }),
-                            ctx.worker.resident_seek.as_ref(),
-                            ctx.worker.resident_preview.as_ref(),
+                            ctx.worker.media.resident_seek.as_ref(),
+                            ctx.worker.media.resident_preview.as_ref(),
                         ),
                     },
-                    ctx.worker.resident_snapshot.as_ref(),
+                    ctx.worker.media.resident_snapshot.as_ref(),
                 )
             })();
             match result {
                 Ok((asset, snapshot)) => {
                     ctx.outcome.created = Some(asset);
-                    ctx.worker.unsaved = true;
+                    ctx.worker.doc.unsaved = true;
                     ctx.outcome.replacement_revision = Some(Arc::clone(&snapshot.prepared));
                     ctx.outcome.replacement_sources = Some(None);
-                    ctx.worker.resident_snapshot = Some(snapshot);
+                    ctx.worker.media.resident_snapshot = Some(snapshot);
                     ctx.outcome.status = Some("native device source imported".into());
                 }
                 Err(reason) => ctx.outcome.error = Some(reason.to_string()),
@@ -298,24 +304,25 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
         Request::ImportDeviceAsset { path, cancel } => {
             let result = if cancel.load(Ordering::Relaxed) {
                 Err("native source import canceled".to_owned())
-            } else if ctx.worker.session.native_reservation.is_none() {
+            } else if ctx.worker.doc.session.native_reservation.is_none() {
                 Err("native source import requires an explicit resident reservation".to_owned())
             } else {
-                let current = ctx.worker.compiled.as_ref().map(|(_, p)| {
+                let current = ctx.worker.media.compiled.as_ref().map(|(_, p)| {
                     hex_engine::native_device_resources::ControlSamplerSelection {
-                        sources: ctx.worker.current_sources.as_ref(),
+                        sources: ctx.worker.media.current_sources.as_ref(),
                         prepared: Some(p.as_ref()),
                     }
                 });
-                let admission = ctx.worker.export_lane.admission_with_resident_owners(
+                let admission = ctx.worker.io.export_lane.admission_with_resident_owners(
                     current,
-                    ctx.worker.resident_seek.as_ref(),
-                    ctx.worker.resident_preview.as_ref(),
+                    ctx.worker.media.resident_seek.as_ref(),
+                    ctx.worker.media.resident_preview.as_ref(),
                 );
                 decode_resident_import(path)
                     .map_err(|reason| reason.to_string())
                     .and_then(|decoded| {
                         ctx.worker
+                            .doc
                             .session
                             .import_service_snapshot(decoded, &cancel, admission)
                             .map_err(|reason| reason.to_string())
@@ -324,7 +331,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
             match result {
                 Ok((asset, snapshot)) => {
                     ctx.outcome.created = Some(asset);
-                    ctx.worker.unsaved = true;
+                    ctx.worker.doc.unsaved = true;
                     ctx.outcome.replacement_revision = Some(snapshot.prepared);
                     ctx.outcome.replacement_sources = Some(snapshot.sources);
                     ctx.outcome.status = Some("native device source imported".into());
@@ -334,17 +341,17 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
         }
 
         Request::SamplerEdit(mut edit)
-            if ctx.worker.events.resident_publication_enabled()
-                && (ctx.worker.session.uses_ordinary_worker_publication()
-                    || ctx.worker.resident_snapshot.is_some()) =>
+            if ctx.worker.io.events.resident_publication_enabled()
+                && (ctx.worker.doc.session.uses_ordinary_worker_publication()
+                    || ctx.worker.media.resident_snapshot.is_some()) =>
         {
             ctx.outcome.sampler_edit_complete = Some(edit.request_id());
             let result = (|| {
                 if !edit
                     .validate_resident(
-                        &ctx.worker.session,
-                        ctx.worker.project_generation,
-                        ctx.worker.revision,
+                        &ctx.worker.doc.session,
+                        ctx.worker.doc.project_generation,
+                        ctx.worker.doc.revision,
                     )
                     .map_err(SessionError::NativeAudio)?
                 {
@@ -352,35 +359,36 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                 }
                 let sink = ctx
                     .worker
+                    .io
                     .events
                     .resident_audio()
                     .ok_or(SessionError::Invalid("native worker unavailable"))?;
-                ctx.worker.session.sampler_resident_edit(
+                ctx.worker.doc.session.sampler_resident_edit(
                     edit,
                     hex_engine::AudioSourceContext {
-                        project_generation: ctx.worker.project_generation,
-                        editor_revision: ctx.worker.revision.saturating_add(1),
+                        project_generation: ctx.worker.doc.project_generation,
+                        editor_revision: ctx.worker.doc.revision.saturating_add(1),
                     },
                     sink,
-                    ctx.worker.export_lane.admission_with_resident_owners(
-                        ctx.worker.compiled.as_ref().map(|(_, prepared)| {
+                    ctx.worker.io.export_lane.admission_with_resident_owners(
+                        ctx.worker.media.compiled.as_ref().map(|(_, prepared)| {
                             hex_engine::native_device_resources::ControlSamplerSelection {
-                                sources: ctx.worker.current_sources.as_ref(),
+                                sources: ctx.worker.media.current_sources.as_ref(),
                                 prepared: Some(prepared),
                             }
                         }),
-                        ctx.worker.resident_seek.as_ref(),
-                        ctx.worker.resident_preview.as_ref(),
+                        ctx.worker.media.resident_seek.as_ref(),
+                        ctx.worker.media.resident_preview.as_ref(),
                     ),
-                    ctx.worker.resident_snapshot.as_ref(),
+                    ctx.worker.media.resident_snapshot.as_ref(),
                 )
             })();
             match result {
                 Ok(Some((new, snapshot))) => {
                     ctx.outcome.created = Some(new);
-                    ctx.worker.unsaved = true;
+                    ctx.worker.doc.unsaved = true;
                     ctx.outcome.replacement_revision = Some(Arc::clone(&snapshot.prepared));
-                    ctx.worker.resident_snapshot = Some(snapshot);
+                    ctx.worker.media.resident_snapshot = Some(snapshot);
                     ctx.outcome.status = Some("sampler edit committed".into());
                 }
                 Ok(None) => ctx.outcome.status = Some("no change".into()),
@@ -390,29 +398,30 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
 
         Request::SamplerEdit(mut edit) => {
             let result = (|| -> Result<bool, String> {
-                if ctx.worker.pending_sampler_parameter.is_some() {
+                if ctx.worker.devices.pending_sampler_parameter.is_some() {
                     return Err("sampler edit is already preparing".into());
                 }
                 if !edit.validate(
-                    &ctx.worker.session,
-                    ctx.worker.project_generation,
-                    ctx.worker.revision,
+                    &ctx.worker.doc.session,
+                    ctx.worker.doc.project_generation,
+                    ctx.worker.doc.revision,
                 )? {
                     return Ok(false);
                 }
                 ctx.worker
+                    .io
                     .events
                     .sampler_edit_audio()
                     .ok_or("sampler edit requires native audio")?
                     .begin_sampler_edit(hex_engine::AudioSourceContext {
-                        project_generation: ctx.worker.project_generation,
-                        editor_revision: ctx.worker.revision,
+                        project_generation: ctx.worker.doc.project_generation,
+                        editor_revision: ctx.worker.doc.revision,
                     })?;
                 Ok(true)
             })();
             match result {
                 Ok(true) => {
-                    ctx.worker.pending_sampler_parameter = Some(edit);
+                    ctx.worker.devices.pending_sampler_parameter = Some(edit);
                     ctx.outcome.status =
                         Some("preparing sampler edit · waiting for stopped audio".into());
                 }
@@ -428,47 +437,49 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
         }
 
         Request::ContinueSamplerEdit => {
-            if let Some(mut edit) = ctx.worker.pending_sampler_parameter.take() {
+            if let Some(mut edit) = ctx.worker.devices.pending_sampler_parameter.take() {
                 ctx.outcome.sampler_edit_complete = Some(edit.request_id());
                 let result =
                     (|| -> Result<(Created, sampler_export::ServiceExportSnapshot), String> {
                         if !edit.validate(
-                            &ctx.worker.session,
-                            ctx.worker.project_generation,
-                            ctx.worker.revision,
+                            &ctx.worker.doc.session,
+                            ctx.worker.doc.project_generation,
+                            ctx.worker.doc.revision,
                         )? {
                             return Err("sampler edit no longer changes this revision".into());
                         }
                         let next = ctx
                             .worker
+                            .doc
                             .revision
                             .checked_add(1)
                             .ok_or("sampler edit revision exhausted")?;
                         let context = hex_engine::AudioSourceContext {
-                            project_generation: ctx.worker.project_generation,
+                            project_generation: ctx.worker.doc.project_generation,
                             editor_revision: next,
                         };
                         let audio = ctx
                             .worker
+                            .io
                             .events
                             .sampler_edit_audio()
                             .ok_or("sampler edit output is unavailable")?;
                         audio
                             .sampler_edit_ready()
                             .ok_or("sampler edit fence is not ready")??;
-                        let current = ctx.worker.compiled.as_ref().map(|(_, p)| {
+                        let current = ctx.worker.media.compiled.as_ref().map(|(_, p)| {
                             hex_engine::native_device_resources::ControlSamplerSelection {
-                                sources: ctx.worker.current_sources.as_ref(),
+                                sources: ctx.worker.media.current_sources.as_ref(),
                                 prepared: Some(p),
                             }
                         });
                         let prepared = edit
                             .prepare(
-                                &mut ctx.worker.session,
-                                ctx.worker.export_lane.admission_with_resident_owners(
+                                &mut ctx.worker.doc.session,
+                                ctx.worker.io.export_lane.admission_with_resident_owners(
                                     current,
-                                    ctx.worker.resident_seek.as_ref(),
-                                    ctx.worker.resident_preview.as_ref(),
+                                    ctx.worker.media.resident_seek.as_ref(),
+                                    ctx.worker.media.resident_preview.as_ref(),
                                 ),
                                 context,
                                 audio,
@@ -484,19 +495,19 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                 match result {
                     Ok((new, snapshot)) => {
                         ctx.outcome.created = Some(new);
-                        ctx.worker.unsaved = true;
+                        ctx.worker.doc.unsaved = true;
                         ctx.outcome.replacement_revision = Some(snapshot.prepared);
                         ctx.outcome.replacement_sources = Some(snapshot.sources);
                         ctx.outcome.status = Some("sampler edit changed · preparing audio".into());
                     }
                     Err(reason) => {
-                        if let Some(audio) = ctx.worker.events.sampler_edit_audio() {
+                        if let Some(audio) = ctx.worker.io.events.sampler_edit_audio() {
                             audio.cancel_sampler_edit();
                         }
                         ctx.outcome.error = Some(reason);
                     }
                 }
-            } else if let Some(audio) = ctx.worker.events.sampler_edit_audio() {
+            } else if let Some(audio) = ctx.worker.io.events.sampler_edit_audio() {
                 audio.cancel_sampler_edit();
             }
         }
@@ -505,12 +516,12 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
             owner.revision = super::reconcile_barrier_revision(
                 owner.revision,
                 ctx.outcome.revision_before_request,
-                ctx.worker.revision,
+                ctx.worker.doc.revision,
             );
             match preset::save(
-                &ctx.worker.session,
-                ctx.worker.project_generation,
-                ctx.worker.revision,
+                &ctx.worker.doc.session,
+                ctx.worker.doc.project_generation,
+                ctx.worker.doc.revision,
                 owner,
                 &path,
             ) {
@@ -523,12 +534,12 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
             owner.revision = super::reconcile_barrier_revision(
                 owner.revision,
                 ctx.outcome.revision_before_request,
-                ctx.worker.revision,
+                ctx.worker.doc.revision,
             );
             match preset::save_default(
-                &ctx.worker.session,
-                ctx.worker.project_generation,
-                ctx.worker.revision,
+                &ctx.worker.doc.session,
+                ctx.worker.doc.project_generation,
+                ctx.worker.doc.revision,
                 owner,
                 &root,
             ) {
@@ -541,15 +552,15 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
             owner.revision = super::reconcile_barrier_revision(
                 owner.revision,
                 ctx.outcome.revision_before_request,
-                ctx.worker.revision,
+                ctx.worker.doc.revision,
             );
             match preset::save_complete(
-                &ctx.worker.session,
-                ctx.worker.project_generation,
-                ctx.worker.revision,
+                &ctx.worker.doc.session,
+                ctx.worker.doc.project_generation,
+                ctx.worker.doc.revision,
                 owner,
                 preset::CompleteDestination::Preset(&path),
-                ctx.worker.defaults_root,
+                ctx.worker.doc.defaults_root,
             ) {
                 Ok(()) => ctx.outcome.status = Some("device preset saved".into()),
                 Err(reason) => ctx.outcome.error = Some(reason),
@@ -560,15 +571,15 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
             owner.revision = super::reconcile_barrier_revision(
                 owner.revision,
                 ctx.outcome.revision_before_request,
-                ctx.worker.revision,
+                ctx.worker.doc.revision,
             );
             match preset::save_complete(
-                &ctx.worker.session,
-                ctx.worker.project_generation,
-                ctx.worker.revision,
+                &ctx.worker.doc.session,
+                ctx.worker.doc.project_generation,
+                ctx.worker.doc.revision,
                 owner,
                 preset::CompleteDestination::Default(&root),
-                ctx.worker.defaults_root,
+                ctx.worker.doc.defaults_root,
             ) {
                 Ok(()) => ctx.outcome.status = Some("device default saved".into()),
                 Err(reason) => ctx.outcome.error = Some(reason),
@@ -579,46 +590,47 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
             owner.revision = super::reconcile_barrier_revision(
                 owner.revision,
                 ctx.outcome.revision_before_request,
-                ctx.worker.revision,
+                ctx.worker.doc.revision,
             );
             let candidate = preset::load_command(
-                &ctx.worker.session,
-                ctx.worker.project_generation,
-                ctx.worker.revision,
+                &ctx.worker.doc.session,
+                ctx.worker.doc.project_generation,
+                ctx.worker.doc.revision,
                 owner,
                 &path,
-                ctx.worker.defaults_root,
+                ctx.worker.doc.defaults_root,
             );
             match candidate {
                 Ok(prepared_cmd) => {
-                    let before = ctx.worker.session.project().clone();
+                    let before = ctx.worker.doc.session.project().clone();
                     match resident_audio::execute_command_with_originals(
-                        &mut ctx.worker.session,
+                        &mut ctx.worker.doc.session,
                         prepared_cmd.command,
                         prepared_cmd.originals,
                         ctx.worker
+                            .media
                             .compiled
                             .as_ref()
                             .map(|(_, artifact)| artifact.as_ref()),
                         hex_engine::AudioSourceContext {
-                            project_generation: ctx.worker.project_generation,
-                            editor_revision: ctx.worker.revision.saturating_add(1),
+                            project_generation: ctx.worker.doc.project_generation,
+                            editor_revision: ctx.worker.doc.revision.saturating_add(1),
                         },
-                        &mut ctx.worker.events,
-                        &mut ctx.worker.resident_snapshot,
-                        ctx.worker.export_lane.admission_with_resident_owners(
-                            ctx.worker.compiled.as_ref().map(|(_, prepared)| {
+                        &mut ctx.worker.io.events,
+                        &mut ctx.worker.media.resident_snapshot,
+                        ctx.worker.io.export_lane.admission_with_resident_owners(
+                            ctx.worker.media.compiled.as_ref().map(|(_, prepared)| {
                                 hex_engine::native_device_resources::ControlSamplerSelection {
-                                    sources: ctx.worker.current_sources.as_ref(),
+                                    sources: ctx.worker.media.current_sources.as_ref(),
                                     prepared: Some(prepared),
                                 }
                             }),
-                            ctx.worker.resident_seek.as_ref(),
-                            ctx.worker.resident_preview.as_ref(),
+                            ctx.worker.media.resident_seek.as_ref(),
+                            ctx.worker.media.resident_preview.as_ref(),
                         ),
                     ) {
-                        Ok((_, prepared)) if ctx.worker.session.project() != &before => {
-                            ctx.worker.unsaved = true;
+                        Ok((_, prepared)) if ctx.worker.doc.session.project() != &before => {
+                            ctx.worker.doc.unsaved = true;
                             ctx.outcome.replacement_revision = Some(prepared);
                             ctx.outcome.status =
                                 Some("device preset loaded · undo restores previous state".into());

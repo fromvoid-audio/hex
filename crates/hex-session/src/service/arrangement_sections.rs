@@ -36,7 +36,6 @@ pub(super) fn is_command(command: &Command) -> bool {
             | Command::MergeArrangementSections(_)
     )
 }
-#[allow(clippy::too_many_arguments)]
 pub(super) fn command(
     session: &mut Session,
     command: Command,

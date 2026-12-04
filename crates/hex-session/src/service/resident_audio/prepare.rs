@@ -2,6 +2,14 @@
 //! `PreparedRevision` compilation (`Inputs::prepare*`).
 use super::*;
 
+/// Continuation metadata applied to a compiled resident revision before finalization.
+struct RevisionContinuations<'a> {
+    tuning_source: Option<(&'a Project, bool)>,
+    gain_recording: Option<hex_project::TrackId>,
+    is_offline: bool,
+    context: hex_engine::AudioSourceContext,
+}
+
 /// Audited base totals from one `admit_with_requirements_inventory` pass,
 /// excluding the caller's scalar runtime and construction-growth allowances.
 /// Valid only while the inspected resource union itself has not changed.
@@ -310,10 +318,12 @@ impl Inputs<'_> {
             prepared,
             project,
             sink,
-            tuning_source,
-            gain_recording,
-            offline.is_some(),
-            context,
+            RevisionContinuations {
+                tuning_source,
+                gain_recording,
+                is_offline: offline.is_some(),
+                context,
+            },
         )?;
         self.finalize_snapshot(resources, file_sources, prepared, sink, held, context)
     }
@@ -762,17 +772,19 @@ impl Inputs<'_> {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn apply_revision_continuations(
         &self,
         prepared: PreparedRevision,
         project: &Project,
         sink: &mut dyn WorkerAudioSink,
-        tuning_source: Option<(&Project, bool)>,
-        gain_recording: Option<hex_project::TrackId>,
-        is_offline: bool,
-        context: hex_engine::AudioSourceContext,
+        continuations: RevisionContinuations<'_>,
     ) -> Result<PreparedRevision, SessionError> {
+        let RevisionContinuations {
+            tuning_source,
+            gain_recording,
+            is_offline,
+            context,
+        } = continuations;
         let prepared = if let Some((source, explicit)) = tuning_source {
             match self.current {
                 Some(current) if explicit => {

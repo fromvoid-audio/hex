@@ -159,7 +159,6 @@ impl Lane {
                     .ok_or_else(|| "seek storage allowance overflow".into())
             })
     }
-    #[allow(clippy::too_many_arguments)] // One canonical borrowed admission boundary, no owner projection.
     pub(super) fn submit(
         &mut self,
         intent: ResidentArrangementSeekIntent,

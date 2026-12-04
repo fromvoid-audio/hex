@@ -89,7 +89,7 @@ pub(in crate::service) fn failed_outcome(
         let batch = Box::new(Batch {
             slot: 0,
             ticket: 1,
-            payload: BatchPayload::Single(payload),
+            payload: BatchPayload::Single(Box::new(payload)),
             len: events.len(),
         });
         vec![RetainedBatch(batch)]

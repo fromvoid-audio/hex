@@ -249,7 +249,6 @@ fn assert_matches(actual: &[hex_engine::Frame], expected: &[hex_engine::Frame], 
         .fold(0.0_f32, f32::max);
     assert!(error < 1e-6, "{case}: max sample error {error}");
 }
-#[allow(clippy::too_many_arguments)]
 fn assert_refused_atomically(
     session: &mut Session,
     folder: &Path,

@@ -1193,10 +1193,12 @@ fn preview_runtime_publication_updates_only_the_audible_snapshot() {
     *observed.next_submission.lock().unwrap() = Some((7, 12));
     crate::service::resident_preview::publish_inputs(
         &session,
-        &mut current,
-        &mut preview,
-        &mut sink,
-        sampler_export::Admission::default(),
+        crate::service::resident_preview::PreviewTarget {
+            current: &mut current,
+            preview: &mut preview,
+            sink: &mut sink,
+            admission: sampler_export::Admission::default(),
+        },
         metadata,
         ResidentPublicationPolicy::InheritRuntime,
         RuntimeInputs::default(),
@@ -1218,10 +1220,12 @@ fn preview_runtime_publication_updates_only_the_audible_snapshot() {
     assert!(
         crate::service::resident_preview::publish_inputs(
             &session,
-            &mut current,
-            &mut preview,
-            &mut sink,
-            sampler_export::Admission::default(),
+            crate::service::resident_preview::PreviewTarget {
+                current: &mut current,
+                preview: &mut preview,
+                sink: &mut sink,
+                admission: sampler_export::Admission::default(),
+            },
             metadata,
             ResidentPublicationPolicy::InheritRuntime,
             RuntimeInputs::default(),

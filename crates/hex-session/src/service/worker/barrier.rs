@@ -680,10 +680,12 @@ impl WorkerLoop {
                                 project_generation,
                                 editor_revision: revision,
                             },
-                            resident_snapshot,
-                            resident_preview,
-                            sink,
-                            admission,
+                            resident_preview::PreviewTarget {
+                                current: resident_snapshot,
+                                preview: resident_preview,
+                                sink,
+                                admission,
+                            },
                         )
                     },
                 )
@@ -777,10 +779,12 @@ impl WorkerLoop {
                                 project_generation,
                                 editor_revision: revision,
                             },
-                            resident_snapshot,
-                            resident_preview,
-                            sink,
-                            admission,
+                            resident_preview::PreviewTarget {
+                                current: resident_snapshot,
+                                preview: resident_preview,
+                                sink,
+                                admission,
+                            },
                         )
                     },
                 )
