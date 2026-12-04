@@ -83,7 +83,16 @@ impl EditorView {
         let style = theme::device_style(theme::DeviceStyleRole::Display);
         let full_plot = self.project_spectrum_full_plot_visible(window, chrome);
         let options = self.device_panel.project_spectrum.options;
-        let show_analyzer_pills = full_plot && self.workspace_body_width(window) >= 480.0;
+        let inner_w =
+            (f32::from(window.bounds().size.width) - 2.0 * hex_widgets::PANEL_FRAME_INSET).max(0.0);
+        let inner_h = (height - 2.0 * hex_widgets::PANEL_FRAME_INSET).max(0.0);
+        let stereo_w = (inner_h + 18.0).clamp(104.0, 176.0).min(inner_w * 0.22);
+        let remaining_w = (inner_w - stereo_w - 2.0).max(0.0);
+        let waveform_w = (remaining_w * 0.36)
+            .clamp(160.0, 560.0)
+            .min(remaining_w * 0.45);
+        let spectrum_w = (remaining_w - waveform_w).max(0.0);
+        let show_analyzer_pills = full_plot && spectrum_w >= 420.0;
 
         let mut header = div()
             .debug_selector(|| "project-spectrum-controls".into())
@@ -211,8 +220,26 @@ impl EditorView {
                     created
                 }
             };
+            let waveform_entity = match self.device_panel.project_spectrum.waveform_canvas.clone() {
+                Some(existing) => existing,
+                None => {
+                    let palette = theme::multiband_waveform_palette();
+                    let created = cx.new(|_| ProjectWaveformCanvas::new(palette, style));
+                    self.device_panel.project_spectrum.waveform_canvas = Some(created.clone());
+                    created
+                }
+            };
+            let stereo_entity = match self.device_panel.project_spectrum.stereo_canvas.clone() {
+                Some(existing) => existing,
+                None => {
+                    let colors = theme::meter_colors();
+                    let created = cx.new(|_| ProjectStereoCanvas::new(colors, style));
+                    self.device_panel.project_spectrum.stereo_canvas = Some(created.clone());
+                    created
+                }
+            };
             self.sync_project_spectrum_canvas(now, cx);
-            // Analyzer controls float over the quiet upper-right plot area;
+            // Analyzer controls float over the quiet upper-right spectrum area;
             // they do not reserve a permanent title row above the data, and
             // occlude pointer input so clicks never bleed into the plot canvas.
             let header = header
@@ -223,16 +250,52 @@ impl EditorView {
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
                 .on_scroll_wheel(|_, _, cx| cx.stop_propagation());
-            panel = panel
-                .child(
-                    div()
-                        .id("project-spectrum-plot")
-                        .debug_selector(|| "project-spectrum-plot".into())
-                        .flex_1()
-                        .min_h_0()
-                        .child(entity.clone()),
-                )
-                .child(header);
+            let divider_color = theme::color(theme::PaletteRole::Border);
+            let divider = || {
+                div()
+                    .w(px(1.0))
+                    .h_full()
+                    .flex_shrink_0()
+                    .bg(rgb(divider_color))
+            };
+            panel = panel.child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .min_h_0()
+                    .flex()
+                    .child(
+                        div()
+                            .id("project-insight-waveform")
+                            .debug_selector(|| "project-insight-waveform".into())
+                            .w(px(waveform_w))
+                            .h_full()
+                            .flex_shrink_0()
+                            .child(waveform_entity),
+                    )
+                    .child(divider())
+                    .child(
+                        div()
+                            .id("project-spectrum-plot")
+                            .debug_selector(|| "project-spectrum-plot".into())
+                            .relative()
+                            .flex_1()
+                            .min_w_0()
+                            .min_h_0()
+                            .child(entity)
+                            .child(header),
+                    )
+                    .child(divider())
+                    .child(
+                        div()
+                            .id("project-insight-stereo")
+                            .debug_selector(|| "project-insight-stereo".into())
+                            .w(px(stereo_w))
+                            .h_full()
+                            .flex_shrink_0()
+                            .child(stereo_entity),
+                    ),
+            );
         } else {
             panel = panel.child(header);
         }

@@ -14,11 +14,13 @@ use gpui::{
 use hex_audio::spectrum::{
     FLOOR_DBFS, SPECTRUM_BANDS, SpectrumFrame, SpectrumSettings, band_center_hz,
 };
-use hex_audio::spectrum_worker::PublishedProjectSpectrum;
+use hex_audio::spectrum_worker::{MAIN_WAVEFORM_COLUMNS, MainInsight, PublishedProjectSpectrum};
 use hex_widgets::{
-    ControlStyle, SpectrumPlotConfig, SpectrumPlotCrosshair, SpectrumPlotLayer, SpectrumPlotLayers,
-    SpectrumPlotLegendItem, SplitterEvent, SplitterGesture, SplitterInput, format_hz_and_note,
-    layered_spectrum_plot, layered_spectrum_plot_with_config, spectrum_plot_bounds,
+    ControlStyle, MeterColors, MultibandWaveformData, MultibandWaveformPalette,
+    MultibandWaveformSample, SpectrumPlotConfig, SpectrumPlotCrosshair, SpectrumPlotLayer,
+    SpectrumPlotLayers, SpectrumPlotLegendItem, SplitterEvent, SplitterGesture, SplitterInput,
+    StereoMeterData, format_hz_and_note, layered_spectrum_plot, layered_spectrum_plot_with_config,
+    multiband_waveform, spectrum_plot_bounds, stereo_meter,
 };
 use std::{cell::Cell, rc::Rc, sync::Arc};
 
@@ -31,7 +33,7 @@ mod render;
 #[cfg(all(test, feature = "ui-test-support"))]
 mod tests;
 
-pub(super) use canvas::ProjectSpectrumCanvas;
+pub(super) use canvas::{ProjectSpectrumCanvas, ProjectStereoCanvas, ProjectWaveformCanvas};
 #[cfg(all(test, feature = "ui-test-support"))]
 use layout::bounded_height;
 use presets::DisplayOptions;
@@ -53,10 +55,13 @@ pub(super) struct ProjectSpectrumState {
     result: Option<PublishedProjectSpectrum>,
     output_identity: Option<u64>,
     plot_cache: Option<PlotCache>,
+    insight_cache: Option<InsightCache>,
     options: DisplayOptions,
     max_peak_dbfs: Option<[f32; SPECTRUM_BANDS]>,
     max_peak_epoch: u64,
     canvas: Option<Entity<ProjectSpectrumCanvas>>,
+    waveform_canvas: Option<Entity<ProjectWaveformCanvas>>,
+    stereo_canvas: Option<Entity<ProjectStereoCanvas>>,
     tick_activity: bool,
 }
 
@@ -87,10 +92,13 @@ impl Default for ProjectSpectrumState {
             result: None,
             output_identity: None,
             plot_cache: None,
+            insight_cache: None,
             options: DisplayOptions::default(),
             max_peak_dbfs: None,
             max_peak_epoch: 0,
             canvas: None,
+            waveform_canvas: None,
+            stereo_canvas: None,
             tick_activity: false,
         }
     }
@@ -110,6 +118,12 @@ struct PlotCache {
     ),
     layers: SpectrumPlotLayers,
     legend: Vec<SpectrumPlotLegendItem>,
+}
+
+struct InsightCache {
+    source_ptr: *const MainInsight,
+    waveform: MultibandWaveformData,
+    stereo: StereoMeterData,
 }
 
 struct Resize {

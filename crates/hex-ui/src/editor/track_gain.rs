@@ -733,13 +733,14 @@ impl EditorView {
             };
         }
         let generation = self.project_generation;
+        let default_gain = f64::from(self.settings.track_defaults.committed_gain());
         if let std::collections::btree_map::Entry::Vacant(entry) =
             self.track_gain_controls.bindings.entry(id)
         {
             let config = NumericSpec::new(
                 0.0,
                 2.0,
-                1.0,
+                default_gain,
                 NumericScale::LinearAmplitudeDecibels,
                 1,
                 Some("db"),
@@ -758,7 +759,11 @@ impl EditorView {
             let entity = cx.new(|cx| {
                 NumericControl::from_config(
                     cx,
-                    config.with_presentation(NumericControlPresentation::FilledSlider),
+                    config
+                        .with_presentation(NumericControlPresentation::FilledSlider)
+                        .with_double_click_reset()
+                        .with_strict_numeric_text()
+                        .with_revert_invalid_on_blur(),
                 )
             });
             let lease: device_panel::NumericGestureLease = Rc::new(Cell::new(None));
@@ -899,6 +904,7 @@ impl EditorView {
             if let Some(width) = fader_width {
                 let _ = control.set_inline_value_width(width, cx);
             }
+            let _ = control.set_default(default_gain, cx);
             control.set_enabled(enabled, cx);
             let _ = control.set_external_style(theme::control_style(), cx);
             let _ = control.set_external_value(f64::from(active.unwrap_or(track.gain())), cx);
@@ -1095,7 +1101,10 @@ impl EditorView {
             };
             let config = config
                 .with_presentation(NumericControlPresentation::FilledSlider)
-                .with_slider_center_mark(!matches!(key, MixerKey::Balance(_)));
+                .with_slider_center_mark(!matches!(key, MixerKey::Balance(_)))
+                .with_double_click_reset()
+                .with_strict_numeric_text()
+                .with_revert_invalid_on_blur();
             let entity = cx.new(|cx| NumericControl::from_config(cx, config));
             let lease: device_panel::NumericGestureLease = Rc::new(Cell::new(None));
             let captured = lease.clone();

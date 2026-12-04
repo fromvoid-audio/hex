@@ -158,6 +158,13 @@ pub use meter_indicator::{
     METER_INDICATOR_TICKS_DBFS, MeterChannelReadout, MeterIndicatorReadout, MeterIndicatorStyle,
     meter_indicator,
 };
+mod multiband_waveform;
+pub use multiband_waveform::{
+    MAX_MULTIBAND_WAVEFORM_COLUMNS, MultibandWaveformData, MultibandWaveformPalette,
+    MultibandWaveformSample, multiband_column_color, multiband_waveform,
+};
+mod stereo_meter;
+pub use stereo_meter::{MAX_STEREO_SCOPE_POINTS, StereoMeterData, goniometer_point, stereo_meter};
 
 mod range_selection;
 mod rectangle;

@@ -45,6 +45,7 @@ fn result(view: &EditorView, now: Instant) -> PublishedProjectSpectrum {
                 peak_dbfs: [-6.0 - i as f32 * 0.25; hex_audio::spectrum::SPECTRUM_BANDS],
             })
             .collect(),
+        main_insight: Arc::default(),
     }
 }
 #[gpui::test]
@@ -521,14 +522,23 @@ fn browser_and_spectrum_share_columns_in_both_workspaces(cx: &mut TestAppContext
                 visual.update(|window, cx| editor.read(cx).browser_content_width(window));
             assert_eq!(browser.size.width, px(reported_browser_width));
             let spectrum = visual.debug_bounds("project-spectrum").unwrap();
+            let waveform = visual.debug_bounds("project-insight-waveform").unwrap();
             let plot = visual.debug_bounds("project-spectrum-plot").unwrap();
+            let stereo = visual.debug_bounds("project-insight-stereo").unwrap();
             assert_eq!(
-                plot.top(),
+                waveform.top(),
                 spectrum.top() + px(4.0),
                 "only the structural inset"
             );
-            assert_eq!(plot.left(), spectrum.left() + px(4.0));
-            assert_eq!(plot.right(), spectrum.right() - px(4.0));
+            assert_eq!(waveform.left(), spectrum.left() + px(4.0));
+            assert_eq!(plot.top(), spectrum.top() + px(4.0));
+            assert_eq!(plot.left(), waveform.right() + px(1.0));
+            assert_eq!(stereo.top(), spectrum.top() + px(4.0));
+            assert_eq!(stereo.left(), plot.right() + px(1.0));
+            assert_eq!(stereo.right(), spectrum.right() - px(4.0));
+            assert!(waveform.size.width > px(100.0));
+            assert!(plot.size.width > waveform.size.width);
+            assert!(stereo.size.width >= px(104.0));
             let scale = visual.update(|window, _| window.scale_factor());
             let (corners, _) = visual
                 .rendered_surface_geometry("project-spectrum")
@@ -536,22 +546,24 @@ fn browser_and_spectrum_share_columns_in_both_workspaces(cx: &mut TestAppContext
             assert_eq!(corners.top_left, px(4.0).scale(scale));
             assert_eq!(corners.bottom_right, px(4.0).scale(scale));
             let controls = visual.debug_bounds("project-spectrum-controls").unwrap();
-            assert_eq!(controls.top(), spectrum.top() + px(4.0));
-            assert_eq!(controls.right(), spectrum.right() - px(4.0));
-            assert!(controls.size.width < spectrum.size.width / 2.0);
+            assert_eq!(controls.top(), plot.top());
+            assert_eq!(controls.right(), plot.right());
+            assert!(controls.size.width < plot.size.width);
             for selector in ["project-spectrum-toggle", "sample-recorder-mode"] {
                 let control = visual.debug_bounds(selector).unwrap();
                 assert!(spectrum.contains(&control.center()));
             }
             let status = visual.debug_bounds("editor-status-bar").unwrap();
-            assert_eq!(browser.top(), toolbar.bottom());
-            assert_eq!(spectrum.top(), browser.top());
-            assert_eq!(spectrum.left(), browser.right() + px(3.0));
-            assert_eq!(browser.bottom(), status.top());
+            // Full-width top insight strip sits directly under the toolbar and spans above the browser.
+            assert_eq!(spectrum.top(), toolbar.bottom());
+            assert_eq!(spectrum.left(), toolbar.left());
             assert_eq!(spectrum.right(), status.right());
+            assert_eq!(browser.top(), spectrum.bottom() + px(3.0));
+            assert_eq!(browser.left(), spectrum.left());
+            assert_eq!(browser.bottom(), status.top());
             let main = visual.debug_bounds("workspace-main-panel").unwrap();
             assert_eq!(main.top(), spectrum.bottom() + px(3.0));
-            assert_eq!(main.left(), spectrum.left());
+            assert_eq!(main.left(), browser.right() + px(3.0));
             assert_eq!(main.right(), spectrum.right());
             let body_width =
                 visual.update(|window, cx| editor.read(cx).workspace_body_width(window));
@@ -575,12 +587,14 @@ fn browser_and_spectrum_share_columns_in_both_workspaces(cx: &mut TestAppContext
                 px(36.0),
                 "collapsed rail includes its rounded surround"
             );
-            let expanded = visual.debug_bounds("project-spectrum").unwrap();
-            assert!(expanded.size.width > spectrum.size.width);
-            assert_eq!(expanded.top(), spectrum.top());
-            assert_eq!(expanded.right(), spectrum.right());
+            // Collapsing the browser widens the main workspace below while the full-width top insight strip stays unchanged.
+            let after_collapse_spectrum = visual.debug_bounds("project-spectrum").unwrap();
+            assert_eq!(after_collapse_spectrum, spectrum);
+            let after_collapse_main = visual.debug_bounds("workspace-main-panel").unwrap();
+            assert!(after_collapse_main.size.width > main.size.width);
             visual.simulate_click(toggle, Modifiers::default());
             assert_eq!(visual.debug_bounds("project-spectrum").unwrap(), spectrum);
+            assert_eq!(visual.debug_bounds("workspace-main-panel").unwrap(), main);
             editor.read_with(&visual, |view, _| {
                 assert_eq!(view.state.as_ref().unwrap().project, before.project);
                 assert_eq!(view.state.as_ref().unwrap().revision, before.revision);
@@ -875,4 +889,56 @@ fn project_spectrum_control_clicks_do_not_bleed_into_plot_and_freeze_toggles_cle
             "immediate second plot click unfreezes cleanly"
         );
     });
+}
+
+#[gpui::test]
+fn project_insight_waveform_and_stereo_canvases_sync_and_clear_with_freshness(
+    cx: &mut TestAppContext,
+) {
+    let (project, _, _, _) = audio_project();
+    let (handle, editor) = editor_window(cx, project, Arc::default());
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(1280.0), px(800.0)));
+    visual.run_until_parked();
+
+    assert!(visual.debug_bounds("project-insight-waveform").is_some());
+    assert!(visual.debug_bounds("project-spectrum-plot").is_some());
+    assert!(visual.debug_bounds("project-insight-stereo").is_some());
+
+    let now = Instant::now();
+    editor.update(&mut visual, |view, cx| {
+        let mut published = result(view, now);
+        let mut insight = hex_audio::spectrum_worker::MainInsight::default();
+        insight.waveform[0] = hex_audio::spectrum_worker::MainWaveformColumn {
+            peak_l: 0.75,
+            peak_r: 0.5,
+            rms: 0.4,
+            low: 0.3,
+            mid: 0.1,
+            high: 0.05,
+        };
+        insight.waveform_len = 1;
+        insight.scope_points[0] = [0.5, 0.5];
+        insight.scope_points[1] = [-0.5, -0.5];
+        insight.scope_len = 2;
+        insight.correlation = 0.92;
+        insight.peak_l = 0.75;
+        insight.peak_r = 0.5;
+        published.main_insight = Arc::new(insight);
+        view.device_panel.project_spectrum.result = Some(published);
+        view.sync_project_spectrum_canvas(now, cx);
+        let (wf, st) = view.project_insight_data(now);
+        assert_eq!(wf.columns.len(), 1);
+        assert_eq!(wf.columns[0].peak_l, 0.75);
+        assert_eq!(st.scope_points.len(), 2);
+        assert!((st.correlation - 0.92).abs() < 1e-6);
+
+        // Stale snapshot clears both waveform and stereo insight cleanly.
+        let stale = now + Duration::from_secs(5);
+        let (wf_stale, st_stale) = view.project_insight_data(stale);
+        assert!(wf_stale.columns.is_empty());
+        assert!(st_stale.scope_points.is_empty());
+        assert_eq!(st_stale.correlation, 0.0);
+    });
+    visual.run_until_parked();
 }

@@ -93,6 +93,9 @@ pub struct NumericControl {
     pub(super) command_fine_steps: bool,
     pub(super) value_drag_steps: bool,
     pub(super) slider_center_mark: bool,
+    pub(super) reset_on_value_double_click: bool,
+    pub(crate) strict_numeric_text: bool,
+    pub(super) revert_invalid_on_blur: bool,
     pub(crate) focus: FocusHandle,
     pub(super) focus_blur: Option<gpui::Subscription>,
     pub(super) window_activation: Option<gpui::Subscription>,
@@ -166,6 +169,9 @@ impl NumericControl {
             command_fine_steps,
             value_drag_steps,
             slider_center_mark,
+            reset_on_value_double_click,
+            strict_numeric_text,
+            revert_invalid_on_blur,
         } = config;
         Self {
             accessibility_binding: None,
@@ -209,6 +215,9 @@ impl NumericControl {
             command_fine_steps,
             value_drag_steps,
             slider_center_mark,
+            reset_on_value_double_click,
+            strict_numeric_text,
+            revert_invalid_on_blur,
             focus: cx.focus_handle(),
             focus_blur: None,
             window_activation: None,
@@ -279,6 +288,21 @@ impl NumericControl {
 
     pub fn value(&self) -> f64 {
         self.value
+    }
+
+    /// Update the control's reset/default target within its validated domain
+    /// without disrupting an active drag or text edit.
+    pub fn set_default(
+        &mut self,
+        default: f64,
+        cx: &mut Context<Self>,
+    ) -> Result<(), NumericError> {
+        let prev = self.spec.default();
+        self.spec.set_default(default)?;
+        if self.spec.default() != prev {
+            cx.notify();
+        }
+        Ok(())
     }
 
     /// Original editable draft, preserving parser and clipboard semantics.
@@ -682,6 +706,15 @@ impl NumericControl {
             if self.pending_busy_press.is_some() {
                 self.focus.focus(window);
             }
+            return;
+        }
+        if self.reset_on_value_double_click
+            && event.click_count >= 2
+            && !event.modifiers.shift
+            && (!self.editing.is_editing() || !self.text_modified)
+        {
+            self.reset(cx);
+            self.focus.focus(window);
             return;
         }
         let focused = self.focus.is_focused(window);

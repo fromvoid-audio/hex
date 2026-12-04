@@ -175,3 +175,94 @@ impl Render for ProjectSpectrumCanvas {
             })
     }
 }
+
+/// Isolated live multiband scrolling waveform canvas entity so 60 Hz updates
+/// repaint only this sub-pane without invalidating `EditorView` or the spectrum.
+pub(in crate::editor) struct ProjectWaveformCanvas {
+    data: MultibandWaveformData,
+    palette: MultibandWaveformPalette,
+    style: ControlStyle,
+}
+
+impl ProjectWaveformCanvas {
+    pub(super) fn new(palette: MultibandWaveformPalette, style: ControlStyle) -> Self {
+        Self {
+            data: MultibandWaveformData {
+                columns: Arc::from([]),
+                capacity: MAIN_WAVEFORM_COLUMNS,
+                label: Some(theme::text("main")),
+            },
+            palette,
+            style,
+        }
+    }
+
+    pub(super) fn sync(
+        &mut self,
+        data: MultibandWaveformData,
+        palette: MultibandWaveformPalette,
+        style: ControlStyle,
+    ) -> bool {
+        let same_data = Arc::ptr_eq(&self.data.columns, &data.columns)
+            && self.data.capacity == data.capacity
+            && self.data.label == data.label;
+        if same_data && self.palette == palette && self.style == style {
+            return false;
+        }
+        self.data = data;
+        self.palette = palette;
+        self.style = style;
+        true
+    }
+}
+
+impl Render for ProjectWaveformCanvas {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        multiband_waveform(self.data.clone(), self.palette, self.style)
+    }
+}
+
+/// Isolated live compact stereo meter canvas entity (goniometer + correlation + L/R bars).
+pub(in crate::editor) struct ProjectStereoCanvas {
+    data: StereoMeterData,
+    colors: MeterColors,
+    style: ControlStyle,
+}
+
+impl ProjectStereoCanvas {
+    pub(super) fn new(colors: MeterColors, style: ControlStyle) -> Self {
+        Self {
+            data: StereoMeterData::default(),
+            colors,
+            style,
+        }
+    }
+
+    pub(super) fn sync(
+        &mut self,
+        data: StereoMeterData,
+        colors: MeterColors,
+        style: ControlStyle,
+    ) -> bool {
+        let same_data = Arc::ptr_eq(&self.data.scope_points, &data.scope_points)
+            && self.data.correlation.to_bits() == data.correlation.to_bits()
+            && self.data.balance.to_bits() == data.balance.to_bits()
+            && self.data.peak_l.to_bits() == data.peak_l.to_bits()
+            && self.data.peak_r.to_bits() == data.peak_r.to_bits()
+            && self.data.rms_l.to_bits() == data.rms_l.to_bits()
+            && self.data.rms_r.to_bits() == data.rms_r.to_bits();
+        if same_data && self.colors == colors && self.style == style {
+            return false;
+        }
+        self.data = data;
+        self.colors = colors;
+        self.style = style;
+        true
+    }
+}
+
+impl Render for ProjectStereoCanvas {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        stereo_meter(self.data.clone(), self.colors, self.style)
+    }
+}

@@ -533,8 +533,18 @@ fn header_drop_preserves_invalid_track_gain_draft_without_admitting_an_edit(
         .unwrap();
     visual.simulate_click(field.center(), Modifiers::default());
     visual.simulate_keystrokes("cmd-a");
+    let before_text = editor.update(cx, |view, cx| {
+        crate::editor::track_gain::controls_for_finalize(view, cx)
+            .into_iter()
+            .find(|(target, _)| *target == GestureTarget::TrackGain { track: selected })
+            .unwrap()
+            .1
+            .read(cx)
+            .display_text()
+            .to_owned()
+    });
+    // Definite invalid letters are hard-ignored without mutating the draft.
     visual.simulate_input("invalid");
-    visual.simulate_keystrokes("enter");
     let gain = editor.update(cx, |view, cx| {
         crate::editor::track_gain::controls_for_finalize(view, cx)
             .into_iter()
@@ -542,6 +552,13 @@ fn header_drop_preserves_invalid_track_gain_draft_without_admitting_an_edit(
             .unwrap()
             .1
     });
+    gain.read_with(cx, |control, _| {
+        assert!(control.is_editing());
+        assert_eq!(control.display_text(), before_text);
+    });
+    // Out-of-range gain draft reverts cleanly on blur when interacting elsewhere.
+    visual.simulate_input("+100 db");
+    visual.simulate_keystrokes("enter");
     assert!(gain.read_with(cx, |control, _| control.is_editing()));
     drag_to_header(
         &mut visual,
@@ -549,18 +566,24 @@ fn header_drop_preserves_invalid_track_gain_draft_without_admitting_an_edit(
         EditorMode::Arrangement,
         "browser-device-effect-hex.utility",
     );
-    editor.read_with(cx, |view, _| {
-        assert!(
-            view.test_probes.last_enqueued_native_device_drop.is_none(),
-            "invalid gain draft must block header insertion"
-        );
-        assert!(idle(view));
-        assert_eq!(view.state.as_ref().unwrap().project, original);
-        assert_eq!(view.selected_track, Some(selected));
-    });
     gain.read_with(cx, |control, _| {
-        assert!(control.is_editing());
-        assert_eq!(control.display_text(), "invalid");
+        assert!(
+            !control.is_editing(),
+            "blurring to drag from browser reverts an invalid gain draft"
+        );
+        assert_eq!(control.display_text(), before_text);
+    });
+    editor.read_with(cx, |view, _| {
+        assert_eq!(
+            view.state
+                .as_ref()
+                .unwrap()
+                .project
+                .track(selected)
+                .unwrap()
+                .gain(),
+            original.track(selected).unwrap().gain()
+        );
     });
 }
 

@@ -5,6 +5,7 @@ use super::super::{
     SpectrumWorkerError,
 };
 use super::capture::ProjectPacket;
+use super::insight::{MainInsight, MainInsightAnalyzer};
 use super::{
     MAX_PROJECT_CONTRIBUTION_FRAMES, MAX_PROJECT_LAYERS, MAX_PROJECT_PAYLOAD_BYTES,
     PROJECT_CAPTURE_QUEUE_CAPACITY, PROJECT_PACKET_OWNERS, ProjectCapture, ProjectReader,
@@ -47,7 +48,7 @@ impl ProjectWorker {
                 self.core.ingest(&packet);
                 if let Err(rtrb::PushError::Full(packet)) = self.returned.push(packet) {
                     self.pending_return = Some(packet);
-                    self.core.clear();
+                    self.core.clear_all();
                     return drained + 1;
                 }
                 drained += 1;
@@ -102,7 +103,8 @@ impl ProjectWorker {
                     .checked_add(std::mem::size_of::<PublishedProjectSpectrum>())?
                     // One queued publication and one retained reader result. The
                     // latter used to be included inline in the client owner.
-                    .checked_add(2 * std::mem::size_of::<[SpectrumFrame; MAX_PROJECT_LAYERS]>())?,
+                    .checked_add(2 * std::mem::size_of::<[SpectrumFrame; MAX_PROJECT_LAYERS]>())?
+                    .checked_add(2 * std::mem::size_of::<MainInsight>())?,
                 shared_groups: 1,
                 shared_handles: 2,
             })?;
@@ -115,6 +117,7 @@ pub(super) struct ProjectCore {
     kernel: SpectrumKernel,
     windows: Box<[SpectrumWindow]>,
     ballistics: Box<[SpectrumBallistics]>,
+    insight: MainInsightAnalyzer,
     selection: Option<ProjectSelection>,
     pub(super) write: usize,
     pub(super) filled: usize,
@@ -150,14 +153,28 @@ impl ProjectCore {
         self.dirty = false;
         self.pending = None;
     }
+    fn clear_all(&mut self) {
+        self.clear();
+        self.insight.reset();
+    }
     fn ingest(&mut self, packet: &ProjectPacket) {
         let changed = self.selection != Some(packet.selection);
         let gap = self
             .sequence
             .and_then(|s| s.checked_add(1))
             .is_some_and(|s| s != packet.sequence);
+        let large_gap = self
+            .sequence
+            .is_some_and(|s| packet.sequence.saturating_sub(s) > 8);
+        let context_changed = self.selection.is_some_and(|s| {
+            s.generation != packet.selection.generation
+                || s.sample_rate_hz != packet.selection.sample_rate_hz
+        });
         if changed || gap {
             self.clear();
+            if context_changed || large_gap {
+                self.insight.reset();
+            }
         }
         self.sequence = Some(packet.sequence);
         if !packet.selection.active
@@ -166,20 +183,28 @@ impl ProjectCore {
             || packet.frames > MAX_CAPTURE_FRAMES
             || packet.revision < packet.selection.activation_floor
         {
-            self.clear();
+            self.clear_all();
             return;
         }
         for layer in 0..packet.selection.layer_count() {
             let input = &packet.samples
                 [layer * MAX_CAPTURE_FRAMES..layer * MAX_CAPTURE_FRAMES + packet.frames];
             let Some(window) = self.windows.get_mut(layer) else {
-                self.clear();
+                self.clear_all();
                 return;
             };
             if window.push(input).is_err() {
-                self.clear();
+                self.clear_all();
                 return;
             }
+        }
+        let master_input = &packet.samples[..packet.frames];
+        if !self
+            .insight
+            .ingest(packet.selection.generation, master_input)
+        {
+            self.clear_all();
+            return;
         }
         self.selection = Some(packet.selection);
         self.write = (self.write + packet.frames) % FFT_SIZE;
@@ -245,6 +270,7 @@ impl ProjectCore {
                 captured_at: pending.captured_at,
                 processed_at: Instant::now(),
                 frames: Arc::from(pending.frames),
+                main_insight: Arc::new(self.insight.snapshot()),
             })
         } else {
             self.pending = Some(pending);
@@ -257,6 +283,7 @@ impl ProjectCore {
             kernel,
             windows,
             ballistics,
+            insight,
             selection: _,
             write: _,
             filled: _,
@@ -275,6 +302,7 @@ impl ProjectCore {
             })?
             .checked_add(kernel.heap_data_bytes()?)?
             .checked_add(std::mem::size_of_val(ballistics.as_ref()))?
+            .checked_add(insight.heap_bytes()?)?
             // Reserve the pending result payload even before analysis starts.
             .checked_add(std::mem::size_of::<[SpectrumFrame; MAX_PROJECT_LAYERS]>())
     }
@@ -360,6 +388,7 @@ pub(super) fn channel_with_return_capacity(
             ballistics.resize_with(MAX_PROJECT_LAYERS, SpectrumBallistics::default);
             ballistics.into_boxed_slice()
         },
+        insight: MainInsightAnalyzer::new(rate)?,
         selection: None,
         write: 0,
         filled: 0,
@@ -422,6 +451,7 @@ pub(in crate::spectrum_worker) fn constructor_storage_quote() -> Option<usize> {
         .checked_mul(window)?
         .checked_add(SpectrumKernel::heap_storage_quote()?)?
         .checked_add(MAX_PROJECT_LAYERS.checked_mul(std::mem::size_of::<SpectrumBallistics>())?)?
+        .checked_add(MainInsightAnalyzer::heap_storage_quote()?)?
         .checked_add(std::mem::size_of::<[SpectrumFrame; MAX_PROJECT_LAYERS]>())?;
     let bytes = ChannelStorage::ring_bytes::<Box<ProjectPacket>>(PROJECT_CAPTURE_QUEUE_CAPACITY)?
         .checked_add(ChannelStorage::ring_bytes::<Box<ProjectPacket>>(
@@ -433,6 +463,7 @@ pub(in crate::spectrum_worker) fn constructor_storage_quote() -> Option<usize> {
         .checked_add(std::mem::size_of::<PublishedProjectSpectrum>())?
         .checked_add(
             2usize.checked_mul(std::mem::size_of::<[SpectrumFrame; MAX_PROJECT_LAYERS]>())?,
-        )?;
+        )?
+        .checked_add(2usize.checked_mul(std::mem::size_of::<MainInsight>())?)?;
     (bytes <= MAX_PROJECT_PAYLOAD_BYTES).then_some(bytes)
 }
