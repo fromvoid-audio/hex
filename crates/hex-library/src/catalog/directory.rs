@@ -9,13 +9,16 @@ use std::{
 use {
     rustix::{
         fd::OwnedFd,
-        fs::{Dir, FileType, Mode, OFlags, getpath, open},
+        fs::{Dir as ReadDir, DirEntry, FileType, Mode, OFlags, getpath, open},
     },
     std::{
         ffi::OsString,
         os::unix::ffi::{OsStrExt, OsStringExt},
     },
 };
+
+#[cfg(not(target_os = "macos"))]
+use std::fs::{DirEntry, ReadDir};
 
 #[derive(Default)]
 pub(super) struct Directory {
@@ -26,58 +29,69 @@ pub(super) struct Directory {
 impl Directory {
     pub(super) fn identify(path: &Path) -> io::Result<(PathBuf, Self)> {
         #[cfg(target_os = "macos")]
-        if let Ok(fd) = open(
-            path,
-            OFlags::RDONLY | OFlags::CLOEXEC | OFlags::DIRECTORY,
-            Mode::empty(),
-        ) && let Ok(identity) = getpath(&fd)
         {
-            return Ok((
-                PathBuf::from(OsString::from_vec(identity.into_bytes())),
-                Self { handle: Some(fd) },
-            ));
+            let handle = open_directory(path).ok();
+            let identity = handle
+                .as_ref()
+                .and_then(|fd| getpath(fd).ok())
+                .map(|name| PathBuf::from(OsString::from_vec(name.into_bytes())));
+            // A directory can be identifiable even if we cannot read it. Keep
+            // reporting enumeration failures at the applicable root or child.
+            let identity = match identity {
+                Some(identity) => identity,
+                None => fs::canonicalize(path)?,
+            };
+            Ok((identity, Self { handle }))
         }
-        // Canonicalization can succeed when enumeration is denied. Preserve that
-        // distinction for overlapping roots and root/subdirectory diagnostics.
-        Ok((fs::canonicalize(path)?, Self::default()))
+        #[cfg(not(target_os = "macos"))]
+        {
+            Ok((fs::canonicalize(path)?, Self::default()))
+        }
     }
 
     pub(super) fn entries(self, path: &Path) -> io::Result<Entries> {
         #[cfg(target_os = "macos")]
-        if let Some(fd) = self.handle {
-            return Ok(Entries::Native(Dir::new(fd)?));
+        {
+            let fd = match self.handle {
+                Some(fd) => fd,
+                None => open_directory(path)?,
+            };
+            Ok(Entries(ReadDir::new(fd)?))
         }
-        fs::read_dir(path).map(Entries::Standard)
+        #[cfg(not(target_os = "macos"))]
+        {
+            fs::read_dir(path).map(Entries)
+        }
     }
 }
 
-pub(super) enum Entries {
-    Standard(fs::ReadDir),
-    #[cfg(target_os = "macos")]
-    Native(Dir),
+#[cfg(target_os = "macos")]
+fn open_directory(path: &Path) -> io::Result<OwnedFd> {
+    Ok(open(
+        path,
+        OFlags::RDONLY | OFlags::CLOEXEC | OFlags::DIRECTORY,
+        Mode::empty(),
+    )?)
 }
+
+pub(super) struct Entries(ReadDir);
+pub(super) struct Entry(DirEntry);
 
 impl Iterator for Entries {
     type Item = io::Result<Entry>;
-
     fn next(&mut self) -> Option<Self::Item> {
-        match self {
-            Self::Standard(entries) => Some(entries.next()?.map(Entry::Standard)),
-            #[cfg(target_os = "macos")]
-            Self::Native(entries) => loop {
-                match entries.next()? {
-                    Ok(entry) if matches!(entry.file_name().to_bytes(), b"." | b"..") => continue,
-                    entry => return Some(entry.map(Entry::Native).map_err(Into::into)),
-                }
-            },
+        #[cfg(target_os = "macos")]
+        loop {
+            match self.0.next()? {
+                Ok(entry) if matches!(entry.file_name().to_bytes(), b"." | b"..") => continue,
+                entry => return Some(entry.map(Entry).map_err(Into::into)),
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            Some(self.0.next()?.map(Entry))
         }
     }
-}
-
-pub(super) enum Entry {
-    Standard(fs::DirEntry),
-    #[cfg(target_os = "macos")]
-    Native(rustix::fs::DirEntry),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -101,18 +115,24 @@ impl From<fs::FileType> for Kind {
 
 impl Entry {
     pub(super) fn name(&self) -> Cow<'_, OsStr> {
-        match self {
-            Self::Standard(entry) => Cow::Owned(entry.file_name()),
-            #[cfg(target_os = "macos")]
-            Self::Native(entry) => Cow::Borrowed(OsStr::from_bytes(entry.file_name().to_bytes())),
+        #[cfg(target_os = "macos")]
+        {
+            Cow::Borrowed(OsStr::from_bytes(self.0.file_name().to_bytes()))
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            Cow::Owned(self.0.file_name())
         }
     }
 
     pub(super) fn kind(&self, _path: &Path) -> io::Result<Kind> {
-        match self {
-            Self::Standard(entry) => entry.file_type().map(Kind::from),
-            #[cfg(target_os = "macos")]
-            Self::Native(entry) => native_kind(entry.file_type(), _path),
+        #[cfg(target_os = "macos")]
+        {
+            native_kind(self.0.file_type(), _path)
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            self.0.file_type().map(Kind::from)
         }
     }
 }
@@ -170,6 +190,14 @@ mod tests {
                 *kind
             );
         }
+        let standard: BTreeMap<_, _> = fs::read_dir(&alias)
+            .unwrap()
+            .map(|entry| {
+                let entry = entry.unwrap();
+                (entry.file_name(), Kind::from(entry.file_type().unwrap()))
+            })
+            .collect();
+        assert_eq!(standard, expected);
         assert_eq!(inventory(Directory::default(), &alias), expected);
         assert_eq!(inventory(opened, &alias), expected);
 
