@@ -109,6 +109,42 @@ fn candidate_fit_flags_rate_and_length_mismatches() {
     assert!(matches!(unverified, CandidateFit::Unverified(_)));
 }
 
+#[cfg(unix)]
+#[test]
+fn candidate_access_tracks_real_read_permission_changes() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let files = Files::new();
+    let expected = item(1, files.0.join("old/kick.wav"), 10);
+    let path = files.wav("moved/kick.wav", 48_000, 10);
+    let proposals = BTreeMap::from([(expected.asset, vec![path.clone()])]);
+    let catalog = || {
+        check_candidate_lists(
+            std::slice::from_ref(&expected),
+            &proposals,
+            1,
+            &AtomicBool::new(false),
+        )
+    };
+    let permissions = fs::metadata(&path).unwrap().permissions();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
+    // Privileged test users may still read mode-zero files.
+    match fs::File::open(&path) {
+        Err(error) => {
+            assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
+            let fit = check_candidate(&expected, &path);
+            assert!(matches!(fit, CandidateFit::Unusable(_)), "{fit:?}");
+            let outcome = catalog();
+            assert_eq!(outcome.unreadable, 1);
+            assert!(outcome.unique_match(expected.asset).is_none());
+        }
+        Ok(_) => assert_eq!(check_candidate(&expected, &path), CandidateFit::Matches),
+    }
+    fs::set_permissions(&path, permissions).unwrap();
+    assert_eq!(check_candidate(&expected, &path), CandidateFit::Matches);
+    assert_eq!(catalog().unique_match(expected.asset), Some(path.as_path()));
+}
+
 #[test]
 fn relative_resolve_maps_siblings_under_a_moved_root() {
     let files = Files::new();
