@@ -213,7 +213,7 @@ impl EditorView {
             }
         }))
         .on_action(cx.trace(|view, _: &ToggleFocalPoint, window, cx| {
-            view.toggle_focal_point(window);
+            view.toggle_focal_point(window, cx);
             cx.notify();
         }))
         .on_action(cx.trace(|view, _: &DeleteSectionMarker, window, cx| {

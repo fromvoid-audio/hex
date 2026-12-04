@@ -25,7 +25,7 @@ use gpui::{
 use hex_preferences::ThemePreferences;
 use hex_project::{ReturnId, TrackId};
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 const CPU_METER_WIDTH: f32 = 68.0;
