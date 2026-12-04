@@ -42,6 +42,47 @@ impl WorkerAudioSink for FenceSink {
         ))
     }
     #[allow(clippy::too_many_arguments, clippy::result_large_err)]
+    fn prepare_resident_file_metadata(
+        &mut self,
+        input: crate::service::audio_sink::ResidentFileInput<'_>,
+    ) -> Result<Option<crate::service::audio_sink::ResidentFileMetadata>, String> {
+        if input.files.is_empty() {
+            return Ok(None);
+        }
+        let mut sources = std::collections::BTreeMap::new();
+        for (id, file) in input.files {
+            sources.insert(
+                *id,
+                Arc::new(
+                    file.source_metadata(*id, input.semantic_source_epoch)
+                        .map_err(|e| e.to_string())?,
+                ),
+            );
+        }
+        crate::service::audio_sink::ResidentFileMetadata::new(input.semantic_source_epoch, sources)
+            .map(Some)
+    }
+    fn publish_resident_transition(
+        &mut self,
+        playback: Playback,
+        resources: Option<&hex_engine::native_device_resources::PreparedDeviceResources>,
+        observation: Arc<hex_engine::PreparedPlaybackObservation>,
+        metadata: ResidentPublicationMetadata,
+        policy: ResidentPublicationPolicy,
+        limit: usize,
+        admit: &mut dyn FnMut(&[DeviceResourceAdmission<'_>]) -> Result<(), String>,
+        _inputs: crate::service::audio_sink::ResidentPublicationInputs<'_>,
+    ) -> Result<ResidentPublicationAcceptance, ResidentPublicationRefusal> {
+        self.publish_resident(
+            playback,
+            resources,
+            observation,
+            metadata,
+            policy,
+            limit,
+            admit,
+        )
+    }
     fn publish_resident(
         &mut self,
         playback: Playback,
@@ -538,4 +579,146 @@ fn resident_sampler_console_bounce_case(whole_track: bool) {
         session.project().snapshot().native_sources,
         retained_sources
     );
+}
+
+#[test]
+fn resident_multi_track_bounce_spills_when_admission_headroom_is_tight() {
+    let files = sampler_export::tests::Files::new(false);
+    let mut session = interactive_sampler_session(&files);
+    // Keep max_resident_frames tight enough that decoding all 4 bounced tracks
+    // into resident PCM alongside the existing sampler media would exceed it,
+    // while giving a source_plan_reservation so parallel bounce spills cleanly.
+    session.max_resident_frames = 10_000;
+    let reservation = session.native_reservation.as_mut().unwrap();
+    reservation.storage.max_retained_bytes = 32 * 1024 * 1024;
+    reservation.storage.max_construction_peak_bytes = 48 * 1024 * 1024;
+    reservation.max_scan_frames = 2_000_000;
+    session.source_reservation = Some(
+        crate::SourcePlanReservation {
+            reader: hex_media::VerifiedWavReaderLimits {
+                reader: hex_media::WavReaderLimits {
+                    max_file_bytes: crate::MAX_STREAMED_FILE_BYTES,
+                    max_source_frames: crate::MAX_STREAMED_SOURCE_FRAMES,
+                    max_header_count: 32,
+                    max_window_frames: 4096,
+                },
+                max_manifest_bytes: 1024 * 1024,
+            },
+            max_retained_sources: 64,
+            max_path_bytes: 1024 * 1024,
+            max_manifest_bytes: 8 * 1024 * 1024,
+        }
+        .validate()
+        .unwrap(),
+    );
+    let observed = Arc::new(Observed::default());
+    let mut sink = FenceSink {
+        inner: OfflineSink {
+            observed: Arc::clone(&observed),
+            pending: None,
+        },
+        playing: Arc::new(AtomicBool::new(false)),
+    };
+    let ctx = |revision: u64| hex_engine::AudioSourceContext {
+        project_generation: 0,
+        editor_revision: revision,
+    };
+    let mut current = Some(
+        session
+            .resident_seek_inputs(sampler_export::Admission::default(), None, None)
+            .unwrap()
+            .prepare_for_session(session.project(), &session, &mut sink, ctx(0))
+            .unwrap(),
+    );
+    let mut tracks = Vec::new();
+    let mut rev = 1_u64;
+    for i in 0..4 {
+        let (Created::Track(track), next) = session
+            .command_resident_snapshot(
+                Command::InsertTrackWithDevice {
+                    name: format!("tight-{i}"),
+                    before_track: None,
+                    slot: hex_project::TrackDeviceSlot::Instrument,
+                    state: hex_project::default_instrument_state().unwrap(),
+                },
+                ctx(rev),
+                &mut sink,
+                sampler_export::Admission::default(),
+                current.as_ref(),
+            )
+            .unwrap()
+        else {
+            panic!("track")
+        };
+        current = Some(next);
+        rev += 1;
+        let length = hex_project::BeatTime::ONE;
+        let (Created::Clip(clip), next) = session
+            .command_resident_snapshot(
+                Command::PlaceMidiClip {
+                    track,
+                    start: hex_project::BeatTime::ZERO,
+                    length,
+                },
+                ctx(rev),
+                &mut sink,
+                sampler_export::Admission::default(),
+                current.as_ref(),
+            )
+            .unwrap()
+        else {
+            panic!("clip")
+        };
+        current = Some(next);
+        rev += 1;
+        let (_, next) = session
+            .command_resident_snapshot(
+                Command::AddMidiNote {
+                    clip,
+                    start: hex_project::BeatTime::ZERO,
+                    duration: hex_project::BeatTime::from_raw(length.raw() / 4),
+                    pitch: 60 + i as u8,
+                    channel: 0,
+                    velocity: 100,
+                },
+                ctx(rev),
+                &mut sink,
+                sampler_export::Admission::default(),
+                current.as_ref(),
+            )
+            .unwrap();
+        current = Some(next);
+        rev += 1;
+        tracks.push(track);
+    }
+
+    let control = hex_export::ExportControl::default();
+    let result = super::super::bounce::bounce_arrangement(
+        &mut session,
+        hex_project::BounceTarget::Tracks(tracks.clone()),
+        true,
+        hex_project::BounceAdoption::NewTracks,
+        files.source().parent().unwrap(),
+        &control,
+        &crate::service::RequestCancellation::new(
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            0,
+        ),
+        ctx(rev),
+        &mut sink,
+        sampler_export::Admission::default(),
+        &mut current,
+    );
+    assert!(
+        result.is_ok(),
+        "unexpected bounce failure: {:?}",
+        result.err()
+    );
+    assert_eq!(session.verified_sources.len(), tracks.len());
+    for track in tracks {
+        let row = session.project().track(track).unwrap();
+        assert_eq!(row.clips().len(), 1);
+        assert!(row.instrument().is_none());
+    }
 }
