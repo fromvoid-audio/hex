@@ -187,3 +187,38 @@ fn locate_flags_mismatch_and_applies_relative_mappings_to_unresolved_rows() {
         Resolution::Found("/kept.wav".into(), CandidateFit::Matches)
     );
 }
+
+#[test]
+fn usage_label_preserves_authored_names_and_literal_marks() {
+    use missing_media::MediaUsage;
+    let mut row = rows(&assets(1)).pop().unwrap();
+    let media = &mut row.media;
+    assert_eq!(theme::text(usage_label(media)).as_ref(), "used in unused");
+    let marked = "Cut\u{2068}B\u{2069}";
+    media.usages = vec![
+        MediaUsage::ArrangementClip {
+            track: "DRUMS".into(),
+            clip: marked.into(),
+        },
+        MediaUsage::SessionClip {
+            track: "Kit".into(),
+            scene: "Part A".into(),
+            clip: "HÄT".into(),
+        },
+        MediaUsage::FrozenTrack {
+            track: "BassDI".into(),
+        },
+        MediaUsage::Device {
+            track: "FX".into(),
+            device: "sampler".into(),
+        },
+    ];
+    media.usage_count = 6;
+    media.device_original = true;
+    assert_eq!(
+        theme::text(usage_label(media)).as_ref(),
+        format!(
+            "used in DRUMS · {marked}, Kit · Part A · HÄT, BassDI · frozen, FX · sampler +2 · device original"
+        )
+    );
+}

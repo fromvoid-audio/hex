@@ -87,7 +87,7 @@ pub enum MediaUsage {
 }
 
 impl MediaUsage {
-    /// Compact description; app text is lowercased by the UI theme.
+    /// Compact description with authored names preserved and lowercase fixed labels.
     pub fn describe(&self) -> String {
         match self {
             Self::ArrangementClip { track, clip } => format!("{track} · {clip}"),
@@ -262,7 +262,7 @@ fn with_usages(project: &Project, mut missing: Vec<MissingMedia>) -> Vec<Missing
         }
     }
     for device in project.main_devices() {
-        device_uses("Main", device, &mut record);
+        device_uses("main", device, &mut record);
     }
     for source in project.native_sources() {
         let owner = source
