@@ -105,7 +105,7 @@ pub fn lowercase_plain(value: &str) -> String {
     if let Some(raw) = value
         .strip_prefix(START)
         .and_then(|text| text.strip_suffix(END))
-        && raw.is_ascii()
+        && (raw.is_ascii() || !raw.chars().any(reserved))
     {
         return raw.to_owned();
     }
@@ -198,6 +198,14 @@ mod tests {
             }
         }
         check(&mut String::new(), 4);
+        for name in [
+            "Échos/Toma 02.WAV",
+            "楽器/東京セッション/高音.WAV",
+            "E\u{301}chos/İSTANBUL.wav",
+            "Échos/混合\u{2069}名.WAV",
+        ] {
+            assert_eq!(lowercase_plain(&verbatim(name)), name);
+        }
     }
 
     #[test]
