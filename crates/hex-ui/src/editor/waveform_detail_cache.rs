@@ -156,16 +156,23 @@ impl WaveformDetailCache {
     ) -> Vec<(u64, DetailWindowKey, VerifiedAudioFile, Arc<AtomicBool>)> {
         // Admit a set that can coexist in the cache. Reading another visible
         // window beyond either limit would evict one the next repaint needs.
-        let mut visible: Vec<(DetailWindowKey, &VerifiedAudioFile)> = Vec::new();
+        let mut visible: Vec<(DetailWindowKey, &VerifiedAudioFile, bool)> = Vec::new();
         let mut frames = 0;
+        let mut probes = 0;
+        // Fill remaining failure slots before a later batch displaces visible
+        // failures. Otherwise one completion can wake another full retry batch.
+        let probe_limit = match MAX_FAILED_KEYS - self.failed.len() {
+            0 => MAX_IN_FLIGHT_DETAIL_REQUESTS,
+            free => free.min(MAX_IN_FLIGHT_DETAIL_REQUESTS),
+        };
         for failed in &mut self.failed {
             failed.visible = false;
         }
         for (start, end, file) in desired {
             let identity = file.waveform_detail_identity();
-            if let Some((key, _)) = visible
+            if let Some((key, _, _)) = visible
                 .iter()
-                .find(|(key, _)| key.covers(identity, start, end))
+                .find(|(key, _, _)| key.covers(identity, start, end))
             {
                 // Both paths remain wanted when their shared PCM window is deduplicated.
                 self.mark_visible_failure(*key, file);
@@ -203,7 +210,20 @@ impl WaveformDetailCache {
             if self.mark_visible_failure(key, file) && covering.is_none() {
                 continue;
             }
-            visible.push((key, file));
+            // One bad window does not invalidate the entire recording. Keep
+            // trying its other windows while leaving room for another reader.
+            let probe = covering.is_none()
+                && self
+                    .failed
+                    .iter()
+                    .any(|failed| failed.binding.matches(file));
+            if probe {
+                if probes == probe_limit {
+                    continue;
+                }
+                probes += 1;
+            }
+            visible.push((key, file, probe));
             frames += count;
             if visible.len() == MAX_CACHED_DETAIL_WINDOWS || frames == MAX_CACHED_DETAIL_FRAMES {
                 break;
@@ -212,13 +232,18 @@ impl WaveformDetailCache {
         // A cancelled read can still own a worker, descriptor and decode scratch.
         // Its exact terminal returns the slot, even across a document change.
         for req in &self.in_flight {
-            if req.active_key().is_some() && !visible.iter().any(|(key, _)| *key == req.key) {
+            if req.active_key().is_some() && !visible.iter().any(|(key, _, _)| *key == req.key) {
                 req.cancelled.store(true, Ordering::Release);
             }
         }
         let mut to_spawn = Vec::new();
         self.waiting_for_slot = false;
-        for (key, file) in visible {
+        if probes > 0 {
+            // A returned worker slot goes to an untried reader before another
+            // window of a reader that has already failed.
+            visible.sort_by_key(|(_, _, probe)| *probe);
+        }
+        for (key, file, _) in visible {
             if self.touch_cached(key)
                 || self
                     .in_flight
@@ -874,6 +899,13 @@ mod tests {
         );
 
         let restored = verified_detail_file(&dir, 40_000);
+        // A failure in the first window leaves other windows of the original
+        // binding eligible once the file is readable again.
+        let [(g, k, f, t)] = cache
+            .plan_requests([(30_000, 30_128, &original)])
+            .try_into()
+            .unwrap();
+        assert!(cache.complete(g, k, &t, k.read(&f, &t)));
         assert_eq!(
             original.waveform_detail_identity(),
             restored.waveform_detail_identity()
@@ -933,40 +965,51 @@ mod tests {
     }
 
     #[test]
-    fn a_full_visible_failure_cache_does_not_schedule_an_endless_retry() {
+    fn missing_windows_settle_and_allow_an_intact_visible_detail_read() {
         let dir = crate::test_temp::TestTempDir::new("saturated-detail-failures");
         let file = verified_detail_file(&dir, 1_200_000);
         std::fs::remove_file(file.path()).unwrap();
+        let other_dir = crate::test_temp::TestTempDir::new("waiting-behind-missing-detail");
+        let intact = verified_detail_file(&other_dir, 40_000);
         let demands = (0..48u64)
             .map(|i| (i * 25_000, i * 25_000 + 128, &file))
+            .chain(std::iter::once((100, 228, &intact)))
             .collect::<Vec<_>>();
-        let mut cache = WaveformDetailCache::default();
-        let mut attempts = 0;
-        loop {
+        for repaint_each_completion in [false, true] {
+            let mut cache = WaveformDetailCache::default();
+            let mut pending = VecDeque::from(cache.plan_requests(demands.iter().copied()));
+            let mut attempts = 0;
             let mut wake = false;
-            for (g, k, f, t) in cache.plan_requests(demands.iter().copied()) {
-                let err = k.read(&f, &t).unwrap_err();
-                attempts += 1;
-                wake |= cache.complete(g, k, &t, Err(err));
+            while let Some((g, k, f, t)) = pending.pop_front() {
+                let result = k.read(&f, &t);
+                if result.is_err() {
+                    attempts += 1;
+                } else {
+                    assert!(attempts <= 2 * MAX_IN_FLIGHT_DETAIL_REQUESTS);
+                }
+                wake |= cache.complete(g, k, &t, result);
+                assert!(attempts <= MAX_FAILED_KEYS + MAX_IN_FLIGHT_DETAIL_REQUESTS);
+                if wake && (repaint_each_completion || pending.is_empty()) {
+                    pending.extend(cache.plan_requests(demands.iter().copied()));
+                    wake = false;
+                }
             }
-            if !wake {
-                break;
-            }
-            assert!(
-                attempts <= MAX_FAILED_KEYS,
-                "the failed working set never settled"
+            assert_eq!(cache.failed.len(), MAX_FAILED_KEYS);
+            let (start, waveform) = cache
+                .lookup_covering(intact.waveform_detail_identity(), 100, 228)
+                .expect("intact waveform starved behind the missing recording");
+            assert_eq!(
+                waveform
+                    .bounded_samples((100 - start) as usize..(228 - start) as usize, 128)
+                    .unwrap(),
+                &[[0.; 2]; 128]
             );
+            let [(g, k, f, t)] = cache
+                .plan_requests([(30_000, 30_128, &intact)])
+                .try_into()
+                .unwrap();
+            assert!(cache.complete(g, k, &t, k.read(&f, &t)));
         }
-        assert_eq!(cache.failed.len(), MAX_FAILED_KEYS);
-        assert!(attempts <= MAX_FAILED_KEYS + MAX_IN_FLIGHT_DETAIL_REQUESTS);
-
-        let other_dir = crate::test_temp::TestTempDir::new("post-failure-viewport");
-        let intact = verified_detail_file(&other_dir, 40_000);
-        let [(g, k, f, t)] = cache
-            .plan_requests([(100, 228, &intact)])
-            .try_into()
-            .unwrap();
-        assert!(cache.complete(g, k, &t, k.read(&f, &t)));
     }
 
     #[test]
