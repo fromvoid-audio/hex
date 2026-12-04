@@ -104,6 +104,11 @@ fn candidate_fit_flags_rate_and_length_mismatches() {
         matches!(check_candidate(&expected, &rate), CandidateFit::Mismatch(m) if m.contains("rate"))
     );
     assert!(!check_candidate(&expected, &files.0.join("none.wav")).usable());
+    let rebound = candidate_header_error(hex_media::ImportError::SourceChanged);
+    assert!(
+        !rebound.usable(),
+        "a changed candidate must be inspected again"
+    );
     fs::write(files.0.join("text.wav"), b"not audio").unwrap();
     let unverified = check_candidate(&expected, &files.0.join("text.wav"));
     assert!(matches!(unverified, CandidateFit::Unverified(_)));
