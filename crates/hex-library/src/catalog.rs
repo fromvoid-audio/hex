@@ -1507,10 +1507,14 @@ impl Walk<'_> {
         }
     }
 
-    /// Reuse the previous record when size and mtime are unchanged; otherwise
+    /// Reuse a readable file's previous record when size and mtime match; otherwise
     /// fingerprint the file. Unreadable files stay listed without a fingerprint.
     fn record(&mut self, item: &fs::DirEntry, path: &Path) -> Option<SampleRecord> {
-        let Ok(metadata) = item.metadata() else {
+        let (file, metadata) = match fingerprint::open_sample_file(path) {
+            Ok((file, metadata)) => (Ok(file), Ok(metadata)),
+            Err(error) => (Err(error), item.metadata()),
+        };
+        let Ok(metadata) = metadata else {
             self.result.unreadable += 1;
             return None;
         };
@@ -1526,6 +1530,7 @@ impl Walk<'_> {
             .control
             .previous
             .and_then(|catalog| catalog.records.get(path))
+            && file.is_ok()
             && previous.size == size
             && previous.modified_ns == modified_ns
             && modified_ns != 0
@@ -1535,7 +1540,8 @@ impl Walk<'_> {
             self.result.reused += 1;
             return Some(*previous);
         }
-        let (fingerprint, audio, audio_inspected) = match Fingerprint::inspect_file(path) {
+        let inspected = file.and_then(|mut file| Fingerprint::inspect_reader(&mut file, size));
+        let (fingerprint, audio, audio_inspected) = match inspected {
             Ok((fingerprint, audio)) => {
                 self.result.fingerprinted += 1;
                 (Some(fingerprint), audio, true)

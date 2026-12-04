@@ -1,8 +1,9 @@
 //! Fast, stable content fingerprints for relinking moved samples.
 //!
 //! The fingerprint hashes a version tag, the file size and at most the first and
-//! last [`FINGERPRINT_BLOCK`] bytes with 64-bit FNV-1a. It reads at most 128 KiB
-//! per file so a full-library scan stays I/O bounded. It is a candidate-ranking
+//! last [`FINGERPRINT_BLOCK`] bytes with 64-bit FNV-1a. The hash reads at most
+//! 128 KiB. WAVE metadata outside the head can require additional bounded
+//! chunk-header reads on the same handle. The fingerprint is a candidate-ranking
 //! key, not proof of identity: two files that differ only in their middle bytes
 //! share a fingerprint. Relinking therefore keeps its decoded frame/rate check as
 //! confirmation; no full-content hash is computed or stored.
@@ -23,6 +24,30 @@ const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Fingerprint(u64);
 
+/// Keep the opened file and its metadata together for cache validation and hashing.
+pub(super) fn open_sample_file(path: &Path) -> io::Result<(File, std::fs::Metadata)> {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    let file = {
+        use rustix::fs::{Mode, OFlags, open};
+        // A directory entry can change between enumeration and opening.
+        File::from(open(
+            path,
+            OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NONBLOCK,
+            Mode::empty(),
+        )?)
+    };
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    let file = File::open(path)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "sample source is not a regular file",
+        ));
+    }
+    Ok((file, metadata))
+}
+
 impl Fingerprint {
     pub const fn from_value(value: u64) -> Self {
         Self(value)
@@ -32,13 +57,11 @@ impl Fingerprint {
         self.0
     }
 
-    /// Read-only: opens the file once, computes its content fingerprint, and parses
-    /// lightweight audio header metadata from the already-read head bytes with zero
-    /// extra disk opens or reads.
+    /// Compute the fingerprint and inspect bounded audio headers on the same
+    /// read-only file handle.
     pub fn inspect_file(path: &Path) -> io::Result<(Self, Option<AudioHeaderMetadata>)> {
-        let mut file = File::open(path)?;
-        let size = file.metadata()?.len();
-        Self::inspect_reader(&mut file, size)
+        let (mut file, metadata) = open_sample_file(path)?;
+        Self::inspect_reader(&mut file, metadata.len())
     }
 
     /// Read-only: opens the file, never writes, moves or locks it.
@@ -52,8 +75,8 @@ impl Fingerprint {
         Self::inspect_reader(reader, size).map(|(fp, _)| fp)
     }
 
-    /// Compute the fingerprint and extract optional audio header metadata from
-    /// the single head read already performed for fingerprinting.
+    /// Use the fingerprint head for audio metadata, seeking to additional WAVE
+    /// chunk headers only when necessary.
     pub fn inspect_reader(
         reader: &mut (impl Read + Seek),
         size: u64,
