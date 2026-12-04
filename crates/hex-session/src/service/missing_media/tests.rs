@@ -404,6 +404,57 @@ fn folder_search_finishes_without_io_when_no_names_remain() {
 }
 
 #[test]
+fn overlapping_search_roots_use_the_shallowest_depth_for_each_directory() {
+    let files = Files::new();
+    let outer = files.0.join("library");
+    let inner = outer.join("drums");
+    let sample = files.wav("library/drums/kit/kick.wav", 48_000, 10);
+    let missing = [item(1, PathBuf::from("old/kick.wav"), 10)];
+    for roots in [
+        [outer.clone(), inner.clone()],
+        [inner.clone(), outer.clone()],
+    ] {
+        let outcome = search(
+            &missing,
+            &roots,
+            SearchLimits {
+                max_depth: 1,
+                ..Default::default()
+            },
+        );
+        assert_eq!(
+            outcome.unique_match(missing[0].asset),
+            Some(sample.as_path())
+        );
+        assert_eq!(outcome.scanned, 3, "each directory should be read once");
+        assert_eq!(outcome.depth_skipped, 0);
+    }
+    let explicit = search(
+        &missing,
+        &[outer.clone(), inner.clone(), inner.join("kit")],
+        SearchLimits {
+            max_depth: 0,
+            ..Default::default()
+        },
+    );
+    assert_eq!(explicit.depth_skipped, 0);
+    assert_eq!(
+        explicit.unique_match(missing[0].asset),
+        Some(sample.as_path())
+    );
+    let partial = search(
+        &missing,
+        &[outer],
+        SearchLimits {
+            max_depth: 1,
+            ..Default::default()
+        },
+    );
+    assert_eq!(partial.depth_skipped, 1);
+    assert!(partial.candidates.is_empty());
+}
+
+#[test]
 fn unfinished_folder_search_keeps_a_match_pending_when_another_is_unvisited() {
     let files = Files::new();
     let first = files.wav("first/kick.wav", 48000, 10);
@@ -515,15 +566,20 @@ fn folder_search_survives_symlink_cycles() {
     files.wav("lib/kick.wav", 48_000, 10);
     std::os::unix::fs::symlink(files.0.join("lib"), files.0.join("lib/loop")).unwrap();
     std::os::unix::fs::symlink(files.0.join("lib"), files.0.join("alias")).unwrap();
-    let outcome = search(
-        &missing,
-        std::slice::from_ref(&files.0),
-        SearchLimits::default(),
-    );
-    assert_eq!(outcome.stopped, None);
-    // "alias" sorts first, so the shared directory is visited once through it.
-    let found = outcome.unique_match(missing[0].asset).unwrap();
-    assert_eq!(found, files.0.join("alias/kick.wav"));
+    for max_depth in [1, 32] {
+        let outcome = search(
+            &missing,
+            std::slice::from_ref(&files.0),
+            SearchLimits {
+                max_depth,
+                ..Default::default()
+            },
+        );
+        assert_eq!(outcome.stopped, None);
+        // "alias" sorts first, so the shared directory is visited once through it.
+        let found = outcome.unique_match(missing[0].asset).unwrap();
+        assert_eq!(found, files.0.join("alias/kick.wav"));
+    }
 }
 
 fn next(service: &Service) -> Event {

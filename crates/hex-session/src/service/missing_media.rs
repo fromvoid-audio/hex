@@ -21,7 +21,7 @@ use super::ProjectSource;
 use super::recovery::read_source;
 use hex_project::{AssetId, Project};
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque},
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, AtomicUsize, Ordering},
 };
@@ -465,7 +465,8 @@ impl SearchOutcome {
     }
 }
 
-/// Recursively searches `roots` for files named like the missing items.
+/// Searches directories in increasing depth from all roots for files named
+/// like the missing items. Aliases share a visit at their shallowest depth.
 /// `progress` receives the running entry count; `cancel` is polled per entry.
 pub fn search_folders(
     missing: &[MissingMedia],
@@ -492,9 +493,14 @@ pub fn search_folders(
     if wanted.is_empty() {
         return outcome;
     }
-    let mut visited = HashSet::new();
-    let mut stack: Vec<(PathBuf, usize)> = roots.iter().rev().map(|r| (r.clone(), 0)).collect();
-    while let Some((directory, depth)) = stack.pop() {
+    enum DirectoryVisit {
+        WithinDepth,
+        BeyondLimit,
+    }
+    let mut directories = HashMap::new();
+    // Visit each directory at its shallowest reachable depth across all roots.
+    let mut pending: VecDeque<_> = roots.iter().cloned().map(|root| (root, 0_usize)).collect();
+    while let Some((directory, depth)) = pending.pop_front() {
         if cancel.load(Ordering::Relaxed) {
             outcome.stopped = Some(SearchStop::Cancelled);
             return outcome;
@@ -504,8 +510,10 @@ pub fn search_folders(
             outcome.unreadable += 1;
             continue;
         };
-        if !visited.insert(canonical) {
-            continue;
+        match directories.insert(canonical.clone(), DirectoryVisit::WithinDepth) {
+            Some(DirectoryVisit::WithinDepth) => continue,
+            Some(DirectoryVisit::BeyondLimit) => outcome.depth_skipped -= 1,
+            None => {}
         }
         let Ok(entries) = std::fs::read_dir(&directory) else {
             outcome.unreadable += 1;
@@ -531,12 +539,12 @@ pub fn search_folders(
             // explicitly so linked folders and broken links retain their semantics.
             let kind = entry.file_type().and_then(|kind| {
                 if kind.is_symlink() {
-                    std::fs::metadata(entry.path()).map(|metadata| metadata.file_type())
+                    std::fs::metadata(entry.path()).map(|metadata| (metadata.file_type(), true))
                 } else {
-                    Ok(kind)
+                    Ok((kind, false))
                 }
             });
-            let Ok(kind) = kind else {
+            let Ok((kind, is_link)) = kind else {
                 outcome.unreadable += 1;
                 continue;
             };
@@ -544,7 +552,23 @@ pub fn search_folders(
                 if depth < limits.max_depth {
                     subdirectories.push((entry.path(), depth + 1));
                 } else {
-                    outcome.depth_skipped += 1;
+                    // A normal child's name is relative to the already canonical
+                    // parent. Only a symbolic link needs another filesystem lookup.
+                    let identity = if is_link {
+                        let Ok(target) = std::fs::canonicalize(entry.path()) else {
+                            outcome.depth_skipped += 1;
+                            continue;
+                        };
+                        target
+                    } else {
+                        canonical.join(entry.file_name())
+                    };
+                    if let std::collections::hash_map::Entry::Vacant(entry) =
+                        directories.entry(identity)
+                    {
+                        entry.insert(DirectoryVisit::BeyondLimit);
+                        outcome.depth_skipped += 1;
+                    }
                 }
                 continue;
             }
@@ -570,7 +594,7 @@ pub fn search_folders(
         }
         // Visit subdirectories in name order for deterministic results.
         subdirectories.sort();
-        stack.extend(subdirectories.into_iter().rev());
+        pending.extend(subdirectories);
     }
     outcome
 }
