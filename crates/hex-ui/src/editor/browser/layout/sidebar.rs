@@ -508,6 +508,7 @@ impl EditorView {
             let accent = theme::element_colors(color).accent;
             let drop_entity = cx.entity();
             let tooltip_entity = drop_entity.clone();
+            let drop_target = menu_target.clone();
             let drop_name_audio = name.clone();
             let drop_name_device = name.clone();
             collections = collections.child(
@@ -521,6 +522,14 @@ impl EditorView {
                     .cursor_pointer()
                     .can_drop(move |payload, _, cx| {
                         let view = drop_entity.read(cx);
+                        if view
+                            .browser
+                            .layout
+                            .collection_at_target(&drop_target)
+                            .is_none()
+                        {
+                            return false;
+                        }
                         if let Some(audio) = payload.downcast_ref::<drag::BrowserAudioDrag>() {
                             return audio.project_asset.is_none()
                                 && view
