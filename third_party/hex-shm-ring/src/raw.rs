@@ -98,56 +98,28 @@ impl Drop for RawMapping {
 
 impl RawMapping {
     pub(crate) fn create() -> io::Result<(Self, OwnedFd)> {
-        let pid = std::process::id();
-        let mut fd_raw: RawFd = -1;
-        for _ in 0..16 {
-            let seq = SHM_COUNTER.fetch_add(1, Ordering::Relaxed);
-            // macOS PSHMNAMLEN is 31 bytes (including leading '/').
-            // "/hxshm_" (7) + pid (<=10) + "_" (1) + seq hex (<=10) <= 28 bytes.
-            let name = format!("/hxshm_{pid}_{seq:x}");
-            let Ok(c_name) = CString::new(name) else {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "invalid shm name",
-                ));
-            };
-            // SAFETY: `c_name` is a valid NUL-terminated string.
-            let opened = unsafe {
-                libc::shm_open(
-                    c_name.as_ptr(),
-                    libc::O_RDWR | libc::O_CREAT | libc::O_EXCL,
-                    0o600 as libc::c_uint,
-                )
-            };
-            if opened >= 0 {
-                // Immediately unlink so no named shm object leaks even on SIGKILL.
-                // SAFETY: `c_name` is the exact name just created above.
-                unsafe {
-                    let _ = libc::shm_unlink(c_name.as_ptr());
-                }
-                fd_raw = opened;
-                break;
-            }
-            let err = io::Error::last_os_error();
-            if err.raw_os_error() != Some(libc::EEXIST) {
-                return Err(err);
-            }
-        }
-        if fd_raw < 0 {
-            return Err(io::Error::new(
-                io::ErrorKind::AlreadyExists,
-                "could not allocate unique posix shm name",
-            ));
-        }
-        // SAFETY: `fd_raw` is a fresh open descriptor owned exclusively here.
-        let fd = unsafe { OwnedFd::from_raw_fd(fd_raw) };
+        let (fd, sealed_memfd) = create_backing_fd()?;
         set_cloexec(fd.as_raw_fd())?;
 
-        // SAFETY: `fd` is a valid writable POSIX shm descriptor.
+        // SAFETY: `fd` is a valid writable shared-memory descriptor.
         let truncated = unsafe { libc::ftruncate(fd.as_raw_fd(), REGION_BYTES as libc::off_t) };
         if truncated != 0 {
             return Err(io::Error::last_os_error());
         }
+
+        #[cfg(target_os = "linux")]
+        if sealed_memfd {
+            // Seal against shrink so a compromised peer cannot truncate the
+            // backing file and trigger SIGBUS on the host.
+            // SAFETY: `fd` was created with `MFD_ALLOW_SEALING`.
+            let sealed =
+                unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_ADD_SEALS, libc::F_SEAL_SHRINK) };
+            if sealed != 0 {
+                return Err(io::Error::last_os_error());
+            }
+        }
+        #[cfg(not(target_os = "linux"))]
+        let _ = sealed_memfd;
 
         let mapping = mmap_fd(fd.as_raw_fd())?;
         mapping.init_header();
@@ -444,12 +416,93 @@ pub(crate) fn recv_shm_fd(stream: &UnixStream) -> io::Result<OwnedFd> {
         ));
     }
 
-    let mut extracted: Option<OwnedFd> = None;
-    let mut valid_cmsg = false;
+    let extracted = extract_single_scm_rights_fd(&msg);
 
-    // SAFETY: Walk ancillary headers returned by kernel within `msg`.
+    if (msg.msg_flags & libc::MSG_CTRUNC) != 0 || dummy[0] != SCM_HANDSHAKE_BYTE {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "malformed shm fd control message",
+        ));
+    }
+
+    let fd = extracted?;
+    set_cloexec(fd.as_raw_fd())?;
+    Ok(fd)
+}
+
+fn create_backing_fd() -> io::Result<(OwnedFd, bool)> {
+    #[cfg(target_os = "linux")]
+    {
+        let c_name = c"hxshm";
+        // SAFETY: `c_name` is a static NUL-terminated string.
+        let fd_raw = unsafe {
+            libc::memfd_create(c_name.as_ptr(), libc::MFD_CLOEXEC | libc::MFD_ALLOW_SEALING)
+        };
+        if fd_raw >= 0 {
+            // SAFETY: `fd_raw` is a fresh memfd descriptor owned exclusively here.
+            return Ok((unsafe { OwnedFd::from_raw_fd(fd_raw) }, true));
+        }
+        let err = io::Error::last_os_error();
+        if !matches!(
+            err.raw_os_error(),
+            Some(libc::ENOSYS | libc::EINVAL | libc::EPERM)
+        ) {
+            return Err(err);
+        }
+    }
+
+    let pid = std::process::id();
+    let mut fd_raw: RawFd = -1;
+    for _ in 0..16 {
+        let seq = SHM_COUNTER.fetch_add(1, Ordering::Relaxed);
+        // macOS PSHMNAMLEN is 31 bytes (including leading '/').
+        // "/hxshm_" (7) + pid (<=10) + "_" (1) + seq hex (<=10) <= 28 bytes.
+        let name = format!("/hxshm_{pid}_{seq:x}");
+        let Ok(c_name) = CString::new(name) else {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "invalid shm name",
+            ));
+        };
+        // SAFETY: `c_name` is a valid NUL-terminated string.
+        let opened = unsafe {
+            libc::shm_open(
+                c_name.as_ptr(),
+                libc::O_RDWR | libc::O_CREAT | libc::O_EXCL,
+                0o600 as libc::c_uint,
+            )
+        };
+        if opened >= 0 {
+            // Immediately unlink so no named shm object leaks even on SIGKILL.
+            // SAFETY: `c_name` is the exact name just created above.
+            unsafe {
+                let _ = libc::shm_unlink(c_name.as_ptr());
+            }
+            fd_raw = opened;
+            break;
+        }
+        let err = io::Error::last_os_error();
+        if err.raw_os_error() != Some(libc::EEXIST) {
+            return Err(err);
+        }
+    }
+    if fd_raw < 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            "could not allocate unique posix shm name",
+        ));
+    }
+    // SAFETY: `fd_raw` is a fresh open descriptor owned exclusively here.
+    Ok((unsafe { OwnedFd::from_raw_fd(fd_raw) }, false))
+}
+
+fn extract_single_scm_rights_fd(msg: &libc::msghdr) -> io::Result<OwnedFd> {
+    let mut extracted: Option<OwnedFd> = None;
+    let mut total_fds: usize = 0;
+
+    // SAFETY: Walk ancillary headers returned by kernel (or test buffer) within `msg`.
     unsafe {
-        let mut cmsg = libc::CMSG_FIRSTHDR(&msg);
+        let mut cmsg = libc::CMSG_FIRSTHDR(msg);
         while !cmsg.is_null() {
             if (*cmsg).cmsg_level == libc::SOL_SOCKET && (*cmsg).cmsg_type == libc::SCM_RIGHTS {
                 let data_len = ((*cmsg).cmsg_len as usize)
@@ -462,36 +515,89 @@ pub(crate) fn recv_shm_fd(stream: &UnixStream) -> io::Result<OwnedFd> {
                         (&mut raw_fd as *mut RawFd).cast::<u8>(),
                         std::mem::size_of::<RawFd>(),
                     );
+                    total_fds = total_fds.saturating_add(1);
                     if raw_fd >= 0 {
                         let owned = OwnedFd::from_raw_fd(raw_fd);
-                        if extracted.is_none() && fd_count == 1 {
+                        if total_fds == 1 {
                             extracted = Some(owned);
-                            valid_cmsg = true;
                         } else {
-                            // Refuse extra descriptors and close them via Drop.
+                            // Refuse extra descriptors and close both the first and extra fds.
                             extracted = None;
-                            valid_cmsg = false;
                         }
+                    } else {
+                        extracted = None;
                     }
                 }
             }
-            cmsg = libc::CMSG_NXTHDR(&msg, cmsg);
+            cmsg = libc::CMSG_NXTHDR(msg, cmsg);
         }
     }
 
-    if (msg.msg_flags & libc::MSG_CTRUNC) != 0 || dummy[0] != SCM_HANDSHAKE_BYTE || !valid_cmsg {
+    if total_fds != 1 {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "malformed shm fd control message",
         ));
     }
 
-    let fd = extracted.ok_or_else(|| {
+    extracted.ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::InvalidData,
             "missing shm fd in control message",
         )
-    })?;
-    set_cloexec(fd.as_raw_fd())?;
-    Ok(fd)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extract_single_scm_rights_rejects_three_headers_and_closes_all_fds() {
+        // Create 3 real dup'd pipe fds so `OwnedFd` closes each without UB and we
+        // can assert every single one was closed after rejection.
+        let mut pipe_fds = [-1_i32; 2];
+        assert_eq!(unsafe { libc::pipe(pipe_fds.as_mut_ptr()) }, 0);
+        let fd1 = pipe_fds[0];
+        let fd2 = unsafe { libc::dup(pipe_fds[0]) };
+        let fd3 = unsafe { libc::dup(pipe_fds[0]) };
+        assert!(fd1 >= 0 && fd2 >= 0 && fd3 >= 0);
+        // Close write end immediately; read ends stay open until closed by extractor.
+        unsafe { libc::close(pipe_fds[1]) };
+
+        let one_space = unsafe { libc::CMSG_SPACE(std::mem::size_of::<RawFd>() as u32) } as usize;
+        let total_space = one_space * 3;
+        let mut cmsg_buf = vec![0_u64; total_space.div_ceil(std::mem::size_of::<u64>())];
+        let mut msg: libc::msghdr = unsafe { std::mem::zeroed() };
+        msg.msg_control = cmsg_buf.as_mut_ptr().cast::<libc::c_void>();
+        msg.msg_controllen = total_space as _;
+
+        let sent_fds = [fd1, fd2, fd3];
+        unsafe {
+            let mut cmsg = libc::CMSG_FIRSTHDR(&msg);
+            for fd in sent_fds {
+                assert!(!cmsg.is_null());
+                (*cmsg).cmsg_level = libc::SOL_SOCKET;
+                (*cmsg).cmsg_type = libc::SCM_RIGHTS;
+                (*cmsg).cmsg_len = libc::CMSG_LEN(std::mem::size_of::<RawFd>() as u32) as _;
+                std::ptr::copy_nonoverlapping(
+                    (&fd as *const RawFd).cast::<u8>(),
+                    libc::CMSG_DATA(cmsg),
+                    std::mem::size_of::<RawFd>(),
+                );
+                cmsg = libc::CMSG_NXTHDR(&msg, cmsg);
+            }
+        }
+
+        let err = extract_single_scm_rights_fd(&msg)
+            .expect_err("three SCM_RIGHTS headers must be rejected");
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+        for fd in sent_fds {
+            assert_eq!(
+                unsafe { libc::fcntl(fd, libc::F_GETFD) },
+                -1,
+                "rejected SCM_RIGHTS fd {fd} must be closed"
+            );
+        }
+    }
 }

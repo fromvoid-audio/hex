@@ -122,7 +122,8 @@ void report_message_activity(const wire::Config& config,bool editor_open,
     const auto count=[](const std::atomic<uint64_t>& value) {
         return static_cast<unsigned long long>(value.load(std::memory_order_relaxed));
     };
-    const auto* bundle=config.root.c_str()+config.root.find_last_of('/')+1;
+    const auto slash=config.root.find_last_of('/');
+    const auto* bundle=(slash==std::string::npos)?config.root.c_str():(config.root.c_str()+slash+1);
     os_log(log,"vst3 message diagnostic bundle=%{public}s editor=%{public}s "
         "pcm_blocks=%llu nonzero_input_blocks=%llu messages=%llu binary_attempts=%llu "
         "max_binary_bytes=%u binary_limit=%u binary_writes=%llu binary_oversize=%llu "

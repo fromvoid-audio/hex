@@ -12,6 +12,7 @@ use std::time::Duration;
 mod imp {
     use std::ffi::c_int;
     use std::io;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::{Duration, Instant};
 
     type KernReturn = c_int;
@@ -47,6 +48,7 @@ mod imp {
 
     pub struct RtWakeup {
         sem: Semaphore,
+        pending: AtomicBool,
     }
 
     // SAFETY: Mach semaphore port names are process-wide kernel objects safe to
@@ -65,13 +67,18 @@ mod imp {
                     "mach semaphore_create failed (kern_return={status})"
                 )));
             }
-            Ok(Self { sem })
+            Ok(Self {
+                sem,
+                pending: AtomicBool::new(false),
+            })
         }
 
         #[inline]
         pub fn signal(&self) {
-            // SAFETY: `self.sem` is a live Mach kernel semaphore owned until `Drop`.
-            let _ = unsafe { semaphore_signal(self.sem) };
+            if !self.pending.swap(true, Ordering::AcqRel) {
+                // SAFETY: `self.sem` is a live Mach kernel semaphore owned until `Drop`.
+                let _ = unsafe { semaphore_signal(self.sem) };
+            }
         }
 
         pub fn wait_timeout(&self, timeout: Duration) -> bool {
@@ -90,6 +97,7 @@ mod imp {
                 // SAFETY: `self.sem` is a live Mach kernel semaphore owned until `Drop`.
                 let status = unsafe { semaphore_timedwait(self.sem, ts) };
                 if status == KERN_SUCCESS {
+                    let _ = self.pending.swap(false, Ordering::AcqRel);
                     return true;
                 }
                 if status == KERN_OPERATION_TIMED_OUT {
@@ -250,5 +258,32 @@ impl RtWakeup {
     #[inline]
     pub fn wait_timeout(&self, timeout: Duration) -> bool {
         self.inner.wait_timeout(timeout)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn repeated_signals_coalesce_to_a_single_wakeup_and_rearm_cleanly() {
+        let wakeup = RtWakeup::new().expect("create wakeup");
+        for _ in 0..10_000 {
+            wakeup.signal();
+        }
+        assert!(
+            wakeup.wait_timeout(Duration::from_millis(50)),
+            "coalesced burst must wake once"
+        );
+        assert!(
+            !wakeup.wait_timeout(Duration::from_millis(5)),
+            "coalesced burst must not leave excess queued wakeups"
+        );
+        // Subsequent signal after drain must wake reliably.
+        wakeup.signal();
+        assert!(
+            wakeup.wait_timeout(Duration::from_millis(50)),
+            "signal after drain must wake"
+        );
     }
 }

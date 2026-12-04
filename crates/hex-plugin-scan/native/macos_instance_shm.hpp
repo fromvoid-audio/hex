@@ -72,9 +72,12 @@ static_assert(OFF_FAULT_FLAG + sizeof(uint32_t) <= HEADER_BYTES,
 
 class ShmRing {
     uint8_t* base_ = nullptr;
+    mutable uint64_t req_read_seq_ = 0;
+    mutable uint64_t rep_write_seq_ = 0;
 
-    // Access mapped scalar words with atomic builtins rather than fabricating
-    // `std::atomic<T>` object lifetimes via `reinterpret_cast` in C++17.
+    // Access mapped scalar words and slot payloads with atomic builtins rather
+    // than non-atomic memcpy/memcmp or fabricating `std::atomic<T>` lifetimes
+    // via `reinterpret_cast` in C++17.
     uint32_t load_u32(size_t offset, int order) const {
         return __atomic_load_n(reinterpret_cast<const uint32_t*>(base_ + offset), order);
     }
@@ -87,9 +90,38 @@ class ShmRing {
     void store_u64(size_t offset, uint64_t value, int order) const {
         __atomic_store_n(reinterpret_cast<uint64_t*>(base_ + offset), value, order);
     }
+    void load_bytes_relaxed(size_t offset, uint8_t* dst, size_t len) const {
+        size_t at = 0;
+        if (offset % sizeof(uint64_t) == 0) {
+            for (; at + sizeof(uint64_t) <= len; at += sizeof(uint64_t)) {
+                const uint64_t word = __atomic_load_n(
+                    reinterpret_cast<const uint64_t*>(base_ + offset + at), __ATOMIC_RELAXED);
+                std::memcpy(dst + at, &word, sizeof(uint64_t));
+            }
+        }
+        for (; at < len; ++at) {
+            dst[at] = __atomic_load_n(base_ + offset + at, __ATOMIC_RELAXED);
+        }
+    }
+    void store_bytes_relaxed(size_t offset, const uint8_t* src, size_t len) const {
+        size_t at = 0;
+        if (offset % sizeof(uint64_t) == 0) {
+            for (; at + sizeof(uint64_t) <= len; at += sizeof(uint64_t)) {
+                uint64_t word = 0;
+                std::memcpy(&word, src + at, sizeof(uint64_t));
+                __atomic_store_n(
+                    reinterpret_cast<uint64_t*>(base_ + offset + at), word, __ATOMIC_RELAXED);
+            }
+        }
+        for (; at < len; ++at) {
+            __atomic_store_n(base_ + offset + at, src[at], __ATOMIC_RELAXED);
+        }
+    }
 
     bool validate_header() const {
-        return std::memcmp(base_ + OFF_MAGIC, "HXSHM001", 8) == 0 &&
+        uint8_t magic[8]{};
+        load_bytes_relaxed(OFF_MAGIC, magic, sizeof(magic));
+        return std::memcmp(magic, "HXSHM001", 8) == 0 &&
                load_u32(OFF_VERSION, __ATOMIC_ACQUIRE) == VERSION &&
                load_u32(OFF_SLOT_COUNT, __ATOMIC_ACQUIRE) == SLOT_COUNT &&
                load_u32(OFF_SLOT_CAPACITY, __ATOMIC_ACQUIRE) == SLOT_CAPACITY &&
@@ -109,6 +141,8 @@ public:
             ::munmap(base_, REGION_BYTES);
             base_ = nullptr;
         }
+        req_read_seq_ = 0;
+        rep_write_seq_ = 0;
     }
 
     // Receive the host-allocated anonymous POSIX shared-memory descriptor via
@@ -140,7 +174,7 @@ public:
                 pollfd pfd{socket_fd, POLLIN, 0};
                 const int ready = ::poll(&pfd, 1, wait_ms);
                 if (ready < 0 && errno != EINTR) return false;
-                if (ready > 0 && (pfd.revents & (POLLERR | POLLNVAL | POLLHUP))) return false;
+                if (ready > 0 && !(pfd.revents & POLLIN) && (pfd.revents & (POLLERR | POLLNVAL | POLLHUP))) return false;
                 continue;
             }
             break;
@@ -148,7 +182,7 @@ public:
         if (received != 1) return false;
 
         int shm_fd = -1;
-        bool valid_cmsg = false;
+        size_t total_fds = 0;
         for (cmsghdr* cmsg = CMSG_FIRSTHDR(&msg); cmsg != nullptr; cmsg = CMSG_NXTHDR(&msg, cmsg)) {
             if (cmsg->cmsg_level == SOL_SOCKET && cmsg->cmsg_type == SCM_RIGHTS) {
                 const auto* cmsg_base = reinterpret_cast<const uint8_t*>(cmsg);
@@ -162,19 +196,25 @@ public:
                 for (size_t i = 0; i < fd_count; ++i) {
                     int candidate = -1;
                     std::memcpy(&candidate, data + i * sizeof(int), sizeof(int));
+                    ++total_fds;
                     if (candidate >= 0) {
-                        if (shm_fd < 0 && fd_count == 1) {
+                        if (total_fds == 1) {
                             shm_fd = candidate;
-                            valid_cmsg = true;
                         } else {
                             ::close(candidate);
-                            valid_cmsg = false;
+                            if (shm_fd >= 0) {
+                                ::close(shm_fd);
+                                shm_fd = -1;
+                            }
                         }
+                    } else if (shm_fd >= 0) {
+                        ::close(shm_fd);
+                        shm_fd = -1;
                     }
                 }
             }
         }
-        if ((msg.msg_flags & MSG_CTRUNC) || dummy != SCM_HANDSHAKE_BYTE || !valid_cmsg || shm_fd < 0) {
+        if ((msg.msg_flags & MSG_CTRUNC) || dummy != SCM_HANDSHAKE_BYTE || total_fds != 1 || shm_fd < 0) {
             if (shm_fd >= 0) ::close(shm_fd);
             return false;
         }
@@ -193,32 +233,36 @@ public:
             close();
             return false;
         }
+        req_read_seq_ = load_u64(OFF_REQ_READ_SEQ, __ATOMIC_ACQUIRE);
+        rep_write_seq_ = load_u64(OFF_REP_WRITE_SEQ, __ATOMIC_ACQUIRE);
         return true;
     }
 
     bool read_request(uint8_t* dst, size_t dst_cap, size_t& out_len) const {
-        if (!base_) return false;
-        const uint64_t r = load_u64(OFF_REQ_READ_SEQ, __ATOMIC_RELAXED);
+        if (!base_ || req_read_seq_ == UINT64_MAX) return false;
+        const uint64_t r = req_read_seq_;
         const uint64_t w = load_u64(OFF_REQ_WRITE_SEQ, __ATOMIC_ACQUIRE);
         if (w <= r || (w - r) > SLOT_COUNT) return false;
         const size_t slot = static_cast<size_t>(r % SLOT_COUNT);
         const uint32_t len = load_u32(OFF_REQ_SLOT_LEN + slot * 4, __ATOMIC_RELAXED);
         if (len == 0 || len > SLOT_CAPACITY || len > dst_cap) return false;
-        std::memcpy(dst, base_ + REQ_SLOTS_OFFSET + slot * SLOT_CAPACITY, len);
-        store_u64(OFF_REQ_READ_SEQ, r + 1, __ATOMIC_RELEASE);
+        load_bytes_relaxed(REQ_SLOTS_OFFSET + slot * SLOT_CAPACITY, dst, len);
+        req_read_seq_ = r + 1;
+        store_u64(OFF_REQ_READ_SEQ, req_read_seq_, __ATOMIC_RELEASE);
         out_len = len;
         return true;
     }
 
     bool write_reply(const uint8_t* src, size_t len) const {
-        if (!base_ || len == 0 || len > SLOT_CAPACITY) return false;
-        const uint64_t w = load_u64(OFF_REP_WRITE_SEQ, __ATOMIC_RELAXED);
+        if (!base_ || len == 0 || len > SLOT_CAPACITY || rep_write_seq_ == UINT64_MAX) return false;
+        const uint64_t w = rep_write_seq_;
         const uint64_t r = load_u64(OFF_REP_READ_SEQ, __ATOMIC_ACQUIRE);
         if (w < r || (w - r) >= SLOT_COUNT) return false;
         const size_t slot = static_cast<size_t>(w % SLOT_COUNT);
-        std::memcpy(base_ + REP_SLOTS_OFFSET + slot * SLOT_CAPACITY, src, len);
+        store_bytes_relaxed(REP_SLOTS_OFFSET + slot * SLOT_CAPACITY, src, len);
         store_u32(OFF_REP_SLOT_LEN + slot * 4, static_cast<uint32_t>(len), __ATOMIC_RELAXED);
-        store_u64(OFF_REP_WRITE_SEQ, w + 1, __ATOMIC_RELEASE);
+        rep_write_seq_ = w + 1;
+        store_u64(OFF_REP_WRITE_SEQ, rep_write_seq_, __ATOMIC_RELEASE);
         return true;
     }
 
