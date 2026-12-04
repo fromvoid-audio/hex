@@ -29,24 +29,15 @@ pub(super) struct Directory {
 impl Directory {
     pub(super) fn identify(path: &Path) -> io::Result<(PathBuf, Self)> {
         #[cfg(target_os = "macos")]
+        if let Ok(fd) = open_directory(path)
+            && let Ok(name) = getpath(&fd)
         {
-            let handle = open_directory(path).ok();
-            let identity = handle
-                .as_ref()
-                .and_then(|fd| getpath(fd).ok())
-                .map(|name| PathBuf::from(OsString::from_vec(name.into_bytes())));
-            // A directory can be identifiable even if we cannot read it. Keep
-            // reporting enumeration failures at the applicable root or child.
-            let identity = match identity {
-                Some(identity) => identity,
-                None => fs::canonicalize(path)?,
-            };
-            Ok((identity, Self { handle }))
+            let identity = PathBuf::from(OsString::from_vec(name.into_bytes()));
+            return Ok((identity, Self { handle: Some(fd) }));
         }
-        #[cfg(not(target_os = "macos"))]
-        {
-            Ok((fs::canonicalize(path)?, Self::default()))
-        }
+        // Some folders can be identified but not enumerated. Keep reporting
+        // access failures at enumeration, including for explicitly chosen roots.
+        Ok((fs::canonicalize(path)?, Self::default()))
     }
 
     pub(super) fn entries(self, path: &Path) -> io::Result<Entries> {
