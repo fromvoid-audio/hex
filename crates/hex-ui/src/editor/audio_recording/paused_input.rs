@@ -547,8 +547,9 @@ mod tests {
         fixture
     }
 
-    #[gpui::test]
-    fn stopped_input_monitor_opens_after_an_equivalent_device_comparison(cx: &mut TestAppContext) {
+    fn monitor_after_equivalent_comparison(
+        cx: &mut TestAppContext,
+    ) -> worker_ui_fixture::WorkerUiFixture {
         use hex_project::{Command, DeviceComparisonAction, DeviceVariant, TrackDeviceSlot};
 
         let mut fixture = worker_ui_fixture::open_for_paused_monitor(
@@ -600,7 +601,68 @@ mod tests {
             fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
             std::thread::yield_now();
         }
-        let fixture = start_fixture_monitor(cx, fixture);
+        start_fixture_monitor(cx, fixture)
+    }
+
+    #[gpui::test]
+    fn record_admits_the_current_armed_track_after_an_equivalent_comparison(
+        cx: &mut TestAppContext,
+    ) {
+        let mut fixture = monitor_after_equivalent_comparison(cx);
+        fixture.editor.update(cx, |view, _| {
+            view.audio
+                .as_mut()
+                .unwrap()
+                .control
+                .command(hex_engine::PlaybackCommand::Play)
+                .unwrap();
+        });
+        fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
+        let (current, source, admitted) = fixture.editor.update(cx, |view, _| {
+            let current = view.state.clone().unwrap();
+            let source = view
+                .audio
+                .as_ref()
+                .unwrap()
+                .status()
+                .unwrap()
+                .recording_source()
+                .unwrap();
+            view.toggle_normal_record();
+            let admitted = view.audio_recorder.record_after_monitor;
+            view.toggle_normal_record();
+            assert!(view.audio_recorder.record_after_monitor.is_none());
+            assert!(!view.record_mode.normal_record_enabled());
+            (current, source, admitted)
+        });
+        let admitted =
+            admitted.expect("Record should admit the armed track and wait for its monitor");
+        assert_ne!(source.context.editor_revision, current.revision);
+        assert_eq!(admitted.track, current.project.tracks()[0].id());
+        assert_eq!(admitted.context.revision, current.revision);
+        assert_eq!(admitted.source, source);
+        let generation = source.context.project_generation;
+        for stale_context in [
+            hex_engine::AudioSourceContext {
+                project_generation: generation + 1,
+                ..source.context
+            },
+            hex_engine::AudioSourceContext {
+                editor_revision: current.revision + 1,
+                ..source.context
+            },
+        ] {
+            assert!(!crate::editor::record_mode::recording_source_is_current(
+                &current,
+                generation,
+                stale_context
+            ));
+        }
+    }
+
+    #[gpui::test]
+    fn stopped_input_monitor_opens_after_an_equivalent_device_comparison(cx: &mut TestAppContext) {
+        let fixture = monitor_after_equivalent_comparison(cx);
         let refused = fixture.editor.update(cx, |view, _| {
             let mut request = view.paused_input_target().unwrap().request;
             request.source.context.editor_revision += 10;
