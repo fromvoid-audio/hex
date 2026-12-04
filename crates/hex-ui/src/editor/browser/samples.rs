@@ -659,7 +659,7 @@ impl EditorView {
             .layout
             .collections
             .iter()
-            .any(|item| item.name == normalized)
+            .any(|item| item.name.as_ref() == normalized)
         {
             return Err("collection already exists");
         }
@@ -674,7 +674,7 @@ impl EditorView {
             .layout
             .collections
             .push(layout::CollectionItem {
-                name: normalized,
+                name: normalized.into(),
                 color,
                 enabled: true,
                 devices: Vec::new(),
@@ -723,7 +723,7 @@ impl EditorView {
         {
             return Err("invalid collection name");
         }
-        if normalized == old_name {
+        if normalized == old_name.as_ref() {
             return Ok(());
         }
         if self
@@ -732,7 +732,7 @@ impl EditorView {
             .collections
             .iter()
             .enumerate()
-            .any(|(i, item)| i != index && item.name == normalized)
+            .any(|(i, item)| i != index && item.name.as_ref() == normalized)
         {
             return Err("collection already exists");
         }
@@ -749,7 +749,7 @@ impl EditorView {
                 .rename_collection(&old_name, &normalized)?;
         }
         if let Some(item) = self.browser.layout.collections.get_mut(index) {
-            item.name = normalized;
+            item.name = normalized.into();
         }
         self.browser.samples.invalidate_visible();
         self.persist_sample_catalog(cx);
