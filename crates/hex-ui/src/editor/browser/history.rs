@@ -8,7 +8,8 @@ const FIELD_BYTES: usize = 16_384;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Location {
-    section: BrowserSection,
+    // A deleted collection remains an unavailable location even if its slot is reused.
+    section: Option<BrowserSection>,
     directory: PathBuf,
     query: String,
 }
@@ -37,7 +38,7 @@ impl Entry {
         self.location.query.len() <= FIELD_BYTES
             && path_fits(&self.location.directory)
             && match &self.location.section {
-                BrowserSection::Place(path) => path_fits(path),
+                Some(BrowserSection::Place(path)) => path_fits(path),
                 _ => true,
             }
             && key_fits(&self.position.selected)
@@ -58,7 +59,20 @@ impl History {
         self.entries
             .iter_mut()
             .chain(&mut self.pending)
-            .map(|entry| &mut entry.location.section)
+            .filter_map(|entry| entry.location.section.as_mut())
+    }
+
+    pub(super) fn remove_collection(&mut self, removed: usize) {
+        for entry in self.entries.iter_mut().chain(&mut self.pending) {
+            if let Some(BrowserSection::Collection(index)) = &mut entry.location.section {
+                if *index == removed {
+                    entry.location.section = None;
+                    entry.position = Position::default();
+                } else if *index > removed {
+                    *index -= 1;
+                }
+            }
+        }
     }
 
     pub(super) fn can_back(&self) -> bool {
@@ -127,7 +141,7 @@ impl EditorView {
         let top = self.browser_history_top_index(count, cx);
         Entry {
             location: Location {
-                section: self.browser.section.clone(),
+                section: Some(self.browser.section.clone()),
                 directory: self.browser.directory.clone(),
                 query: self.browser.search.read(cx).text().to_owned(),
             },
@@ -175,7 +189,7 @@ impl EditorView {
             return;
         }
         let location = Location {
-            section: self.browser.section.clone(),
+            section: Some(self.browser.section.clone()),
             directory: self.browser.directory.clone(),
             query: query.to_owned(),
         };
@@ -268,22 +282,26 @@ impl EditorView {
             self.status = "sample preview stopped".into();
         }
         self.cancel_browser_sample_playback();
-        let removed = matches!(&entry.location.section, BrowserSection::Place(path)
-            if !self.browser.places.contains(path) || !self.browser_place_visible(path));
-        if removed
-            || !self
-                .browser
-                .layout
-                .history_source_available(&entry.location.section)
-        {
-            // A configuration change must not resurrect an unconfigured source,
-            // nor turn restoration into another pushed history entry.
-            entry.location.section = BrowserSection::All;
+        let source = entry.location.section.as_ref().filter(|section| {
+            self.browser.layout.history_source_available(section)
+                && match section {
+                    BrowserSection::Place(path) => {
+                        self.browser.places.contains(path) && self.browser_place_visible(path)
+                    }
+                    _ => true,
+                }
+        });
+        let source = if let Some(source) = source {
+            source.clone()
+        } else {
+            // Keep the Forward branch when a saved source is no longer available.
+            entry.location.section = Some(BrowserSection::All);
             entry.location.directory.clone_from(&self.browser.directory);
             entry.position = Position::default();
             self.browser.layout.reveal_all();
             self.browser.places_status = Some("history source unavailable · showing all".into());
-        }
+            BrowserSection::All
+        };
         // Update the input's own caret/mark state without taking focus. A later
         // observer acknowledges this exact value and does not create another step.
         self.browser
@@ -292,7 +310,7 @@ impl EditorView {
         self.browser.search.update(cx, |input, cx| {
             input.set_text(&entry.location.query, cx);
         });
-        self.apply_browser_source(entry.location.section.clone(), cx);
+        self.apply_browser_source(source, cx);
         if self.browser.directory != entry.location.directory {
             self.request_browser_scan(entry.location.directory.clone(), cx);
         }
@@ -406,7 +424,7 @@ impl EditorView {
         };
         // A user edit/source choice cancels pending before reaching here. Workers
         // have their own scan/tree/catalog generations and cannot change location.
-        if entry.location.section != self.browser.section
+        if entry.location.section.as_ref() != Some(&self.browser.section)
             || entry.location.directory != self.browser.directory
             || entry.location.query != self.browser.search.read(cx).text()
         {
@@ -442,7 +460,7 @@ mod tests {
     fn entry(index: usize) -> Entry {
         Entry {
             location: Location {
-                section: BrowserSection::Collection(index),
+                section: Some(BrowserSection::Collection(index)),
                 directory: "/samples".into(),
                 query: String::new(),
             },
