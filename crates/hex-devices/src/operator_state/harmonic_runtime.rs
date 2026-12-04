@@ -240,11 +240,7 @@ impl Factory {
         if self.settings.global.active {
             return 64;
         }
-        if self.settings.lfo.active() || self.settings.effective_feedback() != [0.0; 4] {
-            16
-        } else {
-            64
-        }
+        if self.settings.lfo.active() { 16 } else { 64 }
     }
     fn retuned_note(&self, source: PreparedOperatorNote) -> Result<PreparedOperatorNote, Error> {
         let (pitch, velocity) = source.midi_origin();
