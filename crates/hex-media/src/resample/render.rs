@@ -16,7 +16,8 @@ impl ResamplePlan {
         global_output_start: u64,
         output: &mut [[f32; 2]],
     ) -> Result<(), ImportError> {
-        self.check_output_range(global_output_start, output.len())?;
+        let (required_start, required_end) =
+            self.required_source_range(global_output_start, output.len())?;
         if output.is_empty() {
             return Ok(());
         }
@@ -28,8 +29,6 @@ impl ResamplePlan {
         if source_end > self.source_frames {
             return Err(ImportError::Invalid("source window exceeds end"));
         }
-        let (required_start, required_end) =
-            self.required_source_range(global_output_start, output.len())?;
         if source_start > required_start || source_end < required_end {
             return Err(ImportError::Invalid(
                 "source window is missing resampling halo",
@@ -40,28 +39,24 @@ impl ResamplePlan {
         let required_end_index = usize::try_from(required_end - source_start)
             .map_err(|_| ImportError::Invalid("source window end exceeds addressable range"))?;
         let halo = &source[required_start_index..required_end_index];
-        if !all_finite_frames(halo) {
+        let identity = self.source_rate() == self.target_rate();
+        let unchecked = if identity {
+            halo
+        } else if let Some(suffix) = non_silent_suffix(halo) {
+            suffix
+        } else {
+            // Both kernels accumulate from positive zero. The complete input
+            // halo is signed zeros, so this also establishes its finiteness.
+            output.fill([0.0; 2]);
+            return Ok(());
+        };
+        if !all_finite_frames(unchecked) {
             return Err(ImportError::Invalid("source samples must be finite"));
         }
-        if self.source_rate() == self.target_rate() {
-            let source_offset =
-                usize::try_from(global_output_start - source_start).map_err(|_| {
-                    ImportError::Invalid("identity source offset exceeds addressable range")
-                })?;
-            let source_end = source_offset
-                .checked_add(output.len())
-                .ok_or(ImportError::Invalid("identity source range overflow"))?;
-            let identity_source = source
-                .get(source_offset..source_end)
-                .ok_or(ImportError::Invalid("identity source window is incomplete"))?;
-            output.copy_from_slice(identity_source);
-            return Ok(());
-        }
-
-        // Both kernels accumulate from +0. A silent *complete* halo therefore
-        // yields zero output, including at source and window edges.
-        if silent_frames(halo) {
-            output.fill([0.0; 2]);
+        if identity {
+            // The identity kernel has zero radius, so its checked halo is
+            // exactly the requested output interval, including signed zeros.
+            output.copy_from_slice(halo);
             return Ok(());
         }
 
@@ -425,11 +420,21 @@ fn render_window_with_table(
     Ok(())
 }
 
-// Reduce the magnitude bits in small blocks. Both signs of zero are
-// silent. Subnormals and non-finite values must reach normal validation.
 pub(super) fn silent_frames(frames: &[[f32; 2]]) -> bool {
-    frames
-        .as_flattened()
-        .chunks(128)
-        .all(|block| block.iter().fold(0, |bits, x| bits | x.to_bits()) & 0x7fff_ffff == 0)
+    non_silent_suffix(frames).is_none()
+}
+
+// Every preceding block contains only signed zeros. Subnormals, infinities
+// and NaNs all have nonzero magnitude bits and remain in the returned slice.
+fn non_silent_suffix(frames: &[[f32; 2]]) -> Option<&[[f32; 2]]> {
+    const BLOCK_FRAMES: usize = 64;
+    let first = frames.chunks(BLOCK_FRAMES).position(|block| {
+        block
+            .as_flattened()
+            .iter()
+            .fold(0, |bits, x| bits | x.to_bits())
+            & 0x7fff_ffff
+            != 0
+    })?;
+    Some(&frames[first * BLOCK_FRAMES..])
 }
