@@ -214,6 +214,42 @@ impl PreparedRevision {
             })
     }
 
+    /// Whether offline bounce/export starting at a non-zero timeline frame
+    /// needs a short settling preroll before the earliest content onset so
+    /// automated/modulated devices and foreign processors reach their target
+    /// parameters before audio begins (preventing cold-start slew chirps/clicks).
+    pub fn arrangement_requires_settling_preroll(&self) -> bool {
+        self.scalar_automation.is_some()
+            || chain_requires_settling(&self.arrangement.main_device_chain)
+            || self
+                .arrangement
+                .source_effects
+                .iter()
+                .any(|stage| chain_requires_settling(&stage.instances))
+            || self
+                .arrangement
+                .return_buses()
+                .iter()
+                .any(|bus| chain_requires_settling(&bus.device_chain))
+            || self
+                .arrangement
+                .tracks()
+                .iter()
+                .enumerate()
+                .any(|(index, track)| {
+                    chain_requires_settling(&track.device_chain)
+                        || track
+                            .foreign_instrument
+                            .as_ref()
+                            .is_some_and(|node| !node.bypassed)
+                        || track.instrument_id.is_some_and(|device| {
+                            self.session
+                                .instrument_automation_at(index, device)
+                                .is_some()
+                        })
+                })
+    }
+
     /// Earliest timeline frame where any compiled Arrangement audio clip, MIDI
     /// note onset, or MIDI expression event begins (`None` when the Arrangement
     /// contains no audio or MIDI content). Offline export and bounce preroll
@@ -874,6 +910,20 @@ fn chain_requires_history(devices: &[hex_lattice::PreparedRuntimeInstance]) -> b
             .is_some_and(|factory| !factory.is_powered_off())
             || device.modulation.is_some()
             || !device.automation.is_empty()
+    })
+}
+
+fn chain_requires_settling(devices: &[hex_lattice::PreparedRuntimeInstance]) -> bool {
+    devices.iter().any(|device| {
+        let active = device
+            .definition
+            .as_ref()
+            .is_some_and(|factory| !factory.is_powered_off());
+        let foreign = matches!(
+            device.definition.as_ref(),
+            Some(hex_lattice::PreparedProcessorFactory::Foreign(_))
+        );
+        (active && foreign) || device.modulation.is_some() || !device.automation.is_empty()
     })
 }
 

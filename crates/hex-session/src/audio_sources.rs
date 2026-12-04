@@ -213,13 +213,13 @@ impl VerifiedAudioFile {
             return Ok(source);
         }
         let identity = hex_media::SourceFileIdentity::observe(&path)?;
-        if !prepare_waveform {
+        let needs_cache = dense || file_waveform::separate_volume(&path);
+        if !prepare_waveform && !needs_cache {
             let reader = VerifiedWavReader::open_verifying_finite_with_progress(
                 &path, limits, cancelled, progress,
             )?;
             return Self::from_reader(path, project_rate, conversion, limits, identity, reader);
         }
-        let needs_cache = dense || file_waveform::separate_volume(&path);
         let cache_identity = identity.filter(|_| needs_cache);
         let (reader, visitor, visited_complete) =
             VerifiedWavReader::open_verifying_finite_with_wav_frames(
@@ -248,7 +248,9 @@ impl VerifiedAudioFile {
             Self::from_reader(path, project_rate, conversion, limits, identity, reader)?;
         if visited_complete && let Some(state) = visitor {
             let output = state.finish(source.path(), *source.fingerprint())?;
-            source.waveform = Some(output.waveform);
+            if prepare_waveform {
+                source.waveform = Some(output.waveform);
+            }
             source.playback_cache = output.playback_cache;
         }
         Ok(source)

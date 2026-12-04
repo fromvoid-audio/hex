@@ -103,6 +103,7 @@ impl SessionPlayback {
             && self
                 .device_chains
                 .iter()
+                .chain(self.source_effects.chains())
                 .chain(self.return_chains.iter())
                 .chain(std::iter::once(&self.main_chain))
                 .all(|c| c.committed_range_is_quiescent(0..c.len()))

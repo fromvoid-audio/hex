@@ -31,6 +31,7 @@ pub(super) use route_chunk::normalize_loop_cursor;
 use route_chunk::{
     RouteSourceContext, SourceStage, next_pending_frame, render_release_captured,
     render_release_raw, render_resident_session_audio, render_route_source_chunk,
+    render_session_audio_clip,
 };
 use shared_source::{render_source_instrument_chunk, shared_source_has_route};
 use std::sync::Arc;

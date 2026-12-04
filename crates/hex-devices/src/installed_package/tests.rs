@@ -248,3 +248,67 @@ fn unavailable_package_effect_refuses_processing_and_instrument_renders_silence_
     assert_eq!(buf, [[0.0; 2]; 32]);
     assert!(rt.is_quiescent());
 }
+
+#[test]
+fn installed_effect_runtime_tracks_declared_tail_frames_for_quiescence() {
+    let tmp = TempDir::new("effect_tail_quiescence");
+    let sat_dylib = compile_fixture(&tmp, "saturator", "saturator_v1.c");
+    let sat_def =
+        InstalledPackageEffect::load_on_control(&sat_dylib, "hex.factory", [0x33; 32]).unwrap();
+    let sat_id = DeviceTypeId::new("hex.pkg.saturator").unwrap();
+    let effects_slice: [&dyn NativeDeviceDefinition; 1] = [&sat_def];
+    let effect_reg = NativeDeviceRegistry::new(&effects_slice).unwrap();
+    let state = effect_reg.default_state(sat_id).unwrap();
+    let tuning = TuningTable::default();
+    let ctx = DevicePreparationContext {
+        sample_rate: 48_000,
+        tuning: &tuning,
+        resources: &EMPTY_DEVICE_RESOURCES,
+    };
+    let Some(PreparedProcessorFactory::Owned(factory)) =
+        sat_def.prepare_runtime_factory(&state, &ctx).unwrap()
+    else {
+        panic!("expected owned runtime factory");
+    };
+    assert_eq!(
+        factory.output_tail(),
+        hex_lattice::OutputTail::Finite {
+            max_tail_frames: 64
+        }
+    );
+    let mut rt = factory.create_runtime().unwrap();
+    assert!(rt.committed_is_quiescent());
+
+    // Non-zero input arms the 64-frame declared tail.
+    let mut excited = [[0.25f32, -0.25f32]; 16];
+    rt.begin_block();
+    rt.process_block(&mut excited, &EMPTY_DEVICE_RESOURCES);
+    assert!(!rt.speculative_is_quiescent());
+    rt.commit_block();
+    assert!(!rt.committed_is_quiescent());
+
+    // 32 silent frames only drain half the tail; rollback restores committed state.
+    let mut silence_32 = [[0.0f32; 2]; 32];
+    rt.begin_block();
+    rt.process_block(&mut silence_32, &EMPTY_DEVICE_RESOURCES);
+    assert!(!rt.speculative_is_quiescent());
+    rt.rollback_block();
+    assert!(!rt.committed_is_quiescent());
+
+    // 64 silent frames drain the declared tail completely.
+    let mut silence_64 = [[0.0f32; 2]; 64];
+    rt.begin_block();
+    rt.process_block(&mut silence_64, &EMPTY_DEVICE_RESOURCES);
+    assert!(rt.speculative_is_quiescent());
+    rt.commit_block();
+    assert!(rt.committed_is_quiescent());
+
+    // Reset clears an active tail immediately.
+    let mut excited2 = [[0.5f32, 0.5f32]; 8];
+    rt.begin_block();
+    rt.process_block(&mut excited2, &EMPTY_DEVICE_RESOURCES);
+    rt.commit_block();
+    assert!(!rt.committed_is_quiescent());
+    rt.reset();
+    assert!(rt.committed_is_quiescent());
+}

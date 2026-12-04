@@ -354,9 +354,28 @@ impl Workspace {
         extent: StreamResourceExtent,
     ) -> Result<(), hex_engine::Invalid> {
         let rows = &mut extents[index];
-        match rows.binary_search_by_key(&(extent.source, extent.page_index), |row| {
-            (row.source, row.page_index)
-        }) {
+        let key = (extent.source, extent.page_index);
+        if let Some(last) = rows.last_mut() {
+            let last_key = (last.source, last.page_index);
+            if key > last_key {
+                if rows.len() < limit {
+                    rows.push(extent);
+                    return Ok(());
+                }
+                return Err(hex_engine::Invalid("exact stream demand capacity exceeded"));
+            }
+            if key == last_key {
+                last.start = last.start.min(extent.start);
+                last.end = last.end.max(extent.end);
+                return Ok(());
+            }
+        } else if limit > 0 {
+            rows.push(extent);
+            return Ok(());
+        } else {
+            return Err(hex_engine::Invalid("exact stream demand capacity exceeded"));
+        }
+        match rows.binary_search_by_key(&key, |row| (row.source, row.page_index)) {
             Ok(index) => {
                 rows[index].start = rows[index].start.min(extent.start);
                 rows[index].end = rows[index].end.max(extent.end);

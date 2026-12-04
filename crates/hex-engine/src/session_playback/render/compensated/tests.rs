@@ -1796,3 +1796,219 @@ fn in_place_resident_tracks_and_zero_delay_static_sends_match_scalar_bit_for_bit
         );
     }
 }
+
+#[test]
+fn streamed_tracks_batch_in_per_frame_compensated_fallback_without_per_frame_page_lookups() {
+    use crate::{
+        BorrowedMediaPage, MediaPages, STREAM_PAGE_FRAMES, StreamSourceKey, StreamedSourceMetadata,
+        compile::PreparedAudioSource,
+    };
+    use hex_lattice_contract::DeviceTypeId;
+    use hex_project::{Command, Created, Editor, Project};
+    use std::collections::BTreeMap;
+
+    struct CountingPages {
+        pages: BTreeMap<StreamSourceKey, Vec<Frame>>,
+        page_calls: usize,
+        prefetch_calls: usize,
+    }
+    impl MediaPages for CountingPages {
+        fn page(&mut self, key: StreamSourceKey, index: u64) -> Option<BorrowedMediaPage<'_>> {
+            self.page_calls += 1;
+            let samples = self.pages.get(&key)?;
+            let start = usize::try_from(index)
+                .ok()?
+                .checked_mul(STREAM_PAGE_FRAMES)?;
+            (start < samples.len()).then(|| BorrowedMediaPage {
+                page_index: index,
+                frames: &samples[start..(start + STREAM_PAGE_FRAMES).min(samples.len())],
+            })
+        }
+        fn request_page(&mut self, _: StreamSourceKey, _: u64) {}
+        fn prefetch_page(&mut self, _: StreamSourceKey, _: u64) {
+            self.prefetch_calls += 1;
+        }
+    }
+
+    let rate = 48_000_u32;
+    let clip_len = STREAM_PAGE_FRAMES + 512;
+    let mut editor = Editor::new(Project::new(rate).unwrap(), 8).unwrap();
+    let mut sources = BTreeMap::new();
+    let mut page_data = BTreeMap::new();
+    for track_idx in 0..2_u64 {
+        let Created::Imported { asset, .. } = editor
+            .execute(Command::ImportAudioTrack {
+                name: format!("stream-{track_idx}"),
+                path: format!("stream-{track_idx}.wav").into(),
+                sample_rate: rate,
+                frames: clip_len as u64,
+            })
+            .unwrap()
+        else {
+            panic!("import");
+        };
+        let key = StreamSourceKey::new(1, asset);
+        let metadata = StreamedSourceMetadata::new(
+            key,
+            rate,
+            rate,
+            clip_len as u64,
+            clip_len as u64,
+            hex_project::IDENTITY_CONVERSION,
+            [track_idx as u8 + 1; 32],
+        )
+        .unwrap();
+        sources.insert(asset, PreparedAudioSource::Streamed(Arc::new(metadata)));
+        let pcm: Vec<Frame> = (0..clip_len)
+            .map(|i| {
+                let s = (((i as f32) * 0.03 + track_idx as f32).sin()) * 0.25;
+                [s, -s * 0.5]
+            })
+            .collect();
+        page_data.insert(key, pcm);
+    }
+    // Insert a latency-bearing Main limiter so startup pre-roll runs through the
+    // per-frame compensated fallback (`prepare_resident_sources`).
+    editor
+        .execute(Command::InsertMainDevice {
+            before: None,
+            state: crate::default_native_device_state(DeviceTypeId::from_static("hex.limiter"))
+                .unwrap(),
+        })
+        .unwrap();
+    let revision = Arc::new(
+        PreparedRevision::prepare_with_prepared_audio_sources(
+            editor.project(),
+            &sources,
+            1,
+            Arc::new(crate::SineTable::new()),
+            None,
+        )
+        .unwrap(),
+    );
+    let mut batched = SessionPlayback::new(Arc::clone(&revision)).unwrap();
+    let mut scalar = SessionPlayback::new(revision).unwrap();
+    scalar.resident_source_scratch.clear();
+    batched.apply(SessionPlaybackCommand::Play).unwrap();
+    scalar.apply(SessionPlaybackCommand::Play).unwrap();
+    assert!(
+        !batched.can_block_compensated_route(256),
+        "startup pre-roll must exercise the per-frame compensated path"
+    );
+
+    let mut batched_pages = CountingPages {
+        pages: page_data.clone(),
+        page_calls: 0,
+        prefetch_calls: 0,
+    };
+    let mut scalar_pages = CountingPages {
+        pages: page_data,
+        page_calls: 0,
+        prefetch_calls: 0,
+    };
+    let mut out_batched = [[0.0_f32; 2]; 256];
+    let mut out_scalar = [[0.0_f32; 2]; 256];
+    batched
+        .render_with_pages(&mut out_batched, &mut batched_pages)
+        .unwrap();
+    for frame in out_scalar.chunks_mut(1) {
+        scalar.render_with_pages(frame, &mut scalar_pages).unwrap();
+    }
+    for (a, b) in out_batched.iter().zip(&out_scalar) {
+        assert_eq!(a.map(f32::to_bits), b.map(f32::to_bits));
+    }
+    // Two tracks across a single 256-frame window must perform ~1 lookup per track,
+    // not 256 per-frame lookups per track (512).
+    assert!(
+        batched_pages.page_calls <= 8,
+        "expected batched streamed page lookups <= 8, got {}",
+        batched_pages.page_calls
+    );
+    assert!(
+        batched_pages.prefetch_calls <= 8,
+        "expected batched streamed prefetch calls <= 8, got {}",
+        batched_pages.prefetch_calls
+    );
+    assert!(scalar_pages.page_calls >= 256);
+}
+
+#[test]
+fn muted_streamed_track_with_active_fader_smoothing_reports_stream_demand() {
+    use crate::{
+        STREAM_PAGE_FRAMES, StreamResourceKey, StreamSourceKey, StreamedSourceMetadata,
+        compile::PreparedAudioSource,
+    };
+    use hex_project::{Command, Created, Editor, Project};
+    use std::collections::BTreeMap;
+
+    let rate = 48_000_u32;
+    let clip_len = STREAM_PAGE_FRAMES as u64;
+    let mut editor = Editor::new(Project::new(rate).unwrap(), 4).unwrap();
+    let Created::Imported { track, asset, .. } = editor
+        .execute(Command::ImportAudioTrack {
+            name: "muted-smoothing".into(),
+            path: "muted.wav".into(),
+            sample_rate: rate,
+            frames: clip_len,
+        })
+        .unwrap()
+    else {
+        panic!("import");
+    };
+    editor
+        .execute(Command::Mute { track, muted: true })
+        .unwrap();
+    let key = StreamSourceKey::new(1, asset);
+    let metadata = StreamedSourceMetadata::new(
+        key,
+        rate,
+        rate,
+        clip_len,
+        clip_len,
+        hex_project::IDENTITY_CONVERSION,
+        [9; 32],
+    )
+    .unwrap();
+    let sources = BTreeMap::from([(asset, PreparedAudioSource::Streamed(Arc::new(metadata)))]);
+    let revision = Arc::new(
+        PreparedRevision::prepare_with_prepared_audio_sources(
+            editor.project(),
+            &sources,
+            1,
+            Arc::new(crate::SineTable::new()),
+            None,
+        )
+        .unwrap(),
+    );
+    let mut playback = SessionPlayback::new(revision).unwrap();
+    playback.apply(SessionPlaybackCommand::Play).unwrap();
+
+    // Settled muted track with no devices or active fader demands no stream pages.
+    let mut settled = Vec::new();
+    playback
+        .visit_ordinary_stream_chunk(256, None, &mut |extent| {
+            settled.push(extent);
+            Ok(())
+        })
+        .unwrap();
+    assert!(settled.is_empty());
+
+    // While the track fader is smoothing (e.g. fading out to mute), inline rendering
+    // still reads raw audio, so stream demand must report its page extent.
+    playback.track_faders[0] = crate::session_playback::track_fader::TrackFader::new([1.0; 2]);
+    playback.track_faders[0].retarget([0.0; 2], rate);
+    assert!(playback.track_faders[0].active());
+    let mut smoothing = Vec::new();
+    playback
+        .visit_ordinary_stream_chunk(256, None, &mut |extent| {
+            smoothing.push(extent);
+            Ok(())
+        })
+        .unwrap();
+    assert!(
+        smoothing
+            .iter()
+            .any(|extent| extent.source == StreamResourceKey::Audio(key)),
+        "active fader smoothing on a muted streamed track must report stream demand"
+    );
+}

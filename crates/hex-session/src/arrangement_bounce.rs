@@ -353,9 +353,15 @@ pub(crate) fn isolated(
     for track in &mut snapshot.tracks {
         track.parent_group = track.parent_group.filter(|parent| kept.contains(parent));
     }
-    snapshot
-        .track_io
-        .retain(|entry| kept.contains(&entry.track));
+    snapshot.track_io.retain_mut(|entry| {
+        if !kept.contains(&entry.track) {
+            return false;
+        }
+        // Offline bounce has no live hardware input; InputMonitoring::In would
+        // otherwise silence the track's authored clips and instruments.
+        entry.monitoring = hex_project::InputMonitoring::Auto;
+        true
+    });
     snapshot
         .track_midi_processors
         .retain(|entry| kept.contains(&entry.track));

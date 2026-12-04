@@ -502,3 +502,46 @@ fn parallel_bounce_honors_explicit_resident_frame_budget_and_spills_to_verified(
         assert_eq!(session.project().track(track).unwrap().clips().len(), 1);
     }
 }
+
+#[test]
+fn bounce_in_place_ignores_input_monitoring_in_and_preserves_audio() {
+    let folder = Folder::new();
+    let mut session = Session::new(8_000, 32, 4_000_000).unwrap();
+    let auto_track = add_midi_note_track(&mut session, "monitor-auto", 64, 0);
+    let in_track = add_midi_note_track(&mut session, "monitor-in", 64, 0);
+    session
+        .command(Command::SetTrackInputMonitoring {
+            track: in_track,
+            mode: hex_project::InputMonitoring::In,
+        })
+        .unwrap();
+    assert_eq!(
+        session
+            .project()
+            .track(in_track)
+            .unwrap()
+            .input_monitoring(),
+        hex_project::InputMonitoring::In
+    );
+
+    let control = hex_export::ExportControl::default();
+    session
+        .bounce_arrangement(
+            BounceTarget::Tracks(vec![auto_track, in_track]),
+            true,
+            &folder.0,
+            &control,
+            None,
+        )
+        .unwrap();
+
+    let auto_asset = session.project().track(auto_track).unwrap().clips()[0].asset();
+    let in_asset = session.project().track(in_track).unwrap().clips()[0].asset();
+    let auto_pcm = session.audio(auto_asset).unwrap().frames();
+    let in_pcm = session.audio(in_asset).unwrap().frames();
+    assert!(
+        in_pcm.iter().flatten().any(|s| s.abs() > 1e-4),
+        "track with InputMonitoring::In must bounce its clip/instrument audio rather than digital silence"
+    );
+    assert_eq!(auto_pcm, in_pcm);
+}

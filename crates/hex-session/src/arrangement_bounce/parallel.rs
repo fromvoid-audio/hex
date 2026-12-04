@@ -65,11 +65,13 @@ pub(crate) fn worker_count_for(items: usize) -> usize {
     if items <= 1 {
         return 1;
     }
-    thread::available_parallelism()
+    let cores = thread::available_parallelism()
         .map(usize::from)
-        .unwrap_or(1)
-        .clamp(1, MAX_PARALLEL_BOUNCE_WORKERS)
-        .min(items)
+        .unwrap_or(1);
+    // Leave CPU headroom for the real-time audio callback, disk stream worker,
+    // and UI thread while bouncing in parallel during live playback.
+    let budget = if cores >= 4 { cores - 2 } else { cores };
+    budget.clamp(1, MAX_PARALLEL_BOUNCE_WORKERS).min(items)
 }
 
 /// Prepare media for one newly rendered float32 WAV: resident PCM if it fits

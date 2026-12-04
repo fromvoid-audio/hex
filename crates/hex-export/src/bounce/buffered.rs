@@ -77,6 +77,22 @@ impl<'a> Samples<'a> {
             self.tail.truncate(tail);
         }
     }
+
+    /// Apply a short linear de-click fade-out to the end of a cap-truncated
+    /// tail without touching the selected `[0..selected)` region.
+    pub(super) fn fade_out_tail(&mut self, fade_frames: usize) {
+        let count = fade_frames.min(self.tail.len());
+        if count == 0 {
+            return;
+        }
+        let start = self.tail.len() - count;
+        let denom = count as f32;
+        for (i, frame) in self.tail[start..].iter_mut().enumerate() {
+            let gain = (count - 1 - i) as f32 / denom;
+            frame[0] *= gain;
+            frame[1] *= gain;
+        }
+    }
 }
 
 impl BlockRenderer for Samples<'_> {

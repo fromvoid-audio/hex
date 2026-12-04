@@ -26,9 +26,15 @@ impl Endpoint {
         }
     }
 
-    pub(super) fn is_pending_prefetch(&self, key: ResourcePageKey) -> bool {
+    pub(crate) fn is_pending_prefetch(&self, key: ResourcePageKey) -> bool {
         self.pending_entry(key)
             .is_some_and(PendingEntry::is_prefetch)
+    }
+
+    pub(crate) fn can_accept_prefetch(&self) -> bool {
+        self.demand_pending_count == 0
+            && self.prefetch_keys.len() < MAX_CONCURRENT_PREFETCHES
+            && self.prefetch_keys.len() < self.prefetch_keys.capacity()
     }
 
     pub(super) fn is_pure_pending_prefetch(&self, key: ResourcePageKey) -> bool {
@@ -239,9 +245,8 @@ impl Endpoint {
     /// pinned or currently reading pages.
     pub(crate) fn prefetch(&mut self, key: impl Into<ResourcePageKey>) {
         let key = key.into();
-        if self.demand_pending_count != 0
-            || self.prefetch_keys.len() >= MAX_CONCURRENT_PREFETCHES
-            || self.prefetch_keys.len() == self.prefetch_keys.capacity()
+        if !self.can_accept_prefetch()
+            || self.is_pending_prefetch(key)
             || self.source_keys.binary_search(&key.source).is_err()
             || self.cache_lookup(key).is_some()
         {

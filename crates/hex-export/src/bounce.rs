@@ -104,7 +104,8 @@ pub struct BounceSpec<'a> {
 /// ranges discard causal preroll then write exactly `frames`; clip mode keeps
 /// rendering actual releases until the isolated runtime is quiescent, up to
 /// `MAX_ARRANGEMENT_BOUNCE_TAIL_SECONDS` after the selected span. A tail still
-/// sounding at that cap is truncated and published successfully without a fade.
+/// sounding at that cap is truncated with a short linear de-click fade-out
+/// confined to the tail (leaving the selected span untouched) and published.
 /// Final tail length ignores peaks at/below -80 dBFS in both channels, keeping
 /// up to 50 ms after the last louder tail frame. The selected span and retained PCM
 /// are unchanged. Render through quiescence or the cap before trimming, so a
@@ -329,12 +330,14 @@ impl<'a> BounceSampleSink<'a> {
         rate: u32,
         start: u64,
         final_frames: u64,
+        fade_out_frames: usize,
     ) -> Result<ExportReport, ExportError> {
         match self {
             Self::InMemory(mut audio) => {
                 let end = usize::try_from(final_frames)
                     .map_err(|_| ExportError::Invalid("bounce sample offset overflows"))?;
                 audio.truncate(end);
+                audio.fade_out_tail(fade_out_frames);
                 publish_encoded(
                     path,
                     rate,
@@ -345,7 +348,7 @@ impl<'a> BounceSampleSink<'a> {
                     || Ok(audio),
                 )
             }
-            Self::Streamed(sink) => sink.finish_and_publish(final_frames),
+            Self::Streamed(sink) => sink.finish_and_publish(final_frames, fade_out_frames),
         }
     }
 }
@@ -558,7 +561,16 @@ fn render_arrangement_bounce_partitioned_with_threshold(
             frames
         };
     }
-    audio.finish(path, rate, start, final_frames)
+    let fade_out_frames =
+        if include_tails && !stopped_quiescent && rendered == maximum && final_frames > frames {
+            let tail_frames = usize::try_from(final_frames - frames).unwrap_or(usize::MAX);
+            // 5 ms linear de-click fade-out confined to the cap-truncated tail.
+            let declick = ((u64::from(rate) * 5) / 1000).clamp(1, 512) as usize;
+            declick.min(tail_frames)
+        } else {
+            0
+        };
+    audio.finish(path, rate, start, final_frames, fade_out_frames)
 }
 
 /// Exact resident ranges have a known WAV length and need no PCM staging.

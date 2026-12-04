@@ -236,6 +236,9 @@ impl PreparedOwnedProcessorRuntime for PreparedInstalledEffect {
                 reserved: 0,
             }; PACKAGE_ABI_MAX_PARAM_EVENTS as usize],
             audio_scratch: [[0.0; 2]; PACKAGE_ABI_MAX_FRAMES as usize],
+            tail_frames: u64::from(self.descriptor.tail_frames),
+            committed_tail_remaining: 0,
+            speculative_tail_remaining: 0,
             faulted: false,
         }))
     }
@@ -267,10 +270,25 @@ struct InstalledEffectRuntime {
     state_scratch: [u8; PACKAGE_ABI_MAX_STATE_BYTES as usize],
     param_scratch: [AbiParamEvent; PACKAGE_ABI_MAX_PARAM_EVENTS as usize],
     audio_scratch: [StereoFrame; PACKAGE_ABI_MAX_FRAMES as usize],
+    tail_frames: u64,
+    committed_tail_remaining: u64,
+    speculative_tail_remaining: u64,
     faulted: bool,
 }
 
 impl InstalledEffectRuntime {
+    fn observe_tail_input(&mut self, frames: &[StereoFrame]) {
+        if self.tail_frames == 0 {
+            return;
+        }
+        for &[l, r] in frames {
+            if l != 0.0 || r != 0.0 {
+                self.speculative_tail_remaining = self.tail_frames;
+            } else {
+                self.speculative_tail_remaining = self.speculative_tail_remaining.saturating_sub(1);
+            }
+        }
+    }
     fn sync_instance(
         has_state: bool,
         src: &PackageInstance,
@@ -353,6 +371,7 @@ impl OwnedProcessorRuntime for InstalledEffectRuntime {
                     || pending_count + changes_at_sample > self.param_scratch.len())
             {
                 let chunk = &mut frames[seg_start..sample_offset];
+                self.observe_tail_input(chunk);
                 if call_process_with_borrowed_resources(
                     &mut self.speculative,
                     self.supports_borrowed_resources,
@@ -396,6 +415,7 @@ impl OwnedProcessorRuntime for InstalledEffectRuntime {
         // Flush trailing segment.
         if seg_start < frames.len() {
             let chunk = &mut frames[seg_start..];
+            self.observe_tail_input(chunk);
             if call_process_with_borrowed_resources(
                 &mut self.speculative,
                 self.supports_borrowed_resources,
@@ -422,6 +442,7 @@ impl OwnedProcessorRuntime for InstalledEffectRuntime {
 
     fn begin_block(&mut self) {
         self.speculative_values = self.committed_values;
+        self.speculative_tail_remaining = self.committed_tail_remaining;
         Self::sync_instance(
             self.has_state_persistence,
             &self.committed,
@@ -454,6 +475,7 @@ impl OwnedProcessorRuntime for InstalledEffectRuntime {
         let max_chunk = PACKAGE_ABI_MAX_FRAMES as usize;
         for (chunk_idx, chunk) in frames.chunks_mut(max_chunk).enumerate() {
             let len = chunk.len();
+            self.observe_tail_input(chunk);
             let events = if chunk_idx == 0 {
                 &self.param_scratch[..pending_count]
             } else {
@@ -480,6 +502,7 @@ impl OwnedProcessorRuntime for InstalledEffectRuntime {
 
     fn commit_block(&mut self) {
         self.committed_values = self.speculative_values;
+        self.committed_tail_remaining = self.speculative_tail_remaining;
         Self::sync_instance(
             self.has_state_persistence,
             &self.speculative,
@@ -490,6 +513,7 @@ impl OwnedProcessorRuntime for InstalledEffectRuntime {
 
     fn rollback_block(&mut self) {
         self.speculative_values = self.committed_values;
+        self.speculative_tail_remaining = self.committed_tail_remaining;
         Self::sync_instance(
             self.has_state_persistence,
             &self.committed,
@@ -500,6 +524,8 @@ impl OwnedProcessorRuntime for InstalledEffectRuntime {
 
     fn reset(&mut self) {
         self.faulted = false;
+        self.committed_tail_remaining = 0;
+        self.speculative_tail_remaining = 0;
         self.committed_values = self.base_values;
         self.speculative_values = self.base_values;
         if self.has_state_persistence && self.baseline_len > 0 {
@@ -513,11 +539,11 @@ impl OwnedProcessorRuntime for InstalledEffectRuntime {
     }
 
     fn committed_is_quiescent(&self) -> bool {
-        true
+        self.faulted || self.committed_tail_remaining == 0
     }
 
     fn speculative_is_quiescent(&self) -> bool {
-        true
+        self.faulted || self.speculative_tail_remaining == 0
     }
 
     fn as_any(&self) -> &dyn Any {
