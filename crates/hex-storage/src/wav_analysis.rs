@@ -151,8 +151,10 @@ pub fn publish(dir: &Path, source: &Path, stamp: &[u8], bytes: &[u8]) -> io::Res
 }
 
 fn publish_sidecar(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    // A cold import can skip opening a missing sidecar for update. The open
+    // descriptor in replace_known_analysis validates any file we change.
     #[cfg(unix)]
-    match replace_known_analysis(path, bytes) {
+    match fs::symlink_metadata(path).and_then(|_| replace_known_analysis(path, bytes)) {
         Ok(()) => return Ok(()),
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
         Err(e) => return Err(e),
