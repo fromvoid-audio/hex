@@ -1750,6 +1750,49 @@ fn streaming_save_compare_handles_multi_chunk_noop_mutation_truncation_and_growt
     assert_eq!(fs::read(&db).unwrap(), encoded);
 }
 
+#[cfg(unix)]
+#[test]
+fn redirected_home_media_folders_exclude_the_same_children_via_their_backing_path() {
+    use std::os::unix::fs::symlink;
+    let fixture = Fixture::new();
+    let home = fixture.0.join("home");
+    fs::create_dir(&home).unwrap();
+    let music = fixture.0.join("audio");
+    let movies = fixture.0.join("video");
+    fixture.file("audio/Kits/kick.wav");
+    fixture.file("audio/Podcasts/hidden.wav");
+    fixture.file("audio/TV/show.wav");
+    fixture.file("video/TV/clip.wav");
+    fixture.file("video/Podcasts/voice.wav");
+    symlink(&music, home.join("Music")).unwrap();
+    symlink(&movies, home.join("Movies")).unwrap();
+    let control = ScanControl {
+        home: Some(&home),
+        ..ScanControl::default()
+    };
+    for (audio, video) in [
+        (music.clone(), movies),
+        (home.join("Music"), home.join("Movies")),
+    ] {
+        let scan = scan_samples_with(&[audio.clone(), video.clone()], control);
+        assert!(scan.errors.is_empty());
+        assert_eq!(
+            scan.catalog
+                .entries()
+                .iter()
+                .map(|row| row.path.clone())
+                .collect::<Vec<_>>(),
+            [
+                audio.join("Kits/kick.wav"),
+                video.join("Podcasts/voice.wav")
+            ]
+        );
+    }
+    let chosen = music.join("Podcasts");
+    let scan = scan_samples_with(std::slice::from_ref(&chosen), control);
+    assert_eq!(scan.catalog.entries()[0].path, chosen.join("hidden.wav"));
+}
+
 #[test]
 fn skips_protected_home_media_containers_and_bundle_directories() {
     let fixture = Fixture::new();
