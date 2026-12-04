@@ -490,3 +490,59 @@ fn cmd_f_works_globally_from_sibling_overlay_modals_and_unfocused_window(cx: &mu
     visual.run_until_parked();
     assert_cmd_f_opens_search(visual, "unfocused window");
 }
+
+#[gpui::test]
+fn painted_sample_actions_refuse_a_directory_now_at_the_same_path(cx: &mut TestAppContext) {
+    for button in [MouseButton::Left, MouseButton::Right] {
+        let (handle, editor, _directory, samples) = fixture(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.run_until_parked();
+        editor.update(&mut visual, |view, cx| {
+            view.select_browser_source(BrowserSection::Place(samples.clone()), cx);
+            view.browser.auto_audition = true;
+        });
+        visual.run_until_parked();
+        let path = samples.join("loop.wav");
+        let index = editor.read_with(&visual, |view, cx| {
+            view.browser_visible_entries(cx)
+                .iter()
+                .position(|entry| entry.path == path && entry.kind == EntryKind::WaveAudio)
+                .unwrap()
+        });
+        assert_eq!(index, 1);
+        let row = visual.debug_bounds("browser-entry-1").unwrap();
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        let before = editor.update(&mut visual, |view, cx| {
+            view.browser.listing = Some(hex_library::scan_directory(&samples).unwrap());
+            view.browser.samples.invalidate_listing();
+            assert!(
+                view.browser_visible_entries(cx)
+                    .iter()
+                    .any(|entry| entry.path == path && entry.kind == EntryKind::Directory)
+            );
+            (
+                view.browser.selected_index,
+                view.browser.playback_generation,
+            )
+        });
+        visual.simulate_event(gpui::MouseDownEvent {
+            position: row.center(),
+            button,
+            click_count: 1,
+            first_mouse: false,
+            modifiers: Modifiers::default(),
+        });
+        editor.read_with(&visual, |view, _| {
+            assert_eq!(
+                (
+                    view.browser.selected_index,
+                    view.browser.playback_generation
+                ),
+                before,
+                "obsolete {button:?} handler acted on replacement directory"
+            );
+            assert!(view.context_menu.is_none());
+        });
+    }
+}

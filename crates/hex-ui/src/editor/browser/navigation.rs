@@ -494,12 +494,30 @@ impl EditorView {
         } else {
             self.browser_visible_entries(cx).len()
         };
+        self.browser_rows_for_file_count(file_count, cx)
+    }
+
+    fn browser_rows_for_file_count(&self, file_count: usize, cx: &App) -> BrowserRows {
         BrowserRows::new(
             file_count,
             self.browser_visible_devices(cx).len(),
             self.browser_visible_plugins(cx).len(),
             self.browser_devices_first(cx),
         )
+    }
+
+    pub(super) fn painted_browser_file_index(
+        &self,
+        path: &std::path::Path,
+        kind: EntryKind,
+        cx: &App,
+    ) -> Option<usize> {
+        let files = self.browser_visible_entries(cx);
+        let local = files
+            .iter()
+            .position(|entry| entry.path == path && entry.kind == kind)?;
+        let rows = self.browser_rows_for_file_count(files.len(), cx);
+        Some(rows.files.start + local)
     }
 
     pub(super) fn browser_result_count(&self, cx: &App) -> usize {
