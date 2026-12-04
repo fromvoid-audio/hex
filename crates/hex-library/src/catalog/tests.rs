@@ -483,6 +483,57 @@ fn fingerprint(catalog: &SampleCatalog, path: &Path) -> Option<Fingerprint> {
     catalog.record(path).and_then(|record| record.fingerprint)
 }
 
+#[cfg(unix)]
+#[test]
+fn incremental_scan_rechecks_read_access_before_reusing_a_wav_record() {
+    use std::os::unix::fs::PermissionsExt;
+    let fixture = Fixture::new();
+    let file = fixture.file("kick.wav");
+    write(&file, &minimal_wav(48_000, 1, 16, 24));
+    let other = fixture.file("snare.wav");
+    write(&other, &minimal_wav(44_100, 1, 16, 16));
+    let roots = std::slice::from_ref(fixture.0.path_buf());
+    let initial = scan_samples(roots);
+    let known = initial.catalog.record(&file).unwrap();
+    assert!(known.fingerprint.is_some() && known.audio.is_some());
+    let permissions = fs::metadata(&file).unwrap().permissions();
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o000)).unwrap();
+    let readable = fs::File::open(&file).is_ok();
+    let rescan = |previous| {
+        scan_samples_with(
+            roots,
+            ScanControl {
+                previous: Some(previous),
+                ..ScanControl::default()
+            },
+        )
+    };
+    let restricted = rescan(&initial.catalog);
+    fs::set_permissions(&file, permissions).unwrap();
+    let restored = rescan(&restricted.catalog);
+
+    assert_eq!(restricted.catalog.entries(), initial.catalog.entries());
+    let current = restricted.catalog.record(&file).unwrap();
+    assert_eq!(
+        (current.size, current.modified_ns),
+        (known.size, known.modified_ns)
+    );
+    if readable {
+        // Privileged runs can retain read access despite the mode change.
+        assert_eq!(current, known);
+        assert_eq!(restricted.reused, 2);
+    } else {
+        assert_eq!(restricted.unreadable, 1);
+        assert_eq!(restricted.reused, 1);
+        assert!(
+            current.fingerprint.is_none() && current.audio.is_none() && !current.audio_inspected
+        );
+        assert_eq!(restored.fingerprinted, 1);
+    }
+    assert_eq!(restored.unreadable, 0);
+    assert_eq!(restored.catalog, initial.catalog);
+}
+
 #[test]
 fn incremental_rescan_reuses_unchanged_records_and_refingerprints_changed_files() {
     let fixture = Fixture::new();
