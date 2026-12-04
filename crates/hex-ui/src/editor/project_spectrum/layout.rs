@@ -18,42 +18,61 @@ pub(super) fn bounded_height(requested: f32, viewport: gpui::Size<Pixels>) -> f3
 }
 
 impl EditorView {
-    pub(super) fn project_spectrum_chrome(&self, window: &Window) -> f32 {
+    pub(in crate::editor) fn project_spectrum_chrome(
+        &self,
+        window: &Window,
+        cx: &gpui::App,
+    ) -> f32 {
         let returns = self
             .state
             .as_ref()
-            .map_or(0, |s| s.project.return_tracks().len());
-        // Responsive transport, status22, arrangement header42,
-        // main track44 and mixer26. Routing owns its own height.
-        134.0
+            .map_or(0, |state| state.project.return_tracks().len());
+        let grid_chrome = match self.mode {
+            crate::editor::EditorMode::Arrangement => {
+                // Arrangement header, main track and pinned returns.
+                42.0 + 44.0 + super::super::return_tracks::section_height(returns)
+            }
+            crate::editor::EditorMode::Session => {
+                use hex_ui_model::console_mixer_layout::{MIN_FADER_HEIGHT, RESIZE_HANDLE_HEIGHT};
+                super::super::session_grid::SESSION_TOOLBAR_HEIGHT
+                    + super::super::session_grid::TRACK_HEADER_HEIGHT
+                    + self.console_mixer_sections_above_fader(returns, cx)
+                    + RESIZE_HANDLE_HEIGHT
+                    + MIN_FADER_HEIGHT
+            }
+        };
+        // Status and mixer strip are shared by both workspaces.
+        22.0 + 26.0
+            + grid_chrome
             + super::super::header::toolbar_height(f32::from(window.viewport_size().width))
             + self.workspace_panel_chrome()
-            + super::super::return_tracks::section_height(returns)
     }
 
-    pub(super) fn project_spectrum_compact(&self, window: &Window) -> bool {
+    pub(super) fn project_spectrum_compact(&self, window: &Window, chrome: f32) -> bool {
         self.device_panel.project_spectrum.expanded
             && self
                 .device_panel
                 .project_spectrum
                 .detail_height
                 .is_some_and(|detail| {
-                    f32::from(window.viewport_size().height)
-                        - self.project_spectrum_chrome(window)
-                        - detail
-                        - 60.0
-                        < 72.0
+                    f32::from(window.viewport_size().height) - chrome - detail - 60.0 < 72.0
                 })
     }
 
-    pub(in crate::editor) fn project_spectrum_full_plot_visible(&self, window: &Window) -> bool {
+    pub(in crate::editor) fn project_spectrum_full_plot_visible(
+        &self,
+        window: &Window,
+        chrome: f32,
+    ) -> bool {
         !self.device_panel.sample_recorder.visible
             && self.device_panel.project_spectrum.expanded
-            && !self.project_spectrum_compact(window)
+            && !self.project_spectrum_compact(window, chrome)
     }
 
-    pub(super) fn project_spectrum_height(&self, window: &Window) -> f32 {
-        if !self.device_panel.project_spectrum.expanded || self.project_spectrum_compact(window) {
+    pub(super) fn project_spectrum_height(&self, window: &Window, chrome: f32) -> f32 {
+        if !self.device_panel.project_spectrum.expanded
+            || self.project_spectrum_compact(window, chrome)
+        {
             return 22.0 + 2.0 * hex_widgets::PANEL_FRAME_INSET;
         }
         let viewport = f32::from(window.viewport_size().height);
@@ -67,9 +86,7 @@ impl EditorView {
             .project_spectrum
             .detail_height
             .map_or(desired, |detail| {
-                desired.min(
-                    (viewport - self.project_spectrum_chrome(window) - detail - 60.0).max(72.0),
-                )
+                desired.min((viewport - chrome - detail - 60.0).max(72.0))
             })
     }
 
@@ -78,21 +95,21 @@ impl EditorView {
         &self,
         window: &Window,
         preferred: f32,
+        chrome: f32,
     ) -> f32 {
         let viewport = f32::from(window.viewport_size().height);
-        let workspace = if self.device_panel.project_spectrum.detail_height.is_some()
+        let workspace = if self.mode == crate::editor::EditorMode::Session {
+            hex_ui_model::console_mixer_layout::MIN_SCENE_GRID_HEIGHT
+        } else if self.device_panel.project_spectrum.detail_height.is_some()
             && (!self.device_panel.project_spectrum.expanded
-                || self.project_spectrum_compact(window))
+                || self.project_spectrum_compact(window, chrome))
         {
             44.0
         } else {
             60.0
         };
         preferred.min(
-            (viewport
-                - self.project_spectrum_chrome(window)
-                - self.project_spectrum_height(window)
-                - workspace)
+            (viewport - chrome - self.project_spectrum_height(window, chrome) - workspace)
                 .max(48.0),
         )
     }

@@ -53,12 +53,15 @@ impl EditorView {
         self.browser.active_audio_drag = Some(drag.clone());
     }
 
-    pub(in crate::editor) fn browser_audio_drag_is_current(&self, drag: &BrowserAudioDrag) -> bool {
-        if !self
-            .browser
+    fn owns_browser_audio_drag(&self, drag: &BrowserAudioDrag) -> bool {
+        self.browser
             .active_audio_drag
             .as_ref()
             .is_some_and(|active| Rc::ptr_eq(&active.destination, &drag.destination))
+    }
+
+    pub(in crate::editor) fn browser_audio_drag_is_current(&self, drag: &BrowserAudioDrag) -> bool {
+        if !self.owns_browser_audio_drag(drag)
             || self.persistence.opening_project
             || self.persistence.close_prompt_open
             || self.worker_requests_pending != 0
@@ -90,17 +93,20 @@ impl EditorView {
         pointer_x: f32,
         pointer_y: f32,
     ) -> (Option<DropPreview>, bool) {
+        if !self.browser_audio_drag_is_current(drag) {
+            if self.owns_browser_audio_drag(drag) {
+                self.device_panel.sampler_load.header_insertion_line_y = None;
+            }
+            drag.destination.set(None);
+            drag.insertion_line_y.set(None);
+            return (None, false);
+        }
         self.device_panel.sampler_load.header_insertion_line_y = if drag.project_asset.is_none() {
             self.painted_sampler_track_gap(gpui::point(gpui::px(pointer_x), gpui::px(pointer_y)))
                 .map(|(_, line)| line)
         } else {
             None
         };
-        if !self.browser_audio_drag_is_current(drag) {
-            drag.destination.set(None);
-            drag.insertion_line_y.set(None);
-            return (None, false);
-        }
         if self.mode == EditorMode::Session {
             // Console receivers own their stable cell/scene target. Browser
             // row moves must not project into retained Arrangement geometry.
@@ -205,12 +211,7 @@ impl EditorView {
     }
 
     pub(in crate::editor) fn clear_browser_audio_drag(&mut self, drag: &BrowserAudioDrag) {
-        if self
-            .browser
-            .active_audio_drag
-            .as_ref()
-            .is_some_and(|active| Rc::ptr_eq(&active.destination, &drag.destination))
-        {
+        if self.owns_browser_audio_drag(drag) {
             self.browser.active_audio_drag = None;
             self.device_panel.sampler_load.header_insertion_line_y = None;
         }
@@ -238,7 +239,6 @@ impl EditorView {
     ) {
         drag.snap_modifier.set(window.modifiers().platform);
         drag.copy_modifier.set(window.modifiers().alt);
-        let current = self.browser_audio_drag_is_current(drag);
         let (preview, lane_hovered) = self.browser_audio_drop_position(
             drag,
             f32::from(window.mouse_position().x),
@@ -246,39 +246,28 @@ impl EditorView {
         );
         drag.preview.set(preview);
         drag.lane_hovered.set(lane_hovered);
-        if !current {
-            self.browser.active_audio_drag = None;
+        let Some(destination) = drag.destination.get() else {
+            self.clear_browser_audio_drag(drag);
             cx.notify();
             return;
-        }
-        let destination = drag.destination.get();
-        if destination.is_none() {
-            self.browser.active_audio_drag = None;
-            cx.notify();
-            return;
-        }
+        };
         let metadata_valid = drag.metadata.borrow().as_ref().is_none_or(|metadata| {
             metadata.sample_rate == drag.sample_rate
                 && match destination {
-                    Some(BrowserDropDestination::ExistingTrack { .. }) => preview.is_some(),
-                    Some(BrowserDropDestination::NewTrack { start, .. }) => {
+                    BrowserDropDestination::ExistingTrack { .. } => preview.is_some(),
+                    BrowserDropDestination::NewTrack { start, .. } => {
                         metadata.playback_frames > 0
                             && start.checked_add(metadata.playback_frames).is_some()
                     }
-                    Some(BrowserDropDestination::Console(_)) | None => false,
+                    BrowserDropDestination::Console(_) => false,
                 }
         });
         if !metadata_valid {
-            self.browser.active_audio_drag = None;
+            self.clear_browser_audio_drag(drag);
             self.error = Some("audio drop canceled · preview duration is invalid".into());
             cx.notify();
             return;
         }
-        let Some(destination) = destination else {
-            self.browser.active_audio_drag = None;
-            cx.notify();
-            return;
-        };
         let request = if let Some(asset) = drag.project_asset {
             let destination = match destination {
                 BrowserDropDestination::ExistingTrack { track, start } => {

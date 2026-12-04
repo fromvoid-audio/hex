@@ -58,7 +58,8 @@ impl EditorView {
         cx: &mut Context<Self>,
         clip_view: Div,
     ) -> Div {
-        let content = self.project_spectrum_panel(window, cx);
+        let chrome = self.project_spectrum_chrome(window, cx);
+        let content = self.project_spectrum_panel(window, chrome, cx);
         let console = self.mode == EditorMode::Session;
         let main = if console {
             self.session_grid(window, cx)
@@ -76,13 +77,15 @@ impl EditorView {
         } else {
             clip_view
         };
-        let spectrum_gutter =
-            panel_gutter(self.project_spectrum_full_plot_visible(window).then(|| {
-                (
-                    "project-spectrum-resize",
-                    self.project_spectrum_splitter_input(cx),
-                )
-            }));
+        let spectrum_gutter = panel_gutter(
+            self.project_spectrum_full_plot_visible(window, chrome)
+                .then(|| {
+                    (
+                        "project-spectrum-resize",
+                        self.project_spectrum_splitter_input(cx),
+                    )
+                }),
+        );
         let detail_gutter = self.audio_detail.clip_view_open.then(|| {
             panel_gutter(
                 (!self.device_panel.active)
