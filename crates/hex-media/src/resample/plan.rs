@@ -176,6 +176,25 @@ impl ResamplePlan {
         output: &mut [[f32; 2]],
         source_scratch: &mut [[f32; 2]],
     ) -> Result<(), ImportError> {
+        self.render_verified_wav_window_with_cancel(
+            reader,
+            global_output_start,
+            output,
+            source_scratch,
+            || false,
+        )
+    }
+
+    /// Like [`Self::render_verified_wav_window`], but a superseded request can
+    /// stop while verifying source pages or decoding FLAC frames before conversion.
+    pub fn render_verified_wav_window_with_cancel(
+        &self,
+        reader: &mut crate::VerifiedWavReader,
+        global_output_start: u64,
+        output: &mut [[f32; 2]],
+        source_scratch: &mut [[f32; 2]],
+        cancelled: impl FnMut() -> bool,
+    ) -> Result<(), ImportError> {
         self.render_reader_window(
             ReaderMetadata {
                 sample_rate: reader.sample_rate(),
@@ -186,7 +205,7 @@ impl ResamplePlan {
             output,
             source_scratch,
             |source_start, scratch| {
-                reader.read_frames_into(source_start, scratch)?;
+                reader.read_frames_into_with_cancel(source_start, scratch, cancelled)?;
                 Ok(())
             },
         )

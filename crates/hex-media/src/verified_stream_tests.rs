@@ -519,6 +519,39 @@ fn verified_flac_read_window_honors_mid_read_cancellation_and_zeros_output() {
         out.iter().all(|frame| *frame == [0.0; 2]),
         "cancelled verified FLAC read must clear output buffer"
     );
+
+    let plan = ResamplePlan::new(
+        48_000,
+        44_100,
+        total as u64,
+        total as u64,
+        total as u64,
+        total,
+    )
+    .unwrap();
+    let mut converted = vec![[9.0; 2]; plan.output_frames() as usize];
+    checks = 0;
+    let interrupted = plan.render_verified_wav_window_with_cancel(
+        &mut reader,
+        0,
+        &mut converted,
+        &mut out,
+        || {
+            checks += 1;
+            checks >= 4
+        },
+    );
+    assert!(
+        matches!(interrupted, Err(ImportError::Cancelled)),
+        "converted read returned {interrupted:?}"
+    );
+    assert!(converted.iter().all(|frame| *frame == [0.0; 2]));
+    plan.render_verified_wav_window(&mut reader, 0, &mut converted, &mut out)
+        .unwrap();
+    let mut reference = vec![[0.0; 2]; converted.len()];
+    let source = vec![[1234.0 / 32768.0, -1234.0 / 32768.0]; total];
+    plan.render_window(0, &source, 0, &mut reference).unwrap();
+    assert_eq!(converted, reference);
 }
 
 #[test]
