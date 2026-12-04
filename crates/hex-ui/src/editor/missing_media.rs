@@ -34,7 +34,7 @@ pub(super) enum Resolution {
     Missing,
     /// Matching (or header-unverified) file chosen for the open path to verify.
     Found(PathBuf, CandidateFit),
-    /// Several files match; the user picks one.
+    /// Matching files that require confirmation, including a provisional single match.
     Choices(Vec<PathBuf>),
     /// The nearest candidate the open path would refuse, with the reason.
     Mismatch(PathBuf, String),
@@ -84,15 +84,14 @@ impl CatalogOffer {
             .iter()
             .filter(|row| !matches!(row.resolution, Resolution::Found(..)))
         {
-            if self.outcome.unique_match(row.media.asset).is_some() {
+            if !self.partial && self.outcome.unique_match(row.media.asset).is_some() {
                 unique += 1;
-            } else if self
-                .outcome
-                .candidates
-                .get(&row.media.asset)
-                .is_some_and(|found| found.iter().any(|(_, fit)| *fit == CandidateFit::Matches))
-                && !matches!(row.resolution, Resolution::Choices(_))
-            {
+            } else if self.outcome.candidates.get(&row.media.asset).is_some_and(|found| {
+                found.iter().any(|(path, fit)| {
+                    *fit == CandidateFit::Matches
+                        && !matches!(&row.resolution, Resolution::Choices(shown) if shown.contains(path))
+                })
+            }) {
                 several += 1;
             }
         }
@@ -177,13 +176,13 @@ pub(super) fn apply_locate(
 }
 
 /// Applies a folder search to unresolved rows; returns how many were found.
-pub(super) fn apply_search(rows: &mut [Row], outcome: &SearchOutcome) -> usize {
+fn apply_search(rows: &mut [Row], outcome: &SearchOutcome, allow_auto_resolve: bool) -> usize {
     let mut found = 0;
     for row in rows
         .iter_mut()
         .filter(|row| !matches!(row.resolution, Resolution::Found(..)))
     {
-        if let Some(path) = outcome.unique_match(row.media.asset) {
+        if allow_auto_resolve && let Some(path) = outcome.unique_match(row.media.asset) {
             row.resolution = Resolution::Found(path.to_path_buf(), CandidateFit::Matches);
             found += 1;
             continue;
@@ -363,7 +362,7 @@ impl EditorView {
             return;
         };
         let (_, several) = offer.counts(&panel.rows);
-        let found = apply_search(&mut panel.rows, &offer.outcome);
+        let found = apply_search(&mut panel.rows, &offer.outcome, !offer.partial);
         let mut note = format!("relinked {found} from the sample catalog");
         if several > 0 {
             note.push_str(&format!(" · {several} to choose"));
@@ -532,7 +531,7 @@ impl EditorView {
                     return;
                 };
                 panel.search = None;
-                let found = apply_search(&mut panel.rows, &outcome);
+                let found = apply_search(&mut panel.rows, &outcome, true);
                 panel.note = Some(search_summary(&outcome, found));
                 cx.notify();
             });
