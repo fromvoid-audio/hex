@@ -416,6 +416,18 @@ impl PeakBuilder {
                 .fold(0_u32, |diff, [l, r]| diff | (l.to_bits() ^ r.to_bits()))
                 == 0;
         }
+        if self.layout.bin_count == self.original {
+            // Every frame completes a whole bin, even across separate observations.
+            for &frame in frames {
+                self.bins.push(frame.map(|sample| Peak {
+                    min: sample,
+                    max: sample,
+                }));
+                self.mean_squares.push(frame.map(|sample| sample * sample));
+            }
+            self.processed += frames.len();
+            return;
+        }
         while !frames.is_empty() {
             let bin_idx = self.bins.len();
             let bin_start = self.layout.boundary(bin_idx);
