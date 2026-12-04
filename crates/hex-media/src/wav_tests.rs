@@ -503,6 +503,27 @@ fn adpcm_fact_padding_missing_fact_custom_coefficients_and_bad_headers() {
 }
 
 #[test]
+fn damaged_final_stereo_block_checks_each_channel_header() {
+    for (encoding, samples, offset, byte, expected) in [
+        (17, 9, 6, 89, "invalid ima adpcm block header"),
+        (17, 9, 7, 1, "invalid ima adpcm block header"),
+        (2, 4, 1, 1, "invalid microsoft adpcm predictor"),
+        (2, 4, 4, 15, "invalid microsoft adpcm delta"),
+    ] {
+        let fmt = adpcm_format(encoding, 2, 16, samples);
+        let mut block = [0; 16];
+        if encoding == 2 {
+            block[2] = 16;
+            block[4] = 16;
+        }
+        let mut data = block.repeat(3);
+        data[32 + offset] = byte;
+        let result = decode_wav(&wave(&fmt, &data, None), Limits::new(1024, 100));
+        assert!(matches!(result, Err(ImportError::Invalid(reason)) if reason == expected));
+    }
+}
+
+#[test]
 fn block_compressed_sources_are_refused_by_random_access_readers() {
     let bytes = wave(&adpcm_format(17, 1, 8, 9), &[0; 8], None);
     let path = crate::test_temp::TestTempFile::write("hex-adpcm-random", ".wav", &bytes);
