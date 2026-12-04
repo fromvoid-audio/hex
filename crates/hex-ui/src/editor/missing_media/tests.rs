@@ -39,6 +39,50 @@ fn rows(ids: &[hex_project::AssetId]) -> Vec<Row> {
 }
 
 #[test]
+fn dropping_a_panel_stops_its_queued_folder_search_before_the_first_entry() {
+    use crate::test_temp::{TestTempDir, write_silent_pcm16_wav};
+
+    let root = TestTempDir::new("missing-media-search-retirement");
+    let path = root.join("a.wav");
+    write_silent_pcm16_wav(&path, 1);
+    let ids = assets(1);
+    let make_panel = || Panel {
+        target: Target::Relink,
+        generation: 1,
+        revision: 1,
+        rows: rows(&ids),
+        search: Some(Search {
+            cancel: Arc::default(),
+            progress: Arc::default(),
+        }),
+        catalog_lookup: CatalogLookup::default(),
+        catalog: None,
+        note: None,
+    };
+    let panel = make_panel();
+    let media = panel.rows[0].media.clone();
+    let run = |cancel: &AtomicBool| {
+        missing_media::search_folders(
+            std::slice::from_ref(&media),
+            &[root.path().to_path_buf()],
+            missing_media::SearchLimits::default(),
+            cancel,
+            &AtomicUsize::default(),
+        )
+    };
+    let old = Arc::clone(&panel.search.as_ref().unwrap().cancel);
+    drop(panel);
+    let replacement = make_panel();
+    let stopped = run(&old);
+    assert_eq!(stopped.scanned, 0);
+    assert_eq!(stopped.stopped, Some(SearchStop::Cancelled));
+    assert!(stopped.candidates.is_empty());
+    let live = run(&replacement.search.as_ref().unwrap().cancel);
+    assert_eq!(live.scanned, 1);
+    assert_eq!(live.unique_match(media.asset), Some(path.as_path()));
+}
+
+#[test]
 fn search_resolves_unique_lists_choices_and_flags_mismatch_without_overwriting_found() {
     let ids = assets(4);
     let mut rows = rows(&ids);

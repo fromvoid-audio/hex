@@ -51,6 +51,12 @@ struct Search {
     progress: Arc<AtomicUsize>,
 }
 
+impl Drop for Search {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
+}
+
 /// What the panel resolves files for.
 enum Target {
     /// Before opening a saved project.
@@ -477,24 +483,23 @@ impl EditorView {
                     &worker_progress,
                 )
             });
-            // Repaint progress until the search finishes.
+            // The panel owns the token polled by both the traversal and its progress timer.
             let timer = cx.background_executor().clone();
             let ticker = this.clone();
             let mut ticker_cx = cx.clone();
-            let done = Arc::new(AtomicBool::new(false));
-            let ticker_done = Arc::clone(&done);
             cx.foreground_executor()
                 .spawn(async move {
-                    while !ticker_done.load(Ordering::Relaxed) {
+                    loop {
                         timer.timer(Duration::from_millis(100)).await;
-                        if ticker.update(&mut ticker_cx, |_, cx| cx.notify()).is_err() {
+                        if cancel.load(Ordering::Relaxed)
+                            || ticker.update(&mut ticker_cx, |_, cx| cx.notify()).is_err()
+                        {
                             break;
                         }
                     }
                 })
                 .detach();
             let outcome = search.await;
-            done.store(true, Ordering::Relaxed);
             let _ = this.update(cx, |view, cx| {
                 let Some(panel) = view
                     .settings
@@ -536,9 +541,6 @@ impl EditorView {
 
     pub(super) fn missing_media_dismiss(&mut self, cx: &mut Context<Self>) {
         if let Some(panel) = self.settings.missing_media.take() {
-            if let Some(search) = panel.search {
-                search.cancel.store(true, Ordering::Relaxed);
-            }
             if matches!(panel.target, Target::Open { .. }) {
                 self.persistence.opening_project = false;
                 self.status = "open cancelled".into();
