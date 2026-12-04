@@ -551,6 +551,27 @@ impl EditorView {
         self.browser_visible_entries(cx).get(local).cloned()
     }
 
+    /// A selected row already passed the project owner's import checks on
+    /// this exact snapshot. A queued or stale gesture must validate its own asset.
+    pub(in crate::editor) fn browser_project_sample_importable(
+        &self,
+        state: &hex_session::service::ViewState,
+        asset: hex_project::AssetId,
+    ) -> bool {
+        self.browser
+            .project_samples
+            .borrow()
+            .as_ref()
+            .is_some_and(|list| {
+                list.is_current(self.project_generation, state)
+                    && list
+                        .rows
+                        .get(self.browser.selected_index)
+                        .is_some_and(|row| row.asset == asset)
+            })
+            || state.project.existing_import_frames(asset).is_ok()
+    }
+
     pub(super) fn browser_project_samples(&self, cx: &App) -> Option<Rc<ProjectSampleCache>> {
         let Some(state) = &self.state else {
             self.browser.project_samples.borrow_mut().take();
