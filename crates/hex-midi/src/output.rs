@@ -6,10 +6,15 @@
 //!   [`OutputWorker`] thread, keyed by stable platform endpoint identity
 //!   ([`OutputPort::id`], never port index or name fallback).
 //! - Real-time / audio-callback senders interact only with [`OutputProducer`],
-//!   whose operations are wait-free, allocation-free, and lock-free.
-//! - Every producer send carries an `activation: u64` generation token; stale,
-//!   zero, or disconnected activations are refused without mutating endpoint
-//!   state or touching the wire.
+//!   which is `Send + !Sync` with `&mut self` mutators to enforce the SPSC
+//!   single-producer invariant at compile time; its operations are wait-free,
+//!   allocation-free, lock-free, and syscall-free. [`OutputWorker`] retains a
+//!   control-side strong reference to the ring storage so final deallocation
+//!   remains on control.
+//! - Every producer send and queued ring slot carries an `activation: u64`
+//!   generation token; stale, zero, or disconnected activations are refused at
+//!   enqueue and also filtered on worker drain so reconnects never bleed old
+//!   MIDI into a new port.
 //! - Saturation policy: ordinary messages (`NoteOn`, CC, expression, program
 //!   change) use a fixed [`OUTPUT_NORMAL_CAPACITY`] SPSC ring. When saturated,
 //!   ordinary messages return [`OutputEnqueueResult::Overflowed`], while
