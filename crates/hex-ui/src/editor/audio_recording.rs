@@ -13,24 +13,15 @@ mod recording_lifecycle;
 #[cfg(all(test, feature = "ui-test-support"))]
 mod tests;
 use hex_audio::{
-    input_capture::{
-        CoordinatedJob, InputCapture, InputConfig, MonitorStream, spawn_coordinated_take,
-        spawn_coordinated_take_gated,
-    },
-    input_devices::{InputDeviceId, input_devices_on_control},
+    input_capture::{CoordinatedJob, PreparedTake, TakeSetupJob},
+    input_devices::InputDeviceId,
     prepared::{AppliedAudioSource, input_monitor::MonitorStatus},
-    sample_recording::Reader,
 };
 use hex_session::import_batch_decode::AudioBatchContext;
 use paused_input::PausedInput;
 use std::{
     path::PathBuf,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering::Acquire},
-        mpsc::Receiver,
-    },
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 
 #[derive(Clone, Copy)]
@@ -38,11 +29,6 @@ struct Binding {
     source: AppliedAudioSource,
     track: hex_project::TrackId,
     context: AudioBatchContext,
-}
-
-struct PreparedTake {
-    job: CoordinatedJob,
-    monitor: Option<Box<MonitorStream>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -91,8 +77,7 @@ enum Stage {
     Idle,
     Opening {
         binding: Binding,
-        cancel: Arc<AtomicBool>,
-        result: Receiver<Result<PreparedTake, String>>,
+        setup: TakeSetupJob,
     },
     Capturing {
         binding: Binding,
@@ -217,7 +202,7 @@ impl Recorder {
         }
     }
 
-    fn target_track(
+    pub(super) fn target_track(
         &self,
         generation: u64,
         project: &hex_project::Project,
@@ -229,77 +214,26 @@ impl Recorder {
             .or(selected)
             .filter(|id| project.track(*id).is_some_and(|track| !track.is_group()))
     }
-}
 
-fn selected_input_config(
-    rate: u32,
-    selected: Option<&InputDeviceId>,
-) -> Result<(InputDeviceId, InputConfig), String> {
-    let inputs = input_devices_on_control().map_err(|error| error.to_string())?;
-    let device = inputs
-        .resolve_requested(selected)
-        .map_err(|error| error.to_string())?;
-    let id = device.id.clone();
-    let channels = [2, 1]
-        .into_iter()
-        .find(|channels| {
-            device
-                .formats
-                .iter()
-                .any(|format| format.supports_recording(rate, *channels))
-        })
-        .ok_or("selected audio input does not support f32 at the project sample rate")?;
-    Ok((
-        id,
-        InputConfig {
-            sample_rate: rate,
-            channels,
-        },
-    ))
-}
-
-fn open_selected_take(
-    reader: Reader,
-    rate: u32,
-    document: Option<PathBuf>,
-    cancel: &AtomicBool,
-    selected: Option<InputDeviceId>,
-    software_monitor: bool,
-) -> Result<PreparedTake, String> {
-    let (id, config) = selected_input_config(rate, selected.as_ref())?;
-    if cancel.load(Acquire) {
-        return Err("audio recording canceled".into());
+    /// Stop active capture/monitoring and join audio input setup workers within `timeout`.
+    pub(super) fn shutdown(&mut self, timeout: Duration) -> bool {
+        let deadline = Instant::now().checked_add(timeout);
+        let remaining = || {
+            deadline
+                .and_then(|d| d.checked_duration_since(Instant::now()))
+                .unwrap_or(Duration::ZERO)
+        };
+        self.record_after_monitor = None;
+        let mut ok = self.paused_input.shutdown(remaining());
+        match std::mem::take(&mut self.stage) {
+            Stage::Idle => {}
+            Stage::Opening { mut setup, .. } => {
+                ok &= setup.shutdown(remaining());
+            }
+            Stage::Capturing { job, .. } => {
+                job.stop_on_control();
+            }
+        }
+        ok
     }
-    let (input, monitor) = if software_monitor {
-        let (input, monitor) = InputCapture::open_with_monitor_on_control(id, config)
-            .map_err(|error| error.to_string())?;
-        let stream = MonitorStream::new_on_control(monitor, rate)
-            .map_err(|_| "input and output sample rates differ".to_string())?;
-        (input, Some(Box::new(stream)))
-    } else {
-        (
-            InputCapture::open_on_control(id, config).map_err(|error| error.to_string())?,
-            None,
-        )
-    };
-    let root = hex_session::service::sample_take_root(document.as_deref())?;
-    std::fs::create_dir_all(&root).map_err(|error| error.to_string())?;
-    let stamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(|error| error.to_string())?
-        .as_nanos();
-    let path = root.join(format!("audio-take-{stamp}-{}.wav", std::process::id()));
-    if cancel.load(Acquire) {
-        return Err("audio recording canceled".into());
-    }
-    let job = if software_monitor {
-        spawn_coordinated_take_gated(input, reader, path)
-    } else {
-        spawn_coordinated_take(input, reader, path)
-    }
-    .map_err(|error| error.to_string())?;
-    if cancel.load(Acquire) {
-        job.stop_on_control();
-    }
-    Ok(PreparedTake { job, monitor })
 }

@@ -10,6 +10,10 @@ impl WaveformGeometryCache {
         self.overrange.busy()
     }
 
+    pub(in crate::editor) fn shutdown_overrange(&mut self, timeout: std::time::Duration) -> bool {
+        self.overrange.shutdown(timeout)
+    }
+
     #[cfg(all(test, feature = "ui-test-support"))]
     pub(in crate::editor) fn overrange_ready_count(&self) -> usize {
         self.overrange

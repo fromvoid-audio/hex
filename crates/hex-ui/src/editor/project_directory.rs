@@ -65,7 +65,7 @@ pub(super) fn default_preferences_path() -> Option<PathBuf> {
 }
 
 fn usable_directory(directory: Option<PathBuf>) -> Option<PathBuf> {
-    directory.filter(|path| path.is_absolute() && std::fs::read_dir(path).is_ok())
+    hex_preferences::usable_project_directory(directory)
 }
 
 impl EditorView {

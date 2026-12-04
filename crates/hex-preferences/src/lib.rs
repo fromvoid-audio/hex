@@ -48,6 +48,7 @@ pub use playback::{
 };
 pub use project_directory::{
     load_project_directory, project_directory_preferences_path, save_project_directory,
+    usable_project_directory,
 };
 pub use recent_devices::{
     MAX_RECENT_DEVICES, RecentDevice, RecentDevices, load_recent_devices, recent_devices_path,

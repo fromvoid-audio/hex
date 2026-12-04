@@ -39,6 +39,7 @@ mod arrangement_bounce;
 pub use arrangement_bounce::{StreamedBounceRequest, StreamedBouncer};
 pub mod arrangement_seek;
 mod audio_sources;
+pub mod bounded_worker;
 mod clip_conversion;
 mod native_assets;
 mod source_overview;

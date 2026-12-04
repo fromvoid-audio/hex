@@ -7,9 +7,12 @@ use std::{
     fs::{File, OpenOptions},
     io::{self, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
-    sync::Arc,
-    thread,
-    time::Duration,
+    sync::{
+        Arc, Condvar, Mutex,
+        mpsc::{self, Receiver, TryRecvError},
+    },
+    thread::{self, JoinHandle},
+    time::{Duration, Instant},
 };
 
 pub(crate) const HEADER: u64 = 44;
@@ -34,6 +37,132 @@ pub struct Takes {
     /// A sink write failed or the WAV size limit was reached. Each returned
     /// take still contains the same verified-length prefix.
     pub write_error: Option<io::Error>,
+}
+
+/// Structured failure from writing a sample take batch inside a storage root.
+#[derive(Debug)]
+pub enum TakeWriteError {
+    /// Storage root could not be resolved or created.
+    Storage(String),
+    /// Writing inside `directory` failed; any partial files remain recoverable there.
+    Io {
+        directory: PathBuf,
+        error: io::Error,
+    },
+}
+
+/// Ensure `root` exists and invoke `write` against the new child take directory.
+pub fn write_take_in_root(
+    root: Result<PathBuf, String>,
+    dir_name: &str,
+    write: impl FnOnce(&Path) -> io::Result<Takes>,
+) -> Result<Takes, TakeWriteError> {
+    let root = root.map_err(TakeWriteError::Storage)?;
+    std::fs::create_dir_all(&root).map_err(|error| TakeWriteError::Storage(error.to_string()))?;
+    let directory = root.join(dir_name);
+    write(&directory).map_err(|error| TakeWriteError::Io { directory, error })
+}
+
+/// Owned background worker handle writing sample takes to WAV files.
+pub struct TakeWriteJob {
+    result: Receiver<Result<Takes, TakeWriteError>>,
+    exited: Arc<(Mutex<bool>, Condvar)>,
+    handle: Option<JoinHandle<()>>,
+}
+
+impl TakeWriteJob {
+    /// Poll for writer completion without blocking. Reaps the worker thread once complete.
+    pub fn try_recv(&mut self) -> Result<Result<Takes, TakeWriteError>, TryRecvError> {
+        let received = self.result.try_recv();
+        if !matches!(received, Err(TryRecvError::Empty)) {
+            let _ = join_bounded(&mut self.handle, &self.exited, Duration::from_millis(50));
+        }
+        received
+    }
+
+    /// Wait up to `timeout` for the writer thread to finish and join cleanly.
+    /// Callers should stop the paired sample-recording control before calling this.
+    pub fn shutdown(&mut self, timeout: Duration) -> bool {
+        join_bounded(&mut self.handle, &self.exited, timeout)
+    }
+
+    #[cfg(any(test, feature = "worker-test-support"))]
+    pub fn from_test_receiver(result: Receiver<Result<Takes, TakeWriteError>>) -> Self {
+        Self {
+            result,
+            exited: Arc::new((Mutex::new(true), Condvar::new())),
+            handle: None,
+        }
+    }
+}
+
+impl Drop for TakeWriteJob {
+    fn drop(&mut self) {
+        if self.handle.as_ref().is_some_and(JoinHandle::is_finished)
+            && let Some(handle) = self.handle.take()
+        {
+            let _ = handle.join();
+        }
+    }
+}
+
+/// Spawn the off-UI worker thread that resolves storage root, creates it if needed,
+/// and drains `reader` into immutable WAV files inside `root/<dir_name>`.
+pub fn spawn_take_writer(
+    reader: Reader,
+    resolve_root: impl FnOnce() -> Result<PathBuf, String> + Send + 'static,
+    dir_name: String,
+) -> io::Result<TakeWriteJob> {
+    let (complete, result) = mpsc::sync_channel(1);
+    let exited = Arc::new((Mutex::new(false), Condvar::new()));
+    let thread_exited = Arc::clone(&exited);
+    let handle = thread::Builder::new()
+        .name("hex-sample-takes".into())
+        .spawn(move || {
+            let outcome = write_take_in_root(resolve_root(), &dir_name, |directory| {
+                write_takes(reader, directory)
+            });
+            let _ = complete.send(outcome);
+            let (lock, cvar) = &*thread_exited;
+            if let Ok(mut done) = lock.lock() {
+                *done = true;
+                cvar.notify_all();
+            }
+        })?;
+    Ok(TakeWriteJob {
+        result,
+        exited,
+        handle: Some(handle),
+    })
+}
+
+fn join_bounded(
+    handle: &mut Option<JoinHandle<()>>,
+    exited: &(Mutex<bool>, Condvar),
+    timeout: Duration,
+) -> bool {
+    let Some(thread) = handle.as_ref() else {
+        return true;
+    };
+    let deadline = Instant::now().checked_add(timeout);
+    while !thread.is_finished() {
+        let (lock, cvar) = exited;
+        let Ok(done) = lock.lock() else {
+            break;
+        };
+        if *done || thread.is_finished() {
+            break;
+        }
+        let Some(remaining) = deadline.and_then(|d| d.checked_duration_since(Instant::now()))
+        else {
+            return false;
+        };
+        let _ = cvar.wait_timeout(done, remaining.min(Duration::from_millis(2)));
+    }
+    if let Some(thread) = handle.take() {
+        let _ = thread.join();
+    }
+    true
 }
 
 /// Run on a recording worker, with a dedicated directory that must not exist.
@@ -290,5 +419,26 @@ mod tests {
             );
             assert!(buf.is_empty());
         }
+    }
+
+    #[test]
+    fn spawn_take_writer_reports_root_failure_and_joins_cleanly() {
+        let (mut control, mut callback) = crate::sample_recording::channel(48_000);
+        let reader = control.start(1, &[], true).unwrap();
+        let mut job = spawn_take_writer(
+            reader,
+            || Err("sample take storage is unavailable".into()),
+            "take-missing-root".into(),
+        )
+        .unwrap();
+        // Drive callback once so the capture can retire cleanly.
+        callback.begin(0);
+        callback.finish(true);
+        assert!(job.shutdown(Duration::from_millis(500)));
+        assert!(matches!(
+            job.try_recv(),
+            Ok(Err(TakeWriteError::Storage(message)))
+                if message == "sample take storage is unavailable"
+        ));
     }
 }

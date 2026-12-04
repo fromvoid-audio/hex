@@ -34,6 +34,13 @@ fn validate_directory(directory: &Path) -> Result<(), PreferencesError> {
     Ok(())
 }
 
+/// Verify off the UI thread that a remembered directory is absolute and readable.
+/// Missing, relative, or inaccessible directories return `None` so file pickers
+/// fall back to their default folder without touching the filesystem on UI threads.
+pub fn usable_project_directory(directory: Option<PathBuf>) -> Option<PathBuf> {
+    directory.filter(|path| path.is_absolute() && std::fs::read_dir(path).is_ok())
+}
+
 /// Load the exact native folder spelling. Missing preferences have no override.
 /// Existence/access checks belong to the picker worker, not this bounded codec.
 pub fn load_project_directory(path: &Path) -> Result<Option<PathBuf>, PreferencesError> {
@@ -146,5 +153,27 @@ mod tests {
             folder.as_os_str().as_bytes()
         );
         assert!(!folder.exists());
+    }
+
+    #[test]
+    fn usable_project_directory_accepts_only_existing_readable_absolute_directories() {
+        let owned = TestDirectory::new("hex-project-directory-usable");
+        let existing = owned.0.join("Projects");
+        std::fs::create_dir(&existing).unwrap();
+        let file = owned.0.join("not-a-dir.txt");
+        std::fs::write(&file, b"bytes").unwrap();
+        let missing = owned.0.join("Missing");
+
+        assert_eq!(usable_project_directory(None), None);
+        assert_eq!(
+            usable_project_directory(Some(PathBuf::from("relative/path"))),
+            None
+        );
+        assert_eq!(usable_project_directory(Some(missing)), None);
+        assert_eq!(usable_project_directory(Some(file)), None);
+        assert_eq!(
+            usable_project_directory(Some(existing.clone())),
+            Some(existing)
+        );
     }
 }

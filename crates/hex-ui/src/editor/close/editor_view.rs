@@ -405,6 +405,8 @@ impl EditorView {
             self.stop();
             if quit {
                 self.shutdown_service_for_quit(cx);
+            } else {
+                let _ = self.shutdown_editor_workers(QUIT_SHUTDOWN_BOUND);
             }
             window.remove_window();
             if quit {
@@ -413,11 +415,54 @@ impl EditorView {
         }
     }
 
-    /// Join the session and export workers within [`QUIT_SHUTDOWN_BOUND`]
-    /// before a confirmed quit. A timeout is logged and quitting continues;
-    /// the workers stay signalled.
+    /// Stop and join editor-held `hex-audio` and `hex-session` auxiliary workers
+    /// (rolling history, take writers, audio input setup, waveform overrange)
+    /// within `timeout`.
+    pub(in crate::editor) fn shutdown_editor_workers(&mut self, timeout: Duration) -> bool {
+        let deadline = std::time::Instant::now().checked_add(timeout);
+        let remaining = || {
+            deadline
+                .and_then(|d| d.checked_duration_since(std::time::Instant::now()))
+                .unwrap_or(Duration::ZERO)
+        };
+        if let Some(audio) = self.audio.as_mut() {
+            audio.control.stop_rolling_recording();
+            audio.control.stop_sample_recording();
+        }
+        let mut ok = true;
+        ok &= self.device_panel.sample_recorder.shutdown(remaining());
+        ok &= self.audio_recorder.shutdown(remaining());
+        ok &= self
+            .timeline_caches
+            .waveform_geometry_cache
+            .shutdown_overrange(remaining());
+        ok &= self
+            .audio_detail
+            .waveform_geometry_cache
+            .shutdown_overrange(remaining());
+        ok
+    }
+
+    /// Join the auxiliary audio/waveform workers and the session/export workers
+    /// within [`QUIT_SHUTDOWN_BOUND`] before a confirmed quit. A timeout is logged
+    /// and quitting continues; the workers stay signalled.
     pub(in crate::editor) fn shutdown_service_for_quit(&mut self, cx: &mut Context<Self>) {
-        if let Err(error) = self.service.shutdown(QUIT_SHUTDOWN_BOUND) {
+        let deadline = std::time::Instant::now().checked_add(QUIT_SHUTDOWN_BOUND);
+        let remaining = || {
+            deadline
+                .and_then(|d| d.checked_duration_since(std::time::Instant::now()))
+                .unwrap_or(Duration::ZERO)
+        };
+        if !self.shutdown_editor_workers(remaining()) {
+            let error = "editor background workers did not stop within quit timeout";
+            eprintln!("hex: {error}");
+            if let Some(unavailable) =
+                crate::diagnostics::record_state(cx, "quit shutdown incomplete", Some(error))
+            {
+                eprintln!("{unavailable}");
+            }
+        }
+        if let Err(error) = self.service.shutdown(remaining()) {
             let error = error.to_string();
             eprintln!("hex: {error}");
             if let Some(unavailable) =
@@ -513,6 +558,8 @@ impl EditorView {
                         view.stop();
                         if quit {
                             view.shutdown_service_for_quit(cx);
+                        } else {
+                            let _ = view.shutdown_editor_workers(QUIT_SHUTDOWN_BOUND);
                         }
                     } else {
                         view.release_automation_close(cx);

@@ -6,17 +6,15 @@ use super::{EditorView, waveform::toggle_button_with_style};
 use crate::theme;
 use gpui::{Context, Div, Stateful, div, prelude::*, px, rgb};
 use hex_audio::{
-    rolling_recorder::{self, RollingHistory, RollingSource},
-    sample_recording::{self, End, OutputCaptureId, Phase, Source, Take},
+    rolling_recorder::{RollingKeepJob, RollingSource, RollingWorker, RollingWriteError},
+    sample_recording::{
+        End, OutputCaptureId, Phase, Source, Take, TakeWriteError, TakeWriteJob, spawn_take_writer,
+    },
 };
 use std::{
-    path::{Path, PathBuf},
-    sync::{
-        Arc, Condvar, Mutex,
-        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
-        mpsc::{self, Receiver, TryRecvError},
-    },
-    time::{SystemTime, UNIX_EPOCH},
+    path::Path,
+    sync::mpsc::TryRecvError,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 mod beat_guides;
@@ -53,63 +51,25 @@ impl Arm {
 
 struct RollingCollector {
     output: u64,
-    generation: u64,
-    source: RollingSource,
-    sample_rate: u32,
-    history: Arc<Mutex<RollingHistory>>,
-    buffered_frames: Arc<AtomicUsize>,
-    epoch: u64,
-    buffered_epoch: Arc<AtomicU64>,
-    stop: Arc<AtomicBool>,
-    wake: Arc<(Mutex<bool>, Condvar)>,
+    worker: RollingWorker,
 }
 
 impl RollingCollector {
     fn buffered_seconds(&self) -> f64 {
-        if self.sample_rate == 0 {
-            0.0
-        } else {
-            self.current_frames() as f64 / f64::from(self.sample_rate)
-        }
+        self.worker.buffered_seconds()
     }
 
     fn current_frames(&self) -> usize {
-        if self.buffered_epoch.load(Ordering::Acquire) == self.epoch {
-            self.buffered_frames.load(Ordering::Acquire)
-        } else {
-            0
-        }
+        self.worker.current_frames()
     }
 
     fn switched(&mut self, generation: u64, source: RollingSource, epoch: u64) {
-        self.generation = generation;
-        self.source = source;
-        self.epoch = epoch;
-        self.notify_worker(false);
-    }
-
-    fn notify_worker(&self, stopping: bool) {
-        let (lock, cvar) = &*self.wake;
-        if let Ok(mut state) = lock.lock() {
-            if stopping {
-                *state = true;
-            }
-            cvar.notify_all();
-        }
-    }
-}
-
-impl Drop for RollingCollector {
-    fn drop(&mut self) {
-        // Wake the sleeping drain thread immediately via condvar and detach
-        // teardown so dropping on the GPUI UI thread never blocks on join().
-        self.stop.store(true, Ordering::Release);
-        self.notify_worker(true);
+        self.worker.switched(generation, source, epoch);
     }
 }
 
 struct KeepJob {
-    result: Receiver<Result<Take, String>>,
+    worker: RollingKeepJob,
     name: String,
 }
 
@@ -134,10 +94,33 @@ impl Recorder {
     pub(super) fn is_armed(&self, generation: u64, arm: Arm) -> bool {
         self.generation == Some(generation) && self.armed.contains(&arm)
     }
+
+    /// Join active sample-take, rolling-history, and keep-WAV workers within `timeout`.
+    /// Callers must first stop the paired audio output sample/rolling capture controls.
+    pub(super) fn shutdown(&mut self, timeout: Duration) -> bool {
+        let deadline = Instant::now().checked_add(timeout);
+        let remaining = || {
+            deadline
+                .and_then(|d| d.checked_duration_since(Instant::now()))
+                .unwrap_or(Duration::ZERO)
+        };
+        let mut ok = true;
+        if let Some(mut collector) = self.rolling.take() {
+            ok &= collector.worker.shutdown(remaining());
+        }
+        if let Some(mut keep) = self.keep_job.take() {
+            ok &= keep.worker.shutdown(remaining());
+        }
+        if let Some(mut job) = self.job.take() {
+            ok &= job.worker.shutdown(remaining());
+        }
+        self.phase = None;
+        ok
+    }
 }
 
 struct Job {
-    result: Receiver<Result<sample_recording::Takes, String>>,
+    worker: TakeWriteJob,
     names: Vec<(Source, String)>,
     output: u64,
 }
@@ -315,20 +298,14 @@ impl EditorView {
             .control
             .start_sample_recording(self.project_generation, &outputs, main)
             .map_err(|e| e.to_string())?;
-        let (complete, result) = mpsc::sync_channel(1);
-        std::thread::Builder::new()
-            .name("hex-sample-takes".into())
-            .spawn(move || {
-                let result = write_sample_take(
-                    hex_session::service::sample_take_root(document.as_deref()),
-                    &name,
-                    |directory| sample_recording::write_takes(reader, directory),
-                );
-                let _ = complete.send(result);
-            })
-            .map_err(|e| e.to_string())?;
+        let worker = spawn_take_writer(
+            reader,
+            move || hex_session::service::sample_take_root(document.as_deref()),
+            name,
+        )
+        .map_err(|e| e.to_string())?;
         Ok(Job {
-            result,
+            worker,
             names,
             output,
         })
@@ -381,63 +358,12 @@ impl EditorView {
                 .sample_recorder
                 .rolling_source
                 .unwrap_or(RollingSource::Main);
-            if let Ok(mut reader) = audio.control.start_rolling_recording(generation, source) {
-                let rate = reader.sample_rate();
-                if let Ok(history) =
-                    RollingHistory::new(rate, rolling_recorder::ROLLING_WINDOW_SECONDS)
-                {
-                    let history = Arc::new(Mutex::new(history));
-                    let buffered_frames = Arc::new(AtomicUsize::new(0));
-                    let epoch = reader.initial_epoch();
-                    let buffered_epoch = Arc::new(AtomicU64::new(0));
-                    let stop = Arc::new(AtomicBool::new(false));
-                    let wake = Arc::new((Mutex::new(false), Condvar::new()));
-                    let thread_history = Arc::clone(&history);
-                    let thread_buffered = Arc::clone(&buffered_frames);
-                    let thread_epoch = Arc::clone(&buffered_epoch);
-                    let thread_stop = Arc::clone(&stop);
-                    let thread_wake = Arc::clone(&wake);
-                    if std::thread::Builder::new()
-                        .name("hex-rolling-audio".into())
-                        .spawn(move || {
-                            while !thread_stop.load(Ordering::Acquire) {
-                                if let Ok(mut guard) = thread_history.lock() {
-                                    // History resets on the first packet of each epoch.
-                                    guard.drain(&mut reader);
-                                    thread_buffered
-                                        .store(guard.buffered_frames(), Ordering::Release);
-                                    thread_epoch.store(guard.epoch(), Ordering::Release);
-                                }
-                                if reader.is_disconnected() || thread_stop.load(Ordering::Acquire) {
-                                    break;
-                                }
-                                let (lock, cvar) = &*thread_wake;
-                                if let Ok(stopped) = lock.lock()
-                                    && !*stopped
-                                {
-                                    let _ = cvar.wait_timeout(stopped, reader.poll_interval());
-                                }
-                            }
-                        })
-                        .is_ok()
-                    {
-                        self.device_panel.sample_recorder.rolling = Some(RollingCollector {
-                            output,
-                            generation,
-                            source,
-                            sample_rate: rate,
-                            history,
-                            buffered_frames,
-                            epoch,
-                            buffered_epoch,
-                            stop,
-                            wake,
-                        });
-                        self.device_panel.sample_recorder.rolling_source = Some(source);
-                        changed = true;
-                    } else {
-                        audio.control.stop_rolling_recording();
-                    }
+            if let Ok(reader) = audio.control.start_rolling_recording(generation, source) {
+                if let Ok(worker) = RollingWorker::start(reader, generation, source) {
+                    self.device_panel.sample_recorder.rolling =
+                        Some(RollingCollector { output, worker });
+                    self.device_panel.sample_recorder.rolling_source = Some(source);
+                    changed = true;
                 } else {
                     audio.control.stop_rolling_recording();
                 }
@@ -463,9 +389,10 @@ impl EditorView {
             _ => RollingSource::Main,
         };
         if let Some(collector) = self.device_panel.sample_recorder.rolling.as_mut()
-            && (collector.generation != generation || collector.source != desired_source)
+            && (collector.worker.generation() != generation
+                || collector.worker.source() != desired_source)
         {
-            let next_source = if collector.generation != generation {
+            let next_source = if collector.worker.generation() != generation {
                 RollingSource::Main
             } else {
                 desired_source
@@ -537,20 +464,20 @@ impl EditorView {
                 Some("rolling audio recorder is waiting for active audio output".into());
             return;
         };
-        if collector.generation != self.project_generation || collector.current_frames() == 0 {
+        if collector.worker.generation() != self.project_generation
+            || collector.current_frames() == 0
+        {
             self.device_panel.sample_recorder.visible = true;
             self.device_panel.sample_recorder.error = Some("rolling audio buffer is empty".into());
             return;
         }
-        let label = match collector.source {
+        let label = match collector.worker.source() {
             RollingSource::Main => "rolling · main".to_owned(),
             RollingSource::Track(id) => self.sample_source_name(Source::Track(id)).map_or_else(
                 || format!("rolling · track {id}"),
                 |name| format!("rolling · {name}"),
             ),
         };
-        let epoch = collector.epoch;
-        let history = Arc::clone(&collector.history);
         let document = self
             .state
             .as_ref()
@@ -559,39 +486,15 @@ impl EditorView {
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_nanos());
         let dir_name = format!("rolling-{stamp}-{}", std::process::id());
-        let (tx, rx) = mpsc::sync_channel(1);
-        match std::thread::Builder::new()
-            .name("hex-rolling-keep".into())
-            .spawn(move || {
-                let result = (|| {
-                    // Snapshot on the background worker so the GPUI UI thread
-                    // never locks `history` or copies 23-92 MB of PCM.
-                    let snapshot = {
-                        let history = history
-                            .lock()
-                            .map_err(|_| "rolling audio buffer is unavailable".to_owned())?;
-                        if history.epoch() != epoch {
-                            return Err("rolling audio source changed before keep".into());
-                        }
-                        history.try_snapshot().map_err(|error| error.to_string())?
-                    };
-                    if snapshot.frames.is_empty() {
-                        return Err("rolling audio buffer is empty".into());
-                    }
-                    let root = hex_session::service::sample_take_root(document.as_deref())?;
-                    std::fs::create_dir_all(&root).map_err(|e| e.to_string())?;
-                    let dir = root.join(&dir_name);
-                    snapshot
-                        .write_wav(&dir)
-                        .map_err(|e| take_write_error(&dir, &e))
-                })();
-                let _ = tx.send(result);
-            }) {
-            Ok(_) => {
+        match collector.worker.spawn_keep(
+            move || hex_session::service::sample_take_root(document.as_deref()),
+            dir_name,
+        ) {
+            Ok(worker) => {
                 self.device_panel.sample_recorder.visible = true;
                 self.device_panel.sample_recorder.error = None;
                 self.device_panel.sample_recorder.keep_job = Some(KeepJob {
-                    result: rx,
+                    worker,
                     name: label,
                 });
             }
@@ -602,11 +505,15 @@ impl EditorView {
     }
 
     fn tick_rolling_keep_job(&mut self) -> bool {
-        let Some(job) = &self.device_panel.sample_recorder.keep_job else {
+        let Some(job) = self.device_panel.sample_recorder.keep_job.as_mut() else {
             return false;
         };
-        let result = match job.result.try_recv() {
-            Ok(result) => result,
+        let result = match job.worker.try_recv() {
+            Ok(Ok(take)) => Ok(take),
+            Ok(Err(RollingWriteError::Message(message))) => Err(message),
+            Ok(Err(RollingWriteError::Io { directory, error })) => {
+                Err(take_write_error(&directory, &error))
+            }
             Err(TryRecvError::Disconnected) => Err("rolling audio writer exited".into()),
             Err(TryRecvError::Empty) => return false,
         };
@@ -653,7 +560,7 @@ impl EditorView {
             .sample_recorder
             .rolling
             .as_ref()
-            .filter(|collector| collector.generation == self.project_generation)
+            .filter(|collector| collector.worker.generation() == self.project_generation)
             .map(RollingCollector::buffered_seconds)
             .unwrap_or(0.0);
         format!("60s ram: {source_text} ({secs:.1}s)")
@@ -664,18 +571,35 @@ impl EditorView {
         let rolling_changed = self.sync_rolling_recorder();
         let keep_changed = self.tick_rolling_keep_job();
         let preview_changed = self.tick_take_preview();
-        let Some(job) = &self.device_panel.sample_recorder.job else {
+        let Some(job_output) = self
+            .device_panel
+            .sample_recorder
+            .job
+            .as_ref()
+            .map(|job| job.output)
+        else {
             return arms_changed || rolling_changed || keep_changed || preview_changed;
         };
         let phase = self
             .audio
             .as_ref()
-            .filter(|audio| audio.control.output_identity() == Some(job.output))
+            .filter(|audio| audio.control.output_identity() == Some(job_output))
             .and_then(|audio| audio.control.sample_recording_phase())
             .unwrap_or(Phase::Finishing);
         let phase_changed = self.device_panel.sample_recorder.phase.replace(phase) != Some(phase);
-        let result = match job.result.try_recv() {
-            Ok(result) => result,
+        let Some(job) = self.device_panel.sample_recorder.job.as_mut() else {
+            return arms_changed
+                || rolling_changed
+                || keep_changed
+                || phase_changed
+                || preview_changed;
+        };
+        let result = match job.worker.try_recv() {
+            Ok(Ok(batch)) => Ok(batch),
+            Ok(Err(TakeWriteError::Storage(message))) => Err(message),
+            Ok(Err(TakeWriteError::Io { directory, error })) => {
+                Err(take_write_error(&directory, &error))
+            }
             Err(TryRecvError::Disconnected) => Err("sample take writer exited".into()),
             Err(TryRecvError::Empty) => {
                 return arms_changed
@@ -878,17 +802,6 @@ impl EditorView {
     }
 }
 
-fn write_sample_take(
-    root: Result<PathBuf, String>,
-    name: &str,
-    write: impl FnOnce(&Path) -> std::io::Result<sample_recording::Takes>,
-) -> Result<sample_recording::Takes, String> {
-    let root = root?;
-    std::fs::create_dir_all(&root).map_err(|error| error.to_string())?;
-    let directory = root.join(name);
-    write(&directory).map_err(|error| take_write_error(&directory, &error))
-}
-
 fn take_write_error(directory: &Path, error: &std::io::Error) -> String {
     format!(
         "{error} · check {} for recoverable take files",
@@ -914,7 +827,18 @@ mod tests {
     use super::*;
     use crate::editor::clip_drag_ui_test::{audio_project, editor_window};
     use gpui::{Modifiers, TestAppContext, VisualTestContext};
-    use std::time::Duration;
+    use hex_audio::{
+        rolling_recorder::RollingHistory,
+        sample_recording::{self, write_take_in_root},
+    };
+    use std::{
+        sync::{
+            Arc, Condvar, Mutex,
+            atomic::{AtomicBool, Ordering},
+            mpsc,
+        },
+        time::Duration,
+    };
 
     #[gpui::test]
     fn failed_take_reports_the_case_sensitive_recovery_location(cx: &mut TestAppContext) {
@@ -924,7 +848,7 @@ mod tests {
         let _cleanup = crate::test_temp::TestTempDir::uncreated("Hex-Recovery");
         let root = _cleanup.path().to_path_buf();
         let directory = root.join("Take-ABC");
-        let result = write_sample_take(Ok(root.clone()), "Take-ABC", |path| {
+        let result = write_take_in_root(Ok(root.clone()), "Take-ABC", |path| {
             std::fs::create_dir(path)?;
             std::fs::write(path.join("Partial.WAV"), b"recoverable bytes")?;
             Err(std::io::Error::other("No Space Left"))
@@ -933,7 +857,7 @@ mod tests {
         sender.send(result).unwrap();
         editor.update(&mut visual, |view, _| {
             view.device_panel.sample_recorder.job = Some(Job {
-                result: receiver,
+                worker: TakeWriteJob::from_test_receiver(receiver),
                 names: Vec::new(),
                 output: 0,
             });
@@ -949,7 +873,7 @@ mod tests {
         });
         let (sender, receiver) = mpsc::sync_channel(1);
         sender
-            .send(write_sample_take(
+            .send(write_take_in_root(
                 Err("sample take storage is unavailable".into()),
                 "Take-ABC",
                 |_| panic!("writer must not run without a root"),
@@ -957,7 +881,7 @@ mod tests {
             .unwrap();
         editor.update(&mut visual, |view, _| {
             view.device_panel.sample_recorder.job = Some(Job {
-                result: receiver,
+                worker: TakeWriteJob::from_test_receiver(receiver),
                 names: Vec::new(),
                 output: 0,
             });
@@ -983,7 +907,7 @@ mod tests {
             .unwrap();
         editor.update(&mut visual, |view, _| {
             view.device_panel.sample_recorder.job = Some(Job {
-                result: receiver,
+                worker: TakeWriteJob::from_test_receiver(receiver),
                 names: vec![(Source::Main, "main".into())],
                 output: 0,
             });
@@ -1003,7 +927,7 @@ mod tests {
         drop(sender);
         editor.update(&mut visual, |view, _| {
             view.device_panel.sample_recorder.job = Some(Job {
-                result: receiver,
+                worker: TakeWriteJob::from_test_receiver(receiver),
                 names: Vec::new(),
                 output: 0,
             });
@@ -1149,21 +1073,22 @@ mod tests {
         editor.update(&mut visual, |view, cx| {
             view.device_panel.sample_recorder.rolling = Some(RollingCollector {
                 output: 99,
-                generation: view.project_generation,
-                source: RollingSource::Main,
-                sample_rate: 48_000,
-                history: Arc::clone(&shared_history),
-                buffered_frames: Arc::new(AtomicUsize::new(128)),
-                epoch: 0,
-                buffered_epoch: Arc::new(AtomicU64::new(0)),
-                stop: Arc::new(AtomicBool::new(true)),
-                wake: Arc::new((Mutex::new(true), Condvar::new())),
+                worker: RollingWorker::from_test_parts(
+                    view.project_generation,
+                    RollingSource::Main,
+                    48_000,
+                    Arc::clone(&shared_history),
+                    128,
+                    0,
+                    Arc::new(AtomicBool::new(true)),
+                    Arc::new((Mutex::new(true), Condvar::new())),
+                ),
             });
             cx.notify();
         });
         editor.update(&mut visual, |view, _| {
             let collector = view.device_panel.sample_recorder.rolling.as_mut().unwrap();
-            collector.epoch = 1;
+            collector.worker.set_epoch_for_test(1);
             assert_eq!(collector.buffered_seconds(), 0.0);
             view.keep_rolling_capture();
             assert!(view.device_panel.sample_recorder.keep_job.is_none());
@@ -1172,7 +1097,8 @@ mod tests {
                 .rolling
                 .as_mut()
                 .unwrap()
-                .epoch = 0;
+                .worker
+                .set_epoch_for_test(0);
         });
         visual.simulate_keystrokes("cmd-shift-k");
         visual.run_until_parked();
@@ -1245,15 +1171,16 @@ mod tests {
         editor.update(&mut visual, |view, _| {
             view.device_panel.sample_recorder.rolling = Some(RollingCollector {
                 output: 101,
-                generation: view.project_generation,
-                source: RollingSource::Main,
-                sample_rate: 48_000,
-                history: Arc::clone(&shared_history),
-                buffered_frames: Arc::new(AtomicUsize::new(4800)),
-                epoch: 0,
-                buffered_epoch: Arc::new(AtomicU64::new(0)),
-                stop,
-                wake,
+                worker: RollingWorker::from_test_parts(
+                    view.project_generation,
+                    RollingSource::Main,
+                    48_000,
+                    Arc::clone(&shared_history),
+                    4800,
+                    0,
+                    stop,
+                    wake,
+                ),
             });
         });
 
