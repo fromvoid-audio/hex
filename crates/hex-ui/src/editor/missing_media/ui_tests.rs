@@ -114,6 +114,24 @@ fn moved_media_shows_panel_instead_of_failing_and_opens_with_relink(cx: &mut Tes
         let fit = missing_media::check_candidate(&media, &moved);
         apply_locate(&mut panel.rows, 0, moved.clone(), fit, Vec::new());
         let cancel = Arc::clone(&panel.catalog_lookup.cancel);
+        for _ in 0..crate::editor::UI_REQUEST_CAPACITY {
+            view.pending_requests.push_back(Request::Undo);
+        }
+        view.missing_media_open(cx);
+        assert!(
+            view.error
+                .as_ref()
+                .is_some_and(|error| error.contains("queue full"))
+        );
+        let panel = view
+            .settings
+            .missing_media
+            .as_ref()
+            .expect("refused open lost the located file");
+        assert!(panel.resolved().values().eq([&moved]));
+        assert!(view.persistence.opening_project && !cancel.load(Ordering::Acquire));
+        assert_eq!(view.project_generation, generation);
+        view.pending_requests.clear();
         view.missing_media_open(cx);
         assert!(
             cancel.load(Ordering::Acquire),
@@ -334,6 +352,21 @@ fn missing_media_can_open_offline_and_shows_the_missing_count(cx: &mut TestAppCo
     assert!(visual.debug_bounds("missing-media-indicator").is_none());
 
     editor.update(&mut visual, |view, cx| {
+        view.choose_project(song.clone(), DocumentAudioMode::Resident);
+        cx.notify();
+    });
+    pump(&editor, &mut visual);
+    editor.update(&mut visual, |view, cx| {
+        let panel = view.settings.missing_media.as_mut().unwrap();
+        panel.revision += 1;
+        view.missing_media_open_with(true, cx);
+        assert!(view.settings.missing_media.is_none() && !view.persistence.opening_project);
+        assert_eq!(view.project_generation, generation);
+        assert!(
+            view.error
+                .as_ref()
+                .is_some_and(|e| e.contains("project changed"))
+        );
         view.choose_project(song.clone(), DocumentAudioMode::Resident);
         cx.notify();
     });

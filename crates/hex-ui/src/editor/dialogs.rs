@@ -304,11 +304,11 @@ impl EditorView {
         });
     }
 
-    pub(super) fn begin_open_request(&mut self, request: Request) {
+    pub(super) fn begin_open_request(&mut self, request: Request) -> bool {
         if self.persistence.project_open.busy() {
             self.error =
                 Some("finish the current project action before replacing the project".into());
-            return;
+            return false;
         }
         let requested_mode = match &request {
             Request::NewWithAudioMode { mode, .. } | Request::OpenWithAudioMode { mode, .. } => {
@@ -319,15 +319,17 @@ impl EditorView {
         self.persistence.pending_open_path = None;
         self.persistence.pending_open_mode = None;
         self.cancel_duplicate_chain();
-        if self.enqueue(request) {
-            self.persistence.requested_audio_mode = requested_mode;
-            self.persistence.opening_project = true;
-            self.audio_pub.pending_audio_commands.clear();
-            self.audio_pub.pending_seek_ticket = None;
-            self.session_grid.pending_session_ticket = None;
-            self.play_intent.clear();
-            self.status = "opening project · editing paused".into();
+        if !self.enqueue(request) {
+            return false;
         }
+        self.persistence.requested_audio_mode = requested_mode;
+        self.persistence.opening_project = true;
+        self.audio_pub.pending_audio_commands.clear();
+        self.audio_pub.pending_seek_ticket = None;
+        self.session_grid.pending_session_ticket = None;
+        self.play_intent.clear();
+        self.status = "opening project · editing paused".into();
+        true
     }
 
     pub(super) fn import_dialog(&mut self, cx: &mut Context<Self>) {
