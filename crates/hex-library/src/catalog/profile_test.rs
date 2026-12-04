@@ -121,6 +121,14 @@ fn cached_order_preserves_legacy_unicode_native_paths_and_stable_ties() {
                 let mut actual = entries.clone();
                 crate::sort_entries(&mut actual, with_path);
                 assert_eq!(actual, expected);
+                if !with_path {
+                    for limit in [0, 1, count / 2, count.saturating_sub(1)] {
+                        let mut partial = entries.clone();
+                        crate::sort_first_entries(&mut partial, limit, false);
+                        let kept = limit.min(count);
+                        assert_eq!(partial[..kept], expected[..kept]);
+                    }
+                }
             }
         }
     }
