@@ -17,7 +17,7 @@ fn captured_resident_audition_uses_the_same_conversion_after_path_removal() {
     )
     .unwrap();
     let sources = PreviewSources::default();
-    let captured = sources.source(&path, &RUNNING).unwrap();
+    let captured = sources.source(&path, 48_000, &RUNNING).unwrap();
     let expected = sources.prepare_playback(&path, 44_100, &RUNNING).unwrap();
     fs::remove_file(path).unwrap();
     let actual = PreviewSources::prepare_resident_playback(&captured, 44_100, &RUNNING).unwrap();
@@ -296,7 +296,7 @@ fn cancellation_after_decode_refuses_waveform_and_preserves_cached_source() {
     fs::write(&path, wav_mono(&[100; 64])).unwrap();
     let sources = PreviewSources::default();
     let cancel = AtomicBool::new(false);
-    let source = sources.source(&path, &cancel).unwrap();
+    let source = sources.source(&path, 48_000, &cancel).unwrap();
     cancel.store(true, Ordering::Relaxed);
     assert!(matches!(
         waveform_from_source(&source, 48_000, &cancel),
@@ -327,7 +327,7 @@ fn a_waiting_job_reuses_the_decode_only_if_the_file_still_matches() {
         };
         recv.recv_timeout(Duration::from_secs(1)).unwrap();
         // Complete the simulated in-flight decode the way `source` does.
-        let (audio, identity) = decode_preview_source(&path, &RUNNING).unwrap();
+        let (audio, identity) = decode_preview_source(&path, 48_000, &RUNNING).unwrap();
         if changed {
             fs::write(&path, wav_mono(&[200; 96])).unwrap();
         }
@@ -435,12 +435,31 @@ fn browser_preview_refuses_excess_source_and_converted_frames() {
         PreviewWindowSource::open(&path, 192_000, &RUNNING),
         Err(PreviewFailure::OutputFrameLimit)
     ));
-    // The unconverted waveform applies the same converted-length refusal.
-    assert!(
-        waveform(&path, 192_000)
-            .unwrap_err()
-            .contains("output frames")
+    let sources = PreviewSources::default();
+    let mut existing = Vec::new();
+    for index in 0..SOURCE_CACHE_ENTRIES {
+        let small = directory.0.join(format!("short-{index}.wav"));
+        fs::write(&small, wav_mono(&[0; 8])).unwrap();
+        sources.prepare_waveform(&small, 48_000, &RUNNING).unwrap();
+        existing.push(small);
+    }
+    assert_eq!(
+        sources
+            .prepare_waveform(&path, 192_000, &RUNNING)
+            .unwrap_err(),
+        PreviewFailure::OutputFrameLimit
     );
+    let loads = decodes(&sources);
+    for small in existing {
+        sources.prepare_waveform(small, 48_000, &RUNNING).unwrap();
+    }
+    assert_eq!(
+        decodes(&sources),
+        loads,
+        "refused waveform evicted cached PCM"
+    );
+    let retry = sources.prepare_waveform(&path, 8_000, &RUNNING).unwrap();
+    assert_eq!(retry.playback_frames, source_frames as u64);
 }
 
 #[test]
@@ -524,7 +543,7 @@ fn windowed_wav_refuses_replacement_with_same_length_and_time() {
     let modified = fs::metadata(&path).unwrap().modified().unwrap();
     let mut source = PreviewWindowSource::open(&path, 48_000, &RUNNING).unwrap();
     let cache = PreviewSources::default();
-    let first = cache.source(&path, &RUNNING).unwrap();
+    let first = cache.source(&path, 48_000, &RUNNING).unwrap();
     fs::rename(&path, directory.0.join("original.wav")).unwrap();
     fs::write(&path, wav_at(48_000, &[200; 512])).unwrap();
     fs::File::options()
@@ -537,7 +556,7 @@ fn windowed_wav_refuses_replacement_with_same_length_and_time() {
         source.read_window(0, 32, &RUNNING),
         Err(PreviewFailure::SourceChanged)
     );
-    let fresh = cache.source(&path, &RUNNING).unwrap();
+    let fresh = cache.source(&path, 48_000, &RUNNING).unwrap();
     assert_ne!(first.frames()[0], fresh.frames()[0]);
     assert_eq!(decodes(&cache), 2);
 }
