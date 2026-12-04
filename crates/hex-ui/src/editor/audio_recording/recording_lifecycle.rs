@@ -259,8 +259,13 @@ impl EditorView {
             Stage::Idle => {
                 if self.audio_recorder.pending_commit.is_some()
                     && !self.native_automation_recorder.has_deferred_or_busy()
-                    && !self.edit_pending()
+                    && self.worker_requests_pending == 0
+                    && self.pending_requests.is_empty()
+                    && !self.midi_editor.recorder.blocks_edits()
+                    && !self.gain_recorder.blocks_edits()
                     && self.persistence.audio_batch.is_none()
+                    && !self.persistence.opening_project
+                    && !self.persistence.close_prompt_open
                     && self.device_panel.gesture.snapshot().is_none()
                     && let Some(mut pending) = self.audio_recorder.pending_commit.take()
                 {

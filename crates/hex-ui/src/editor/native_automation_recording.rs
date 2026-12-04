@@ -1063,8 +1063,14 @@ impl EditorView {
         let Some(mut touch) = self.native_automation_recorder.touch.take() else {
             if !defer_commit
                 && self.native_automation_recorder.deferred_in_flight.is_none()
-                && !self.edit_pending()
+                && self.worker_requests_pending == 0
+                && self.pending_requests.is_empty()
+                && self.audio_pub.stopped_playback_restore.is_none()
+                && self.audio_pub.recovery.generation().is_none()
+                && !self.persistence.opening_project
+                && !self.persistence.close_prompt_open
                 && self.device_panel.gesture.snapshot().is_none()
+                && !self.gain_recorder.blocks_edits()
                 && let Some(&scope) = self.native_automation_recorder.deferred_scopes.front()
                 && let Some(id) = self.native_automation_recorder.request.checked_add(1)
             {
@@ -1480,13 +1486,26 @@ mod tests {
                 Some(&scope)
             );
 
-            // Once audio capture ends and pending requests clear, CommitDeferred is submitted.
+            // Once audio capture ends and pending requests clear, CommitDeferred is submitted
+            // even while MIDI recording is in Mode::Ready waiting for deferred automation
+            // commits to flush first (must not deadlock on edit_pending()).
             view.audio_recorder
                 .set_test_blocks_edits(audio_track, false);
+            view.midi_editor.recorder.set_test_ready_deferred();
+            assert!(view.midi_editor.recorder.blocks_edits());
+            assert!(!view.midi_editor.recorder.capture_active_on_audio());
             view.worker_requests_pending = 0;
             view.pending_requests.clear();
             assert!(view.tick_native_automation_recording());
-            assert!(view.native_automation_recorder.deferred_in_flight.is_some());
+            assert!(
+                view.native_automation_recorder.deferred_in_flight.is_some(),
+                "CommitDeferred must submit while MIDI take waits in Mode::Ready"
+            );
+            assert!(
+                view.error.is_none(),
+                "CommitDeferred must not be rejected by MIDI take fence: {:?}",
+                view.error
+            );
         });
     }
 }

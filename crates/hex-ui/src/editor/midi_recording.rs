@@ -94,6 +94,11 @@ impl Recorder {
     pub(super) fn set_test_preparing(&mut self) {
         self.mode = Mode::Preparing;
     }
+    #[cfg(all(test, feature = "ui-test-support"))]
+    pub(super) fn set_test_ready_deferred(&mut self) {
+        self.mode = Mode::Ready;
+        self.commit_deferred_for_restore = true;
+    }
     pub(super) fn target_track(&self) -> Option<hex_project::TrackId> {
         self.binding.as_ref().map(|binding| binding.track())
     }
