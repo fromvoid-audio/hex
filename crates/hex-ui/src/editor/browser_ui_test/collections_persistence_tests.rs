@@ -453,43 +453,65 @@ fn drag_dropping_samples_and_devices_onto_collection_adds_displays_and_persists(
 
     let entry_selector: &'static str =
         Box::leak(format!("browser-entry-{kick_index}").into_boxed_str());
-    let drop_on_first = |visual: &mut VisualTestContext, selector: &'static str, reorder: bool| {
-        let start = visual
-            .debug_bounds(selector)
-            .expect("rendered browser row")
-            .center();
-        let target = visual
-            .debug_bounds("browser-collection-0")
-            .unwrap()
-            .center();
-        visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
-        visual.simulate_mouse_move(
-            start + gpui::point(px(12.0), px(0.0)),
-            Some(MouseButton::Left),
-            Modifiers::default(),
-        );
-        visual.simulate_mouse_move(target, Some(MouseButton::Left), Modifiers::default());
-        if reorder {
-            visual.update(|window, cx| {
-                editor.update(cx, |view, cx| {
-                    assert!(view.reorder_browser_collection(0, 1, cx))
+    enum BeforeRelease {
+        Keep,
+        Reorder,
+        Hide,
+    }
+    let drop_on_first =
+        |visual: &mut VisualTestContext, selector: &'static str, change: BeforeRelease| {
+            let start = visual
+                .debug_bounds(selector)
+                .expect("rendered browser row")
+                .center();
+            let target = visual
+                .debug_bounds("browser-collection-0")
+                .unwrap()
+                .center();
+            visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+            visual.simulate_mouse_move(
+                start + gpui::point(px(12.0), px(0.0)),
+                Some(MouseButton::Left),
+                Modifiers::default(),
+            );
+            visual.simulate_mouse_move(target, Some(MouseButton::Left), Modifiers::default());
+            if matches!(change, BeforeRelease::Keep) {
+                visual.simulate_mouse_up(target, MouseButton::Left, Modifiers::default());
+            } else {
+                visual.update(|window, cx| {
+                    editor.update(cx, |view, cx| {
+                        if matches!(change, BeforeRelease::Hide) {
+                            assert!(view.set_browser_collection_enabled(0, false, cx));
+                        } else {
+                            assert!(view.reorder_browser_collection(0, 1, cx));
+                        }
+                    });
+                    window.dispatch_input(
+                        gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                            position: target,
+                            button: MouseButton::Left,
+                            modifiers: Modifiers::default(),
+                            click_count: 1,
+                        }),
+                        cx,
+                    );
                 });
-                window.dispatch_input(
-                    gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
-                        position: target,
-                        button: MouseButton::Left,
-                        modifiers: Modifiers::default(),
-                        click_count: 1,
-                    }),
-                    cx,
-                );
-            });
-        } else {
-            visual.simulate_mouse_up(target, MouseButton::Left, Modifiers::default());
-        }
-        visual.run_until_parked();
-    };
-    drop_on_first(&mut visual, entry_selector, true);
+            }
+            visual.run_until_parked();
+        };
+    drop_on_first(&mut visual, entry_selector, BeforeRelease::Hide);
+    editor.update(&mut visual, |view, cx| {
+        assert_eq!(
+            view.collection_item_counts(0),
+            (0, 0),
+            "sample entered a hidden collection"
+        );
+        assert!(view.browser.active_audio_drag.is_none());
+        assert!(view.set_browser_collection_enabled(0, true, cx));
+        cx.notify();
+    });
+    visual.run_until_parked();
+    drop_on_first(&mut visual, entry_selector, BeforeRelease::Reorder);
     editor.update(&mut visual, |view, cx| {
         assert_eq!(view.browser.layout.collection_name(0), Some("inspiration"));
         assert_eq!(
@@ -503,7 +525,7 @@ fn drag_dropping_samples_and_devices_onto_collection_adds_displays_and_persists(
         cx.notify();
     });
     visual.run_until_parked();
-    drop_on_first(&mut visual, entry_selector, false);
+    drop_on_first(&mut visual, entry_selector, BeforeRelease::Keep);
 
     editor.read_with(&visual, |view, _| {
         assert!(view.browser.active_audio_drag.is_none());
@@ -513,7 +535,7 @@ fn drag_dropping_samples_and_devices_onto_collection_adds_displays_and_persists(
 
     // Dropping the same sample again is idempotent.
     let retained = editor.read_with(&visual, |view, _| view.sample_catalog_snapshot().0);
-    drop_on_first(&mut visual, entry_selector, false);
+    drop_on_first(&mut visual, entry_selector, BeforeRelease::Keep);
     editor.read_with(&visual, |view, _| {
         assert_eq!(view.collection_item_counts(0), (1, 0));
         assert_eq!(view.status.as_str(), "already in favorites");
@@ -561,7 +583,7 @@ fn drag_dropping_samples_and_devices_onto_collection_adds_displays_and_persists(
         )
         .into_boxed_str(),
     );
-    drop_on_first(&mut visual, device_selector, true);
+    drop_on_first(&mut visual, device_selector, BeforeRelease::Reorder);
     editor.update(&mut visual, |view, cx| {
         assert_eq!(
             view.collection_item_counts(0),
@@ -574,7 +596,7 @@ fn drag_dropping_samples_and_devices_onto_collection_adds_displays_and_persists(
         cx.notify();
     });
     visual.run_until_parked();
-    drop_on_first(&mut visual, device_selector, false);
+    drop_on_first(&mut visual, device_selector, BeforeRelease::Keep);
 
     editor.read_with(&visual, |view, _| {
         assert!(view.device_panel.active_native_drag.is_none());
@@ -729,6 +751,38 @@ fn collections_edit_mode_caps_at_eight_toggles_visibility_and_persists(cx: &mut 
     let mut visual = VisualTestContext::from_window(handle, cx);
     settle_browser_window(&editor, &mut visual);
 
+    let press_replaced_row = |visual: &mut VisualTestContext, selector: &'static str| {
+        let position = visual.debug_bounds(selector).unwrap().center();
+        visual.update(|window, cx| {
+            let expected = editor.update(cx, |view, cx| {
+                assert!(view.reorder_browser_collection(0, 1, cx));
+                view.browser.section.clone()
+            });
+            window.dispatch_input(
+                gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                    position,
+                    button: MouseButton::Left,
+                    modifiers: Modifiers::default(),
+                    click_count: 1,
+                    first_mouse: false,
+                }),
+                cx,
+            );
+            editor.update(cx, |view, cx| {
+                assert_eq!(view.browser.section, expected, "stale press changed source");
+                assert!(
+                    view.browser.layout.collections[0].enabled,
+                    "stale press hid replacement"
+                );
+                assert!(view.reorder_browser_collection(1, 0, cx));
+                cx.notify();
+            });
+        });
+        visual.simulate_mouse_up(position, MouseButton::Left, Modifiers::default());
+        visual.run_until_parked();
+    };
+    press_replaced_row(&mut visual, "browser-collection-0");
+
     // Select collection 0 (`favorites`) so we verify disabling the active collection reconciles cleanly.
     let fav_row = visual.debug_bounds("browser-collection-0").unwrap();
     visual.simulate_mouse_down(fav_row.center(), MouseButton::Left, Modifiers::default());
@@ -758,6 +812,8 @@ fn collections_edit_mode_caps_at_eight_toggles_visibility_and_persists(cx: &mut 
         );
     }
     assert!(visual.debug_bounds("browser-collection-preset-5").is_none());
+
+    press_replaced_row(&mut visual, "browser-collection-toggle-0");
 
     // 2. Enable preset slot 0, then click its name in edit mode to rename it to "drums".
     let preset_0 = visual.debug_bounds("browser-collection-preset-0").unwrap();

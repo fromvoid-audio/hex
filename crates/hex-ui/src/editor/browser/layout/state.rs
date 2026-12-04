@@ -366,6 +366,13 @@ impl BrowserLayout {
     pub(in crate::editor::browser) fn collection_name(&self, index: usize) -> Option<&str> {
         self.collections.get(index).map(|item| item.name.as_ref())
     }
+
+    pub(super) fn collection_row_active(&self, target: &CollectionTarget) -> bool {
+        !self.collections_editing
+            && self
+                .collection_at_target(target)
+                .is_some_and(|item| item.enabled)
+    }
     pub(in crate::editor::browser) fn section_icon_id(&self, index: usize) -> Option<&str> {
         self.section_icon_ids.get(index)?.as_deref()
     }
