@@ -578,6 +578,8 @@ impl NativeAudioSink {
                 ResidentPublicationPolicy::RestorePluginState => rebind_policy
                     .unwrap_or(hex_audio::prepared::PublicationPolicy::InstallFreshRuntime),
                 ResidentPublicationPolicy::ReplaceDocument { .. } => {
+                    self.plugins
+                        .cancel_restore_for_document_replacement(Some(control));
                     hex_audio::prepared::PublicationPolicy::InstallFreshRuntime
                 }
                 ResidentPublicationPolicy::FreshIfUnchanged(expected)

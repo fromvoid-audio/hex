@@ -28,7 +28,20 @@ pub(super) fn add_event_elements(
     let event_source = prepared.and_then(|view| view.event_source.as_ref());
     let live_amplitude =
         frame.placement.is_none() && frame.operation.is_none_or(is_event_amplitude_edit);
-    let frame_source = if live_amplitude {
+    let original_exact = source.is_some_and(|w| w.bounded_samples(0..1, 1).is_some());
+    let prepared_exact =
+        prepared.is_some_and(|view| view.waveform.bounded_samples(0..1, 1).is_some());
+    let frame_source = if should_project_frame_source(
+        frame.placement.is_some(),
+        frame.operation,
+        frame.clip.audio_edit().is_some(),
+        frame.events.sources.is_empty(),
+        frame.clip.has_retained_audio_roots(),
+        original_exact,
+        prepared.is_some(),
+        prepared_exact,
+        event_source.is_some(),
+    ) {
         waveform_frame::Projection::for_display(
             &frame.state.project,
             frame.clip,
@@ -408,4 +421,119 @@ pub(super) fn add_event_elements(
         body = body.child(element);
     }
     Some(body)
+}
+
+#[allow(clippy::too_many_arguments, clippy::fn_params_excessive_bools)]
+fn should_project_frame_source(
+    has_placement: bool,
+    operation: Option<&AudioEventEdit>,
+    has_audio_edit: bool,
+    single_source: bool,
+    has_retained_roots: bool,
+    original_exact: bool,
+    has_prepared: bool,
+    prepared_exact: bool,
+    has_event_source: bool,
+) -> bool {
+    if has_placement {
+        return false;
+    }
+    // Streamed uniform-gain/mute clips have `audio_edit().is_some()` and
+    // `prepared == None`; their fallback `WaveformMapping::Clip` returns empty
+    // ranges. Project non-placement pending edits (such as Delete) directly
+    // through `waveform_frame` so surviving events stay visible until commit.
+    if !has_prepared && has_audio_edit && single_source {
+        return true;
+    }
+    let live_amplitude = operation.is_none_or(is_event_amplitude_edit);
+    if !live_amplitude {
+        return false;
+    }
+    // Once exact derived PCM is prepared for a peak-only file-backed clip, keep
+    // canonical and non-fade-edit views on exact PCM instead of snapping to
+    // coarse peak-only file bins.
+    let prefer_prepared_pcm = !original_exact
+        && prepared_exact
+        && !has_event_source
+        && !has_retained_roots
+        && !matches!(operation, Some(AudioEventEdit::SetFade { .. }));
+    !prefer_prepared_pcm
+}
+
+#[cfg(all(test, not(feature = "ui-test-support")))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn event_waveform_projection_avoids_blank_pending_delete_and_coarse_downgrade() {
+        let delete = AudioEventEdit::Delete { start: 10, end: 20 };
+        let gain = AudioEventEdit::SetGain {
+            event: 1,
+            gain: hex_project::ClipGain::UNITY,
+        };
+        let fade = AudioEventEdit::SetFade {
+            event: 1,
+            fade: None,
+        };
+
+        // Streamed uniform-gain clip (`has_audio_edit = true`, `has_prepared = false`):
+        // pending Delete must project through `waveform_frame` rather than falling
+        // into the empty `WaveformMapping::Clip` path.
+        assert!(should_project_frame_source(
+            false,
+            Some(&delete),
+            true,
+            true,
+            false,
+            false,
+            false,
+            false,
+            false,
+        ));
+
+        // Once exact derived PCM is prepared for a peak-only source, canonical,
+        // pending Delete, and SetGain views keep exact prepared PCM while
+        // SetFade still projects over the original unfaded peaks.
+        assert!(!should_project_frame_source(
+            false, None, true, true, false, false, true, true, false,
+        ));
+        assert!(!should_project_frame_source(
+            false,
+            Some(&delete),
+            true,
+            true,
+            false,
+            false,
+            true,
+            true,
+            false,
+        ));
+        assert!(!should_project_frame_source(
+            false,
+            Some(&gain),
+            true,
+            true,
+            false,
+            false,
+            true,
+            true,
+            false,
+        ));
+        assert!(should_project_frame_source(
+            false,
+            Some(&fade),
+            true,
+            true,
+            false,
+            false,
+            true,
+            true,
+            false,
+        ));
+
+        // Resident exact-PCM original preserves frame projection for canonical/amplitude.
+        assert!(should_project_frame_source(
+            false, None, true, true, false, true, true, true, false,
+        ));
+    }
 }

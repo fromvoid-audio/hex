@@ -124,6 +124,18 @@ impl Projection {
             )
         } else {
             let waveform = original?;
+            let original_exact = waveform.bounded_samples(0..1, 1).is_some();
+            // When `original` is a coarse peak-only file summary and an exact
+            // derived PCM `prepared` waveform already exists with no live
+            // preview overrides, defer to `prepared` so zoomed views and
+            // deleted event edges keep sample-accurate geometry.
+            if !original_exact
+                && fade.is_none()
+                && events.is_none()
+                && prepared.is_some_and(|view| view.waveform.bounded_samples(0..1, 1).is_some())
+            {
+                return None;
+            }
             (
                 waveform,
                 Self::new(project, clip, waveform, fade, events, gain)?,
@@ -740,5 +752,77 @@ mod tests {
         )
         .unwrap();
         assert_eq!(peaks, ZERO);
+
+        // Once an audio-event deletion materializes exact derived PCM in
+        // `prepared`, canonical display defers to `prepared` instead of
+        // downgrading to coarse peak-only `original`, while live overrides
+        // (such as pending deletion before `prepared` exists) still project.
+        model
+            .execute(Command::EditAudioEvents {
+                clip,
+                operation: AudioEventEdit::SetActive {
+                    events: vec![1],
+                    active: true,
+                },
+            })
+            .unwrap();
+        let pending_delete = model
+            .project()
+            .clip(clip)
+            .unwrap()
+            .preview_audio_event_edit(AudioEventEdit::Delete { start: 16, end: 48 })
+            .unwrap();
+        let (waveform, projection) = Projection::for_display(
+            model.project(),
+            model.project().clip(clip).unwrap(),
+            Some(&peak_only),
+            None,
+            None,
+            Some(Cow::Borrowed(&pending_delete)),
+            None,
+        )
+        .expect("pending delete over uniform-gain peak-only clip must project surviving events");
+        assert!(Arc::ptr_eq(&waveform, &peak_only));
+        let query = projection.query().unwrap();
+        let left_event = Clock::Event(pending_delete.events[0].id)
+            .resolve(&query)
+            .expect("surviving left event resolves");
+        let mut remaining = RANGE_BUDGET;
+        let (left_peaks, _) =
+            coarse_and_rms(&left_event, &waveform, None, 0..16, &mut remaining).unwrap();
+        assert!((left_peaks[0].max - 0.5 * gain.linear()).abs() < 1e-5);
+
+        model
+            .execute(Command::EditAudioEvents {
+                clip,
+                operation: AudioEventEdit::Delete { start: 16, end: 48 },
+            })
+            .unwrap();
+        let deleted_clip = model.project().clip(clip).unwrap();
+        let prepared_audio = hex_engine::Audio::new(48_000, vec![[0.25, -0.25]; 64]).unwrap();
+        let prepared_waveform =
+            Arc::new(hex_media::waveform::summarize(&prepared_audio, 64).unwrap());
+        let prepared = AudioClipWaveform {
+            waveform: prepared_waveform,
+            offset: 0,
+            length: 64,
+            preview_root: None,
+            neutral_musical: None,
+            event_source: None,
+            event_sources: None,
+        };
+        assert!(
+            Projection::for_display(
+                model.project(),
+                deleted_clip,
+                Some(&peak_only),
+                Some(&prepared),
+                None,
+                None,
+                None,
+            )
+            .is_none(),
+            "canonical display with exact derived PCM must not downgrade to peak-only original"
+        );
     }
 }

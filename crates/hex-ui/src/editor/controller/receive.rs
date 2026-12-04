@@ -552,6 +552,18 @@ impl EditorView {
             self.committed_time_range_copy_view = None;
         }
         self.state = Some(event.state);
+        if !event.project_replaced {
+            if let Ok(mut cache) = self
+                .timeline_caches
+                .waveform_geometry_cache
+                .try_borrow_mut()
+            {
+                cache.prune_expired();
+            }
+            if let Ok(mut cache) = self.audio_detail.waveform_geometry_cache.try_borrow_mut() {
+                cache.prune_expired();
+            }
+        }
         if let Some(project) = self
             .state
             .as_ref()
@@ -610,6 +622,9 @@ impl EditorView {
                 .waveform_geometry_cache
                 .try_borrow_mut()
             {
+                cache.clear();
+            }
+            if let Ok(mut cache) = self.audio_detail.waveform_geometry_cache.try_borrow_mut() {
                 cache.clear();
             }
             self.midi_editor.piano_beat_start = 0;

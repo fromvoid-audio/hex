@@ -16,7 +16,7 @@ pub(in crate::editor) struct OverrangeCache {
 pub(in crate::editor) struct OverrangeEntry {
     pub(super) id: u64,
     pub(super) key: WaveformGeometryKey,
-    pub(super) source: Arc<CachedWaveform>,
+    pub(super) source: Weak<CachedWaveform>,
     pub(super) columns: usize,
     pub(super) state: OverrangeState,
 }
@@ -105,11 +105,13 @@ impl OverrangeCache {
             }
             _ => return WaveformOverrange::NotApplicable,
         };
-        if let Some(index) = self
-            .entries
-            .iter()
-            .position(|entry| entry.key == *key && Arc::ptr_eq(&entry.source, waveform))
-        {
+        self.prune_expired();
+        let waveform_ptr = Arc::as_ptr(waveform);
+        if let Some(index) = self.entries.iter().position(|entry| {
+            entry.source.strong_count() > 0
+                && Weak::as_ptr(&entry.source) == waveform_ptr
+                && entry.key == *key
+        }) {
             if let Some(mut entry) = self.entries.remove(index) {
                 if let OverrangeState::Ready(columns) = &entry.state
                     && columns.len() != entry.columns
@@ -202,14 +204,34 @@ impl OverrangeCache {
         self.entries.push_back(OverrangeEntry {
             id,
             key: key.clone(),
-            source: Arc::clone(waveform),
+            source: Arc::downgrade(waveform),
             columns: count,
             state: OverrangeState::Pending,
         });
         WaveformOverrange::Pending
     }
 
+    pub(super) fn prune_expired(&mut self) {
+        let mut index = 0;
+        while index < self.entries.len() {
+            if self.entries[index].source.strong_count() == 0 {
+                if let Some(old) = self.entries.remove(index) {
+                    self.columns = self.columns.saturating_sub(old.columns);
+                    if matches!(old.state, OverrangeState::Pending) {
+                        if let Some(worker) = self.worker.as_mut() {
+                            worker.cancel(old.id);
+                        }
+                        self.pending = self.pending.saturating_sub(1);
+                    }
+                }
+            } else {
+                index += 1;
+            }
+        }
+    }
+
     pub(super) fn poll(&mut self) -> bool {
+        self.prune_expired();
         if self.requested && self.worker.is_none() && !self.unavailable {
             self.requested = false;
             match super::super::waveform_overrange::Worker::new() {
