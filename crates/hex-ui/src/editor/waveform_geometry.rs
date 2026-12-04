@@ -11,7 +11,7 @@ use hex_widgets::{
 use std::{cell::Cell, hint::black_box};
 use std::{
     collections::{HashMap, VecDeque},
-    sync::Arc,
+    sync::{Arc, Weak},
 };
 
 use super::waveform::{
@@ -96,8 +96,9 @@ impl std::ops::Deref for WaveformViewCache {
     }
 }
 
-/// UI-owned O(1) indexed LRU of ready-to-paint waveform geometry. Entries retain
-/// their source Arc, so pointer identity cannot be reused while an entry is resident.
+/// UI-owned O(1) indexed LRU of ready-to-paint waveform geometry. Entries hold
+/// weak source references so evicted derived PCM and its memory reservation drop
+/// immediately while the `Arc` allocation address stays unique until pruned.
 #[derive(Default)]
 pub(super) struct WaveformGeometryCache {
     entries: GeometryLru,
@@ -110,7 +111,7 @@ pub(super) struct WaveformGeometryCache {
 
 struct WaveformGeometryEntry {
     key: WaveformGeometryKey,
-    source: Arc<CachedWaveform>,
+    source: Weak<CachedWaveform>,
     geometry: Arc<WaveformGeometry>,
     columns: usize,
 }

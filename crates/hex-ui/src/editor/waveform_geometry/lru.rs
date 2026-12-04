@@ -75,12 +75,15 @@ impl GeometryLru {
         key: &WaveformGeometryKey,
         source: &Arc<CachedWaveform>,
     ) -> Option<usize> {
+        let source_ptr = Arc::as_ptr(source);
         let matches = |slot: usize| {
             self.nodes
                 .get(slot)
                 .and_then(Option::as_ref)
                 .is_some_and(|node| {
-                    Arc::ptr_eq(&node.entry.source, source) && &node.entry.key == key
+                    node.entry.source.strong_count() > 0
+                        && Weak::as_ptr(&node.entry.source) == source_ptr
+                        && &node.entry.key == key
                 })
         };
         match self.index.get(&hash)? {
@@ -94,7 +97,7 @@ impl GeometryLru {
         key: &WaveformGeometryKey,
         source: &Arc<CachedWaveform>,
     ) -> Option<usize> {
-        self.find_slot_with_hash(geometry_entry_hash(key, source), key, source)
+        self.find_slot_with_hash(geometry_entry_hash(key, Arc::as_ptr(source)), key, source)
     }
 
     pub(super) fn geometry_at(&self, slot: usize) -> Option<Arc<WaveformGeometry>> {
@@ -236,8 +239,22 @@ impl GeometryLru {
         entry: WaveformGeometryEntry,
         transient_fade: bool,
     ) {
-        let hash = geometry_entry_hash(&entry.key, &entry.source);
+        let hash = geometry_entry_hash(&entry.key, Weak::as_ptr(&entry.source));
         self.push_back_with_hash_and_mode(entry, hash, transient_fade);
+    }
+
+    pub(super) fn retain_live_sources(&mut self, mut on_remove: impl FnMut(WaveformGeometryEntry)) {
+        let mut cursor = self.head;
+        while let Some(slot) = cursor {
+            let (next, expired) = match self.nodes.get(slot).and_then(Option::as_ref) {
+                Some(node) => (node.next, node.entry.source.strong_count() == 0),
+                None => break,
+            };
+            if expired && let Some(removed) = self.remove_slot(slot) {
+                on_remove(removed);
+            }
+            cursor = next;
+        }
     }
 
     pub(super) fn remove_slot(&mut self, slot: usize) -> Option<WaveformGeometryEntry> {
@@ -308,14 +325,14 @@ pub(in crate::editor) fn mix_u64(hash: &mut u64, value: u64) {
 }
 
 /// Deterministic 64-bit bucket hash strictly consistent with
-/// `Arc::ptr_eq(source) && key == other_key` (any collision is resolved exactly
-/// inside `SlotBucket::Many`).
+/// `Weak::as_ptr(source) == Arc::as_ptr(other) && key == other_key` (any
+/// collision is resolved exactly inside `SlotBucket::Many`).
 pub(in crate::editor) fn geometry_entry_hash(
     key: &WaveformGeometryKey,
-    source: &Arc<CachedWaveform>,
+    source: *const CachedWaveform,
 ) -> u64 {
     let mut hash = 0xcbf2_9ce4_8422_2325_u64;
-    mix_u64(&mut hash, Arc::as_ptr(source) as usize as u64);
+    mix_u64(&mut hash, source as usize as u64);
     #[cfg(test)]
     mix_u64(&mut hash, u64::from(key.reference_stereo));
     mix_u64(

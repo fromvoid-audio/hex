@@ -104,6 +104,7 @@ impl Plugins {
         false
     }
     pub fn cancel_restore(&mut self, _: Option<&mut PublicationControl>) {}
+    pub fn cancel_restore_for_document_replacement(&mut self, _: Option<&mut PublicationControl>) {}
     pub fn restore_policy(
         &self,
         _: AudioSourceContext,

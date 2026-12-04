@@ -341,7 +341,7 @@ fn overrange_ready_rebuild_profile() {
             .push_back(OverrangeEntry {
                 id: index as u64 + 1,
                 key,
-                source: Arc::clone(&source),
+                source: Arc::downgrade(&source),
                 columns: 19,
                 state: OverrangeState::Pending,
             });
@@ -485,7 +485,11 @@ fn overrange_cache_keeps_preview_and_replaced_source_results_separate() {
             panic!("ready result")
         };
         assert_eq!(columns.len(), 2);
-        if Arc::ptr_eq(&entry.source, &replacement) {
+        if entry
+            .source
+            .upgrade()
+            .is_some_and(|source| Arc::ptr_eq(&source, &replacement))
+        {
             assert!(
                 columns
                     .iter()
@@ -650,7 +654,7 @@ fn delayed_old_decision_rebuilds_only_its_own_geometry() {
             .push_back(OverrangeEntry {
                 id,
                 key,
-                source: Arc::clone(&source),
+                source: Arc::downgrade(&source),
                 columns: 2,
                 state: OverrangeState::Pending,
             });
@@ -1959,9 +1963,14 @@ fn geometry_cache_reuses_only_matching_source_mapping_and_bounds() {
         &cache.get(&cache_key, &source).expect("cache hit"),
         &geometry,
     ));
+    assert_eq!(
+        Arc::strong_count(&source),
+        1,
+        "cache must not hold strong source refs that pin derived PCM"
+    );
     assert!(
-        Arc::strong_count(&source) >= 2,
-        "cache retains source identity"
+        Arc::weak_count(&source) >= 1,
+        "cache retains weak source identity to prevent pointer reuse"
     );
 
     let resized = Bounds::new(extent.origin, size(px(1201.0), extent.size.height));
@@ -1991,7 +2000,7 @@ fn coarse_absence_counts_survive_shared_signature_eviction_and_clear() {
     let geometry = geometry(&source, 0, bounds());
     let first = coarse_key(1, 0);
     let second = coarse_key(1, 256);
-    let index_key = coarse_entry_key(&first, &source).unwrap();
+    let index_key = coarse_entry_key(&first, Arc::as_ptr(&source)).unwrap();
     let mut cache = WaveformGeometryCache::default();
     for key in [first.clone(), second.clone()] {
         cache.insert(key, Arc::clone(&source), Arc::clone(&geometry), 1);
@@ -2226,7 +2235,7 @@ fn indexed_lru_matches_reference_eviction_order_invalidation_and_column_budget()
             let actual_order: Vec<_> = cache
                 .entries
                 .iter()
-                .map(|entry| (&entry.key, Arc::as_ptr(&entry.source), entry.columns))
+                .map(|entry| (&entry.key, Weak::as_ptr(&entry.source), entry.columns))
                 .collect();
             let expected_order: Vec<_> = oracle
                 .iter()
@@ -2354,7 +2363,7 @@ fn indexed_lru_handles_hash_collisions_and_dense_512_entry_lookups() {
         lru.push_back_with_hash(
             WaveformGeometryEntry {
                 key: k,
-                source: Arc::clone(&source),
+                source: Arc::downgrade(&source),
                 geometry: g,
                 columns: 16,
             },
@@ -3319,4 +3328,59 @@ fn prepared_exact_and_prepared_fade_render_rms_and_deep_zoom_sample_trace() {
             "prepared mapping must draw exact sample trace at deep zoom"
         );
     }
+}
+
+#[cfg(all(test, not(feature = "ui-test-support")))]
+#[test]
+fn geometry_and_overrange_caches_release_dropped_waveforms_immediately() {
+    let mut cache = WaveformGeometryCache::default();
+    let live = waveform();
+    let live_key = coarse_key(1, 0);
+    let live_index = coarse_entry_key(&live_key, Arc::as_ptr(&live)).unwrap();
+    let live_geom = geometry(&live, 0, bounds());
+    cache.insert(
+        live_key.clone(),
+        Arc::clone(&live),
+        Arc::clone(&live_geom),
+        4,
+    );
+
+    let ephemeral = waveform();
+    let ephemeral_weak = Arc::downgrade(&ephemeral);
+    let ephemeral_key = coarse_key(2, 256);
+    let ephemeral_index = coarse_entry_key(&ephemeral_key, Arc::as_ptr(&ephemeral)).unwrap();
+    let ephemeral_geom = geometry(&ephemeral, 0, bounds());
+    cache.insert(
+        ephemeral_key.clone(),
+        Arc::clone(&ephemeral),
+        Arc::clone(&ephemeral_geom),
+        6,
+    );
+    cache.overrange.entries.push_back(OverrangeEntry {
+        id: 1,
+        key: ephemeral_key.clone(),
+        source: Arc::downgrade(&ephemeral),
+        columns: 6,
+        state: OverrangeState::Ready(Arc::new(vec![Some(Overrange::default()); 6])),
+    });
+    cache.overrange.columns = 6;
+    assert_eq!(Arc::strong_count(&ephemeral), 1);
+
+    // Dropping the last owner must release the underlying CachedWaveform (and
+    // any retained derived PCM / budget reservation) without waiting for cache
+    // eviction or clear.
+    drop(ephemeral);
+    assert!(
+        ephemeral_weak.upgrade().is_none(),
+        "geometry and overrange caches must not keep strong refs to retired waveforms"
+    );
+
+    cache.prune_expired();
+    assert_eq!(cache.entry_count(), 1);
+    assert_eq!(cache.columns, 4);
+    assert_eq!(cache.coarse_entry_counts.get(&live_index), Some(&1));
+    assert!(!cache.coarse_entry_counts.contains_key(&ephemeral_index));
+    assert!(cache.overrange.entries.is_empty());
+    assert_eq!(cache.overrange.columns, 0);
+    assert!(cache.get(&live_key, &live).is_some());
 }

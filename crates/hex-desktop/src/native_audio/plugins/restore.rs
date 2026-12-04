@@ -51,6 +51,58 @@ impl Restore {
     pub(super) fn output_closed(&mut self) {
         self.result = Some(Err("stopped vst3 restore output changed".into()));
     }
+    fn is_ready_vacant_on(&self, output_identity: Option<u64>) -> bool {
+        restore_is_ready_vacant(
+            &self.stage,
+            self.result.as_ref(),
+            self.submitted(),
+            self.source.output_identity,
+            output_identity,
+        )
+    }
+    fn can_reuse_for(&self, context: AudioSourceContext, output_identity: Option<u64>) -> bool {
+        restore_can_reuse_for(
+            &self.stage,
+            self.result.as_ref(),
+            self.submitted(),
+            self.context,
+            self.source.output_identity,
+            context,
+            output_identity,
+        )
+    }
+}
+
+fn restore_is_ready_vacant(
+    stage: &Stage,
+    result: Option<&Result<(), String>>,
+    submitted: bool,
+    source_output_identity: u64,
+    output_identity: Option<u64>,
+) -> bool {
+    *stage == Stage::Ready
+        && matches!(result, Some(Ok(())))
+        && !submitted
+        && output_identity == Some(source_output_identity)
+}
+
+fn restore_can_reuse_for(
+    stage: &Stage,
+    result: Option<&Result<(), String>>,
+    submitted: bool,
+    restore_context: AudioSourceContext,
+    source_output_identity: u64,
+    context: AudioSourceContext,
+    output_identity: Option<u64>,
+) -> bool {
+    restore_is_ready_vacant(
+        stage,
+        result,
+        submitted,
+        source_output_identity,
+        output_identity,
+    ) && restore_context.project_generation == context.project_generation
+        && restore_context.editor_revision <= context.editor_revision
 }
 fn degrade_restore_source(
     source: &mut Source,
@@ -99,13 +151,22 @@ impl Plugins {
         output: &mut WorkerPreparedOutput,
         context: AudioSourceContext,
     ) -> Result<Option<bool>, String> {
-        if let Some(restore) = self.restore.as_ref() {
-            if restore.context != context {
-                return Err("stopped vst3 restore source changed".into());
+        let output_identity = output
+            .publication
+            .control()
+            .as_deref()
+            .and_then(PublicationControl::output_identity);
+        if let Some(restore) = self.restore.as_mut() {
+            if restore.context == context {
+                return restore.result.as_ref().map_or(Ok(Some(false)), |result| {
+                    result.as_ref().map(|()| Some(true)).map_err(Clone::clone)
+                });
             }
-            return restore.result.as_ref().map_or(Ok(Some(false)), |result| {
-                result.as_ref().map(|()| Some(true)).map_err(Clone::clone)
-            });
+            if restore.can_reuse_for(context, output_identity) {
+                restore.context = context;
+                return Ok(Some(true));
+            }
+            return Err("stopped vst3 restore source changed".into());
         }
         let control = output.publication.control().ok_or("native output closed")?;
         if let Some(output_id) = control.output_identity() {
@@ -186,6 +247,29 @@ impl Plugins {
             .is_some_and(|restore| restore.result.is_some())
     }
     pub fn cancel_restore(&mut self, control: Option<&mut PublicationControl>) {
+        let output_identity = control
+            .as_deref()
+            .and_then(PublicationControl::output_identity);
+        if self.restore.as_ref().is_some_and(|restore| {
+            restore.submitted.is_some() || restore.is_ready_vacant_on(output_identity)
+        }) {
+            // Once Stage::Return vacated the callback and all VST3 endpoints
+            // renewed to Stage::Ready, releasing the fence before a graph
+            // installs leaves `recording_source() == None` and permanently
+            // bricks subsequent restores. Keep the ready fence for retry.
+            return;
+        }
+        if let Some(restore) = self.restore.take()
+            && let Some(control) = control
+            && control.output_identity() == Some(restore.source.output_identity)
+        {
+            control.release_stopped_edit_fence(restore.fence);
+        }
+    }
+    pub fn cancel_restore_for_document_replacement(
+        &mut self,
+        control: Option<&mut PublicationControl>,
+    ) {
         if self
             .restore
             .as_ref()
@@ -617,5 +701,104 @@ mod tests {
     fn idle_plugins_report_no_pending_controller_query() {
         let plugins = Plugins::default();
         assert!(!plugins.has_pending_controller_query());
+    }
+
+    #[test]
+    fn ready_vacant_restore_is_reusable_for_same_generation_and_same_output_only() {
+        let context = AudioSourceContext {
+            project_generation: 1,
+            editor_revision: 33,
+        };
+        let ready = Some(Ok(()));
+        assert!(restore_is_ready_vacant(
+            &Stage::Ready,
+            ready.as_ref(),
+            false,
+            1,
+            Some(1),
+        ));
+        assert!(!restore_is_ready_vacant(
+            &Stage::Ready,
+            ready.as_ref(),
+            false,
+            1,
+            Some(2),
+        ));
+        assert!(!restore_is_ready_vacant(
+            &Stage::Ready,
+            ready.as_ref(),
+            false,
+            1,
+            None,
+        ));
+        assert!(!restore_is_ready_vacant(
+            &Stage::Ready,
+            ready.as_ref(),
+            true,
+            1,
+            Some(1),
+        ));
+        assert!(restore_can_reuse_for(
+            &Stage::Ready,
+            ready.as_ref(),
+            false,
+            context,
+            1,
+            context,
+            Some(1),
+        ));
+        assert!(restore_can_reuse_for(
+            &Stage::Ready,
+            ready.as_ref(),
+            false,
+            context,
+            1,
+            AudioSourceContext {
+                project_generation: 1,
+                editor_revision: 34,
+            },
+            Some(1),
+        ));
+        assert!(!restore_can_reuse_for(
+            &Stage::Ready,
+            ready.as_ref(),
+            false,
+            context,
+            1,
+            AudioSourceContext {
+                project_generation: 2,
+                editor_revision: 34,
+            },
+            Some(1),
+        ));
+        assert!(!restore_can_reuse_for(
+            &Stage::Ready,
+            ready.as_ref(),
+            false,
+            context,
+            1,
+            AudioSourceContext {
+                project_generation: 1,
+                editor_revision: 32,
+            },
+            Some(1),
+        ));
+
+        // Failed or pre-ready restores are never retained as reusable vacant fences.
+        let failed: Option<Result<(), String>> = Some(Err("restore failed".into()));
+        assert!(!restore_is_ready_vacant(
+            &Stage::Ready,
+            failed.as_ref(),
+            false,
+            1,
+            Some(1),
+        ));
+        assert!(!restore_is_ready_vacant(
+            &Stage::Fence,
+            ready.as_ref(),
+            false,
+            1,
+            Some(1),
+        ));
     }
 }

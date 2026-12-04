@@ -37,7 +37,7 @@ impl WaveformGeometryCache {
     ) -> Option<Arc<WaveformGeometry>> {
         // The coarse index can reject absent signatures immediately; resident
         // hits use the O(1) hash-indexed LRU and verify exact key/source identity.
-        if coarse_entry_key(key, source)
+        if coarse_entry_key(key, Arc::as_ptr(source))
             .is_some_and(|coarse_key| !self.coarse_entry_counts.contains_key(&coarse_key))
         {
             return None;
@@ -66,7 +66,26 @@ impl WaveformGeometryCache {
             && let Some(entry) = self.entries.remove_slot(slot)
         {
             self.columns = self.columns.saturating_sub(entry.columns);
-            self.remove_coarse_entry(coarse_entry_key(&entry.key, &entry.source));
+            self.remove_coarse_entry(coarse_entry_key(&entry.key, Weak::as_ptr(&entry.source)));
+        }
+    }
+
+    /// Drop cached paths and cancel pending overrange work whose source
+    /// `CachedWaveform` has no remaining strong owners.
+    pub(in crate::editor) fn prune_expired(&mut self) {
+        self.overrange.prune_expired();
+        let mut removed_columns = 0usize;
+        let mut removed_coarse = Vec::new();
+        self.entries.retain_live_sources(|removed| {
+            removed_columns = removed_columns.saturating_add(removed.columns);
+            if let Some(coarse_key) = coarse_entry_key(&removed.key, Weak::as_ptr(&removed.source))
+            {
+                removed_coarse.push(coarse_key);
+            }
+        });
+        self.columns = self.columns.saturating_sub(removed_columns);
+        for coarse_key in removed_coarse {
+            self.remove_coarse_entry(Some(coarse_key));
         }
     }
 
@@ -88,13 +107,24 @@ impl WaveformGeometryCache {
             && let Some(removed) = self.entries.remove_stretch()
         {
             self.columns = self.columns.saturating_sub(removed.columns);
-            self.remove_coarse_entry(coarse_entry_key(&removed.key, &removed.source));
+            self.remove_coarse_entry(coarse_entry_key(
+                &removed.key,
+                Weak::as_ptr(&removed.source),
+            ));
         }
         // Live fade drag previews replace one dedicated transient slot so dragging
         // across hundreds of pointer steps never evicts other clips' cached paths.
         if transient_fade && let Some(removed) = self.entries.remove_fade_preview() {
             self.columns = self.columns.saturating_sub(removed.columns);
-            self.remove_coarse_entry(coarse_entry_key(&removed.key, &removed.source));
+            self.remove_coarse_entry(coarse_entry_key(
+                &removed.key,
+                Weak::as_ptr(&removed.source),
+            ));
+        }
+        if self.entries.len() >= MAX_CACHED_WAVEFORM_ENTRIES
+            || self.columns.saturating_add(columns) > MAX_CACHED_WAVEFORM_COLUMNS
+        {
+            self.prune_expired();
         }
         while self.entries.len() >= MAX_CACHED_WAVEFORM_ENTRIES
             || self.columns.saturating_add(columns) > MAX_CACHED_WAVEFORM_COLUMNS
@@ -103,17 +133,20 @@ impl WaveformGeometryCache {
                 break;
             };
             self.columns = self.columns.saturating_sub(removed.columns);
-            self.remove_coarse_entry(coarse_entry_key(&removed.key, &removed.source));
+            self.remove_coarse_entry(coarse_entry_key(
+                &removed.key,
+                Weak::as_ptr(&removed.source),
+            ));
         }
         self.columns = self.columns.saturating_add(columns);
-        let coarse_entry_key = coarse_entry_key(&key, &source);
+        let coarse_entry_key = coarse_entry_key(&key, Arc::as_ptr(&source));
         if let Some(coarse_key) = coarse_entry_key {
             *self.coarse_entry_counts.entry(coarse_key).or_default() += 1;
         }
         self.entries.push_back_with_mode(
             WaveformGeometryEntry {
                 key,
-                source,
+                source: Arc::downgrade(&source),
                 geometry,
                 columns,
             },
@@ -204,38 +237,41 @@ impl WaveformGeometryCache {
     pub(in crate::editor) fn rendered_waveforms(&self) -> Vec<RenderedWaveformSample> {
         self.entries
             .iter()
-            .map(|entry| RenderedWaveformSample {
-                source: Arc::clone(&entry.source),
-                prepared: match &entry.key.mapping {
-                    WaveformMappingKey::Prepared {
-                        timeline_origin,
-                        root_offset,
-                        ..
-                    } => Some((*timeline_origin, *root_offset)),
-                    WaveformMappingKey::PreparedFade(fade) => {
-                        Some((fade.timeline_origin, fade.root_offset))
-                    }
-                    WaveformMappingKey::Frame(key, waveform_frame::Clock::Arrangement) => {
-                        key.prepared_origin()
-                    }
-                    WaveformMappingKey::MusicalEventFade(projection, None) => {
-                        projection.prepared_origin()
-                    }
-                    _ => None,
-                },
-                spans: entry.geometry.channels[..entry.geometry.display.channels().len()]
-                    .iter()
-                    .map(|channel| {
-                        let (low, high) = channel
-                            .outline
-                            .iter()
-                            .map(|point| f32::from(point.y))
-                            .fold((f32::INFINITY, f32::NEG_INFINITY), |(low, high), y| {
-                                (low.min(y), high.max(y))
-                            });
-                        high - low
-                    })
-                    .collect(),
+            .filter_map(|entry| {
+                let source = entry.source.upgrade()?;
+                Some(RenderedWaveformSample {
+                    source,
+                    prepared: match &entry.key.mapping {
+                        WaveformMappingKey::Prepared {
+                            timeline_origin,
+                            root_offset,
+                            ..
+                        } => Some((*timeline_origin, *root_offset)),
+                        WaveformMappingKey::PreparedFade(fade) => {
+                            Some((fade.timeline_origin, fade.root_offset))
+                        }
+                        WaveformMappingKey::Frame(key, waveform_frame::Clock::Arrangement) => {
+                            key.prepared_origin()
+                        }
+                        WaveformMappingKey::MusicalEventFade(projection, None) => {
+                            projection.prepared_origin()
+                        }
+                        _ => None,
+                    },
+                    spans: entry.geometry.channels[..entry.geometry.display.channels().len()]
+                        .iter()
+                        .map(|channel| {
+                            let (low, high) = channel
+                                .outline
+                                .iter()
+                                .map(|point| f32::from(point.y))
+                                .fold((f32::INFINITY, f32::NEG_INFINITY), |(low, high), y| {
+                                    (low.min(y), high.max(y))
+                                });
+                            high - low
+                        })
+                        .collect(),
+                })
             })
             .collect()
     }
@@ -261,7 +297,7 @@ impl WaveformGeometryCache {
 
 pub(in crate::editor) fn coarse_entry_key(
     key: &WaveformGeometryKey,
-    source: &Arc<CachedWaveform>,
+    source: *const CachedWaveform,
 ) -> Option<CoarseEntryKey> {
     let (clip_id, timeline_origin) = match &key.mapping {
         WaveformMappingKey::Clip {
@@ -288,7 +324,7 @@ pub(in crate::editor) fn coarse_entry_key(
         return None;
     };
     Some(CoarseEntryKey {
-        source_address: Arc::as_ptr(source) as usize,
+        source_address: source as usize,
         clip_id,
         timeline_origin,
         frames_per_bin: *frames_per_bin,
