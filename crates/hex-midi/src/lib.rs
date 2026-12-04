@@ -21,6 +21,7 @@ mod note_events;
 mod output;
 mod output_native;
 mod timebase;
+mod wake;
 mod worker;
 
 pub use aggregator::{MAX_AGGREGATED_PORTS, MultiPortAggregator};

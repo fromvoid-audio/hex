@@ -3,21 +3,23 @@ use super::protocol::{
     EncodedMidiMessage, MAX_OUTPUT_PORT_NAME_BYTES, MAX_OUTPUT_PORTS, OUTPUT_MAX_EVENTS_PER_DRAIN,
     OutputBackend, OutputCommand, OutputConnectionState, OutputEvent, OutputPort, OutputSendError,
 };
-use super::queue::{OutputProducer, OutputWake, QueuedOutputItem, SharedOutputHandoff};
+use super::queue::{OutputProducer, QueuedOutputItem, SharedOutputHandoff};
 use crate::output_native;
+use crate::wake::WorkerWake;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, AtomicU64, Ordering},
     mpsc::{self, Receiver, SyncSender, TryRecvError},
 };
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const OUTPUT_COMMAND_CAPACITY: usize = 4;
 const OUTPUT_EVENT_CAPACITY: usize = 4;
 const OUTPUT_ACTIVE_POLL_INTERVAL: Duration = Duration::from_micros(500);
 const OUTPUT_RETRY_INTERVAL: Duration = Duration::from_millis(20);
 const OUTPUT_IDLE_INTERVAL: Duration = Duration::from_millis(500);
+const OUTPUT_PRESENCE_FALLBACK_INTERVAL: Duration = Duration::from_secs(1);
 const CHANNEL_COUNT: usize = 16;
 const PITCH_COUNT: usize = 128;
 
@@ -196,7 +198,7 @@ pub struct OutputHandle {
     commands: SyncSender<OutputRequest>,
     events: Arc<std::sync::Mutex<Receiver<OutputEvent>>>,
     command_epoch: Arc<AtomicU64>,
-    wake: Arc<OutputWake>,
+    wake: Arc<WorkerWake>,
 }
 
 impl OutputHandle {
@@ -242,18 +244,29 @@ fn validate_discovered_ports(ports: Vec<OutputPort>) -> Result<Vec<OutputPort>, 
     Ok(ports)
 }
 
-fn emit_cleanup<B: OutputBackend>(backend: &mut B, active: &mut ActiveOutput<B::Endpoint>) {
-    let mut disconnected = false;
+fn emit_cleanup<B: OutputBackend>(
+    backend: &mut B,
+    active: &mut ActiveOutput<B::Endpoint>,
+    batch: &mut Vec<(u64, EncodedMidiMessage)>,
+) {
+    batch.clear();
     active.ledger.drain_cleanup(|msg| {
-        if !disconnected
-            && matches!(
-                backend.send(&mut active.endpoint, 0, msg),
-                Err(OutputSendError::Disconnected(_))
-            )
-        {
-            disconnected = true;
-        }
+        batch.push((0, msg));
     });
+    if batch.is_empty() {
+        return;
+    }
+    let mut offset = 0;
+    while offset < batch.len() {
+        match backend.send_batch(&mut active.endpoint, &batch[offset..]) {
+            Ok(()) => break,
+            Err((_, OutputSendError::Disconnected(_))) => break,
+            Err((sent, OutputSendError::Transient(_))) => {
+                offset = offset.saturating_add(sent).saturating_add(1);
+            }
+        }
+    }
+    batch.clear();
 }
 
 fn pop_next_in_order(handoff: &SharedOutputHandoff) -> Option<QueuedOutputItem> {
@@ -278,7 +291,7 @@ fn run_output_worker<B: OutputBackend>(
     handoff: Arc<SharedOutputHandoff>,
     stopping: Arc<AtomicBool>,
     command_epoch: Arc<AtomicU64>,
-    wake: Arc<OutputWake>,
+    wake: Arc<WorkerWake>,
 ) {
     wake.register_current();
     let setup_changed = Arc::new(AtomicBool::new(false));
@@ -296,6 +309,8 @@ fn run_output_worker<B: OutputBackend>(
     let mut highest_activation: u64 = 0;
     let mut handled_stop_epoch: u64 = handoff.stop_epoch.load(Ordering::Acquire);
     let mut pending_request: Option<OutputRequest> = None;
+    let mut last_presence_check = Instant::now();
+    let mut batch: Vec<(u64, EncodedMidiMessage)> = Vec::with_capacity(OUTPUT_MAX_EVENTS_PER_DRAIN);
 
     while !stopping.load(Ordering::SeqCst) {
         outbox.flush(&events);
@@ -332,11 +347,13 @@ fn run_output_worker<B: OutputBackend>(
                                 handoff.priority.discard_all();
                                 handoff.panic_cleanup_activation.store(0, Ordering::Release);
                                 if let Some(mut old) = active.take() {
-                                    emit_cleanup(&mut backend, &mut old);
+                                    emit_cleanup(&mut backend, &mut old, &mut batch);
                                     backend.close(old.endpoint);
                                 }
                                 highest_activation = activation;
                                 handled_stop_epoch = handoff.stop_epoch.load(Ordering::Acquire);
+                                last_presence_check = Instant::now();
+                                let _ = setup_changed.swap(false, Ordering::SeqCst);
                                 active = Some(ActiveOutput {
                                     activation,
                                     endpoint: new_endpoint,
@@ -362,7 +379,7 @@ fn run_output_worker<B: OutputBackend>(
                         handoff.priority.discard_all();
                         handoff.panic_cleanup_activation.store(0, Ordering::Release);
                         if let Some(mut old) = active.take() {
-                            emit_cleanup(&mut backend, &mut old);
+                            emit_cleanup(&mut backend, &mut old, &mut batch);
                             backend.close(old.endpoint);
                         }
                     }
@@ -383,7 +400,7 @@ fn run_output_worker<B: OutputBackend>(
                         handoff.priority.discard_all();
                         handoff.panic_cleanup_activation.store(0, Ordering::Release);
                         handled_stop_epoch = handoff.stop_epoch.load(Ordering::Acquire);
-                        emit_cleanup(&mut backend, current);
+                        emit_cleanup(&mut backend, current, &mut batch);
                     }
                 }
                 Err(TryRecvError::Empty) => break,
@@ -411,8 +428,10 @@ fn run_output_worker<B: OutputBackend>(
             if stop_triggered || panic_cleanup {
                 handoff.normal.discard_all();
                 handoff.priority.discard_all();
-                emit_cleanup(&mut backend, current);
+                emit_cleanup(&mut backend, current, &mut batch);
             } else {
+                batch.clear();
+                let mut preempted_by_stop = false;
                 for _ in 0..OUTPUT_MAX_EVENTS_PER_DRAIN {
                     // Re-check Stop before every event so Stop preempts even mid-drain.
                     let latest_stop = handoff.stop_epoch.load(Ordering::Acquire);
@@ -423,9 +442,11 @@ fn run_output_worker<B: OutputBackend>(
                     let mid_panic = handoff.panic_cleanup_activation.swap(0, Ordering::AcqRel)
                         == current.activation;
                     if mid_stop || mid_panic {
+                        batch.clear();
                         handoff.normal.discard_all();
                         handoff.priority.discard_all();
-                        emit_cleanup(&mut backend, current);
+                        emit_cleanup(&mut backend, current, &mut batch);
+                        preempted_by_stop = true;
                         break;
                     }
                     let Some(item) = pop_next_in_order(&handoff) else {
@@ -435,14 +456,36 @@ fn run_output_worker<B: OutputBackend>(
                     if item.activation != current.activation {
                         continue;
                     }
-                    match backend.send(&mut current.endpoint, item.timestamp_ns, item.message) {
-                        Ok(()) => current.ledger.observe_sent(item.message),
-                        Err(OutputSendError::Disconnected(reason)) => {
-                            lost_endpoint = Some((current.activation, reason));
-                            break;
+                    batch.push((item.timestamp_ns, item.message));
+                }
+                if !preempted_by_stop && !batch.is_empty() {
+                    let mut offset = 0;
+                    while offset < batch.len() {
+                        match backend.send_batch(&mut current.endpoint, &batch[offset..]) {
+                            Ok(()) => {
+                                for &(_, message) in &batch[offset..] {
+                                    current.ledger.observe_sent(message);
+                                }
+                                break;
+                            }
+                            Err((sent, OutputSendError::Disconnected(reason))) => {
+                                let delivered_end = offset.saturating_add(sent).min(batch.len());
+                                for &(_, message) in &batch[offset..delivered_end] {
+                                    current.ledger.observe_sent(message);
+                                }
+                                lost_endpoint = Some((current.activation, reason));
+                                break;
+                            }
+                            Err((sent, OutputSendError::Transient(_))) => {
+                                let delivered_end = offset.saturating_add(sent).min(batch.len());
+                                for &(_, message) in &batch[offset..delivered_end] {
+                                    current.ledger.observe_sent(message);
+                                }
+                                offset = delivered_end.saturating_add(1);
+                            }
                         }
-                        Err(OutputSendError::Transient(_)) => {}
                     }
+                    batch.clear();
                 }
             }
         } else {
@@ -453,13 +496,17 @@ fn run_output_worker<B: OutputBackend>(
             handled_stop_epoch = handoff.stop_epoch.load(Ordering::Acquire);
         }
 
-        // 3. Check OS setup changes or endpoint presence.
+        // 3. Check endpoint presence only on OS setup change or periodic fallback,
+        // avoiding expensive CoreMIDI destination IPC enumeration on every burst.
         if lost_endpoint.is_none()
             && let Some(current) = active.as_ref()
         {
-            let _ = setup_changed.swap(false, Ordering::AcqRel);
-            if !backend.is_present(&current.endpoint) {
-                lost_endpoint = Some((current.activation, "midi output disconnected".into()));
+            let setup_dirty = setup_changed.swap(false, Ordering::SeqCst);
+            if setup_dirty || last_presence_check.elapsed() >= OUTPUT_PRESENCE_FALLBACK_INTERVAL {
+                last_presence_check = Instant::now();
+                if !backend.is_present(&current.endpoint) {
+                    lost_endpoint = Some((current.activation, "midi output disconnected".into()));
+                }
             }
         }
 
@@ -492,7 +539,7 @@ fn run_output_worker<B: OutputBackend>(
         {
             continue;
         }
-        wake.parked.store(true, Ordering::SeqCst);
+        wake.set_parked(true);
         let command_arrived = match requests.try_recv() {
             Ok(request) => {
                 pending_request = Some(request);
@@ -500,7 +547,7 @@ fn run_output_worker<B: OutputBackend>(
             }
             Err(TryRecvError::Empty) => false,
             Err(TryRecvError::Disconnected) => {
-                wake.parked.store(false, Ordering::SeqCst);
+                wake.set_parked(false);
                 break;
             }
         };
@@ -510,11 +557,11 @@ fn run_output_worker<B: OutputBackend>(
             || stopping.load(Ordering::SeqCst)
             || command_epoch.load(Ordering::SeqCst) != seen_command_epoch
         {
-            wake.parked.store(false, Ordering::SeqCst);
+            wake.set_parked(false);
             continue;
         }
         std::thread::park_timeout(outbox.wait(active.is_some()));
-        wake.parked.store(false, Ordering::SeqCst);
+        wake.set_parked(false);
     }
 
     // Control-side shutdown: close producer, perform deterministic terminal note
@@ -525,7 +572,7 @@ fn run_output_worker<B: OutputBackend>(
     handoff.priority.discard_all();
     if let Some(mut old) = active.take() {
         if backend.is_present(&old.endpoint) {
-            emit_cleanup(&mut backend, &mut old);
+            emit_cleanup(&mut backend, &mut old, &mut batch);
         }
         backend.close(old.endpoint);
     }
@@ -545,7 +592,7 @@ pub struct OutputWorker {
     handoff: Arc<SharedOutputHandoff>,
     stopping: Arc<AtomicBool>,
     command_epoch: Arc<AtomicU64>,
-    wake: Arc<OutputWake>,
+    wake: Arc<WorkerWake>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -564,7 +611,7 @@ impl OutputWorker {
         let (events, results) = mpsc::sync_channel(OUTPUT_EVENT_CAPACITY);
         let stopping = Arc::new(AtomicBool::new(false));
         let command_epoch = Arc::new(AtomicU64::new(0));
-        let wake = Arc::new(OutputWake::new());
+        let wake = Arc::new(WorkerWake::new());
         let handoff = Arc::new(SharedOutputHandoff::new());
 
         let thread_handoff = Arc::clone(&handoff);
@@ -634,7 +681,7 @@ impl OutputWorker {
     }
 
     #[cfg(test)]
-    pub(super) fn wake_for_test(&self) -> Arc<OutputWake> {
+    pub(super) fn wake_for_test(&self) -> Arc<WorkerWake> {
         Arc::clone(&self.wake)
     }
 }

@@ -1,11 +1,40 @@
 //! Platform-specific MIDI worker loop and CoreMIDI port connection.
 
+use crate::wake::WorkerWake;
 use crate::worker::{Command, Event, Outbox, Port, Request, Sink, cancel_queued};
 use std::sync::{
     Arc,
     atomic::{AtomicBool, AtomicU64, Ordering},
     mpsc::{self, Receiver, SyncSender},
 };
+
+const MAX_INPUT_PORTS: usize = 127;
+const MAX_INPUT_PORT_NAME_BYTES: usize = 1024;
+
+/// Filters raw OS source metadata into valid [`Port`] descriptors, skipping
+/// individual malformed endpoints instead of failing discovery for all ports.
+pub(crate) fn filter_discovered_input_ports<I>(candidates: I) -> Result<Vec<Port>, String>
+where
+    I: IntoIterator<Item = (Option<u32>, Option<String>)>,
+{
+    let mut ports = Vec::new();
+    for (id, name) in candidates {
+        let Some(id) = id else {
+            continue;
+        };
+        let Some(name) = name else {
+            continue;
+        };
+        if name.is_empty() || name.len() > MAX_INPUT_PORT_NAME_BYTES {
+            continue;
+        }
+        if ports.len() >= MAX_INPUT_PORTS {
+            return Err("controller input exceeds 127 ports".into());
+        }
+        ports.push(Port { id, name });
+    }
+    Ok(ports)
+}
 
 #[cfg(target_os = "macos")]
 mod platform {
@@ -16,41 +45,7 @@ mod platform {
     use crate::mpe::MpeConfig;
     use crate::timebase::MachTimebase;
     use coremidi::{Client, InputPort, Notification, Source, Sources};
-    use std::thread::{JoinHandle, Thread};
-
-    /// Lock-free wake primitive for the dedicated MIDI packet-pump thread.
-    struct PumpWake {
-        parked: AtomicBool,
-        thread: std::sync::OnceLock<Thread>,
-    }
-
-    impl PumpWake {
-        fn new() -> Self {
-            Self {
-                parked: AtomicBool::new(false),
-                thread: std::sync::OnceLock::new(),
-            }
-        }
-
-        fn register_current(&self) {
-            let _ = self.thread.set(std::thread::current());
-        }
-
-        fn unpark_if_parked(&self) {
-            if self.parked.swap(false, Ordering::AcqRel)
-                && let Some(thread) = self.thread.get()
-            {
-                thread.unpark();
-            }
-        }
-
-        fn force_unpark(&self) {
-            self.parked.store(false, Ordering::Release);
-            if let Some(thread) = self.thread.get() {
-                thread.unpark();
-            }
-        }
-    }
+    use std::thread::JoinHandle;
 
     struct Active {
         activation: u64,
@@ -59,7 +54,7 @@ mod platform {
         ports: Option<Vec<InputPort>>,
         client: Option<Client>,
         pump_stop: Arc<AtomicBool>,
-        pump_wake: Arc<PumpWake>,
+        pump_wake: Arc<WorkerWake>,
         pump_thread: Option<JoinHandle<()>>,
         setup_changed: Arc<AtomicBool>,
         aggregator: Arc<MultiPortAggregator>,
@@ -72,7 +67,7 @@ mod platform {
     impl Drop for Active {
         fn drop(&mut self) {
             self.notes.cancel();
-            self.pump_stop.store(true, Ordering::Release);
+            self.pump_stop.store(true, Ordering::SeqCst);
             // Close CoreMIDI input ports and client first so no Mach callback
             // can still run while the pump thread drains and exits.
             self.ports.take();
@@ -93,29 +88,10 @@ mod platform {
     }
 
     fn discover() -> Result<Vec<Port>, String> {
-        if Sources::count() > 127 {
-            return Err("controller input exceeds 127 ports".into());
-        }
-        let result: Vec<_> = Sources
+        let candidates = Sources
             .into_iter()
-            .take(128)
-            .map(|source| {
-                let id = source
-                    .unique_id()
-                    .ok_or("controller port identity unavailable")?;
-                let name = source
-                    .display_name()
-                    .ok_or("controller port name unavailable")?;
-                if name.len() > 1024 {
-                    return Err("controller port name exceeds limit".into());
-                }
-                Ok(Port { id, name })
-            })
-            .collect::<Result<_, String>>()?;
-        if result.len() > 127 {
-            return Err("controller input exceeds 127 ports".into());
-        }
-        Ok(result)
+            .map(|source| (source.unique_id(), source.display_name()));
+        filter_discovered_input_ports(candidates)
     }
 
     enum ConnectMode {
@@ -183,7 +159,7 @@ mod platform {
     ) -> Result<Active, String> {
         let setup_changed = Arc::new(AtomicBool::new(false));
         let pump_stop = Arc::new(AtomicBool::new(false));
-        let pump_wake = Arc::new(PumpWake::new());
+        let pump_wake = Arc::new(WorkerWake::new());
         let result = (|| {
             if sink.notes.is_cancelled() || (sink.is_cancelled)() {
                 return Err("controller activation was cancelled".into());
@@ -258,20 +234,20 @@ mod platform {
                 .name("hex-midi-pump".into())
                 .spawn(move || {
                     thread_wake.register_current();
-                    while !thread_stop.load(Ordering::Acquire) && !thread_notes.is_cancelled() {
+                    while !thread_stop.load(Ordering::SeqCst) && !thread_notes.is_cancelled() {
                         if thread_agg.drain_queued_ports() > 0 {
                             continue;
                         }
-                        thread_wake.parked.store(true, Ordering::Release);
+                        thread_wake.set_parked(true);
                         if thread_agg.drain_queued_ports() > 0
-                            || thread_stop.load(Ordering::Acquire)
+                            || thread_stop.load(Ordering::SeqCst)
                             || thread_notes.is_cancelled()
                         {
-                            thread_wake.parked.store(false, Ordering::Release);
+                            thread_wake.set_parked(false);
                             continue;
                         }
                         std::thread::park();
-                        thread_wake.parked.store(false, Ordering::Release);
+                        thread_wake.set_parked(false);
                     }
                 })
                 .map_err(|error| format!("controller pump thread failed: {error}"))?;
@@ -335,7 +311,7 @@ mod platform {
             Err(error) => {
                 // publish/note may have moved into the aggregator; stop any pump
                 // thread cleanly before cancelling remaining owners.
-                pump_stop.store(true, Ordering::Release);
+                pump_stop.store(true, Ordering::SeqCst);
                 pump_wake.force_unpark();
                 sink.notes.cancel();
                 (sink.cancel)();
@@ -627,4 +603,44 @@ pub(crate) fn run_with_idle_signal(
         activity,
         Outbox::with_idle_wait(on_idle_wait),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn input_discover_skips_malformed_endpoints_and_preserves_valid_ports() {
+        let oversized = "a".repeat(MAX_INPUT_PORT_NAME_BYTES + 1);
+        let discovered = filter_discovered_input_ports(vec![
+            (None, Some("no id".into())),
+            (Some(1), Some("controller a".into())),
+            (Some(2), None),
+            (Some(3), Some(String::new())),
+            (Some(4), Some(oversized)),
+            (Some(5), Some("controller b".into())),
+        ])
+        .unwrap();
+        assert_eq!(
+            discovered,
+            vec![
+                Port {
+                    id: 1,
+                    name: "controller a".into(),
+                },
+                Port {
+                    id: 5,
+                    name: "controller b".into(),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn input_discover_still_enforces_maximum_valid_port_limit() {
+        let too_many =
+            (1..=(MAX_INPUT_PORTS as u32 + 1)).map(|id| (Some(id), Some(format!("input {id}"))));
+        let err = filter_discovered_input_ports(too_many).unwrap_err();
+        assert!(err.contains("127"));
+    }
 }

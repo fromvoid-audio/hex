@@ -1,56 +1,14 @@
-//! Wait-free, lock-free SPSC MIDI output rings, wake primitive, and audio-thread producer.
+//! Wait-free, lock-free SPSC MIDI output rings and audio-thread producer.
 use super::protocol::{
     EncodedMidiMessage, OUTPUT_NORMAL_CAPACITY, OUTPUT_PRIORITY_CAPACITY, OutputEnqueueResult,
     TimestampedOutputMessage,
 };
 use std::cell::Cell;
 use std::marker::PhantomData;
-use std::sync::Arc;
 use std::sync::{
-    OnceLock,
+    Arc,
     atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering},
 };
-use std::thread::Thread;
-
-/// Lock-free wake primitive shared between control handles and CoreMIDI setup
-/// notifications.
-///
-/// Uses `SeqCst` on `parked` so Store-Load reordering on weakly-ordered
-/// architectures (such as ARM64) cannot lose a wake between a notifier's state
-/// update and the worker's pre-park check. Real-time audio-callback producers
-/// never invoke this primitive.
-pub(crate) struct OutputWake {
-    pub(super) parked: AtomicBool,
-    thread: OnceLock<Thread>,
-}
-
-impl OutputWake {
-    pub(super) fn new() -> Self {
-        Self {
-            parked: AtomicBool::new(false),
-            thread: OnceLock::new(),
-        }
-    }
-
-    pub(super) fn register_current(&self) {
-        let _ = self.thread.set(std::thread::current());
-    }
-
-    pub(crate) fn unpark_if_parked(&self) {
-        if self.parked.swap(false, Ordering::SeqCst)
-            && let Some(thread) = self.thread.get()
-        {
-            thread.unpark();
-        }
-    }
-
-    pub(super) fn force_unpark(&self) {
-        self.parked.store(false, Ordering::SeqCst);
-        if let Some(thread) = self.thread.get() {
-            thread.unpark();
-        }
-    }
-}
 
 struct OutputSlot {
     activation: AtomicU64,
