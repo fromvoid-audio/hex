@@ -164,10 +164,11 @@ impl EditorView {
             let database = database.filter(|_| load_error.is_none());
             let scan_roots = roots.clone();
             let scan_home = (!home.as_os_str().is_empty()).then_some(home);
-            let (scan, saved) = cx
+            let scanned_snapshot = Arc::downgrade(&previous);
+            let (scan, replacement, saved) = cx
                 .background_executor()
                 .spawn(async move {
-                    let scan = scan_samples_with(
+                    let mut scan = scan_samples_with(
                         &scan_roots,
                         ScanControl {
                             previous: Some(&previous),
@@ -191,7 +192,14 @@ impl EditorView {
                     if let Some(gate) = gate {
                         gate.did_save(saved.is_ok(), test_environment.root().is_dir());
                     }
-                    (scan, saved)
+                    // Return scan diagnostics even when its large duplicate catalog
+                    // can be retired here, before waking the editor.
+                    let catalog = std::mem::take(&mut scan.catalog);
+                    let replacement = (!scan.cancelled
+                        && !cancel.load(Ordering::Relaxed)
+                        && catalog != *previous)
+                        .then_some(catalog);
+                    (scan, replacement, saved)
                 })
                 .await;
             let _ = this.update(cx, |view, cx| {
@@ -203,7 +211,14 @@ impl EditorView {
                     .take()
                     .is_some_and(|(_, cancel)| cancel.load(Ordering::Relaxed));
                 // A move or root change can supersede even a fully enumerated scan.
-                if roots == view.sample_roots() && !scan.cancelled && !superseded {
+                if roots == view.sample_roots()
+                    && !scan.cancelled
+                    && !superseded
+                    && std::ptr::eq(
+                        scanned_snapshot.as_ptr(),
+                        Arc::as_ptr(&view.browser.samples.catalog),
+                    )
+                {
                     view.browser.samples.missing_roots =
                         scan.missing_roots.iter().cloned().collect();
                     view.browser.samples.permission_denied_roots = scan.permission_denied_roots;
@@ -226,7 +241,10 @@ impl EditorView {
                     } else {
                         Some(status.join(" · "))
                     };
-                    let changed = view.apply_sample_catalog(scan.catalog, cx);
+                    let changed = replacement.is_some();
+                    if let Some(catalog) = replacement {
+                        view.install_sample_catalog(catalog, cx);
+                    }
                     view.browser.samples.rescan.completed(changed);
                 } else {
                     view.browser.samples.pending = true;
@@ -286,6 +304,14 @@ impl EditorView {
         catalog: SampleCatalog,
         cx: &mut Context<Self>,
     ) -> bool {
+        if *self.browser.samples.catalog == catalog {
+            return false;
+        }
+        self.install_sample_catalog(catalog, cx);
+        true
+    }
+
+    fn install_sample_catalog(&mut self, catalog: SampleCatalog, cx: &mut Context<Self>) {
         let remap = match self.browser.section {
             BrowserSection::All | BrowserSection::Samples => true,
             BrowserSection::Place(_) => !self.browser_place_unavailable(),
@@ -293,11 +319,10 @@ impl EditorView {
             _ => false,
         };
         let selection = remap.then(|| self.browser_selected_item(cx)).flatten();
-        let changed = self.browser.samples.replace(catalog);
-        if changed && remap {
+        self.browser.samples.replace(catalog);
+        if remap {
             self.restore_browser_selection(selection, cx);
         }
-        changed
     }
 
     pub(super) fn persist_sample_catalog(&mut self, cx: &mut Context<Self>) {
