@@ -1037,6 +1037,32 @@ fn all_search_unions_samples_folder_and_devices_and_preserves_identity_on_refres
     });
 }
 
+fn press_audition_transport_before_repaint(
+    visual: &mut VisualTestContext,
+    editor: &gpui::Entity<EditorView>,
+    update_playback: impl FnOnce(&mut EditorView, &mut gpui::Context<EditorView>),
+) {
+    visual.run_until_parked();
+    let position = visual
+        .debug_bounds("browser-audition-transport")
+        .unwrap()
+        .center();
+    visual.update(|window, cx| {
+        editor.update(cx, update_playback);
+        window.dispatch_input(
+            gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                position,
+                button: MouseButton::Left,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+                first_mouse: false,
+            }),
+            cx,
+        );
+    });
+    visual.simulate_mouse_up(position, MouseButton::Left, Modifiers::default());
+}
+
 #[gpui::test]
 fn browser_audition_row_observes_pcm_completion_and_stop_without_project_transport(
     cx: &mut TestAppContext,
@@ -1064,7 +1090,7 @@ fn browser_audition_row_observes_pcm_completion_and_stop_without_project_transpo
     visual.run_until_parked();
     callback.render(&mut [[0.0; 2]; 2]).unwrap();
     assert_eq!(control.sample_preview.snapshot().phase, Phase::Finished);
-    editor.update(&mut visual, |view, cx| {
+    press_audition_transport_before_repaint(&mut visual, &editor, |view, cx| {
         assert!(view.accept_browser_sample_phase(control.sample_preview.snapshot().phase));
         assert_eq!(view.status.as_str(), "sample preview finished");
         assert!(
@@ -1072,6 +1098,14 @@ fn browser_audition_row_observes_pcm_completion_and_stop_without_project_transpo
             "no idle timer repaint"
         );
         cx.notify();
+    });
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(
+            view.browser.playback_phase,
+            Phase::Finished,
+            "old Stop replayed a finished sample"
+        );
+        assert_eq!(view.browser.playback_generation, 0);
     });
     // A later audition has its own real callback start observation.
     let next = control.sample_preview.request().unwrap();
@@ -1085,13 +1119,13 @@ fn browser_audition_row_observes_pcm_completion_and_stop_without_project_transpo
     callback.begin_block();
     callback.render(&mut [[0.0; 2]; 2]).unwrap();
     editor.update(&mut visual, |view, cx| {
+        assert!(view.accept_browser_sample_phase(Phase::Preparing));
+        cx.notify();
+    });
+    press_audition_transport_before_repaint(&mut visual, &editor, |view, cx| {
         assert!(view.accept_browser_sample_phase(control.sample_preview.snapshot().phase));
         cx.notify();
     });
-    visual.run_until_parked();
-    let stop = visual.debug_bounds("browser-audition-transport").unwrap();
-    visual.simulate_mouse_down(stop.center(), MouseButton::Left, Modifiers::default());
-    visual.simulate_mouse_up(stop.center(), MouseButton::Left, Modifiers::default());
     editor.read_with(&visual, |view, _| {
         assert_eq!(view.browser.playback_phase, Phase::Idle);
         assert_eq!(view.status.as_str(), "sample preview stopped");
