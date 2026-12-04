@@ -543,6 +543,15 @@ fn console_browser_cancel_outside_refusal_and_stale_scan_retire_only_owned_paylo
             &fresh.destination
         ))
     });
+    visual.update(|window, cx| {
+        editor.update(cx, |view, cx| view.drop_browser_audio(&old, window, cx));
+    });
+    editor.read_with(cx, |view, _| {
+        assert!(
+            view.browser_audio_drag_is_current(&fresh),
+            "late release retired the newer drag"
+        );
+    });
     release(&mut visual, target);
     assert_retired(&fresh);
     receive_worker(&editor, cx);

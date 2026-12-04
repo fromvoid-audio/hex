@@ -586,6 +586,21 @@ fn browser_sample_header_gaps_insert_loaded_sampler_tracks(cx: &mut TestAppConte
             "{gap}: the header should show the insertion line",
         );
         assert!(visual.debug_bounds("track-insert-preview").is_none());
+        if gap == "top" {
+            editor.update(&mut visual, |view, _| {
+                let other = sample_drag(view, path.clone());
+                let line = view
+                    .device_panel
+                    .sampler_load
+                    .header_insertion_line_y
+                    .unwrap();
+                view.browser_audio_drop_position(&other, f32::from(source.x), f32::from(source.y));
+                assert_eq!(
+                    view.device_panel.sampler_load.header_insertion_line_y,
+                    Some(line)
+                );
+            });
+        }
         visual.simulate_mouse_up(destination, MouseButton::Left, Modifiers::default());
         assert!(
             editor.read_with(&visual, |view, _| view.first_sampler_pending_matches(1)),
