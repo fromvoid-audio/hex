@@ -7,9 +7,11 @@
 //! have priority in the UI and adopt exactly their half-open frame interval.
 //! In-place baking is restricted to complete tracks; clip and range targets
 //! only render to new tracks. Audio grouping retains its separate pre-device
-//! contract. Whole-track intent covers all
-//! active Arrangement clips and every Console cell on one ordinary root track,
-//! independent of selection. Group ranges print the selected subtree at its
+//! contract. Whole-track intent covers all active Arrangement clips and every
+//! Console cell on one ordinary root track, independent of selection;
+//! deactivated Arrangement clips are excluded from rendered audio and removed
+//! along with printed devices (including when a track only has deactivated
+//! clips). Group ranges print the selected subtree at its
 //! post-device tap and adopt one ordinary sibling. Whole groups use the same
 //! tap over the Arrangement extent, then add an ordinary playback child.
 //! Existing group descendants and their Console cells stay in place.
@@ -50,7 +52,8 @@ pub enum BounceTarget {
     /// Complete Arrangement/Console track bake across multiple selected tracks
     /// in one atomic history step. Requires in-place adoption; descendants
     /// already covered by a selected ancestor group are collapsed into that
-    /// group, and selected tracks with no active material are skipped.
+    /// group, empty tracks and silent groups are skipped, and ordinary tracks
+    /// with only deactivated Arrangement clips are cleared without rendering.
     Tracks(Vec<TrackId>),
     Range(TimeRange),
     /// One mixed output for the exact selected Arrangement interval.

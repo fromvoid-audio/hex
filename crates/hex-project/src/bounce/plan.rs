@@ -2,6 +2,24 @@
 use super::*;
 use std::collections::BTreeSet;
 
+pub(super) fn has_arrangement_clips(track: &crate::Track) -> bool {
+    !track.clips().is_empty() || !track.midi_clips().is_empty()
+}
+
+pub(super) fn has_selected_ancestor(
+    project: &Project,
+    selected: &BTreeSet<TrackId>,
+    mut parent: Option<TrackId>,
+) -> bool {
+    while let Some(group) = parent {
+        if selected.contains(&group) {
+            return true;
+        }
+        parent = project.track(group).and_then(crate::Track::parent_group);
+    }
+    false
+}
+
 impl Project {
     /// Contiguous source tree for one group submix. A shared native source
     /// crossing the boundary has no isolated group signal in the current graph.
@@ -183,13 +201,6 @@ impl Project {
                 "cannot independently bounce console cells while another shared-source contributor has midi",
             ));
         }
-        if track.clips().iter().any(|c| !c.active())
-            || track.midi_clips().iter().any(|c| !c.active())
-        {
-            return Err(Invalid(
-                "activate all arrangement clips before whole-track bounce",
-            ));
-        }
         Ok(())
     }
 
@@ -199,20 +210,26 @@ impl Project {
         let mut start = u64::MAX;
         let mut end = 0;
         for clip in track.clips() {
+            clips.push(clip.id());
+            if !clip.active() {
+                continue;
+            }
             let last = clip
                 .start()
                 .checked_add(clip.duration())
                 .ok_or(Invalid("bounce source interval overflows"))?;
             start = start.min(clip.start());
             end = end.max(last);
-            clips.push(clip.id());
         }
         for clip in track.midi_clips() {
+            clips.push(clip.id());
+            if !clip.active() {
+                continue;
+            }
             let (first, last) =
                 midi_frames(self, clip).map_err(|_| Invalid("bounce source interval overflows"))?;
             start = start.min(first);
             end = end.max(last);
-            clips.push(clip.id());
         }
         if let Some(freeze) = track.frozen() {
             // The hidden clips are removed on adoption, but the audible
@@ -255,20 +272,14 @@ impl Project {
             }
         }
         let multi = ids.len() > 1;
-        let has_selected_ancestor = |mut parent: Option<TrackId>| {
-            while let Some(group) = parent {
-                if selected.contains(&group) {
-                    return true;
-                }
-                parent = self.track(group).and_then(crate::Track::parent_group);
-            }
-            false
-        };
         let mut result = Vec::new();
+        let mut cleared_only = false;
         let mut group_additions = 0usize;
         for track in self.tracks() {
             let id = track.id();
-            if !selected.contains(&id) || has_selected_ancestor(track.parent_group()) {
+            if !selected.contains(&id)
+                || has_selected_ancestor(self, &selected, track.parent_group())
+            {
                 continue;
             }
             if track.is_group() {
@@ -285,13 +296,17 @@ impl Project {
             } else {
                 self.validate_ordinary_whole_track(id, track)?;
                 let items = self.plan_ordinary_whole_track(track)?;
-                if items.is_empty() && !multi {
-                    return Err(Invalid("select arrangement or console material to bounce"));
+                if items.is_empty() {
+                    if has_arrangement_clips(track) {
+                        cleared_only = true;
+                    } else if !multi {
+                        return Err(Invalid("select arrangement or console material to bounce"));
+                    }
                 }
                 result.extend(items);
             }
         }
-        if result.is_empty() {
+        if result.is_empty() && !cleared_only {
             return Err(Invalid("select arrangement or console material to bounce"));
         }
         Ok(result)

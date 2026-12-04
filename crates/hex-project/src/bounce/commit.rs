@@ -44,14 +44,18 @@ pub(super) fn commit_planned(
     };
     let mut first = None;
     let mut last = None;
-    let whole_track_ids: Vec<TrackId> = if target.is_whole_track() {
-        let mut seen = std::collections::BTreeSet::new();
-        plan.iter()
-            .filter_map(|item| seen.insert(item.track).then_some(item.track))
-            .collect()
+    let (whole_track_ids, clear_only_clips) = if target.is_whole_track() {
+        whole_track_adoption_targets(project, &target, &plan)
     } else {
-        Vec::new()
+        (Vec::new(), Vec::new())
     };
+    for clip in clear_only_clips {
+        project.apply(if project.midi_clip(clip).is_some() {
+            Command::RemoveMidiClip(clip)
+        } else {
+            Command::RemoveClip(clip)
+        })?;
+    }
     for (index, (item, file)) in plan.into_iter().zip(files).enumerate() {
         if file.source != item.source
             || file.track != item.track
@@ -318,8 +322,52 @@ pub(super) fn commit_planned(
     }
     match (first, last) {
         (Some(first), Some(last)) => Ok(Created::Clips { first, last }),
+        (None, None) if target.is_whole_track() && in_place && !whole_track_ids.is_empty() => {
+            Ok(Created::None)
+        }
         _ => Err(Invalid("bounce produced no clips")),
     }
+}
+
+/// Selected ordinary tracks whose devices/freeze clear on whole-track adoption,
+/// plus deactivated Arrangement clips on tracks without an Arrangement bounce.
+fn whole_track_adoption_targets(
+    project: &Project,
+    target: &BounceTarget,
+    plan: &[BounceTrack],
+) -> (Vec<TrackId>, Vec<ClipId>) {
+    let selected_ids: &[TrackId] = match target {
+        BounceTarget::Track(id) => std::slice::from_ref(id),
+        BounceTarget::Tracks(ids) => ids,
+        _ => return (Vec::new(), Vec::new()),
+    };
+    let selected: std::collections::BTreeSet<_> = selected_ids.iter().copied().collect();
+    let planned: std::collections::BTreeSet<_> = plan.iter().map(|item| item.track).collect();
+    let planned_arrangement: std::collections::BTreeSet<_> = plan
+        .iter()
+        .filter(|item| item.source == BounceSource::Arrangement)
+        .map(|item| item.track)
+        .collect();
+    let mut tracks = Vec::new();
+    let mut clear_only_clips = Vec::new();
+    for track in project.tracks() {
+        let id = track.id();
+        if !selected.contains(&id)
+            || plan::has_selected_ancestor(project, &selected, track.parent_group())
+            || track.is_group()
+        {
+            continue;
+        }
+        let has_clips = plan::has_arrangement_clips(track);
+        if planned.contains(&id) || has_clips {
+            tracks.push(id);
+            if has_clips && !planned_arrangement.contains(&id) {
+                clear_only_clips.extend(track.clips().iter().map(crate::Clip::id));
+                clear_only_clips.extend(track.midi_clips().iter().map(crate::MidiClip::id));
+            }
+        }
+    }
+    (tracks, clear_only_clips)
 }
 
 fn bounce_track_name(source: &str) -> String {
