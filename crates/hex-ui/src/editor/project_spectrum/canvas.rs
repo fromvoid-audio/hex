@@ -290,6 +290,7 @@ impl ProjectWaveformCanvas {
                 column_cursor: 0,
                 sub_column_phase: 0.0,
                 label: Some(theme::text("main")),
+                threshold_dbfs: Some(hex_preferences::DEFAULT_WAVEFORM_THRESHOLD_DBFS),
             },
             palette,
             style,
@@ -325,7 +326,8 @@ impl ProjectWaveformCanvas {
             && self.data.capacity == data.capacity
             && self.data.column_cursor == data.column_cursor
             && self.data.sub_column_phase.to_bits() == data.sub_column_phase.to_bits()
-            && self.data.label == data.label;
+            && self.data.label == data.label
+            && self.data.threshold_dbfs.map(f32::to_bits) == data.threshold_dbfs.map(f32::to_bits);
         if same_data && self.palette == palette && self.style == style {
             return false;
         }

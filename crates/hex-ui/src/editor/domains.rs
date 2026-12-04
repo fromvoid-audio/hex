@@ -225,6 +225,7 @@ pub(in crate::editor) struct SettingsState {
     pub(in crate::editor) audio_import: super::audio_import_settings::State,
     pub(in crate::editor) playback: playback_settings::State,
     pub(in crate::editor) track_defaults: track_defaults::State,
+    pub(in crate::editor) waveform_threshold: super::waveform_threshold_settings::State,
     pub(in crate::editor) tuning: tuning::TuningState,
 }
 

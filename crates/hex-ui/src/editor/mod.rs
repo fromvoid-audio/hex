@@ -325,6 +325,7 @@ mod waveform_overrange;
 mod waveform_prepared_fade;
 mod waveform_source;
 mod waveform_stretch;
+mod waveform_threshold_settings;
 mod waveform_zoom;
 mod zoom_fit;
 

@@ -38,6 +38,12 @@ pub struct MainWaveformColumn {
     pub mid: f32,
     /// High-band (`> 2.5 kHz`) stereo RMS energy (`>= 0`).
     pub high: f32,
+    /// Combined linear peak magnitude of selected track(s) left channel (`>= 0`).
+    pub selected_peak_l: f32,
+    /// Combined linear peak magnitude of selected track(s) right channel (`>= 0`).
+    pub selected_peak_r: f32,
+    /// Combined stereo RMS magnitude of selected track(s) (`>= 0`).
+    pub selected_rms: f32,
 }
 
 /// Published snapshot of Main multiband waveform history and stereo metering.
@@ -221,6 +227,9 @@ pub(super) struct MainInsightAnalyzer {
     acc_low_sq: f32,
     acc_mid_sq: f32,
     acc_high_sq: f32,
+    acc_selected_peak_l: f32,
+    acc_selected_peak_r: f32,
+    acc_selected_sum_sq: f32,
     // Decimated stereo vectorscope ring
     scope: Box<[[f32; 2]; MAIN_STEREO_SCOPE_POINTS]>,
     scope_write: usize,
@@ -264,6 +273,9 @@ impl MainInsightAnalyzer {
             acc_low_sq: 0.0,
             acc_mid_sq: 0.0,
             acc_high_sq: 0.0,
+            acc_selected_peak_l: 0.0,
+            acc_selected_peak_r: 0.0,
+            acc_selected_sum_sq: 0.0,
             scope,
             scope_write: 0,
             scope_len: 0,
@@ -292,6 +304,9 @@ impl MainInsightAnalyzer {
         self.acc_low_sq = 0.0;
         self.acc_mid_sq = 0.0;
         self.acc_high_sq = 0.0;
+        self.acc_selected_peak_l = 0.0;
+        self.acc_selected_peak_r = 0.0;
+        self.acc_selected_sum_sq = 0.0;
         self.scope.fill([0.0; 2]);
         self.scope_write = 0;
         self.scope_len = 0;
@@ -304,22 +319,59 @@ impl MainInsightAnalyzer {
         self.generation = None;
     }
 
-    /// Ingest one validated Master stereo block (`layer 0`). Returns `false`
-    /// and resets state if any sample is non-finite. Zero allocations.
-    pub(super) fn ingest(&mut self, generation: u64, frames: &[Frame]) -> bool {
-        if self.generation != Some(generation) {
-            self.reset();
-            self.generation = Some(generation);
+    /// Clear only the selected-track overlay history (e.g. when track selection
+    /// changes) while preserving uninterrupted Main scrolling and stereo state.
+    pub(super) fn clear_selected(&mut self) {
+        for col in self.columns.iter_mut() {
+            col.selected_peak_l = 0.0;
+            col.selected_peak_r = 0.0;
+            col.selected_rms = 0.0;
         }
-        if frames
-            .iter()
-            .any(|f| !f[0].is_finite() || !f[1].is_finite())
+        self.acc_selected_peak_l = 0.0;
+        self.acc_selected_peak_r = 0.0;
+        self.acc_selected_sum_sq = 0.0;
+    }
+
+    /// Ingest one validated Master stereo block (`layer 0`) plus optional
+    /// selected-track layers (`1..layer_count`) laid out at `layer * layer_stride`.
+    /// Returns `false` and resets state if any sample is non-finite or out of bounds.
+    /// Zero allocations.
+    pub(super) fn ingest(
+        &mut self,
+        generation: u64,
+        samples: &[Frame],
+        layer_count: usize,
+        frames: usize,
+        layer_stride: usize,
+    ) -> bool {
+        let required = layer_count
+            .checked_sub(1)
+            .and_then(|last| last.checked_mul(layer_stride))
+            .and_then(|offset| offset.checked_add(frames));
+        if layer_count == 0
+            || frames > layer_stride
+            || required.is_none_or(|needed| needed > samples.len())
         {
             self.reset();
             return false;
         }
+        if self.generation != Some(generation) {
+            self.reset();
+            self.generation = Some(generation);
+        }
+        for layer in 0..layer_count {
+            let start = layer * layer_stride;
+            if samples[start..start + frames]
+                .iter()
+                .any(|f| !f[0].is_finite() || !f[1].is_finite())
+            {
+                self.reset();
+                return false;
+            }
+        }
         let one_minus_alpha = 1.0 - self.corr_alpha;
-        for &[l, r] in frames {
+        for frame_idx in 0..frames {
+            let [l, r] = samples[frame_idx];
             let abs_l = l.abs();
             let abs_r = r.abs();
 
@@ -371,6 +423,24 @@ impl MainInsightAnalyzer {
             self.acc_low_sq += 0.5 * lo_sq;
             self.acc_mid_sq += 0.5 * mi_sq;
             self.acc_high_sq += 0.5 * hi_sq;
+
+            // Combined selected-track(s) stereo envelope for dark overlay
+            if layer_count > 1 {
+                let mut sel_l = 0.0_f32;
+                let mut sel_r = 0.0_f32;
+                for layer in 1..layer_count {
+                    let s = samples[layer * layer_stride + frame_idx];
+                    sel_l += s[0];
+                    sel_r += s[1];
+                }
+                if !sel_l.is_finite() || !sel_r.is_finite() {
+                    self.reset();
+                    return false;
+                }
+                self.acc_selected_peak_l = self.acc_selected_peak_l.max(sel_l.abs());
+                self.acc_selected_peak_r = self.acc_selected_peak_r.max(sel_r.abs());
+                self.acc_selected_sum_sq += 0.5 * (sel_l * sel_l + sel_r * sel_r);
+            }
             self.acc_frames += 1;
 
             if self.acc_frames >= self.samples_per_column {
@@ -382,6 +452,9 @@ impl MainInsightAnalyzer {
                     low: (self.acc_low_sq * inv).sqrt(),
                     mid: (self.acc_mid_sq * inv).sqrt(),
                     high: (self.acc_high_sq * inv).sqrt(),
+                    selected_peak_l: self.acc_selected_peak_l,
+                    selected_peak_r: self.acc_selected_peak_r,
+                    selected_rms: (self.acc_selected_sum_sq * inv).sqrt(),
                 };
                 self.columns[self.column_write] = col;
                 self.column_write = (self.column_write + 1) & (MAIN_WAVEFORM_COLUMNS - 1);
@@ -396,6 +469,9 @@ impl MainInsightAnalyzer {
                 self.acc_low_sq = 0.0;
                 self.acc_mid_sq = 0.0;
                 self.acc_high_sq = 0.0;
+                self.acc_selected_peak_l = 0.0;
+                self.acc_selected_peak_r = 0.0;
+                self.acc_selected_sum_sq = 0.0;
             }
         }
         true
@@ -476,6 +552,9 @@ impl MainInsightAnalyzer {
             acc_low_sq: _,
             acc_mid_sq: _,
             acc_high_sq: _,
+            acc_selected_peak_l: _,
+            acc_selected_peak_r: _,
+            acc_selected_sum_sq: _,
             scope_write: _,
             scope_len: _,
             scope_phase: _,
@@ -530,13 +609,17 @@ mod tests {
             .collect()
     }
 
+    fn ingest_master(analyzer: &mut MainInsightAnalyzer, generation: u64, block: &[Frame]) -> bool {
+        analyzer.ingest(generation, block, 1, block.len(), block.len())
+    }
+
     #[test]
     fn three_band_crossover_separates_low_mid_and_high_tones() {
         let rate = 48_000;
         for (freq, dominant) in [(60.0, 0), (1_000.0, 1), (7_321.0, 2)] {
             let mut analyzer = MainInsightAnalyzer::new(rate).unwrap();
             let block = sine_block(rate, freq, 0, 4_800, 0.5, 0.5);
-            assert!(analyzer.ingest(1, &block));
+            assert!(ingest_master(&mut analyzer, 1, &block));
             let snap = analyzer.snapshot();
             let last = snap.waveform_columns().last().copied().unwrap();
             let bands = [last.low, last.mid, last.high];
@@ -549,6 +632,9 @@ mod tests {
             assert_eq!(max_idx, dominant, "freq {freq} Hz produced bands {bands:?}");
             assert!((last.peak_l - 0.5).abs() < 0.05);
             assert!((last.peak_r - 0.5).abs() < 0.05);
+            assert_eq!(last.selected_peak_l, 0.0);
+            assert_eq!(last.selected_peak_r, 0.0);
+            assert_eq!(last.selected_rms, 0.0);
         }
     }
 
@@ -558,7 +644,7 @@ mod tests {
         let len = 12_000; // 250 ms
         // Mono in-phase -> correlation ~ +1.0, balance ~ 0.0
         let mut mono = MainInsightAnalyzer::new(rate).unwrap();
-        mono.ingest(1, &sine_block(rate, 440.0, 0, len, 0.5, 0.5));
+        ingest_master(&mut mono, 1, &sine_block(rate, 440.0, 0, len, 0.5, 0.5));
         let s = mono.snapshot();
         assert!(s.correlation > 0.98, "mono corr={}", s.correlation);
         assert!(s.balance.abs() < 0.02, "mono bal={}", s.balance);
@@ -566,14 +652,14 @@ mod tests {
 
         // Anti-phase -> correlation ~ -1.0, balance ~ 0.0, retains band energy
         let mut anti = MainInsightAnalyzer::new(rate).unwrap();
-        anti.ingest(1, &sine_block(rate, 1_000.0, 0, len, 0.5, -0.5));
+        ingest_master(&mut anti, 1, &sine_block(rate, 1_000.0, 0, len, 0.5, -0.5));
         let s = anti.snapshot();
         assert!(s.correlation < -0.98, "anti corr={}", s.correlation);
         assert!(s.waveform_columns().last().unwrap().mid > 0.2);
 
         // Hard left -> balance ~ -1.0, peak_l > 0, peak_r == 0
         let mut left = MainInsightAnalyzer::new(rate).unwrap();
-        left.ingest(1, &sine_block(rate, 440.0, 0, len, 0.6, 0.0));
+        ingest_master(&mut left, 1, &sine_block(rate, 440.0, 0, len, 0.6, 0.0));
         let s = left.snapshot();
         assert!(s.balance < -0.98, "left bal={}", s.balance);
         assert!(s.peak_l > 0.5 && s.peak_r == 0.0);
@@ -582,21 +668,73 @@ mod tests {
     #[test]
     fn nonfinite_input_and_generation_switch_reset_waveform_and_stereo_state() {
         let mut analyzer = MainInsightAnalyzer::new(48_000).unwrap();
-        analyzer.ingest(1, &sine_block(48_000, 440.0, 0, 2_000, 0.5, 0.5));
+        ingest_master(
+            &mut analyzer,
+            1,
+            &sine_block(48_000, 440.0, 0, 2_000, 0.5, 0.5),
+        );
         assert!(analyzer.snapshot().waveform_columns().len() > 2);
 
         // Switching generation clears prior project history
-        analyzer.ingest(2, &[[0.0; 2]; 256]);
+        ingest_master(&mut analyzer, 2, &[[0.0; 2]; 256]);
         assert!(analyzer.snapshot().waveform_columns().is_empty());
 
         // Non-finite sample resets cleanly
-        analyzer.ingest(2, &sine_block(48_000, 440.0, 0, 2_000, 0.5, 0.5));
+        ingest_master(
+            &mut analyzer,
+            2,
+            &sine_block(48_000, 440.0, 0, 2_000, 0.5, 0.5),
+        );
         assert!(!analyzer.snapshot().waveform_columns().is_empty());
-        assert!(!analyzer.ingest(2, &[[f32::NAN, 0.0]]));
+        assert!(!ingest_master(&mut analyzer, 2, &[[f32::NAN, 0.0]]));
         let snap = analyzer.snapshot();
         assert!(snap.waveform_columns().is_empty());
         assert!(snap.scope().is_empty());
         assert_eq!(snap.correlation, 0.0);
         assert_eq!(snap.peak_l, 0.0);
+    }
+
+    #[test]
+    fn selected_layers_sum_into_overlay_and_clear_without_resetting_main_history() {
+        let rate = 48_000;
+        let stride = 2_000;
+        let master = sine_block(rate, 220.0, 0, stride, 0.8, 0.8);
+        let track_a = sine_block(rate, 220.0, 0, stride, 0.25, 0.15);
+        let track_b = sine_block(rate, 220.0, 0, stride, 0.20, 0.10);
+        let mut packed = Vec::with_capacity(stride * 3);
+        packed.extend_from_slice(&master);
+        packed.extend_from_slice(&track_a);
+        packed.extend_from_slice(&track_b);
+
+        let mut analyzer = MainInsightAnalyzer::new(rate).unwrap();
+        assert!(analyzer.ingest(1, &packed, 3, stride, stride));
+        let snap = analyzer.snapshot();
+        let last = snap.waveform_columns().last().copied().unwrap();
+        assert!((last.peak_l - 0.8).abs() < 0.05);
+        assert!((last.selected_peak_l - 0.45).abs() < 0.05);
+        assert!((last.selected_peak_r - 0.25).abs() < 0.05);
+        assert!(last.selected_rms > 0.2);
+
+        // Selection switch clears only the selected overlay while preserving Main columns.
+        let before_len = snap.waveform_columns().len();
+        let before_cursor = snap.column_cursor;
+        analyzer.clear_selected();
+        let cleared = analyzer.snapshot();
+        assert_eq!(cleared.waveform_columns().len(), before_len);
+        assert_eq!(cleared.column_cursor, before_cursor);
+        assert!((cleared.waveform_columns().last().unwrap().peak_l - 0.8).abs() < 0.05);
+        assert!(
+            cleared
+                .waveform_columns()
+                .iter()
+                .all(|c| c.selected_peak_l == 0.0
+                    && c.selected_peak_r == 0.0
+                    && c.selected_rms == 0.0)
+        );
+
+        // Non-finite sample in a selected track layer resets cleanly.
+        packed[stride] = [f32::NAN, 0.0];
+        assert!(!analyzer.ingest(1, &packed, 3, stride, stride));
+        assert!(analyzer.snapshot().waveform_columns().is_empty());
     }
 }

@@ -172,7 +172,7 @@ impl EditorView {
             })
     }
 
-    pub(super) fn sync_project_spectrum_canvas(
+    pub(in crate::editor) fn sync_project_spectrum_canvas(
         &mut self,
         now: std::time::Instant,
         cx: &mut Context<Self>,
@@ -220,10 +220,11 @@ impl EditorView {
         }
     }
 
-    pub(super) fn project_insight_data(
+    pub(in crate::editor) fn project_insight_data(
         &mut self,
         now: std::time::Instant,
     ) -> (MultibandWaveformData, StereoMeterData) {
+        let threshold_dbfs = Some(self.settings.waveform_threshold.active_threshold_dbfs());
         let empty = || {
             (
                 MultibandWaveformData {
@@ -232,6 +233,7 @@ impl EditorView {
                     column_cursor: 0,
                     sub_column_phase: 0.0,
                     label: Some(theme::text("main")),
+                    threshold_dbfs,
                 },
                 StereoMeterData::default(),
             )
@@ -270,7 +272,9 @@ impl EditorView {
         if let Some(cache) = self.device_panel.project_spectrum.insight_cache.as_ref()
             && cache.source_ptr == source_ptr
         {
-            return (cache.waveform.clone(), cache.stereo.clone());
+            let mut waveform = cache.waveform.clone();
+            waveform.threshold_dbfs = threshold_dbfs;
+            return (waveform, cache.stereo.clone());
         }
         let insight = &result.main_insight;
         let columns: Arc<[MultibandWaveformSample]> = insight
@@ -283,6 +287,9 @@ impl EditorView {
                 low: c.low,
                 mid: c.mid,
                 high: c.high,
+                selected_peak_l: c.selected_peak_l,
+                selected_peak_r: c.selected_peak_r,
+                selected_rms: c.selected_rms,
             })
             .collect();
         let waveform = MultibandWaveformData {
@@ -291,6 +298,7 @@ impl EditorView {
             column_cursor: insight.column_cursor,
             sub_column_phase: insight.sub_column_phase,
             label: Some(theme::text("main")),
+            threshold_dbfs,
         };
         let stereo = StereoMeterData {
             scope_points: Arc::from(insight.scope()),

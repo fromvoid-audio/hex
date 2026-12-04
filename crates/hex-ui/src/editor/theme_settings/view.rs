@@ -117,6 +117,7 @@ impl EditorView {
         let start_playback_on_record = self.start_playback_on_record_settings_row(cx);
         let settings = self.audio_import_settings_row(cx);
         let track_defaults = self.track_defaults_row(cx);
+        let waveform_threshold = self.waveform_threshold_row(cx);
         let controls = div()
             .flex()
             .flex_col()
@@ -130,6 +131,7 @@ impl EditorView {
                 start_playback_on_record,
                 settings,
                 track_defaults,
+                waveform_threshold,
             ])
             .child(self.controller_input_settings(cx));
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]

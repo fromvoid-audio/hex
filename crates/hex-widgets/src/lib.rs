@@ -162,6 +162,7 @@ mod multiband_waveform;
 pub use multiband_waveform::{
     MAX_MULTIBAND_WAVEFORM_COLUMNS, MultibandWaveformData, MultibandWaveformPalette,
     MultibandWaveformSample, multiband_column_color, multiband_waveform,
+    waveform_threshold_y_positions,
 };
 mod stereo_meter;
 pub use stereo_meter::{MAX_STEREO_SCOPE_POINTS, StereoMeterData, goniometer_point, stereo_meter};
