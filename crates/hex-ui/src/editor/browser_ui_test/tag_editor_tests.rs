@@ -72,34 +72,52 @@ fn inline_and_full_tag_editors_share_canonical_state_support_bulk_and_resize_wit
     visual.run_until_parked();
     assert!(visual.debug_bounds("browser-tag-editor").is_some());
 
-    let kick_row = visual.debug_bounds("browser-entry-0").unwrap();
-    visual.simulate_click(kick_row.center(), Modifiers::default());
-    visual.simulate_keystrokes("escape");
-    visual.run_until_parked();
-    editor.read_with(&visual, |view, cx| {
-        assert!(view.browser_selected_item(cx).is_none())
+    editor.update(&mut visual, |view, cx| {
+        assert!(view.add_sample_tag(&kick, "retained", cx).unwrap());
+        cx.notify();
     });
-    let loop_checkbox = visual
-        .debug_bounds("browser-tag-editor-toggle-1-loop")
-        .expect("loop checkbox in full tag editor");
-    visual.simulate_mouse_down(
-        loop_checkbox.center(),
-        MouseButton::Left,
-        Modifiers::default(),
+    let mut stale_edits = Vec::new();
+    for selector in [
+        "browser-tag-editor-toggle-1-loop",
+        "browser-mini-tag-remove-retained",
+        "browser-collection-assign-0",
+    ] {
+        let kick_row = visual.debug_bounds("browser-entry-0").unwrap();
+        visual.simulate_click(kick_row.center(), Modifiers::default());
+        visual.run_until_parked();
+        let position = visual.debug_bounds(selector).unwrap().center();
+        let snapshot =
+            editor.read_with(&visual, |view, _| Arc::clone(&view.browser.samples.catalog));
+        visual.update(|window, cx| {
+            window.dispatch_keystroke(gpui::Keystroke::parse("escape").unwrap(), cx);
+            assert!(editor.read(cx).browser_selected_item(cx).is_none());
+            window.dispatch_input(
+                gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                    position,
+                    button: MouseButton::Left,
+                    modifiers: Modifiers::default(),
+                    click_count: 1,
+                    first_mouse: false,
+                }),
+                cx,
+            );
+        });
+        visual.simulate_mouse_up(position, MouseButton::Left, Modifiers::default());
+        editor.read_with(&visual, |view, _| {
+            if *snapshot != *view.browser.samples.catalog {
+                stale_edits.push(selector);
+            }
+        });
+    }
+    assert!(
+        stale_edits.is_empty(),
+        "retired controls changed the catalog: {stale_edits:?}"
     );
-    visual.run_until_parked();
-
-    editor.read_with(&visual, |view, _| {
-        assert!(
-            !view
-                .browser
-                .samples
-                .catalog
-                .tags_for(&kick)
-                .is_some_and(|tags| tags.contains("loop")),
-            "a deselected sample received a tag"
-        );
+    editor.update(&mut visual, |view, cx| {
+        assert!(view.remove_sample_tag(&kick, "retained", cx));
+        cx.notify();
     });
+    visual.run_until_parked();
     let mini_add = visual.debug_bounds("browser-mini-tag-add").unwrap();
     visual.simulate_click(mini_add.center(), Modifiers::default());
     editor.read_with(&visual, |view, _| {

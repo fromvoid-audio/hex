@@ -144,6 +144,27 @@ impl EditorView {
         self.browser_selected_sample(cx)
     }
 
+    pub(super) fn current_tag_sample<'a>(
+        &self,
+        painted: Option<&'a std::path::Path>,
+        cx: &App,
+    ) -> Option<&'a std::path::Path> {
+        painted.filter(|path| self.browser_tag_target_sample(cx).as_deref() == Some(*path))
+    }
+
+    fn browser_collection_assignment_target(&self, cx: &App) -> Option<BrowserItemKey> {
+        if let Some(path) = self.browser_tag_target_sample(cx) {
+            return Some(BrowserItemKey::File(path));
+        }
+        self.browser_selected_item(cx).filter(|item| {
+            matches!(
+                item,
+                BrowserItemKey::Device(..)
+                    | BrowserItemKey::Plugin(_, hex_plugin_catalog::RowClass::Vst3(_))
+            )
+        })
+    }
+
     pub(in crate::editor::browser) fn browser_tag_editor(
         &self,
         width: f32,
@@ -152,9 +173,12 @@ impl EditorView {
         if !self.browser.layout.editor_visible {
             return None;
         }
-        let target_path = self.browser_tag_target_sample(cx);
+        let target = self.browser_collection_assignment_target(cx).map(Rc::new);
+        let target_path = match target.as_deref() {
+            Some(BrowserItemKey::File(path)) => Some(path),
+            _ => None,
+        };
         let assigned_tags: std::collections::BTreeSet<String> = target_path
-            .as_deref()
             .and_then(|path| self.browser.samples.catalog.tags_for(path))
             .cloned()
             .unwrap_or_default();
@@ -208,17 +232,6 @@ impl EditorView {
             .min_h_0()
             .overflow_y_scroll();
         if !self.browser.layout.collections.is_empty() {
-            let selected_item = self.browser_selected_item(cx);
-            let target_device = match selected_item {
-                Some(BrowserItemKey::Device(class, type_id)) => Some((class, type_id)),
-                _ => None,
-            };
-            let target_plugin = match selected_item {
-                Some(BrowserItemKey::Plugin(module, hex_plugin_catalog::RowClass::Vst3(cid))) => {
-                    Some((module, cid))
-                }
-                _ => None,
-            };
             let mut col_section = browser_divider().child(browser_heading("collections"));
             for (idx, item) in self
                 .browser
@@ -232,27 +245,26 @@ impl EditorView {
                 let destination = item.target(idx);
                 let col_name = &destination.name;
                 let col_color = item.color;
-                let assigned = if let Some(path) = target_path.as_deref() {
-                    self.browser
+                let assigned = match target.as_deref() {
+                    Some(BrowserItemKey::File(path)) => self
+                        .browser
                         .samples
                         .catalog
                         .collection_members(col_name)
-                        .is_some_and(|members| members.contains(path))
-                } else if let Some((class, type_id)) = target_device {
-                    collection_device_key(class, type_id)
-                        .is_some_and(|key| item.devices.contains(&key))
-                } else if let Some((ref module, cid)) = target_plugin {
-                    item.plugins
+                        .is_some_and(|members| members.contains(path)),
+                    Some(BrowserItemKey::Device(class, id)) => collection_device_key(*class, *id)
+                        .is_some_and(|key| item.devices.contains(&key)),
+                    Some(BrowserItemKey::Plugin(
+                        module,
+                        hex_plugin_catalog::RowClass::Vst3(cid),
+                    )) => item
+                        .plugins
                         .iter()
-                        .any(|saved| &saved.module == module && saved.cid == cid)
-                } else {
-                    false
+                        .any(|saved| &saved.module == module && &saved.cid == cid),
+                    _ => false,
                 };
-                let path_for_click = target_path.clone();
-                let plugin_for_click = target_plugin.clone();
-                let enabled = path_for_click.is_some()
-                    || target_device.is_some()
-                    || plugin_for_click.is_some();
+                let painted_target = target.clone();
+                let enabled = painted_target.is_some();
                 let label = format!("{} {col_name}", if assigned { "☑" } else { "☐" });
                 col_section = col_section.child(
                     div()
@@ -288,14 +300,22 @@ impl EditorView {
                                 {
                                     return;
                                 }
-                                let outcome = if let Some(ref path) = path_for_click {
-                                    view.toggle_sample_collection(path, &destination.name, cx)
-                                } else if let Some((class, type_id)) = target_device {
-                                    view.toggle_device_collection(class, type_id, idx, cx)
-                                } else if let Some((ref module, cid)) = plugin_for_click {
-                                    view.toggle_plugin_collection(module.clone(), cid, idx, cx)
-                                } else {
-                                    Ok(false)
+                                let current = view.browser_collection_assignment_target(cx);
+                                if current.as_ref() != painted_target.as_deref() {
+                                    return;
+                                }
+                                let outcome = match current {
+                                    Some(BrowserItemKey::File(path)) => {
+                                        view.toggle_sample_collection(&path, &destination.name, cx)
+                                    }
+                                    Some(BrowserItemKey::Device(class, id)) => {
+                                        view.toggle_device_collection(class, id, idx, cx)
+                                    }
+                                    Some(BrowserItemKey::Plugin(
+                                        module,
+                                        hex_plugin_catalog::RowClass::Vst3(cid),
+                                    )) => view.toggle_plugin_collection(module, cid, idx, cx),
+                                    _ => return,
                                 };
                                 if let Err(err) = outcome {
                                     view.browser.layout.mini_tag_error = Some(err.into());
@@ -410,7 +430,7 @@ impl EditorView {
             if open {
                 for (val_idx, &value) in values.iter().enumerate() {
                     let checked = assigned_tags.contains(value);
-                    let path_for_click = target_path.clone();
+                    let path_for_click = target_path.cloned();
                     let label = format!("{} {value}", if checked { "☑" } else { "☐" });
                     let enabled = path_for_click.is_some();
                     section = section.child(
@@ -438,7 +458,8 @@ impl EditorView {
                                 cx.listener(move |view, _, window, cx| {
                                     window.prevent_default();
                                     cx.stop_propagation();
-                                    if let Some(ref path) = path_for_click
+                                    if let Some(path) =
+                                        view.current_tag_sample(path_for_click.as_deref(), cx)
                                         && let Err(err) = view.toggle_sample_tag(path, value, cx)
                                     {
                                         view.browser.layout.mini_tag_error = Some(err.into());
@@ -471,7 +492,7 @@ impl EditorView {
             let mut custom = browser_divider().child(browser_heading("custom"));
             for (idx, tag) in custom_tags.cloned().enumerate() {
                 let checked = assigned_tags.contains(&tag);
-                let path_for_click = target_path.clone();
+                let path_for_click = target_path.cloned();
                 let label = format!("{} {tag}", if checked { "☑" } else { "☐" });
                 let tag_click = tag.clone();
                 custom = custom.child(
@@ -492,7 +513,8 @@ impl EditorView {
                             cx.listener(move |view, _, window, cx| {
                                 window.prevent_default();
                                 cx.stop_propagation();
-                                if let Some(ref path) = path_for_click
+                                if let Some(path) =
+                                    view.current_tag_sample(path_for_click.as_deref(), cx)
                                     && let Err(err) = view.toggle_sample_tag(path, &tag_click, cx)
                                 {
                                     view.browser.layout.mini_tag_error = Some(err.into());

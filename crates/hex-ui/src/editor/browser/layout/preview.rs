@@ -119,7 +119,9 @@ impl EditorView {
                         cx.listener(move |view, _, window, cx| {
                             window.prevent_default();
                             cx.stop_propagation();
-                            if let Some(ref path) = path_for_remove {
+                            if let Some(path) =
+                                view.current_tag_sample(path_for_remove.as_deref(), cx)
+                            {
                                 view.remove_sample_tag(path, &tag_remove, cx);
                             }
                             cx.notify();
@@ -212,14 +214,13 @@ impl EditorView {
                         cx.listener(move |view, _, window, cx| {
                             window.prevent_default();
                             cx.stop_propagation();
-                            let Some(path) = target_path.as_ref().filter(|path| {
-                                view.browser_tag_target_sample(cx).as_ref() == Some(*path)
-                            }) else {
+                            let Some(path) = view.current_tag_sample(target_path.as_deref(), cx)
+                            else {
                                 return;
                             };
                             let input = cx.new(browser_input::tag_input);
                             let focus = input.read(cx).focus_handle().clone();
-                            view.browser.layout.mini_tag_input = Some((path.clone(), input));
+                            view.browser.layout.mini_tag_input = Some((path.to_owned(), input));
                             view.browser.layout.mini_tag_error = None;
                             focus.focus(window);
                             cx.notify();

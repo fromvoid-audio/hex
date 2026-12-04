@@ -1374,6 +1374,43 @@ fn all_search_devices_precede_samples_and_refresh_keeps_activation_identity(
             "drag a browser device onto a track or device rail"
         );
     });
+    let click_control = |visual: &mut VisualTestContext, selector: &'static str| {
+        let control = visual.debug_bounds(selector).unwrap().center();
+        visual.simulate_click(control, Modifiers::default());
+        visual.run_until_parked();
+    };
+    click_control(&mut visual, "browser-control-⋯");
+    click_control(&mut visual, "browser-device-effect-hex.utility");
+    let selector = "browser-collection-assign-0";
+    let checkbox = visual.debug_bounds(selector).unwrap().center();
+    visual.update(|window, cx| {
+        window.dispatch_keystroke(gpui::Keystroke::parse("down").unwrap(), cx);
+        assert!(matches!(
+            editor.read(cx).browser_selected_item(cx),
+            Some(BrowserItemKey::Plugin(..))
+        ));
+        window.dispatch_input(
+            gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                position: checkbox,
+                button: MouseButton::Left,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+                first_mouse: false,
+            }),
+            cx,
+        );
+    });
+    visual.simulate_mouse_up(checkbox, MouseButton::Left, Modifiers::default());
+    editor.read_with(&visual, |view, _| {
+        assert!(view.browser.layout.collections[0].devices.is_empty());
+        assert!(view.browser.layout.collections[0].plugins.is_empty());
+    });
+    click_control(&mut visual, selector);
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(view.browser.layout.collections[0].plugins[0].module, module);
+    });
+    click_control(&mut visual, selector);
+    visual.simulate_keystrokes("up");
     visual.simulate_keystrokes("down down");
     editor.read_with(&visual, |view, cx| {
         assert_eq!(view.browser_selected_sample(cx), Some(first.clone()));
