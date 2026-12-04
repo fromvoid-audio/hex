@@ -177,7 +177,7 @@ impl EditorView {
         let (source, transport_epoch) = audio.control.status()?.paused_input_source()?;
         if generation != self.project_generation
             || source.context.project_generation != generation
-            || source.context.editor_revision != state.revision
+            || state.audio_authoring_revision(source.context) != Some(state.revision)
         {
             return None;
         }
@@ -506,7 +506,14 @@ mod tests {
                 .unwrap(),
             });
         }
-        let mut fixture = worker_ui_fixture::open_for_paused_monitor(cx, commands);
+        let fixture = worker_ui_fixture::open_for_paused_monitor(cx, commands);
+        start_fixture_monitor(cx, fixture)
+    }
+
+    fn start_fixture_monitor(
+        cx: &mut TestAppContext,
+        mut fixture: worker_ui_fixture::WorkerUiFixture,
+    ) -> worker_ui_fixture::WorkerUiFixture {
         let (capture, feed, input) = hex_audio::worker_fixture::monitor_only_input().unwrap();
         let stream = Box::new(MonitorStream::new_on_control(feed, 48_000).ok().unwrap());
         let (send, receive) = mpsc::sync_channel(1);
@@ -538,6 +545,74 @@ mod tests {
         }
         assert!(input.started());
         fixture
+    }
+
+    #[gpui::test]
+    fn stopped_input_monitor_opens_after_an_equivalent_device_comparison(cx: &mut TestAppContext) {
+        use hex_project::{Command, DeviceComparisonAction, DeviceVariant, TrackDeviceSlot};
+
+        let mut fixture = worker_ui_fixture::open_for_paused_monitor(
+            cx,
+            vec![
+                Command::AddTrack {
+                    name: "input".into(),
+                },
+                Command::InsertTrackWithDevice {
+                    name: "instrument".into(),
+                    before_track: None,
+                    slot: TrackDeviceSlot::Instrument,
+                    state: hex_project::default_instrument_state().unwrap(),
+                },
+            ],
+        );
+        let previous = fixture.editor.update(cx, |view, _| {
+            let state = view.state.clone().unwrap();
+            let device = state.project.tracks().last().unwrap().instrument().unwrap();
+            assert!(view.enqueue(Request::CompareDevice {
+                owner: hex_session::service::preset::Owner {
+                    project_generation: view.project_generation,
+                    revision: state.revision,
+                    device: device.id(),
+                    class: hex_engine::NativeDeviceClass::Instrument,
+                    type_id: device.state().type_id(),
+                },
+                expected: DeviceVariant::A,
+                action: DeviceComparisonAction::Switch,
+            }));
+            state
+        });
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            let changed = fixture.editor.update(cx, |view, cx| {
+                view.tick(cx);
+                let state = view.state.as_ref().unwrap();
+                state.comparison_audio.as_ref().is_some_and(|binding| {
+                    binding.follows(&previous, state, view.project_generation)
+                })
+            });
+            if changed {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "comparison did not reach the editor"
+            );
+            fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
+            std::thread::yield_now();
+        }
+        let fixture = start_fixture_monitor(cx, fixture);
+        let refused = fixture.editor.update(cx, |view, _| {
+            let mut request = view.paused_input_target().unwrap().request;
+            request.source.context.editor_revision += 10;
+            let (reply, receive) = mpsc::sync_channel(1);
+            view.service
+                .submit(Request::PreparePausedInputMonitor { request, reply })
+                .unwrap();
+            receive
+        });
+        assert!(
+            matches!(refused.recv_timeout(Duration::from_secs(1)), Ok(Err(reason)) if reason == "paused input monitor source changed")
+        );
     }
 
     #[gpui::test]
