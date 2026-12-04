@@ -1,6 +1,38 @@
 use super::*;
 
 #[test]
+fn short_bins_check_cancellation_in_bounded_groups() {
+    let bins = 2048;
+    for width in [1, 4, 16] {
+        let frames = bins * width;
+        let audio = Audio::new(48_000, vec![[0.25, -0.5]; frames]).unwrap();
+        let mut polls = 0;
+        let wave = summarize_with_cancel(&audio, bins, || {
+            polls += 1;
+            false
+        })
+        .unwrap();
+        assert_eq!(wave.bins().len(), bins);
+        assert!(
+            polls >= frames.div_ceil(1024),
+            "only {polls} checks for {frames} frames"
+        );
+        assert!(
+            polls <= bins / 32 + 3,
+            "{polls} checks for {bins} short bins"
+        );
+        let mut remaining = polls / 2;
+        assert!(matches!(
+            summarize_with_cancel(&audio, bins, || {
+                remaining -= 1;
+                remaining == 0
+            }),
+            Err(ImportError::Cancelled)
+        ));
+    }
+}
+
+#[test]
 fn peak_scan_cancellation_interrupts_one_large_bin() {
     let frames = vec![[0.25, -0.5]; 4 * crate::CANCEL_CHECK_FRAMES + 7];
     let cancel = AtomicBool::new(false);

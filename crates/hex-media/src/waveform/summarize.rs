@@ -605,7 +605,10 @@ fn summarize_uniform_bins(
             .zip(slice.chunks_exact(bin_len))
             .enumerate()
         {
-            check()?;
+            // A group of 64 small bins contains at most 1,024 frames.
+            if idx.is_multiple_of(64) {
+                check()?;
+            }
             let first = chunk[0];
             if diff == 0 {
                 diff |= first[0].to_bits() ^ first[1].to_bits();
@@ -616,7 +619,6 @@ fn summarize_uniform_bins(
             let mut sum_r = f64::from(first[1]) * f64::from(first[1]);
             let rest = &chunk[1..];
             if !rest.is_empty() {
-                check()?;
                 if diff == 0 {
                     for &sample in rest {
                         diff |= sample[0].to_bits() ^ sample[1].to_bits();
