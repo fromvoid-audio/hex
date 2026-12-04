@@ -217,6 +217,13 @@ fn parent_tag_search_agrees_for_indexed_and_current_folder_samples() {
                 .map(|entry| entry.path)
                 .collect::<Vec<_>>()
         };
+        let warm = paths("warm");
+        if source.is_some() {
+            assert_eq!(warm, [indexed.clone(), folder_only.clone()]);
+        } else {
+            // Unindexed Global rows match their names; scoped rows can also match tags.
+            assert_eq!(warm, std::slice::from_ref(&indexed));
+        }
         assert_eq!(
             paths("tag:drums"),
             [&indexed, &folder_only, &drums_only].map(PathBuf::clone)
