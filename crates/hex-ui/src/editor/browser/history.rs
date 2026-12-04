@@ -322,9 +322,9 @@ impl EditorView {
 
     pub(super) fn browser_item_at(&self, index: usize, cx: &App) -> Option<BrowserItemKey> {
         if self.browser.section == BrowserSection::ProjectSamples {
-            let state = self.state.as_ref()?;
-            return self.browser_project_samples(cx).get(index).map(|row| {
-                BrowserItemKey::ProjectSample(self.project_generation, state.revision, row.asset)
+            let list = self.browser_project_samples(cx)?;
+            return list.rows.get(index).map(|row| {
+                BrowserItemKey::ProjectSample(list.generation, list.revision, row.asset)
             });
         }
         let files = self.browser_visible_entries(cx);
@@ -361,7 +361,8 @@ impl EditorView {
                 return None;
             }
             let selected = self.browser.selected_index;
-            let rows = self.browser_project_samples(cx);
+            let list = self.browser_project_samples(cx)?;
+            let rows = &list.rows;
             if rows.get(selected).is_some_and(|row| row.asset == *asset) {
                 return Some(selected);
             }

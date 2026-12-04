@@ -285,6 +285,29 @@ fn project_sample_history_resolves_asset_identity_after_rows_move(cx: &mut TestA
 }
 
 #[gpui::test]
+fn project_sample_rows_recheck_a_replaced_snapshot_at_the_same_revision(cx: &mut TestAppContext) {
+    use crate::editor::rendered_test_fixture::{audio_project, editor_window};
+    let (project, _, _, _) = audio_project();
+    let id = project.assets().next().unwrap().id();
+    let offline = project.clone().with_offline_assets([id]).unwrap();
+    let (_, editor) = editor_window(cx, project, Arc::default());
+    let (_, alternate) = editor_window(cx, offline, Arc::default());
+    let replacement = alternate.read_with(cx, |view, _| view.state.clone().unwrap());
+    editor.update(cx, |view, cx| {
+        view.select_browser_source(BrowserSection::ProjectSamples, cx);
+        let selected = view.browser_item_at(0, cx).unwrap();
+        let initial = view.state.clone().unwrap();
+        assert_eq!(initial.revision, replacement.revision);
+        assert!(replacement.project.asset_offline(id));
+        view.state = Some(replacement);
+        assert!(view.browser_item_at(0, cx).is_none());
+        assert_eq!(view.browser_history_index(&selected, cx), None);
+        view.state = Some(initial);
+        assert_eq!(view.browser_item_at(0, cx), Some(selected));
+    });
+}
+
+#[gpui::test]
 fn project_sample_enter_reuses_asset_and_undoes_placement(cx: &mut TestAppContext) {
     let (handle, editor, _directory, path) = fixture(cx);
     let visual = &mut VisualTestContext::from_window(handle, cx);
@@ -333,14 +356,15 @@ fn project_sample_enter_reuses_asset_and_undoes_placement(cx: &mut TestAppContex
     visual.run_until_parked();
     editor.read_with(visual, |view, cx| {
         assert_eq!(view.browser.section, BrowserSection::ProjectSamples);
-        assert!(view.browser_project_samples(cx).is_empty());
+        assert!(view.browser_project_samples(cx).unwrap().rows.is_empty());
     });
     visual.simulate_keystrokes("cmd-a");
     visual.simulate_input("Loop");
     visual.run_until_parked();
     editor.read_with(visual, |view, cx| {
         assert_eq!(view.browser.section, BrowserSection::ProjectSamples);
-        let rows = view.browser_project_samples(cx);
+        let list = view.browser_project_samples(cx).unwrap();
+        let rows = &list.rows;
         assert_eq!(
             rows.len(),
             1,
