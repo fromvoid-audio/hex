@@ -786,17 +786,18 @@ impl EditorView {
         }
         let item = self.browser.layout.collections.remove(from);
         self.browser.layout.collections.insert(to, item);
-        if let BrowserSection::Collection(active) = self.browser.section {
-            let next_active = if active == from {
-                to
-            } else if from < active && active <= to {
-                active - 1
-            } else if to <= active && active < from {
-                active + 1
-            } else {
-                active
-            };
-            self.browser.section = BrowserSection::Collection(next_active);
+        for section in
+            std::iter::once(&mut self.browser.section).chain(self.browser.history.sections_mut())
+        {
+            if let BrowserSection::Collection(index) = section {
+                if *index == from {
+                    *index = to;
+                } else if from < *index && *index <= to {
+                    *index -= 1;
+                } else if to <= *index && *index < from {
+                    *index += 1;
+                }
+            }
         }
         self.sync_sidebar_preferences_and_save(cx);
         true
