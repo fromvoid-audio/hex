@@ -7,6 +7,16 @@ use std::{
     task::{Poll, Waker},
 };
 
+fn preview_status(phase: Phase) -> &'static str {
+    match phase {
+        Phase::Idle => "sample preview stopped",
+        Phase::Preparing => "sample preview preparing",
+        Phase::Playing => "sample preview playing",
+        Phase::Finished => "sample preview finished",
+        Phase::Unavailable => "sample preview unavailable",
+    }
+}
+
 impl PlaybackPreviewRequest {
     fn owns_output(&self, audio: &crate::EditorAudio) -> bool {
         audio.sample_rate == self.sample_rate
@@ -121,6 +131,12 @@ impl EditorView {
         if let Some(trace) = self.browser.playback_trace.take() {
             trace.record_terminal("cancelled");
         }
+        let phase = self.browser.playback_phase;
+        if matches!(phase, Phase::Preparing | Phase::Playing)
+            && self.status == preview_status(phase)
+        {
+            self.status = preview_status(Phase::Idle).into();
+        }
         self.browser.playback_phase = Phase::Idle;
         let output = self.browser.playback_output.take();
         self.browser.playback_path = None;
@@ -228,7 +244,7 @@ impl EditorView {
         }
         self.browser.playback_phase = Phase::Unavailable;
         self.browser.playback_fraction = fraction as f32;
-        self.status = "sample preview unavailable".into();
+        self.status = preview_status(Phase::Unavailable).into();
         if self.audio_pub.document_audio_mode == hex_session::DocumentAudioMode::VerifiedStreaming {
             self.error = Some("sample preview is unavailable in verified streaming mode".into());
             return;
@@ -309,7 +325,7 @@ impl EditorView {
         self.browser.playback_trace = trace;
         self.browser.playback_phase = Phase::Preparing;
         self.browser.playback_output = Some((output_identity, output_generation));
-        self.status = "sample preview preparing".into();
+        self.status = preview_status(Phase::Preparing).into();
         if queued {
             self.browser.playback_pending = Some(request);
         } else {
@@ -784,14 +800,7 @@ impl EditorView {
             return false;
         }
         self.browser.playback_phase = phase;
-        self.status = match phase {
-            Phase::Idle => "sample preview stopped",
-            Phase::Preparing => "sample preview preparing",
-            Phase::Playing => "sample preview playing",
-            Phase::Finished => "sample preview finished",
-            Phase::Unavailable => "sample preview unavailable",
-        }
-        .into();
+        self.status = preview_status(phase).into();
         if phase == Phase::Playing
             && let Some((output, generation)) = self.browser.playback_output
             && let Some(trace) = self

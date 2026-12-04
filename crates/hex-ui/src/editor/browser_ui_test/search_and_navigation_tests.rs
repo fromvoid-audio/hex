@@ -394,7 +394,13 @@ fn browser_windowed_audition_supersession_and_stop_silence_the_old_source(cx: &m
             .executor()
             .advance_clock(std::time::Duration::from_millis(5));
     }
-    editor.update(&mut visual, |view, _| view.cancel_browser_sample_playback());
+    editor.update(&mut visual, |view, _| {
+        view.poll_browser_sample_playback();
+        assert_eq!(view.browser.playback_phase, Phase::Playing);
+        view.status = "saving project".into();
+        view.cancel_browser_sample_playback();
+        assert_eq!(view.status.as_str(), "saving project");
+    });
     let mut frame = [[1.0; 2]; 1];
     backend.render(&mut frame).unwrap();
     assert_eq!(frame, [[0.0; 2]; 1]);
