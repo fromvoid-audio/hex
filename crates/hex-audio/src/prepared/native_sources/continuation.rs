@@ -158,6 +158,42 @@ impl PublicationControl {
     /// observation only: callers must prove installed predecessor membership,
     /// establish which programs can still be needed, and hold the fence until
     /// the successor is installed or refused.
+    /// Typed variant of [`Self::try_fenced_native_program_frontier_on_control`]
+    /// returning [`NativeControlError`] so callers can retry transient lock
+    /// contention exhaustively without matching error strings.
+    pub fn try_fenced_native_program_frontier_typed_on_control(
+        &self,
+        source: AppliedAudioSource,
+        fence: StoppedEditFence,
+        binding: Binding,
+    ) -> Result<hex_engine::ForeignProgramFrontier, NativeControlError> {
+        if binding.root != source.output_identity
+            || !self.stopped_native_quantum_fence_matches(source, fence)
+        {
+            return Err(NativeControlError::failed(
+                "native quantum fence is not current",
+            ));
+        }
+        let quantum = self
+            .candidate_root
+            .try_native_source_quantum_observation_typed(binding)?
+            .ok_or_else(|| NativeControlError::failed("native callback quantum is unavailable"))?;
+        if !self.native_custody || self.status.closing.load(Acquire) {
+            return Err(NativeControlError::failed(
+                "native source control is closing",
+            ));
+        }
+        let worker = self
+            .candidate_root
+            .try_native_source_program_frontier_typed(binding)?;
+        if !self.stopped_native_quantum_fence_matches(source, fence) {
+            return Err(NativeControlError::failed(
+                "native quantum fence is not current",
+            ));
+        }
+        Ok(stopped_program_frontier(quantum, worker))
+    }
+
     pub fn try_fenced_native_program_frontier_on_control(
         &self,
         source: AppliedAudioSource,
@@ -320,6 +356,22 @@ impl PublicationControl {
         )
     }
 
+    /// Typed variant of [`Self::try_native_source_approves_captured_state_on_control`]
+    /// returning [`NativeControlError`] so callers can retry transient lock
+    /// contention exhaustively without matching error strings.
+    pub fn try_native_source_approves_captured_state_typed_on_control(
+        &self,
+        binding: Binding,
+        state: &NativeDeviceState,
+    ) -> Result<bool, NativeControlError> {
+        if !self.native_custody || self.status.closing.load(Acquire) {
+            return Err(NativeControlError::failed(
+                "native captured-state output is closing",
+            ));
+        }
+        self.candidate_root
+            .try_native_source_approves_captured_state_typed(binding, state)
+    }
     /// Definite correspondence or a specific unavailable/busy observation.
     /// A control caller must not turn contention into a negative approval or
     /// use this observation as graph/native admission authority.

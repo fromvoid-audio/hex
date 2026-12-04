@@ -7,15 +7,20 @@ use super::*;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum NativeReferenceFailure {
     Unavailable,
+    GraphPreparationBusy,
     Other(&'static str),
 }
 impl NativeReferenceFailure {
     pub(crate) fn is_unavailable(self) -> bool {
         matches!(self, Self::Unavailable)
     }
+    pub(crate) fn is_graph_preparation_busy(self) -> bool {
+        matches!(self, Self::GraphPreparationBusy)
+    }
     pub(crate) fn message(self) -> &'static str {
         match self {
             Self::Unavailable => "native graph source is unavailable",
+            Self::GraphPreparationBusy => "native graph preparation is busy",
             Self::Other(message) => message,
         }
     }

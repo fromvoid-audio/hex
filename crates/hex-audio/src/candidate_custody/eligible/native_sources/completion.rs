@@ -4,27 +4,43 @@ use super::*;
 use hex_plugin_host::protocol::PresentationPlan;
 
 impl Custody {
-    pub(in crate::candidate_custody) fn native_source_metadata(
+    pub(in crate::candidate_custody) fn native_source_metadata_typed(
         &self,
         binding: Binding,
-    ) -> Result<crate::plugin_effects::EffectSourceMetadata, String> {
+    ) -> Result<crate::plugin_effects::EffectSourceMetadata, crate::prepared::NativeControlError>
+    {
+        use crate::prepared::NativeControlError;
         let work = self
             .work
             .try_lock()
-            .map_err(|_| "native preparation is busy")?;
-        let bank = self.bank.try_lock().map_err(|_| "native source is busy")?;
-        let index = bank.sources.index(binding).ok_or("native source differs")?;
+            .map_err(|_| NativeControlError::PreparationBusy)?;
+        let bank = self
+            .bank
+            .try_lock()
+            .map_err(|_| NativeControlError::SourceBusy)?;
+        let index = bank
+            .sources
+            .index(binding)
+            .ok_or_else(|| NativeControlError::failed("native source differs"))?;
         let slot = &bank.sources.slots[index];
         if bank.closing || slot.retiring || slot.starting || slot.phase != Phase::Accepted {
-            return Err("native source metadata is unavailable".into());
+            return Err(NativeControlError::failed(
+                "native source metadata is unavailable",
+            ));
         }
         let source = match work.sources.cells[index].owner.as_ref() {
             Some(Owner::Effect(owner)) => NativeEffectReference::Unsplit(owner),
             Some(Owner::Loaned(owner)) => NativeEffectReference::Loaned(owner),
-            _ => return Err("native source is not constructed".into()),
+            _ => {
+                return Err(NativeControlError::failed(
+                    "native source is not constructed",
+                ));
+            }
         };
         if source.binding() != binding || slot.identity != Some(source.identity()) {
-            return Err("native source metadata binding differs".into());
+            return Err(NativeControlError::failed(
+                "native source metadata binding differs",
+            ));
         }
         // Work retains the actual source. Keep the ordinary bank available
         // for close/cancellation while allocating the bounded copied strings.
@@ -32,7 +48,7 @@ impl Custody {
         source
             .source_metadata()
             .try_copy_on_control()
-            .map_err(|error| error.to_string())
+            .map_err(|error| NativeControlError::Failed(error.to_string()))
     }
     pub(in crate::candidate_custody) fn native_source_for_base_capture(
         &self,
@@ -207,13 +223,21 @@ impl Custody {
 }
 
 impl CandidateRoot {
+    pub(crate) fn native_source_metadata_typed(
+        &self,
+        binding: Binding,
+    ) -> Result<crate::plugin_effects::EffectSourceMetadata, crate::prepared::NativeControlError>
+    {
+        self.require_native_source_control_open()
+            .map_err(crate::prepared::NativeControlError::failed)?;
+        self.0.eligible.native_source_metadata_typed(binding)
+    }
     pub(crate) fn native_source_metadata(
         &self,
         binding: Binding,
     ) -> Result<crate::plugin_effects::EffectSourceMetadata, String> {
-        self.require_native_source_control_open()
-            .map_err(str::to_owned)?;
-        self.0.eligible.native_source_metadata(binding)
+        self.native_source_metadata_typed(binding)
+            .map_err(|error| error.to_string())
     }
     pub(crate) fn native_source_for_base_capture(
         &self,

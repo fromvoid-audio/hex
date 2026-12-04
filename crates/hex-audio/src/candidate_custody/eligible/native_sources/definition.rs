@@ -5,25 +5,45 @@ use super::*;
 use crate::plugin_effects::NativeEffectDefinition;
 
 impl Custody {
+    pub(in crate::candidate_custody) fn with_native_effect_definition_typed<R>(
+        &self,
+        bindings: &[Binding],
+        prepare: impl FnOnce(&NativeEffectDefinition<'_>) -> Result<R, String>,
+    ) -> Result<R, crate::prepared::NativeControlError> {
+        use crate::prepared::NativeControlError;
+        let work = self
+            .work
+            .try_lock()
+            .map_err(|_| NativeControlError::PreparationBusy)?;
+        let bank = self
+            .bank
+            .try_lock()
+            .map_err(|_| NativeControlError::SelectionBusy)?;
+        if !self.enabled() || bank.closing {
+            return Err(NativeControlError::failed(
+                "native effect selection is closing",
+            ));
+        }
+        let definition = bank
+            .sources
+            .definition(&work.sources, bindings)
+            .map_err(NativeControlError::Failed)?;
+        drop(bank);
+        prepare(&definition).map_err(NativeControlError::Failed)
+    }
+
     pub(in crate::candidate_custody) fn with_native_effect_definition<R>(
         &self,
         bindings: &[Binding],
         prepare: impl FnOnce(&NativeEffectDefinition<'_>) -> Result<R, String>,
     ) -> Result<R, String> {
-        let work = self
-            .work
-            .try_lock()
-            .map_err(|_| "native effect preparation is busy")?;
-        let bank = self
-            .bank
-            .try_lock()
-            .map_err(|_| "native effect selection is busy")?;
-        if !self.enabled() || bank.closing {
-            return Err("native effect selection is closing".into());
-        }
-        let definition = bank.sources.definition(&work.sources, bindings)?;
-        drop(bank);
-        prepare(&definition)
+        self.with_native_effect_definition_typed(bindings, prepare)
+            .map_err(|error| match error {
+                crate::prepared::NativeControlError::PreparationBusy => {
+                    "native effect preparation is busy".into()
+                }
+                other => other.to_string(),
+            })
     }
 }
 
@@ -90,6 +110,18 @@ impl CandidateRoot {
 }
 
 impl CandidateRoot {
+    pub(crate) fn with_native_effect_definition_typed<R>(
+        &self,
+        bindings: &[Binding],
+        prepare: impl FnOnce(&NativeEffectDefinition<'_>) -> Result<R, String>,
+    ) -> Result<R, crate::prepared::NativeControlError> {
+        self.require_native_source_control_open()
+            .map_err(crate::prepared::NativeControlError::failed)?;
+        self.0
+            .eligible
+            .with_native_effect_definition_typed(bindings, prepare)
+    }
+
     pub(crate) fn with_native_effect_definition<R>(
         &self,
         bindings: &[Binding],

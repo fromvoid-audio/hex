@@ -124,13 +124,29 @@ impl NativeAudioSink {
     }
 
     /// A pending timeout can cancel future installation. Once the callback
-    /// wins admission, its terminal decides the edit, even after that timeout.
+    /// wins admission (`Receipt::Applying`), give it a bounded completion window
+    /// (or shorter escape on cancellation/fault) and retire the output if audio
+    /// stalls so the `hex-session` worker can never loop forever.
     pub(in super::super) fn confirm_tempo_cut(
         &mut self,
         context: AudioSourceContext,
         acceptance: ResidentPublicationAcceptance,
     ) -> Result<ResidentTempoEditOutcome, String> {
-        use hex_audio::prepared::PublicationReceiptState as Receipt;
+        self.confirm_tempo_cut_with_deadlines(
+            context,
+            acceptance,
+            std::time::Duration::from_secs(2),
+            std::time::Duration::from_secs(2),
+        )
+    }
+
+    pub(super) fn confirm_tempo_cut_with_deadlines(
+        &mut self,
+        context: AudioSourceContext,
+        acceptance: ResidentPublicationAcceptance,
+        pending_timeout: std::time::Duration,
+        applying_timeout: std::time::Duration,
+    ) -> Result<ResidentTempoEditOutcome, String> {
         use std::time::{Duration, Instant};
         let ResidentPublicationAcceptance::Submitted {
             output_identity,
@@ -153,11 +169,34 @@ impl NativeAudioSink {
             return Err("tempo edit receipt differs from its submission".into());
         }
         self.flush_events();
-        let deadline = Instant::now() + Duration::from_secs(2);
+        let pending_deadline = Instant::now() + pending_timeout;
+        let mut applying_deadline: Option<Instant> = None;
         loop {
-            match receipt.state() {
-                Receipt::Installed => return Ok(ResidentTempoEditOutcome::Confirmed),
-                Receipt::Refused(hex_engine::PlaybackHandoffRejection::TempoCutMissed) => {
+            let now = Instant::now();
+            let cancelled = self
+                .request_cancellation
+                .as_ref()
+                .is_some_and(hex_session::service::RequestCancellation::is_cancelled);
+            let output_faulted = self
+                .output
+                .as_mut()
+                .and_then(|output| output.publication.control())
+                .filter(|control| control.output_identity() == Some(output_identity))
+                .is_none_or(|control| {
+                    control.status.device_fault.load(Acquire)
+                        || control.status.render_fault.load(Acquire)
+                });
+            match classify_tempo_cut_receipt(
+                receipt.state(),
+                now,
+                pending_deadline,
+                &mut applying_deadline,
+                applying_timeout,
+                cancelled,
+                output_faulted,
+            ) {
+                TempoCutStep::Confirmed => return Ok(ResidentTempoEditOutcome::Confirmed),
+                TempoCutStep::MissedCut => {
                     let control = self
                         .output
                         .as_mut()
@@ -170,24 +209,19 @@ impl NativeAudioSink {
                         control.reclaim();
                         return Ok(ResidentTempoEditOutcome::MissedCut);
                     }
-                    if Instant::now() >= deadline {
+                    if now >= pending_deadline {
                         return Err("missed tempo publication did not release its slot".into());
                     }
                 }
-                Receipt::Refused(reason) => return Err(reason.message().into()),
-                Receipt::Cancelled | Receipt::Expired => {
-                    return Err("tempo edit cancelled before installation".into());
-                }
-                Receipt::OutputClosed => return Err("tempo edit lost its audio output".into()),
-                Receipt::Pending
-                    if Instant::now() >= deadline
-                        || self.request_cancellation.as_ref().is_some_and(
-                            hex_session::service::RequestCancellation::is_cancelled,
-                        ) =>
-                {
+                TempoCutStep::CancelPending => {
                     receipt.cancel();
                 }
-                Receipt::Pending | Receipt::Applying => {}
+                TempoCutStep::RetireStalled(reason) => {
+                    self.relinquish_output();
+                    return Err(reason.into());
+                }
+                TempoCutStep::Fail(reason) => return Err(reason),
+                TempoCutStep::Continue => {}
             }
             std::thread::sleep(Duration::from_millis(1));
         }
@@ -405,5 +439,160 @@ impl NativeAudioSink {
                         .map_or(view, |files| files.include_requirements(view))
                 }),
         ]
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum TempoCutStep {
+    Confirmed,
+    MissedCut,
+    CancelPending,
+    RetireStalled(&'static str),
+    Fail(String),
+    Continue,
+}
+
+fn classify_tempo_cut_receipt(
+    state: hex_audio::prepared::PublicationReceiptState,
+    now: std::time::Instant,
+    pending_deadline: std::time::Instant,
+    applying_deadline: &mut Option<std::time::Instant>,
+    applying_timeout: std::time::Duration,
+    cancelled: bool,
+    output_faulted: bool,
+) -> TempoCutStep {
+    use hex_audio::prepared::PublicationReceiptState as Receipt;
+    match state {
+        Receipt::Installed => TempoCutStep::Confirmed,
+        Receipt::Refused(hex_engine::PlaybackHandoffRejection::TempoCutMissed) => {
+            TempoCutStep::MissedCut
+        }
+        Receipt::Refused(reason) => TempoCutStep::Fail(reason.message().into()),
+        Receipt::Cancelled | Receipt::Expired => {
+            TempoCutStep::Fail("tempo edit cancelled before installation".into())
+        }
+        Receipt::OutputClosed => TempoCutStep::Fail("tempo edit lost its audio output".into()),
+        Receipt::Pending => {
+            if now >= pending_deadline || cancelled {
+                TempoCutStep::CancelPending
+            } else {
+                TempoCutStep::Continue
+            }
+        }
+        Receipt::Applying => {
+            if output_faulted {
+                return TempoCutStep::RetireStalled(
+                    "tempo edit lost audio confirmation while applying · restart audio",
+                );
+            }
+            let limit = *applying_deadline.get_or_insert_with(|| now + applying_timeout);
+            if now >= limit {
+                return TempoCutStep::RetireStalled(
+                    "tempo edit stalled while applying · restart audio",
+                );
+            }
+            if cancelled && now >= pending_deadline {
+                return TempoCutStep::RetireStalled(
+                    "tempo edit cancelled while applying · restart audio",
+                );
+            }
+            TempoCutStep::Continue
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hex_audio::prepared::{
+        NativeControlError, PublicationReceiptState as Receipt, PublishErrorKind,
+    };
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn stalled_applying_receipt_retires_output_at_bounded_deadline() {
+        let start = Instant::now();
+        let pending_deadline = start + Duration::from_millis(50);
+        let applying_timeout = Duration::from_millis(20);
+        let mut applying_deadline = None;
+
+        // First observation of Applying arms the bounded deadline and continues.
+        assert_eq!(
+            classify_tempo_cut_receipt(
+                Receipt::Applying,
+                start,
+                pending_deadline,
+                &mut applying_deadline,
+                applying_timeout,
+                false,
+                false,
+            ),
+            TempoCutStep::Continue
+        );
+        assert!(applying_deadline.is_some());
+
+        // Reaching applying_timeout retires the stalled output instead of looping forever.
+        assert!(matches!(
+            classify_tempo_cut_receipt(
+                Receipt::Applying,
+                start + applying_timeout,
+                pending_deadline,
+                &mut applying_deadline,
+                applying_timeout,
+                false,
+                false,
+            ),
+            TempoCutStep::RetireStalled(_)
+        ));
+    }
+
+    #[test]
+    fn applying_receipt_retires_immediately_on_output_fault_or_post_deadline_cancel() {
+        let start = Instant::now();
+        let pending_deadline = start + Duration::from_millis(10);
+        let applying_timeout = Duration::from_secs(2);
+        let mut applying_deadline = None;
+
+        assert!(matches!(
+            classify_tempo_cut_receipt(
+                Receipt::Applying,
+                start,
+                pending_deadline,
+                &mut applying_deadline,
+                applying_timeout,
+                false,
+                true,
+            ),
+            TempoCutStep::RetireStalled(_)
+        ));
+
+        assert!(matches!(
+            classify_tempo_cut_receipt(
+                Receipt::Applying,
+                pending_deadline,
+                pending_deadline,
+                &mut applying_deadline,
+                applying_timeout,
+                true,
+                false,
+            ),
+            TempoCutStep::RetireStalled(_)
+        ));
+    }
+
+    #[test]
+    fn typed_busy_errors_classify_retryable_conditions_without_string_matching() {
+        assert_eq!(
+            PublishErrorKind::GraphPreparationBusy,
+            PublishErrorKind::GraphPreparationBusy
+        );
+        assert_ne!(
+            PublishErrorKind::GraphPreparationBusy,
+            PublishErrorKind::Other
+        );
+        assert!(NativeControlError::PreparationBusy.is_busy());
+        assert!(NativeControlError::SelectionBusy.is_busy());
+        assert!(NativeControlError::SourceBusy.is_busy());
+        assert!(!NativeControlError::failed("native source differs").is_busy());
     }
 }

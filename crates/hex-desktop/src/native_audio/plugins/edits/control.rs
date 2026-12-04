@@ -41,9 +41,13 @@ pub(in crate::native_audio::plugins) fn captured_state_approved(
             cancellation,
             "timed out waiting for vst3 state approval",
         )?;
-        match control.try_native_source_approves_captured_state_on_control(binding, state) {
-            Err("native preparation is busy" | "native source is busy") => poll_control(control),
-            result => return result.map_err(str::to_owned),
+        match control.try_native_source_approves_captured_state_typed_on_control(binding, state) {
+            Err(
+                hex_audio::prepared::NativeControlError::PreparationBusy
+                | hex_audio::prepared::NativeControlError::SourceBusy,
+            ) => poll_control(control),
+            Ok(approved) => return Ok(approved),
+            Err(error) => return Err(error.to_string()),
         }
     }
 }
@@ -79,16 +83,13 @@ pub(in crate::native_audio::plugins) fn source_metadata(
             cancellation,
             "timed out waiting for vst3 source metadata",
         )?;
-        match control.native_source_metadata(binding) {
-            Err(reason)
-                if matches!(
-                    reason.as_str(),
-                    "native preparation is busy" | "native source is busy"
-                ) =>
-            {
-                poll_control(control)
-            }
-            result => return result,
+        match control.native_source_metadata_typed(binding) {
+            Err(
+                hex_audio::prepared::NativeControlError::PreparationBusy
+                | hex_audio::prepared::NativeControlError::SourceBusy,
+            ) => poll_control(control),
+            Ok(metadata) => return Ok(metadata),
+            Err(error) => return Err(error.to_string()),
         }
     }
 }
@@ -116,14 +117,13 @@ pub(in crate::native_audio::plugins) fn original_state(
                 .native_source_preparation_error(binding)
                 .unwrap_or_else(|| "original vst3 source is unavailable".into()));
         }
-        match control.native_source_metadata(binding) {
-            Ok(_) => {}
-            Err(error)
-                if matches!(
-                    error.as_str(),
-                    "native preparation is busy" | "native source is busy"
-                ) => {}
-            Err(error) => return Err(error),
+        match control.native_source_metadata_typed(binding) {
+            Ok(_)
+            | Err(
+                hex_audio::prepared::NativeControlError::PreparationBusy
+                | hex_audio::prepared::NativeControlError::SourceBusy,
+            ) => {}
+            Err(error) => return Err(error.to_string()),
         }
         poll_control(control);
     }

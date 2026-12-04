@@ -20,8 +20,51 @@ pub enum PublishErrorKind {
     /// An original native source was unavailable during reference admission.
     /// The reason for its unavailability is not implied by this classification.
     NativeSourceUnavailable,
+    /// Root's control preparation (`Work`) lock is temporarily held; callers
+    /// may reclaim, poll, and retry the exact candidate within a bounded deadline.
+    GraphPreparationBusy,
     /// Any other publication refusal; consult the diagnostic reason.
     Other,
+}
+
+/// Typed classification for control-side native source/effect operations that
+/// may encounter transient contention on Root's `Work` or `Bank` locks.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NativeControlError {
+    /// Root's control preparation (`Work`) lock is temporarily held.
+    PreparationBusy,
+    /// Root's effect selection (`Bank`) lock is temporarily held.
+    SelectionBusy,
+    /// Root's native source (`Bank`) lock is temporarily held.
+    SourceBusy,
+    /// Non-retryable failure reason.
+    Failed(String),
+}
+
+impl NativeControlError {
+    /// Returns true for transient lock contention that callers may retry after
+    /// polling control reclamation within a bounded deadline.
+    pub fn is_busy(&self) -> bool {
+        matches!(
+            self,
+            Self::PreparationBusy | Self::SelectionBusy | Self::SourceBusy
+        )
+    }
+
+    pub fn failed(message: impl Into<String>) -> Self {
+        Self::Failed(message.into())
+    }
+}
+
+impl std::fmt::Display for NativeControlError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::PreparationBusy => f.write_str("native preparation is busy"),
+            Self::SelectionBusy => f.write_str("native effect selection is busy"),
+            Self::SourceBusy => f.write_str("native source is busy"),
+            Self::Failed(message) => f.write_str(message),
+        }
+    }
 }
 
 /// Failed publication retains the candidate so the caller can retry or dispose

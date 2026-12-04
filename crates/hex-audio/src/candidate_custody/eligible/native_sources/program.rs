@@ -31,6 +31,25 @@ impl CandidateRoot {
     }
     /// Observation from the exact live, loaned original endpoint; no custody
     /// or graph membership is conveyed to the reader.
+    pub(crate) fn try_native_source_quantum_observation_typed(
+        &self,
+        binding: Binding,
+    ) -> Result<
+        Option<hex_plugin_host::transport::QuantumObservation>,
+        crate::prepared::NativeControlError,
+    > {
+        use crate::prepared::NativeControlError;
+        self.require_native_source_control_open()
+            .map_err(NativeControlError::failed)?;
+        self.try_with_native_source_endpoint_typed(binding, |loaned, endpoint| {
+            if !loaned || !endpoint.transport_is_live_on_control() {
+                return Err(NativeControlError::failed(
+                    "native callback source is not live and loaned",
+                ));
+            }
+            Ok(endpoint.quantum_observation_on_control())
+        })?
+    }
     pub(crate) fn try_native_source_quantum_observation(
         &self,
         binding: Binding,
@@ -70,6 +89,22 @@ impl CandidateRoot {
                 return Err("native automation transport is not live");
             }
             Ok(endpoint.received_program_on_control())
+        })?
+    }
+    pub(crate) fn try_native_source_program_frontier_typed(
+        &self,
+        binding: Binding,
+    ) -> Result<hex_engine::ForeignProgramFrontier, crate::prepared::NativeControlError> {
+        use crate::prepared::NativeControlError;
+        self.require_native_source_control_open()
+            .map_err(NativeControlError::failed)?;
+        self.try_with_native_source_endpoint_typed(binding, |_, endpoint| {
+            if !endpoint.transport_is_live_on_control() {
+                return Err(NativeControlError::failed(
+                    "native automation transport is not live",
+                ));
+            }
+            Ok(endpoint.program_frontier_on_control())
         })?
     }
     pub(crate) fn try_native_source_program_frontier(

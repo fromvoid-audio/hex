@@ -113,6 +113,23 @@ impl PublicationControl {
         self.candidate_root
             .start_native_effect_with_authored_selection(binding, authored)
     }
+    /// Typed variant of [`Self::with_native_effect_definition`] returning
+    /// [`NativeControlError`] so callers can match transient lock contention
+    /// exhaustively without string matching.
+    pub fn with_native_effect_definition_typed<R>(
+        &self,
+        bindings: &[Binding],
+        prepare: impl FnOnce(&crate::plugin_effects::NativeEffectDefinition<'_>) -> Result<R, String>,
+    ) -> Result<R, NativeControlError> {
+        if !self.native_custody || self.status.closing.load(Acquire) {
+            return Err(NativeControlError::failed(
+                "native effect output is closing",
+            ));
+        }
+        self.candidate_root
+            .with_native_effect_definition_typed(bindings, prepare)
+    }
+
     /// Run pure graph compilation with definitions borrowed from these exact
     /// Root-owned effect pairs. This does not transfer endpoints or authorize
     /// publication. The visitor runs on the existing control worker.
@@ -186,6 +203,20 @@ impl PublicationControl {
     /// fresh source. Read-only state is never Root/graph admission authority.
     pub fn native_source_prepared_state(&self, binding: Binding) -> Option<NativeDeviceState> {
         self.candidate_root.native_source_prepared_state(binding)
+    }
+    /// Typed variant of [`Self::native_source_metadata`] returning
+    /// [`NativeControlError`] so callers can retry transient lock contention
+    /// exhaustively without matching error strings.
+    pub fn native_source_metadata_typed(
+        &self,
+        binding: Binding,
+    ) -> Result<crate::plugin_effects::EffectSourceMetadata, NativeControlError> {
+        if !self.native_custody || self.status.closing.load(Acquire) {
+            return Err(NativeControlError::failed(
+                "native source control is closing",
+            ));
+        }
+        self.candidate_root.native_source_metadata_typed(binding)
     }
     /// Copy bounded original source metadata on control. This borrows the exact
     /// constructed worker owner even while its endpoint is loaned; no native

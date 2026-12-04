@@ -777,7 +777,7 @@ impl NativeAudioSink {
                 #[cfg(all(test, feature = "allocation-probe"))]
                 if let Err(hex_audio::prepared::AdmittedPublishError::Publication(error)) =
                     &published
-                    && error.reason == "native graph preparation is busy"
+                    && error.kind == hex_audio::prepared::PublishErrorKind::GraphPreparationBusy
                     && let Some(observer) = self.hooks.native_graph_busy_observer.as_ref()
                 {
                     let _ = observer.try_send(());
@@ -785,7 +785,8 @@ impl NativeAudioSink {
                 match published {
                     Err(hex_audio::prepared::AdmittedPublishError::Publication(error))
                         if !inserting_device
-                            && error.reason == "native graph preparation is busy" =>
+                            && error.kind
+                                == hex_audio::prepared::PublishErrorKind::GraphPreparationBusy =>
                     {
                         if std::time::Instant::now() >= busy_deadline {
                             break Err(hex_audio::prepared::AdmittedPublishError::Publication(
@@ -862,7 +863,8 @@ impl NativeAudioSink {
                         hex_audio::prepared::PublishErrorKind::NativeSourceUnavailable => {
                             hex_session::service::ResidentPublicationFailure::NativeSourceUnavailable
                         }
-                        hex_audio::prepared::PublishErrorKind::Other => {
+                        hex_audio::prepared::PublishErrorKind::GraphPreparationBusy
+                        | hex_audio::prepared::PublishErrorKind::Other => {
                             hex_session::service::ResidentPublicationFailure::Other
                         }
                     };
