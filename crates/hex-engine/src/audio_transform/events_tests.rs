@@ -647,3 +647,247 @@ fn uniform_event_gain_and_mute_compile_without_derived_pcm_or_resident_requireme
         editor.project().clip(clip).unwrap()
     ));
 }
+
+#[test]
+fn uniform_event_gain_with_outer_and_legacy_frame_fades_stay_streamed_without_pcm() {
+    use crate::audio_transform::budget::Budget;
+    use crate::audio_transform::tests::{fixture_at, prepare, render};
+    use crate::{StreamSourceKey, StreamedSourceMetadata};
+    use hex_project::{AudioEventEdit, ClipFade};
+    use std::collections::BTreeMap;
+
+    struct Pages<'a> {
+        key: StreamSourceKey,
+        frames: &'a [crate::Frame],
+    }
+    impl crate::MediaPages for Pages<'_> {
+        fn page(
+            &mut self,
+            key: StreamSourceKey,
+            index: u64,
+        ) -> Option<crate::BorrowedMediaPage<'_>> {
+            if key != self.key {
+                return None;
+            }
+            let start = index as usize * crate::STREAM_PAGE_FRAMES;
+            let end = (start + crate::STREAM_PAGE_FRAMES).min(self.frames.len());
+            Some(crate::BorrowedMediaPage {
+                page_index: index,
+                frames: self.frames.get(start..end)?,
+            })
+        }
+        fn request_page(&mut self, _: StreamSourceKey, _: u64) {
+            panic!("fixture supplies every page")
+        }
+    }
+
+    let (mut editor, clip, media) = fixture_at(16_000, 8_000, 0, 0, false);
+    let baseline = render(
+        &prepare(&editor, &media, &AudioTransformPreparation::default()),
+        0,
+        8_000,
+        256,
+    );
+    let event_gain = ClipGain::new(-6_000).unwrap();
+    let fade = ClipFade::new(8_000, 0, 1_200, 1_600)
+        .unwrap()
+        .with_shape(100, 200, 400, -350)
+        .unwrap();
+
+    // 1. EditAudioEvents(SetGain) -> SetClipFadeEnvelope (Outer frame fade)
+    editor
+        .execute(Command::EditAudioEvents {
+            clip,
+            operation: AudioEventEdit::SetGain {
+                event: 1,
+                gain: event_gain,
+            },
+        })
+        .unwrap();
+    editor
+        .execute(Command::SetClipFadeEnvelope { clip, fade })
+        .unwrap();
+    let clip_ref = editor.project().clip(clip).unwrap();
+    assert_eq!(
+        clip_ref.audio_edit().unwrap().domain.fade_clock,
+        hex_project::AudioClipFadeClock::Outer
+    );
+    assert!(
+        !AudioTransformPreparation::clip_requires_resident_source(clip_ref),
+        "Outer frame fade over uniform event gain must stay streamed"
+    );
+
+    let transforms = AudioTransformPreparation {
+        budget: Arc::new(Budget::new(0)),
+        ..Default::default()
+    };
+    let asset = editor.project().asset(clip_ref.asset()).unwrap();
+    let key = StreamSourceKey::new(1, asset.id());
+    let stream = Arc::new(
+        StreamedSourceMetadata::new(
+            key,
+            16_000,
+            16_000,
+            asset.source_frames(),
+            asset.playback_frames(),
+            asset.conversion_version(),
+            [7u8; 32],
+        )
+        .unwrap(),
+    );
+    let sources = BTreeMap::from([(
+        asset.id(),
+        crate::compile::PreparedAudioSource::Streamed(Arc::clone(&stream)),
+    )]);
+
+    let verify_rendered = |editor: &Editor, expected_fade: ClipFade| {
+        let project = editor.project();
+        let compiled_resident = prepare(editor, &media, &transforms);
+        let compiled_streamed =
+            crate::compile::project_with_prepared_audio_sources(project, &sources, 1).unwrap();
+        assert_eq!(transforms.retained_pcm_bytes(), 0);
+        let resident_pcm = render(&compiled_resident, 0, 8_000, 127);
+        let mut streamed_pcm = vec![[0.0; 2]; 8_000];
+        let mut pages = Pages {
+            key,
+            frames: media[&asset.id()].frames(),
+        };
+        let mut renderer = crate::Renderer::new(&compiled_streamed);
+        renderer.play();
+        for chunk in streamed_pcm.chunks_mut(127) {
+            renderer.render_with_pages(chunk, &mut pages).unwrap();
+        }
+        assert_eq!(streamed_pcm, resident_pcm);
+        let factor = event_gain.linear();
+        for (index, (&actual, &orig)) in streamed_pcm.iter().zip(&baseline).enumerate() {
+            let expected_gain = expected_fade.gain_at(index as u64) * factor;
+            for ch in 0..2 {
+                assert!(
+                    (actual[ch] - orig[ch] * expected_gain).abs() <= 1e-6,
+                    "fade+event gain mismatch at frame {index} ch {ch}"
+                );
+            }
+        }
+    };
+    verify_rendered(&editor, fade);
+
+    // 2. Fade first (plain clip) -> EditAudioEvents(SetGain) (LegacyRoot frame fade)
+    let (mut fade_first, clip2, _) = fixture_at(16_000, 8_000, 0, 0, false);
+    fade_first
+        .execute(Command::SetClipFadeEnvelope { clip: clip2, fade })
+        .unwrap();
+    fade_first
+        .execute(Command::EditAudioEvents {
+            clip: clip2,
+            operation: AudioEventEdit::SetGain {
+                event: 1,
+                gain: event_gain,
+            },
+        })
+        .unwrap();
+    let clip2_ref = fade_first.project().clip(clip2).unwrap();
+    assert_eq!(
+        clip2_ref.audio_edit().unwrap().domain.fade_clock,
+        hex_project::AudioClipFadeClock::LegacyRoot
+    );
+    assert!(
+        !AudioTransformPreparation::clip_requires_resident_source(clip2_ref),
+        "LegacyRoot frame fade over uniform event gain must stay streamed"
+    );
+    verify_rendered(&fade_first, fade);
+
+    // 3. Cropped LegacyRoot frame fade (view_start > fade_start) stays streamed and matches exact segment.
+    fade_first
+        .execute(Command::TrimClipEdge {
+            clip: clip2,
+            edge: hex_project::TrimEdge::Left,
+            frame: 500,
+        })
+        .unwrap();
+    let trimmed = fade_first.project().clip(clip2).unwrap();
+    assert!(!AudioTransformPreparation::clip_requires_resident_source(
+        trimmed
+    ));
+    let compiled_trimmed =
+        crate::compile::project_with_prepared_audio_sources(fade_first.project(), &sources, 1)
+            .unwrap();
+    let mut trimmed_pcm = vec![[0.0; 2]; 7_500];
+    let mut pages = Pages {
+        key,
+        frames: media[&asset.id()].frames(),
+    };
+    let mut renderer = crate::Renderer::new(&compiled_trimmed);
+    renderer.seek(500);
+    renderer.play();
+    for chunk in trimmed_pcm.chunks_mut(127) {
+        renderer.render_with_pages(chunk, &mut pages).unwrap();
+    }
+    let factor = event_gain.linear();
+    for (local, &actual) in trimmed_pcm.iter().enumerate() {
+        let root_frame = 500 + local;
+        let expected_gain = fade.gain_at(root_frame as u64) * factor;
+        for ch in 0..2 {
+            assert!(
+                (actual[ch] - baseline[root_frame][ch] * expected_gain).abs() <= 1e-6,
+                "cropped LegacyRoot fade mismatch at root frame {root_frame} ch {ch}"
+            );
+        }
+    }
+
+    // 4. Multi-stem project whose combined clip lengths exceed MAX_AUDIO_DOMAIN_FRAMES:
+    //    uniform event gain + Outer frame fade must stay streamed on every stem
+    //    so bounded source window preparation is never invoked.
+    let stem_frames = hex_project::MAX_AUDIO_DOMAIN_FRAMES / 2 + 10_000;
+    let mut multi_editor = Editor::new(hex_project::Project::new(44_100).unwrap(), 8).unwrap();
+    for name in ["stem-a.wav", "stem-b.wav"] {
+        let hex_project::Created::Imported {
+            clip: stem_clip, ..
+        } = multi_editor
+            .execute(Command::ImportAudioTrack {
+                name: name.into(),
+                path: name.into(),
+                sample_rate: 44_100,
+                frames: stem_frames,
+            })
+            .unwrap()
+        else {
+            panic!("import");
+        };
+        multi_editor
+            .execute(Command::EditAudioEvents {
+                clip: stem_clip,
+                operation: AudioEventEdit::SetGain {
+                    event: 1,
+                    gain: event_gain,
+                },
+            })
+            .unwrap();
+        let stem_fade = ClipFade::new(stem_frames, 0, 44_100, 88_200).unwrap();
+        multi_editor
+            .execute(Command::SetClipFadeEnvelope {
+                clip: stem_clip,
+                fade: stem_fade,
+            })
+            .unwrap();
+        assert!(
+            !AudioTransformPreparation::clip_requires_resident_source(
+                multi_editor.project().clip(stem_clip).unwrap()
+            ),
+            "file-backed stem {name} with uniform event gain and Outer frame fade must stay streamed"
+        );
+    }
+
+    // 5. Musical-clock fade still requires resident preparation.
+    editor
+        .execute(Command::SetAudioClipMusical {
+            clip,
+            enabled: true,
+        })
+        .unwrap();
+    assert!(
+        AudioTransformPreparation::clip_requires_resident_source(
+            editor.project().clip(clip).unwrap()
+        ),
+        "musical-clock fade must still require resident source"
+    );
+}

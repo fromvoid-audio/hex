@@ -2768,4 +2768,56 @@ fn file_backed_uniform_event_gain_edits_stay_streamed_under_tight_resident_frame
             .millidb(),
         -9_000
     );
+
+    // Setting an Outer fade envelope or LegacyRoot fades after a uniform event
+    // gain edit must also stay streamed without triggering bounded source
+    // window decoding or derived PCM materialization.
+    let duration = undone.state.project.clip(clip).unwrap().duration();
+    let envelope = hex_project::ClipFade::new(duration, 0, 600, 800)
+        .unwrap()
+        .with_shape(50, 100, 300, -250)
+        .unwrap();
+    let faded = run(
+        &service,
+        Request::Edit(Command::SetClipFadeEnvelope {
+            clip,
+            fade: envelope,
+        }),
+    );
+    assert!(
+        faded.error.is_none(),
+        "SetClipFadeEnvelope after uniform event gain must stay streamed: {:?}",
+        faded.error
+    );
+    let faded_clip = faded.state.project.clip(clip).unwrap();
+    assert_eq!(faded_clip.retained_fade(), envelope);
+    assert!(
+        !hex_engine::audio_transform::AudioTransformPreparation::clip_requires_resident_source(
+            faded_clip
+        )
+    );
+    assert!(!faded.state.audio_clip_waveforms.contains_key(&clip));
+
+    // Save and reopen must keep the asset file-backed without resident decoding.
+    let project_path = files.0.join("faded-event-gain.hex");
+    let saved = run(&service, Request::SaveNew(project_path.clone()));
+    assert!(saved.error.is_none(), "{:?}", saved.error);
+    let reopened = run(&service, Request::Open(project_path));
+    assert!(reopened.error.is_none(), "{:?}", reopened.error);
+    let reopened_clip = reopened.state.project.clip(clip).unwrap();
+    assert_eq!(reopened_clip.retained_fade(), envelope);
+    assert_eq!(
+        reopened_clip.audio_events().events[0].gain.millidb(),
+        -9_000
+    );
+    assert!(matches!(
+        reopened
+            .state
+            .canonical_audio_source
+            .as_ref()
+            .unwrap()
+            .sources()
+            .get(&reopened_clip.asset()),
+        Some(AudioSourceBinding::VerifiedFile(_))
+    ));
 }

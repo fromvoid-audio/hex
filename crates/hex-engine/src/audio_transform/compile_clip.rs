@@ -148,6 +148,12 @@ impl AudioTransformPreparation {
             && edit.placement.is_none()
             && !edit_requires_resident_source(clip, edit)
         {
+            let direct_fade = match direct_frame_fade(clip, edit) {
+                Some(DirectFrameFade::Silent) => return Ok(None),
+                Some(DirectFrameFade::Legacy(legacy)) => Some(OuterPlaybackFade::Frame(legacy)),
+                Some(DirectFrameFade::OuterOrNeutral) => fade,
+                None => return Err(Invalid("clip fade requires resident audio")),
+            };
             let event_gain = match uniform_events(edit) {
                 Some(UniformEvents::Silent) => return Ok(None),
                 Some(UniformEvents::Gain(gain)) => gain.linear(),
@@ -184,7 +190,7 @@ impl AudioTransformPreparation {
                 )?
                 .with_source_phase(0)?;
                 return self
-                    .finish_outer_fade(compiled.with_linear_gain(combined_gain)?, fade)
+                    .finish_outer_fade(compiled.with_linear_gain(combined_gain)?, direct_fade)
                     .map(Some);
             }
             let req_start = edit.domain.source_offset;
@@ -207,7 +213,7 @@ impl AudioTransformPreparation {
             )?
             .with_source_phase(phase)?;
             return self
-                .finish_outer_fade(compiled.with_linear_gain(combined_gain)?, fade)
+                .finish_outer_fade(compiled.with_linear_gain(combined_gain)?, direct_fade)
                 .map(Some);
         }
         self.compile_captured_clip_at_tempo_with_window(
@@ -365,7 +371,13 @@ impl AudioTransformPreparation {
                 || (matches!(source, PreparedAudioSourceRef::Resident(_))
                     && !previews_event_source_peaks(edit)))
         {
-            if let Some(fade) = fade {
+            let direct_fade = match direct_frame_fade(clip, edit) {
+                Some(DirectFrameFade::Silent) => return Ok(None),
+                Some(DirectFrameFade::Legacy(legacy)) => Some(OuterPlaybackFade::Frame(legacy)),
+                Some(DirectFrameFade::OuterOrNeutral) => fade,
+                None => return Err(Invalid("clip fade requires resident audio")),
+            };
+            if let Some(fade) = direct_fade {
                 fade.admit(clip.duration(), is_resident)?;
             }
             let event_gain = match uniform_events(edit) {
@@ -439,7 +451,7 @@ impl AudioTransformPreparation {
                 }
             };
             return self
-                .finish_outer_fade(compiled.with_linear_gain(combined_gain)?, fade)
+                .finish_outer_fade(compiled.with_linear_gain(combined_gain)?, direct_fade)
                 .map(Some);
         }
         // A non-grouped file-backed clip that needs resident transform preparation
@@ -536,6 +548,109 @@ fn uniform_events(edit: &AudioClipEdit) -> Option<UniformEvents> {
         .then_some(UniformEvents::Gain(first.gain))
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DirectFrameFade {
+    OuterOrNeutral,
+    Silent,
+    Legacy(hex_project::ClipFade),
+}
+
+/// Frame-clock fades that compile directly onto the playback `Clip::with_fade`
+/// slot without materializing derived PCM. Musical fades (`Beats`) and
+/// unrepresentable legacy prefix+offset combinations stay on the resident path.
+fn direct_frame_fade(clip: &hex_project::Clip, edit: &AudioClipEdit) -> Option<DirectFrameFade> {
+    let domain = &edit.domain;
+    if domain.fade.is_neutral() || edit.plain_reversed_source(clip).is_some() {
+        return Some(DirectFrameFade::OuterOrNeutral);
+    }
+    if edit.content_view.is_some()
+        || edit.placement.is_some()
+        || !matches!(domain.clock, hex_project::AudioDomainClock::Frames(_))
+    {
+        return None;
+    }
+    match domain.fade_clock {
+        hex_project::AudioClipFadeClock::Outer => Some(DirectFrameFade::OuterOrNeutral),
+        hex_project::AudioClipFadeClock::LegacyRoot => {
+            if domain.fade_projection.is_some()
+                || edit.view_end.checked_sub(edit.view_start) != Some(clip.duration())
+            {
+                return None;
+            }
+            legacy_root_frame_fade(
+                domain.fade,
+                domain.fade_start,
+                edit.view_start,
+                clip.duration(),
+            )
+        }
+    }
+}
+
+fn legacy_root_frame_fade(
+    fade: hex_project::ClipFade,
+    fade_start: u64,
+    view_start: u64,
+    duration: u64,
+) -> Option<DirectFrameFade> {
+    if duration == 0 {
+        return None;
+    }
+    if view_start >= fade_start {
+        let consumed = view_start - fade_start;
+        let Some(new_offset) = fade.offset().checked_add(consumed) else {
+            return Some(DirectFrameFade::Silent);
+        };
+        let out_end = fade.span().checked_sub(fade.out_end_offset())?;
+        if new_offset >= out_end {
+            return Some(DirectFrameFade::Silent);
+        }
+        let required_span = new_offset.checked_add(duration)?;
+        let span = fade.span().max(required_span);
+        let placed = hex_project::ClipFade::new(span, new_offset, fade.fade_in(), fade.fade_out())
+            .ok()?
+            .with_shape(
+                fade.in_start(),
+                span - out_end,
+                fade.in_curve(),
+                fade.out_curve(),
+            )
+            .ok()?
+            .with_curve_positions(fade.in_position(), fade.out_position())
+            .ok()?
+            .with_endpoint_floors(fade.in_floor(), fade.out_floor())
+            .ok()?
+            .with_curve_laws(fade.curve_laws());
+        Some(DirectFrameFade::Legacy(placed))
+    } else {
+        if fade.offset() != 0 {
+            return None;
+        }
+        let prefix = fade_start - view_start;
+        if prefix >= duration {
+            return Some(DirectFrameFade::Silent);
+        }
+        let shifted_span = fade.span().checked_add(prefix)?;
+        let span = shifted_span.max(duration);
+        let out_end = shifted_span.checked_sub(fade.out_end_offset())?;
+        let placed = hex_project::ClipFade::new(span, 0, fade.fade_in(), fade.fade_out())
+            .ok()?
+            .with_shape(
+                fade.in_start().checked_add(prefix)?,
+                span - out_end,
+                fade.in_curve(),
+                fade.out_curve(),
+            )
+            .ok()?
+            .with_curve_positions(fade.in_position(), fade.out_position())
+            .ok()?
+            .with_endpoint_floors(fade.in_floor(), fade.out_floor())
+            .ok()?
+            .with_curve_laws(fade.curve_laws());
+        Some(DirectFrameFade::Legacy(placed))
+    }
+}
+
 pub(super) fn edit_requires_resident_source(
     clip: &hex_project::Clip,
     edit: &AudioClipEdit,
@@ -546,10 +661,11 @@ pub(super) fn edit_requires_resident_source(
         || edit.domain.pitch_cents != 0
         || edit.domain.warp_enabled
         || !edit.domain.source_gain.is_empty()
-        // Native raw slots have a direct fade route for ordinary clips and
-        // verified plain reversal. Other retained raw edits with a shaped
-        // fade need resident preparation. Pitched sources match separately.
-        || (!edit.domain.fade.is_neutral() && edit.plain_reversed_source(clip).is_none())
+        // Native raw slots apply frame-clock Outer fades, representable
+        // frame-clock LegacyRoot fades, and verified plain reversal directly
+        // without resident PCM. Musical fades and other retained raw edits
+        // require resident preparation. Pitched sources match separately.
+        || direct_frame_fade(clip, edit).is_none()
 }
 
 /// A root's processing origin only enters its render through tempo points
