@@ -14,6 +14,9 @@ pub(super) struct ProjectPacket {
     pub(super) captured_at: Instant,
     pub(super) frames: usize,
     pub(super) samples: Box<[Frame]>,
+    pub(super) pre_main: Box<[Frame]>,
+    pub(super) pre_main_valid: bool,
+    pub(super) main_latency_frames: u32,
 }
 
 impl ProjectPacket {
@@ -25,8 +28,13 @@ impl ProjectPacket {
             captured_at: _,
             frames: _,
             samples,
+            pre_main,
+            pre_main_valid: _,
+            main_latency_frames: _,
         } = self;
-        std::mem::size_of_val(self).checked_add(std::mem::size_of_val(samples.as_ref()))
+        std::mem::size_of_val(self)
+            .checked_add(std::mem::size_of_val(samples.as_ref()))?
+            .checked_add(std::mem::size_of_val(pre_main.as_ref()))
     }
 }
 
@@ -62,7 +70,9 @@ impl ProjectCapture {
         let layer = match signal {
             ProjectSignal::Master => 0,
             ProjectSignal::Track(id) => packet.selection.tracks().binary_search(&id).ok()? + 1,
-            ProjectSignal::Return(_) | ProjectSignal::Unavailable => return None,
+            ProjectSignal::Return(_)
+            | ProjectSignal::PreMain { .. }
+            | ProjectSignal::Unavailable => return None,
         };
         Some(
             &packet.samples[layer * MAX_CAPTURE_FRAMES..layer * MAX_CAPTURE_FRAMES + self.expected],
@@ -104,6 +114,9 @@ impl ProjectCapture {
             // Only the bounded selected prefix is touched. Unselected tracks
             // cannot increase callback work or leak old packet contents.
             packet.samples[..selection.layer_count() * MAX_CAPTURE_FRAMES].fill([0.0; 2]);
+            packet.pre_main[..packet.frames].fill([0.0; 2]);
+            packet.pre_main_valid = false;
+            packet.main_latency_frames = 0;
         } else {
             self.valid = false;
         }
@@ -119,6 +132,17 @@ impl ProjectCapture {
             self.valid = false;
             return;
         };
+        if let ProjectSignal::PreMain {
+            main_latency_frames,
+        } = signal
+        {
+            if let Some(packet) = self.packet.as_mut() {
+                packet.pre_main[offset..end].copy_from_slice(frames);
+                packet.pre_main_valid = true;
+                packet.main_latency_frames = main_latency_frames;
+            }
+            return;
+        }
         let Some(remaining) = self.contribution_frames_left.checked_sub(frames.len()) else {
             self.valid = false;
             return;
@@ -145,7 +169,7 @@ impl ProjectCapture {
                 self.valid = false;
                 return;
             }
-            ProjectSignal::Return(_) => return,
+            ProjectSignal::Return(_) | ProjectSignal::PreMain { .. } => return,
         };
         let destination = &mut packet.samples
             [layer * MAX_CAPTURE_FRAMES + offset..layer * MAX_CAPTURE_FRAMES + end];

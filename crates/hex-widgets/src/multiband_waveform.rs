@@ -399,20 +399,20 @@ pub fn multiband_waveform(
                             let sel_outer = Hsla {
                                 h: 0.0,
                                 s: 0.0,
-                                l: 0.04,
-                                a: 0.62,
+                                l: 0.03,
+                                a: 0.96,
                             };
                             let sel_inner = Hsla {
                                 h: 0.0,
                                 s: 0.0,
-                                l: 0.02,
-                                a: 0.80,
+                                l: 0.0,
+                                a: 1.0,
                             };
                             let sel_edge = Hsla {
                                 h: 0.0,
                                 s: 0.0,
-                                l: 0.26,
-                                a: 0.85,
+                                l: 0.18,
+                                a: 0.90,
                             };
                             let edge_h = f32::from(line_px);
 

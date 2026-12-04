@@ -624,6 +624,13 @@ impl SessionPlayback {
                     route.current_first_frame = false;
                 }
             }
+            if let Some(sink) = capture.as_mut() {
+                sink.pre_main(
+                    output_offset,
+                    &output[output_offset..chunk_end],
+                    self.main_serial_latency_frames(),
+                );
+            }
             if !upstream_frame_routing
                 && chunk_frames > 1
                 && self.compensation.as_ref().is_some_and(|runtime| {

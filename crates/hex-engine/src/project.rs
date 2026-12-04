@@ -222,6 +222,12 @@ impl Project {
     pub fn main_latency_frames(&self) -> u32 {
         self.main_output_latency_frames
     }
+    /// Pre-Main arrival latency (aligned tracks/returns before serial Main processors).
+    pub(crate) fn pre_main_arrival_latency_frames(&self) -> u32 {
+        self.signal_graph
+            .as_ref()
+            .map_or(0, |graph| graph.main_latency())
+    }
     pub fn sample_rate(&self) -> u32 {
         self.sample_rate
     }

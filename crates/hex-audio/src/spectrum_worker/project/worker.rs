@@ -208,6 +208,10 @@ impl ProjectCore {
             packet.selection.layer_count(),
             packet.frames,
             MAX_CAPTURE_FRAMES,
+            packet
+                .pre_main_valid
+                .then_some(&packet.pre_main[..packet.frames]),
+            packet.main_latency_frames,
         ) {
             self.clear_all();
             return;
@@ -345,6 +349,7 @@ pub(super) fn channel_with_return_capacity(
     let mut pool_bytes = 0usize;
     for index in 0..PROJECT_PACKET_OWNERS {
         let samples = zeroed_frames(MAX_PROJECT_LAYERS * MAX_CAPTURE_FRAMES)?;
+        let pre_main = zeroed_frames(MAX_CAPTURE_FRAMES)?;
         let owner = Box::new(ProjectPacket {
             selection: ProjectSelection::default(),
             sequence: 0,
@@ -352,6 +357,9 @@ pub(super) fn channel_with_return_capacity(
             captured_at: Instant::now(),
             frames: 0,
             samples,
+            pre_main,
+            pre_main_valid: false,
+            main_latency_frames: 0,
         });
         pool_bytes = pool_bytes
             .checked_add(
@@ -450,6 +458,7 @@ pub(in crate::spectrum_worker) fn constructor_storage_quote() -> Option<usize> {
     use crate::native_callback_owner::ChannelStorage;
     let packet = MAX_PROJECT_LAYERS
         .checked_mul(MAX_CAPTURE_FRAMES)?
+        .checked_add(MAX_CAPTURE_FRAMES)?
         .checked_mul(std::mem::size_of::<Frame>())?
         .checked_add(std::mem::size_of::<ProjectPacket>())?;
     let window =

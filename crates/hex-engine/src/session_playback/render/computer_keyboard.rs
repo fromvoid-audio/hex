@@ -202,6 +202,9 @@ impl SessionPlayback {
                     self.return_effect_tails
                         .render_chunk(chunk, offset, capture, foreign)?;
                 }
+                if let Some(sink) = capture.as_mut() {
+                    sink.pre_main(offset, chunk, self.main_serial_latency_frames());
+                }
                 self.compensation
                     .as_mut()
                     .ok_or(SessionPlaybackError::DeviceRuntime)?
@@ -468,6 +471,9 @@ impl SessionPlayback {
             offset = end;
         }
         if self.compensation.is_none() {
+            if let Some(sink) = capture.as_mut() {
+                sink.pre_main(0, output, self.main_serial_latency_frames());
+            }
             let main_clock = crate::effect_clock::ArrangementEffectClock::session(
                 self.revision.session().timing(),
                 self.arrangement_frame,
