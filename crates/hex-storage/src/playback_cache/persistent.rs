@@ -248,10 +248,9 @@ impl PlaybackCache {
         if fs2::available_space(dir)? < size + 8 * GIB {
             return Err(io::ErrorKind::StorageFull.into());
         }
-        let stage = tempfile::NamedTempFile::new_in(dir)?
+        let mut stage = tempfile::NamedTempFile::new_in(dir)?
             .persist_noclobber(&pending)
             .map_err(|e| e.error)?;
-        let mut stage = io::BufWriter::new(stage);
         let result = (|| {
             let original = &self.segment.file;
             let mut cursor = 0u64;
@@ -265,13 +264,12 @@ impl PlaybackCache {
                 stage.write_all(&bytes[..take])?;
                 cursor += take as u64;
             }
-            stage.flush()?;
             if cancel() {
                 return Err(io::ErrorKind::Interrupted.into());
             }
             fs::rename(&pending, &path)?;
             let mut receipt = tempfile::NamedTempFile::new_in(dir)?;
-            receipt.write_all(&stamp(stage.get_ref(), &id)?)?;
+            receipt.write_all(&stamp(&stage, &id)?)?;
             receipt
                 .persist(path.with_extension("seal"))
                 .map_err(|e| e.error)?;
