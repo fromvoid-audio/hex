@@ -357,15 +357,49 @@ pub(in crate::editor) fn needs_detail_window(
     frames_per_device_col < summary_frames_per_bin * 1.5 || frames_per_device_col <= 1.0
 }
 
+/// Narrow storage without reordering clips. The read allowance is spent in the
+/// track's canonical order, which can differ from the index's time order.
+fn detail_track_clips<'a>(
+    track: &'a hex_project::Track,
+    index: Option<&super::arrangement_clip_index::TrackClipIndex>,
+    viewport: &std::ops::Range<u64>,
+) -> &'a [hex_project::Clip] {
+    use super::arrangement_clip_index::IndexedClipKind;
+
+    let clips = track.clips();
+    let Some(index) = index else {
+        return clips;
+    };
+    let candidates = index.candidate_slice(viewport.start, viewport.end);
+    if candidates.len() >= clips.len() / 2 {
+        return clips;
+    }
+
+    let mut first = clips.len();
+    let mut end = 0;
+    for entry in candidates {
+        if entry.end > viewport.start
+            && let IndexedClipKind::Audio(i) = entry.kind
+        {
+            first = first.min(i);
+            end = end.max(i + 1);
+        }
+    }
+    clips.get(first..end).unwrap_or_default()
+}
+
 impl EditorView {
     /// Detail starts at the same partially visible row as the Arrangement list.
     /// The full window height bounds lookahead even before the resized list is measured.
     pub(super) fn arrangement_detail_clip_spans<'a>(
         &'a self,
-        project: &'a hex_project::Project,
+        state: &'a super::ViewState,
         viewport: std::ops::Range<u64>,
         window_height: f32,
     ) -> impl Iterator<Item = (&'a hex_project::Clip, std::ops::Range<u64>)> {
+        let clip_index = self.timeline_caches.arrangement_clip_index.borrow();
+        let current = clip_index.is_current(self.project_generation, state);
+        let clip_viewport = viewport.clone();
         let list = &self.track_scroll.list;
         let top = list.logical_scroll_top();
         let mut remaining = window_height + f32::from(top.offset_in_item);
@@ -378,8 +412,15 @@ impl EditorView {
                 Some(row)
             })
             .filter_map(|row| self.arrangement_list_track_index(row))
-            .filter_map(|index| project.tracks().get(index))
-            .flat_map(|track| track.clips())
+            .filter_map(|index| state.project.tracks().get(index))
+            .flat_map(move |track| {
+                let index = if current && track.clips().len() >= 32 {
+                    clip_index.track(track.id())
+                } else {
+                    None
+                };
+                detail_track_clips(track, index, &clip_viewport)
+            })
             .filter(|clip| clip.audio_edit().is_none())
             .filter_map(move |clip| {
                 let end = clip.start().checked_add(clip.duration())?;
@@ -449,7 +490,7 @@ impl EditorView {
                     .unwrap_or(1200.0);
                 let arrangement = self
                     .arrangement_detail_clip_spans(
-                        &state.project,
+                        state,
                         viewport.start..viewport_end,
                         f32::from(window.viewport_size().height),
                     )
@@ -588,6 +629,56 @@ mod tests {
             64 * 1024,
         );
         VerifiedAudioFile::inspect(path, 48_000, limits, || false).unwrap()
+    }
+
+    #[test]
+    fn narrow_detail_view_prunes_offscreen_clips_in_canonical_order() {
+        use hex_project::{BeatTime, Command, Editor, Project};
+        use hex_ui_model::arrangement_clip_index::ArrangementClipIndex;
+
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), 1).unwrap();
+        editor
+            .execute(Command::ImportAudioTrack {
+                name: "track".into(),
+                path: "sample.wav".into(),
+                sample_rate: 48_000,
+                frames: 128,
+            })
+            .unwrap();
+        editor
+            .execute(Command::PlaceMidiClip {
+                track: editor.project().tracks()[0].id(),
+                start: BeatTime::from_quarters(8).unwrap(),
+                length: BeatTime::from_quarters(1).unwrap(),
+            })
+            .unwrap();
+        let mut snap = editor.project().snapshot();
+        let prototype = snap.tracks[0].audio_clips_mut().unwrap()[0].clone();
+        for n in 1..64 {
+            let mut item = prototype.clone();
+            item.id = snap.next_id;
+            snap.next_id += 1;
+            item.start = n * 128;
+            snap.tracks[0].audio_clips_mut().unwrap().push(item);
+        }
+        // Keep the last two clips in reverse time order in canonical storage.
+        snap.tracks[0].audio_clips_mut().unwrap().swap(62, 63);
+        let project = Project::from_snapshot(snap).unwrap();
+        let track = &project.tracks()[0];
+        let mut index = ArrangementClipIndex::default();
+        index.ensure_current_tracks(1, 1, 1, project.tracks(), |_| Some((62 * 128, 65 * 128)));
+        let indexed = index.track(track.id()).unwrap();
+        let view = 62 * 128..64 * 128;
+        let candidates = detail_track_clips(track, Some(indexed), &view);
+        assert_eq!(candidates.len(), 2);
+        assert_eq!(candidates[0].start(), 63 * 128);
+        assert_eq!(candidates[1].start(), 62 * 128);
+        assert!(detail_track_clips(track, Some(indexed), &(view.end..view.end + 1)).is_empty());
+        assert_eq!(
+            detail_track_clips(track, Some(indexed), &(0..view.end)).len(),
+            64
+        );
+        assert_eq!(detail_track_clips(track, None, &view).len(), 64);
     }
 
     #[test]

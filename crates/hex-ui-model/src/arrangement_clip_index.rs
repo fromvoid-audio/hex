@@ -129,6 +129,20 @@ pub struct ArrangementClipIndex {
 }
 
 impl ArrangementClipIndex {
+    /// Whether this index describes the exact view snapshot and track count.
+    pub fn is_current(
+        &self,
+        generation: u64,
+        revision: u64,
+        state_ptr: usize,
+        tracks: usize,
+    ) -> bool {
+        self.generation == generation
+            && self.revision == revision
+            && self.state_ptr == state_ptr
+            && self.tracks.len() == tracks
+    }
+
     pub fn ensure_current_tracks(
         &mut self,
         generation: u64,
@@ -137,11 +151,7 @@ impl ArrangementClipIndex {
         tracks: &[Track],
         midi_bounds: impl Fn(ClipId) -> Option<(u64, u64)>,
     ) {
-        if self.generation == generation
-            && self.revision == revision
-            && self.state_ptr == state_ptr
-            && self.tracks.len() == tracks.len()
-        {
+        if self.is_current(generation, revision, state_ptr, tracks.len()) {
             return;
         }
         self.generation = generation;
@@ -312,6 +322,19 @@ mod tests {
         }
         let lod_levels = build_lod_pyramid(&clips);
         TrackClipIndex { clips, lod_levels }
+    }
+
+    #[test]
+    fn current_index_requires_the_same_document_revision_snapshot_and_track_count() {
+        let project = Project::new(48_000).unwrap();
+        let mut index = ArrangementClipIndex::default();
+        let count = project.tracks().len();
+        index.ensure_current_tracks(1, 2, 3, project.tracks(), |_| None);
+        assert!(index.is_current(1, 2, 3, count));
+        assert!(!index.is_current(2, 2, 3, count));
+        assert!(!index.is_current(1, 3, 3, count));
+        assert!(!index.is_current(1, 2, 4, count));
+        assert!(!index.is_current(1, 2, 3, count + 1));
     }
 
     #[test]

@@ -24,6 +24,15 @@ impl ArrangementClipIndex {
         );
     }
 
+    pub(super) fn is_current(&self, generation: u64, state: &ViewState) -> bool {
+        self.0.is_current(
+            generation,
+            state.revision,
+            std::ptr::from_ref(state) as usize,
+            state.project.tracks().len(),
+        )
+    }
+
     pub(super) fn track(&self, track_id: TrackId) -> Option<&TrackClipIndex> {
         self.0.track(track_id)
     }

@@ -88,7 +88,7 @@ fn waveform_detail_starts_at_the_partially_scrolled_track(cx: &mut TestAppContex
             let second_height = view.arrangement_list_row_height(first + 1).unwrap();
             let height = first_height - f32::from(top.offset_in_item) + second_height * 0.5;
             let selected: Vec<_> = view
-                .arrangement_detail_clip_spans(&state.project, 32..64, height)
+                .arrangement_detail_clip_spans(state, 32..64, height)
                 .map(|(clip, span)| (clip.id(), span))
                 .collect();
             assert_eq!(
