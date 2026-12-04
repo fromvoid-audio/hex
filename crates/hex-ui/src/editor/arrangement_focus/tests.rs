@@ -98,7 +98,7 @@ fn section_focus_ignores_muted_audio_and_midi_clips(cx: &mut TestAppContext) {
             assert_eq!(view.arrangement_track_indices(), expected);
             let project = &view.state.as_ref().unwrap().project;
             let detail: Vec<_> = view
-                .arrangement_detail_clip_spans(project, 0..300_000)
+                .arrangement_detail_clip_spans(project, 0..300_000, 800.0)
                 .map(|(clip, _)| clip.id())
                 .collect();
             let audio = if expected.contains(&1) {

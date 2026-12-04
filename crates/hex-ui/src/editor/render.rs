@@ -90,12 +90,12 @@ impl Render for EditorView {
             self.state.as_ref(),
             cx,
         );
-        self.sync_waveform_detail_windows(window, cx);
         self.timeline_caches.drag_layout_generation =
             self.timeline_caches.drag_layout_generation.wrapping_add(1);
         let clip_view = self.clip_detail_view(window, cx);
         self.reconcile_device_action_menu(window, cx);
         let workspace = self.render_workspace(window, cx, clip_view);
+        self.sync_waveform_detail_windows(window, cx);
         self.restore_clip_control_focus(window, cx);
         let key_context = if super::device_panel::source_naming(self) {
             "hex_source_name hex_text_editing"

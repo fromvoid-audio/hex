@@ -325,15 +325,27 @@ pub(in crate::editor) fn needs_detail_window(
 }
 
 impl EditorView {
-    /// Raw audio clip spans on projected Arrangement rows that intersect the viewport.
+    /// Detail starts at the same partially visible row as the Arrangement list.
+    /// The full window height bounds lookahead even before the resized list is measured.
     pub(super) fn arrangement_detail_clip_spans<'a>(
         &'a self,
         project: &'a hex_project::Project,
         viewport: std::ops::Range<u64>,
+        window_height: f32,
     ) -> impl Iterator<Item = (&'a hex_project::Clip, std::ops::Range<u64>)> {
-        self.arrangement_track_indices()
-            .iter()
-            .filter_map(|&index| project.tracks().get(index))
+        let list = &self.track_scroll.list;
+        let top = list.logical_scroll_top();
+        let mut remaining = window_height + f32::from(top.offset_in_item);
+        (top.item_ix..list.item_count())
+            .map_while(move |row| {
+                if remaining <= 0.0 {
+                    return None;
+                }
+                remaining -= self.arrangement_list_row_height(row)?;
+                Some(row)
+            })
+            .filter_map(|row| self.arrangement_list_track_index(row))
+            .filter_map(|index| project.tracks().get(index))
             .flat_map(|track| track.clips())
             .filter(|clip| clip.audio_edit().is_none())
             .filter_map(move |clip| {
@@ -403,7 +415,11 @@ impl EditorView {
                     .filter(|w| *w > 0.0)
                     .unwrap_or(1200.0);
                 let arrangement = self
-                    .arrangement_detail_clip_spans(&state.project, viewport.start..viewport_end)
+                    .arrangement_detail_clip_spans(
+                        &state.project,
+                        viewport.start..viewport_end,
+                        f32::from(window.viewport_size().height),
+                    )
                     .filter_map(|(clip, span)| {
                         let waveform = state.waveforms.get(&clip.asset())?;
                         let AudioSourceBinding::VerifiedFile(file) =
