@@ -55,6 +55,8 @@ pub(super) struct Plugins {
 }
 
 struct PluginProjection {
+    // Holding the collection snapshot makes identity comparison valid across copy-on-write edits.
+    members: Option<Arc<Vec<BrowserCollectionPlugin>>>,
     query: String,
     grouped: bool,
     rows: Arc<Vec<Row>>,
@@ -179,17 +181,35 @@ impl Plugins {
         saved.iter().filter(|key| classes.contains(*key)).count()
     }
 
-    fn rows(&self, query: &str, grouped: bool) -> Arc<Vec<Row>> {
+    fn rows(
+        &self,
+        query: &str,
+        grouped: bool,
+        members: Option<&Arc<Vec<BrowserCollectionPlugin>>>,
+    ) -> Arc<Vec<Row>> {
         let mut cached = self.projection.borrow_mut();
-        if cached
-            .as_ref()
-            .is_none_or(|previous| previous.query != query || previous.grouped != grouped)
-        {
+        if cached.as_ref().is_none_or(|previous| {
+            previous.query != query
+                || previous.grouped != grouped
+                || previous.members.as_ref().map(Arc::as_ptr) != members.map(Arc::as_ptr)
+        }) {
             let mut rows = self.catalog.rows(query);
+            if let Some(members) = members {
+                let allowed: HashSet<_> = members
+                    .iter()
+                    .map(|member| (member.module.as_path(), member.cid))
+                    .collect();
+                rows.retain(|row| {
+                    row.class
+                        .vst3_cid()
+                        .is_some_and(|cid| allowed.contains(&(row.module.as_path(), cid)))
+                });
+            }
             if grouped {
                 rows.sort_by_key(PluginGroup::of);
             }
             *cached = Some(PluginProjection {
+                members: members.cloned(),
                 query: query.into(),
                 grouped,
                 rows: Arc::new(rows),
@@ -356,6 +376,7 @@ impl EditorView {
             BrowserSection::Plugins | BrowserSection::All => self.browser.plugins.rows(
                 self.browser.search.read(cx).text(),
                 self.browser.section == BrowserSection::Plugins,
+                None,
             ),
             BrowserSection::Collection(index) => {
                 if self.browser.samples.has_active_tags() {
@@ -367,20 +388,10 @@ impl EditorView {
                 if item.plugins.is_empty() {
                     return Arc::new(Vec::new());
                 }
-                let rows = self
-                    .browser
-                    .plugins
-                    .rows(self.browser.search.read(cx).text(), false);
-                Arc::new(
-                    rows.iter()
-                        .filter(|row| {
-                            item.plugins.iter().any(|saved| {
-                                saved.module == row.module
-                                    && row.class.vst3_cid() == Some(saved.cid)
-                            })
-                        })
-                        .cloned()
-                        .collect(),
+                self.browser.plugins.rows(
+                    self.browser.search.read(cx).text(),
+                    false,
+                    Some(&item.plugins),
                 )
             }
             _ => Arc::new(Vec::new()),

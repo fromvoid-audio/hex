@@ -50,7 +50,7 @@ pub(in crate::editor::browser) struct CollectionItem {
     pub(in crate::editor::browser) color: hex_project::ElementColor,
     pub(in crate::editor::browser) enabled: bool,
     pub(in crate::editor::browser) devices: Vec<String>,
-    pub(in crate::editor::browser) plugins: Vec<hex_preferences::BrowserCollectionPlugin>,
+    pub(in crate::editor::browser) plugins: Arc<Vec<hex_preferences::BrowserCollectionPlugin>>,
 }
 
 fn default_collections() -> Vec<CollectionItem> {
@@ -60,21 +60,21 @@ fn default_collections() -> Vec<CollectionItem> {
             color: hex_project::ElementColor::Red,
             enabled: true,
             devices: Vec::new(),
-            plugins: Vec::new(),
+            plugins: Arc::default(),
         },
         CollectionItem {
             name: "inspiration".into(),
             color: hex_project::ElementColor::Cyan,
             enabled: true,
             devices: Vec::new(),
-            plugins: Vec::new(),
+            plugins: Arc::default(),
         },
         CollectionItem {
             name: "recent finds".into(),
             color: hex_project::ElementColor::Rose,
             enabled: true,
             devices: Vec::new(),
-            plugins: Vec::new(),
+            plugins: Arc::default(),
         },
     ]
 }
@@ -402,7 +402,7 @@ impl BrowserLayout {
                     color: element_color_from_name(&item.color),
                     enabled: item.enabled,
                     devices: item.devices.clone(),
-                    plugins: item.plugins.clone(),
+                    plugins: Arc::new(item.plugins.clone()),
                 })
                 .collect();
         }
@@ -452,7 +452,7 @@ impl BrowserLayout {
                     color: element_color_name(item.color).to_owned(),
                     enabled: item.enabled,
                     devices: item.devices.clone(),
-                    plugins: item.plugins.clone(),
+                    plugins: item.plugins.as_ref().clone(),
                 })
                 .collect();
             places.set_collections(Some(stored))?;
