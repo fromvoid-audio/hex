@@ -7,7 +7,7 @@ use super::queue::{OutputProducer, OutputWake, QueuedOutputItem, SharedOutputHan
 use crate::output_native;
 use std::sync::{
     Arc,
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicU64, Ordering},
     mpsc::{self, Receiver, SyncSender, TryRecvError},
 };
 use std::thread::JoinHandle;
@@ -15,6 +15,7 @@ use std::time::Duration;
 
 const OUTPUT_COMMAND_CAPACITY: usize = 4;
 const OUTPUT_EVENT_CAPACITY: usize = 4;
+const OUTPUT_ACTIVE_POLL_INTERVAL: Duration = Duration::from_micros(500);
 const OUTPUT_RETRY_INTERVAL: Duration = Duration::from_millis(20);
 const OUTPUT_IDLE_INTERVAL: Duration = Duration::from_millis(500);
 const CHANNEL_COUNT: usize = 16;
@@ -173,8 +174,10 @@ impl OutputOutbox {
         self.flush(events);
     }
 
-    fn wait(&self) -> Duration {
-        if self.ports.is_some() || self.connection.is_some() {
+    fn wait(&self, has_active_connection: bool) -> Duration {
+        if has_active_connection {
+            OUTPUT_ACTIVE_POLL_INTERVAL
+        } else if self.ports.is_some() || self.connection.is_some() {
             OUTPUT_RETRY_INTERVAL
         } else {
             OUTPUT_IDLE_INTERVAL
@@ -192,6 +195,7 @@ enum OutputRequest {
 pub struct OutputHandle {
     commands: SyncSender<OutputRequest>,
     events: Arc<std::sync::Mutex<Receiver<OutputEvent>>>,
+    command_epoch: Arc<AtomicU64>,
     wake: Arc<OutputWake>,
 }
 
@@ -199,6 +203,7 @@ impl OutputHandle {
     pub fn send(&self, command: OutputCommand) -> Result<(), &'static str> {
         match self.commands.try_send(OutputRequest::Command(command)) {
             Ok(()) => {
+                self.command_epoch.fetch_add(1, Ordering::SeqCst);
                 self.wake.unpark_if_parked();
                 Ok(())
             }
@@ -272,6 +277,7 @@ fn run_output_worker<B: OutputBackend>(
     events: SyncSender<OutputEvent>,
     handoff: Arc<SharedOutputHandoff>,
     stopping: Arc<AtomicBool>,
+    command_epoch: Arc<AtomicU64>,
     wake: Arc<OutputWake>,
 ) {
     wake.register_current();
@@ -280,7 +286,7 @@ fn run_output_worker<B: OutputBackend>(
         let flag = Arc::clone(&setup_changed);
         let notify_wake = Arc::clone(&wake);
         backend.install_setup_notifier(Arc::new(move || {
-            flag.store(true, Ordering::Release);
+            flag.store(true, Ordering::SeqCst);
             notify_wake.unpark_if_parked();
         }));
     }
@@ -289,14 +295,20 @@ fn run_output_worker<B: OutputBackend>(
     let mut active: Option<ActiveOutput<B::Endpoint>> = None;
     let mut highest_activation: u64 = 0;
     let mut handled_stop_epoch: u64 = handoff.stop_epoch.load(Ordering::Acquire);
+    let mut pending_request: Option<OutputRequest> = None;
 
-    while !stopping.load(Ordering::Acquire) {
+    while !stopping.load(Ordering::SeqCst) {
         outbox.flush(&events);
 
         // 1. Drain bounded control commands without blocking.
+        let mut seen_command_epoch = command_epoch.load(Ordering::SeqCst);
         let mut shutdown_requested = false;
         for _ in 0..=OUTPUT_COMMAND_CAPACITY {
-            match requests.try_recv() {
+            let next = match pending_request.take() {
+                Some(request) => Ok(request),
+                None => requests.try_recv(),
+            };
+            match next {
                 Ok(OutputRequest::Shutdown) => {
                     shutdown_requested = true;
                     break;
@@ -318,9 +330,7 @@ fn run_output_worker<B: OutputBackend>(
                                 handoff.active_activation.store(0, Ordering::Release);
                                 handoff.normal.discard_all();
                                 handoff.priority.discard_all();
-                                handoff
-                                    .panic_cleanup_latched
-                                    .store(false, Ordering::Release);
+                                handoff.panic_cleanup_activation.store(0, Ordering::Release);
                                 if let Some(mut old) = active.take() {
                                     emit_cleanup(&mut backend, &mut old);
                                     backend.close(old.endpoint);
@@ -350,9 +360,7 @@ fn run_output_worker<B: OutputBackend>(
                         handoff.active_activation.store(0, Ordering::Release);
                         handoff.normal.discard_all();
                         handoff.priority.discard_all();
-                        handoff
-                            .panic_cleanup_latched
-                            .store(false, Ordering::Release);
+                        handoff.panic_cleanup_activation.store(0, Ordering::Release);
                         if let Some(mut old) = active.take() {
                             emit_cleanup(&mut backend, &mut old);
                             backend.close(old.endpoint);
@@ -373,9 +381,7 @@ fn run_output_worker<B: OutputBackend>(
                     {
                         handoff.normal.discard_all();
                         handoff.priority.discard_all();
-                        handoff
-                            .panic_cleanup_latched
-                            .store(false, Ordering::Release);
+                        handoff.panic_cleanup_activation.store(0, Ordering::Release);
                         handled_stop_epoch = handoff.stop_epoch.load(Ordering::Acquire);
                         emit_cleanup(&mut backend, current);
                     }
@@ -386,8 +392,9 @@ fn run_output_worker<B: OutputBackend>(
                     break;
                 }
             }
+            seen_command_epoch = command_epoch.load(Ordering::SeqCst);
         }
-        if shutdown_requested || stopping.load(Ordering::Acquire) {
+        if shutdown_requested || stopping.load(Ordering::SeqCst) {
             break;
         }
 
@@ -395,9 +402,13 @@ fn run_output_worker<B: OutputBackend>(
         let mut lost_endpoint: Option<(u64, String)> = None;
         if let Some(current) = active.as_mut() {
             let current_stop = handoff.stop_epoch.load(Ordering::Acquire);
-            let panic_cleanup = handoff.panic_cleanup_latched.swap(false, Ordering::AcqRel);
-            if current_stop != handled_stop_epoch || panic_cleanup {
+            let stop_triggered = current_stop != handled_stop_epoch && {
                 handled_stop_epoch = current_stop;
+                handoff.stop_activation.load(Ordering::Acquire) == current.activation
+            };
+            let panic_cleanup =
+                handoff.panic_cleanup_activation.swap(0, Ordering::AcqRel) == current.activation;
+            if stop_triggered || panic_cleanup {
                 handoff.normal.discard_all();
                 handoff.priority.discard_all();
                 emit_cleanup(&mut backend, current);
@@ -405,10 +416,13 @@ fn run_output_worker<B: OutputBackend>(
                 for _ in 0..OUTPUT_MAX_EVENTS_PER_DRAIN {
                     // Re-check Stop before every event so Stop preempts even mid-drain.
                     let latest_stop = handoff.stop_epoch.load(Ordering::Acquire);
-                    if latest_stop != handled_stop_epoch
-                        || handoff.panic_cleanup_latched.swap(false, Ordering::AcqRel)
-                    {
+                    let mid_stop = latest_stop != handled_stop_epoch && {
                         handled_stop_epoch = latest_stop;
+                        handoff.stop_activation.load(Ordering::Acquire) == current.activation
+                    };
+                    let mid_panic = handoff.panic_cleanup_activation.swap(0, Ordering::AcqRel)
+                        == current.activation;
+                    if mid_stop || mid_panic {
                         handoff.normal.discard_all();
                         handoff.priority.discard_all();
                         emit_cleanup(&mut backend, current);
@@ -417,6 +431,10 @@ fn run_output_worker<B: OutputBackend>(
                     let Some(item) = pop_next_in_order(&handoff) else {
                         break;
                     };
+                    // Drop any stale-activation slot pushed concurrently across a reconnect.
+                    if item.activation != current.activation {
+                        continue;
+                    }
                     match backend.send(&mut current.endpoint, item.timestamp_ns, item.message) {
                         Ok(()) => current.ledger.observe_sent(item.message),
                         Err(OutputSendError::Disconnected(reason)) => {
@@ -431,9 +449,7 @@ fn run_output_worker<B: OutputBackend>(
             // No active connection; keep queues clean.
             handoff.normal.discard_all();
             handoff.priority.discard_all();
-            handoff
-                .panic_cleanup_latched
-                .store(false, Ordering::Release);
+            handoff.panic_cleanup_activation.store(0, Ordering::Release);
             handled_stop_epoch = handoff.stop_epoch.load(Ordering::Acquire);
         }
 
@@ -451,9 +467,7 @@ fn run_output_worker<B: OutputBackend>(
             handoff.active_activation.store(0, Ordering::Release);
             handoff.normal.discard_all();
             handoff.priority.discard_all();
-            handoff
-                .panic_cleanup_latched
-                .store(false, Ordering::Release);
+            handoff.panic_cleanup_activation.store(0, Ordering::Release);
             if let Some(old) = active.take() {
                 backend.close(old.endpoint);
             }
@@ -469,22 +483,38 @@ fn run_output_worker<B: OutputBackend>(
         outbox.flush(&events);
 
         // 4. Park only when no pending producer work, command, or setup change exists.
+        // Use SeqCst around `wake.parked` and re-check both the event rings and the
+        // `requests` command channel so Store-Load reordering on ARM64 cannot lose a wake.
         if handoff.has_pending_work(handled_stop_epoch)
-            || setup_changed.load(Ordering::Acquire)
-            || stopping.load(Ordering::Acquire)
+            || setup_changed.load(Ordering::SeqCst)
+            || stopping.load(Ordering::SeqCst)
+            || command_epoch.load(Ordering::SeqCst) != seen_command_epoch
         {
             continue;
         }
-        wake.parked.store(true, Ordering::Release);
-        if handoff.has_pending_work(handled_stop_epoch)
-            || setup_changed.load(Ordering::Acquire)
-            || stopping.load(Ordering::Acquire)
+        wake.parked.store(true, Ordering::SeqCst);
+        let command_arrived = match requests.try_recv() {
+            Ok(request) => {
+                pending_request = Some(request);
+                true
+            }
+            Err(TryRecvError::Empty) => false,
+            Err(TryRecvError::Disconnected) => {
+                wake.parked.store(false, Ordering::SeqCst);
+                break;
+            }
+        };
+        if command_arrived
+            || handoff.has_pending_work(handled_stop_epoch)
+            || setup_changed.load(Ordering::SeqCst)
+            || stopping.load(Ordering::SeqCst)
+            || command_epoch.load(Ordering::SeqCst) != seen_command_epoch
         {
-            wake.parked.store(false, Ordering::Release);
+            wake.parked.store(false, Ordering::SeqCst);
             continue;
         }
-        std::thread::park_timeout(outbox.wait());
-        wake.parked.store(false, Ordering::Release);
+        std::thread::park_timeout(outbox.wait(active.is_some()));
+        wake.parked.store(false, Ordering::SeqCst);
     }
 
     // Control-side shutdown: close producer, perform deterministic terminal note
@@ -509,7 +539,12 @@ fn run_output_worker<B: OutputBackend>(
 pub struct OutputWorker {
     handle: OutputHandle,
     producer: Option<OutputProducer>,
+    /// Control-owned strong reference to the SPSC ring storage so dropping or
+    /// returning `OutputProducer` while `OutputWorker` is alive never performs
+    /// the final deallocation on the audio callback thread.
+    handoff: Arc<SharedOutputHandoff>,
     stopping: Arc<AtomicBool>,
+    command_epoch: Arc<AtomicU64>,
     wake: Arc<OutputWake>,
     thread: Option<JoinHandle<()>>,
 }
@@ -528,11 +563,13 @@ impl OutputWorker {
         let (commands, requests) = mpsc::sync_channel(OUTPUT_COMMAND_CAPACITY);
         let (events, results) = mpsc::sync_channel(OUTPUT_EVENT_CAPACITY);
         let stopping = Arc::new(AtomicBool::new(false));
+        let command_epoch = Arc::new(AtomicU64::new(0));
         let wake = Arc::new(OutputWake::new());
-        let handoff = Arc::new(SharedOutputHandoff::new(Arc::clone(&wake)));
+        let handoff = Arc::new(SharedOutputHandoff::new());
 
         let thread_handoff = Arc::clone(&handoff);
         let thread_stop = Arc::clone(&stopping);
+        let thread_command_epoch = Arc::clone(&command_epoch);
         let thread_wake = Arc::clone(&wake);
         let thread = std::thread::Builder::new()
             .name("hex-midi-out".into())
@@ -543,6 +580,7 @@ impl OutputWorker {
                     events,
                     thread_handoff,
                     thread_stop,
+                    thread_command_epoch,
                     thread_wake,
                 )
             })
@@ -552,10 +590,13 @@ impl OutputWorker {
             handle: OutputHandle {
                 commands,
                 events: Arc::new(std::sync::Mutex::new(results)),
+                command_epoch: Arc::clone(&command_epoch),
                 wake: Arc::clone(&wake),
             },
-            producer: Some(OutputProducer { shared: handoff }),
+            producer: Some(OutputProducer::new(Arc::clone(&handoff))),
+            handoff,
             stopping,
+            command_epoch,
             wake,
             thread: Some(thread),
         })
@@ -569,15 +610,40 @@ impl OutputWorker {
     /// Takes sole ownership of the single-producer wait-free handoff handle.
     ///
     /// Returns `None` if the single producer has already been taken.
+    /// Callers should return or drop the producer before dropping
+    /// [`OutputWorker`] so final ring deallocation always occurs on control.
     pub fn take_producer(&mut self) -> Option<OutputProducer> {
         self.producer.take()
+    }
+
+    /// Returns a previously taken [`OutputProducer`] to control custody.
+    ///
+    /// Returns `Err(producer)` if the producer does not belong to this worker
+    /// or if this worker already holds its producer.
+    pub fn return_producer(&mut self, producer: OutputProducer) -> Result<(), OutputProducer> {
+        if self.producer.is_some() || !Arc::ptr_eq(&self.handoff, &producer.shared) {
+            return Err(producer);
+        }
+        self.producer = Some(producer);
+        Ok(())
+    }
+
+    #[cfg(test)]
+    pub(super) fn handoff_for_test(&self) -> Arc<SharedOutputHandoff> {
+        Arc::clone(&self.handoff)
+    }
+
+    #[cfg(test)]
+    pub(super) fn wake_for_test(&self) -> Arc<OutputWake> {
+        Arc::clone(&self.wake)
     }
 }
 
 impl Drop for OutputWorker {
     fn drop(&mut self) {
-        self.stopping.store(true, Ordering::Release);
+        self.stopping.store(true, Ordering::SeqCst);
         let _ = self.handle.commands.try_send(OutputRequest::Shutdown);
+        self.command_epoch.fetch_add(1, Ordering::SeqCst);
         self.wake.force_unpark();
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();

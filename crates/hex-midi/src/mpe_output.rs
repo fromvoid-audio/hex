@@ -180,7 +180,7 @@ impl MpeOutputAllocator {
     pub fn send_zone_setup(
         &mut self,
         activation: u64,
-        producer: &OutputProducer,
+        producer: &mut OutputProducer,
         timestamp_ns: u64,
     ) -> Result<(), MpeOutputError> {
         self.check_activation(activation, producer)?;
@@ -223,7 +223,7 @@ impl MpeOutputAllocator {
     pub fn note_on(
         &mut self,
         activation: u64,
-        producer: &OutputProducer,
+        producer: &mut OutputProducer,
         timestamp_ns: u64,
         note: MpeNoteOn,
     ) -> Result<u8, MpeOutputError> {
@@ -308,7 +308,7 @@ impl MpeOutputAllocator {
     pub fn send_note_pitch_bend(
         &mut self,
         activation: u64,
-        producer: &OutputProducer,
+        producer: &mut OutputProducer,
         timestamp_ns: u64,
         occurrence: MpeOutputOccurrence,
         cents: i16,
@@ -331,7 +331,7 @@ impl MpeOutputAllocator {
     pub fn send_note_pressure(
         &mut self,
         activation: u64,
-        producer: &OutputProducer,
+        producer: &mut OutputProducer,
         timestamp_ns: u64,
         occurrence: MpeOutputOccurrence,
         value: u8,
@@ -356,7 +356,7 @@ impl MpeOutputAllocator {
     pub fn send_note_timbre(
         &mut self,
         activation: u64,
-        producer: &OutputProducer,
+        producer: &mut OutputProducer,
         timestamp_ns: u64,
         occurrence: MpeOutputOccurrence,
         value: u8,
@@ -387,7 +387,7 @@ impl MpeOutputAllocator {
     pub fn note_off(
         &mut self,
         activation: u64,
-        producer: &OutputProducer,
+        producer: &mut OutputProducer,
         timestamp_ns: u64,
         occurrence: MpeOutputOccurrence,
         velocity: u8,
@@ -446,7 +446,7 @@ impl MpeOutputAllocator {
     pub fn send_master_pitch_bend(
         &mut self,
         activation: u64,
-        producer: &OutputProducer,
+        producer: &mut OutputProducer,
         timestamp_ns: u64,
         cents: i16,
     ) -> Result<(), MpeOutputError> {
@@ -468,7 +468,7 @@ impl MpeOutputAllocator {
     pub fn send_master_pressure(
         &mut self,
         activation: u64,
-        producer: &OutputProducer,
+        producer: &mut OutputProducer,
         timestamp_ns: u64,
         value: u8,
     ) -> Result<(), MpeOutputError> {
@@ -492,7 +492,7 @@ impl MpeOutputAllocator {
     pub fn send_master_cc(
         &mut self,
         activation: u64,
-        producer: &OutputProducer,
+        producer: &mut OutputProducer,
         timestamp_ns: u64,
         cc: u8,
         value: u8,
@@ -519,7 +519,7 @@ impl MpeOutputAllocator {
     pub fn stop(
         &mut self,
         activation: u64,
-        producer: &OutputProducer,
+        producer: &mut OutputProducer,
     ) -> Result<(), MpeOutputError> {
         match producer.request_stop(activation) {
             OutputEnqueueResult::QueuedPriority | OutputEnqueueResult::Queued => {
@@ -616,7 +616,7 @@ impl MpeOutputAllocator {
     fn check_activation(
         &mut self,
         activation: u64,
-        producer: &OutputProducer,
+        producer: &mut OutputProducer,
     ) -> Result<(), MpeOutputError> {
         let current = producer.active_activation();
         if current == 0 {
@@ -636,7 +636,7 @@ impl MpeOutputAllocator {
     fn send_normal(
         &mut self,
         activation: u64,
-        producer: &OutputProducer,
+        producer: &mut OutputProducer,
         timestamp_ns: u64,
         message: OutputMessage,
     ) -> Result<(), MpeOutputError> {
@@ -665,7 +665,7 @@ impl MpeOutputAllocator {
     fn send_rpn_msb(
         &mut self,
         activation: u64,
-        producer: &OutputProducer,
+        producer: &mut OutputProducer,
         timestamp_ns: u64,
         channel: u8,
         rpn_msb: u8,
@@ -879,12 +879,12 @@ mod tests {
         }]);
         let mut worker = OutputWorker::start_with_backend(ledger.backend()).unwrap();
         let handle = worker.handle();
-        let producer = worker.take_producer().unwrap();
+        let mut producer = worker.take_producer().unwrap();
         connect(&handle, 1, 42, "mpe synth");
 
         let config = MpeConfig::with_ranges(MpeZone::Lower { member_channels: 4 }, 48, 2).unwrap();
         let mut allocator = MpeOutputAllocator::new(config).unwrap();
-        allocator.send_zone_setup(1, &producer, 100).unwrap();
+        allocator.send_zone_setup(1, &mut producer, 100).unwrap();
 
         let occ_a = MpeOutputOccurrence {
             source_id: 1,
@@ -899,7 +899,7 @@ mod tests {
         let ch_a = allocator
             .note_on(
                 1,
-                &producer,
+                &mut producer,
                 1_000,
                 MpeNoteOn {
                     occurrence: occ_a,
@@ -912,7 +912,7 @@ mod tests {
         let ch_b = allocator
             .note_on(
                 1,
-                &producer,
+                &mut producer,
                 1_100,
                 MpeNoteOn {
                     occurrence: occ_b,
@@ -927,36 +927,40 @@ mod tests {
 
         // Independent per-note pitch bend, pressure, and timbre on each occurrence.
         allocator
-            .send_note_pitch_bend(1, &producer, 1_200, occ_a, 1200)
+            .send_note_pitch_bend(1, &mut producer, 1_200, occ_a, 1200)
             .unwrap();
         allocator
-            .send_note_pressure(1, &producer, 1_250, occ_a, 90)
+            .send_note_pressure(1, &mut producer, 1_250, occ_a, 90)
             .unwrap();
         allocator
-            .send_note_pitch_bend(1, &producer, 1_300, occ_b, -700)
+            .send_note_pitch_bend(1, &mut producer, 1_300, occ_b, -700)
             .unwrap();
         allocator
-            .send_note_timbre(1, &producer, 1_350, occ_b, 110)
+            .send_note_timbre(1, &mut producer, 1_350, occ_b, 110)
             .unwrap();
 
         // Release both occurrences independently.
         assert_eq!(
-            allocator.note_off(1, &producer, 2_000, occ_a, 12).unwrap(),
+            allocator
+                .note_off(1, &mut producer, 2_000, occ_a, 12)
+                .unwrap(),
             ch_a
         );
         assert_eq!(
-            allocator.note_off(1, &producer, 2_100, occ_b, 34).unwrap(),
+            allocator
+                .note_off(1, &mut producer, 2_100, occ_b, 34)
+                .unwrap(),
             ch_b
         );
         assert_eq!(allocator.active_count(), 0);
 
         // Late expression/off after release must be refused without hitting the wire.
         assert_eq!(
-            allocator.send_note_pitch_bend(1, &producer, 2_200, occ_a, 500),
+            allocator.send_note_pitch_bend(1, &mut producer, 2_200, occ_a, 500),
             Err(MpeOutputError::UnknownOccurrence)
         );
         assert_eq!(
-            allocator.note_off(1, &producer, 2_300, occ_b, 0),
+            allocator.note_off(1, &mut producer, 2_300, occ_b, 0),
             Err(MpeOutputError::UnknownOccurrence)
         );
 
@@ -1029,7 +1033,7 @@ mod tests {
         }]);
         let mut worker = OutputWorker::start_with_backend(ledger.backend()).unwrap();
         let handle = worker.handle();
-        let producer = worker.take_producer().unwrap();
+        let mut producer = worker.take_producer().unwrap();
         connect(&handle, 1, 7, "two-voice");
 
         let config = MpeConfig::with_ranges(MpeZone::Upper { member_channels: 2 }, 48, 2).unwrap();
@@ -1053,7 +1057,7 @@ mod tests {
         let c1 = allocator
             .note_on(
                 1,
-                &producer,
+                &mut producer,
                 100,
                 MpeNoteOn {
                     occurrence: o1,
@@ -1066,7 +1070,7 @@ mod tests {
         let c2 = allocator
             .note_on(
                 1,
-                &producer,
+                &mut producer,
                 200,
                 MpeNoteOn {
                     occurrence: o2,
@@ -1082,7 +1086,7 @@ mod tests {
         assert_eq!(
             allocator.note_on(
                 1,
-                &producer,
+                &mut producer,
                 250,
                 MpeNoteOn {
                     occurrence: o1,
@@ -1097,7 +1101,7 @@ mod tests {
         assert_eq!(
             allocator.note_on(
                 1,
-                &producer,
+                &mut producer,
                 300,
                 MpeNoteOn {
                     occurrence: o3,
@@ -1111,15 +1115,15 @@ mod tests {
 
         // Bend channel 13 heavily, release o1 then o2; LRU reuse picks o1's channel (13) first.
         allocator
-            .send_note_pitch_bend(1, &producer, 350, o1, 2400)
+            .send_note_pitch_bend(1, &mut producer, 350, o1, 2400)
             .unwrap();
-        allocator.note_off(1, &producer, 400, o1, 0).unwrap();
-        allocator.note_off(1, &producer, 450, o2, 0).unwrap();
+        allocator.note_off(1, &mut producer, 400, o1, 0).unwrap();
+        allocator.note_off(1, &mut producer, 450, o2, 0).unwrap();
 
         let c3 = allocator
             .note_on(
                 1,
-                &producer,
+                &mut producer,
                 500,
                 MpeNoteOn {
                     occurrence: o3,
@@ -1153,7 +1157,7 @@ mod tests {
         }]);
         let mut worker = OutputWorker::start_with_backend(ledger.backend()).unwrap();
         let handle = worker.handle();
-        let producer = worker.take_producer().unwrap();
+        let mut producer = worker.take_producer().unwrap();
         connect(&handle, 1, 99, "ext-mpe");
 
         let config = MpeConfig::with_ranges(MpeZone::Lower { member_channels: 3 }, 48, 2).unwrap();
@@ -1165,7 +1169,7 @@ mod tests {
         allocator
             .note_on(
                 1,
-                &producer,
+                &mut producer,
                 100,
                 MpeNoteOn {
                     occurrence: occ,
@@ -1179,16 +1183,16 @@ mod tests {
 
         // Stale activation refused without disturbing sounding note.
         assert_eq!(
-            allocator.send_note_pressure(99, &producer, 150, occ, 50),
+            allocator.send_note_pressure(99, &mut producer, 150, occ, 50),
             Err(MpeOutputError::StaleActivation)
         );
         assert_eq!(allocator.active_count(), 1);
 
         // Priority Stop under queue pressure clears local slots and releases member channel 1.
         ledger.set_paused(true);
-        let _ = allocator.send_master_cc(1, &producer, 160, 1, 10);
+        let _ = allocator.send_master_cc(1, &mut producer, 160, 1, 10);
         std::thread::sleep(Duration::from_millis(10));
-        allocator.stop(1, &producer).unwrap();
+        allocator.stop(1, &mut producer).unwrap();
         assert_eq!(allocator.active_count(), 0);
         ledger.set_paused(false);
 
@@ -1209,7 +1213,7 @@ mod tests {
         assert_eq!(
             allocator.note_on(
                 1,
-                &producer,
+                &mut producer,
                 200,
                 MpeNoteOn {
                     occurrence: occ,
@@ -1230,7 +1234,7 @@ mod tests {
         let ch = allocator
             .note_on(
                 2,
-                &producer,
+                &mut producer,
                 300,
                 MpeNoteOn {
                     occurrence: occ,

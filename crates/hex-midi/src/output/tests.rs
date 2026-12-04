@@ -196,7 +196,7 @@ fn stable_id_selection_ignores_port_reordering_and_rejects_invalid_messages() {
     let fixture = SyntheticFixture::new(vec![port(101, "synth a"), port(202, "synth b")]);
     let mut worker = OutputWorker::start_with_backend(fixture.backend()).unwrap();
     let handle = worker.handle();
-    let producer = worker.take_producer().unwrap();
+    let mut producer = worker.take_producer().unwrap();
     assert!(worker.take_producer().is_none());
 
     handle
@@ -341,7 +341,7 @@ fn queue_saturation_prioritizes_note_offs_and_stop_cleans_sounding_notes() {
     let fixture = SyntheticFixture::new(vec![port(10, "hw")]);
     let mut worker = OutputWorker::start_with_backend(fixture.backend()).unwrap();
     let handle = worker.handle();
-    let producer = worker.take_producer().unwrap();
+    let mut producer = worker.take_producer().unwrap();
 
     handle
         .send(OutputCommand::Connect {
@@ -547,7 +547,7 @@ fn stale_activation_and_failed_connect_preserve_active_endpoint() {
     fixture.fail_connect(2);
     let mut worker = OutputWorker::start_with_backend(fixture.backend()).unwrap();
     let handle = worker.handle();
-    let producer = worker.take_producer().unwrap();
+    let mut producer = worker.take_producer().unwrap();
 
     handle
         .send(OutputCommand::Connect {
@@ -653,7 +653,7 @@ fn device_removal_invalidates_producer_and_allows_clean_reconnect() {
     let fixture = SyntheticFixture::new(vec![port(77, "ext")]);
     let mut worker = OutputWorker::start_with_backend(fixture.backend()).unwrap();
     let handle = worker.handle();
-    let producer = worker.take_producer().unwrap();
+    let mut producer = worker.take_producer().unwrap();
 
     handle
         .send(OutputCommand::Connect {
@@ -733,7 +733,7 @@ fn shutdown_emits_terminal_cleanup_for_overlapping_notes_and_returns_promptly() 
     let fixture = SyntheticFixture::new(vec![port(55, "poly")]);
     let mut worker = OutputWorker::start_with_backend(fixture.backend()).unwrap();
     let handle = worker.handle();
-    let producer = worker.take_producer().unwrap();
+    let mut producer = worker.take_producer().unwrap();
 
     handle
         .send(OutputCommand::Connect {
@@ -838,7 +838,7 @@ fn priority_queue_overflow_latches_deterministic_cleanup() {
     let fixture = SyntheticFixture::new(vec![port(9, "burst")]);
     let mut worker = OutputWorker::start_with_backend(fixture.backend()).unwrap();
     let handle = worker.handle();
-    let producer = worker.take_producer().unwrap();
+    let mut producer = worker.take_producer().unwrap();
 
     handle
         .send(OutputCommand::Connect {
@@ -926,4 +926,236 @@ fn priority_queue_overflow_latches_deterministic_cleanup() {
     assert!(packets.iter().any(|pkt| pkt.bytes == [0x82, 60, 0]));
     assert!(packets.iter().any(|pkt| pkt.bytes == [0xb2, 123, 0]));
     assert!(packets.iter().any(|pkt| pkt.bytes == [0xb2, 120, 0]));
+}
+
+#[test]
+fn output_producer_is_send_and_not_sync_and_never_unparks_or_drops_final_ring() {
+    fn assert_send<T: Send>() {}
+    assert_send::<OutputProducer>();
+
+    // Compile-time / runtime check that OutputProducer is !Sync: an inherent
+    // `const NOT_SYNC = false` for `T: Sync` shadows the blanket trait `true`.
+    trait IsNotSync {
+        const NOT_SYNC: bool = true;
+    }
+    impl<T: ?Sized> IsNotSync for T {}
+    struct SyncProbe<T: ?Sized>(std::marker::PhantomData<T>);
+    impl<T: Sync + ?Sized> SyncProbe<T> {
+        #[allow(dead_code)]
+        const NOT_SYNC: bool = false;
+    }
+    const _: () = assert!(SyncProbe::<OutputProducer>::NOT_SYNC);
+
+    let fixture = SyntheticFixture::new(vec![port(1, "synth")]);
+    let mut worker = OutputWorker::start_with_backend(fixture.backend()).unwrap();
+    let handle = worker.handle();
+    let mut producer = worker.take_producer().unwrap();
+
+    handle
+        .send(OutputCommand::Connect {
+            activation: 1,
+            port: port(1, "synth"),
+        })
+        .unwrap();
+    assert!(matches!(
+        next_event(&handle),
+        OutputEvent::Connection {
+            activation: 1,
+            result: Ok(OutputConnectionState::Connected(_)),
+        }
+    ));
+
+    // Verify try_send and request_stop do not touch OutputWake::parked (no Thread::unpark syscall).
+    let wake = worker.wake_for_test();
+    let handoff = worker.handoff_for_test();
+    // Pause backend via a single message so worker cannot clear `parked` while we inspect it.
+    fixture.set_paused(true);
+    assert_eq!(
+        producer.try_send(
+            1,
+            TimestampedOutputMessage {
+                timestamp_ns: 1,
+                message: OutputMessage::NoteOn {
+                    channel: 0,
+                    pitch: 60,
+                    velocity: 100,
+                },
+            },
+        ),
+        OutputEnqueueResult::Queued
+    );
+    std::thread::sleep(Duration::from_millis(5));
+    wake.parked.store(true, std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(
+        producer.try_send(
+            1,
+            TimestampedOutputMessage {
+                timestamp_ns: 2,
+                message: OutputMessage::ControlChange {
+                    channel: 0,
+                    cc: 1,
+                    value: 64,
+                },
+            },
+        ),
+        OutputEnqueueResult::Queued
+    );
+    assert!(
+        wake.parked.load(std::sync::atomic::Ordering::SeqCst),
+        "try_send must not invoke OutputWake::unpark_if_parked on the audio thread"
+    );
+    assert_eq!(
+        producer.request_stop(1),
+        OutputEnqueueResult::QueuedPriority
+    );
+    assert!(
+        wake.parked.load(std::sync::atomic::Ordering::SeqCst),
+        "request_stop must not invoke OutputWake::unpark_if_parked on the audio thread"
+    );
+    wake.parked
+        .store(false, std::sync::atomic::Ordering::SeqCst);
+    fixture.set_paused(false);
+
+    // Control retains final drop custody of SharedOutputHandoff: returning or
+    // dropping OutputProducer while OutputWorker is alive leaves strong_count >= 2
+    // (worker + test clone + thread), never dropping the ring storage.
+    let before_return = Arc::strong_count(&handoff);
+    worker.return_producer(producer).unwrap();
+    assert_eq!(Arc::strong_count(&handoff), before_return);
+    let producer = worker.take_producer().unwrap();
+    drop(producer);
+    assert!(Arc::strong_count(&handoff) >= 2);
+}
+
+#[test]
+fn stale_activation_slots_and_stop_latches_never_bleed_into_reconnected_port() {
+    let fixture = SyntheticFixture::new(vec![port(1, "port a"), port(2, "port b")]);
+    let mut worker = OutputWorker::start_with_backend(fixture.backend()).unwrap();
+    let handle = worker.handle();
+    let mut producer = worker.take_producer().unwrap();
+
+    handle
+        .send(OutputCommand::Connect {
+            activation: 1,
+            port: port(1, "port a"),
+        })
+        .unwrap();
+    assert!(matches!(
+        next_event(&handle),
+        OutputEvent::Connection {
+            activation: 1,
+            result: Ok(OutputConnectionState::Connected(_)),
+        }
+    ));
+
+    // Switch to port b (activation 2).
+    handle
+        .send(OutputCommand::Connect {
+            activation: 2,
+            port: port(2, "port b"),
+        })
+        .unwrap();
+    assert!(matches!(
+        next_event(&handle),
+        OutputEvent::Connection {
+            activation: 2,
+            result: Ok(OutputConnectionState::Connected(_)),
+        }
+    ));
+
+    // Simulate the exact TOCTOU race where a delayed producer thread passed the
+    // `active_activation == 1` check before Connect(2) ran `discard_all()`, then
+    // pushed into both normal and priority rings and latched stop/panic for
+    // activation 1 after Connect(2) published activation 2.
+    let handoff = worker.handoff_for_test();
+    let stale_note_on = OutputMessage::NoteOn {
+        channel: 0,
+        pitch: 60,
+        velocity: 100,
+    }
+    .encode()
+    .unwrap();
+    let stale_note_off = OutputMessage::NoteOff {
+        channel: 0,
+        pitch: 60,
+        velocity: 0,
+    }
+    .encode()
+    .unwrap();
+    let seq1 = handoff
+        .next_sequence
+        .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        + 1;
+    let seq2 = handoff
+        .next_sequence
+        .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        + 1;
+    assert!(handoff.normal.push(1, seq1, 10, stale_note_on));
+    assert!(handoff.priority.push(1, seq2, 11, stale_note_off));
+    handoff
+        .panic_cleanup_activation
+        .store(1, std::sync::atomic::Ordering::Release);
+    handoff
+        .stop_activation
+        .store(1, std::sync::atomic::Ordering::Release);
+    handoff
+        .stop_epoch
+        .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+
+    // Enqueue one legitimate activation-2 event immediately after.
+    assert_eq!(
+        producer.try_send(
+            2,
+            TimestampedOutputMessage {
+                timestamp_ns: 20,
+                message: OutputMessage::NoteOn {
+                    channel: 3,
+                    pitch: 72,
+                    velocity: 90,
+                },
+            },
+        ),
+        OutputEnqueueResult::Queued
+    );
+
+    let packets = fixture.wait_for_packets(Duration::from_secs(2), |p| {
+        p.iter()
+            .any(|pkt| pkt.port_id == 2 && pkt.bytes == [0x93, 72, 90])
+    });
+    assert_eq!(
+        packets,
+        vec![RecordedPacket {
+            port_id: 2,
+            timestamp_ns: 20,
+            bytes: vec![0x93, 72, 90],
+        }],
+        "stale activation-1 slots/stops must be discarded without bleeding into port 2"
+    );
+}
+
+#[test]
+fn idle_worker_control_commands_never_stall_for_idle_timeout() {
+    let fixture = SyntheticFixture::new(vec![port(1, "synth")]);
+    let worker = OutputWorker::start_with_backend(fixture.backend()).unwrap();
+    let handle = worker.handle();
+
+    // Send 150 sequential Discover commands while the worker has no active
+    // connection (idle timeout = 500 ms). Even a single lost wake would exceed
+    // the 400 ms total budget.
+    let start = std::time::Instant::now();
+    for request_id in 1..=150_u64 {
+        handle.send(OutputCommand::Discover { request_id }).unwrap();
+        assert_eq!(
+            next_event(&handle),
+            OutputEvent::Ports {
+                request_id,
+                result: Ok(vec![port(1, "synth")]),
+            }
+        );
+    }
+    let elapsed = start.elapsed();
+    assert!(
+        elapsed < Duration::from_millis(400),
+        "idle command round-trips stalled (possible lost wake): {elapsed:?}"
+    );
 }

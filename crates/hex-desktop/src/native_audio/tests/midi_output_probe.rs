@@ -75,7 +75,7 @@ fn midi_output_producer_handoff_has_zero_total_and_net_allocations() {
     })
     .unwrap();
     let handle = worker.handle();
-    let producer = worker.take_producer().unwrap();
+    let mut producer = worker.take_producer().unwrap();
 
     handle
         .send(OutputCommand::Connect {
@@ -186,6 +186,9 @@ fn midi_output_producer_handoff_has_zero_total_and_net_allocations() {
             producer.request_stop(1),
             OutputEnqueueResult::QueuedPriority
         );
+        // Dropping OutputProducer while OutputWorker retains control-side ring
+        // custody must also allocate and free zero bytes.
+        drop(producer);
     });
 
     assert_eq!(
@@ -212,7 +215,7 @@ fn mpe_output_allocator_callback_path_has_zero_total_and_net_allocations() {
     })
     .unwrap();
     let handle = worker.handle();
-    let producer = worker.take_producer().unwrap();
+    let mut producer = worker.take_producer().unwrap();
 
     handle
         .send(OutputCommand::Connect {
@@ -253,11 +256,11 @@ fn mpe_output_allocator_callback_path_has_zero_total_and_net_allocations() {
     };
 
     let measured = allocation_counter::measure(|| {
-        allocator.send_zone_setup(1, &producer, 100).unwrap();
+        allocator.send_zone_setup(1, &mut producer, 100).unwrap();
         let ch1 = allocator
             .note_on(
                 1,
-                &producer,
+                &mut producer,
                 200,
                 MpeNoteOn {
                     occurrence: o1,
@@ -270,7 +273,7 @@ fn mpe_output_allocator_callback_path_has_zero_total_and_net_allocations() {
         let ch2 = allocator
             .note_on(
                 1,
-                &producer,
+                &mut producer,
                 210,
                 MpeNoteOn {
                     occurrence: o2,
@@ -284,7 +287,7 @@ fn mpe_output_allocator_callback_path_has_zero_total_and_net_allocations() {
         assert_eq!(
             allocator.note_on(
                 1,
-                &producer,
+                &mut producer,
                 220,
                 MpeNoteOn {
                     occurrence: o3,
@@ -296,20 +299,20 @@ fn mpe_output_allocator_callback_path_has_zero_total_and_net_allocations() {
             Err(MpeOutputError::ChannelsExhausted)
         );
         allocator
-            .send_note_pitch_bend(1, &producer, 230, o1, 600)
+            .send_note_pitch_bend(1, &mut producer, 230, o1, 600)
             .unwrap();
         allocator
-            .send_note_pressure(1, &producer, 240, o1, 80)
+            .send_note_pressure(1, &mut producer, 240, o1, 80)
             .unwrap();
         allocator
-            .send_note_timbre(1, &producer, 250, o2, 95)
+            .send_note_timbre(1, &mut producer, 250, o2, 95)
             .unwrap();
-        allocator.note_off(1, &producer, 300, o1, 0).unwrap();
+        allocator.note_off(1, &mut producer, 300, o1, 0).unwrap();
         assert_eq!(
-            allocator.send_note_pressure(1, &producer, 310, o1, 40),
+            allocator.send_note_pressure(1, &mut producer, 310, o1, 40),
             Err(MpeOutputError::UnknownOccurrence)
         );
-        allocator.stop(1, &producer).unwrap();
+        allocator.stop(1, &mut producer).unwrap();
     });
 
     assert_eq!(
