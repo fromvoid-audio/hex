@@ -379,6 +379,10 @@ impl SourceEffectStages {
             .map(|stage| &mut stage.chain)
     }
 
+    pub(crate) fn chains(&self) -> impl Iterator<Item = &NativeRuntimeChain> {
+        self.chains.iter().flatten().map(|stage| &stage.chain)
+    }
+
     pub(crate) fn chains_mut(&mut self) -> impl Iterator<Item = &mut NativeRuntimeChain> {
         self.chains
             .iter_mut()

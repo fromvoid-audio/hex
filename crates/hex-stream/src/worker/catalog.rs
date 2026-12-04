@@ -40,7 +40,7 @@ pub(super) fn pitch_law(law: hex_project::WarpResampler) -> Resampler {
 }
 
 fn playback_window_bytes(config: StreamConfig, definitions: &[SourceDefinition]) -> usize {
-    if definitions.len() < 64 {
+    if definitions.len() < 48 {
         return 0;
     }
     let n = definitions

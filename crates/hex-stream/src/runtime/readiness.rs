@@ -199,9 +199,13 @@ struct Role {
 
 impl Role {
     fn same_pages_as_installed(&self) -> bool {
-        self.installed.is_some()
-            && self.protected.len() == self.wanted.len()
-            && self
+        self.same_pages_as(self)
+    }
+
+    fn same_pages_as(&self, other: &Self) -> bool {
+        other.installed.is_some()
+            && other.protected.len() == self.wanted.len()
+            && other
                 .protected
                 .iter()
                 .zip(&self.wanted)
@@ -539,10 +543,16 @@ impl PreparedReadiness {
             ProtectionRole::Candidate,
             ProtectionRole::Transition,
         ];
+        let transition_covered_by_active = self.roles[ProtectionRole::Transition.index()]
+            .pending
+            .is_some()
+            && self.roles[ProtectionRole::Transition.index()]
+                .same_pages_as(&self.roles[ProtectionRole::Active.index()]);
         for current in roles {
             let slot = &mut self.roles[current.index()];
-            if slot.pending.is_some() && (slot.pending_protected || !slot.same_pages_as_installed())
-            {
+            let already_pinned = slot.same_pages_as_installed()
+                || (current == ProtectionRole::Transition && transition_covered_by_active);
+            if slot.pending.is_some() && (slot.pending_protected || !already_pinned) {
                 pages
                     .endpoint
                     .protect_present(current.pending_mask(), &slot.wanted);
@@ -570,7 +580,12 @@ impl PreparedReadiness {
             .filter(|extent| !pages.endpoint.has_extent(**extent))
             .count();
         if missing > 0 {
-            slot.pending_protected = true;
+            if !slot.pending_protected {
+                pages
+                    .endpoint
+                    .protect_present(role.pending_mask(), &slot.wanted);
+                slot.pending_protected = true;
+            }
             // A full cache otherwise feeds the worker one returned page per pump.
             // Release only stale, unprotected victims before submitting demand.
             pages.endpoint.reclaim_for_missing(missing, request_limit);
@@ -761,6 +776,9 @@ impl MediaPages for ProtectedStreamPages<'_> {
         // Bounded speculative lookahead only (`Endpoint::prefetch`): it never
         // pins, never satisfies or changes readiness, and the page it may
         // load stays evictable, so readiness keeps sole custody of demand.
+        if !self.pages.endpoint.can_accept_prefetch() {
+            return;
+        }
         let count = self.extents.len();
         let depth = lookahead_depth(self.pages.endpoint.cache_capacity(), count);
         let source = StreamResourceKey::Audio(key);
@@ -781,7 +799,14 @@ impl MediaPages for ProtectedStreamPages<'_> {
                     start: 0,
                     end: 1,
                 })
-            }) {
+            }) && !self
+                .pages
+                .endpoint
+                .is_pending_prefetch(crate::ResourcePageKey {
+                    source,
+                    page_index: page,
+                })
+            {
                 self.pages.prefetch_page(key, page);
             }
             return;
@@ -798,7 +823,14 @@ impl MediaPages for ProtectedStreamPages<'_> {
                     start: 0,
                     end: 1,
                 })
-            }) {
+            }) && !self
+                .pages
+                .endpoint
+                .is_pending_prefetch(crate::ResourcePageKey {
+                    source,
+                    page_index: page,
+                })
+            {
                 self.pages.prefetch_page(key, page);
             }
             return;

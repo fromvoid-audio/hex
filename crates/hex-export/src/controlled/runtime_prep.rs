@@ -197,12 +197,28 @@ pub(super) fn prepare_runtime_with_inputs(
         };
     // Skip dead leading silence before the earliest compiled clip or MIDI
     // event so late-timeline single-clip/track bounces do not render minutes of
-    // silence or fail on the preroll ceiling. Legacy control-sampler exports
-    // refuse nonzero Seek and continue replaying from frame 0.
+    // silence or fail on the preroll ceiling. When automated, modulated, or
+    // foreign devices are present, start a short settling window before the
+    // earliest content onset so parameter smoothers reach their authored values
+    // before audio arrives instead of slewing across the opening transient.
+    // Legacy control-sampler exports refuse nonzero Seek and continue replaying
+    // from frame 0.
+    let sample_rate = revision.arrangement().sample_rate();
+    let settling_frames =
+        if inputs.foreign.is_some() || revision.arrangement_requires_settling_preroll() {
+            // 100 ms settles all built-in parameter ramps (Delay 10 ms,
+            // Compressor 5 ms, Filter/AutoPan/Reverb/Chorus/Shifter) and
+            // typical VST3 internal smoothers without bloating bounce time.
+            u64::from(sample_rate) / 10
+        } else {
+            0
+        };
     let preroll_origin = if replay && !revision.requires_control_sampler_sources() {
         revision
             .arrangement_earliest_content_frame()
-            .map_or(0, |earliest| earliest.min(start))
+            .map_or(0, |earliest| {
+                earliest.min(start).saturating_sub(settling_frames)
+            })
     } else {
         0
     };

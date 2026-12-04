@@ -416,6 +416,11 @@ impl SessionPlayback {
                             .flatten(),
                         chase_at_start: self.interactive_start_frame == Some(performance_frame),
                     },
+                    if capture.is_none() {
+                        pages.as_deref_mut()
+                    } else {
+                        None
+                    },
                     &mut resident_source_eligible,
                     &mut resident_instrument_eligible,
                     live_audio.map(|input| input.track),

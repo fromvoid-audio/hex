@@ -300,14 +300,15 @@ impl SessionPlayback {
         Ok(())
     }
 
-    /// Prepare resident audio and eligible instrument PCM. An instrument's
+    /// Prepare resident/streamed audio and eligible instrument PCM. An instrument's
     /// window must have no local audio in the same scratch. The caller bounds
     /// windows at route and transport cuts and admits mutable processing only
     /// on an independent dry graph with no live inputs or observable capture.
-    /// Page demand and downstream DSP still advance through the scalar route.
-    pub(in super::super) fn prepare_resident_sources(
+    /// Downstream DSP still advances through the scalar route.
+    pub(in super::super) fn prepare_resident_sources<P: MediaPages + ?Sized>(
         &mut self,
         window: ResidentSourceWindow,
+        mut pages: Option<&mut P>,
         eligible: &mut [bool; MAX_TRACKS],
         instruments: &mut [bool; MAX_TRACKS],
         live_track: Option<TrackId>,
@@ -507,10 +508,12 @@ impl SessionPlayback {
                         *instruments
                             .get_mut(index)
                             .ok_or(SessionPlaybackError::DeviceRuntime)? = true;
-                    } else if !track.has_streamed_clips {
+                    } else if route.audio_release.is_none()
+                        && (!track.has_streamed_clips || pages.is_some())
+                    {
                         if track.audio_content_enabled() {
                             track
-                                .render_raw_audio::<dyn MediaPages>(arrangement_frame, output, None)
+                                .render_raw_audio(arrangement_frame, output, pages.as_deref_mut())
                                 .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
                             if let Some(fade) = loop_fade {
                                 fade.apply(arrangement_frame, output);
@@ -611,18 +614,37 @@ impl SessionPlayback {
                     if prepared.track != route.id {
                         return Err(SessionPlaybackError::ClipTrackMismatch);
                     }
-                    if let PreparedAudioSource::Resident(audio) = prepared.source() {
-                        if prepared.active {
-                            render_resident_session_audio(
-                                prepared,
-                                audio,
-                                launch_frame,
-                                performance_frame,
-                                output,
-                                crate::PreparedTrackMix::identity(),
-                            )?;
+                    match prepared.source() {
+                        PreparedAudioSource::Resident(audio) => {
+                            if prepared.active {
+                                render_resident_session_audio(
+                                    prepared,
+                                    audio,
+                                    launch_frame,
+                                    performance_frame,
+                                    output,
+                                    crate::PreparedTrackMix::identity(),
+                                )?;
+                            }
+                            *is_eligible = true;
                         }
-                        *is_eligible = true;
+                        PreparedAudioSource::Streamed(_) => {
+                            if let Some(pages) = pages.as_deref_mut() {
+                                if prepared.active {
+                                    render_session_audio_clip(
+                                        &self.revision,
+                                        route.id,
+                                        clip,
+                                        launch_frame,
+                                        performance_frame,
+                                        output,
+                                        crate::PreparedTrackMix::identity(),
+                                        Some(pages),
+                                    )?;
+                                }
+                                *is_eligible = true;
+                            }
+                        }
                     }
                 }
                 _ => {}

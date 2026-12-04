@@ -596,7 +596,21 @@ impl SessionPlayback {
                         .get(index)
                         .ok_or(Invalid("stream demand track missing"))?;
                     // Buffered/ordered paths read raw audio even when postmix is muted.
+                    let power_off_slot = self.receiver_power_off_slots[index]
+                        .map(usize::from)
+                        .is_some_and(|slot| {
+                            self.tail_mutable_instruments[slot]
+                                .as_ref()
+                                .is_some_and(|tail| !tail.committed_is_quiescent())
+                        });
                     let buffered = raw_audio
+                        || self.source_effects.has_chain(index)
+                        || power_off_slot
+                        || self.revision.source_routing().is_shared(index)
+                        || self
+                            .track_faders
+                            .get(index)
+                            .is_some_and(|fader| fader.active())
                         || self
                             .device_chains
                             .get(index)

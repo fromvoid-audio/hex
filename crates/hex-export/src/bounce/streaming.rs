@@ -11,7 +11,7 @@ use crate::{
 use hex_engine::Frame;
 use std::{
     fs::{self, File},
-    io::{BufWriter, Seek, SeekFrom, Write},
+    io::{BufWriter, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
 };
 
@@ -108,6 +108,7 @@ impl<'a> StreamedFloat32Sink<'a> {
     pub(super) fn finish_and_publish(
         mut self,
         final_frames: u64,
+        fade_out_frames: usize,
     ) -> Result<ExportReport, ExportError> {
         if final_frames == 0 || final_frames > self.frames_written {
             return Err(ExportError::Invalid("bounce samples are incomplete"));
@@ -137,6 +138,65 @@ impl<'a> StreamedFloat32Sink<'a> {
                     operation: "truncate the trimmed bounce wav",
                     source,
                 })?;
+        }
+        let fade_count = u64::try_from(fade_out_frames)
+            .unwrap_or(u64::MAX)
+            .min(final_frames);
+        if fade_count > 0 {
+            let total = usize::try_from(fade_count)
+                .map_err(|_| ExportError::Invalid("bounce fade length overflows"))?;
+            let fade_start_frame = final_frames - fade_count;
+            let fade_byte_offset = FLOAT32_WAV_HEADER_BYTES
+                .checked_add(
+                    fade_start_frame
+                        .checked_mul(u64::from(ExportFormat::Float32.frame_bytes()))
+                        .ok_or(ExportError::Invalid("bounce fade offset overflows"))?,
+                )
+                .ok_or(ExportError::Invalid("bounce fade offset overflows"))?;
+            let denom = total as f32;
+            let mut processed = 0_usize;
+            let mut buf = [0_u8; FRAMES_PER_BLOCK * 8];
+            while processed < total {
+                let chunk_frames = (total - processed).min(FRAMES_PER_BLOCK);
+                let byte_len = chunk_frames * 8;
+                let chunk_offset = fade_byte_offset + (processed as u64) * 8;
+                file.seek(SeekFrom::Start(chunk_offset))
+                    .map_err(|source| ExportError::Io {
+                        operation: "seek for bounce tail de-click fade",
+                        source,
+                    })?;
+                file.read_exact(&mut buf[..byte_len])
+                    .map_err(|source| ExportError::Io {
+                        operation: "read bounce tail for de-click fade",
+                        source,
+                    })?;
+                for i in 0..chunk_frames {
+                    let gain = (total - 1 - (processed + i)) as f32 / denom;
+                    let off = i * 8;
+                    let left =
+                        f32::from_le_bytes([buf[off], buf[off + 1], buf[off + 2], buf[off + 3]])
+                            * gain;
+                    let right = f32::from_le_bytes([
+                        buf[off + 4],
+                        buf[off + 5],
+                        buf[off + 6],
+                        buf[off + 7],
+                    ]) * gain;
+                    buf[off..off + 4].copy_from_slice(&left.to_le_bytes());
+                    buf[off + 4..off + 8].copy_from_slice(&right.to_le_bytes());
+                }
+                file.seek(SeekFrom::Start(chunk_offset))
+                    .map_err(|source| ExportError::Io {
+                        operation: "seek to write bounce tail de-click fade",
+                        source,
+                    })?;
+                file.write_all(&buf[..byte_len])
+                    .map_err(|source| ExportError::Io {
+                        operation: "write bounce tail de-click fade",
+                        source,
+                    })?;
+                processed += chunk_frames;
+            }
         }
         file.seek(SeekFrom::Start(0))
             .map_err(|source| ExportError::Io {
@@ -344,5 +404,69 @@ mod tests {
         assert!(!cancelled.exists());
         let entries: Vec<_> = fs::read_dir(dir.path()).unwrap().collect();
         assert_eq!(entries.len(), 2, "no temporary staging file should remain");
+    }
+
+    #[test]
+    fn bounce_tail_declick_fade_matches_between_in_memory_and_streamed_sinks() {
+        let dir = crate::test_temp::TempDir::new("hex-bounce-tail-declick");
+        let control = ExportControl::default();
+        let selected = 128_u64;
+        let tail = 96_u64;
+        let total = selected + tail;
+        let fade_out = 64_usize;
+
+        let body_frames = [[0.5_f32, -0.25_f32]; 128];
+        let tail_frames = [[0.75_f32, -0.5_f32]; 96];
+
+        let mem_path = dir.join("mem-faded.wav");
+        let mut samples = crate::bounce::buffered::Samples::new(selected, total, &control).unwrap();
+        samples.append(&body_frames).unwrap();
+        samples.append(&tail_frames).unwrap();
+        samples.truncate(total as usize);
+        samples.fade_out_tail(fade_out);
+        let mem_report = crate::publish_encoded(
+            &mem_path,
+            48_000,
+            0,
+            total,
+            &crate::Publication::CreateNew,
+            ExportFormat::Float32,
+            || Ok(samples),
+        )
+        .unwrap();
+
+        let stream_path = dir.join("stream-faded.wav");
+        let mut sink = StreamedFloat32Sink::new(&stream_path, 48_000, &control).unwrap();
+        sink.append(&body_frames).unwrap();
+        sink.append(&tail_frames).unwrap();
+        let stream_report = sink.finish_and_publish(total, fade_out).unwrap();
+
+        assert_eq!(mem_report.frames, total);
+        assert_eq!(stream_report.frames, total);
+        let mem_bytes = fs::read(&mem_path).unwrap();
+        let stream_bytes = fs::read(&stream_path).unwrap();
+        assert_eq!(
+            mem_bytes, stream_bytes,
+            "in-memory and streamed tail de-click fade must produce bit-identical WAV bytes"
+        );
+
+        // Decode float32 samples directly from the WAV data payload (after 44-byte header).
+        let payload = &stream_bytes[FLOAT32_WAV_HEADER_BYTES as usize..];
+        let frame_at = |i: usize| -> [f32; 2] {
+            let off = i * 8;
+            [
+                f32::from_le_bytes(payload[off..off + 4].try_into().unwrap()),
+                f32::from_le_bytes(payload[off + 4..off + 8].try_into().unwrap()),
+            ]
+        };
+        // Selected span [0..selected) and pre-fade tail are untouched.
+        assert_eq!(frame_at(0), [0.5, -0.25]);
+        assert_eq!(frame_at(selected as usize - 1), [0.5, -0.25]);
+        assert_eq!(frame_at(selected as usize), [0.75, -0.5]);
+        assert_eq!(frame_at(total as usize - fade_out - 1), [0.75, -0.5]);
+        // Last frame fades cleanly to exact 0.0 (no step discontinuity at cutoff).
+        assert_eq!(frame_at(total as usize - 1), [0.0, 0.0]);
+        assert!(frame_at(total as usize - fade_out)[0] < 0.75);
+        assert!(frame_at(total as usize - fade_out)[0] > 0.70);
     }
 }

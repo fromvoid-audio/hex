@@ -10,6 +10,7 @@ pub(in crate::session_playback) use source::normalize_loop_cursor;
 pub(super) use source::{
     RouteSourceContext, SourceStage, next_pending_frame, render_release_captured,
     render_release_raw, render_resident_session_audio, render_route_source_chunk,
+    render_session_audio_clip,
 };
 
 #[cfg(test)]

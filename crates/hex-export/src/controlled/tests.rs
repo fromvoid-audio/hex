@@ -479,3 +479,107 @@ fn captured_sum_preserves_addition_order_and_refuses_incomplete_channels() {
     }
     assert!(super::mix_outputs(&mut out, std::iter::empty()).is_err());
 }
+
+#[test]
+fn late_clip_bounce_with_automated_delay_settles_before_onset_without_cold_slew() {
+    use hex_lattice_contract::DeviceAutomationTarget;
+    use hex_project::{AutomationInterpolation, AutomationPoint, AutomationValue, BeatTime};
+
+    let mut editor = Editor::new(hex_project::Project::new(48_000).unwrap(), 8).unwrap();
+    let start = 24_000_u64; // 0.5 s (1 beat at 120 BPM)
+    let Created::Imported { track, asset, .. } = editor
+        .execute(Command::ImportPreparedAudioTrackAt {
+            name: "late automated delay".into(),
+            before_track: None,
+            start,
+            path: "late-delay.wav".into(),
+            source_sample_rate: 48_000,
+            source_frames: 512,
+            playback_frames: 512,
+            conversion_version: hex_project::IDENTITY_CONVERSION,
+        })
+        .unwrap()
+    else {
+        panic!("imported track")
+    };
+    let Created::Device(delay) = editor
+        .execute(Command::InsertDevice {
+            track,
+            before: None,
+            state: hex_engine::default_native_device_state(DeviceTypeId::from_static("hex.delay"))
+                .unwrap(),
+        })
+        .unwrap()
+    else {
+        panic!("delay device")
+    };
+    // Automate dry/wet (parameter 3, default 0.35) to 0.0 across the entire timeline.
+    // Without settling preroll before `start`, `hex.delay` starts cold at 0.35 and
+    // slews over ~10 ms right across the clip onset instead of matching uninterrupted play.
+    editor
+        .execute(Command::ReplaceDeviceAutomationTarget {
+            device: delay,
+            target: DeviceAutomationTarget::Parameter(ParameterId::from_static(3)),
+            points: vec![
+                AutomationPoint {
+                    beat: BeatTime::ZERO,
+                    value: AutomationValue::new(0.0).unwrap(),
+                    outgoing: AutomationInterpolation::Linear,
+                },
+                AutomationPoint {
+                    beat: BeatTime::from_quarters(4).unwrap(),
+                    value: AutomationValue::new(0.0).unwrap(),
+                    outgoing: AutomationInterpolation::Step,
+                },
+            ],
+        })
+        .unwrap();
+    let pcm_in: Vec<[f32; 2]> = (0..512)
+        .map(|i| {
+            let v = ((i as f32) * 0.08).sin() * 0.6;
+            [v, -v * 0.75]
+        })
+        .collect();
+    let media = std::collections::BTreeMap::from([(
+        asset,
+        hex_engine::Audio::new(48_000, pcm_in).unwrap(),
+    )]);
+    let revision = Arc::new(
+        PreparedRevision::prepare(
+            editor.project(),
+            &media,
+            Arc::new(hex_engine::SineTable::new()),
+            None,
+        )
+        .unwrap(),
+    );
+    assert!(revision.arrangement_requires_settling_preroll());
+
+    // Reference: uninterrupted playback from frame 0 through start + 512.
+    let mut reference = hex_engine::SessionPlayback::new(Arc::clone(&revision)).unwrap();
+    reference
+        .apply(hex_engine::SessionPlaybackCommand::Play)
+        .unwrap();
+    let mut prefix = vec![[0.0_f32; 2]; start as usize];
+    for chunk in prefix.chunks_mut(256) {
+        reference.render(chunk).unwrap();
+    }
+    let mut expected = [[0.0_f32; 2]; 512];
+    for chunk in expected.chunks_mut(256) {
+        reference.render(chunk).unwrap();
+    }
+
+    // Bounce preparation at `start` must settle the automated smoother before clip onset.
+    let control = ExportControl::default();
+    let mut prepared = prepare_runtime(revision, None, start, 512, &control).unwrap();
+    let mut actual = [[0.0_f32; 2]; 512];
+    for chunk in actual.chunks_mut(256) {
+        prepared.render(chunk).unwrap();
+    }
+    for (i, (a, e)) in actual.iter().zip(&expected).enumerate() {
+        assert!(
+            (a[0] - e[0]).abs() < 1e-6 && (a[1] - e[1]).abs() < 1e-6,
+            "frame {i} diverged: actual={a:?} expected={e:?}"
+        );
+    }
+}
