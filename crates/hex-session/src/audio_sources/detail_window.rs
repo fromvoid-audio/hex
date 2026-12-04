@@ -84,14 +84,7 @@ impl VerifiedAudioFile {
             self.read_original_detail_frames(reader, start, &mut frames, &mut cancelled)?;
         }
 
-        if cancelled() {
-            return Err(SessionError::Invalid("waveform detail window cancelled"));
-        }
-
-        let audio = Audio::new(self.project_rate(), frames)
-            .map_err(|_| SessionError::Invalid("waveform detail window contained invalid audio"))?;
-        let summary = waveform::summarize(&audio, len.min(waveform::MAX_BINS))?;
-        Ok(Arc::new(summary))
+        summarize_detail_frames(self.project_rate(), frames, cancelled)
     }
 
     fn read_original_detail_frames(
@@ -174,9 +167,37 @@ impl VerifiedAudioFile {
     }
 }
 
+fn summarize_detail_frames(
+    project_rate: u32,
+    frames: Vec<[f32; 2]>,
+    mut cancelled: impl FnMut() -> bool,
+) -> Result<Arc<waveform::Waveform>, SessionError> {
+    if cancelled() {
+        return Err(SessionError::Invalid("waveform detail window cancelled"));
+    }
+    let count = frames.len().min(waveform::MAX_BINS);
+    let audio = Audio::new(project_rate, frames)
+        .map_err(|_| SessionError::Invalid("waveform detail window contained invalid audio"))?;
+    let summary = waveform::summarize_with_cancel(&audio, count, cancelled)?;
+    Ok(Arc::new(summary))
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cancellation_after_reading_pcm_interrupts_the_detail_summary() {
+        let mut polls = 0;
+        let result = summarize_detail_frames(48_000, vec![[0.25, -0.5]; 16_384], || {
+            polls += 1;
+            polls == 3
+        });
+        assert!(matches!(
+            result,
+            Err(SessionError::Media(hex_media::ImportError::Cancelled))
+        ));
+    }
 
     fn write_stereo_16bit_wav(path: &Path, rate: u32, frames: usize) -> Vec<[f32; 2]> {
         let data_bytes = (frames * 4) as u32;

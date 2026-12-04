@@ -2,7 +2,7 @@ use super::*;
 
 /// Summary for editor deep zoom: shares resident PCM for exact sub-bin queries.
 pub fn summarize(audio: &Audio, requested_bins: usize) -> Result<Waveform, ImportError> {
-    summarize_resident_with_check(audio, requested_bins, || Ok(()))
+    summarize_with_cancel(audio, requested_bins, || false)
 }
 
 /// Resident summary that checks for cancellation while scanning PCM and retains
@@ -12,15 +12,25 @@ pub fn summarize_cancellable(
     requested_bins: usize,
     cancel: &AtomicBool,
 ) -> Result<Waveform, ImportError> {
-    summarize_resident_with_check(audio, requested_bins, || crate::cancelled(cancel))
+    summarize_with_cancel(audio, requested_bins, || {
+        cancel.load(std::sync::atomic::Ordering::Relaxed)
+    })
 }
 
-fn summarize_resident_with_check(
+/// Retain exact resident PCM while polling the caller's cancellation predicate
+/// during the peak and RMS scan.
+pub fn summarize_with_cancel(
     audio: &Audio,
     requested_bins: usize,
-    check: impl FnMut() -> Result<(), ImportError>,
+    mut cancelled: impl FnMut() -> bool,
 ) -> Result<Waveform, ImportError> {
-    let mut waveform = summarize_slice_with_check(audio.frames(), requested_bins, check)?;
+    let mut waveform = summarize_slice_with_check(audio.frames(), requested_bins, || {
+        if cancelled() {
+            Err(ImportError::Cancelled)
+        } else {
+            Ok(())
+        }
+    })?;
     waveform.samples = Some(audio.clone());
     Ok(waveform)
 }
