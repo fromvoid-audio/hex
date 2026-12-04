@@ -1331,24 +1331,26 @@ impl Walk<'_> {
         path: &Path,
         name: &std::ffi::OsStr,
     ) -> bool {
-        if let Some(ext) = path.extension().and_then(|ext| ext.to_str())
-            && matches!(
-                ext.to_ascii_lowercase().as_str(),
-                "musiclibrary"
-                    | "photoslibrary"
-                    | "tvlibrary"
-                    | "photolibrary"
-                    | "app"
-                    | "framework"
-                    | "bundle"
-                    | "vst"
-                    | "vst3"
-                    | "component"
-                    | "kext"
-                    | "dsym"
-                    | "xcarchive"
-            )
-        {
+        const BUNDLE_EXTENSIONS: &[&str] = &[
+            "musiclibrary",
+            "photoslibrary",
+            "tvlibrary",
+            "photolibrary",
+            "app",
+            "framework",
+            "bundle",
+            "vst",
+            "vst3",
+            "component",
+            "kext",
+            "dsym",
+            "xcarchive",
+        ];
+        if path.extension().is_some_and(|ext| {
+            BUNDLE_EXTENSIONS
+                .iter()
+                .any(|kind| ext.eq_ignore_ascii_case(kind))
+        }) {
             return true;
         }
         let Some(name) = name.to_str() else {
@@ -1367,17 +1369,11 @@ impl Walk<'_> {
                     .as_deref()
                     .is_some_and(|home| under_subdir(home, container))
         };
-        if is_home_container("Music")
-            && (name.eq_ignore_ascii_case("Music")
-                || name.eq_ignore_ascii_case("TV")
-                || name.eq_ignore_ascii_case("Podcasts"))
-        {
-            return true;
+        if name.eq_ignore_ascii_case("TV") {
+            return is_home_container("Music") || is_home_container("Movies");
         }
-        if is_home_container("Movies") && name.eq_ignore_ascii_case("TV") {
-            return true;
-        }
-        false
+        (name.eq_ignore_ascii_case("Music") || name.eq_ignore_ascii_case("Podcasts"))
+            && is_home_container("Music")
     }
 
     fn visit(&mut self, directory: &Path, depth: usize) {
