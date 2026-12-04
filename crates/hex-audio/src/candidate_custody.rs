@@ -156,6 +156,7 @@ struct Inner {
     returns: Mutex<Option<AbandonedReturns>>,
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     native_returns: Mutex<Option<AbandonedNativeEndpointReturns>>,
+    control_wake: crate::prepared::ControlWakeSignal,
 }
 
 #[derive(Clone)]
@@ -210,6 +211,7 @@ impl CandidateRoot {
             returns: Mutex::new(None),
             #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
             native_returns: Mutex::new(None),
+            control_wake: crate::prepared::ControlWakeSignal::default(),
         }));
         // Some supported std mutex implementations allocate lazily at first
         // lock. Initialize every actual lock during channel construction,
@@ -218,6 +220,7 @@ impl CandidateRoot {
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
         drop(lock(&root.0.native_returns));
         drop(lock(&root.0.returns));
+        root.0.control_wake.prewarm();
         root.0.eligible.prewarm_on_control();
         Ok(root)
     }
@@ -225,6 +228,19 @@ impl CandidateRoot {
     pub(crate) fn close(&self) {
         lock(&self.0.bank).closing = true;
         self.0.eligible.close();
+        self.0.control_wake.notify();
+    }
+
+    pub(crate) fn control_wake_snapshot(&self) -> u64 {
+        self.0.control_wake.snapshot()
+    }
+
+    pub(crate) fn notify_control_progress(&self) {
+        self.0.control_wake.notify();
+    }
+
+    pub(crate) fn wait_control_progress_since(&self, seen: u64, timeout: std::time::Duration) {
+        self.0.control_wake.wait_since(seen, timeout);
     }
 
     pub(crate) fn root_id(&self) -> u64 {

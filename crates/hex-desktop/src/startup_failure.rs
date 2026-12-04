@@ -8,7 +8,7 @@
 
 /// The startup step that failed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Stage {
+pub enum Stage {
     /// Startup options could not be parsed.
     Arguments,
     /// Shared update custody of an installed test bundle was unavailable.
@@ -25,7 +25,7 @@ pub(crate) enum Stage {
 
 impl Stage {
     /// Lowercase recovery hint shown beneath the error.
-    pub(crate) fn recovery(self) -> &'static str {
+    pub fn recovery(self) -> &'static str {
         match self {
             Self::Arguments => "check the command-line options, then start hex again.",
             Self::UpdateCustody => {
@@ -47,13 +47,13 @@ impl Stage {
 
 /// A fatal startup error and the step that produced it.
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) struct StartupFailure {
+pub struct StartupFailure {
     stage: Stage,
     error: String,
 }
 
 impl StartupFailure {
-    pub(crate) fn new(stage: Stage, error: impl Into<String>) -> Self {
+    pub fn new(stage: Stage, error: impl Into<String>) -> Self {
         Self {
             stage,
             error: error.into(),
@@ -61,12 +61,12 @@ impl StartupFailure {
     }
 
     /// Tags a step's error with its stage.
-    pub(crate) fn at(stage: Stage) -> impl FnOnce(String) -> Self {
+    pub fn at(stage: Stage) -> impl FnOnce(String) -> Self {
         move |error| Self::new(stage, error)
     }
 
     /// The verbatim error and its recovery hint, as `hex_ui::open_or_report` takes them.
-    pub(crate) fn into_report(self) -> (String, &'static str) {
+    pub fn into_report(self) -> (String, &'static str) {
         (self.error, self.stage.recovery())
     }
 }

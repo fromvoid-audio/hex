@@ -194,11 +194,14 @@ impl CandidateRoot {
             return false;
         }
         bank.scheduled = false;
+        drop(bank);
+        self.0.control_wake.notify();
         true
     }
 
     pub(crate) fn announce_retirement(&self) {
         lock(&self.0.bank).retiring = true;
+        self.0.control_wake.notify();
     }
 
     pub(crate) fn adopt_retirement_job(&self) {

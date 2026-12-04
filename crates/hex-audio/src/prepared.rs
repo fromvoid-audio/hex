@@ -137,6 +137,7 @@ pub(crate) mod candidate_tests;
 
 mod callback;
 mod control;
+mod control_wake;
 mod legacy_advance;
 mod policy;
 mod route_snapshot;
@@ -154,6 +155,7 @@ pub use control::{
 pub(crate) use control::{
     OutputTransportDelivery, worker_boundary_storage_quote, worker_publication_queue_storage_quote,
 };
+pub use control_wake::ControlWakeSignal;
 pub use policy::{FreshRuntimeFence, PublicationPolicy};
 pub(crate) use policy::{Publication, ReturnedPublication};
 pub use route_snapshot::{

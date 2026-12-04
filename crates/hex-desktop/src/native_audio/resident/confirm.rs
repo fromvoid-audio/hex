@@ -92,6 +92,7 @@ impl NativeAudioSink {
                 .and_then(|output| output.publication.control())
                 .filter(|control| control.output_identity() == Some(output_identity))
                 .ok_or_else(|| format!("{operation} lost its audio output"))?;
+            let seen = control.control_wake_snapshot();
             let status = &control.status;
             if status.recording_source().is_some_and(|source| {
                 source.output_identity == output_identity
@@ -119,7 +120,7 @@ impl NativeAudioSink {
                     "{operation} lost audio confirmation · restart audio"
                 ));
             }
-            std::thread::sleep(Duration::from_millis(1));
+            control.wait_control_progress_since(seen, Duration::from_millis(1));
         }
     }
 
@@ -186,6 +187,11 @@ impl NativeAudioSink {
                     control.status.device_fault.load(Acquire)
                         || control.status.render_fault.load(Acquire)
                 });
+            let seen = self
+                .output
+                .as_mut()
+                .and_then(|output| output.publication.control())
+                .map(|control| control.control_wake_snapshot());
             match classify_tempo_cut_receipt(
                 receipt.state(),
                 now,
@@ -223,7 +229,14 @@ impl NativeAudioSink {
                 TempoCutStep::Fail(reason) => return Err(reason),
                 TempoCutStep::Continue => {}
             }
-            std::thread::sleep(Duration::from_millis(1));
+            if let (Some(seen), Some(control)) = (
+                seen,
+                self.output
+                    .as_mut()
+                    .and_then(|output| output.publication.control()),
+            ) {
+                control.wait_control_progress_since(seen, Duration::from_millis(1));
+            }
         }
     }
 
