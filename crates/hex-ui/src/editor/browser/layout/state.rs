@@ -46,11 +46,20 @@ const PRESET_COLLECTION_SLOTS: [hex_project::ElementColor; MAX_EDITABLE_COLLECTI
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::editor::browser) struct CollectionItem {
-    pub(in crate::editor::browser) name: String,
+    pub(in crate::editor::browser) name: Arc<str>,
     pub(in crate::editor::browser) color: hex_project::ElementColor,
     pub(in crate::editor::browser) enabled: bool,
     pub(in crate::editor::browser) devices: Vec<String>,
     pub(in crate::editor::browser) plugins: Arc<Vec<hex_preferences::BrowserCollectionPlugin>>,
+}
+
+impl CollectionItem {
+    pub(in crate::editor::browser) fn target(&self, index: usize) -> CollectionTarget {
+        CollectionTarget {
+            index,
+            name: self.name.clone(),
+        }
+    }
 }
 
 fn default_collections() -> Vec<CollectionItem> {
@@ -264,7 +273,7 @@ impl BrowserLayout {
         let mut used_names: std::collections::HashSet<String> = self
             .collections
             .iter()
-            .map(|item| item.name.clone())
+            .map(|item| item.name.to_string())
             .collect();
         let mut slots = Vec::with_capacity(remaining);
         let unused_colors = PRESET_COLLECTION_SLOTS
@@ -314,8 +323,17 @@ impl BrowserLayout {
         }
         BrowserSection::All
     }
+    pub(in crate::editor::browser) fn collection_at_target(
+        &self,
+        target: &CollectionTarget,
+    ) -> Option<&CollectionItem> {
+        self.collections
+            .get(target.index)
+            .filter(|item| Arc::ptr_eq(&item.name, &target.name))
+    }
+
     pub(in crate::editor::browser) fn collection_name(&self, index: usize) -> Option<&str> {
-        self.collections.get(index).map(|item| item.name.as_str())
+        self.collections.get(index).map(|item| item.name.as_ref())
     }
     pub(in crate::editor::browser) fn section_icon_id(&self, index: usize) -> Option<&str> {
         self.section_icon_ids.get(index)?.as_deref()
@@ -398,7 +416,7 @@ impl BrowserLayout {
             self.collections = saved_collections
                 .iter()
                 .map(|item| CollectionItem {
-                    name: item.name.clone(),
+                    name: Arc::from(item.name.as_str()),
                     color: element_color_from_name(&item.color),
                     enabled: item.enabled,
                     devices: item.devices.clone(),
@@ -448,7 +466,7 @@ impl BrowserLayout {
                 .collections
                 .iter()
                 .map(|item| hex_preferences::BrowserCollectionPreference {
-                    name: item.name.clone(),
+                    name: item.name.to_string(),
                     color: element_color_name(item.color).to_owned(),
                     enabled: item.enabled,
                     devices: item.devices.clone(),

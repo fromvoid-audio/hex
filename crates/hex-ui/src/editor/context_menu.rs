@@ -108,7 +108,10 @@ pub(super) enum EditorContextAction {
         index: usize,
         id: Option<&'static str>,
     },
-    BrowserCollection(super::browser::CollectionMenuAction),
+    BrowserCollection {
+        target: super::browser::CollectionTarget,
+        action: super::browser::CollectionMenuAction,
+    },
     InsertTrack(InsertTrackAction),
     InsertReturn {
         generation: u64,

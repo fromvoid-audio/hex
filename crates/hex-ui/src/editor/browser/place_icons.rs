@@ -366,27 +366,32 @@ impl EditorView {
 
     pub(in crate::editor) fn browser_collection_action_valid(
         &self,
+        target: &CollectionTarget,
         action: CollectionMenuAction,
     ) -> bool {
-        let len = self.browser.layout.collections.len();
-        match action {
-            CollectionMenuAction::Recolor { index, .. }
-            | CollectionMenuAction::BeginRename { index }
-            | CollectionMenuAction::Delete { index } => index < len,
-            CollectionMenuAction::MoveUp { index } => index > 0 && index < len,
-            CollectionMenuAction::MoveDown { index } => index + 1 < len,
-        }
+        let layout = &self.browser.layout;
+        layout.collection_at_target(target).is_some()
+            && match action {
+                CollectionMenuAction::MoveUp => target.index > 0,
+                CollectionMenuAction::MoveDown => target.index + 1 < layout.collections.len(),
+                _ => true,
+            }
     }
 
     pub(super) fn open_browser_collection_menu(
         &mut self,
-        index: usize,
+        target: &CollectionTarget,
         position: Point<Pixels>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(current) = self.browser.layout.collections.get(index) else {
+        let index = target.index;
+        let Some(current) = self.browser.layout.collection_at_target(target) else {
             return;
+        };
+        let menu_action = |action| EditorContextAction::BrowserCollection {
+            target: target.clone(),
+            action,
         };
         let current_color = current.color;
         let len = self.browser.layout.collections.len();
@@ -413,10 +418,7 @@ impl EditorView {
                 label,
                 swatch: Some(theme::element_colors(color).accent),
                 checked: current_color == color,
-                action: EditorContextAction::BrowserCollection(CollectionMenuAction::Recolor {
-                    index,
-                    color,
-                }),
+                action: menu_action(CollectionMenuAction::Recolor(color)),
             });
         }
         if index > 0 {
@@ -424,9 +426,7 @@ impl EditorView {
                 label: "move up",
                 swatch: None,
                 checked: false,
-                action: EditorContextAction::BrowserCollection(CollectionMenuAction::MoveUp {
-                    index,
-                }),
+                action: menu_action(CollectionMenuAction::MoveUp),
             });
         }
         if index + 1 < len {
@@ -434,24 +434,20 @@ impl EditorView {
                 label: "move down",
                 swatch: None,
                 checked: false,
-                action: EditorContextAction::BrowserCollection(CollectionMenuAction::MoveDown {
-                    index,
-                }),
+                action: menu_action(CollectionMenuAction::MoveDown),
             });
         }
         items.push(MenuItem {
             label: "rename…",
             swatch: None,
             checked: false,
-            action: EditorContextAction::BrowserCollection(CollectionMenuAction::BeginRename {
-                index,
-            }),
+            action: menu_action(CollectionMenuAction::BeginRename),
         });
         items.push(MenuItem {
             label: "delete collection",
             swatch: None,
             checked: false,
-            action: EditorContextAction::BrowserCollection(CollectionMenuAction::Delete { index }),
+            action: menu_action(CollectionMenuAction::Delete),
         });
         self.context_menu = Some(PopupMenu {
             scroll: gpui::ScrollHandle::new(),
@@ -467,38 +463,33 @@ impl EditorView {
 
     pub(in crate::editor) fn perform_browser_collection_action(
         &mut self,
+        target: &CollectionTarget,
         action: CollectionMenuAction,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.browser_collection_action_valid(action) {
+        if !self.browser_collection_action_valid(target, action) {
             return;
         }
+        let index = target.index;
         match action {
-            CollectionMenuAction::Recolor { index, color } => {
+            CollectionMenuAction::Recolor(color) => {
                 self.recolor_browser_collection(index, color, cx);
             }
-            CollectionMenuAction::BeginRename { index } => {
-                if let Some(current) = self
-                    .browser
-                    .layout
-                    .collection_name(index)
-                    .map(str::to_owned)
-                {
-                    let input =
-                        cx.new(|cx| browser_input::collection_name_input(Some(&current), cx));
-                    let focus = input.read(cx).focus_handle().clone();
-                    self.browser.layout.collection_rename_input = Some((index, input));
-                    focus.focus(window);
-                }
+            CollectionMenuAction::BeginRename => {
+                let input =
+                    cx.new(|cx| browser_input::collection_name_input(Some(&target.name), cx));
+                let focus = input.read(cx).focus_handle().clone();
+                self.browser.layout.collection_rename_input = Some((index, input));
+                focus.focus(window);
             }
-            CollectionMenuAction::MoveUp { index } => {
+            CollectionMenuAction::MoveUp => {
                 self.reorder_browser_collection(index, index - 1, cx);
             }
-            CollectionMenuAction::MoveDown { index } => {
+            CollectionMenuAction::MoveDown => {
                 self.reorder_browser_collection(index, index + 1, cx);
             }
-            CollectionMenuAction::Delete { index } => {
+            CollectionMenuAction::Delete => {
                 self.delete_browser_collection(index, cx);
             }
         }

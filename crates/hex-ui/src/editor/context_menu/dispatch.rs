@@ -155,8 +155,8 @@ impl EditorView {
             EditorContextAction::SectionIcon { index, id } => {
                 self.set_browser_section_icon(index, id, cx)
             }
-            EditorContextAction::BrowserCollection(action) => {
-                self.perform_browser_collection_action(action, window, cx)
+            EditorContextAction::BrowserCollection { target, action } => {
+                self.perform_browser_collection_action(&target, action, window, cx)
             }
             EditorContextAction::RenameTrackName {
                 generation,
@@ -389,8 +389,8 @@ impl EditorView {
                 EditorContextAction::SectionIcon { index, .. } => {
                     !self.browser_section_icon_assignable(*index)
                 }
-                EditorContextAction::BrowserCollection(action) => {
-                    !self.browser_collection_action_valid(*action)
+                EditorContextAction::BrowserCollection { target, action } => {
+                    !self.browser_collection_action_valid(target, *action)
                 }
                 EditorContextAction::RemoveBrowserSource(source) => {
                     !self.browser_source_removable(source)
