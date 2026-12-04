@@ -22,6 +22,7 @@ use hex_session::{import_batch::ConsoleDestination, service::Request};
 use std::sync::Arc;
 
 const TRACK_COLUMN_WIDTH: f32 = 148.0;
+pub(super) const SESSION_TOOLBAR_HEIGHT: f32 = 26.0;
 const SCENE_ROW_HEIGHT: f32 = 31.0;
 // Shared by the pinned Return bank so scene and mixer columns stay aligned.
 pub(super) const TRACK_HEADER_HEIGHT: f32 = 28.0;

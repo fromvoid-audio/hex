@@ -1140,6 +1140,36 @@ fn console_column_paged_narrow_target_uses_painted_anchor_and_rejects_stale_sour
     visual.run_until_parked();
     let before = project(&editor, cx);
     let anchor = before.tracks()[3].id();
+    // Toggling the I/O strip changes the fixed mixer height. Both configurations
+    // must keep the actual scene rows available beside the browser.
+    let original_io = editor.read_with(&visual, |view, _| view.session_grid.mixer_show_io);
+    for enabled in [!original_io, original_io] {
+        visual.simulate_resize(gpui::size(px(1400.0), px(800.0)));
+        visual.run_until_parked();
+        let toggle = visual.debug_bounds("console-toggle-io").unwrap().center();
+        visual.simulate_click(toggle, Modifiers::default());
+        visual.simulate_resize(gpui::size(px(900.0), px(600.0)));
+        visual.run_until_parked();
+        let (body_height, fader_height, scene_area) = editor.read_with(&visual, |view, _| {
+            assert_eq!(view.session_grid.mixer_show_io, enabled);
+            (
+                view.session_grid.console_body_height.get(),
+                view.console_mixer_fader_height(),
+                view.session_grid
+                    .scene_scroll
+                    .0
+                    .borrow()
+                    .base_handle
+                    .bounds(),
+            )
+        });
+        assert!(
+            f32::from(scene_area.size.height)
+                >= hex_ui_model::console_mixer_layout::MIN_SCENE_GRID_HEIGHT,
+            "short window leaves only {:?} for Console scenes (I/O {enabled}, body {body_height}, fader {fader_height})",
+            scene_area.size.height
+        );
+    }
     let drag = begin_browser(&mut visual, &editor);
     let at = bounds(
         &mut visual,

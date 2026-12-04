@@ -318,6 +318,7 @@ impl EditorView {
                 }
         };
         let preferred = self.audio_detail.detail_resize.preferred(natural, minimum);
+        let chrome = self.project_spectrum_chrome(window, cx);
         self.device_panel.project_spectrum.detail_height =
             open.then_some(if self.device_panel.active {
                 super::device_panel::DEVICE_PANEL_HEIGHT
@@ -327,7 +328,7 @@ impl EditorView {
         // Below a useful content size, keep real controls/canvas intact in the
         // existing scroll viewport rather than letting intrinsic children crush tracks.
         self.audio_detail.detail_body_height = self
-            .project_spectrum_detail_height(window, preferred)
+            .project_spectrum_detail_height(window, preferred, chrome)
             .max(minimum);
         self.reconcile_piano_pitch_zoom(window, cx);
         let detail = if open {
@@ -353,7 +354,7 @@ impl EditorView {
         if detail.is_none() {
             self.device_panel.project_spectrum.detail_height = None;
             self.audio_detail.detail_body_height =
-                self.project_spectrum_detail_height(window, preferred);
+                self.project_spectrum_detail_height(window, preferred, chrome);
         }
         let mut panel = div()
             .w_full()
@@ -369,7 +370,7 @@ impl EditorView {
                 } else {
                     self.audio_detail.detail_body_height
                 };
-                let height = self.project_spectrum_detail_height(window, preferred);
+                let height = self.project_spectrum_detail_height(window, preferred, chrome);
                 if height < preferred {
                     panel = panel.child(
                         div()
@@ -389,6 +390,7 @@ impl EditorView {
                         .h(px(self.project_spectrum_detail_height(
                             window,
                             self.audio_detail.detail_body_height,
+                            chrome,
                         )))
                         .flex_shrink_0()
                         .px(px(6.0))
