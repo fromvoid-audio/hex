@@ -41,6 +41,19 @@ fn decode_polled(
     frame_count: usize,
     mut poll: impl FnMut() -> Result<(), ImportError>,
 ) -> Result<(Audio, u32, usize), ImportError> {
+    let window_bytes = format
+        .block_align
+        .saturating_mul(blocks_per_cancel_check(format.samples_per_block));
+    let windows = data.chunks(window_bytes.max(1));
+    // The container has validated the block layout. Check every channel header
+    // in the immutable payload before reserving stereo PCM or decoding samples.
+    for window in windows.clone() {
+        poll()?;
+        for block in window.chunks_exact(format.block_align) {
+            validate_header(block, format)?;
+        }
+    }
+    poll()?;
     let mut frames = Vec::new();
     frames
         .try_reserve_exact(frame_count)
@@ -50,16 +63,13 @@ fn decode_polled(
         .try_reserve_exact(format.samples_per_block)
         .map_err(|_| ImportError::AllocationFailed)?;
     block_frames.resize(format.samples_per_block, [0.0; 2]);
-    let window_bytes = format
-        .block_align
-        .saturating_mul(blocks_per_cancel_check(format.samples_per_block));
-    for window in data.chunks(window_bytes.max(1)) {
+    for window in windows {
         poll()?;
         for block in window.chunks_exact(format.block_align) {
             if format.encoding == 17 {
-                decode_ima(block, format, &mut block_frames)?;
+                decode_ima(block, format, &mut block_frames);
             } else {
-                decode_ms(block, format, &mut block_frames)?;
+                decode_ms(block, format, &mut block_frames);
             }
             let count = (frame_count - frames.len()).min(block_frames.len());
             frames.extend_from_slice(&block_frames[..count]);
@@ -73,15 +83,38 @@ fn decode_polled(
     Ok((audio, format.sample_rate, frame_count))
 }
 
-fn decode_ima(block: &[u8], format: Format, output: &mut [[f32; 2]]) -> Result<(), ImportError> {
+fn validate_header(block: &[u8], format: Format) -> Result<(), ImportError> {
+    let channels = usize::from(format.channels);
+    if format.encoding == 17 {
+        for header in block[..channels * 4].chunks_exact(4) {
+            if header[2] > 88 || header[3] != 0 {
+                return Err(ImportError::Invalid("invalid ima adpcm block header"));
+            }
+        }
+    } else {
+        for (channel, &predictor) in block[..channels].iter().enumerate() {
+            if usize::from(predictor) >= format.coefficient_count {
+                return Err(ImportError::Invalid("invalid microsoft adpcm predictor"));
+            }
+            if ms_word(block, channels, channel) < 16 {
+                return Err(ImportError::Invalid("invalid microsoft adpcm delta"));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn ms_word(block: &[u8], offset: usize, channel: usize) -> i64 {
+    let start = offset + 2 * channel;
+    i64::from(i16::from_le_bytes([block[start], block[start + 1]]))
+}
+
+fn decode_ima(block: &[u8], format: Format, output: &mut [[f32; 2]]) {
     let channels = usize::from(format.channels);
     for channel in 0..channels {
         let header = &block[channel * 4..channel * 4 + 4];
         let mut predictor = i32::from(i16::from_le_bytes([header[0], header[1]]));
         let mut index = i32::from(header[2]);
-        if index > 88 || header[3] != 0 {
-            return Err(ImportError::Invalid("invalid ima adpcm block header"));
-        }
         output[0][channel] = predictor as f32 / 32_768.0;
         let mut frame = 1;
         // WAV interleaves four-byte groups per channel, low nibble first.
@@ -109,7 +142,6 @@ fn decode_ima(block: &[u8], format: Format, output: &mut [[f32; 2]]) -> Result<(
             frame[1] = frame[0];
         }
     }
-    Ok(())
 }
 
 #[derive(Clone, Copy, Default)]
@@ -140,23 +172,14 @@ impl MsChannel {
     }
 }
 
-fn decode_ms(block: &[u8], format: Format, output: &mut [[f32; 2]]) -> Result<(), ImportError> {
+fn decode_ms(block: &[u8], format: Format, output: &mut [[f32; 2]]) {
     let channels = usize::from(format.channels);
     let mut states = [MsChannel::default(); 2];
     for channel in 0..channels {
         let predictor = usize::from(block[channel]);
-        if predictor >= format.coefficient_count {
-            return Err(ImportError::Invalid("invalid microsoft adpcm predictor"));
-        }
-        let word = |offset: usize| {
-            i16::from_le_bytes([block[offset + channel * 2], block[offset + channel * 2 + 1]])
-        };
-        let delta = i64::from(word(channels));
-        if delta < 16 {
-            return Err(ImportError::Invalid("invalid microsoft adpcm delta"));
-        }
-        let previous = i64::from(word(channels * 3));
-        let older = i64::from(word(channels * 5));
+        let delta = ms_word(block, channels, channel);
+        let previous = ms_word(block, channels * 3, channel);
+        let older = ms_word(block, channels * 5, channel);
         states[channel] = MsChannel {
             coefficients: format.coefficients[predictor],
             delta,
@@ -166,23 +189,19 @@ fn decode_ms(block: &[u8], format: Format, output: &mut [[f32; 2]]) -> Result<()
         output[0][channel] = older as f32 / 32_768.0;
         output[1][channel] = previous as f32 / 32_768.0;
     }
-    let mut frame = 2;
-    for byte in &block[channels * 7..] {
-        if channels == 1 {
-            output[frame][0] = states[0].sample(byte >> 4);
-            output[frame + 1][0] = states[0].sample(byte & 15);
-            frame += 2;
-        } else {
-            output[frame] = [states[0].sample(byte >> 4), states[1].sample(byte & 15)];
-            frame += 1;
-        }
-    }
+    let codes = &block[channels * 7..];
     if channels == 1 {
-        for frame in output {
-            frame[1] = frame[0];
+        output[0][1] = output[0][0];
+        output[1][1] = output[1][0];
+        for (pair, &byte) in output[2..].chunks_exact_mut(2).zip(codes) {
+            pair[0] = [states[0].sample(byte >> 4); 2];
+            pair[1] = [states[0].sample(byte & 15); 2];
+        }
+    } else {
+        for (frame, &byte) in output[2..].iter_mut().zip(codes) {
+            *frame = [states[0].sample(byte >> 4), states[1].sample(byte & 15)];
         }
     }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -220,7 +239,7 @@ mod tests {
     }
 
     #[test]
-    fn decode_polls_once_per_block_window_and_stops_within_one_window() {
+    fn validation_and_decode_each_poll_before_their_block_windows() {
         let (data, frames, _) = three_windows();
         let mut polls = 0;
         let (audio, _, count) = decode_polled(&data, ima_mono(), frames, || {
@@ -228,24 +247,25 @@ mod tests {
             Ok(())
         })
         .expect("uncancelled decode");
-        assert_eq!((polls, count, audio.frames().len()), (3, frames, frames));
+        assert_eq!((polls, count, audio.frames().len()), (7, frames, frames));
         let plain =
             decode(&data, ima_mono(), frames, &AtomicBool::new(false)).expect("plain decode");
         assert_eq!(plain.0.frames(), audio.frames());
 
-        // Cancelled at the second poll: only the first window was decoded and
-        // no further block window starts.
-        let mut polls = 0;
-        let result = decode_polled(&data, ima_mono(), frames, || {
-            polls += 1;
-            if polls == 2 {
-                Err(ImportError::Cancelled)
-            } else {
-                Ok(())
-            }
-        });
-        assert!(matches!(result, Err(ImportError::Cancelled)));
-        assert_eq!(polls, 2);
+        // Cancel during header validation, before allocation, or during decoding.
+        for cancel_at in [2, 4, 6] {
+            let mut polls = 0;
+            let result = decode_polled(&data, ima_mono(), frames, || {
+                polls += 1;
+                if polls == cancel_at {
+                    Err(ImportError::Cancelled)
+                } else {
+                    Ok(())
+                }
+            });
+            assert!(matches!(result, Err(ImportError::Cancelled)));
+            assert_eq!(polls, cancel_at);
+        }
         assert!(matches!(
             decode(&data, ima_mono(), frames, &AtomicBool::new(true)),
             Err(ImportError::Cancelled)
