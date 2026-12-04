@@ -1579,9 +1579,33 @@ fn endpoint_only_fades_prepare_and_play_in_output_coordinates() {
 }
 
 #[test]
-fn endpoint_only_fades_on_edited_streams_refuse_before_commit_and_preserve_history() {
+fn endpoint_only_fades_on_edited_streams_apply_frame_fades_and_refuse_musical_fades() {
+    struct Pages<'a> {
+        key: crate::StreamSourceKey,
+        frames: &'a [crate::Frame],
+    }
+    impl crate::MediaPages for Pages<'_> {
+        fn page(
+            &mut self,
+            key: crate::StreamSourceKey,
+            index: u64,
+        ) -> Option<crate::BorrowedMediaPage<'_>> {
+            if key != self.key {
+                return None;
+            }
+            let start = index as usize * crate::STREAM_PAGE_FRAMES;
+            let end = (start + crate::STREAM_PAGE_FRAMES).min(self.frames.len());
+            Some(crate::BorrowedMediaPage {
+                page_index: index,
+                frames: self.frames.get(start..end)?,
+            })
+        }
+        fn request_page(&mut self, _: crate::StreamSourceKey, _: u64) {
+            panic!("fixture supplies every page")
+        }
+    }
     for (start, end) in [(100, 0), (0, 200), (100, 200)] {
-        let (mut editor, clip, _) = fixture(false);
+        let (mut editor, clip, media) = fixture(false);
         editor
             .execute(Command::SetClipFades {
                 clip,
@@ -1597,9 +1621,10 @@ fn endpoint_only_fades_on_edited_streams_refuse_before_commit_and_preserve_histo
             .unwrap();
         assert!(editor.project().clip(clip).unwrap().audio_edit().is_some());
         let asset = editor.project().clip(clip).unwrap().asset();
+        let key = crate::StreamSourceKey::new(1, asset);
         let metadata = Arc::new(
             crate::StreamedSourceMetadata::new(
-                crate::StreamSourceKey::new(1, asset),
+                key,
                 16_000,
                 16_000,
                 8000,
@@ -1613,9 +1638,54 @@ fn endpoint_only_fades_on_edited_streams_refuse_before_commit_and_preserve_histo
             asset,
             crate::compile::PreparedAudioSource::Streamed(metadata),
         )]);
+        let fade = hex_project::ClipFade::new(8000, 0, 0, 0)
+            .unwrap()
+            .with_shape(start, end, 600, -500)
+            .unwrap();
+
+        // Frame-clock endpoint-only fades compile directly onto the streamed clip
+        // and preserve exact leading/trailing silence without resident PCM.
+        let mut frame_editor = Editor::new(editor.project().clone(), 16).unwrap();
+        frame_editor
+            .execute_prepared(Command::SetClipFadeEnvelope { clip, fade }, |candidate| {
+                crate::compile::project_with_prepared_audio_sources(candidate, &sources, 1)
+            })
+            .unwrap();
+        let streamed = crate::compile::project_with_prepared_audio_sources(
+            frame_editor.project(),
+            &sources,
+            1,
+        )
+        .unwrap();
+        let resident = crate::compile::project(frame_editor.project(), &media).unwrap();
+        let mut pages = Pages {
+            key,
+            frames: media[&asset].frames(),
+        };
+        let mut a = crate::Renderer::new(&streamed);
+        let mut b = crate::Renderer::new(&resident);
+        a.play();
+        b.play();
+        let mut actual = vec![[0.0; 2]; 8000];
+        let mut expected = vec![[0.0; 2]; 8000];
+        for (chunk_a, chunk_b) in actual.chunks_mut(127).zip(expected.chunks_mut(127)) {
+            a.render_with_pages(chunk_a, &mut pages).unwrap();
+            b.render(chunk_b).unwrap();
+        }
+        assert_eq!(actual, expected);
+        assert!(actual[..start as usize].iter().all(|f| *f == [0.0; 2]));
+        assert!(actual[8000 - end as usize..].iter().all(|f| *f == [0.0; 2]));
+
+        // Musical-clock endpoint-only fades still require resident audio, refuse
+        // before commit, and preserve both undo and redo history stacks.
+        editor
+            .execute(Command::SetAudioClipMusical {
+                clip,
+                enabled: true,
+            })
+            .unwrap();
         crate::compile::project_with_prepared_audio_sources(editor.project(), &sources, 1).unwrap();
         let before = editor.project().clone();
-        // Leave a real redo branch; refusal must preserve both history stacks.
         editor
             .execute(Command::MoveClip {
                 clip,
@@ -1626,16 +1696,12 @@ fn endpoint_only_fades_on_edited_streams_refuse_before_commit_and_preserve_histo
         let moved = editor.project().clone();
         assert!(editor.undo());
         assert_eq!(editor.project(), &before);
-        let fade = hex_project::ClipFade::new(8000, 0, 0, 0)
-            .unwrap()
-            .with_shape(start, end, 600, -500)
-            .unwrap();
         let failure = editor
             .execute_prepared(Command::SetClipFadeEnvelope { clip, fade }, |candidate| {
                 crate::compile::project_with_prepared_audio_sources(candidate, &sources, 1)
             });
         let Err(error) = failure else {
-            panic!("edited streamed fade must refuse before commit")
+            panic!("musical edited streamed fade must refuse before commit")
         };
         assert!(error.0.contains("resident audio"), "{error}");
         assert!(error.0.contains("fade"), "{error}");
@@ -1654,7 +1720,7 @@ fn endpoint_only_fades_on_edited_streams_refuse_before_commit_and_preserve_histo
                 .unwrap()
                 .domain
                 .pitch_cents,
-            1
+            0
         );
     }
 }
