@@ -336,6 +336,59 @@ fn activating_filter_during_feedback_ramp_keeps_its_actual_boundary() {
 }
 
 #[test]
+fn activating_filter_with_32_feedback_voices_preserves_all_voices_and_boundary() {
+    let mut s = state();
+    let s_v17 = OperatorSettings::from_state(&s)
+        .unwrap()
+        .to_v17_state()
+        .unwrap();
+    s = NativeDeviceState::new(OPERATOR_TYPE_ID, 7, s_v17.payload()[..364].to_vec()).unwrap();
+    s = OPERATOR_METADATA
+        .patch_parameter(&s, ParameterId::from_static(78), ParameterValue::Float(0.4))
+        .unwrap();
+    let mut old = factory(&s).create_runtime();
+    let on: Vec<_> = (1..=32u64)
+        .map(|occurrence_id| NativeInstrumentEvent::NoteOn {
+            frame_offset: 0,
+            occurrence_id,
+            pitch: 48 + (occurrence_id as u8 % 24),
+            velocity: 96,
+        })
+        .collect();
+    old.preflight_events(&on, 64, &hex_lattice::EMPTY_DEVICE_RESOURCES)
+        .unwrap();
+    old.process_block(
+        &on,
+        &mut [[0.0; 2]; 64],
+        &hex_lattice::EMPTY_DEVICE_RESOURCES,
+    );
+    let enabled = OPERATOR_METADATA
+        .patch_parameter(
+            &s,
+            ParameterId::from_static(20_001),
+            ParameterValue::Bool(true),
+        )
+        .unwrap();
+    let f = factory(&enabled);
+    assert_eq!(f.max_active_occurrences(), 64);
+    let mut filtered = f.create_runtime();
+    let hex_lattice::InstrumentHistoryRetargetPreparation::Prepared(proof) =
+        f.prepare_history_retarget_target().unwrap()
+    else {
+        panic!("proof")
+    };
+    assert!(filtered.can_retarget_history_from(old.as_ref(), proof.as_ref()));
+    filtered.retarget_history_from(old.as_ref(), proof.as_ref());
+    let mut ids = [0u64; 64];
+    assert_eq!(filtered.active_occurrence_ids(&mut ids), Ok(32));
+    let mut a = [[0.0; 2]; 1];
+    let mut b = a;
+    filtered.process_block(&[], &mut a, &hex_lattice::EMPTY_DEVICE_RESOURCES);
+    old.process_block(&[], &mut b, &hex_lattice::EMPTY_DEVICE_RESOURCES);
+    assert_eq!(a, b);
+}
+
+#[test]
 fn analytic_import_refuses_invalid_ids_gates_capacity_and_payload_without_mutation() {
     let s = state();
     let s_v17 = OperatorSettings::from_state(&s)

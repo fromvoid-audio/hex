@@ -196,7 +196,7 @@ impl OperatorLfoFactory {
         }
     }
     fn large(&self) -> bool {
-        self.filter.is_some() && !self.lfo.active() && self.feedback == [0.0; 4]
+        self.filter.is_some() && !self.lfo.active()
     }
     fn make<const N: usize>(&self) -> Runtime<N> {
         Runtime {
@@ -233,6 +233,7 @@ impl PreparedMutableInstrumentRuntime for OperatorLfoFactory {
         source: &dyn hex_lattice::PreparedSharedAnalyticContext,
     ) -> bool {
         self.large()
+            && self.feedback == [0.0; 4]
             && source
                 .import_identity()
                 .and_then(|p| p.downcast_ref::<super::PreparedOperatorContext>())
@@ -744,7 +745,7 @@ impl<const N: usize> MutableInstrumentRuntime for Runtime<N> {
                     .configuration
                     .retarget_compatible_with(&p.factory.configuration);
         }
-        N == VOICES
+        N == 64
             && self.filter.is_some()
             && !self.factory.lfo.active()
             && previous

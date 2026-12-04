@@ -293,4 +293,37 @@ mod live_expression_capacity_tests {
             })
         ));
     }
+
+    #[test]
+    fn operator_feedback_64_voice_aggregate_budget_enforces_unchanged_pool_ceilings() {
+        const PAIR_BYTES: usize = 24_272;
+        assert_eq!(
+            validate_mutable_graph_budget(0, 0, 25, 25 * PAIR_BYTES),
+            Ok(())
+        );
+        // Independent effect/Return capacity remains intact alongside 25x64 tracks.
+        assert_eq!(
+            validate_mutable_graph_budget(32, 32 * 8_192, 25, 25 * PAIR_BYTES),
+            Ok(())
+        );
+        // 100x64 feedback pairs (2.31 MiB) fit unchanged 128 MiB / 256-processor ceilings.
+        assert_eq!(
+            validate_mutable_graph_budget(0, 0, 100, 100 * PAIR_BYTES),
+            Ok(())
+        );
+        // Exceeding MAX_STATEFUL_PROCESSORS (256) or MAX_GRAPH_RUNTIME_PAIR_BYTES refuses.
+        assert_eq!(
+            validate_mutable_graph_budget(hex_lattice::MAX_STATEFUL_PROCESSORS, 0, 1, PAIR_BYTES,),
+            Err(MutableInstrumentRuntimeError::Budget)
+        );
+        assert_eq!(
+            validate_mutable_graph_budget(
+                0,
+                MAX_GRAPH_RUNTIME_PAIR_BYTES - PAIR_BYTES + 1,
+                1,
+                PAIR_BYTES,
+            ),
+            Err(MutableInstrumentRuntimeError::Budget)
+        );
+    }
 }

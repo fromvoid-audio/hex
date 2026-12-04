@@ -12,7 +12,7 @@ use hex_lattice::{
 use hex_lattice_contract::DeviceContractError;
 use std::{any::Any, mem::size_of};
 
-const MAX_VOICES: usize = 16;
+const MAX_VOICES: usize = 64;
 const MAX_EVENTS: usize = 256;
 const RUNTIME_VERSION: u32 = 1;
 
@@ -95,6 +95,7 @@ impl PreparedMutableInstrumentRuntime for OperatorFeedbackFactory {
             sample_rate: self.sample_rate,
             release_frames: self.release_frames,
             voices: [VoiceSlot::EMPTY; MAX_VOICES],
+            active_mask: 0,
             retarget: None,
             retarget_elapsed: 0,
         })
@@ -161,6 +162,7 @@ pub(super) struct OperatorFeedbackRuntime {
     sample_rate: u32,
     release_frames: u64,
     voices: [VoiceSlot; MAX_VOICES],
+    active_mask: u64,
     retarget: Option<crate::fm4::PreparedOperatorFeedbackRetarget>,
     retarget_elapsed: u32,
 }
@@ -261,20 +263,6 @@ impl OperatorFeedbackRuntime {
         Ok(())
     }
 
-    fn expire_finished(&mut self) {
-        for slot in &mut self.voices {
-            let expired = slot.voice.is_some_and(|voice| {
-                voice.gate_frame().is_some_and(|gate| {
-                    gate.checked_add(self.release_frames)
-                        .is_some_and(|end| voice.age_frames() >= end)
-                })
-            });
-            if expired {
-                *slot = VoiceSlot::EMPTY;
-            }
-        }
-    }
-
     fn apply_event(&mut self, event: NativeInstrumentEvent) {
         match event {
             // Unsupported controllers are rejected by preflight before processing.
@@ -290,13 +278,15 @@ impl OperatorFeedbackRuntime {
                 velocity,
                 ..
             } => {
-                if let Some(slot) = self.voices.iter_mut().find(|slot| slot.voice.is_none())
+                let free_bits = !self.active_mask;
+                if free_bits != 0
                     && let Ok(voice) = self.configuration.prepare_feedback_voice(
                         pitch,
                         velocity,
                         self.feedback_turns,
                     )
                 {
+                    let index = free_bits.trailing_zeros() as usize;
                     let mut voice = voice;
                     if let Some(ramp) = self.retarget
                         && voice
@@ -305,22 +295,28 @@ impl OperatorFeedbackRuntime {
                     {
                         return;
                     }
-                    *slot = VoiceSlot {
+                    self.voices[index] = VoiceSlot {
                         occurrence_id,
                         voice: Some(voice),
                     };
+                    self.active_mask |= 1u64 << index;
                 }
             }
             NativeInstrumentEvent::NoteOff { occurrence_id, .. } => {
-                if let Some(slot) = self
-                    .voices
-                    .iter_mut()
-                    .find(|slot| slot.occurrence_id == occurrence_id && slot.voice.is_some())
-                    && let Some(voice) = slot.voice.as_mut()
-                {
-                    let _ = voice.note_off();
-                    if self.release_frames == 0 {
-                        *slot = VoiceSlot::EMPTY;
+                let mut mask = self.active_mask;
+                while mask != 0 {
+                    let index = mask.trailing_zeros() as usize;
+                    mask &= mask - 1;
+                    let slot = &mut self.voices[index];
+                    if slot.occurrence_id == occurrence_id
+                        && let Some(voice) = slot.voice.as_mut()
+                    {
+                        let _ = voice.note_off();
+                        if self.release_frames == 0 {
+                            *slot = VoiceSlot::EMPTY;
+                            self.active_mask &= !(1u64 << index);
+                        }
+                        break;
                     }
                 }
             }
@@ -343,7 +339,12 @@ impl OperatorFeedbackRuntime {
                     })
                     .flatten()
             });
-        for slot in &mut self.voices {
+        let mut mask = self.active_mask;
+        let mut expired_mask = 0u64;
+        while mask != 0 {
+            let index = mask.trailing_zeros() as usize;
+            mask &= mask - 1;
+            let slot = &mut self.voices[index];
             if let Some(voice) = slot.voice.as_mut() {
                 let sample = if let Some(ramp) = active_ramp {
                     if self.retarget_elapsed < ramp.frames() {
@@ -372,8 +373,18 @@ impl OperatorFeedbackRuntime {
                     frame[0] += sample;
                     frame[1] += sample;
                 }
+                if voice.gate_frame().is_some_and(|gate| {
+                    gate.checked_add(self.release_frames)
+                        .is_some_and(|end| voice.age_frames() >= end)
+                }) {
+                    *slot = VoiceSlot::EMPTY;
+                    expired_mask |= 1u64 << index;
+                }
+            } else {
+                expired_mask |= 1u64 << index;
             }
         }
+        self.active_mask &= !expired_mask;
         if let Some(ramp) = self.retarget {
             self.retarget_elapsed = self.retarget_elapsed.saturating_add(1);
             if self.retarget_elapsed >= ramp.frames() {
@@ -381,7 +392,6 @@ impl OperatorFeedbackRuntime {
                 self.retarget_elapsed = 0;
             }
         }
-        self.expire_finished();
     }
 
     fn proposed_retarget(
@@ -451,6 +461,7 @@ impl OperatorFeedbackRuntime {
             return;
         };
         self.voices = previous.voices;
+        self.active_mask = previous.active_mask;
         self.retarget = Some(ramp);
         self.retarget_elapsed = 0;
     }
@@ -659,12 +670,13 @@ impl MutableInstrumentRuntime for OperatorFeedbackRuntime {
 
     fn reset(&mut self) {
         self.voices = [VoiceSlot::EMPTY; MAX_VOICES];
+        self.active_mask = 0;
         self.retarget = None;
         self.retarget_elapsed = 0;
     }
 
     fn is_quiescent(&self) -> bool {
-        self.voices.iter().all(|slot| slot.voice.is_none())
+        self.active_mask == 0
     }
 
     fn can_copy_history_from(&self, previous: &dyn MutableInstrumentRuntime) -> bool {
@@ -697,6 +709,7 @@ impl MutableInstrumentRuntime for OperatorFeedbackRuntime {
                 None => None,
             };
             self.voices = previous.voices;
+            self.active_mask = previous.active_mask;
             if let (Some(original), Some(rebound)) = (previous.retarget, rebound) {
                 for slot in &mut self.voices {
                     if let Some(voice) = slot.voice.as_mut() {
@@ -882,7 +895,10 @@ mod tests {
 
     fn render_partitioned(partition: usize) -> Vec<StereoFrame> {
         let factory = factory(0.45);
-        assert!(factory.declared_twin_bytes() <= 4096);
+        assert_eq!(
+            factory.declared_twin_bytes(),
+            size_of::<OperatorFeedbackRuntime>()
+        );
         let config = factory.configuration.clone();
         let mut standalone: PreparedOperatorFeedbackVoice = config
             .prepare_feedback_voice(60, 103, factory.feedback_turns)
@@ -942,32 +958,39 @@ mod tests {
     }
 
     #[test]
-    fn native_factory_declares_exact_storage_and_refuses_seventeenth_voice() {
+    fn native_factory_declares_exact_64_voice_storage_and_refuses_65th_voice() {
         let factory = factory(0.4);
         let declared = factory.declared_twin_bytes();
         assert_eq!(declared, size_of::<OperatorFeedbackRuntime>());
-        assert_eq!(declared, 4_064, "actual twin storage {declared}");
+        assert_eq!(declared, 12_136, "actual 64-voice twin storage {declared}");
+        assert_eq!(2 * declared, 24_272, "actual 64-voice paired storage");
+        assert_eq!(factory.max_active_occurrences(), 64);
+        let pair_bytes = 2 * declared;
+        const AGGREGATE_PAIR_CAP: usize = 2 * 1024 * 1024;
         assert!(
-            2 * declared <= 8_192,
-            "paired runtime storage {}",
-            2 * declared
+            25 * pair_bytes <= AGGREGATE_PAIR_CAP,
+            "25x64 (1600 voices) fits unchanged 2 MiB aggregate cap"
         );
-        assert_eq!(2 * declared, 8_128, "actual paired runtime storage");
+        assert!(
+            100 * pair_bytes > AGGREGATE_PAIR_CAP,
+            "100x64 exceeds unchanged 2 MiB aggregate cap and must refuse"
+        );
         let pair = NativeInstrumentRuntimePair::new(
             &factory,
             NativeInstrumentRuntimeLimits {
-                max_pair_bytes: 8_192,
+                max_pair_bytes: pair_bytes,
                 max_events_per_block: MAX_EVENTS,
                 max_active_occurrences: MAX_VOICES,
                 max_tail_frames: factory.release_frames,
             },
         )
-        .expect("actual prepared pair remains within the fixed ceiling");
-        assert_eq!(pair.fixed_storage_pair_bytes(), Some(8_128));
-        let runtime = factory.create_runtime();
-        let mut events = Vec::with_capacity(17);
-        for occurrence_id in 1..=17 {
-            events.push(NativeInstrumentEvent::NoteOn {
+        .expect("actual 64-voice pair remains within the explicit instrument budget");
+        assert_eq!(pair.fixed_storage_pair_bytes(), Some(24_272));
+
+        let mut runtime = factory.create_runtime();
+        let mut too_many = Vec::with_capacity(65);
+        for occurrence_id in 1..=65 {
+            too_many.push(NativeInstrumentEvent::NoteOn {
                 frame_offset: 0,
                 occurrence_id,
                 pitch: 60,
@@ -975,18 +998,74 @@ mod tests {
             });
         }
         assert_eq!(
-            runtime.preflight_events(&events, 1, &hex_lattice::EMPTY_DEVICE_RESOURCES),
+            runtime.preflight_events(&too_many, 1, &hex_lattice::EMPTY_DEVICE_RESOURCES),
             Err(NativeInstrumentRuntimeError::EventCapacityExceeded)
         );
-        let one = [NativeInstrumentEvent::NoteOn {
+        // 257 events exceeds MAX_EVENTS (256) and refuses before mutation.
+        let mut too_many_events = Vec::with_capacity(MAX_EVENTS + 1);
+        for index in 0..=MAX_EVENTS {
+            too_many_events.push(NativeInstrumentEvent::NoteOn {
+                frame_offset: 0,
+                occurrence_id: (index as u64) + 1,
+                pitch: 60,
+                velocity: 100,
+            });
+        }
+        assert_eq!(
+            runtime.preflight_events(&too_many_events, 1, &hex_lattice::EMPTY_DEVICE_RESOURCES),
+            Err(NativeInstrumentRuntimeError::EventCapacityExceeded)
+        );
+
+        // Failed preflight left all 64 slots available; admit all 64 voices and verify exact PCM sum.
+        let all_64: Vec<_> = (1..=64u64)
+            .map(|occurrence_id| NativeInstrumentEvent::NoteOn {
+                frame_offset: 0,
+                occurrence_id,
+                pitch: 48 + (occurrence_id % 24) as u8,
+                velocity: 96,
+            })
+            .collect();
+        runtime
+            .preflight_events(&all_64, 16, &hex_lattice::EMPTY_DEVICE_RESOURCES)
+            .expect("64 simultaneous feedback voices are admitted");
+        let mut out = [[0.0; 2]; 16];
+        runtime.process_block(&all_64, &mut out, &hex_lattice::EMPTY_DEVICE_RESOURCES);
+
+        let mut standalone: Vec<PreparedOperatorFeedbackVoice> = (1..=64u64)
+            .map(|occurrence_id| {
+                factory
+                    .configuration
+                    .prepare_feedback_voice(
+                        48 + (occurrence_id % 24) as u8,
+                        96,
+                        factory.feedback_turns,
+                    )
+                    .expect("standalone voice")
+            })
+            .collect();
+        for frame in out {
+            let mut expected = 0.0_f32;
+            for voice in &mut standalone {
+                expected += voice
+                    .process_frame(&factory.configuration, factory.sine_table)
+                    .expect("standalone sample");
+            }
+            assert_eq!(frame, [expected, expected]);
+        }
+
+        // 65th voice while 64 are held refuses atomically.
+        let extra = [NativeInstrumentEvent::NoteOn {
             frame_offset: 0,
-            occurrence_id: 21,
+            occurrence_id: 65,
             pitch: 60,
             velocity: 100,
         }];
-        runtime
-            .preflight_events(&one, 1, &hex_lattice::EMPTY_DEVICE_RESOURCES)
-            .expect("failed preflight leaves every slot available");
+        assert_eq!(
+            runtime.preflight_events(&extra, 1, &hex_lattice::EMPTY_DEVICE_RESOURCES),
+            Err(NativeInstrumentRuntimeError::EventCapacityExceeded)
+        );
+        let mut active_ids = [0u64; 64];
+        assert_eq!(runtime.active_occurrence_ids(&mut active_ids), Ok(64));
     }
 
     #[test]
