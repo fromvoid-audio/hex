@@ -485,16 +485,6 @@ impl EditorView {
                     });
                     return;
                 }
-                Err(error @ (PreviewFailure::SourceChanged | PreviewFailure::OutputFrameLimit)) => {
-                    let _ = this.update(cx, |view, cx| {
-                        view.finish_browser_window_preparation(
-                            Some(error.to_string()),
-                            &request,
-                            cx,
-                        )
-                    });
-                    return;
-                }
                 Err(PreviewFailure::Failed(_)) => {
                     let _ = this.update(cx, |view, cx| {
                         view.browser.playback_in_flight = None;
@@ -512,6 +502,16 @@ impl EditorView {
                         } else {
                             view.start_pending_browser_sample_playback(cx);
                         }
+                    });
+                    return;
+                }
+                Err(error) => {
+                    let _ = this.update(cx, |view, cx| {
+                        view.finish_browser_window_preparation(
+                            Some(error.to_string()),
+                            &request,
+                            cx,
+                        )
                     });
                     return;
                 }
