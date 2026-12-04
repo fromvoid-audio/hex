@@ -1108,6 +1108,75 @@ fn ordinary_reopen_reuses_only_the_same_verified_waveform() {
 }
 
 #[test]
+fn waveform_preparation_refuses_a_path_replaced_after_reading_the_samples() {
+    let files = Files::new();
+    let path = files.wav("source.wav", 48_000, 4097, 1000);
+    let replacement = files.wav("replacement.wav", 48_000, 4097, -2000);
+    let limits = reservation(1).reader;
+    let mut source =
+        crate::VerifiedAudioFile::inspect(path.clone(), 48_000, limits, || false).unwrap();
+    let result = source.prepare_waveform_with_progress(
+        false,
+        || false,
+        |done, total| {
+            if done == total {
+                fs::rename(&replacement, &path).unwrap();
+            }
+        },
+    );
+    assert!(
+        matches!(
+            result,
+            Err(SessionError::Media(hex_media::ImportError::SourceChanged))
+        ),
+        "{result:?}"
+    );
+    assert!(source.cached_waveform().is_none());
+    let mut current = crate::VerifiedAudioFile::inspect(path, 48_000, limits, || false).unwrap();
+    assert_ne!(source.fingerprint(), current.fingerprint());
+    current.prepare_waveform_on_control(|| false).unwrap();
+    assert!(current.cached_waveform().is_some());
+}
+
+#[test]
+fn waveform_reuse_refuses_a_path_replaced_during_reverification() {
+    let files = Files::new();
+    let path = files.wav("source.wav", 48_000, 4097, 1000);
+    let replacement = files.wav("replacement.wav", 48_000, 4097, -2000);
+    let limits = reservation(1).reader;
+    let source = crate::VerifiedAudioFile::inspect(path.clone(), 48_000, limits, || false).unwrap();
+    let mut original = source.clone();
+    original.prepare_waveform_on_control(|| false).unwrap();
+    let mut calibration = source.clone();
+    let mut remaining = 0;
+    assert!(
+        calibration
+            .reuse_waveform_on_control(&original, || {
+                remaining += 1;
+                false
+            })
+            .unwrap()
+    );
+    // Swap the pathname while the open descriptor is still being verified.
+    let mut candidate = source;
+    let result = candidate.reuse_waveform_on_control(&original, || {
+        remaining -= 1;
+        if remaining == 0 {
+            fs::rename(&replacement, &path).unwrap();
+        }
+        false
+    });
+    assert!(
+        matches!(
+            result,
+            Err(SessionError::Media(hex_media::ImportError::SourceChanged))
+        ),
+        "{result:?}"
+    );
+    assert!(candidate.cached_waveform().is_none());
+}
+
+#[test]
 fn verified_waveform_reuse_requires_matching_facts_and_complete_reverification() {
     use std::io::{Seek, SeekFrom, Write};
     use std::time::Duration;
