@@ -756,7 +756,7 @@ mod tests {
     #[gpui::test]
     fn stopped_monitor_keeps_its_tail_during_an_inheriting_edit(cx: &mut TestAppContext) {
         let mut fixture = arm_monitor_fixture(cx, true);
-        let before = fixture.editor.update(cx, |view, _| {
+        let expected = fixture.editor.update(cx, |view, _| {
             let before = view
                 .audio
                 .as_ref()
@@ -765,7 +765,7 @@ mod tests {
                 .unwrap()
                 .recording_source()
                 .unwrap()
-                .audio_revision;
+                .context;
             assert!(view.enqueue(Request::Edit(hex_project::Command::AddTrack {
                 name: "second track".into(),
             })));
@@ -775,9 +775,13 @@ mod tests {
                 view.audio_recorder.paused_input.phase,
                 Phase::Installed { .. }
             ));
-            before
+            hex_engine::AudioSourceContext {
+                editor_revision: before.editor_revision + 1,
+                ..before
+            }
         });
         let deadline = Instant::now() + Duration::from_millis(500);
+        let mut block = [[0.0; 2]; 64];
         loop {
             let pending = fixture.editor.update(cx, |view, cx| {
                 view.tick(cx);
@@ -789,19 +793,29 @@ mod tests {
                     .publication_in_flight()
             });
             if pending {
-                break;
+                fixture.backend.render(&mut block).unwrap();
+                let installed = fixture.editor.read_with(cx, |view, _| {
+                    view.audio
+                        .as_ref()
+                        .unwrap()
+                        .status()
+                        .unwrap()
+                        .recording_source()
+                        .is_some_and(|source| source.context == expected)
+                });
+                if installed {
+                    break;
+                }
             }
-            assert!(Instant::now() < deadline, "edit was not prepared");
+            assert!(Instant::now() < deadline, "edited graph was not installed");
             std::thread::yield_now();
         }
-        let mut block = [[0.0; 2]; 64];
-        fixture.backend.render(&mut block).unwrap();
         assert!(block.iter().any(|frame| frame[0] > 0.0));
         fixture.editor.update(cx, |view, cx| {
             view.tick(cx);
             let audio = view.audio.as_mut().unwrap();
             let status = audio.status().unwrap();
-            assert!(status.recording_source().unwrap().audio_revision > before);
+            assert_eq!(status.recording_source().unwrap().context, expected);
             assert_eq!(status.position.load(Acquire), 0);
             assert_eq!(
                 audio.control.input_monitor().unwrap().status(),
