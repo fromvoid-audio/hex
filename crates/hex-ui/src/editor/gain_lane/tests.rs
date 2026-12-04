@@ -1164,7 +1164,7 @@ pub(in crate::editor) mod native {
         cx: &mut TestAppContext,
     ) {
         use hex_project::{Command, Created, Editor, GainInterpolation, GainPoint, Project};
-        use hex_session::service::GainLaneEdit;
+        use hex_session::service::{GainLaneEdit, Request};
         use std::sync::Arc;
 
         let p0 = GainPoint {
@@ -1279,7 +1279,20 @@ pub(in crate::editor) mod native {
         visual.simulate_mouse_down(p0_pos, MouseButton::Left, Modifiers::default());
         visual.simulate_mouse_move(drag_to, Some(MouseButton::Left), Modifiers::default());
         visual.run_until_parked();
-        entity.read_with(&visual, |view, _| {
+        entity.update(&mut visual, |view, _| {
+            let competing_gain_edit = Request::GainLane {
+                project_generation: view.project_generation,
+                revision: view.state.as_ref().unwrap().revision,
+                track,
+                edit: GainLaneEdit::Clear,
+            };
+            let clear_admitted = view.enqueue(competing_gain_edit);
+            let undo_admitted = view.enqueue(Request::Undo);
+            assert_eq!(
+                (clear_admitted, undo_admitted),
+                (false, false),
+                "independent edits must wait until the group drag ends"
+            );
             assert!(view.gain_lane.group_draft.is_some());
             assert_eq!(view.worker_requests_pending, 0);
             assert_eq!(

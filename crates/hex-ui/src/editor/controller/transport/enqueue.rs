@@ -184,7 +184,7 @@ impl EditorView {
                     ..
                 }
         ) || Self::mutates_clipboard_or_project(request);
-        if independent_edit && self.gain_lane.draft.is_some() {
+        if independent_edit && self.gain_lane.point_draft_active() {
             self.error = Some("finish or cancel the gain point gesture before editing".into());
             return false;
         }
@@ -333,7 +333,7 @@ impl EditorView {
                     | Request::SamplerEdit(_)
             )
         {
-            let gain_conflict = (self.gain_lane.draft.is_some()
+            let gain_conflict = (self.gain_lane.point_draft_active()
                 || self.gain_lane.numeric_draft_active())
                 && !self.pending_gain_matches(&request);
             let automation_conflict = self.automation_view.devices.point_draft_active()
