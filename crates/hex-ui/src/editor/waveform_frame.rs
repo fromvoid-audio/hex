@@ -68,6 +68,7 @@ pub(super) struct Projection {
     legacy_root_fade: bool,
     events: Option<Arc<AudioEvents>>,
     prepared_frames: Option<u64>,
+    exact_pcm: bool,
     gain: Option<ClipGain>,
     pub(super) key: Arc<Key>,
 }
@@ -105,6 +106,7 @@ impl Projection {
                 gain,
                 None,
                 Some(GroupSources(Arc::clone(grouped))),
+                false,
             )?;
             return Some((Arc::clone(&view.waveform), Arc::new(projection)));
         }
@@ -118,7 +120,7 @@ impl Projection {
             let frames = u64::try_from(waveform.source_frames()).ok()?;
             (
                 waveform,
-                Self::with_source(project, clip, fade, events, gain, Some(frames), None)?,
+                Self::with_source(project, clip, fade, events, gain, Some(frames), None, false)?,
             )
         } else {
             let waveform = original?;
@@ -139,14 +141,20 @@ impl Projection {
         gain: Option<ClipGain>,
     ) -> Option<Self> {
         let asset = project.asset(clip.asset())?;
-        if u64::try_from(waveform.source_frames()).ok()? != asset.playback_frames()
-            || waveform.bounded_samples(0..1, 1).is_none()
-        {
+        if u64::try_from(waveform.source_frames()).ok()? != asset.playback_frames() {
             return None;
         }
-        Self::with_source(project, clip, fade, events, gain, None, None)
+        let exact_pcm = waveform.bounded_samples(0..1, 1).is_some();
+        // Plain untouched peak-only clips keep the Clip/ClipDetail path so
+        // zoomed detail caches and shared coarse paths remain active; peak-only
+        // clips with frame edits/fades/events project directly over cached peaks.
+        if !exact_pcm && clip.audio_edit().is_none() && fade.is_none() && events.is_none() {
+            return None;
+        }
+        Self::with_source(project, clip, fade, events, gain, None, None, exact_pcm)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn with_source(
         project: &Project,
         clip: &Clip,
@@ -155,6 +163,7 @@ impl Projection {
         gain: Option<ClipGain>,
         prepared_frames: Option<u64>,
         grouped: Option<GroupSources>,
+        exact_pcm: bool,
     ) -> Option<Self> {
         let asset = project.asset(clip.asset())?;
         // Only frame edits reach this projection. The project rate matters
@@ -186,6 +195,7 @@ impl Projection {
             legacy_root_fade,
             events,
             prepared_frames,
+            exact_pcm,
             gain,
             key: Arc::new(Key {
                 start: clip.start(),
@@ -201,7 +211,7 @@ impl Projection {
     }
 
     pub(super) fn has_exact_pcm(&self) -> bool {
-        self.prepared_frames.is_none() && self.key.grouped.is_none()
+        self.exact_pcm && self.prepared_frames.is_none() && self.key.grouped.is_none()
     }
 
     pub(super) fn grouped_sources(&self) -> Option<&AudioEventSourceWaveforms> {
@@ -323,6 +333,7 @@ pub(super) fn detail(
 
 /// A capped approximation for wide columns. Silence contributes real zero;
 /// unavailable data or budget exhaustion defers to the caller's fallback.
+#[cfg(test)]
 pub(super) fn coarse(
     query: &Read<'_, '_>,
     waveform: &CachedWaveform,
@@ -330,7 +341,18 @@ pub(super) fn coarse(
     range: Range<u64>,
     remaining: &mut usize,
 ) -> Option<[CachedPeak; 2]> {
-    coarse_peaks_from(
+    coarse_and_rms(query, waveform, grouped, range, remaining).map(|(peaks, _)| peaks)
+}
+
+pub(super) fn coarse_and_rms(
+    query: &Read<'_, '_>,
+    waveform: &CachedWaveform,
+    grouped: Option<&AudioEventSourceWaveforms>,
+    range: Range<u64>,
+    remaining: &mut usize,
+) -> Option<([CachedPeak; 2], Option<[f32; 2]>)> {
+    let total_frames = range.end.saturating_sub(range.start);
+    coarse_peaks_and_rms_from(
         |source_id| {
             if let Some(grouped) = grouped {
                 grouped.waveform(source_id).map(Arc::as_ref)
@@ -338,17 +360,9 @@ pub(super) fn coarse(
                 Some(waveform)
             }
         },
+        total_frames,
         |visit| query.visit_ranges(range, remaining, visit),
     )
-}
-
-pub(super) fn coarse_peaks_from<'a>(
-    source: impl Fn(u64) -> Option<&'a CachedWaveform>,
-    visit_ranges: impl FnOnce(
-        &mut dyn FnMut(FrameFadeRange),
-    ) -> Result<Option<FrameFadeCoverage>, Invalid>,
-) -> Option<[CachedPeak; 2]> {
-    coarse_peaks_and_rms_from(source, 0, visit_ranges).map(|(peaks, _)| peaks)
 }
 
 pub(super) fn coarse_peaks_and_rms_from<'a>(
@@ -610,5 +624,121 @@ mod tests {
             )
             .is_none()
         );
+    }
+
+    #[test]
+    fn peak_only_streamed_waveform_projects_uniform_event_gain_and_mute_without_prepared_pcm() {
+        let mut model = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
+        let Created::Imported { clip, .. } = model
+            .execute(Command::ImportAudioTrack {
+                name: "streamed".into(),
+                path: "streamed.wav".into(),
+                sample_rate: 48_000,
+                frames: 64,
+            })
+            .unwrap()
+        else {
+            panic!("import a frame clip");
+        };
+        let peak_only = Arc::new(
+            CachedWaveform::from_peaks(
+                64,
+                vec![
+                    [CachedPeak {
+                        min: -0.5,
+                        max: 0.5
+                    }; 2];
+                    64
+                ],
+            )
+            .unwrap(),
+        );
+        assert!(peak_only.bounded_samples(0..1, 1).is_none());
+
+        // Plain untouched streamed clip defers to the Clip/ClipDetail path.
+        let project = model.project();
+        let plain_clip = project.clip(clip).unwrap();
+        assert!(
+            Projection::for_display(
+                project,
+                plain_clip,
+                Some(&peak_only),
+                None,
+                None,
+                None,
+                None,
+            )
+            .is_none()
+        );
+
+        // Uniform audio-event gain compiles without resident PCM, so `prepared`
+        // is None; projection must resolve over the peak-only waveform and
+        // scale peaks accurately without claiming exact PCM.
+        let gain = ClipGain::new(6_021).unwrap();
+        model
+            .execute(Command::EditAudioEvents {
+                clip,
+                operation: AudioEventEdit::SetGain { event: 1, gain },
+            })
+            .unwrap();
+        let project = model.project();
+        let gained_clip = project.clip(clip).unwrap();
+        assert!(gained_clip.audio_edit().is_some());
+        let (waveform, projection) = Projection::for_display(
+            project,
+            gained_clip,
+            Some(&peak_only),
+            None,
+            None,
+            None,
+            None,
+        )
+        .expect("uniform event gain on peak-only streamed clip must resolve");
+        assert!(Arc::ptr_eq(&waveform, &peak_only));
+        assert!(!projection.has_exact_pcm());
+        let mut remaining = RANGE_BUDGET;
+        let (peaks, _) = coarse_and_rms(
+            &Read::Arrangement(&projection.query().unwrap()),
+            &waveform,
+            None,
+            0..64,
+            &mut remaining,
+        )
+        .unwrap();
+        assert!((peaks[0].max - 0.5 * gain.linear()).abs() < 1e-5);
+        assert!((peaks[0].min + 0.5 * gain.linear()).abs() < 1e-5);
+
+        // Uniform audio-event mute resolves to zero amplitude without failing.
+        model
+            .execute(Command::EditAudioEvents {
+                clip,
+                operation: AudioEventEdit::SetActive {
+                    events: vec![1],
+                    active: false,
+                },
+            })
+            .unwrap();
+        let project = model.project();
+        let muted_clip = project.clip(clip).unwrap();
+        let (waveform, projection) = Projection::for_display(
+            project,
+            muted_clip,
+            Some(&peak_only),
+            None,
+            None,
+            None,
+            None,
+        )
+        .expect("uniform event mute on peak-only streamed clip must resolve");
+        let mut remaining = RANGE_BUDGET;
+        let (peaks, _) = coarse_and_rms(
+            &Read::Arrangement(&projection.query().unwrap()),
+            &waveform,
+            None,
+            0..64,
+            &mut remaining,
+        )
+        .unwrap();
+        assert_eq!(peaks, ZERO);
     }
 }

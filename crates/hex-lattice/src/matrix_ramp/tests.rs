@@ -152,10 +152,13 @@ fn reset_bypass_excluded_and_rollback_apply_exact_laws() {
     );
 }
 
-/// Planners inherit a chain whose memoryless static matrix changed, so the
-/// handoff ramp can run; identity, bypass and malformed ranges still refuse.
+/// Planners inherit a chain whose memoryless static matrix changed while
+/// bypass state stayed unchanged (both active and bypassed), so active edits
+/// ramp smoothly and bypassed edits update silently without detaching
+/// downstream tails; simultaneous bypass+matrix changes and malformed ranges
+/// still refuse.
 #[test]
-fn parameter_retarget_gate_accepts_only_a_changed_unbypassed_static_matrix() {
+fn parameter_retarget_gate_accepts_same_bypass_static_matrix_and_rejects_mismatch() {
     let old = chain(48_000, 1.0, false);
     assert!(chain(48_000, 0.25, false).can_retarget_parameters_from_range(&old, 0..1));
     assert!(chain(48_000, 1.0, false).can_retarget_parameters_from_range(&old, 0..1));
@@ -163,12 +166,44 @@ fn parameter_retarget_gate_accepts_only_a_changed_unbypassed_static_matrix() {
     assert!(!chain(48_000, 0.25, false).can_retarget_parameters_from_range(&old, 0..2));
     assert!(!chain(44_100, 0.25, false).can_retarget_parameters_from_range(&old, 0..1));
     let bypassed = chain(48_000, 1.0, true);
-    assert!(!chain(48_000, 0.25, true).can_retarget_parameters_from_range(&bypassed, 0..1));
+    assert!(chain(48_000, 0.25, true).can_retarget_parameters_from_range(&bypassed, 0..1));
     assert!(!chain(48_000, 0.25, false).can_retarget_parameters_from_range(&bypassed, 0..1));
+    assert!(!chain(48_000, 0.25, true).can_retarget_parameters_from_range(&old, 0..1));
     let mut other_device = chain(48_000, 0.25, false);
     other_device.entries[0].device_id = 8;
     assert!(!other_device.can_retarget_parameters_from_range(&old, 0..1));
     let mut other_type = chain(48_000, 0.25, false);
     other_type.entries[0].device_type = DeviceTypeId::from_static("test.other");
     assert!(!other_type.can_retarget_parameters_from_range(&old, 0..1));
+
+    // A bypassed static-matrix edit during an active bypass fade-out keeps the
+    // fade continuous instead of jumping directly to dry.
+    let configured = |gain: f32, bypassed: bool, payload: u8| {
+        let kind = DeviceTypeId::from_static("test.matrix");
+        NativeRuntimeChain::new(vec![PreparedProcessorInstance {
+            meter: Default::default(),
+            owner: ProcessorChainOwner::Track(1),
+            device_id: 7,
+            device_type: kind,
+            matrix: StereoMatrix::new([[gain, 0.0], [0.0, gain]]).unwrap(),
+            bypassed,
+            sample_rate: 8_000,
+            configuration: Some(std::sync::Arc::new(
+                hex_lattice_contract::NativeDeviceState::new(kind, 1, vec![payload]).unwrap(),
+            )),
+            definition: None,
+        }])
+        .unwrap()
+    };
+    let mut active = configured(2.0, false, 1);
+    let mut fading_off = configured(2.0, true, 1);
+    fading_off.transfer_history_from(&mut active);
+    let first = render(&mut fading_off, 10, 10);
+    assert!(first[9][0] > INPUT[0] + 0.1);
+    let mut edited_while_bypassed = configured(0.5, true, 2);
+    assert!(edited_while_bypassed.can_retarget_parameters_from_range(&fading_off, 0..1));
+    edited_while_bypassed.transfer_history_from(&mut fading_off);
+    let rest = render(&mut edited_while_bypassed, 40, 8);
+    assert!((rest[0][0] - first[9][0]).abs() < 0.1);
+    assert_eq!(rest[39], INPUT);
 }
