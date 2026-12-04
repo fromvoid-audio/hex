@@ -167,6 +167,24 @@ fn loop_rail_paint_previews_then_commits_adaptive_grid_range_disabled(cx: &mut T
 
     let start = rail_point(&mut visual, 0.25);
     let end = rail_point(&mut visual, 0.5);
+    let before = editor.read_with(cx, |view, _| {
+        let state = view.state.as_ref().unwrap();
+        (state.revision, view.status.clone(), view.error.clone())
+    });
+    visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_up(start, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    editor.read_with(cx, |view, _| {
+        let state = view.state.as_ref().unwrap();
+        assert_eq!(
+            (state.revision, &view.status, &view.error),
+            (before.0, &before.1, &before.2)
+        );
+        assert!(state.project.loop_region().is_none());
+        assert_eq!(view.worker_requests_pending, 0);
+        assert!(view.interaction.loop_rail_gesture.is_none());
+    });
+
     visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
     visual.simulate_mouse_move(end, MouseButton::Left, Modifiers::default());
     visual.run_until_parked();
@@ -182,6 +200,19 @@ fn loop_rail_paint_previews_then_commits_adaptive_grid_range_disabled(cx: &mut T
     visual.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
     visual.run_until_parked();
     wait_for_loop(cx, handle, &editor, Some((96_000, 192_000, false)));
+    let empty = rail_point(&mut visual, 0.75);
+    let far = rail_point(&mut visual, 0.875);
+    visual.simulate_mouse_down(empty, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(far, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_up(empty, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    editor.read_with(cx, |view, _| {
+        assert_eq!(
+            view.error.as_deref(),
+            Some("scope needs a non-empty time range")
+        );
+        assert_eq!(view.state.as_ref().unwrap().revision, before.0 + 1);
+    });
     let viewport = editor.read_with(cx, |view, _| view.viewport);
     assert_eq!(
         viewport,
