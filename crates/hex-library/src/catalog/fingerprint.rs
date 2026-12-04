@@ -27,17 +27,33 @@ pub struct Fingerprint(u64);
 /// Keep the opened file and its metadata together for cache validation and hashing.
 pub(super) fn open_sample_file(path: &Path) -> io::Result<(File, std::fs::Metadata)> {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
-    let file = {
-        use rustix::fs::{Mode, OFlags, open};
-        // A directory entry can change between enumeration and opening.
-        File::from(open(
-            path,
-            OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NONBLOCK,
-            Mode::empty(),
-        )?)
-    };
+    {
+        open_sample_at(rustix::fs::CWD, path, rustix::fs::OFlags::empty())
+    }
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-    let file = File::open(path)?;
+    {
+        checked_sample(File::open(path)?)
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(super) fn open_sample_at(
+    directory: impl rustix::fd::AsFd,
+    name: impl rustix::path::Arg,
+    flags: rustix::fs::OFlags,
+) -> io::Result<(File, std::fs::Metadata)> {
+    use rustix::fs::{Mode, OFlags, openat};
+    // Refuse to wait if a directory entry changes to a FIFO before opening.
+    let fd = openat(
+        directory,
+        name,
+        OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NONBLOCK | flags,
+        Mode::empty(),
+    )?;
+    checked_sample(File::from(fd))
+}
+
+fn checked_sample(file: File) -> io::Result<(File, std::fs::Metadata)> {
     let metadata = file.metadata()?;
     if !metadata.is_file() {
         return Err(io::Error::new(

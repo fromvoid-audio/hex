@@ -68,6 +68,29 @@ fn open_directory(path: &Path) -> io::Result<OwnedFd> {
 pub(super) struct Entries(ReadDir);
 pub(super) struct Entry(DirEntry);
 
+pub(super) struct SampleFile {
+    pub file: Option<fs::File>,
+    pub size: u64,
+    pub modified_ns: u64,
+}
+
+impl SampleFile {
+    fn from_metadata(file: Option<fs::File>, metadata: fs::Metadata) -> Self {
+        let modified_ns = metadata
+            .modified()
+            .ok()
+            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0, |since| {
+                u64::try_from(since.as_nanos()).unwrap_or(u64::MAX)
+            });
+        Self {
+            file,
+            size: metadata.len(),
+            modified_ns,
+        }
+    }
+}
+
 impl Iterator for Entries {
     type Item = io::Result<Entry>;
     fn next(&mut self) -> Option<Self::Item> {
@@ -116,26 +139,83 @@ impl Entry {
         }
     }
 
-    pub(super) fn kind(&self, _path: &Path) -> io::Result<Kind> {
+    pub(super) fn kind(&self, _parent: &Entries) -> io::Result<Kind> {
         #[cfg(target_os = "macos")]
         {
-            native_kind(self.0.file_type(), _path)
+            native_kind(self.0.file_type(), || self.stat(_parent))
         }
         #[cfg(not(target_os = "macos"))]
         {
             self.0.file_type().map(Kind::from)
         }
     }
+
+    #[cfg(target_os = "macos")]
+    fn stat(&self, parent: &Entries) -> io::Result<rustix::fs::Stat> {
+        use rustix::fs::{AtFlags, statat};
+        Ok(statat(
+            parent.0.fd()?,
+            self.0.file_name(),
+            AtFlags::SYMLINK_NOFOLLOW,
+        )?)
+    }
+
+    /// The display path may have been redirected since enumeration. Use the
+    /// listed parent for reads and for metadata when read access is denied.
+    pub(super) fn sample(&self, _parent: &Entries, _path: &Path) -> io::Result<Option<SampleFile>> {
+        #[cfg(target_os = "macos")]
+        {
+            if let Ok((file, metadata)) = super::fingerprint::open_sample_at(
+                _parent.0.fd()?,
+                self.0.file_name(),
+                OFlags::NOFOLLOW,
+            ) {
+                return Ok(Some(SampleFile::from_metadata(Some(file), metadata)));
+            }
+            let stat = self.stat(_parent)?;
+            if FileType::from_raw_mode(stat.st_mode) != FileType::RegularFile {
+                return Ok(None);
+            }
+            let modified_ns = match (
+                u64::try_from(stat.st_mtime),
+                u32::try_from(stat.st_mtime_nsec),
+            ) {
+                (Ok(seconds), Ok(nanos)) if nanos < 1_000_000_000 => seconds
+                    .saturating_mul(1_000_000_000)
+                    .saturating_add(u64::from(nanos)),
+                _ => 0,
+            };
+            Ok(Some(SampleFile {
+                file: None,
+                size: u64::try_from(stat.st_size).map_err(io::Error::other)?,
+                modified_ns,
+            }))
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            match super::fingerprint::open_sample_file(_path) {
+                Ok((file, metadata)) => Ok(Some(SampleFile::from_metadata(Some(file), metadata))),
+                Err(_) => Ok(Some(SampleFile::from_metadata(None, self.0.metadata()?))),
+            }
+        }
+    }
 }
 
 #[cfg(target_os = "macos")]
-fn native_kind(kind: FileType, path: &Path) -> io::Result<Kind> {
-    match kind {
-        FileType::Directory => Ok(Kind::Directory),
-        FileType::RegularFile => Ok(Kind::File),
-        FileType::Unknown => fs::symlink_metadata(path).map(|metadata| metadata.file_type().into()),
-        _ => Ok(Kind::Other),
-    }
+fn native_kind(
+    kind: FileType,
+    stat: impl FnOnce() -> io::Result<rustix::fs::Stat>,
+) -> io::Result<Kind> {
+    let kind = if kind == FileType::Unknown {
+        FileType::from_raw_mode(stat()?.st_mode)
+    } else {
+        kind
+    };
+    Ok(match kind {
+        FileType::Directory => Kind::Directory,
+        FileType::RegularFile => Kind::File,
+        _ => Kind::Other,
+    })
 }
 
 #[cfg(all(test, target_os = "macos"))]
@@ -145,16 +225,18 @@ mod tests {
     use std::{collections::BTreeMap, os::unix::fs::symlink};
 
     fn inventory(opened: Directory, path: &Path) -> BTreeMap<OsString, Kind> {
-        opened
-            .entries(path)
-            .unwrap()
-            .map(|entry| {
-                let entry = entry.unwrap();
-                let name = entry.name();
-                let kind = entry.kind(&path.join(&name)).unwrap();
-                (name.into_owned(), kind)
-            })
-            .collect()
+        let mut entries = opened.entries(path).unwrap();
+        let mut result = BTreeMap::new();
+        while let Some(entry) = entries.next() {
+            let entry = entry.unwrap();
+            let kind = entry.kind(&entries).unwrap();
+            assert_eq!(
+                native_kind(FileType::Unknown, || entry.stat(&entries)).unwrap(),
+                kind
+            );
+            result.insert(entry.name().into_owned(), kind);
+        }
+        result
     }
 
     #[test]
@@ -175,12 +257,6 @@ mod tests {
             ("kit".into(), Kind::Directory),
             ("link".into(), Kind::Other),
         ]);
-        for (name, kind) in &expected {
-            assert_eq!(
-                native_kind(FileType::Unknown, &alias.join(name)).unwrap(),
-                *kind
-            );
-        }
         let standard: BTreeMap<_, _> = fs::read_dir(&alias)
             .unwrap()
             .map(|entry| {
