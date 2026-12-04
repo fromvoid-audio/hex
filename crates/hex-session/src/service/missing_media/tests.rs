@@ -857,6 +857,18 @@ fn missing_media_reports_the_owner_of_a_shared_instrument_and_inactive_bindings(
 #[test]
 fn offline_media_report_records_frozen_track_usage() {
     let mut editor = hex_project::Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+    let base = std::env::temp_dir().join("hex-offline-report");
+    let other_path = base.join("Elsewhere.wav");
+    let hex_project::Created::Asset(other) = editor
+        .execute(hex_project::Command::AddAsset {
+            path: other_path.clone(),
+            sample_rate: 44_100,
+            frames: 129,
+        })
+        .unwrap()
+    else {
+        panic!("asset fixture");
+    };
     let hex_project::Created::Track(track) = editor
         .execute(hex_project::Command::AddTrack { name: "pad".into() })
         .unwrap()
@@ -879,14 +891,16 @@ fn offline_media_report_records_frozen_track_usage() {
         .frozen()
         .unwrap()
         .asset;
+    assert!(offline_media_report(editor.project(), Some(&base)).is_empty());
     let project = editor
         .project()
         .clone()
         .with_offline_assets([asset])
         .unwrap();
-    let report = offline_media_report(&project, Some(Path::new("/tmp/project")));
+    let report = offline_media_report(&project, Some(&base));
     assert_eq!(report.len(), 1);
     assert_eq!(report[0].asset, asset);
+    assert_eq!(report[0].expected_path, base.join("frozen/pad.wav"));
     assert_eq!(report[0].usage_count, 1);
     assert_eq!(
         report[0].usages,
@@ -895,6 +909,15 @@ fn offline_media_report_records_frozen_track_usage() {
         }]
     );
     assert_eq!(report[0].usages[0].describe(), "pad · frozen");
+    let both = project.with_offline_assets([other]).unwrap();
+    let all = offline_media_report(&both, Some(&base));
+    assert_eq!(all.len(), 2);
+    assert_eq!((all[0].asset, &all[0].expected_path), (other, &other_path));
+    assert_eq!(
+        (all[0].source_sample_rate, all[0].source_frames),
+        (44_100, 129)
+    );
+    assert_eq!(all[1], report[0]);
 }
 
 #[test]

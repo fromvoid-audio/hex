@@ -168,22 +168,36 @@ pub(super) fn report_for(project: &Project, base: &Path) -> Result<Vec<MissingMe
 /// for relinking in place. Relative paths resolve against `base`, the saved
 /// project's folder; without one they stay as saved. Reads no files.
 pub fn offline_media_report(project: &Project, base: Option<&Path>) -> Vec<MissingMedia> {
-    let missing = project
-        .assets()
-        .filter(|asset| project.asset_offline(asset.id()))
-        .map(|asset| MissingMedia {
-            asset: asset.id(),
-            expected_path: match base {
-                Some(base) if !asset.path().is_absolute() => base.join(asset.path()),
-                _ => asset.path().to_path_buf(),
-            },
-            source_frames: asset.source_frames(),
-            source_sample_rate: asset.source_sample_rate(),
-            device_original: asset.original_source().is_some(),
-            usages: Vec::new(),
-            usage_count: 0,
-        })
-        .collect();
+    let offline_count = project.offline_assets().count();
+    if offline_count == 0 {
+        return Vec::new();
+    }
+    let row = |asset: &hex_project::Asset| MissingMedia {
+        asset: asset.id(),
+        expected_path: match base {
+            Some(base) if !asset.path().is_absolute() => base.join(asset.path()),
+            _ => asset.path().to_path_buf(),
+        },
+        source_frames: asset.source_frames(),
+        source_sample_rate: asset.source_sample_rate(),
+        device_original: asset.original_source().is_some(),
+        usages: Vec::new(),
+        usage_count: 0,
+    };
+    let mut missing = Vec::with_capacity(offline_count);
+    let assets = project.assets();
+    // Offline IDs are a validated subset. When their count reaches the asset
+    // iterator's upper bound, every asset is offline and no lookup is needed.
+    if assets.size_hint().1 == Some(offline_count) {
+        missing.extend(assets.map(row));
+    } else {
+        missing.extend(
+            project
+                .offline_assets()
+                .filter_map(|id| project.asset(id))
+                .map(row),
+        );
+    }
     with_usages(project, missing)
 }
 
