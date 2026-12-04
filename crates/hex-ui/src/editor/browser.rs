@@ -164,24 +164,20 @@ pub(super) enum BrowserSection {
     Collection(usize),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// The name allocation belongs to this sidebar entry until it is renamed or replaced.
+#[derive(Clone)]
+pub(super) struct CollectionTarget {
+    index: usize,
+    name: Arc<str>,
+}
+
+#[derive(Clone, Copy)]
 pub(super) enum CollectionMenuAction {
-    Recolor {
-        index: usize,
-        color: hex_project::ElementColor,
-    },
-    BeginRename {
-        index: usize,
-    },
-    MoveUp {
-        index: usize,
-    },
-    MoveDown {
-        index: usize,
-    },
-    Delete {
-        index: usize,
-    },
+    Recolor(hex_project::ElementColor),
+    BeginRename,
+    MoveUp,
+    MoveDown,
+    Delete,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

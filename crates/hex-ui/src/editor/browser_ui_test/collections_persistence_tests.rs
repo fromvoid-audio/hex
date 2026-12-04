@@ -198,7 +198,7 @@ fn collections_membership_filtering_crud_and_missing_media_round_trip(cx: &mut T
             .layout
             .collections
             .iter()
-            .map(|c| c.name.as_str())
+            .map(|c| c.name.as_ref())
             .collect();
         assert_eq!(names, vec!["inspiration", "recent finds", "percussion"]);
         assert_eq!(
@@ -560,7 +560,8 @@ fn collection_rename_and_add_accept_all_shortcut_characters_and_submit_with_ente
     visual.update(|window, cx| {
         editor.update(cx, |view, cx| {
             view.perform_browser_collection_action(
-                crate::editor::browser::CollectionMenuAction::BeginRename { index: 0 },
+                &view.browser.layout.collections[0].target(0),
+                crate::editor::browser::CollectionMenuAction::BeginRename,
                 window,
                 cx,
             );
@@ -594,7 +595,8 @@ fn collection_rename_and_add_accept_all_shortcut_characters_and_submit_with_ente
     visual.update(|window, cx| {
         editor.update(cx, |view, cx| {
             view.perform_browser_collection_action(
-                crate::editor::browser::CollectionMenuAction::BeginRename { index: 1 },
+                &view.browser.layout.collections[1].target(1),
+                crate::editor::browser::CollectionMenuAction::BeginRename,
                 window,
                 cx,
             );
@@ -747,5 +749,54 @@ fn collections_edit_mode_caps_at_eight_toggles_visibility_and_persists(cx: &mut 
         assert!(!view.browser.layout.collections[0].enabled);
         assert!(view.browser.layout.collections[3].enabled);
         assert_eq!(view.browser.layout.collection_name(3), Some("drums"));
+    });
+}
+
+#[gpui::test]
+fn queued_collection_delete_cannot_remove_the_new_occupant_of_a_sidebar_row(
+    cx: &mut TestAppContext,
+) {
+    cx.update(crate::editor::bind_editor_keys);
+    let dir = PreferencesTestDirectory::new();
+    let config = dir.0.join("browser.json");
+    let (handle, editor) =
+        place_icon_preferences_window(cx, &dir, &config, &dir.0.join("recent.json"));
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    settle_browser_window(&editor, &mut visual);
+    let open_delete = |visual: &mut VisualTestContext| {
+        let row = visual.debug_bounds("browser-collection-0").unwrap();
+        visual.simulate_mouse_down(row.center(), MouseButton::Right, Modifiers::default());
+        visual.simulate_mouse_up(row.center(), MouseButton::Right, Modifiers::default());
+        visual.simulate_keystrokes("up");
+        editor.read_with(visual, |view, _| {
+            let menu = view.context_menu.as_ref().unwrap();
+            assert_eq!(menu.items[menu.selected].label, "delete collection");
+        });
+    };
+    open_delete(&mut visual);
+    visual.update(|window, cx| {
+        editor.update(cx, |view, cx| {
+            assert!(view.reorder_browser_collection(0, 1, cx));
+        });
+        // The key reaches the painted popup before the sidebar redraws.
+        window.dispatch_keystroke(gpui::Keystroke::parse("enter").unwrap(), cx);
+    });
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(view.browser.layout.collection_name(0), Some("inspiration"));
+        assert_eq!(view.browser.layout.collection_name(1), Some("favorites"));
+    });
+    open_delete(&mut visual);
+    editor.update(&mut visual, |view, cx| {
+        assert!(view.reorder_browser_collection(0, 1, cx));
+        cx.notify();
+    });
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| assert!(view.context_menu.is_none()));
+    open_delete(&mut visual);
+    visual.simulate_keystrokes("enter");
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(view.browser.layout.collection_name(0), Some("inspiration"));
+        assert_eq!(view.browser.layout.collections.len(), 2);
     });
 }

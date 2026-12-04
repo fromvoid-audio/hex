@@ -247,6 +247,7 @@ impl EditorView {
                 .take(MAX_EDITABLE_COLLECTIONS)
             {
                 let color = item.color;
+                let menu_target = item.target(index);
                 let name = item.name.clone();
                 let enabled = item.enabled;
                 let swatch = div()
@@ -349,6 +350,7 @@ impl EditorView {
                     continue;
                 }
 
+                let rename_target = menu_target.clone();
                 collections = collections.child(
                     picker_row(false, !enabled)
                         .id(("browser-collection", index))
@@ -358,7 +360,7 @@ impl EditorView {
                             MouseButton::Right,
                             cx.listener(move |view, event: &MouseDownEvent, window, cx| {
                                 view.open_browser_collection_menu(
-                                    index,
+                                    &menu_target,
                                     event.position,
                                     window,
                                     cx,
@@ -390,7 +392,8 @@ impl EditorView {
                                         window.prevent_default();
                                         cx.stop_propagation();
                                         view.perform_browser_collection_action(
-                                            CollectionMenuAction::BeginRename { index },
+                                            &rename_target,
+                                            CollectionMenuAction::BeginRename,
                                             window,
                                             cx,
                                         );
@@ -481,6 +484,7 @@ impl EditorView {
         {
             let active = self.browser.section == BrowserSection::Collection(index);
             let color = item.color;
+            let menu_target = item.target(index);
             let name = item.name.clone();
             let icon = picker_icon(
                 div()
@@ -647,7 +651,12 @@ impl EditorView {
                     .on_mouse_down(
                         MouseButton::Right,
                         cx.listener(move |view, event: &MouseDownEvent, window, cx| {
-                            view.open_browser_collection_menu(index, event.position, window, cx);
+                            view.open_browser_collection_menu(
+                                &menu_target,
+                                event.position,
+                                window,
+                                cx,
+                            );
                             window.prevent_default();
                             cx.stop_propagation();
                         }),
