@@ -159,11 +159,12 @@ impl VerifiedAudioFile {
                 }
                 take /= 2;
             }
-            plan.render_verified_wav_window(
+            plan.render_verified_wav_window_with_cancel(
                 &mut reader,
                 cursor,
                 &mut frames[done..done + take],
                 &mut scratch,
+                &mut *cancelled,
             )?;
             done += take;
         }
