@@ -364,14 +364,17 @@ pub fn resolve_relative(
 ) -> Vec<(AssetId, PathBuf)> {
     let old: Vec<_> = chosen.expected_path.components().collect();
     let new: Vec<_> = new_path.components().collect();
-    let mut shared = old
-        .iter()
-        .rev()
-        .zip(new.iter().rev())
-        .take_while(|(a, b)| a == b)
-        .count();
-    // A renamed file keeps no trailing component; map from its parent folders.
-    shared = shared.max(1);
+    let shared = if chosen.expected_path == new_path {
+        // A restored folder maps to itself, rooted at the selected file's parent.
+        1
+    } else {
+        old.iter()
+            .rev()
+            .zip(new.iter().rev())
+            .take_while(|(a, b)| a == b)
+            .count()
+            .max(1) // A renamed file still maps from its parent.
+    };
     let (Some(old_len), Some(new_len)) =
         (old.len().checked_sub(shared), new.len().checked_sub(shared))
     else {
