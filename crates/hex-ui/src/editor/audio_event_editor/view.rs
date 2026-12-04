@@ -13,6 +13,25 @@ use std::borrow::Cow;
 
 const EVENT_RULER_HEIGHT: f32 = crate::editor::timeline_strip::RULER_HEIGHT;
 const EVENT_TOP: f32 = EVENT_RULER_HEIGHT + 1.0;
+const EVENT_BORDER_WIDTH: f32 = 1.0;
+const EVENT_GAIN_STRIP_HEIGHT: f32 = 4.0;
+const EVENT_GAIN_INNER_INSET: f32 = 7.0;
+const EVENT_GAIN_OUTER_INSET: f32 = EVENT_BORDER_WIDTH + EVENT_GAIN_INNER_INSET;
+const EVENT_GAIN_MIN_WIDTH: f32 = EVENT_GAIN_OUTER_INSET * 2.0 + 4.0;
+
+/// Single geometric source of truth shared by the painted top-edge gain strip
+/// and pointer hit-testing. Covers the 1 px top event border plus the 4 px
+/// inner gain strip between trim corners when the event is wide enough.
+pub(super) fn gain_strip_contains(local_y: f32, offset: f32, x_start: f32, x_end: f32) -> bool {
+    if !local_y.is_finite() || !offset.is_finite() || !x_start.is_finite() || !x_end.is_finite() {
+        return false;
+    }
+    let width = x_end - x_start;
+    width >= EVENT_GAIN_MIN_WIDTH
+        && (EVENT_TOP..EVENT_TOP + EVENT_BORDER_WIDTH + EVENT_GAIN_STRIP_HEIGHT).contains(&local_y)
+        && offset >= x_start + EVENT_GAIN_OUTER_INSET
+        && offset <= x_end - EVENT_GAIN_OUTER_INSET
+}
 
 struct RenderFrame<'a> {
     owner: (ClipId, u64),
