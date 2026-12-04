@@ -91,6 +91,25 @@ fn verified(dir: &Path, key: PlaybackKey) -> Option<(File, [u8; 32])> {
     (saved == expected).then_some((file, expected))
 }
 
+fn reserve_stage(
+    pool: &Mutex<ScratchPool>,
+    same_volume: bool,
+    size: u64,
+    available: impl FnOnce() -> io::Result<u64>,
+) -> io::Result<Option<UnwrittenBytes>> {
+    if same_volume {
+        return pool
+            .lock()
+            .map_err(|_| io::ErrorKind::Other)?
+            .reserve(size, available)
+            .map(Some);
+    }
+    if available()?.saturating_sub(8 * GIB) < size {
+        return Err(io::ErrorKind::StorageFull.into());
+    }
+    Ok(None)
+}
+
 impl PlaybackCache {
     pub fn reopen_local(
         dir: &Path,
@@ -163,7 +182,19 @@ impl PlaybackCache {
         &self,
         dir: &Path,
         cap: u64,
+        cancel: impl FnMut() -> bool,
+    ) -> io::Result<()> {
+        self.retain_with_reservation(dir, cap, cancel, |same_volume, size| {
+            reserve_stage(&SCRATCH, same_volume, size, || fs2::available_space(dir))
+        })
+    }
+
+    fn retain_with_reservation(
+        &self,
+        dir: &Path,
+        cap: u64,
         mut cancel: impl FnMut() -> bool,
+        reserve: impl FnOnce(bool, u64) -> io::Result<Option<UnwrittenBytes>>,
     ) -> io::Result<()> {
         let size = self
             .key
@@ -183,7 +214,8 @@ impl PlaybackCache {
             .create(true)
             .truncate(false)
             .open(dir.join("writer.lock"))?;
-        if !lock.metadata()?.is_file() {
+        let destination = lock.metadata()?;
+        if !destination.is_file() {
             return Err(io::ErrorKind::InvalidData.into());
         }
         lock.try_lock().map_err(io::Error::from)?;
@@ -245,9 +277,9 @@ impl PlaybackCache {
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}
             Err(e) => return Err(e),
         }
-        if fs2::available_space(dir)? < size + 8 * GIB {
-            return Err(io::ErrorKind::StorageFull.into());
-        }
+        // Both packed extents and private reopened snapshots live on the scratch volume.
+        let same_volume = destination.dev() == self.segment.file.metadata()?.dev();
+        let mut unwritten = reserve(same_volume, size)?;
         let mut stage = tempfile::NamedTempFile::new_in(dir)?
             .persist_noclobber(&pending)
             .map_err(|e| e.error)?;
@@ -262,6 +294,9 @@ impl PlaybackCache {
                 let take = (size - cursor).min(bytes.len() as u64) as usize;
                 original.read_exact_at(&mut bytes[..take], self.offset + cursor)?;
                 stage.write_all(&bytes[..take])?;
+                if let Some(claim) = &mut unwritten {
+                    claim.release(take as u64);
+                }
                 cursor += take as u64;
             }
             if cancel() {
@@ -285,6 +320,70 @@ impl PlaybackCache {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn same_volume_stage_and_writer_respect_each_others_outstanding_bytes() {
+        static PENDING: AtomicU64 = AtomicU64::new(0);
+        let pool = Mutex::new(ScratchPool::new(&PENDING));
+        let available = || Ok(8 * GIB + 32);
+        let dir = tempfile::tempdir().unwrap();
+        let key = PlaybackKey {
+            fingerprint: [93; 32],
+            frames: 2,
+            rate: 44_100,
+            conversion: 0,
+        };
+        let open = |frames| {
+            PlaybackWriter::with_scratch_space(PlaybackKey { frames, ..key }, &pool, available)
+        };
+        let mut writer = open(2).unwrap();
+        let samples = [[0.25, -0.5]; 2];
+        writer.append(&samples).unwrap();
+        let cache = writer.finish().unwrap();
+        let reserve = |same_volume: bool, size| {
+            assert!(same_volume);
+            reserve_stage(&pool, same_volume, size, available)
+        };
+        let unfinished = open(3).unwrap();
+        let refused = cache.retain_with_reservation(dir.path(), CAP, || false, reserve);
+        assert_eq!(refused.unwrap_err().kind(), io::ErrorKind::StorageFull);
+        assert!(!dir.path().join("writer.partial").exists());
+
+        // A different volume can still admit this copy against its own reading.
+        assert!(
+            reserve_stage(&pool, false, 16, available)
+                .unwrap()
+                .is_none()
+        );
+        assert!(matches!(
+            reserve_stage(&pool, false, 16, || Ok(8 * GIB + 15)),
+            Err(e) if e.kind() == io::ErrorKind::StorageFull
+        ));
+        drop(unfinished);
+        let cancelled = cache.retain_with_reservation(
+            dir.path(),
+            CAP,
+            || {
+                if dir.path().join("writer.partial").is_file() {
+                    assert!(open(3).is_none());
+                    return true;
+                }
+                false
+            },
+            reserve,
+        );
+        assert_eq!(cancelled.unwrap_err().kind(), io::ErrorKind::Interrupted);
+        assert!(!dir.path().join("writer.partial").exists());
+        assert!(open(4).is_some());
+        cache
+            .retain_with_reservation(dir.path(), CAP, || false, reserve)
+            .unwrap();
+        assert_eq!(PENDING.load(Relaxed), 0);
+        let reopened = PlaybackCache::reopen_local(dir.path(), key, || false).unwrap();
+        let mut out = [[0.; 2]; 2];
+        reopened.read(0, &mut out).unwrap();
+        assert_eq!(out, samples);
+    }
+
     #[test]
     fn cancellation_during_cache_directory_scan_stops_a_small_publication() {
         let dir = tempfile::tempdir().unwrap();
