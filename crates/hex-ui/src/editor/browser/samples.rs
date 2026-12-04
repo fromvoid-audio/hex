@@ -576,7 +576,7 @@ impl EditorView {
         if item.plugins.len() >= hex_preferences::MAX_COLLECTION_DEVICES {
             return Err("collection plugin limit reached");
         }
-        item.plugins.push(entry);
+        Arc::make_mut(&mut item.plugins).push(entry);
         self.sync_sidebar_preferences_and_save(cx);
         Ok(true)
     }
@@ -593,14 +593,14 @@ impl EditorView {
             return Err("collection not found");
         };
         if let Some(pos) = item.plugins.iter().position(|existing| existing == &entry) {
-            item.plugins.remove(pos);
+            Arc::make_mut(&mut item.plugins).remove(pos);
             self.sync_sidebar_preferences_and_save(cx);
             return Ok(true);
         }
         if item.plugins.len() >= hex_preferences::MAX_COLLECTION_DEVICES {
             return Err("collection plugin limit reached");
         }
-        item.plugins.push(entry);
+        Arc::make_mut(&mut item.plugins).push(entry);
         self.sync_sidebar_preferences_and_save(cx);
         Ok(true)
     }
@@ -678,7 +678,7 @@ impl EditorView {
                 color,
                 enabled: true,
                 devices: Vec::new(),
-                plugins: Vec::new(),
+                plugins: Arc::default(),
             });
         let index = self.browser.layout.collections.len() - 1;
         self.browser.samples.invalidate_visible();

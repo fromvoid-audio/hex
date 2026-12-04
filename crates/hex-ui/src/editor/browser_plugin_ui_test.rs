@@ -1230,6 +1230,43 @@ fn browser_vst3_sidebar_visibility_selects_real_source_and_preserves_search_hist
 }
 
 #[gpui::test]
+fn collection_plugin_results_follow_membership_query_and_catalog_changes(cx: &mut TestAppContext) {
+    let (handle, editor, _, directory, _) = browser_drag_fixture(cx);
+    let visual = &mut VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+    let first = directory.0.join("first.vst3");
+    let second = directory.0.join("second.vst3");
+    editor.update(visual, |view, cx| {
+        let mut both = original_plugin_catalog(first.clone());
+        both.entries
+            .extend(original_plugin_catalog(second.clone()).entries);
+        view.apply_plugin_catalog(both, cx);
+        view.select_browser_source(BrowserSection::Collection(0), cx);
+        view.add_plugin_to_collection(first.clone(), [1; 16], 0, cx)
+            .unwrap();
+        let initial = view.browser_visible_plugins(cx);
+        assert_eq!(initial.len(), 1);
+        assert_eq!(initial[0].module, first);
+        assert!(Arc::ptr_eq(&initial, &view.browser_visible_plugins(cx)));
+        view.toggle_plugin_collection(first.clone(), [1; 16], 0, cx)
+            .unwrap();
+        view.add_plugin_to_collection(second.clone(), [1; 16], 0, cx)
+            .unwrap();
+        let replaced = view.browser_visible_plugins(cx);
+        assert_eq!(replaced.len(), 1);
+        assert_eq!(replaced[0].module, second);
+        view.browser
+            .search
+            .update(cx, |input, cx| input.set_text("absent", cx));
+        assert!(view.browser_visible_plugins(cx).is_empty());
+        view.browser.search.update(cx, |input, cx| input.clear(cx));
+        assert_eq!(view.browser_visible_plugins(cx)[0].module, second);
+        view.apply_plugin_catalog(original_plugin_catalog(first), cx);
+        assert!(view.browser_visible_plugins(cx).is_empty());
+    });
+}
+
+#[gpui::test]
 fn collection_plugin_counts_follow_rescans_without_discarding_the_filtered_catalog(
     cx: &mut TestAppContext,
 ) {
@@ -1249,7 +1286,8 @@ fn collection_plugin_counts_follow_rescans_without_discarding_the_filtered_catal
                 module,
                 cid: [1; 16],
             })
-            .collect();
+            .collect::<Vec<_>>()
+            .into();
         let mut both = original_plugin_catalog(first.clone());
         both.entries
             .extend(original_plugin_catalog(second.clone()).entries);
