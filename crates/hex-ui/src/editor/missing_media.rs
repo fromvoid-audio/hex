@@ -388,18 +388,26 @@ impl EditorView {
             }) else {
                 return;
             };
-            let (path, fit, mapped) = cx
+            let worker_owner = Arc::clone(&owner);
+            let Some((path, fit, mapped)) = cx
                 .background_executor()
                 .spawn(async move {
+                    let cancelled = || worker_owner.load(Ordering::Relaxed);
+                    if cancelled() {
+                        return None;
+                    }
                     let fit = missing_media::check_candidate(&media, &path);
                     let mapped = if fit.usable() {
-                        missing_media::resolve_relative(&all, &resolved, &media, &path)
+                        missing_media::resolve_relative(&all, &resolved, &media, &path, cancelled)
                     } else {
                         Vec::new()
                     };
-                    (path, fit, mapped)
+                    Some((path, fit, mapped))
                 })
-                .await;
+                .await
+            else {
+                return;
+            };
             let _ = this.update(cx, |view, cx| {
                 let Some(panel) = view
                     .settings
