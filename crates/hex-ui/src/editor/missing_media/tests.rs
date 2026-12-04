@@ -149,10 +149,18 @@ fn capped_catalog_candidate_stays_available_for_explicit_selection() {
             truncated_candidates: [ids[0]].into_iter().collect(),
             ..Default::default()
         },
-        partial: false,
+        coverage: CatalogCoverage::Complete,
+        snapshot: Weak::new(),
     };
     assert_eq!(offer.counts(&rows), (0, 1));
-    assert_eq!(apply_search(&mut rows, &offer.outcome, !offer.partial), 0);
+    assert_eq!(
+        apply_search(
+            &mut rows,
+            &offer.outcome,
+            offer.coverage == CatalogCoverage::Complete
+        ),
+        0
+    );
     assert_eq!(
         rows[0].resolution,
         Resolution::Choices(vec!["/a/one.wav".into()])

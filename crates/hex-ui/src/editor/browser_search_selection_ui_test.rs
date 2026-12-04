@@ -668,6 +668,8 @@ fn catalog_startup_keeps_saved_tags_when_an_edit_arrives_before_load(cx: &mut Te
 
 #[gpui::test]
 fn catalog_snapshot_retains_the_worker_version_across_live_edits(cx: &mut TestAppContext) {
+    use crate::editor::browser::CatalogCoverage;
+
     let (handle, editor, _directory, samples) = toggle_fixture(cx);
     let sample = samples.join("loop.wav");
     let mut visual = VisualTestContext::from_window(handle, cx);
@@ -676,22 +678,22 @@ fn catalog_snapshot_retains_the_worker_version_across_live_edits(cx: &mut TestAp
     editor.update(&mut visual, |view, cx| view.refresh_sample_catalog(cx));
     visual.run_until_parked();
     editor.read_with(&visual, |view, _| {
-        let (after, scanning) = view.sample_catalog_snapshot();
-        assert!(!scanning && Arc::ptr_eq(&before, &after));
+        let (after, coverage) = view.sample_catalog_snapshot();
+        assert!(coverage == CatalogCoverage::Complete && Arc::ptr_eq(&before, &after));
     });
     let added = samples.join("new.wav");
     std::fs::copy(&sample, &added).unwrap();
     editor.update(&mut visual, |view, cx| view.refresh_sample_catalog(cx));
     visual.run_until_parked();
     editor.read_with(&visual, |view, _| {
-        let (after, scanning) = view.sample_catalog_snapshot();
-        assert!(!scanning && !Arc::ptr_eq(&before, &after));
+        let (after, coverage) = view.sample_catalog_snapshot();
+        assert!(coverage == CatalogCoverage::Complete && !Arc::ptr_eq(&before, &after));
         assert!(after.entries().iter().any(|entry| entry.path == added));
         assert!(before.entries().iter().all(|entry| entry.path != added));
     });
     editor.update(&mut visual, |view, cx| {
-        let (held, partial) = view.sample_catalog_snapshot();
-        assert!(!partial);
+        let (held, coverage) = view.sample_catalog_snapshot();
+        assert_eq!(coverage, CatalogCoverage::Complete);
         assert!(std::sync::Arc::ptr_eq(
             &held,
             &view.sample_catalog_snapshot().0

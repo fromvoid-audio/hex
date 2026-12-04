@@ -219,6 +219,7 @@ impl EditorView {
                         Arc::as_ptr(&view.browser.samples.catalog),
                     )
                 {
+                    view.browser.samples.scan_limited = scan.truncated;
                     view.browser.samples.missing_roots =
                         scan.missing_roots.iter().cloned().collect();
                     view.browser.samples.permission_denied_roots = scan.permission_denied_roots;
@@ -252,7 +253,7 @@ impl EditorView {
                 if std::mem::take(&mut view.browser.samples.pending) {
                     view.refresh_sample_catalog(cx);
                 }
-                view.refresh_partial_missing_media_offer(cx);
+                view.refresh_missing_media_offer(cx);
                 cx.notify();
             });
         })

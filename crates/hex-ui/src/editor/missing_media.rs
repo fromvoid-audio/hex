@@ -8,7 +8,7 @@
 //! or on request with the remaining files offline (their clips play silence),
 //! so relinks stay in memory until the user saves. File system work runs on the
 //! background executor; the panel only reads media and never changes it.
-use super::EditorView;
+use super::{EditorView, browser::CatalogCoverage};
 use crate::theme::{self, PaletteRole};
 use gpui::{Context, Div, PathPromptOptions, Stateful, div, prelude::*, px, rgb};
 use hex_session::{
@@ -22,7 +22,7 @@ use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
     sync::{
-        Arc,
+        Arc, Weak,
         atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::Duration,
@@ -71,8 +71,8 @@ enum Target {
 /// Candidates the sample catalog proposed, checked by the session matcher.
 pub(super) struct CatalogOffer {
     pub(super) outcome: SearchOutcome,
-    /// The catalog was still scanning, so the offer may be incomplete.
-    pub(super) partial: bool,
+    coverage: CatalogCoverage,
+    snapshot: Weak<hex_library::catalog::SampleCatalog>,
 }
 
 impl CatalogOffer {
@@ -84,7 +84,9 @@ impl CatalogOffer {
             .iter()
             .filter(|row| !matches!(row.resolution, Resolution::Found(..)))
         {
-            if !self.partial && self.outcome.unique_match(row.media.asset).is_some() {
+            if self.coverage == CatalogCoverage::Complete
+                && self.outcome.unique_match(row.media.asset).is_some()
+            {
                 unique += 1;
             } else if self.outcome.candidates.get(&row.media.asset).is_some_and(|found| {
                 found.iter().any(|(path, fit)| {
@@ -301,7 +303,8 @@ impl EditorView {
             .collect();
         let cancel = Arc::clone(&panel.catalog_lookup.cancel);
         let owner = Arc::clone(&cancel);
-        let (catalog, partial) = self.sample_catalog_snapshot();
+        let (catalog, coverage) = self.sample_catalog_snapshot();
+        let snapshot = Arc::downgrade(&catalog);
         let lookup = cx.background_executor().spawn(async move {
             let lists = missing
                 .iter()
@@ -325,8 +328,12 @@ impl EditorView {
                     && Arc::ptr_eq(&panel.catalog_lookup.cancel, &owner)
                     && outcome.stopped.is_none()
                 {
-                    panel.catalog = Some(CatalogOffer { outcome, partial });
-                    view.refresh_partial_missing_media_offer(cx);
+                    panel.catalog = Some(CatalogOffer {
+                        outcome,
+                        coverage,
+                        snapshot,
+                    });
+                    view.refresh_missing_media_offer(cx);
                     cx.notify();
                 }
             });
@@ -334,19 +341,21 @@ impl EditorView {
         .detach();
     }
 
-    /// The catalog scan and the initial offer may finish in either order. Once
-    /// both are ready, replace the partial offer using the settled snapshot.
-    pub(in crate::editor) fn refresh_partial_missing_media_offer(
-        &mut self,
-        cx: &mut Context<Self>,
-    ) {
-        if self
+    /// Either worker can finish first. Recheck when a settled scan changes
+    /// the catalog or its coverage, even if its list of visible paths is identical.
+    pub(in crate::editor) fn refresh_missing_media_offer(&mut self, cx: &mut Context<Self>) {
+        let Some(offer) = self
             .settings
             .missing_media
             .as_ref()
             .and_then(|panel| panel.catalog.as_ref())
-            .is_some_and(|offer| offer.partial)
-            && !self.sample_catalog_snapshot().1
+        else {
+            return;
+        };
+        let (catalog, coverage) = self.sample_catalog_snapshot();
+        if coverage != CatalogCoverage::Scanning
+            && (coverage != offer.coverage
+                || !std::ptr::eq(offer.snapshot.as_ptr(), Arc::as_ptr(&catalog)))
         {
             self.missing_media_catalog_lookup(cx);
         }
@@ -362,7 +371,11 @@ impl EditorView {
             return;
         };
         let (_, several) = offer.counts(&panel.rows);
-        let found = apply_search(&mut panel.rows, &offer.outcome, !offer.partial);
+        let found = apply_search(
+            &mut panel.rows,
+            &offer.outcome,
+            offer.coverage == CatalogCoverage::Complete,
+        );
         let mut note = format!("relinked {found} from the sample catalog");
         if several > 0 {
             note.push_str(&format!(" · {several} to choose"));
@@ -824,8 +837,10 @@ impl EditorView {
                 if several > 0 {
                     label = format!("relink all found ({unique}) · {several} to choose");
                 }
-                if offer.partial {
-                    label.push_str(" · catalog still scanning");
+                match offer.coverage {
+                    CatalogCoverage::Scanning => label.push_str(" · catalog still scanning"),
+                    CatalogCoverage::Limited => label.push_str(" · sample scan limit reached"),
+                    CatalogCoverage::Complete => {}
                 }
                 button("missing-media-relink-catalog", label)
                     .on_click(cx.listener(|view, _, _, cx| view.missing_media_relink_catalog(cx)))

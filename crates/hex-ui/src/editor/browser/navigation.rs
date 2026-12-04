@@ -456,15 +456,19 @@ impl EditorView {
         }
     }
 
-    /// Relink workers search the captured catalog version. During a scan,
-    /// its results may be incomplete.
+    /// Relink workers use the captured catalog and its scan coverage together.
     pub(in crate::editor) fn sample_catalog_snapshot(
         &self,
-    ) -> (Arc<hex_library::catalog::SampleCatalog>, bool) {
-        (
-            Arc::clone(&self.browser.samples.catalog),
-            self.browser.samples.history_loading(),
-        )
+    ) -> (Arc<hex_library::catalog::SampleCatalog>, CatalogCoverage) {
+        let samples = &self.browser.samples;
+        let coverage = if samples.history_loading() {
+            CatalogCoverage::Scanning
+        } else if samples.scan_limited {
+            CatalogCoverage::Limited
+        } else {
+            CatalogCoverage::Complete
+        };
+        (Arc::clone(&samples.catalog), coverage)
     }
 
     #[cfg(all(test, feature = "ui-test-support"))]
