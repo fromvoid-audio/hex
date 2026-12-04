@@ -298,24 +298,7 @@ impl Tree {
         node.queued = false;
         match result {
             Ok(mut listing) => {
-                let directories: Vec<_> = listing
-                    .entries
-                    .iter()
-                    .filter(|entry| {
-                        entry.kind == EntryKind::Directory
-                            && entry.path.parent() == Some(request.path.as_path())
-                    })
-                    .map(|entry| entry.path.clone())
-                    .collect();
-                self.nodes.retain(|path, _| {
-                    !path.starts_with(&request.path)
-                        || directories.iter().any(|child| path.starts_with(child))
-                });
-                self.expanded.retain(|path| {
-                    *path == request.path
-                        || !path.starts_with(&request.path)
-                        || directories.iter().any(|child| path.starts_with(child))
-                });
+                self.retire_missing_branches(&request.path, &listing.entries);
                 let used = self
                     .nodes
                     .values()
@@ -378,6 +361,40 @@ impl Tree {
             }
         }
         self.invalidate();
+    }
+
+    /// Reconcile only the immediate branches represented by cached descendants.
+    /// The folder listing can be much larger than the bounded expansion set.
+    fn retire_missing_branches(&mut self, parent: &Path, entries: &[LibraryEntry]) {
+        fn branch_name<'a>(parent: &Path, path: &'a Path) -> Option<&'a std::ffi::OsStr> {
+            path.strip_prefix(parent).ok()?.iter().next()
+        }
+        let mut missing: HashSet<_> = self
+            .nodes
+            .keys()
+            .chain(&self.expanded)
+            .filter_map(|path| branch_name(parent, path))
+            .collect();
+        if missing.is_empty() {
+            return;
+        }
+        for entry in entries {
+            if entry.kind == EntryKind::Directory
+                && entry.path.parent() == Some(parent)
+                && let Some(name) = entry.path.file_name()
+            {
+                missing.remove(name);
+                if missing.is_empty() {
+                    return;
+                }
+            }
+        }
+        // Release the borrows of the tree before retiring its missing branches.
+        let removed: HashSet<_> = missing.into_iter().map(ToOwned::to_owned).collect();
+        let keep =
+            |path: &Path| branch_name(parent, path).is_none_or(|name| !removed.contains(name));
+        self.nodes.retain(|path, _| keep(path));
+        self.expanded.retain(|path| keep(path));
     }
 
     pub(in crate::editor::browser) fn visible(
@@ -649,6 +666,65 @@ mod tests {
             )),
         );
         assert_eq!(tree.visible(base, "", Files::All)[1].name, "new.wav");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn refresh_prunes_only_descendants_of_missing_native_directory_names() {
+        use std::{ffi::OsString, os::unix::ffi::OsStringExt};
+        let root = PathBuf::from("/kits");
+        let keep = root.join(OsString::from_vec(b"bank-\xff".to_vec()));
+        let retire = root.join(OsString::from_vec(b"bank-\xfe".to_vec()));
+        assert_eq!(keep.to_string_lossy(), retire.to_string_lossy());
+        let sibling = PathBuf::from("/other");
+        let mut tree = Tree::default();
+        for (path, rows) in [
+            (
+                &root,
+                vec![
+                    entry(&keep, EntryKind::Directory),
+                    entry(&retire, EntryKind::Directory),
+                ],
+            ),
+            (
+                &keep,
+                vec![entry(keep.join("nested"), EntryKind::Directory)],
+            ),
+            (
+                &retire,
+                vec![entry(retire.join("nested"), EntryKind::Directory)],
+            ),
+            (&keep.join("nested"), vec![]),
+            (&retire.join("nested"), vec![]),
+            (&sibling, vec![]),
+        ] {
+            tree.open(path.clone(), true);
+            let request = tree.next().unwrap();
+            tree.complete(request, Ok(listing(path, rows)));
+        }
+        tree.refresh();
+        let request = tree.next().unwrap();
+        assert_eq!(request.path, root);
+        tree.complete(
+            request,
+            Ok(listing(
+                &root,
+                vec![
+                    entry(&keep, EntryKind::Directory),
+                    entry(&retire, EntryKind::WaveAudio),
+                    entry(
+                        sibling.join(retire.file_name().unwrap()),
+                        EntryKind::Directory,
+                    ),
+                ],
+            )),
+        );
+        for path in [&keep, &keep.join("nested"), &sibling] {
+            assert!(tree.nodes.contains_key(path) && tree.expanded.contains(path));
+        }
+        for path in [&retire, &retire.join("nested")] {
+            assert!(!tree.nodes.contains_key(path) && !tree.expanded.contains(path));
+        }
     }
 
     #[test]
