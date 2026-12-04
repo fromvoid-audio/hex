@@ -312,6 +312,10 @@ impl EditorView {
         let Some(gesture) = self.device_panel.gesture.next_request() else {
             return false;
         };
+        if self.holds_stopped_vst3_requests() && gesture.phase() == GesturePhase::Begin {
+            self.wake_poll();
+            return false;
+        }
         match self.service.submit(Request::device_gesture(gesture)) {
             Ok(()) => {
                 self.stage_capture_gesture(&gesture);

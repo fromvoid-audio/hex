@@ -1156,6 +1156,7 @@ fn stalled_event_channel_returns_within_bound_coalesces_and_flushes_on_drain() {
             open_complete: false,
             project_replaced: false,
             stopped_playback_restore_complete: false,
+            stopped_playback_restore_cancelled: false,
             created: None,
             duplicate_complete: false,
             restore_complete: None,

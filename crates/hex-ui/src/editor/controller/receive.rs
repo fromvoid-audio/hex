@@ -176,8 +176,8 @@ impl EditorView {
             self.audio_pub.deferred_metadata_seek = None;
             self.audio_pub.audio_admission.reset_audio();
         }
-        if event.stopped_playback_restore_complete
-            && event.error.is_some()
+        if (event.stopped_playback_restore_cancelled
+            || (event.stopped_playback_restore_complete && event.error.is_some()))
             && event.playback.is_none()
         {
             self.audio_pub.stopped_playback_restore = None;

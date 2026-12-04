@@ -504,3 +504,218 @@ fn solo_and_mute_report_their_own_resident_transition_phases() {
         assert!(!details.contains("section_prepare_us="));
     }
 }
+
+struct PendingStoppedRestoreSink {
+    inner: OfflineSink,
+    ready: Arc<AtomicBool>,
+    cancelled: Arc<AtomicUsize>,
+}
+
+impl WorkerAudioSink for PendingStoppedRestoreSink {
+    fn resident_publication_enabled(&self) -> bool {
+        true
+    }
+    fn resident_admission(&self) -> [DeviceResourceAdmission<'_>; 3] {
+        self.inner.resident_admission()
+    }
+    fn native_sampler_hold(&self) -> NativeSamplerReservationHold {
+        self.inner.native_sampler_hold()
+    }
+    fn initialize(&mut self, _: &AtomicBool) -> Result<u32, String> {
+        Ok(48_000)
+    }
+    fn canonical_changed(&mut self, s: Arc<CanonicalAudioSourceSnapshot>) {
+        self.inner.canonical_changed(s);
+    }
+    fn poll(&mut self) {
+        self.inner.poll();
+    }
+    fn close(&mut self) {
+        self.inner.close();
+    }
+    fn prepare_stopped_playback_restore(
+        &mut self,
+        _: hex_engine::AudioSourceContext,
+    ) -> Result<Option<bool>, String> {
+        Ok(Some(self.ready.load(Ordering::Acquire)))
+    }
+    fn stopped_playback_restore_ready(&self) -> bool {
+        self.ready.load(Ordering::Acquire)
+    }
+    fn cancel_stopped_playback_restore(&mut self) {
+        self.cancelled.fetch_add(1, Ordering::AcqRel);
+    }
+    #[allow(clippy::too_many_arguments, clippy::result_large_err)]
+    fn publish_resident(
+        &mut self,
+        playback: Playback,
+        resources: Option<&PreparedDeviceResources>,
+        observation: Arc<hex_engine::PreparedPlaybackObservation>,
+        metadata: ResidentPublicationMetadata,
+        policy: ResidentPublicationPolicy,
+        limit: usize,
+        admit: &mut dyn FnMut(&[DeviceResourceAdmission<'_>]) -> Result<(), String>,
+    ) -> Result<ResidentPublicationAcceptance, ResidentPublicationRefusal> {
+        self.inner.publish_resident(
+            playback,
+            resources,
+            observation,
+            metadata,
+            policy,
+            limit,
+            admit,
+        )
+    }
+}
+
+fn pending_stopped_restore_service(sink: PendingStoppedRestoreSink) -> Service {
+    let retained = hex_engine::MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES * 2;
+    Service::with_audio_sink_and_native_reservation(
+        16,
+        2_000_000,
+        None,
+        Box::new(sink),
+        crate::ResidentNativeReservation {
+            storage: hex_engine::AudioStorageLedgerReservation {
+                data_rows: 512,
+                handle_rows: 128,
+                root_rows: 128,
+                max_retained_bytes: retained,
+                max_construction_peak_bytes: retained
+                    + hex_engine::MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES,
+            },
+            max_scan_frames: 2_000_000,
+        },
+    )
+    .unwrap()
+}
+
+#[test]
+fn pending_stopped_restore_refuses_gesture_begin_and_finishes_cleanly() {
+    let observed = Arc::new(Observed::default());
+    let ready = Arc::new(AtomicBool::new(false));
+    let cancelled = Arc::new(AtomicUsize::new(0));
+    let sink = PendingStoppedRestoreSink {
+        inner: OfflineSink {
+            observed: Arc::clone(&observed),
+            pending: None,
+        },
+        ready: Arc::clone(&ready),
+        cancelled: Arc::clone(&cancelled),
+    };
+    let service = pending_stopped_restore_service(sink);
+    let receive = || {
+        service
+            .events
+            .recv_timeout(crate::test_wait::HANG_BOUND)
+            .expect("worker event")
+    };
+    let initial = receive();
+    assert!(initial.error.is_none(), "{:?}", initial.error);
+    service
+        .submit(Request::Edit(Command::AddTrack {
+            name: "track".into(),
+        }))
+        .unwrap();
+    let added = receive();
+    assert!(added.error.is_none(), "{:?}", added.error);
+    let track = added.state.project.tracks()[0].id();
+
+    service.submit(Request::RestoreStoppedPlayback).unwrap();
+    let pending = receive();
+    assert!(pending.error.is_none());
+    assert!(!pending.stopped_playback_restore_complete);
+    assert!(!pending.stopped_playback_restore_cancelled);
+
+    let key = crate::device_gesture::GestureKey {
+        generation: 0,
+        token: 1,
+    };
+    service
+        .submit(Request::device_gesture(
+            crate::device_gesture::GestureRequest::Begin {
+                key,
+                target: crate::device_gesture::GestureTarget::TrackGain { track },
+            },
+        ))
+        .unwrap();
+    let refused_device = receive();
+    assert!(!refused_device.stopped_playback_restore_complete);
+    assert!(!refused_device.stopped_playback_restore_cancelled);
+    assert_eq!(cancelled.load(Ordering::Acquire), 0);
+    let ack = refused_device.gesture_ack.expect("gesture ack");
+    assert!(!ack.accepted);
+    assert_eq!(ack.reason.as_deref(), Some("restoring stopped playback"));
+
+    let tuning_key = crate::tuning_gesture::TuningGestureKey {
+        generation: 0,
+        token: 1,
+    };
+    service
+        .submit(Request::TuningGesture(
+            crate::tuning_gesture::TuningGestureRequest::Begin { key: tuning_key },
+        ))
+        .unwrap();
+    let refused_tuning = receive();
+    assert!(!refused_tuning.stopped_playback_restore_complete);
+    assert!(!refused_tuning.stopped_playback_restore_cancelled);
+    assert_eq!(cancelled.load(Ordering::Acquire), 0);
+    let tuning_ack = refused_tuning.tuning_gesture_ack.expect("tuning ack");
+    assert!(!tuning_ack.accepted);
+    assert_eq!(
+        tuning_ack.reason.as_deref(),
+        Some("restoring stopped playback")
+    );
+
+    ready.store(true, Ordering::Release);
+    let restored = receive();
+    assert!(restored.error.is_none(), "{:?}", restored.error);
+    assert!(restored.stopped_playback_restore_complete);
+    assert!(!restored.stopped_playback_restore_cancelled);
+    assert_eq!(cancelled.load(Ordering::Acquire), 0);
+    let publications = observed.publications.lock().unwrap();
+    assert!(publications.last().is_some_and(|(m, _)| m.stopped_restore));
+}
+
+#[test]
+fn cancelled_pending_stopped_restore_reports_cancellation_without_error() {
+    let observed = Arc::new(Observed::default());
+    let ready = Arc::new(AtomicBool::new(false));
+    let cancelled = Arc::new(AtomicUsize::new(0));
+    let sink = PendingStoppedRestoreSink {
+        inner: OfflineSink {
+            observed: Arc::clone(&observed),
+            pending: None,
+        },
+        ready,
+        cancelled: Arc::clone(&cancelled),
+    };
+    let service = pending_stopped_restore_service(sink);
+    let receive = || {
+        service
+            .events
+            .recv_timeout(crate::test_wait::HANG_BOUND)
+            .expect("worker event")
+    };
+    let initial = receive();
+    assert!(initial.error.is_none(), "{:?}", initial.error);
+
+    service.submit(Request::RestoreStoppedPlayback).unwrap();
+    let pending = receive();
+    assert!(pending.error.is_none());
+    assert!(!pending.stopped_playback_restore_complete);
+    assert!(!pending.stopped_playback_restore_cancelled);
+
+    // An intervening canonical edit changes the revision and cancels the
+    // pending stopped restore without emitting a restore publication.
+    service
+        .submit(Request::Edit(Command::AddTrack {
+            name: "extra".into(),
+        }))
+        .unwrap();
+    let edited = receive();
+    assert!(edited.error.is_none(), "{:?}", edited.error);
+    assert!(edited.stopped_playback_restore_complete);
+    assert!(edited.stopped_playback_restore_cancelled);
+    assert_eq!(cancelled.load(Ordering::Acquire), 1);
+}

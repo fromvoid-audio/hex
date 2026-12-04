@@ -62,6 +62,7 @@ fn event(project: Arc<Project>, revision: u64, replaced: bool) -> Event {
         open_complete: replaced,
         project_replaced: replaced,
         stopped_playback_restore_complete: false,
+        stopped_playback_restore_cancelled: false,
         created: None,
         duplicate_complete: false,
         restore_complete: None,
@@ -658,6 +659,43 @@ fn stopped_restore_installs_fresh_without_replacing_project_or_losing_policy_to_
                     .unwrap()
                     .install_fresh_runtime
             );
+        })
+        .unwrap();
+}
+
+#[gpui::test]
+fn cancelled_stopped_playback_restore_event_clears_ui_restore_gate(cx: &mut TestAppContext) {
+    let window = cx.add_window(|window, cx| {
+        let service = Service::new(48_000, 8, 8_000_000).unwrap();
+        EditorView::new(window, cx, service, Err("offline test".into()))
+    });
+    window
+        .update(cx, |view, _, _| {
+            let project = Arc::new(Project::new(48_000).unwrap());
+            view.receive(event(Arc::clone(&project), 2, false));
+            view.audio_pub.stopped_playback_restore =
+                Some(super::super::audio_admission::StoppedPlaybackRestore::Preparing);
+
+            // Normal resident restore completion (no playback payload, no error,
+            // not cancelled) keeps the gate armed until the audio publication
+            // event and callback ACK arrive.
+            let mut resident_complete = event(Arc::clone(&project), 2, false);
+            resident_complete.playback = None;
+            resident_complete.stopped_playback_restore_complete = true;
+            view.receive(resident_complete);
+            assert_eq!(
+                view.audio_pub.stopped_playback_restore,
+                Some(super::super::audio_admission::StoppedPlaybackRestore::Preparing)
+            );
+
+            // Worker-side cancellation without an error must retire the gate so
+            // playback and editing cannot deadlock waiting for a restore graph.
+            let mut cancelled = event(project, 3, false);
+            cancelled.playback = None;
+            cancelled.stopped_playback_restore_complete = true;
+            cancelled.stopped_playback_restore_cancelled = true;
+            view.receive(cancelled);
+            assert!(view.audio_pub.stopped_playback_restore.is_none());
         })
         .unwrap();
 }
