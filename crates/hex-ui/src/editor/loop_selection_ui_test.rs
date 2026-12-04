@@ -955,10 +955,7 @@ fn loop_review_retained_editor_focus_does_not_edit_during_browser_or_device_drag
     cx: &mut TestAppContext,
 ) {
     use super::drag::{BrowserAudioDrag, NativeDeviceDrag, NativeDeviceDragSource};
-    use std::{
-        cell::{Cell, RefCell},
-        rc::Rc,
-    };
+    use std::{cell::Cell, rc::Rc};
     for native in [false, true] {
         let (handle, editor, audio, _, _files) = fixture(cx);
         let mut visual = VisualTestContext::from_window(handle, cx);
@@ -1004,8 +1001,7 @@ fn loop_review_retained_editor_focus_does_not_edit_during_browser_or_device_drag
                     snap_grid: v.snap_grid,
                     snap_modifier: Rc::new(Cell::new(false)),
                     copy_modifier: Rc::new(Cell::new(false)),
-                    metadata: Rc::new(RefCell::new(None)),
-                    metadata_error: Rc::new(RefCell::new(None)),
+                    waveform_slot: Default::default(),
                     preview: Rc::new(Cell::new(None)),
                     destination: Rc::new(Cell::new(None)),
                     insertion_line_y: Rc::new(Cell::new(None)),

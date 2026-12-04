@@ -35,7 +35,7 @@ fn fixture(
             .preview_selected
             .as_ref()
             .expect("actual sample selection prepared metadata");
-        assert!(view.browser.preview_cache[key].metadata.borrow().is_some());
+        assert!(view.browser.preview_cache[key].metadata().is_some());
         assert!(!view.browser.auto_audition);
     });
     (handle, editor, directory)
@@ -88,7 +88,7 @@ fn browser_tag_editor_stationary_rail_and_full_height_outward_column(cx: &mut Te
                 let key = view.browser.preview_selected.as_ref().unwrap().clone();
                 (
                     key.clone(),
-                    Rc::clone(&view.browser.preview_cache[&key].metadata),
+                    view.browser.preview_cache[&key].clone(),
                     view.browser.preview_preparations,
                 )
             });
@@ -150,11 +150,8 @@ fn browser_tag_editor_stationary_rail_and_full_height_outward_column(cx: &mut Te
                     view.browser.preview_preparations, preparations,
                     "tag toggles must not reprepare sample metadata"
                 );
-                assert!(Rc::ptr_eq(
-                    &metadata,
-                    &view.browser.preview_cache[&key].metadata
-                ));
-                assert!(metadata.borrow().is_some());
+                assert!(metadata.same_slot(&view.browser.preview_cache[&key]));
+                assert!(metadata.metadata().is_some());
                 assert!(
                     view.pending_requests.is_empty()
                         && view.audio_pub.pending_audio_commands.is_empty()

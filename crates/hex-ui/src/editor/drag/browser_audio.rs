@@ -5,10 +5,11 @@ use super::payloads::{
     BrowserAudioDrag, BrowserDropCandidate, BrowserDropDestination, browser_candidate,
     browser_start,
 };
+use crate::editor::browser::PreviewSlot;
 use crate::editor::{EditorMode, EditorView};
 use gpui::{Context, Window};
-use hex_session::service::{AudioPreview, Request};
-use std::cell::{Cell, RefCell};
+use hex_session::service::Request;
+use std::cell::Cell;
 use std::rc::Rc;
 
 impl EditorView {
@@ -17,8 +18,7 @@ impl EditorView {
         path: std::path::PathBuf,
         label: String,
         browser_generation: Option<u64>,
-        metadata: Rc<RefCell<Option<Rc<AudioPreview>>>>,
-        metadata_error: Rc<RefCell<Option<String>>>,
+        waveform_slot: PreviewSlot,
     ) -> Option<BrowserAudioDrag> {
         let state = self.state.as_ref()?;
         let viewport = self.visible_viewport(state.timeline_frames);
@@ -36,8 +36,7 @@ impl EditorView {
             snap_grid: self.snap_grid,
             snap_modifier: Rc::new(Cell::new(false)),
             copy_modifier: Rc::new(Cell::new(false)),
-            metadata,
-            metadata_error,
+            waveform_slot,
             preview: Rc::new(Cell::new(None)),
             destination: Rc::new(Cell::new(None)),
             insertion_line_y: Rc::new(Cell::new(None)),
@@ -162,9 +161,8 @@ impl EditorView {
                 }));
             drag.insertion_line_y.set(None);
             let preview = drag
-                .metadata
-                .borrow()
-                .clone()
+                .waveform_slot
+                .metadata()
                 .filter(|metadata| metadata.sample_rate == state.project.sample_rate())
                 .and_then(|metadata| {
                     browser_candidate(BrowserDropCandidate {
@@ -251,17 +249,21 @@ impl EditorView {
             cx.notify();
             return;
         };
-        let metadata_valid = drag.metadata.borrow().as_ref().is_none_or(|metadata| {
-            metadata.sample_rate == drag.sample_rate
-                && match destination {
-                    BrowserDropDestination::ExistingTrack { .. } => preview.is_some(),
-                    BrowserDropDestination::NewTrack { start, .. } => {
-                        metadata.playback_frames > 0
-                            && start.checked_add(metadata.playback_frames).is_some()
+        let metadata_valid = drag
+            .waveform_slot
+            .metadata()
+            .as_ref()
+            .is_none_or(|metadata| {
+                metadata.sample_rate == drag.sample_rate
+                    && match destination {
+                        BrowserDropDestination::ExistingTrack { .. } => preview.is_some(),
+                        BrowserDropDestination::NewTrack { start, .. } => {
+                            metadata.playback_frames > 0
+                                && start.checked_add(metadata.playback_frames).is_some()
+                        }
+                        BrowserDropDestination::Console(_) => false,
                     }
-                    BrowserDropDestination::Console(_) => false,
-                }
-        });
+            });
         if !metadata_valid {
             self.clear_browser_audio_drag(drag);
             self.error = Some("audio drop canceled · preview duration is invalid".into());

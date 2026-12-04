@@ -743,7 +743,6 @@ fn queued_hover_waveform_reaches_the_drag_started_from_the_painted_row(cx: &mut 
                 "target.wav".into(),
                 Some(view.browser.scan_generation()),
                 Default::default(),
-                Default::default(),
             )
             .unwrap();
         let started = view.browser.preview_preparations;
@@ -770,8 +769,8 @@ fn queued_hover_waveform_reaches_the_drag_started_from_the_painted_row(cx: &mut 
     });
     visual.run_until_parked();
     assert_eq!(
-        drag.metadata
-            .borrow()
+        drag.waveform_slot
+            .metadata()
             .as_ref()
             .map(|preview| preview.playback_frames),
         Some(48)
@@ -798,11 +797,10 @@ fn refreshing_a_replaced_sample_updates_waveform_errors_and_frame_counts(cx: &mu
         editor.read_with(visual, |view, _| {
             let slot = &view.browser.preview_cache[&key];
             (
-                slot.metadata
-                    .borrow()
+                slot.metadata()
                     .as_ref()
                     .map(|preview| preview.playback_frames),
-                slot.error.borrow().is_some(),
+                slot.is_unavailable(),
             )
         })
     };
@@ -839,12 +837,12 @@ fn returning_to_a_cancelled_hover_delivers_the_latest_sample_waveform(cx: &mut T
     visual.run_until_parked();
     assert_eq!(
         latest
-            .borrow()
+            .metadata()
             .as_ref()
             .map(|preview| preview.playback_frames),
         Some(32)
     );
-    assert!(displaced.borrow().is_none());
+    assert!(displaced.metadata().is_none());
     editor.read_with(&visual, |view, _| {
         assert_eq!(view.browser.preview_preparations - started, 2);
     });
@@ -888,7 +886,7 @@ fn refresh_retires_old_selected_and_queued_waveform_requests(cx: &mut TestAppCon
         queued
     });
     visual.run_until_parked();
-    assert!(displaced.borrow().is_none());
+    assert!(displaced.metadata().is_none());
 }
 
 #[gpui::test]
@@ -916,7 +914,6 @@ fn refresh_preserves_only_the_held_drags_waveform_cells(cx: &mut TestAppContext)
                     "target.wav".into(),
                     Some(view.browser.scan_generation()),
                     Default::default(),
-                    Default::default(),
                 )
                 .unwrap();
             view.begin_browser_audio_drag(&drag);
@@ -931,12 +928,19 @@ fn refresh_preserves_only_the_held_drags_waveform_cells(cx: &mut TestAppContext)
             } else {
                 view.browser.preview_in_flight.as_ref().unwrap()
             };
-            assert!(Rc::ptr_eq(&held.slot.metadata, &drag.metadata));
+            assert!(held.slot.same_slot(&drag.waveform_slot));
             assert!(!held.cancel.load(Ordering::Relaxed));
             drag
         });
         visual.run_until_parked();
-        assert_eq!(drag.metadata.borrow().as_ref().unwrap().playback_frames, 48);
+        assert_eq!(
+            drag.waveform_slot
+                .metadata()
+                .as_ref()
+                .unwrap()
+                .playback_frames,
+            48
+        );
     }
 }
 

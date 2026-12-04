@@ -332,9 +332,8 @@ impl EditorView {
                     .and_then(|drop| drop.metadata.clone())
                     .or_else(|| {
                         self.displayed_browser_audio_drag()?
-                            .metadata
-                            .borrow()
-                            .clone()
+                            .waveform_slot
+                            .metadata()
                     })
                     .filter(|metadata| metadata.sample_rate == state.project.sample_rate())
                     .map(|metadata| std::sync::Arc::clone(&metadata.waveform))

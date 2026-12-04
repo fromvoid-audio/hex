@@ -114,9 +114,41 @@ struct PreviewRequest {
 }
 
 #[derive(Clone, Default)]
-struct PreviewSlot {
-    metadata: Rc<RefCell<Option<Rc<AudioPreview>>>>,
-    error: Rc<RefCell<Option<String>>>,
+pub(in crate::editor) struct PreviewSlot(Rc<RefCell<WaveformResult>>);
+
+#[derive(Default)]
+enum WaveformResult {
+    #[default]
+    Pending,
+    Ready(Rc<AudioPreview>),
+    Unavailable,
+}
+
+impl PreviewSlot {
+    pub(in crate::editor) fn ready(preview: AudioPreview) -> Self {
+        Self(Rc::new(RefCell::new(WaveformResult::Ready(Rc::new(
+            preview,
+        )))))
+    }
+
+    pub(in crate::editor) fn metadata(&self) -> Option<Rc<AudioPreview>> {
+        match &*self.0.borrow() {
+            WaveformResult::Ready(preview) => Some(Rc::clone(preview)),
+            _ => None,
+        }
+    }
+
+    fn is_pending(&self) -> bool {
+        matches!(*self.0.borrow(), WaveformResult::Pending)
+    }
+
+    fn is_unavailable(&self) -> bool {
+        matches!(*self.0.borrow(), WaveformResult::Unavailable)
+    }
+
+    fn same_slot(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
 }
 
 pub(super) fn preferences_path_for_home(home: Option<&std::path::Path>) -> Option<PathBuf> {
@@ -517,19 +549,18 @@ fn browser_audio_drag_ghost(
         grid,
         waveform_visual,
     } = decor;
-    let metadata = payload.metadata.borrow().clone();
-    let status = metadata.as_ref().map_or_else(
-        || {
-            payload.metadata_error.borrow().clone().map_or_else(
-                || "preparing waveform…".to_owned(),
-                |_| "preview unavailable".to_owned(),
-            )
-        },
-        |metadata| {
-            let seconds = metadata.playback_frames as f64 / f64::from(metadata.sample_rate);
-            format!("{seconds:.2} s · {} frames", metadata.playback_frames)
-        },
-    );
+    let metadata = payload.waveform_slot.metadata();
+    let status = if let Some(metadata) = &metadata {
+        let seconds = metadata.playback_frames as f64 / f64::from(metadata.sample_rate);
+        std::borrow::Cow::Owned(format!(
+            "{seconds:.2} s · {} frames",
+            metadata.playback_frames
+        ))
+    } else if payload.waveform_slot.is_unavailable() {
+        std::borrow::Cow::Borrowed("preview unavailable")
+    } else {
+        std::borrow::Cow::Borrowed("preparing waveform…")
+    };
     let stroke = 1.0 / scale.max(1.0);
     let fill = theme::color(theme::PaletteRole::ClipFill);
     let width = width.max(3.0);

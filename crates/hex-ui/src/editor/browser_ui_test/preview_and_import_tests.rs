@@ -706,9 +706,8 @@ fn browser_sample_drop_below_last_track_appends_with_line_and_locked_ghost(
             .as_ref()
             .expect("active drag");
         let metadata = drag
-            .metadata
-            .borrow()
-            .clone()
+            .waveform_slot
+            .metadata()
             .expect("prepared sample duration");
         let viewport = view.visible_viewport(384_000);
         let timeline_width = body.size.width - px(view.track_header_width());
@@ -1122,8 +1121,7 @@ fn browser_audio_drag_rejects_changed_snap_or_viewport(cx: &mut TestAppContext) 
             snap_grid: view.snap_grid,
             snap_modifier: Rc::new(std::cell::Cell::new(false)),
             copy_modifier: Rc::new(std::cell::Cell::new(false)),
-            metadata: Rc::new(RefCell::new(None)),
-            metadata_error: Rc::new(RefCell::new(None)),
+            waveform_slot: Default::default(),
             preview: Rc::new(std::cell::Cell::new(None)),
             destination: Rc::new(std::cell::Cell::new(None)),
             insertion_line_y: Rc::new(std::cell::Cell::new(None)),
@@ -1207,7 +1205,7 @@ fn clip_and_sample_drags_clear_unavailable_targets_and_recover_from_invalid_poin
             snap_grid: view.snap_grid,
             snap_modifier: Rc::new(Cell::new(false)),
             copy_modifier: Rc::new(Cell::new(false)),
-            metadata: Rc::new(RefCell::new(Some(Rc::new(AudioPreview {
+            waveform_slot: crate::editor::browser::PreviewSlot::ready(AudioPreview {
                 playback_frames: 480,
                 sample_rate: current.project.sample_rate(),
                 waveform: Arc::new(
@@ -1223,8 +1221,7 @@ fn clip_and_sample_drags_clear_unavailable_targets_and_recover_from_invalid_poin
                     )
                     .expect("sample waveform"),
                 ),
-            })))),
-            metadata_error: Rc::new(RefCell::new(None)),
+            }),
             preview: Rc::new(Cell::new(None)),
             destination: Rc::new(Cell::new(None)),
             insertion_line_y: Rc::new(Cell::new(None)),

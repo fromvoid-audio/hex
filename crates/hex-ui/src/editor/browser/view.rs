@@ -21,8 +21,8 @@ impl EditorView {
                 return None;
             }
             let Some(end) = payload
-                .metadata
-                .borrow()
+                .waveform_slot
+                .metadata()
                 .as_ref()
                 .filter(|metadata| metadata.sample_rate == state.project.sample_rate())
                 .and_then(|metadata| start.checked_add(metadata.playback_frames))
@@ -99,8 +99,8 @@ impl EditorView {
                         visible_end,
                     )),
                     waveform_visual: payload
-                        .metadata
-                        .borrow()
+                        .waveform_slot
+                        .metadata()
                         .as_ref()
                         .filter(|metadata| metadata.sample_rate == state.project.sample_rate())
                         .map(|metadata| {
@@ -905,21 +905,22 @@ impl EditorView {
             }
             let asset = state.project.asset(row.asset)?;
             // The list was built with importable_assets on this exact immutable project.
-            let metadata = Rc::new(RefCell::new(state.waveforms.get(&row.asset).map(
-                |waveform| {
-                    Rc::new(AudioPreview {
+            let slot = state
+                .waveforms
+                .get(&row.asset)
+                .map(|waveform| {
+                    PreviewSlot::ready(AudioPreview {
                         playback_frames: asset.playback_frames(),
                         sample_rate: state.project.sample_rate(),
                         waveform: waveform.clone(),
                     })
-                },
-            )));
+                })
+                .unwrap_or_default();
             let mut payload = self.audio_file_drag_payload(
                 asset.path().to_path_buf(),
                 row.name.clone(),
                 None,
-                metadata,
-                Default::default(),
+                slot,
             )?;
             payload.project_asset = Some(row.asset);
             Some(payload)
@@ -992,8 +993,7 @@ impl EditorView {
                     path.clone(),
                     name.clone(),
                     Some(self.browser.scan_generation()),
-                    slot.metadata,
-                    slot.error,
+                    slot,
                 )
             })
         } else {
