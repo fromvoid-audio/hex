@@ -329,16 +329,22 @@ impl Tree {
                     .flat_map(|listing| &listing.entries)
                     .map(|entry| entry.path.as_os_str().as_encoded_bytes().len())
                     .sum::<usize>();
-                let mut bytes = used_bytes;
+                let mut remaining_bytes = MAX_PATH_BYTES.saturating_sub(used_bytes);
+                let mut remaining_rows = MAX_ENTRIES.saturating_sub(used);
                 let before = listing.entries.len();
                 listing.entries.retain(|entry| {
                     let length = entry.path.as_os_str().as_encoded_bytes().len();
-                    bytes = bytes.saturating_add(length);
-                    entry.path.parent() == Some(request.path.as_path())
-                        && length <= 16_384
-                        && bytes <= MAX_PATH_BYTES
+                    if remaining_rows == 0
+                        || length > 16_384
+                        || length > remaining_bytes
+                        || entry.path.parent() != Some(request.path.as_path())
+                    {
+                        return false;
+                    }
+                    remaining_bytes -= length;
+                    remaining_rows -= 1;
+                    true
                 });
-                listing.entries.truncate(MAX_ENTRIES.saturating_sub(used));
                 listing.truncated |= listing.entries.len() != before;
                 if listing.truncated {
                     self.status =
@@ -530,6 +536,69 @@ mod tests {
             entries,
             truncated: false,
         }
+    }
+
+    #[test]
+    fn a_rejected_folder_row_leaves_room_for_a_shorter_sample() {
+        let mut tree = Tree::default();
+        // 4,100 ordinary paths occupy all but 32 bytes of the 4 MiB tree.
+        // Each supplied listing fits the folder scanner's 2,048-entry limit.
+        for (bank, count, width) in [
+            ("left", 2_048, 1_023),
+            ("right", 2_048, 1_023),
+            ("other", 4, 1_016),
+        ] {
+            let mut folder = PathBuf::from("/kits").join(bank);
+            for _ in 0..4 {
+                folder.push("a".repeat(200));
+            }
+            let pad = "s"
+                .repeat(width - folder.as_os_str().as_encoded_bytes().len() - 1 - "0000.wav".len());
+            let rows = (0..count)
+                .map(|i| {
+                    entry(
+                        folder.join(format!("{pad}{i:04}.wav")),
+                        EntryKind::WaveAudio,
+                    )
+                })
+                .collect();
+            tree.open(folder.clone(), true);
+            let request = tree.next().unwrap();
+            tree.complete(request, Ok(listing(&folder, rows)));
+            assert!(!tree.nodes[&folder].listing.as_ref().unwrap().truncated);
+        }
+        let folder = PathBuf::from("/chosen");
+        let short = folder.join("a.wav");
+        let exact = folder.join("1234567.wav");
+        assert_eq!(
+            short.as_os_str().as_encoded_bytes().len() + exact.as_os_str().as_encoded_bytes().len(),
+            32
+        );
+        tree.open(folder.clone(), true);
+        let request = tree.next().unwrap();
+        tree.complete(
+            request,
+            Ok(listing(
+                &folder,
+                vec![
+                    entry("/other/foreign.wav", EntryKind::WaveAudio),
+                    entry(folder.join("long".repeat(30)), EntryKind::Directory),
+                    entry(&short, EntryKind::WaveAudio),
+                    entry(&exact, EntryKind::WaveAudio),
+                    entry(folder.join("z.wav"), EntryKind::WaveAudio),
+                ],
+            )),
+        );
+        let base = Arc::new(vec![entry(&folder, EntryKind::Directory)]);
+        let visible = tree.visible(base, "", Files::Samples);
+        assert_eq!(
+            visible
+                .iter()
+                .map(|row| row.path.as_path())
+                .collect::<Vec<_>>(),
+            [folder.as_path(), short.as_path(), exact.as_path()]
+        );
+        assert!(tree.nodes[&folder].listing.as_ref().unwrap().truncated);
     }
 
     #[test]
