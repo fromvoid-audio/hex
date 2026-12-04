@@ -421,6 +421,12 @@ fn browser_preview_refuses_excess_source_and_converted_frames() {
             .contains("decoded frames")
     );
 
+    assert_eq!(
+        PreviewSources::default()
+            .prepare_waveform(&path, 48_000, &RUNNING)
+            .unwrap_err(),
+        PreviewFailure::SourceFrameLimit
+    );
     let source_frames = BROWSER_PREVIEW_FRAME_LIMIT / 24 + 1;
     let mut bytes = wav_mono(&vec![0; source_frames]);
     bytes[24..28].copy_from_slice(&8_000_u32.to_le_bytes());

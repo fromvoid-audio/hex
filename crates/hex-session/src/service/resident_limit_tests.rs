@@ -211,9 +211,9 @@ fn resident_audio_import_refuses_long_adpcm_with_the_same_explanation() {
 #[test]
 fn preview_refuses_source_replaced_after_fixed_frame_probe() {
     let files = Files::new();
-    // The longer header exceeds the output budget at 192 kHz. A replacement
-    // must still report a changed source in either preparation path.
-    for source_frames in [4, 8_388_609] {
+    // The longer headers exceed the output and source budgets respectively.
+    // A replacement must still report a changed source in each case.
+    for source_frames in [4, 8_388_609, 33_554_433] {
         let path = files.pcm_wav("source.wav", source_frames);
         let reader = hex_media::WavFrameReader::open(
             &path,
