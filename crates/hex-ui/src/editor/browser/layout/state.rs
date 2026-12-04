@@ -18,17 +18,39 @@ const SECTION_PREFS: [hex_preferences::BrowserSidebarSection; 5] = [
 pub(super) const DEFAULT_SECTION_ORDER: [usize; 5] = [3, 0, 1, 2, 4];
 pub(super) const DEFAULT_SECTION_ICONS: [usize; 5] = [0, 1, 2, 6, 3];
 
+fn collection_device_prefix(class: hex_engine::NativeDeviceClass) -> &'static str {
+    match class {
+        hex_engine::NativeDeviceClass::MidiProcessor => "midi",
+        hex_engine::NativeDeviceClass::Instrument => "instrument",
+        hex_engine::NativeDeviceClass::Effect => "effect",
+    }
+}
+
 pub(in crate::editor::browser) fn collection_device_key(
     class: hex_engine::NativeDeviceClass,
     type_id: hex_lattice_contract::DeviceTypeId,
 ) -> Option<String> {
-    let prefix = match class {
-        hex_engine::NativeDeviceClass::MidiProcessor => "midi",
-        hex_engine::NativeDeviceClass::Instrument => "instrument",
-        hex_engine::NativeDeviceClass::Effect => "effect",
-    };
+    let prefix = collection_device_prefix(class);
     let raw = type_id.as_str().ok()?;
     Some(format!("{prefix}:{raw}"))
+}
+
+pub(in crate::editor::browser) fn available_collection_devices(
+    keys: &[String],
+    catalog: &[(
+        hex_engine::NativeDeviceClass,
+        hex_engine::NativeDeviceCatalogEntry,
+    )],
+) -> usize {
+    keys.iter()
+        .filter_map(|key| key.split_once(':'))
+        .filter(|&(prefix, id)| {
+            catalog.iter().any(|(class, entry)| {
+                collection_device_prefix(*class) == prefix
+                    && entry.type_id.as_str().ok() == Some(id)
+            })
+        })
+        .count()
 }
 
 pub(in crate::editor::browser) const MAX_EDITABLE_COLLECTIONS: usize = 8;
@@ -534,6 +556,35 @@ impl BrowserLayout {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_collection_counts_require_the_exact_class_and_type() {
+        use hex_engine::{NativeDeviceCatalogEntry, NativeDeviceClass};
+        use hex_lattice_contract::DeviceTypeId;
+        let id = DeviceTypeId::from_static("hex.test");
+        let entry = |type_id| NativeDeviceCatalogEntry {
+            type_id,
+            name: String::new(),
+            parameters: &[],
+        };
+        let catalog = [
+            (NativeDeviceClass::Instrument, entry(id)),
+            (
+                NativeDeviceClass::Effect,
+                entry(DeviceTypeId::from_static("invalid")),
+            ),
+        ];
+        let keys = [
+            collection_device_key(NativeDeviceClass::Instrument, id).unwrap(),
+            "midi:hex.test".into(),
+            "instrument:hex.missing".into(),
+            "INSTRUMENT:hex.test".into(),
+            "instrument:hex.test:other".into(),
+            "legacy".into(),
+            "effect:".into(),
+        ];
+        assert_eq!(available_collection_devices(&keys, &catalog), 1);
+    }
 
     #[test]
     fn picker_resize_width_snaps_lock_and_clamps_bounds() {
