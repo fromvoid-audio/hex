@@ -862,7 +862,7 @@ fn offline_media_report_records_frozen_track_usage() {
     let hex_project::Created::Asset(other) = editor
         .execute(hex_project::Command::AddAsset {
             path: other_path.clone(),
-            sample_rate: 44_100,
+            sample_rate: 48_000,
             frames: 129,
         })
         .unwrap()
@@ -915,7 +915,7 @@ fn offline_media_report_records_frozen_track_usage() {
     assert_eq!((all[0].asset, &all[0].expected_path), (other, &other_path));
     assert_eq!(
         (all[0].source_sample_rate, all[0].source_frames),
-        (44_100, 129)
+        (48_000, 129)
     );
     assert_eq!(all[1], report[0]);
 }
