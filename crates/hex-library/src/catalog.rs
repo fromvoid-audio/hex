@@ -558,7 +558,7 @@ impl SampleCatalog {
     }
 
     fn relocate_entries(&mut self, remap: impl Fn(&Path) -> Option<PathBuf>) {
-        let mut moved = false;
+        let mut seen_destinations = HashMap::new();
         // A destination can also be another entry's original path.
         let mut moved_records = Vec::new();
         for entry in &mut self.entries {
@@ -568,18 +568,21 @@ impl SampleCatalog {
             if let Some(record) = self.records.remove(&entry.path) {
                 moved_records.push((path.clone(), record));
             }
+            seen_destinations.insert(path.clone(), false);
             entry.path = path;
-            moved = true;
         }
         self.records.extend(moved_records);
-        // A relocated entry may now alias one already cataloged under `new`.
-        let mut seen = BTreeSet::new();
-        let before = self.entries.len();
-        self.entries.retain(|entry| seen.insert(entry.path.clone()));
-        if moved {
+        if !seen_destinations.is_empty() {
+            // Only a relocation destination can be newly duplicated. Keep its first
+            // entry in the original order, including when a record is absent.
+            self.entries.retain(|entry| {
+                seen_destinations
+                    .get_mut(&entry.path)
+                    .is_none_or(|seen| !std::mem::replace(seen, true))
+            });
             sort_entries(&mut self.entries, true);
-        }
-        if moved || self.entries.len() != before || self.folded_paths.len() != self.entries.len() {
+            self.rebuild_search_index();
+        } else if self.folded_paths.len() != self.entries.len() {
             self.rebuild_search_index();
         }
     }
