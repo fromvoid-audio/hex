@@ -438,9 +438,12 @@ pub struct SearchOutcome {
 }
 
 impl SearchOutcome {
-    /// The single matching candidate, when exactly one file matches.
+    /// The single matching candidate after the search reached its end within the limits.
     pub fn unique_match(&self, asset: AssetId) -> Option<&Path> {
-        if self.truncated_candidates.contains(&asset) {
+        if self.stopped.is_some()
+            || self.depth_skipped > 0
+            || self.truncated_candidates.contains(&asset)
+        {
             return None;
         }
         let mut matches = self

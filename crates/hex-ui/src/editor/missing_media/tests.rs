@@ -87,7 +87,7 @@ fn search_resolves_unique_lists_choices_and_flags_mismatch_without_overwriting_f
     let ids = assets(4);
     let mut rows = rows(&ids);
     rows[3].resolution = Resolution::Found("/kept.wav".into(), CandidateFit::Matches);
-    let outcome = SearchOutcome {
+    let mut outcome = SearchOutcome {
         candidates: BTreeMap::from([
             (ids[0], vec![("/one.wav".into(), CandidateFit::Matches)]),
             (
@@ -107,10 +107,10 @@ fn search_resolves_unique_lists_choices_and_flags_mismatch_without_overwriting_f
         stopped: Some(SearchStop::Cancelled),
         ..SearchOutcome::default()
     };
-    assert_eq!(apply_search(&mut rows, &outcome), 1);
+    assert_eq!(apply_search(&mut rows, &outcome), 0);
     assert_eq!(
         rows[0].resolution,
-        Resolution::Found("/one.wav".into(), CandidateFit::Matches)
+        Resolution::Choices(vec!["/one.wav".into()])
     );
     assert_eq!(
         rows[1].resolution,
@@ -125,8 +125,14 @@ fn search_resolves_unique_lists_choices_and_flags_mismatch_without_overwriting_f
         Resolution::Found("/kept.wav".into(), CandidateFit::Matches)
     );
     assert_eq!(
-        search_summary(&outcome, 1),
-        "searched 9 entries · found 1 · cancelled"
+        search_summary(&outcome, 0),
+        "searched 9 entries · found 0 · cancelled"
+    );
+    outcome.stopped = None;
+    assert_eq!(apply_search(&mut rows, &outcome), 1);
+    assert_eq!(
+        rows[0].resolution,
+        Resolution::Found("/one.wav".into(), CandidateFit::Matches)
     );
 }
 
