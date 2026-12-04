@@ -50,6 +50,7 @@ fn fixture() -> (prepared::Control, prepared::Callback, Target) {
     assert!(control.status.gain_recording_ready.load(Acquire));
     let target = Target {
         track_id: track.value(),
+        control: hex_engine::MixerRecordingControl::Gain,
         project_generation: 0,
         canonical_revision: 1,
         audio_revision: revision,
@@ -347,6 +348,7 @@ fn compensated_touch_waits_for_the_main_sample_and_preserves_release_to_read() {
     assert_eq!(warmup[15], [0.25, -0.5]);
     let target = Target {
         track_id: tracks[0].value(),
+        control: hex_engine::MixerRecordingControl::Gain,
         project_generation: 0,
         canonical_revision: 1,
         audio_revision,
@@ -413,4 +415,114 @@ fn compensated_touch_waits_for_the_main_sample_and_preserves_release_to_read() {
         })
     ));
     assert!(control.gain_recording.target().is_none());
+}
+
+#[test]
+fn unarmed_mixer_gain_balance_and_send_capture_make_zero_callback_allocations() {
+    let mut editor = Editor::new(Project::new(48000).unwrap(), 8).unwrap();
+    let Created::Imported { track, asset, .. } = editor
+        .execute(Command::ImportPreparedAudioTrack {
+            name: "unarmed".into(),
+            path: "memory/tone.wav".into(),
+            source_sample_rate: 48000,
+            source_frames: 4096,
+            playback_frames: 4096,
+            conversion_version: hex_project::IDENTITY_CONVERSION,
+        })
+        .unwrap()
+    else {
+        panic!("import")
+    };
+    let Created::ReturnTrack(ret) = editor
+        .execute(Command::AddReturnTrack { name: "ret".into() })
+        .unwrap()
+    else {
+        panic!("return")
+    };
+    editor.execute(Command::Gain { track, gain: 0.5 }).unwrap();
+    let media = BTreeMap::from([(asset, Audio::new(48000, vec![[0.5, 0.5]; 4096]).unwrap())]);
+    // Ordinary preparation without arm_gain_recording!
+    let prepared = Arc::new(
+        PreparedRevision::prepare(editor.project(), &media, Arc::new(SineTable::new()), None)
+            .unwrap(),
+    );
+    let (mut control, mut callback) = prepared::channel(48000).unwrap();
+    let audio_revision = control
+        .publish(Playback::try_from_prepared_with_session(prepared).unwrap())
+        .unwrap();
+    control.command(PlaybackCommand::Play).unwrap();
+    let mut warmup = [[0.0; 2]; 16];
+    callback.begin_block();
+    callback.render(&mut warmup).unwrap();
+    callback.finish_gain_recording_quantum(true);
+    assert!(!control.status.gain_recording_ready.load(Acquire));
+
+    for (serial, (control_kind, value, check_output)) in [
+        (
+            hex_engine::MixerRecordingControl::Gain,
+            1.0_f32,
+            Box::new(|frame: [f32; 2]| (frame[0] - 0.5).abs() < 1e-4)
+                as Box<dyn Fn([f32; 2]) -> bool>,
+        ),
+        (
+            hex_engine::MixerRecordingControl::Balance,
+            1.0_f32,
+            Box::new(|frame: [f32; 2]| frame[0].abs() < 1e-4 && (frame[1] - 0.25).abs() < 1e-4),
+        ),
+        (
+            hex_engine::MixerRecordingControl::Send(ret.value()),
+            1.0_f32,
+            Box::new(|frame: [f32; 2]| (frame[0] - 0.5).abs() < 1e-4),
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let target = Target {
+            track_id: track.value(),
+            control: control_kind,
+            project_generation: 0,
+            canonical_revision: 1,
+            audio_revision,
+            recording_epoch: 1,
+            transport_epoch: control.status.transport_epoch.load(Acquire),
+            gesture_serial: (serial + 1) as u64,
+            sample_rate: 48000,
+        };
+        control.gain_recording.begin(target, value).unwrap();
+        let mut out = [[0.0; 2]; 16];
+        for _ in 0..17 {
+            callback_scope(|| {
+                callback.begin_block();
+                callback.render(&mut out).unwrap();
+                callback.finish_gain_recording_quantum(true);
+            });
+        }
+        assert!(
+            check_output(out[15]),
+            "unexpected output for {control_kind:?}: {:?}",
+            out[15]
+        );
+        assert!(matches!(
+            control.gain_recording.try_receipt(),
+            Some(Receipt::Applied { gain, .. }) if (gain - value).abs() < 1e-6
+        ));
+        control.gain_recording.release().unwrap();
+        for _ in 0..18 {
+            callback_scope(|| {
+                callback.begin_block();
+                callback.render(&mut out).unwrap();
+                callback.finish_gain_recording_quantum(true);
+            });
+        }
+        assert!(matches!(
+            control.gain_recording.try_receipt(),
+            Some(Receipt::Finished { .. })
+        ));
+        assert!(
+            (out[15][0] - 0.25).abs() < 1e-4,
+            "rejoin failed for {control_kind:?}: {:?}",
+            out[15]
+        );
+    }
 }

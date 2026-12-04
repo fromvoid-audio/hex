@@ -479,6 +479,25 @@ impl SignalRuntime {
         }
         Some(mix)
     }
+    pub(crate) fn fader_mix_override(
+        &self,
+        track: &Track,
+        index: usize,
+        gain_override: Option<f32>,
+        balance_override: Option<f32>,
+    ) -> Option<crate::PreparedTrackMix> {
+        let stamp = self.fader_content_stamp(index)?;
+        let frame = stamp.arrangement_frame;
+        let mut mix = track.mix_with_live_override(frame, gain_override, balance_override);
+        let ranges = &self.graph.tracks[index].group_output_mutes;
+        if stamp.transport_is_running && !ranges.is_empty() {
+            let next = ranges.partition_point(|range| range.end() <= frame);
+            if ranges.get(next).is_some_and(|range| range.contains(frame)) {
+                mix.muted = true;
+            }
+        }
+        Some(mix)
+    }
     pub(crate) fn fader_content_frame(&self, index: usize) -> Option<u64> {
         self.fader_content_stamp(index)
             .map(|origin| origin.arrangement_frame)

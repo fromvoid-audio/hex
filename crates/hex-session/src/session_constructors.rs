@@ -49,6 +49,7 @@ impl Session {
             max_resident_frames,
             resident_waveform_bins: 0,
             resident_waveform_bytes: 0,
+            automation_record_tracks: Vec::new(),
         })
     }
 
@@ -460,6 +461,7 @@ impl Session {
             max_resident_frames,
             resident_waveform_bins,
             resident_waveform_bytes,
+            automation_record_tracks: Vec::new(),
         })
     }
 

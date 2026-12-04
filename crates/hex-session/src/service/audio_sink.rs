@@ -623,10 +623,14 @@ pub trait WorkerAudioSink: Send {
     }
     /// Exact current armed and playing ordinary output. A copied observation
     /// cannot reserve an audio input or substitute for a delivery receipt.
+    /// `unarmed_native_submission` may authorize an exact already-submitted
+    /// resident graph whose prepared revision supports `target` without
+    /// per-parameter pre-arming.
     fn device_automation_source(
         &mut self,
         _context: hex_engine::AudioSourceContext,
         _target: super::DeviceCaptureTarget,
+        _unarmed_native_submission: Option<ResidentGraphSubmission>,
     ) -> Result<Option<super::DeviceAutomationSource>, String> {
         Ok(None)
     }

@@ -10,6 +10,7 @@ pub(in crate::editor) type NumericGestureLease = Rc<Cell<Option<NumericGestureKe
 pub(in crate::editor) enum NumericGestureKey {
     Canonical(GestureKey),
     NativeAutomation(GestureKey),
+    MixerAutomation(GestureKey),
 }
 
 pub(in crate::editor) fn owns_native_automation(
@@ -20,6 +21,19 @@ pub(in crate::editor) fn owns_native_automation(
     match lease.get() {
         Some(NumericGestureKey::NativeAutomation(key)) => {
             view.native_automation_recorder.owns(target, Some(key))
+        }
+        _ => false,
+    }
+}
+
+pub(in crate::editor) fn owns_mixer_automation(
+    view: &EditorView,
+    target: GestureTarget,
+    lease: &NumericGestureLease,
+) -> bool {
+    match lease.get() {
+        Some(NumericGestureKey::MixerAutomation(key)) => {
+            view.owns_unarmed_mixer_automation(target, key)
         }
         _ => false,
     }
@@ -177,6 +191,10 @@ pub(in crate::editor) fn dispatch_bound_numeric_gesture(
             lease.set(Some(NumericGestureKey::NativeAutomation(key)));
             return Ok(());
         }
+        if let Some(key) = view.begin_unarmed_mixer_automation_touch(target, value)? {
+            lease.set(Some(NumericGestureKey::MixerAutomation(key)));
+            return Ok(());
+        }
         view.begin_device_gesture(target, value)?;
         lease.set(
             view.device_panel
@@ -188,6 +206,8 @@ pub(in crate::editor) fn dispatch_bound_numeric_gesture(
     }
     if owns_native_automation(view, target, lease) {
         view.update_native_automation_touch(phase, value)?;
+    } else if owns_mixer_automation(view, target, lease) {
+        view.update_unarmed_mixer_automation_touch(phase, value)?;
     } else {
         if !owns_numeric_gesture(view, target, lease) {
             return Ok(());
@@ -206,6 +226,7 @@ pub(in crate::editor) fn owns_numeric_gesture(
     lease: &NumericGestureLease,
 ) -> bool {
     owns_native_automation(view, target, lease)
+        || owns_mixer_automation(view, target, lease)
         || (!view.device_panel.gesture.has_pending_terminal()
             && view
                 .device_panel
@@ -226,6 +247,14 @@ pub(super) fn commit_bound_numeric_edit(
 ) -> Result<(), &'static str> {
     if owns_native_automation(view, target, lease) {
         view.update_native_automation_touch(
+            NumericEventPhase::Commit,
+            ParameterValue::Float(finalized.value as f32),
+        )?;
+        lease.set(None);
+        return Ok(());
+    }
+    if owns_mixer_automation(view, target, lease) {
+        view.update_unarmed_mixer_automation_touch(
             NumericEventPhase::Commit,
             ParameterValue::Float(finalized.value as f32),
         )?;

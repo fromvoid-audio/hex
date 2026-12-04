@@ -310,7 +310,9 @@ impl Callback {
             if source != Some(target.source)
                 || active.revision != target.source.audio_revision
                 || active.control_context_generation != target.source.context.project_generation
-                || active.playback.native_parameter_input_target() != Some(target.input)
+                || !active
+                    .playback
+                    .supports_native_parameter_input(target.input)
             {
                 return Err(AbortReason::SourceChanged);
             }
@@ -321,11 +323,14 @@ impl Callback {
         });
         if let Some(mut active) = active {
             if let Some(operation) = live {
-                if active
-                    .playback
-                    .set_native_parameter_input(operation)
-                    .is_err()
-                {
+                let target = self.native_parameter_input.owner().map(|owner| owner.input);
+                let applied = match target {
+                    Some(target) => active
+                        .playback
+                        .set_native_parameter_input_for_target(target, operation),
+                    None => active.playback.set_native_parameter_input(operation),
+                };
+                if applied.is_err() {
                     self.native_parameter_input
                         .abort(AbortReason::TargetUnavailable);
                     active.playback.invalidate_native_parameter_input();
@@ -412,17 +417,16 @@ impl Callback {
             if active.revision != target.audio_revision
                 || active.control_context_generation != target.project_generation
                 || active.playback.sample_rate() != target.sample_rate
-                || !active.playback.gain_recording_ready(target.track_id)
             {
                 return Err(AbortReason::SourceChanged);
             }
+            let (content_frame, delivery_delay, loop_pass) = active
+                .playback
+                .mixer_recording_clock(target.track_id, target.control)
+                .ok_or(AbortReason::SourceChanged)?;
             if transport_epoch != target.transport_epoch || !active.playback.playing() {
                 return Err(AbortReason::TransportChanged);
             }
-            let (content_frame, delivery_delay, loop_pass) = active
-                .playback
-                .gain_recording_clock(target.track_id)
-                .ok_or(AbortReason::SourceChanged)?;
             Ok(Clock {
                 performance_frame: active.playback.performance_frame(),
                 content_frame,
@@ -431,7 +435,7 @@ impl Callback {
             })
         });
         if let Some(mut active) = active
-            && active.playback.set_gain_recording_input(live).is_err()
+            && active.playback.set_mixer_recording_input(live).is_err()
         {
             active.playback.clear_gain_recording_override();
             self.gain_recording.abort(AbortReason::SourceChanged);

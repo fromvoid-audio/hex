@@ -107,6 +107,7 @@ impl PreparedSessionInventory {
         source_instruments: crate::compile::PreparedSourceInstruments,
         samplers: Option<&dyn crate::native_device_resources::InstrumentResourcePreparation>,
         native_input: Option<crate::NativeParameterInputTarget>,
+        external_inputs: &[crate::NativeParameterInputTarget],
     ) -> Result<Self, crate::Invalid> {
         Self::prepare_with_resolver_scoped(
             project,
@@ -119,6 +120,7 @@ impl PreparedSessionInventory {
             |asset, rate| sources.resolve(asset, rate),
             samplers,
             native_input,
+            external_inputs,
         )
     }
 
@@ -144,6 +146,7 @@ impl PreparedSessionInventory {
             resolve_source,
             None,
             None,
+            &[],
         )
     }
 
@@ -162,6 +165,7 @@ impl PreparedSessionInventory {
         ) -> Result<PreparedAudioSourceRef<'a>, crate::Invalid>,
         samplers: Option<&dyn crate::native_device_resources::InstrumentResourcePreparation>,
         native_input: Option<crate::NativeParameterInputTarget>,
+        external_inputs: &[crate::NativeParameterInputTarget],
     ) -> Result<Self, crate::Invalid> {
         if !project_already_validated {
             crate::device_automation::validate_project(project)?;
@@ -269,6 +273,7 @@ impl PreparedSessionInventory {
                 mutable_runtime.as_deref(),
                 instrument_registry,
                 native_input,
+                external_inputs,
                 &mut instrument_automation_storage_bytes,
             )?;
             if let Some(target) = native_input

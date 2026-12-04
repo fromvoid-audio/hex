@@ -417,6 +417,104 @@ impl PreparedRevision {
         self.native_parameter_input
     }
 
+    /// True when this prepared revision has prepared automation/host slots for
+    /// `target` and can accept callback-timed live automation without re-arming.
+    pub fn supports_native_parameter_input(
+        &self,
+        target: crate::device_automation::NativeParameterInputTarget,
+    ) -> bool {
+        if self.native_parameter_input == Some(target) {
+            return true;
+        }
+        if target.device_class() == crate::NativeDeviceClass::Instrument {
+            return self
+                .session()
+                .instrument_automation_for_device(target.device())
+                .is_some_and(|program| program.supports_transient_input(target.target()));
+        }
+        let chain: Option<&[hex_lattice::PreparedRuntimeInstance]> = match target.identity().owner()
+        {
+            hex_lattice::ProcessorChainOwner::Main => {
+                Some(self.arrangement().main_device_chain.as_ref())
+            }
+            hex_lattice::ProcessorChainOwner::Track(id) => self
+                .arrangement()
+                .tracks()
+                .iter()
+                .find(|track| track.canonical_track_id().is_some_and(|t| t.value() == id))
+                .map(|track| track.device_chain.as_ref()),
+            hex_lattice::ProcessorChainOwner::Return(id) => self
+                .arrangement()
+                .return_buses()
+                .iter()
+                .find(|bus| bus.id.value() == id)
+                .map(|bus| bus.device_chain.as_ref()),
+            hex_lattice::ProcessorChainOwner::Source(source) => self
+                .arrangement()
+                .source_effects
+                .iter()
+                .find(|stage| stage.source.value() == source)
+                .map(|stage| stage.instances.as_ref()),
+        };
+        let Some(chain) = chain else {
+            return false;
+        };
+        chain.iter().any(|entry| {
+            entry.device_id == target.identity().device_id()
+                && entry.automation.supports_transient_input(target.target())
+                && match target.target() {
+                    hex_lattice_contract::DeviceAutomationTarget::Parameter(id) => {
+                        entry.matrix.is_identity()
+                            && entry
+                                .definition
+                                .as_ref()
+                                .is_some_and(|factory| factory.supports_parameter_automation(id))
+                    }
+                    hex_lattice_contract::DeviceAutomationTarget::HostInputGain
+                    | hex_lattice_contract::DeviceAutomationTarget::HostOutputGain => {
+                        !entry.bypassed
+                            && !matches!(
+                                entry.definition,
+                                Some(hex_lattice::PreparedProcessorFactory::Foreign(_))
+                            )
+                    }
+                    hex_lattice_contract::DeviceAutomationTarget::Vst3 { .. } => false,
+                }
+        })
+    }
+
+    /// Prepare a resident revision whose armed tracks admit all automatable
+    /// native device parameters for live callback-timed automation capture
+    /// without per-parameter `ArmNativeParameterRecording`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn prepare_with_armed_automation_tracks(
+        project: &Project,
+        media: &BTreeMap<AssetId, crate::Audio>,
+        sine_table: Arc<SineTable>,
+        previous_session: Option<&PreparedSessionInventory>,
+        transforms: &crate::audio_transform::AudioTransformPreparation,
+        armed_tracks: &[TrackId],
+    ) -> Result<Self, Invalid> {
+        let effects = hex_devices::native_registry()
+            .map_err(|_| Invalid("invalid built-in native device registry"))?;
+        let instruments = hex_devices::native_instrument_registry()
+            .map_err(|_| Invalid("invalid built-in native instrument registry"))?;
+        let external =
+            crate::device_automation::armed_track_native_parameter_targets(project, armed_tracks)?;
+        Self::prepare_with_source_bank(
+            project,
+            crate::compile::SourceBank::Resident(media),
+            sine_table,
+            previous_session,
+            &effects,
+            &instruments,
+            transforms,
+            None,
+            None,
+            &external,
+        )
+    }
+
     pub fn gain_recording_track(&self) -> Option<TrackId> {
         self.gain_recording_track
     }
@@ -607,6 +705,7 @@ impl PreparedRevision {
                 source_instruments,
                 samplers,
                 native_input,
+                external_inputs,
             )?;
             assign_prepared_instrument_output_trims(&mut arrangement, &session);
             session.validate_shared_source_capacity(project, &arrangement)?;

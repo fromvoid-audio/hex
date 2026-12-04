@@ -80,7 +80,7 @@ impl<'a> SourceAutomation<'a> {
         };
         let program = self
             .program
-            .filter(|program| program.input_target() == Some(input.operation.target()))
+            .filter(|program| program.supports_transient_input(input.operation.target()))
             .ok_or(SessionPlaybackError::DeviceRuntime)?;
         let clock = self
             .clock

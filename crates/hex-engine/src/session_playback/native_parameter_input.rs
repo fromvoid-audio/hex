@@ -11,6 +11,31 @@ pub(super) struct State {
     pub(super) application: Option<NativeParameterApplication>,
     pub(super) scalar: Option<Box<crate::scalar_automation::StateSet>>,
 }
+
+/// Inline Copy backing for unarmed live native parameter input on any prepared
+/// revision without allocating a Box or altering candidate storage accounting.
+#[derive(Default)]
+pub(super) struct InlineTransient {
+    pub(super) target: Option<crate::NativeParameterInputTarget>,
+    pub(super) input: Option<NativeTransientInput>,
+    pub(super) processing: Option<crate::native_parameter_input::Processing>,
+    pub(super) application: Option<NativeParameterApplication>,
+}
+
+pub(super) fn active_processing_mut<'a>(
+    state: &'a mut Option<Box<State>>,
+    inline: &'a mut InlineTransient,
+) -> Option<&'a mut crate::native_parameter_input::Processing> {
+    if let Some(processing) = state.as_deref_mut().and_then(|s| s.processing.as_mut()) {
+        Some(processing)
+    } else {
+        inline.processing.as_mut()
+    }
+}
+
+pub(super) fn has_active_processing(state: &Option<Box<State>>, inline: &InlineTransient) -> bool {
+    state.as_deref().is_some_and(|s| s.processing.is_some()) || inline.processing.is_some()
+}
 impl State {
     pub(super) fn is_empty(&self) -> bool {
         self.input.is_none()
@@ -29,6 +54,117 @@ impl crate::SessionPlayback {
 
     pub fn native_parameter_input_target(&self) -> Option<crate::NativeParameterInputTarget> {
         self.revision.native_parameter_input_target()
+    }
+
+    /// True when this runtime can accept callback-timed transient input for
+    /// `target` without requiring per-parameter `ArmNativeParameterRecording`.
+    pub fn supports_native_parameter_input(
+        &self,
+        target: crate::NativeParameterInputTarget,
+    ) -> bool {
+        if self.linear_arrangement_export {
+            return false;
+        }
+        if self.revision.native_parameter_input_target() == Some(target) {
+            return true;
+        }
+        if target.device_class() == crate::NativeDeviceClass::Instrument {
+            return self
+                .revision
+                .session()
+                .instrument_automation_for_device(target.device())
+                .is_some_and(|program| program.supports_transient_input(target.target()));
+        }
+        let Some(chain) = self.effect_chain_for_target(target) else {
+            return false;
+        };
+        chain
+            .validate_transient_input(NativeTransientInput {
+                identity: target.identity(),
+                operation: NativeTransientOperation::Clear(target.target()),
+            })
+            .is_ok_and(|matched| matched)
+    }
+
+    fn effect_chain_for_target(
+        &self,
+        target: crate::NativeParameterInputTarget,
+    ) -> Option<&hex_lattice::NativeRuntimeChain> {
+        match target.identity().owner() {
+            hex_lattice::ProcessorChainOwner::Source(source) => target
+                .source_effect_receiver()
+                .and_then(|receiver| self.source_effect_receiver_index(receiver))
+                .and_then(|index| self.source_effects.chain_for(index, source)),
+            hex_lattice::ProcessorChainOwner::Main => Some(&self.main_chain),
+            hex_lattice::ProcessorChainOwner::Track(id) => self
+                .revision
+                .arrangement()
+                .tracks()
+                .iter()
+                .position(|track| {
+                    track
+                        .canonical_track_id()
+                        .is_some_and(|track| track.value() == id)
+                })
+                .and_then(|index| self.device_chains.get(index)),
+            hex_lattice::ProcessorChainOwner::Return(id) => self
+                .revision
+                .arrangement()
+                .return_buses()
+                .iter()
+                .position(|bus| bus.id.value() == id)
+                .and_then(|index| self.return_chains.get(index)),
+        }
+    }
+
+    /// Validate and stage one inline transient parameter request for an exact
+    /// target on the active runtime, whether pre-armed or unarmed.
+    pub fn set_native_parameter_input_for_target(
+        &mut self,
+        target: crate::NativeParameterInputTarget,
+        operation: NativeTransientOperation,
+    ) -> Result<(), Invalid> {
+        if self.linear_arrangement_export || target.target() != operation.target() {
+            return Err(Invalid("native parameter input target does not match"));
+        }
+        if self.revision.native_parameter_input_target() == Some(target) {
+            return self.set_native_parameter_input(operation);
+        }
+        let input = NativeTransientInput {
+            identity: target.identity(),
+            operation,
+        };
+        if target.device_class() == crate::NativeDeviceClass::Instrument {
+            let program = self
+                .revision
+                .session()
+                .instrument_automation_for_device(target.device())
+                .ok_or(Invalid("native instrument input is not prepared"))?;
+            if !program.supports_transient_input(operation.target())
+                || program
+                    .block_with_input(None, 0, operation.value())
+                    .is_err()
+            {
+                return Err(Invalid("native instrument input is invalid or unsupported"));
+            }
+            self.live_native_input.target = Some(target);
+            self.live_native_input.input = Some(input);
+            self.live_native_input.application = None;
+            return Ok(());
+        }
+        let chain = self
+            .effect_chain_for_target(target)
+            .ok_or(Invalid("native parameter input owner no longer exists"))?;
+        if !chain
+            .validate_transient_input(input)
+            .map_err(|_| Invalid("native parameter input is invalid or unsupported"))?
+        {
+            return Err(Invalid("native parameter input target is not current"));
+        }
+        self.live_native_input.target = Some(target);
+        self.live_native_input.input = Some(input);
+        self.live_native_input.application = None;
+        Ok(())
     }
     /// Validate one inline request against the actual armed current runtime.
     /// This stages no receipt: callers must render successfully and then wait
@@ -127,33 +263,41 @@ impl crate::SessionPlayback {
     pub fn invalidate_native_parameter_input(&mut self) {
         use hex_lattice::ProcessorChainOwner;
         use hex_lattice_contract::DeviceAutomationTarget::HostOutputGain;
-        if let Some(target) = self.native_parameter_input_target()
-            && target.target() == HostOutputGain
+        for target in [
+            self.native_parameter_input_target(),
+            self.live_native_input.target,
+        ]
+        .into_iter()
+        .flatten()
         {
-            let identity = target.identity();
-            let chain = match identity.owner() {
-                ProcessorChainOwner::Source(source) => target
-                    .source_effect_receiver()
-                    .and_then(|receiver| self.source_effect_receiver_index(receiver))
-                    .and_then(|index| self.source_effects.chain_for_mut(index, source)),
-                ProcessorChainOwner::Main => Some(&mut self.main_chain),
-                ProcessorChainOwner::Track(id) => self
-                    .revision
-                    .arrangement()
-                    .tracks()
-                    .iter()
-                    .position(|track| track.canonical_track_id().is_some_and(|t| t.value() == id))
-                    .and_then(|index| self.device_chains.get_mut(index)),
-                ProcessorChainOwner::Return(id) => self
-                    .revision
-                    .arrangement()
-                    .return_buses()
-                    .iter()
-                    .position(|bus| bus.id.value() == id)
-                    .and_then(|index| self.return_chains.get_mut(index)),
-            };
-            if let Some(chain) = chain {
-                chain.invalidate_transient_output_gain(identity);
+            if target.target() == HostOutputGain {
+                let identity = target.identity();
+                let chain = match identity.owner() {
+                    ProcessorChainOwner::Source(source) => target
+                        .source_effect_receiver()
+                        .and_then(|receiver| self.source_effect_receiver_index(receiver))
+                        .and_then(|index| self.source_effects.chain_for_mut(index, source)),
+                    ProcessorChainOwner::Main => Some(&mut self.main_chain),
+                    ProcessorChainOwner::Track(id) => self
+                        .revision
+                        .arrangement()
+                        .tracks()
+                        .iter()
+                        .position(|track| {
+                            track.canonical_track_id().is_some_and(|t| t.value() == id)
+                        })
+                        .and_then(|index| self.device_chains.get_mut(index)),
+                    ProcessorChainOwner::Return(id) => self
+                        .revision
+                        .arrangement()
+                        .return_buses()
+                        .iter()
+                        .position(|bus| bus.id.value() == id)
+                        .and_then(|index| self.return_chains.get_mut(index)),
+                };
+                if let Some(chain) = chain {
+                    chain.invalidate_transient_output_gain(identity);
+                }
             }
         }
         self.finish_native_parameter_input();
@@ -167,13 +311,17 @@ impl crate::SessionPlayback {
             state.processing = None;
             state.application = None;
         }
+        self.live_native_input.target = None;
+        self.live_native_input.input = None;
+        self.live_native_input.processing = None;
+        self.live_native_input.application = None;
     }
 
     pub fn take_native_parameter_application(&mut self) -> Option<NativeParameterApplication> {
         self.native_parameter_state
-            .as_deref_mut()?
-            .application
-            .take()
+            .as_deref_mut()
+            .and_then(|state| state.application.take())
+            .or_else(|| self.live_native_input.application.take())
     }
 }
 
@@ -674,5 +822,141 @@ pub(super) mod tests {
                 (0, 0, 288)
             );
         }
+    }
+
+    #[test]
+    fn armed_track_native_parameters_render_and_report_receipts_without_per_parameter_arm() {
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+        let Created::Imported {
+            track: armed_track,
+            asset,
+            ..
+        } = editor
+            .execute(Command::ImportPreparedAudioTrack {
+                name: "armed".into(),
+                path: "memory/dc.wav".into(),
+                source_sample_rate: 48_000,
+                source_frames: 1024,
+                playback_frames: 1024,
+                conversion_version: hex_project::IDENTITY_CONVERSION,
+            })
+            .unwrap()
+        else {
+            panic!("armed track")
+        };
+        let Created::Track(unarmed_track) = editor
+            .execute(Command::AddTrack {
+                name: "unarmed".into(),
+            })
+            .unwrap()
+        else {
+            panic!("unarmed track")
+        };
+        let utility = UTILITY_DEFINITION.default_state().unwrap();
+        let Created::Device(armed_dev) = editor
+            .execute(Command::InsertDevice {
+                track: armed_track,
+                before: None,
+                state: utility.clone(),
+            })
+            .unwrap()
+        else {
+            panic!("armed device")
+        };
+        let Created::Device(unarmed_dev) = editor
+            .execute(Command::InsertDevice {
+                track: unarmed_track,
+                before: None,
+                state: utility,
+            })
+            .unwrap()
+        else {
+            panic!("unarmed device")
+        };
+        let media = BTreeMap::from([(
+            asset,
+            crate::Audio::new(48_000, vec![[0.25, 0.25]; 1024]).unwrap(),
+        )]);
+        let revision = Arc::new(
+            PreparedRevision::prepare_with_armed_automation_tracks(
+                editor.project(),
+                &media,
+                Arc::new(crate::SineTable::new()),
+                None,
+                &crate::audio_transform::AudioTransformPreparation::default(),
+                &[armed_track],
+            )
+            .unwrap(),
+        );
+        assert_eq!(revision.native_parameter_input_target(), None);
+        let gain_target = crate::native_parameter_input_target(
+            editor.project(),
+            armed_dev,
+            DeviceAutomationTarget::Parameter(parameter::GAIN),
+        )
+        .unwrap();
+        let trim_target = crate::native_parameter_input_target(
+            editor.project(),
+            armed_dev,
+            DeviceAutomationTarget::HostOutputGain,
+        )
+        .unwrap();
+        let unarmed_target = crate::native_parameter_input_target(
+            editor.project(),
+            unarmed_dev,
+            DeviceAutomationTarget::Parameter(parameter::GAIN),
+        )
+        .unwrap();
+        assert!(revision.supports_native_parameter_input(gain_target));
+        assert!(revision.supports_native_parameter_input(trim_target));
+        assert!(!revision.supports_native_parameter_input(unarmed_target));
+
+        let mut runtime = SessionPlayback::new(revision).unwrap();
+        runtime.apply(SessionPlaybackCommand::Play).unwrap();
+        runtime
+            .set_native_parameter_input_for_target(
+                gain_target,
+                NativeTransientOperation::Set(NativeTransientValue::Parameter {
+                    id: parameter::GAIN,
+                    value: ParameterValue::Float(2.0),
+                }),
+            )
+            .unwrap();
+        let mut out = [[0.0_f32; 2]; 16];
+        runtime.render(&mut out).unwrap();
+        assert!((out[0][0] - 0.5).abs() < 1e-5, "got {:?}", out[0]);
+        let applied = runtime.take_native_parameter_application().unwrap();
+        assert_eq!(applied.arrangement_frame, 0);
+        assert_eq!(applied.performance_frame, 0);
+
+        // Clear restores canonical gain (0.25) and reports clear receipt.
+        runtime
+            .set_native_parameter_input_for_target(
+                gain_target,
+                NativeTransientOperation::Clear(DeviceAutomationTarget::Parameter(parameter::GAIN)),
+            )
+            .unwrap();
+        runtime.render(&mut out).unwrap();
+        assert!((out[0][0] - 0.25).abs() < 1e-5, "restored {:?}", out[0]);
+        assert!(runtime.take_native_parameter_application().is_some());
+
+        // Switching to a second parameter (HostOutputGain) on the same armed track works with no re-arm.
+        let trim_gain = hex_lattice_contract::HostGain::from_normalized(0.5).unwrap();
+        runtime
+            .set_native_parameter_input_for_target(
+                trim_target,
+                NativeTransientOperation::Set(NativeTransientValue::HostOutputGain(trim_gain)),
+            )
+            .unwrap();
+        let mut ramp_out = [[0.0_f32; 2]; 256];
+        runtime.render(&mut ramp_out).unwrap();
+        let expected_trim = 0.25 * trim_gain.linear();
+        assert!(
+            (ramp_out[255][0] - expected_trim).abs() < 1e-4,
+            "trim {:?} expected {}",
+            ramp_out[255],
+            expected_trim
+        );
+        assert!(runtime.take_native_parameter_application().is_some());
     }
 }

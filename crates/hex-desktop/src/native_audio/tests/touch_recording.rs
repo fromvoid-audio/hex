@@ -135,6 +135,7 @@ fn check_live_replay(existing_touch: bool, moving_base: bool) {
     callback.finish_gain_recording_quantum(true);
     let target = Target {
         track_id: track.value(),
+        control: hex_engine::MixerRecordingControl::Gain,
         project_generation: 0,
         canonical_revision: 1,
         audio_revision,

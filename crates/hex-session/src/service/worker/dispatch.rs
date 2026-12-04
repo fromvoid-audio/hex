@@ -495,6 +495,7 @@ impl WorkerLoop {
                 req @ (Request::AddNativeDevice { .. }
                 | Request::AppendSourceUtility { .. }
                 | Request::ArmNativeParameterRecording { .. }
+                | Request::SetAutomationRecordTracks { .. }
                 | Request::AssignSampler { .. }
                 | Request::BindUnassignedNativeSource { .. }
                 | Request::ChooseNativeSourceReceiver { .. }

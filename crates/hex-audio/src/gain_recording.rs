@@ -10,6 +10,7 @@ pub const MAX_TAKE_EVENTS: u64 = 1022;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Target {
     pub track_id: u64,
+    pub control: hex_engine::MixerRecordingControl,
     pub project_generation: u64,
     pub canonical_revision: u64,
     pub audio_revision: u64,
@@ -170,7 +171,7 @@ impl Control {
         if !target.valid() {
             return Err("gain recording target is invalid");
         }
-        validate_gain(gain)?;
+        validate_control_value(target.control, gain)?;
         // Split actors reserve from the same idle word as publication BEFORE
         // queue mutation. Legacy unsplit Control retains its historical ordering.
         let reserved = self
@@ -206,8 +207,8 @@ impl Control {
         Ok(())
     }
     pub fn change(&mut self, gain: f32) -> Result<(), &'static str> {
-        validate_gain(gain)?;
         let target = self.target.ok_or("gain recording has not begun")?;
+        validate_control_value(target.control, gain)?;
         if self.finishing {
             return Err("gain recording is finishing");
         }
@@ -274,11 +275,32 @@ impl Control {
         Some(receipt)
     }
 }
-fn validate_gain(gain: f32) -> Result<(), &'static str> {
-    if gain.is_finite() && (0.0..=2.0).contains(&gain) {
-        Ok(())
-    } else {
-        Err("recorded gain must be finite and within 0..2")
+fn validate_control_value(
+    control: hex_engine::MixerRecordingControl,
+    value: f32,
+) -> Result<(), &'static str> {
+    match control {
+        hex_engine::MixerRecordingControl::Gain => {
+            if value.is_finite() && (0.0..=2.0).contains(&value) {
+                Ok(())
+            } else {
+                Err("recorded gain must be finite and within 0..2")
+            }
+        }
+        hex_engine::MixerRecordingControl::Balance => {
+            if value.is_finite() && (-1.0..=1.0).contains(&value) {
+                Ok(())
+            } else {
+                Err("recorded balance must be finite and within -1..1")
+            }
+        }
+        hex_engine::MixerRecordingControl::Send(_) => {
+            if value.is_finite() && (0.0..=2.0).contains(&value) {
+                Ok(())
+            } else {
+                Err("recorded send gain must be finite and within 0..2")
+            }
+        }
     }
 }
 impl Callback {
@@ -315,7 +337,7 @@ impl Callback {
     pub(crate) fn prepare(
         &mut self,
         mut admit: impl FnMut(Target) -> Result<Clock, AbortReason>,
-    ) -> Option<(u64, f32)> {
+    ) -> Option<(u64, hex_engine::MixerRecordingControl, f32)> {
         if let Some(owner) = self.owner
             && let Err(reason) = admit(owner)
         {
@@ -372,7 +394,8 @@ impl Callback {
                 _ => self.discard(command),
             }
         }
-        self.value.map(|(target, value)| (target.track_id, value))
+        self.value
+            .map(|(target, value)| (target.track_id, target.control, value))
     }
     fn discard_marker_value(&mut self, receipt: Receipt) {
         if let Receipt::Applied {

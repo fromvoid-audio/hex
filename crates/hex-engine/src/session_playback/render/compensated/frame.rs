@@ -312,9 +312,10 @@ impl SessionPlayback {
                                     },
                                     index,
                                     &mut generator,
-                                    self.native_parameter_state
-                                        .as_deref_mut()
-                                        .and_then(|state| state.processing.as_mut()),
+                                    native_parameter_input::active_processing_mut(
+                                        &mut self.native_parameter_state,
+                                        &mut self.live_native_input,
+                                    ),
                                 )?;
                             }
                         }
@@ -486,9 +487,10 @@ impl SessionPlayback {
                                     &mut generator,
                                     &clock,
                                     frame_offset,
-                                    self.native_parameter_state
-                                        .as_deref_mut()
-                                        .and_then(|state| state.processing.as_mut()),
+                                    native_parameter_input::active_processing_mut(
+                                        &mut self.native_parameter_state,
+                                        &mut self.live_native_input,
+                                    ),
                                 )
                                 .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
                         }
@@ -516,32 +518,59 @@ impl SessionPlayback {
                                 self.device_metering,
                                 foreign,
                                 observer,
-                                self.native_parameter_state
-                                    .as_deref_mut()
-                                    .and_then(|state| state.processing.as_mut()),
+                                native_parameter_input::active_processing_mut(
+                                    &mut self.native_parameter_state,
+                                    &mut self.live_native_input,
+                                ),
                                 external,
                             )
                             .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
                         let recording_track =
                             self.revision.gain_recording_track() == Some(route.id);
+                        let mixer_recording_track =
+                            self.mixer_recording_scratch.affects_track(route.id);
                         let override_gain =
                             self.gain_recording_override.filter(|_| recording_track);
+                        let sample_rate = self.revision.arrangement().sample_rate();
                         let live_gain = if recording_track {
                             compensation.fader_content_frame(index).and_then(|frame| {
                                 self.live_gain_scratch.next(
                                     track,
                                     frame,
                                     override_gain,
-                                    self.revision.arrangement().sample_rate(),
+                                    sample_rate,
                                 )
                             })
                         } else {
                             None
                         };
-                        let mix = compensation.fader_mix(track, index, live_gain);
+                        let live_mixer = if mixer_recording_track {
+                            compensation.fader_content_frame(index).map_or_else(
+                                Default::default,
+                                |frame| {
+                                    self.mixer_recording_scratch.next_mix_for_track(
+                                        track,
+                                        frame,
+                                        sample_rate,
+                                    )
+                                },
+                            )
+                        } else {
+                            Default::default()
+                        };
+                        let mix = if live_mixer.has_mix_override() {
+                            compensation.fader_mix_override(
+                                track,
+                                index,
+                                live_mixer.gain,
+                                live_mixer.balance,
+                            )
+                        } else {
+                            compensation.fader_mix(track, index, live_gain)
+                        };
                         if let Some(mix) = mix {
                             let fader = &mut self.track_fader_scratch[index];
-                            let mix = if live_gain.is_some() {
+                            let mix = if live_gain.is_some() || live_mixer.has_mix_override() {
                                 fader.follow(mix.channel_gain());
                                 mix
                             } else if track.has_gain_automation() || override_gain.is_some() {
@@ -602,9 +631,31 @@ impl SessionPlayback {
                     if !batched_sends {
                         let send_frame = compensation.fader_content_frame(index);
                         let compiled_track = &self.revision.arrangement().tracks()[index];
+                        let return_buses = self.revision.arrangement().return_buses();
+                        let sample_rate = self.revision.arrangement().sample_rate();
                         for send_index in 0..compensation.graph.tracks[index].sends.len() {
                             let send = &compensation.graph.tracks[index].sends[send_index];
+                            let live_send_active = self.mixer_recording_scratch.affects_send(
+                                route.id,
+                                send_index,
+                                return_buses,
+                                compiled_track,
+                            );
                             let gain = if let Some(frame) = send_frame
+                                && live_send_active
+                            {
+                                self.mixer_recording_scratch
+                                    .next_send_for_track(
+                                        compiled_track,
+                                        return_buses,
+                                        send_index,
+                                        frame,
+                                        sample_rate,
+                                    )
+                                    .unwrap_or_else(|| {
+                                        compiled_track.send_gain_at(send_index, frame)
+                                    })
+                            } else if let Some(frame) = send_frame
                                 && compiled_track.has_send_automation()
                             {
                                 compiled_track.send_gain_at(send_index, frame)
@@ -617,6 +668,15 @@ impl SessionPlayback {
                                 .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
                             self.return_scratch[target][return_offset][0] += sent[0];
                             self.return_scratch[target][return_offset][1] += sent[1];
+                        }
+                        if let Some(target) = self.mixer_recording_scratch.extra_return_send_index(
+                            route.id,
+                            return_buses,
+                            compiled_track,
+                        ) {
+                            let gain = self.mixer_recording_scratch.next_extra_send(sample_rate);
+                            self.return_scratch[target][return_offset][0] += send_mixed[0] * gain;
+                            self.return_scratch[target][return_offset][1] += send_mixed[1] * gain;
                         }
                     }
                     self.render_work.finish(work_start);
@@ -639,9 +699,10 @@ impl SessionPlayback {
                             frame_offset,
                             foreign,
                             observer,
-                            self.native_parameter_state
-                                .as_deref_mut()
-                                .and_then(|state| state.processing.as_mut()),
+                            native_parameter_input::active_processing_mut(
+                                &mut self.native_parameter_state,
+                                &mut self.live_native_input,
+                            ),
                             external,
                         )
                         .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;

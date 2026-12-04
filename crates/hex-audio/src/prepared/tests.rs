@@ -1326,6 +1326,7 @@ fn source_bound_start_fences(note_chase: hex_engine::NoteChase) {
 fn admission_gain_target() -> crate::gain_recording::Target {
     crate::gain_recording::Target {
         track_id: 1,
+        control: hex_engine::MixerRecordingControl::Gain,
         project_generation: 1,
         canonical_revision: 1,
         audio_revision: 1,

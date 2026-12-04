@@ -168,6 +168,7 @@ fn canonical_metadata(
 }
 pub(super) struct Inputs<'a> {
     pub(super) native_parameter_input: Option<hex_engine::NativeParameterInputTarget>,
+    pub(super) automation_record_tracks: &'a [hex_project::TrackId],
     pub(super) native: NativeSamplerSources<'a>,
     pub(super) limits: crate::ResidentNativeReservation,
     max_frames: u64,

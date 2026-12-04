@@ -490,6 +490,52 @@ impl Track {
             .as_ref()
             .map(|envelope| envelope.value_at(frame))
     }
+    pub(crate) fn read_gain_or_base_at(&self, frame: u64) -> f32 {
+        self.gain_envelope
+            .as_ref()
+            .map_or(self.static_gain, |envelope| envelope.value_at(frame))
+    }
+    pub(crate) fn read_balance_or_base_at(&self, frame: u64) -> f32 {
+        self.balance_envelope
+            .as_ref()
+            .map_or(self.static_balance, |env| {
+                env.value_at(frame).clamp(-1.0, 1.0)
+            })
+    }
+    pub(crate) fn mix_with_live_override(
+        &self,
+        frame: u64,
+        gain_override: Option<f32>,
+        balance_override: Option<f32>,
+    ) -> PreparedTrackMix {
+        let gain = gain_override.unwrap_or_else(|| self.read_gain_or_base_at(frame));
+        let balance = balance_override
+            .unwrap_or_else(|| self.read_balance_or_base_at(frame))
+            .clamp(-1.0, 1.0);
+        let auto_muted = self
+            .mute_envelope
+            .as_ref()
+            .is_some_and(|env| env.value_at(frame) >= 0.5);
+        PreparedTrackMix {
+            channel_gain: [
+                gain * (1.0 - balance.max(0.0)),
+                gain * (1.0 + balance.min(0.0)),
+            ],
+            effects: self.mix.effects,
+            muted: self.mix.muted || auto_muted,
+        }
+    }
+    pub(crate) fn send_index_for_return(
+        &self,
+        return_buses: &[crate::track::ReturnBus],
+        return_track_id: u64,
+    ) -> Option<usize> {
+        self.sends.iter().position(|send| {
+            return_buses
+                .get(send.return_index)
+                .is_some_and(|bus| bus.id.value() == return_track_id)
+        })
+    }
     pub fn mix(&self) -> PreparedTrackMix {
         self.mix
     }

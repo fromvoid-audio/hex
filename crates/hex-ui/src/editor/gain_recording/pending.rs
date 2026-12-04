@@ -12,29 +12,71 @@ pub(super) struct SealedTake {
     pending: Option<EditReceipt>,
     accepted_state: Option<Arc<ViewState>>,
     outcome_unknown: bool,
+    deferred_for_normal_record: bool,
 }
-struct Proposal {
-    spans: Vec<hex_project::GainTouchSpan>,
-    lane: hex_project::GainLane,
+enum Proposal {
+    Gain {
+        spans: Vec<hex_project::GainTouchSpan>,
+        lane: hex_project::GainLane,
+    },
+    Mixer {
+        target: hex_project::MixerLaneTarget,
+        points: Vec<hex_project::MixerAutomationPoint>,
+    },
 }
 impl SealedTake {
     fn matches(&self, request: &Request) -> bool {
         let Some(proposal) = &self.proposal else {
             return false;
         };
-        self.pending.as_ref().is_some_and(EditReceipt::is_queued)
-            && matches!(request, Request::GainLane { project_generation, revision, track, edit: GainLaneEdit::SpliceTake { expected_epoch, spans } }
-                if *project_generation == self.target.project_generation
-                && *revision == self.target.canonical_revision
-                && track.value() == self.target.track_id
-                && Some(*expected_epoch) == self.target.recording_epoch.checked_sub(1)
-                && *spans == proposal.spans)
+        if !self.pending.as_ref().is_some_and(EditReceipt::is_queued) {
+            return false;
+        }
+        match proposal {
+            Proposal::Gain { spans, .. } => matches!(
+                request,
+                Request::GainLane {
+                    project_generation,
+                    revision,
+                    track,
+                    edit: GainLaneEdit::SpliceTake {
+                        expected_epoch,
+                        spans: candidate,
+                    },
+                } if *project_generation == self.target.project_generation
+                    && *revision == self.target.canonical_revision
+                    && track.value() == self.target.track_id
+                    && Some(*expected_epoch) == self.target.recording_epoch.checked_sub(1)
+                    && candidate == spans
+            ),
+            Proposal::Mixer { target, points } => matches!(
+                request,
+                Request::Edit(hex_project::Command::SetTrackMixerAutomation {
+                    track,
+                    target: candidate_target,
+                    points: candidate_points,
+                }) if track.value() == self.target.track_id
+                    && candidate_target == target
+                    && candidate_points == points
+            ),
+        }
     }
     pub(super) fn complete(&self) -> bool {
         self.end.is_some()
     }
     pub(super) fn awaiting_commit(&self) -> bool {
         self.pending.is_some() || self.accepted_state.is_some()
+    }
+    pub(super) fn is_deferred_for_normal_record(&self) -> bool {
+        self.deferred_for_normal_record
+    }
+    pub(super) fn resume_after_normal_record(&mut self, generation: u64, revision: u64) {
+        self.deferred_for_normal_record = false;
+        if self.target.project_generation == generation
+            && revision >= self.target.canonical_revision
+        {
+            self.target.canonical_revision = revision;
+        }
     }
 }
 impl Recorder {
@@ -64,6 +106,7 @@ impl Recorder {
                 pending: None,
                 accepted_state: None,
                 outcome_unknown: false,
+                deferred_for_normal_record: false,
             });
         } else {
             self.discard();
@@ -81,7 +124,9 @@ impl EditorView {
         self.gain_recorder.target = None;
         self.gain_recorder.pending_gain = None;
         self.gain_recorder.binding = None;
+        self.gain_recorder.gesture_target = None;
         self.gain_recorder.mode = Mode::Retained;
+        let defer = self.midi_editor.recorder.blocks_edits() || self.audio_recorder.blocks_edits();
         self.gain_recorder.sealed = Some(SealedTake {
             target,
             end: Some(end),
@@ -89,8 +134,13 @@ impl EditorView {
             pending: None,
             accepted_state: None,
             outcome_unknown: false,
+            deferred_for_normal_record: defer,
         });
-        self.retry_gain_take();
+        if defer {
+            self.status = "mixer automation captured · commits when recording ends".into();
+        } else {
+            self.retry_gain_take();
+        }
     }
     pub(super) fn gain_take_retry_available(&self) -> bool {
         self.gain_recorder.sealed.as_ref().is_some_and(|take| {
@@ -105,9 +155,13 @@ impl EditorView {
                             .tracks()
                             .iter()
                             .find(|track| track.id().value() == take.target.track_id)
-                            .is_some_and(|track| {
-                                Some(track.gain_lane().recording_epoch())
-                                    == take.target.recording_epoch.checked_sub(1)
+                            .is_some_and(|track| match take.target.control {
+                                hex_engine::MixerRecordingControl::Gain => {
+                                    Some(track.gain_lane().recording_epoch())
+                                        == take.target.recording_epoch.checked_sub(1)
+                                }
+                                hex_engine::MixerRecordingControl::Balance
+                                | hex_engine::MixerRecordingControl::Send(_) => true,
                             })
                 })
         })
@@ -149,69 +203,125 @@ impl EditorView {
         else {
             return;
         };
-        let Some(expected_epoch) = take.target.recording_epoch.checked_sub(1) else {
-            self.error = Some("gain take retained · invalid recording epoch".into());
-            return;
-        };
-        let context = hex_project::GainTouchContext {
-            recording_epoch: take.target.recording_epoch,
-            project_generation: take.target.project_generation,
-            canonical_revision: take.target.canonical_revision,
-            audio_revision: take.target.audio_revision,
-            transport_epoch: take.target.transport_epoch,
-            gesture_epoch: take.target.transport_epoch,
-            gesture_serial: take.target.gesture_serial,
-            sample_rate: take.target.sample_rate,
-            loop_pass: self
-                .gain_recorder
-                .events
-                .first()
-                .map_or(end.loop_pass, |event| event.loop_pass),
-        };
-        let spans = match hex_session::gain_recording::finish_take(
-            &state.project,
-            track,
-            expected_epoch,
-            context,
-            &self.gain_recorder.events,
-            end,
-        ) {
-            Ok(spans) if !spans.is_empty() => spans,
-            Ok(_) => {
-                self.error = Some("empty gain take retained · discard explicitly".into());
-                return;
+        let (proposal, request) = match take.target.control {
+            hex_engine::MixerRecordingControl::Gain => {
+                let Some(expected_epoch) = take.target.recording_epoch.checked_sub(1) else {
+                    self.error = Some("gain take retained · invalid recording epoch".into());
+                    return;
+                };
+                let context = hex_project::GainTouchContext {
+                    recording_epoch: take.target.recording_epoch,
+                    project_generation: take.target.project_generation,
+                    canonical_revision: take.target.canonical_revision,
+                    audio_revision: take.target.audio_revision,
+                    transport_epoch: take.target.transport_epoch,
+                    gesture_epoch: take.target.transport_epoch,
+                    gesture_serial: take.target.gesture_serial,
+                    sample_rate: take.target.sample_rate,
+                    loop_pass: self
+                        .gain_recorder
+                        .events
+                        .first()
+                        .map_or(end.loop_pass, |event| event.loop_pass),
+                };
+                let spans = match hex_session::gain_recording::finish_take(
+                    &state.project,
+                    track,
+                    expected_epoch,
+                    context,
+                    &self.gain_recorder.events,
+                    end,
+                ) {
+                    Ok(spans) if !spans.is_empty() => spans,
+                    Ok(_) => {
+                        self.error = Some("empty gain take retained · discard explicitly".into());
+                        return;
+                    }
+                    Err(reason) => {
+                        self.error = Some(format!("gain take retained · {reason}").into());
+                        return;
+                    }
+                };
+                // Build the exact expected lane from the immutable source. Equality is
+                // only an installation check AFTER our typed request's exact terminal.
+                let lane =
+                    match state
+                        .project
+                        .gain_lane_after_take(track, expected_epoch, spans.clone())
+                    {
+                        Ok(lane) => lane,
+                        Err(reason) => {
+                            self.error = Some(format!("gain take retained · {reason}").into());
+                            return;
+                        }
+                    };
+                let request = Request::GainLane {
+                    project_generation: take.target.project_generation,
+                    revision: take.target.canonical_revision,
+                    track,
+                    edit: GainLaneEdit::SpliceTake {
+                        expected_epoch,
+                        spans: spans.clone(),
+                    },
+                };
+                (Proposal::Gain { spans, lane }, request)
             }
-            Err(reason) => {
-                self.error = Some(format!("gain take retained · {reason}").into());
-                return;
+            hex_engine::MixerRecordingControl::Balance
+            | hex_engine::MixerRecordingControl::Send(_) => {
+                let mixer_target = match take.target.control {
+                    hex_engine::MixerRecordingControl::Balance => {
+                        hex_project::MixerLaneTarget::Balance
+                    }
+                    hex_engine::MixerRecordingControl::Send(raw) => {
+                        let Some(return_id) = state
+                            .project
+                            .return_tracks()
+                            .iter()
+                            .map(hex_project::ReturnTrack::id)
+                            .find(|id| id.value() == raw)
+                        else {
+                            self.error = Some(
+                                "mixer take retained · recorded return bus no longer exists".into(),
+                            );
+                            return;
+                        };
+                        hex_project::MixerLaneTarget::Send(return_id)
+                    }
+                    hex_engine::MixerRecordingControl::Gain => return,
+                };
+                let points = match hex_session::gain_recording::finish_mixer_take(
+                    &state.project,
+                    track,
+                    mixer_target,
+                    take.target.sample_rate,
+                    &self.gain_recorder.events,
+                    end,
+                ) {
+                    Ok(points) => points,
+                    Err(reason) => {
+                        self.error = Some(format!("mixer take retained · {reason}").into());
+                        return;
+                    }
+                };
+                let request = Request::Edit(hex_project::Command::SetTrackMixerAutomation {
+                    track,
+                    target: mixer_target,
+                    points: points.clone(),
+                });
+                (
+                    Proposal::Mixer {
+                        target: mixer_target,
+                        points,
+                    },
+                    request,
+                )
             }
-        };
-        // Build the exact expected lane from the immutable source. Equality is
-        // only an installation check AFTER our typed request's exact terminal.
-        let lane = match state
-            .project
-            .gain_lane_after_take(track, expected_epoch, spans.clone())
-        {
-            Ok(lane) => lane,
-            Err(reason) => {
-                self.error = Some(format!("gain take retained · {reason}").into());
-                return;
-            }
-        };
-        let request = Request::GainLane {
-            project_generation: take.target.project_generation,
-            revision: take.target.canonical_revision,
-            track,
-            edit: GainLaneEdit::SpliceTake {
-                expected_epoch,
-                spans: spans.clone(),
-            },
         };
         let generation = take.target.project_generation;
         let Some(take) = self.gain_recorder.sealed.as_mut() else {
             return;
         };
-        take.proposal = Some(Proposal { spans, lane });
+        take.proposal = Some(proposal);
         take.pending = Some(EditReceipt::new(generation));
         self.gain_recorder.mode = Mode::Committing;
         if !self.enqueue(request) {
@@ -286,7 +396,21 @@ impl EditorView {
                 .iter()
                 .find(|track| track.id().value() == take.target.track_id)
                 .zip(take.proposal.as_ref())
-                .is_some_and(|(track, proposal)| track.gain_lane() == &proposal.lane)
+                .is_some_and(|(track, proposal)| match proposal {
+                    Proposal::Gain { lane, .. } => track.gain_lane() == lane,
+                    Proposal::Mixer { target, points } => match *target {
+                        hex_project::MixerLaneTarget::Balance => {
+                            track.balance_lane().points() == points.as_slice()
+                        }
+                        hex_project::MixerLaneTarget::Send(return_id) => {
+                            track
+                                .send_lane(return_id)
+                                .map_or(&[][..], hex_project::MixerAutomationLane::points)
+                                == points.as_slice()
+                        }
+                        hex_project::MixerLaneTarget::Mute => false,
+                    },
+                })
         {
             take.accepted_state = Some(Arc::clone(&event.state));
         } else {

@@ -162,6 +162,7 @@ impl SessionPlayback {
                     RouteOwner::Arrangement | RouteOwner::SessionAudio { .. }
                 )
                 || self.revision.gain_recording_track() == Some(route.id)
+                || self.mixer_recording_scratch.affects_track(route.id)
                 || track.has_gain_automation()
                 || track.instrument_id.is_some()
                 || track.instrument.is_some()
@@ -689,10 +690,10 @@ impl SessionPlayback {
             .ok_or(SessionPlaybackError::ArithmeticOverflow)?;
         let session_alignment_blocked = !self.release_scratch.is_empty()
             || self.tail_output_scratch.iter().any(|active| *active)
-            || self
-                .native_parameter_state
-                .as_deref()
-                .is_some_and(|state| state.processing.is_some());
+            || native_parameter_input::has_active_processing(
+                &self.native_parameter_state,
+                &self.live_native_input,
+            );
         for (index, ((route, scratch), aligned)) in self
             .route_scratch
             .iter()
@@ -706,6 +707,7 @@ impl SessionPlayback {
                     RouteOwner::Arrangement | RouteOwner::SessionAudio { .. }
                 )
                 || self.revision.gain_recording_track() == Some(route.id)
+                || self.mixer_recording_scratch.affects_track(route.id)
             {
                 continue;
             }
@@ -839,10 +841,11 @@ impl SessionPlayback {
             return Ok(None);
         };
         if !compensation.graph.independent_main_routes()
-            || self
-                .native_parameter_state
-                .as_deref()
-                .is_some_and(|state| state.processing.is_some())
+            || native_parameter_input::has_active_processing(
+                &self.native_parameter_state,
+                &self.live_native_input,
+            )
+            || self.mixer_recording_scratch.is_active()
             || self.tail_output_scratch.iter().any(|active| *active)
             || self
                 .return_effect_tails

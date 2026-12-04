@@ -408,6 +408,13 @@ pub enum Request {
             hex_lattice_contract::DeviceAutomationTarget,
         )>,
     },
+    /// Synchronize the set of tracks whose native device parameters should be
+    /// prepared for callback-timed unarmed live automation capture.
+    SetAutomationRecordTracks {
+        project_generation: u64,
+        revision: u64,
+        tracks: Vec<hex_project::TrackId>,
+    },
     ArmGainRecording {
         project_generation: u64,
         revision: u64,

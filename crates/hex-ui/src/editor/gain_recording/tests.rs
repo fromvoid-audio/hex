@@ -166,6 +166,7 @@ fn delivered_fixture(cx: &mut TestAppContext, release: bool) -> DeliveredFixture
     backend.render_direct(&mut frames, &mut host).unwrap();
     let target = Target {
         track_id: track.value(),
+        control: hex_engine::MixerRecordingControl::Gain,
         project_generation: 0,
         canonical_revision: canonical.revision,
         audio_revision,
@@ -313,6 +314,7 @@ fn draft_window(
     let track = canonical.project.tracks()[0].id();
     let target = Target {
         track_id: track.value(),
+        control: hex_engine::MixerRecordingControl::Gain,
         project_generation: 0,
         canonical_revision: canonical.revision,
         audio_revision: 1,

@@ -693,9 +693,39 @@ impl MediaBank {
         effects: Option<&hex_engine::AudioCandidateEffects<'_, '_>>,
         native_input: Option<hex_engine::NativeParameterInputTarget>,
     ) -> Result<PreparedRevision, hex_engine::Invalid> {
-        if let Some(input) = native_input.filter(|_| effects.is_none()) {
+        self.prepare_with_device_resources_catalog_and_inputs(
+            project,
+            table,
+            previous,
+            transforms,
+            resources,
+            scan_frames,
+            cancel,
+            catalog,
+            effects,
+            native_input,
+            &[],
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn prepare_with_device_resources_catalog_and_inputs(
+        &self,
+        project: &Project,
+        table: Arc<hex_engine::SineTable>,
+        previous: Option<&PreparedSessionInventory>,
+        transforms: &hex_engine::audio_transform::AudioTransformPreparation,
+        resources: &hex_engine::native_device_resources::PreparedDeviceResources,
+        scan_frames: u64,
+        cancel: &std::sync::atomic::AtomicBool,
+        catalog: Option<&crate::service::ResidentFileMetadata>,
+        effects: Option<&hex_engine::AudioCandidateEffects<'_, '_>>,
+        native_input: Option<hex_engine::NativeParameterInputTarget>,
+        external_inputs: &[hex_engine::NativeParameterInputTarget],
+    ) -> Result<PreparedRevision, hex_engine::Invalid> {
+        if effects.is_none() && (native_input.is_some() || !external_inputs.is_empty()) {
             return hex_engine::AudioCandidateEffects::with_host_definitions(&[], |effects| {
-                self.prepare_with_device_resources_and_catalog(
+                self.prepare_with_device_resources_catalog_and_inputs(
                     project,
                     table,
                     previous,
@@ -705,14 +735,15 @@ impl MediaBank {
                     cancel,
                     catalog,
                     Some(effects),
-                    Some(input),
+                    native_input,
+                    external_inputs,
                 )
             });
         }
         self.validate_clip_sources(project)?;
         if self.verified.is_empty() {
             if let Some(effects) = effects {
-                return effects.prepare_registered_revision(
+                return effects.prepare_registered_revision_with_external_inputs(
                     project,
                     &self.resident,
                     table,
@@ -722,6 +753,7 @@ impl MediaBank {
                     scan_frames,
                     cancel,
                     native_input,
+                    external_inputs,
                 );
             }
             return PreparedRevision::prepare_with_device_resources(
@@ -773,7 +805,7 @@ impl MediaBank {
             .or(derived_without_catalog.as_ref())
         {
             if let Some(effects) = effects {
-                return effects.prepare_registered_pitch_source_revision(
+                return effects.prepare_registered_pitch_source_revision_with_external_inputs(
                     project,
                     &sources,
                     pitched,
@@ -785,6 +817,7 @@ impl MediaBank {
                     scan_frames,
                     cancel,
                     native_input,
+                    external_inputs,
                 );
             }
             return PreparedRevision::prepare_with_prepared_pitch_sources_and_device_resources(
@@ -801,7 +834,7 @@ impl MediaBank {
             );
         }
         if let Some(effects) = effects {
-            return effects.prepare_registered_source_revision(
+            return effects.prepare_registered_source_revision_with_external_inputs(
                 project,
                 &sources,
                 generation,
@@ -812,6 +845,7 @@ impl MediaBank {
                 scan_frames,
                 cancel,
                 native_input,
+                external_inputs,
             );
         }
         PreparedRevision::prepare_with_prepared_audio_sources_and_device_resources(

@@ -56,9 +56,7 @@ impl PreparedRevision {
         effects: &hex_lattice::NativeDeviceRegistry<'_>,
         native_input: Option<crate::NativeParameterInputTarget>,
     ) -> Result<Self, Invalid> {
-        let instruments = hex_devices::native_instrument_registry()
-            .map_err(|_| Invalid("invalid built-in native instrument registry"))?;
-        Self::prepare_with_device_resources_and_registries(
+        Self::prepare_with_device_resources_and_effect_registry_and_inputs(
             project,
             media,
             sine_table,
@@ -68,8 +66,44 @@ impl PreparedRevision {
             max_scan_frames,
             cancel,
             effects,
-            &instruments,
             native_input,
+            &[],
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn prepare_with_device_resources_and_effect_registry_and_inputs(
+        project: &Project,
+        media: &BTreeMap<AssetId, crate::Audio>,
+        sine_table: Arc<SineTable>,
+        previous_session: Option<&PreparedSessionInventory>,
+        transforms: &crate::audio_transform::AudioTransformPreparation,
+        resources: &crate::native_device_resources::PreparedDeviceResources,
+        max_scan_frames: u64,
+        cancel: &std::sync::atomic::AtomicBool,
+        effects: &hex_lattice::NativeDeviceRegistry<'_>,
+        native_input: Option<crate::NativeParameterInputTarget>,
+        external_inputs: &[crate::NativeParameterInputTarget],
+    ) -> Result<Self, Invalid> {
+        let instruments = hex_devices::native_instrument_registry()
+            .map_err(|_| Invalid("invalid built-in native instrument registry"))?;
+        resources.validate_project(project)?;
+        let preparation = crate::native_device_resources::CompilerDeviceResources::new(
+            resources,
+            max_scan_frames,
+            cancel,
+        );
+        Self::prepare_with_source_bank(
+            project,
+            crate::compile::SourceBank::Resident(media),
+            sine_table,
+            previous_session,
+            effects,
+            &instruments,
+            transforms,
+            Some(&preparation),
+            native_input,
+            external_inputs,
         )
     }
 
@@ -161,6 +195,37 @@ impl PreparedRevision {
         effects: &hex_lattice::NativeDeviceRegistry<'_>,
         native_input: Option<crate::NativeParameterInputTarget>,
     ) -> Result<Self, Invalid> {
+        Self::prepare_with_prepared_audio_sources_device_resources_and_effect_registry_and_inputs(
+            project,
+            sources,
+            expected_generation,
+            sine_table,
+            previous_session,
+            transforms,
+            resources,
+            max_scan_frames,
+            cancel,
+            effects,
+            native_input,
+            &[],
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn prepare_with_prepared_audio_sources_device_resources_and_effect_registry_and_inputs(
+        project: &Project,
+        sources: &BTreeMap<AssetId, PreparedAudioSource>,
+        expected_generation: u64,
+        sine_table: Arc<SineTable>,
+        previous_session: Option<&PreparedSessionInventory>,
+        transforms: &crate::audio_transform::AudioTransformPreparation,
+        resources: &crate::native_device_resources::PreparedDeviceResources,
+        max_scan_frames: u64,
+        cancel: &std::sync::atomic::AtomicBool,
+        effects: &hex_lattice::NativeDeviceRegistry<'_>,
+        native_input: Option<crate::NativeParameterInputTarget>,
+        external_inputs: &[crate::NativeParameterInputTarget],
+    ) -> Result<Self, Invalid> {
         if expected_generation == 0 {
             return Err(Invalid("stream source generation must be positive"));
         }
@@ -182,7 +247,7 @@ impl PreparedRevision {
             transforms,
             Some(&preparation),
             native_input,
-            &[],
+            external_inputs,
         )
     }
 
@@ -237,6 +302,39 @@ impl PreparedRevision {
         effects: &hex_lattice::NativeDeviceRegistry<'_>,
         native_input: Option<crate::NativeParameterInputTarget>,
     ) -> Result<Self, Invalid> {
+        Self::prepare_with_prepared_pitch_sources_device_resources_and_effect_registry_and_inputs(
+            project,
+            sources,
+            pitched,
+            expected_generation,
+            sine_table,
+            previous_session,
+            transforms,
+            resources,
+            max_scan_frames,
+            cancel,
+            effects,
+            native_input,
+            &[],
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn prepare_with_prepared_pitch_sources_device_resources_and_effect_registry_and_inputs(
+        project: &Project,
+        sources: &BTreeMap<AssetId, PreparedAudioSource>,
+        pitched: &BTreeMap<crate::StreamSourceKey, Arc<crate::StreamedSourceMetadata>>,
+        expected_generation: u64,
+        sine_table: Arc<SineTable>,
+        previous_session: Option<&PreparedSessionInventory>,
+        transforms: &crate::audio_transform::AudioTransformPreparation,
+        resources: &crate::native_device_resources::PreparedDeviceResources,
+        max_scan_frames: u64,
+        cancel: &std::sync::atomic::AtomicBool,
+        effects: &hex_lattice::NativeDeviceRegistry<'_>,
+        native_input: Option<crate::NativeParameterInputTarget>,
+        external_inputs: &[crate::NativeParameterInputTarget],
+    ) -> Result<Self, Invalid> {
         if expected_generation == 0 {
             return Err(Invalid("stream source generation must be positive"));
         }
@@ -258,7 +356,7 @@ impl PreparedRevision {
             transforms,
             Some(&preparation),
             native_input,
-            &[],
+            external_inputs,
         )
     }
 

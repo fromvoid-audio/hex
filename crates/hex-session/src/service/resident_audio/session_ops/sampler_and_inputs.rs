@@ -41,6 +41,7 @@ impl Session {
         ))?;
         let max_frames = self.max_resident_frames;
         let shutdown = Arc::clone(&self.shutdown);
+        let automation_record_tracks = self.automation_record_tracks.clone();
         let legacy = self
             .media
             .values()
@@ -58,6 +59,7 @@ impl Session {
             |project, media, table, transforms, waveforms, stage, _| {
                 let inputs = Inputs {
                     native_parameter_input: None,
+                    automation_record_tracks: &automation_record_tracks,
                     plugin_effect: None,
                     device_insert_control: None,
                     restoring_plugin_state: false,
@@ -95,6 +97,7 @@ impl Session {
             |project, snapshot, stage| {
                 let inputs = Inputs {
                     native_parameter_input: None,
+                    automation_record_tracks: &automation_record_tracks,
                     plugin_effect: None,
                     device_insert_control: None,
                     restoring_plugin_state: false,
@@ -167,6 +170,7 @@ impl Session {
         ))?;
         let max_frames = self.max_resident_frames;
         let shutdown = Arc::clone(&self.shutdown);
+        let automation_record_tracks = self.automation_record_tracks.clone();
         let cancel = AtomicBool::new(false);
         let legacy = self
             .media
@@ -183,6 +187,7 @@ impl Session {
             |source, project, media, table, transforms, waveforms, stage, _| {
                 let inputs = Inputs {
                     native_parameter_input: None,
+                    automation_record_tracks: &automation_record_tracks,
                     plugin_effect: None,
                     device_insert_control: None,
                     restoring_plugin_state: false,
@@ -224,6 +229,7 @@ impl Session {
             |project, snapshot, stage| {
                 let inputs = Inputs {
                     native_parameter_input: None,
+                    automation_record_tracks: &automation_record_tracks,
                     plugin_effect: None,
                     device_insert_control: None,
                     restoring_plugin_state: false,
@@ -562,6 +568,7 @@ impl Session {
     ) -> Result<Inputs<'a>, SessionError> {
         Ok(Inputs {
             native_parameter_input: None,
+            automation_record_tracks: &self.automation_record_tracks,
             plugin_effect: None,
             device_insert_control: None,
             restoring_plugin_state: false,

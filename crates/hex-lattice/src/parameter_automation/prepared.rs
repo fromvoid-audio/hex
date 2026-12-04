@@ -8,6 +8,7 @@ pub struct PreparedParameterAutomation {
     pub(super) host_input: Option<usize>,
     pub(super) host_output: Option<usize>,
     pub(super) input_target: Option<DeviceAutomationTarget>,
+    pub(super) allow_prepared_inputs: bool,
     pub(super) foreign: Option<PreparedForeignAutomation>,
     pub(super) touch: Vec<ParameterAutomationTouchSpan>,
 }
@@ -48,6 +49,7 @@ impl PreparedParameterAutomation {
             host_input,
             host_output,
             input_target,
+            allow_prepared_inputs,
             foreign,
             touch,
         } = self;
@@ -57,6 +59,7 @@ impl PreparedParameterAutomation {
             && host_input == &other.host_input
             && host_output == &other.host_output
             && input_target == &other.input_target
+            && allow_prepared_inputs == &other.allow_prepared_inputs
             && touch == &other.touch
             && match (foreign, &other.foreign) {
                 (Some(a), Some(b)) => {
@@ -230,6 +233,7 @@ impl PreparedParameterAutomation {
             host_input,
             host_output,
             input_target: None,
+            allow_prepared_inputs: false,
             foreign: None,
             touch,
         };
@@ -449,8 +453,35 @@ impl PreparedParameterAutomation {
         }
         Ok(())
     }
+    /// Allow live transient input on any prepared provider parameter or host
+    /// trim without requiring per-parameter re-arming.
+    pub fn arm_all_prepared_inputs(&mut self) -> Result<(), Error> {
+        if self.foreign.is_some() {
+            return Err(Error::UnsupportedProcessingClass);
+        }
+        self.allow_prepared_inputs = true;
+        Ok(())
+    }
+    /// True when this prepared program can accept callback-timed transient
+    /// input for `target` without re-arming the graph.
+    pub fn supports_transient_input(&self, target: DeviceAutomationTarget) -> bool {
+        if self.foreign.is_some() {
+            return false;
+        }
+        if self.input_target == Some(target) {
+            return true;
+        }
+        if !self.allow_prepared_inputs && self.input_target.is_some() {
+            return false;
+        }
+        match target {
+            DeviceAutomationTarget::HostInputGain | DeviceAutomationTarget::HostOutputGain => true,
+            DeviceAutomationTarget::Parameter(id) => self.ids.binary_search(&id).is_ok(),
+            DeviceAutomationTarget::Vst3 { .. } => false,
+        }
+    }
     pub(crate) fn validate_input(&self, input: NativeTransientValue) -> Result<(), Error> {
-        if self.input_target != Some(input.target()) {
+        if !self.supports_transient_input(input.target()) {
             return Err(Error::InvalidDescriptor);
         }
         if let NativeTransientValue::Parameter { id, value } = input {
@@ -621,14 +652,15 @@ impl PreparedParameterAutomation {
         let mut block = self.block(clock, frames);
         if let Some(input) = input {
             self.validate_input(input)?;
-            block.input = Some(match input {
+            let value = match input {
                 NativeTransientValue::Parameter { value, .. } => CanonicalValue::Provider(value),
                 NativeTransientValue::HostInputGain(gain)
                 | NativeTransientValue::HostOutputGain(gain) => CanonicalValue::HostGain {
                     normalized: NormalizedAutomationValue(gain.normalized()),
                     linear: gain.linear(),
                 },
-            });
+            };
+            block.input = Some((input.target(), value));
         }
         Ok(block)
     }

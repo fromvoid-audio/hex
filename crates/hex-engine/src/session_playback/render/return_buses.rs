@@ -40,9 +40,10 @@ impl SessionPlayback {
                     .ok_or(SessionPlaybackError::DeviceRuntime)?;
                 let range = 0..chain.len();
                 crate::native_parameter_input::process_range_with_external(
-                    self.native_parameter_state
-                        .as_deref_mut()
-                        .and_then(|state| state.processing.as_mut()),
+                    native_parameter_input::active_processing_mut(
+                        &mut self.native_parameter_state,
+                        &mut self.live_native_input,
+                    ),
                     external,
                     chain,
                     range,
@@ -98,10 +99,10 @@ impl SessionPlayback {
         }
         let bus_count = self.revision.arrangement().return_buses().len();
         let can_parallel_returns = external.is_none()
-            && self
-                .native_parameter_state
-                .as_deref()
-                .is_none_or(|state| state.processing.is_none())
+            && !native_parameter_input::has_active_processing(
+                &self.native_parameter_state,
+                &self.live_native_input,
+            )
             && output.len() <= crate::wave_executor::WAVE_MAX_FRAMES
             && (crate::wave_executor::PARALLEL_WAVE_MIN_TASKS
                 ..=crate::wave_executor::MAX_WAVE_TASKS)
@@ -198,9 +199,10 @@ impl SessionPlayback {
                             .ok_or(SessionPlaybackError::DeviceRuntime)?;
                         let range = 0..chain.len();
                         crate::native_parameter_input::process_range_with_external(
-                            self.native_parameter_state
-                                .as_deref_mut()
-                                .and_then(|state| state.processing.as_mut()),
+                            native_parameter_input::active_processing_mut(
+                                &mut self.native_parameter_state,
+                                &mut self.live_native_input,
+                            ),
                             external,
                             chain,
                             range,
@@ -269,9 +271,10 @@ impl SessionPlayback {
                 .ok_or(SessionPlaybackError::DeviceRuntime)?;
             let range = 0..chain.len();
             crate::native_parameter_input::process_range_with_external(
-                self.native_parameter_state
-                    .as_deref_mut()
-                    .and_then(|state| state.processing.as_mut()),
+                native_parameter_input::active_processing_mut(
+                    &mut self.native_parameter_state,
+                    &mut self.live_native_input,
+                ),
                 external,
                 chain,
                 range,

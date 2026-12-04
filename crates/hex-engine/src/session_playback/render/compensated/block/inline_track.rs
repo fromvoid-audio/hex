@@ -234,9 +234,10 @@ impl SessionPlayback {
                     },
                     index,
                     generator,
-                    self.native_parameter_state
-                        .as_deref_mut()
-                        .and_then(|state| state.processing.as_mut()),
+                    native_parameter_input::active_processing_mut(
+                        &mut self.native_parameter_state,
+                        &mut self.live_native_input,
+                    ),
                 )?;
             }
 
@@ -326,9 +327,10 @@ impl SessionPlayback {
                         generator,
                         &clock,
                         ctx.frame_offset,
-                        self.native_parameter_state
-                            .as_deref_mut()
-                            .and_then(|state| state.processing.as_mut()),
+                        native_parameter_input::active_processing_mut(
+                            &mut self.native_parameter_state,
+                            &mut self.live_native_input,
+                        ),
                     )
                     .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
             }
@@ -375,9 +377,10 @@ impl SessionPlayback {
                             &mut scratch.key,
                             foreign,
                             observer,
-                            self.native_parameter_state
-                                .as_deref_mut()
-                                .and_then(|state| state.processing.as_mut()),
+                            native_parameter_input::active_processing_mut(
+                                &mut self.native_parameter_state,
+                                &mut self.live_native_input,
+                            ),
                             external,
                         )
                         .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
@@ -425,9 +428,10 @@ impl SessionPlayback {
                             &mut scratch.key,
                             foreign,
                             observer,
-                            self.native_parameter_state
-                                .as_deref_mut()
-                                .and_then(|state| state.processing.as_mut()),
+                            native_parameter_input::active_processing_mut(
+                                &mut self.native_parameter_state,
+                                &mut self.live_native_input,
+                            ),
                             external,
                         )
                         .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;

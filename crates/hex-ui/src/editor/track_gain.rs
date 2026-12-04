@@ -790,8 +790,14 @@ impl EditorView {
                         return;
                     }
                     if event.phase == NumericEventPhase::Begin {
+                        let live_auto = view.can_record_unarmed_mixer_control(
+                            id,
+                            GestureTarget::TrackGain { track: id },
+                        );
                         // Gesture pumping bypasses ordinary edit admission while recording.
-                        let reason = if view.gain_recorder.blocks_edits()
+                        let reason = if live_auto {
+                            None
+                        } else if view.gain_recorder.blocks_edits()
                             || view.midi_editor.recorder.blocks_edits()
                         {
                             Some("finish gain recording before changing track volume")
@@ -893,9 +899,12 @@ impl EditorView {
                     .gesture
                     .preview_track_gain(self.project_generation, id)
             });
-        let enabled = !automated(track)
-            && !self.gain_recorder.blocks_edits()
-            && !self.midi_editor.recorder.blocks_edits()
+        let live_auto =
+            self.can_record_unarmed_mixer_control(id, GestureTarget::TrackGain { track: id });
+        let enabled = (live_auto
+            || (!automated(track)
+                && !self.gain_recorder.blocks_edits()
+                && !self.midi_editor.recorder.blocks_edits()))
             && !self.persistence.opening_project
             && !self.persistence.close_prompt_open;
         let binding = &self.track_gain_controls.bindings[&id];
@@ -1134,7 +1143,13 @@ impl EditorView {
                         atomic_admitted.set(false);
                     }
                     let explicit_gain = key.supports_atomic_gain() && event.gesture.is_none();
+                    let live_auto = matches!(
+                        key,
+                        MixerKey::Balance(track)
+                            if view.can_record_unarmed_mixer_control(track, target)
+                    );
                     if event.phase == NumericEventPhase::Begin
+                        && !live_auto
                         && view.audio_pub.document_audio_mode
                             == hex_session::DocumentAudioMode::Resident
                         && !view.gain_recorder.blocks_edits()
@@ -1147,6 +1162,7 @@ impl EditorView {
                         return;
                     }
                     if event.phase == NumericEventPhase::Begin
+                        && !live_auto
                         && ((view.audio_pub.document_audio_mode
                             != hex_session::DocumentAudioMode::Resident
                             && !explicit_gain)
@@ -1267,11 +1283,15 @@ impl EditorView {
                         _ => None,
                     })
             });
-        let enabled = (self.audio_pub.document_audio_mode
-            == hex_session::DocumentAudioMode::Resident
-            || key.supports_atomic_gain())
-            && !self.gain_recorder.blocks_edits()
-            && !self.midi_editor.recorder.blocks_edits()
+        let live_auto = matches!(
+            key,
+            MixerKey::Balance(track) if self.can_record_unarmed_mixer_control(track, target)
+        );
+        let enabled = (live_auto
+            || ((self.audio_pub.document_audio_mode == hex_session::DocumentAudioMode::Resident
+                || key.supports_atomic_gain())
+                && !self.gain_recorder.blocks_edits()
+                && !self.midi_editor.recorder.blocks_edits()))
             && !self.persistence.opening_project
             && !self.persistence.close_prompt_open;
         let binding = &self.track_gain_controls.mixer[&key];

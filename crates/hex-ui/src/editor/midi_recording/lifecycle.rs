@@ -127,7 +127,7 @@ impl EditorView {
             _ => return,
         }
         if self.edit_pending()
-            || self.gain_recorder.blocks_edits()
+            || self.gain_recorder.has_retained_take()
             || self.audio_recorder.blocks_edits()
             || self.midi_editor.step.enabled
             || self.audio_pub.pending_playback.is_some()
@@ -327,10 +327,22 @@ impl EditorView {
         // CommitMidiTake until restoration completes so the graph source is live.
         if self.audio_pub.stopped_playback_restore.is_some()
             || self.audio_pub.recovery.generation().is_some()
+            || self.native_automation_recorder.busy()
         {
             self.midi_editor.recorder.commit_deferred_for_restore = true;
-            self.status = "restoring audio · committing midi take next".into();
+            self.status = if self.native_automation_recorder.busy() {
+                "finishing automation take · committing midi take next"
+            } else {
+                "restoring audio · committing midi take next"
+            }
+            .into();
             return;
+        }
+        if let Some(state) = self.state.as_ref()
+            && self.project_generation == self.midi_editor.recorder.generation
+            && state.revision > self.midi_editor.recorder.revision
+        {
+            self.midi_editor.recorder.revision = state.revision;
         }
         self.midi_editor.recorder.commit_deferred_for_restore = false;
         let Some(request_id) = self.midi_editor.recorder.commit_serial.checked_add(1) else {

@@ -2817,8 +2817,10 @@ impl WorkerAudioSink for ResidentSink {
         &mut self,
         context: hex_engine::AudioSourceContext,
         target: hex_session::service::DeviceCaptureTarget,
+        unarmed_native_submission: Option<hex_session::service::ResidentGraphSubmission>,
     ) -> Result<Option<hex_session::service::DeviceAutomationSource>, String> {
-        self.inner.device_automation_source(context, target)
+        self.inner
+            .device_automation_source(context, target, unarmed_native_submission)
     }
     fn confirm_plugin_parameter_publication(
         &mut self,

@@ -399,6 +399,7 @@ pub(in crate::service) fn prepare_import_playback(
         .transpose()?;
     let inputs = Inputs {
         native_parameter_input: None,
+        automation_record_tracks: &[],
         plugin_effect: None,
         device_insert_control: None,
         restoring_plugin_state: false,

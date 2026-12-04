@@ -62,9 +62,8 @@ impl EditorView {
             || self.audio_pub.pending_playback.is_some()
             || !self.audio_pub.playback_candidates.is_empty()
             || self.device_panel.gesture.snapshot().is_some()
-            || self.gain_recorder.blocks_edits()
+            || self.gain_recorder.has_retained_take()
             || self.midi_editor.recorder.blocks_edits()
-            || self.native_automation_recorder.busy()
             || self.automation_take_recovery.unresolved()
         {
             self.error = Some(

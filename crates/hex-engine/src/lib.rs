@@ -210,12 +210,14 @@ pub use hex_devices::modulation::steps as steps_modulator;
 mod native_parameter_input;
 pub use device_automation::{
     DEVICE_AUTOMATION_PLAYBACK_UNSUPPORTED, NativeParameterInputTarget,
-    native_device_automation_target_supported, native_parameter_automation_supported,
-    native_parameter_input_target, project_device_automation_target_supported,
+    armed_track_native_parameter_targets, native_device_automation_target_supported,
+    native_parameter_automation_supported, native_parameter_input_target,
+    project_device_automation_target_supported,
 };
 // Host control values cross the existing prepared native-input API.
 pub use hex_lattice::{NativeTransientOperation, NativeTransientValue};
 pub use native_parameter_input::{NativeParameterApplication, NativeParameterCapture};
+pub use session_playback::MixerRecordingControl;
 mod gain_envelope;
 pub use gain_envelope::{
     GainAutomationCapacity, GainAutomationPreview, GainEnvelopeKnot, GainPreviewSegment,
