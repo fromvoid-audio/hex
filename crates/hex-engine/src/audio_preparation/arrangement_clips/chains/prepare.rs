@@ -147,6 +147,8 @@ impl ChainCustody {
             let phaser_flanger =
                 device.state().type_id() == hex_devices::phaser_flanger::PHASER_FLANGER_TYPE_ID;
             let delay = device.state().type_id() == hex_devices::delay::TYPE_ID;
+            let filter_delay =
+                device.state().type_id() == hex_devices::filter_delay::FILTER_DELAY_TYPE_ID;
             let chorus = device.state().type_id() == hex_devices::chorus::CHORUS_TYPE_ID;
             let shifter = device.state().type_id() == hex_devices::shifter::SHIFTER_TYPE_ID;
             let limiter = device.state().type_id() == hex_devices::limiter::TYPE_ID;
@@ -220,6 +222,11 @@ impl ChainCustody {
                     .map_err(|_| AudioStorageError::UnsupportedGraph)?
             } else if chorus {
                 hex_devices::chorus::CHORUS_DEFINITION
+                    .migrate_state(device.state())
+                    .and_then(|state| state.with_host_metadata_from(device.state()))
+                    .map_err(|_| AudioStorageError::UnsupportedGraph)?
+            } else if filter_delay {
+                hex_devices::filter_delay::FILTER_DELAY_DEFINITION
                     .migrate_state(device.state())
                     .and_then(|state| state.with_host_metadata_from(device.state()))
                     .map_err(|_| AudioStorageError::UnsupportedGraph)?
@@ -354,6 +361,7 @@ impl ChainCustody {
                 || multiband_dynamics
                 || phaser_flanger
                 || delay
+                || filter_delay
                 || chorus
                 || shifter
                 || limiter
@@ -600,6 +608,23 @@ impl ChainCustody {
                     Some(PreparedProcessorFactory::Owned(owner)),
                     Some(declaration),
                 )
+            } else if filter_delay {
+                let (owner, declaration) = OwnedShared::new_owned(
+                    hex_devices::filter_delay::FilterDelayDefinition::prepare_owned(
+                        &configuration,
+                        rate,
+                        parameters,
+                    )
+                    .map_err(|_| AudioStorageError::UnsupportedGraph)?,
+                )
+                .into_owned_processor_parts_on_control();
+                declaration
+                    .parts(&owner)
+                    .ok_or(AudioStorageError::UnknownStorage)?;
+                (
+                    Some(PreparedProcessorFactory::Owned(owner)),
+                    Some(declaration),
+                )
             } else if shifter {
                 let (owner, declaration) = OwnedShared::new_owned(
                     hex_devices::shifter::ShifterDefinition::prepare_owned(
@@ -719,6 +744,8 @@ impl ChainCustody {
                         &hex_devices::phaser_flanger::PHASER_FLANGER_DEFINITION
                     } else if delay {
                         &hex_devices::delay::DEFINITION
+                    } else if filter_delay {
+                        &hex_devices::filter_delay::FILTER_DELAY_DEFINITION
                     } else if chorus {
                         &hex_devices::chorus::CHORUS_DEFINITION
                     } else if shifter {

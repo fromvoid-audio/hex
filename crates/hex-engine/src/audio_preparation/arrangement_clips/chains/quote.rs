@@ -271,6 +271,23 @@ impl ChainCustody {
                         OwnedShared::<hex_devices::chorus::PreparedChorus>::declared_parts(),
                     )?),
                 )
+            } else if state.type_id() == hex_devices::filter_delay::FILTER_DELAY_TYPE_ID {
+                let migrated = hex_devices::filter_delay::FILTER_DELAY_DEFINITION
+                    .migrate_state(state)
+                    .map_err(|_| AudioStorageError::UnsupportedGraph)?;
+                hex_devices::filter_delay::FilterDelayDefinition::prepare_owned(
+                    &migrated,
+                    rate,
+                    &[],
+                )
+                .map_err(|_| AudioStorageError::UnsupportedGraph)?;
+                largest_copy = largest_copy.max(migrated.payload().len());
+                (
+                    migrated.payload().len(),
+                    Some(parts(OwnedShared::<
+                        hex_devices::filter_delay::PreparedFilterDelay,
+                    >::declared_parts())?),
+                )
             } else if state.type_id() == hex_devices::shifter::SHIFTER_TYPE_ID {
                 let migrated = hex_devices::shifter::SHIFTER_DEFINITION
                     .migrate_state(state)

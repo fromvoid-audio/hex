@@ -36,6 +36,7 @@ pub use eq8::flexible as eq;
 pub mod eq_three;
 pub mod erosion;
 pub mod filter;
+pub mod filter_delay;
 pub mod fm4;
 pub mod gate;
 pub mod installed_package;
@@ -85,7 +86,7 @@ use hex_lattice_contract::{
 };
 use std::sync::OnceLock;
 
-static BUILTIN_NATIVE_DEVICES: [&dyn hex_lattice::NativeDeviceDefinition; 21] = [
+static BUILTIN_NATIVE_DEVICES: [&dyn hex_lattice::NativeDeviceDefinition; 22] = [
     &utility::UTILITY_DEFINITION,
     &eq8::EQ8_DEFINITION,
     &eq::EQ_DEFINITION,
@@ -107,6 +108,7 @@ static BUILTIN_NATIVE_DEVICES: [&dyn hex_lattice::NativeDeviceDefinition; 21] = 
     &erosion::EROSION_DEFINITION,
     &shifter::SHIFTER_DEFINITION,
     &multiband_dynamics::MULTIBAND_DYNAMICS_DEFINITION,
+    &filter_delay::FILTER_DELAY_DEFINITION,
 ];
 static BUILTIN_LEAF_INSTRUMENTS: [&dyn NativeInstrumentDefinition; 7] = [
     &SINE_INSTRUMENT,
