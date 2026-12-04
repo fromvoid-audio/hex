@@ -15,26 +15,56 @@ pub fn source_duration_with_limits(
     max_file_bytes: u64,
     max_header_count: usize,
 ) -> Result<(u64, u32), ImportError> {
-    let (mut file, before) = file_identity::open_source(path)?;
-    if before.len() > max_file_bytes {
+    let (file, metadata) = file_identity::open_source(path)?;
+    if metadata.len() > max_file_bytes {
         return Err(ImportError::LimitExceeded("input bytes"));
     }
-    let identity =
-        file_identity::Observation::of(&before)
-            .identity()
-            .ok_or(ImportError::Invalid(
-                "audio source has no modification time",
-            ))?;
+    read_open_duration(
+        path,
+        file,
+        file_identity::Observation::of(&metadata),
+        max_header_count,
+    )
+}
+
+fn read_open_duration(
+    path: &Path,
+    mut file: std::fs::File,
+    before: file_identity::Observation,
+    max_header_count: usize,
+) -> Result<(u64, u32), ImportError> {
+    let identity = before.identity().ok_or(ImportError::Invalid(
+        "audio source has no modification time",
+    ))?;
     let layout = media::scan(&mut file, identity.len(), max_header_count)?;
-    if file_identity::Observation::of(&file.metadata()?).identity() != Some(identity) {
-        return Err(ImportError::SourceChanged);
-    }
+    // The open handle can remain unchanged while a link or its parent is replaced.
+    before.confirm_path(path)?;
     Ok((layout.frames(), layout.sample_rate()))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn rebound_audio_link_cannot_publish_the_old_handles_duration() {
+        use std::{fs, os::unix::fs::symlink};
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+        let dir = crate::test_temp::TestTempDir::new("hex-duration-link");
+        let path = dir.join("sample.wav");
+        symlink(fixtures.join("adpcm_ms-2.wav"), &path).unwrap();
+        assert_eq!(source_duration(&path).unwrap(), (2_200, 48_000));
+        let (file, before) = file_identity::open_source(&path).unwrap();
+        let replacement = dir.join("replacement.wav");
+        symlink(fixtures.join("alaw.wav"), &replacement).unwrap();
+        fs::rename(replacement, &path).unwrap();
+        assert!(matches!(
+            read_open_duration(&path, file, file_identity::Observation::of(&before), 64),
+            Err(ImportError::SourceChanged)
+        ));
+        assert_eq!(source_duration(&path).unwrap(), (256, 48_000));
+    }
 
     #[test]
     fn compressed_wav_timing_excludes_block_padding_and_bad_sources_fail() {

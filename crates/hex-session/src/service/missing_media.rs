@@ -107,7 +107,7 @@ pub enum CandidateFit {
     Mismatch(String),
     /// Exists, but its header could not be checked without decoding.
     Unverified(String),
-    /// Absent, unreadable or not a regular file.
+    /// Absent, unreadable, changed during inspection, or not a regular file.
     Unusable(String),
 }
 
@@ -331,16 +331,23 @@ fn read_candidate_header(path: &Path) -> Result<(u32, u64), CandidateFit> {
         MAX_CANDIDATE_FILE_BYTES,
         MAX_CANDIDATE_HEADERS,
     )
-    .map_err(|error| {
-        // A regular directory entry can still deny reads or disappear before open.
-        if let hex_media::ImportError::Io(cause) = &error
-            && (path_is_absent(cause) || cause.kind() == std::io::ErrorKind::PermissionDenied)
-        {
-            return CandidateFit::Unusable(error.to_string());
-        }
-        CandidateFit::Unverified(error.to_string())
-    })?;
+    .map_err(candidate_header_error)?;
     Ok((rate, frames))
+}
+
+fn candidate_header_error(error: hex_media::ImportError) -> CandidateFit {
+    let unusable = match &error {
+        hex_media::ImportError::SourceChanged => true,
+        hex_media::ImportError::Io(cause) => {
+            path_is_absent(cause) || cause.kind() == std::io::ErrorKind::PermissionDenied
+        }
+        _ => false,
+    };
+    if unusable {
+        CandidateFit::Unusable(error.to_string())
+    } else {
+        CandidateFit::Unverified(error.to_string())
+    }
 }
 
 fn match_candidate_header(
