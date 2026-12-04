@@ -27,9 +27,11 @@ impl EditorView {
     }
 
     pub(in crate::editor) fn uses_sibling_playback_overlay(&self) -> bool {
-        self.playback_subviews.hosted
-            && !self.has_active_nested_cache_gesture()
-            && !self.has_foreground_overlay()
+        self.playback_subviews.hosted && !self.has_foreground_overlay()
+    }
+
+    pub(in crate::editor) fn caches_editor_view(&self) -> bool {
+        self.uses_sibling_playback_overlay() && !self.has_active_nested_cache_gesture()
     }
 
     /// True when keyboard focus resides in `EditorView` or in a mounted sibling
@@ -51,6 +53,9 @@ impl EditorView {
         self.playback_subviews
             .use_sibling_overlay
             .set(self.uses_sibling_playback_overlay());
+        self.playback_subviews
+            .cache_editor_view
+            .set(self.caches_editor_view());
     }
 
     /// Panels that still draw a live playhead inline rather than via the

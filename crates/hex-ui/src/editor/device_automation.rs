@@ -45,7 +45,9 @@ use lanes::{Pending, PointKey, RangeSelection, SnapState, SnapTarget};
 use model::TargetKey;
 pub(super) use model::{Entry, Target};
 use model::{EntryMetadata, automation_extent, devices, owner_exists};
-pub(super) use paint::{SNAP_HOVER_RADIUS, overlay, paint_snap_feedback, rows};
+pub(super) use paint::{
+    SNAP_HOVER_RADIUS, overlay, paint_snap_feedback, reconcile_visible_windows, rows,
+};
 pub(super) use range_edit::RangeEdit;
 
 pub(super) const LANE_HEIGHT: f32 = 64.0;

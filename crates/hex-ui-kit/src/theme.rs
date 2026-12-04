@@ -44,6 +44,14 @@ pub fn workspace_gutter_fill() -> u32 {
     mix(color(PaletteRole::Background), 0x000000, 0.33)
 }
 
+/// Semi-transparent scrim behind modal dialogs and overlays, adapted to the active theme.
+pub fn modal_backdrop() -> gpui::Rgba {
+    let surface = color(PaletteRole::Background);
+    let light_surface = contrast_ratio(surface, 0x000000) > contrast_ratio(surface, 0xffffff);
+    let alpha = if light_surface { 0x66 } else { 0x80 };
+    gpui::rgba(alpha)
+}
+
 /// Shared product colors for all sample-level meters; widgets own no palette.
 pub fn meter_colors() -> hex_widgets::MeterColors {
     hex_widgets::MeterColors {
@@ -1266,5 +1274,12 @@ mod element_palette_tests {
             );
         }
         assert_eq!(hues.len(), 10);
+    }
+
+    #[test]
+    fn modal_backdrop_adapts_alpha_to_theme_surface_brightness() {
+        let dark = modal_backdrop();
+        assert!(dark.a > 0.45 && dark.a <= 0.55);
+        assert_eq!((dark.r, dark.g, dark.b), (0.0, 0.0, 0.0));
     }
 }

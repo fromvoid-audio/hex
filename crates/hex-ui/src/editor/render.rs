@@ -95,6 +95,7 @@ impl Render for EditorView {
             self.timeline_caches.drag_layout_generation.wrapping_add(1);
         let clip_view = self.clip_detail_view(window, cx);
         self.reconcile_device_action_menu(window, cx);
+        super::device_automation::reconcile_visible_windows(self);
         let workspace = self.render_workspace(window, cx, clip_view);
         self.sync_waveform_detail_windows(window, cx);
         self.restore_clip_control_focus(window, cx);

@@ -211,6 +211,7 @@ pub(crate) struct EditorWindowRoot {
     editor: Entity<EditorView>,
     overlay: Entity<PlaybackOverlayView>,
     use_sibling_overlay: Rc<Cell<bool>>,
+    cache_editor_view: Rc<Cell<bool>>,
     window_controls: crate::window_chrome::WindowsControlHitboxCache,
     overlay_epoch: u64,
     _editor_observer: Subscription,
@@ -218,16 +219,18 @@ pub(crate) struct EditorWindowRoot {
 
 impl EditorWindowRoot {
     pub(crate) fn new(editor: Entity<EditorView>, cx: &mut Context<Self>) -> Self {
-        let (overlay, use_sibling_overlay, window_controls) = editor.update(cx, |view, cx| {
-            view.playback_subviews.hosted = true;
-            view.refresh_sibling_overlay_flag();
-            view.sync_all_playback_subviews(cx, false);
-            (
-                view.playback_subviews.overlay.clone(),
-                Rc::clone(&view.playback_subviews.use_sibling_overlay),
-                view.playback_subviews.window_controls.clone(),
-            )
-        });
+        let (overlay, use_sibling_overlay, cache_editor_view, window_controls) =
+            editor.update(cx, |view, cx| {
+                view.playback_subviews.hosted = true;
+                view.refresh_sibling_overlay_flag();
+                view.sync_all_playback_subviews(cx, false);
+                (
+                    view.playback_subviews.overlay.clone(),
+                    Rc::clone(&view.playback_subviews.use_sibling_overlay),
+                    Rc::clone(&view.playback_subviews.cache_editor_view),
+                    view.playback_subviews.window_controls.clone(),
+                )
+            });
         let _editor_observer = cx.observe(&editor, |root, editor, cx| {
             root.overlay_epoch = root.overlay_epoch.wrapping_add(1);
             editor.update(cx, |view, cx| {
@@ -239,6 +242,7 @@ impl EditorWindowRoot {
             editor,
             overlay,
             use_sibling_overlay,
+            cache_editor_view,
             window_controls,
             overlay_epoch: 0,
             _editor_observer,
@@ -259,7 +263,8 @@ impl Render for EditorWindowRoot {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.window_controls.begin_frame();
         let use_overlay = self.use_sibling_overlay.get();
-        let editor_element: AnyElement = if use_overlay {
+        let cache_editor = self.cache_editor_view.get();
+        let editor_element: AnyElement = if cache_editor {
             let mut style = div().size_full();
             AnyView::from(self.editor.clone())
                 .cached(style.style().clone())
@@ -291,6 +296,7 @@ impl Render for EditorWindowRoot {
 pub(super) struct PlaybackSubviews {
     pub(super) slots: Rc<RefCell<PlaybackOverlaySlots>>,
     pub(super) use_sibling_overlay: Rc<Cell<bool>>,
+    pub(super) cache_editor_view: Rc<Cell<bool>>,
     pub(super) window_controls: crate::window_chrome::WindowsControlHitboxCache,
     pub(super) hosted: bool,
     pub(super) position_readout: Entity<TransportReadoutView>,
@@ -311,6 +317,7 @@ impl PlaybackSubviews {
     pub(super) fn new(editor: WeakEntity<EditorView>, cx: &mut Context<EditorView>) -> Self {
         let slots = Rc::new(RefCell::new(PlaybackOverlaySlots::default()));
         let use_sibling_overlay = Rc::new(Cell::new(false));
+        let cache_editor_view = Rc::new(Cell::new(false));
         let position_readout = cx
             .new(|_| TransportReadoutView::new(Rc::clone(&slots), Rc::clone(&use_sibling_overlay)));
         let cpu_meter = cx.new(|_| {
@@ -347,6 +354,7 @@ impl PlaybackSubviews {
         Self {
             slots,
             use_sibling_overlay,
+            cache_editor_view,
             window_controls: crate::window_chrome::WindowsControlHitboxCache::default(),
             hosted: false,
             position_readout,

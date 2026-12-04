@@ -2351,3 +2351,78 @@ fn compressor_display_updates_live_across_modes_without_parameter_edits_or_edito
         "stopped compressor display must idle with zero repaints"
     );
 }
+
+#[gpui::test]
+fn non_overlay_nested_cache_gesture_keeps_sibling_playback_overlay_isolated(
+    cx: &mut TestAppContext,
+) {
+    let (project, _, _) = three_track_audio_project();
+    let (handle, editor) = open_hosted_editor_window(cx, project);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(1200.0), px(720.0)));
+    visual.run_until_parked();
+
+    // Simulate an active arrangement pan (nested-cache gesture without a foreground overlay).
+    editor.update(&mut visual, |view, cx| {
+        let revision = view.state.as_ref().map_or(0, |s| s.revision);
+        view.interaction.arrangement_pan = Some(crate::editor::ArrangementPan {
+            generation: view.project_generation,
+            revision,
+            last_x: 100.0,
+            last_y: 100.0,
+            timeline_width: 800.0,
+        });
+        cx.notify();
+    });
+    visual.run_until_parked();
+
+    editor.read_with(&visual, |view, _| {
+        assert!(view.has_active_nested_cache_gesture());
+        assert!(!view.has_foreground_overlay());
+        assert!(
+            view.uses_sibling_playback_overlay(),
+            "non-overlay nested-cache gestures must keep sibling playback overlay mounted"
+        );
+        assert!(
+            !view.caches_editor_view(),
+            "nested-cache gestures must keep EditorView uncached so ClipContents stay hot"
+        );
+    });
+
+    // 60 Hz transport/CPU subview ticks must not trigger EditorView::render while the gesture is held.
+    let baseline = editor.read_with(&visual, |view, _| view.render_count);
+    let start = Instant::now();
+    for (idx, elapsed) in [1_000_000_u64, 1_500_000, 2_000_000]
+        .into_iter()
+        .enumerate()
+    {
+        let at = start + Duration::from_millis(16 * (idx as u64 + 1));
+        editor.update(&mut visual, |view, cx| {
+            view.cpu_meter.observe(
+                Some((
+                    1,
+                    hex_ui_model::cpu_meter::CpuSample {
+                        elapsed,
+                        budget: 5_333_333,
+                        peak: elapsed as u32,
+                        frames: 256,
+                        rate: 48_000,
+                    },
+                    0,
+                )),
+                at,
+            );
+            view.sync_cpu_meter_subview(cx, true);
+            view.sync_playhead_and_position_subviews(cx, true);
+        });
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            window.draw(cx).clear();
+        });
+    }
+    assert_eq!(
+        editor.read_with(&visual, |view, _| view.render_count),
+        baseline,
+        "playback subview ticks during a non-overlay gesture must not re-render EditorView"
+    );
+}

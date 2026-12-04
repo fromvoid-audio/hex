@@ -418,3 +418,15 @@ fn curve_segment_hit_uses_2d_distance_for_steep_segments() {
         .is_none()
     );
 }
+
+#[test]
+fn visible_lane_window_bounds_scroll_ranges_and_non_finite_inputs() {
+    assert_eq!(paint::visible_lane_window(0.0, 0.0, 200.0, 0), 0..0);
+    assert_eq!(paint::visible_lane_window(f32::NAN, 0.0, 200.0, 5), 0..0);
+    // Scrolled past first 3 lanes (3 * 64 = 192px) into a 128px viewport:
+    // lanes 3..5 visible, plus 1-lane overscan on each edge => 2..6.
+    assert_eq!(paint::visible_lane_window(0.0, 192.0, 320.0, 10), 2..6);
+    // Clamps cleanly at the top and bottom of the lane stack.
+    assert_eq!(paint::visible_lane_window(100.0, 0.0, 164.0, 3), 0..2);
+    assert_eq!(paint::visible_lane_window(0.0, 500.0, 900.0, 4), 4..4);
+}

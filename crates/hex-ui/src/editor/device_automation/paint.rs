@@ -48,6 +48,79 @@ pub(in crate::editor) fn overlay(
     )
 }
 
+pub(super) fn visible_lane_window(
+    top: f32,
+    mask_top: f32,
+    mask_bottom: f32,
+    count: usize,
+) -> std::ops::Range<usize> {
+    if count == 0 || !top.is_finite() || !mask_top.is_finite() || !mask_bottom.is_finite() {
+        return 0..0;
+    }
+    let first = ((mask_top - top) / LANE_HEIGHT).floor().max(0.0) as usize;
+    let end = ((mask_bottom - top) / LANE_HEIGHT).ceil().max(0.0) as usize;
+    first.saturating_sub(1).min(count)..end.saturating_add(1).min(count)
+}
+
+/// Reconcile visible automation lane windows before GPUI's `List` borrows `track_scroll.list`.
+pub(in crate::editor) fn reconcile_visible_windows(view: &mut EditorView) {
+    if !view.automation_view.enabled || view.automation_view.devices.extra.is_empty() {
+        return;
+    }
+    let Some(state) = view.state.as_ref() else {
+        return;
+    };
+    let viewport = view.track_scroll.list.viewport_bounds();
+    if f32::from(viewport.size.height) <= 0.0 {
+        return;
+    }
+    let mask_top = f32::from(viewport.origin.y);
+    let mask_bottom = f32::from(viewport.bottom());
+    let mut updates = Vec::new();
+    for (track_index, track) in state.project.tracks().iter().enumerate() {
+        let track_id = track.id();
+        let owner = Owner::Track(track_id);
+        let count = view
+            .automation_view
+            .devices
+            .extra
+            .iter()
+            .filter(|entry| entry.target.owner == owner)
+            .count();
+        if count == 0 {
+            continue;
+        }
+        let Some(item_bounds) = view.track_scroll.list.bounds_for_item(track_index) else {
+            continue;
+        };
+        let lanes_top = f32::from(item_bounds.origin.y) + view.track_body_height(track_id);
+        updates.push((
+            owner,
+            visible_lane_window(lanes_top, mask_top, mask_bottom, count),
+        ));
+    }
+    for (owner, visible) in updates {
+        let _ = store_visible_window(&mut view.automation_view.devices.windows, owner, visible);
+    }
+}
+
+fn store_visible_window(
+    windows: &mut Vec<(Owner, std::ops::Range<usize>)>,
+    owner: Owner,
+    visible: std::ops::Range<usize>,
+) -> bool {
+    if let Some((_, old)) = windows.iter_mut().find(|(key, _)| *key == owner) {
+        if *old != visible {
+            *old = visible;
+            return true;
+        }
+        false
+    } else {
+        windows.push((owner, visible));
+        true
+    }
+}
+
 pub(in crate::editor) fn rows(
     view: &mut EditorView,
     state: &ViewState,
@@ -76,6 +149,7 @@ pub(in crate::editor) fn rows(
         .find(|(key, _)| *key == owner)
         .map(|(_, range)| range.clone())
         .unwrap_or(0..count.min(8));
+    let rendered_range = range.clone();
     let entries: Vec<_> = view
         .automation_view
         .devices
@@ -87,7 +161,7 @@ pub(in crate::editor) fn rows(
         .take(range.end.saturating_sub(range.start))
         .map(|(index, entry)| (index, entry.clone()))
         .collect();
-    let entity = cx.entity();
+    let entity = cx.entity().downgrade();
     let mut body = div()
         .w_full()
         .h(px(count as f32 * LANE_HEIGHT))
@@ -98,26 +172,28 @@ pub(in crate::editor) fn rows(
                 |_, _, _| (),
                 move |bounds: Bounds<Pixels>, _, window, cx| {
                     let mask = window.content_mask().bounds;
-                    let top = f32::from(bounds.origin.y);
-                    let first = ((f32::from(mask.origin.y) - top) / LANE_HEIGHT)
-                        .floor()
-                        .max(0.0) as usize;
-                    let end = ((f32::from(mask.bottom()) - top) / LANE_HEIGHT)
-                        .ceil()
-                        .max(0.0) as usize;
-                    let visible =
-                        first.saturating_sub(1).min(count)..end.saturating_add(1).min(count);
-                    entity.update(cx, |view, cx| {
-                        let windows = &mut view.automation_view.devices.windows;
-                        if let Some((_, old)) = windows.iter_mut().find(|(key, _)| *key == owner) {
-                            if *old != visible {
-                                *old = visible;
+                    let visible = visible_lane_window(
+                        f32::from(bounds.origin.y),
+                        f32::from(mask.origin.y),
+                        f32::from(mask.bottom()),
+                        count,
+                    );
+                    if visible == rendered_range {
+                        return;
+                    }
+                    // Never mutate GPUI entity state or call `cx.notify()` inside
+                    // paint; defer reconciliation until after the current frame.
+                    let entity = entity.clone();
+                    cx.defer(move |cx| {
+                        let _ = entity.update(cx, |view, cx| {
+                            if store_visible_window(
+                                &mut view.automation_view.devices.windows,
+                                owner,
+                                visible,
+                            ) {
                                 cx.notify();
                             }
-                        } else {
-                            windows.push((owner, visible));
-                            cx.notify();
-                        }
+                        });
                     });
                 },
             )

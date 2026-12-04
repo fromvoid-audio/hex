@@ -8,7 +8,7 @@ use super::EditorView;
 use crate::theme::{self, PaletteRole};
 use gpui::{
     App, Context, Div, FocusHandle, KeyBinding, MouseButton, Stateful, Window, div, prelude::*, px,
-    rgb, rgba,
+    rgb,
 };
 use hex_engine::{OutputCaptureId, PreparedDeviceProcessing};
 use hex_project::{ReturnId, TrackId};
@@ -1044,7 +1044,7 @@ impl EditorView {
                 .flex()
                 .items_center()
                 .justify_center()
-                .bg(rgba(0x00000088))
+                .bg(theme::modal_backdrop())
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|view, _, window, cx| {

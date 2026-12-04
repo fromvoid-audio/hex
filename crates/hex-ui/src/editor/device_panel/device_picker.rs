@@ -737,7 +737,7 @@ pub(in crate::editor) fn overlay(
             .items_center()
             .justify_center()
             .p_4()
-            .bg(gpui::rgba(0x00000077))
+            .bg(theme::modal_backdrop())
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|view, _, window, cx| {
