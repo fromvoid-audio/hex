@@ -113,18 +113,19 @@ impl WaveformDetailCache {
         true
     }
 
-    fn plan_requests(
+    fn plan_requests<'a>(
         &mut self,
-        desired: &[(WaveformDetailIdentity, u64, u64, VerifiedAudioFile)],
+        desired: impl IntoIterator<Item = (u64, u64, &'a VerifiedAudioFile)>,
     ) -> Vec<(u64, DetailWindowKey, VerifiedAudioFile, Arc<AtomicBool>)> {
         // Admit a set that can coexist in the cache. Reading another visible
         // window beyond either limit would evict one the next repaint needs.
         let mut visible: Vec<(DetailWindowKey, &VerifiedAudioFile)> = Vec::new();
         let mut frames = 0;
-        for (identity, start, end, file) in desired {
+        for (start, end, file) in desired {
+            let identity = file.waveform_detail_identity();
             if visible
                 .iter()
-                .any(|(key, _)| key.covers(*identity, *start, *end))
+                .any(|(key, _)| key.covers(identity, start, end))
             {
                 continue;
             }
@@ -134,17 +135,17 @@ impl WaveformDetailCache {
                 .rev()
                 .map(|entry| entry.key)
                 .chain(self.in_flight.iter().map(|request| request.key))
-                .find(|key| key.covers(*identity, *start, *end));
+                .find(|key| key.covers(identity, start, end));
             let key = if let Some(key) = covering {
                 key
             } else {
                 let Some((start, end)) =
-                    quantize_detail_window(*start, *end, identity.playback_frames)
+                    quantize_detail_window(start, end, identity.playback_frames)
                 else {
                     continue;
                 };
                 DetailWindowKey {
-                    identity: *identity,
+                    identity,
                     start,
                     end,
                 }
@@ -155,7 +156,7 @@ impl WaveformDetailCache {
             }
             visible.push((key, file));
             frames += count;
-            if visible.len() == MAX_CACHED_DETAIL_WINDOWS {
+            if visible.len() == MAX_CACHED_DETAIL_WINDOWS || frames == MAX_CACHED_DETAIL_FRAMES {
                 break;
             }
         }
@@ -361,7 +362,7 @@ impl EditorView {
             return;
         };
         let scale = window.scale_factor();
-        let mut desired: Vec<(WaveformDetailIdentity, u64, u64, VerifiedAudioFile)> = Vec::new();
+        let mut source_detail = None;
 
         // Give the open Clip Source View first choice of the detail budget.
         if self.audio_detail.clip_view_open
@@ -383,63 +384,54 @@ impl EditorView {
                     .filter(|w| *w > 0.0)
                     .unwrap_or(900.0);
                 if needs_detail_window(waveform, first, end, source_viewport.length, width, scale) {
-                    desired.push((file.waveform_detail_identity(), first, end, file.clone()));
+                    source_detail = Some((first, end, file));
                 }
             }
         }
 
-        if self.mode == EditorMode::Arrangement {
-            let viewport = self.visible_viewport(state.timeline_frames);
-            if let Some(viewport_end) = viewport.end() {
+        let viewport = (self.mode == EditorMode::Arrangement)
+            .then(|| self.visible_viewport(state.timeline_frames));
+        let to_spawn = {
+            let mut cache = self.timeline_caches.waveform_detail_cache.borrow_mut();
+            if let Some(viewport) = viewport
+                && let Some(viewport_end) = viewport.end()
+            {
                 let lane_width = self
                     .timeline_caches
                     .main_track_lane_bounds
                     .map(|b| b.width)
                     .filter(|w| *w > 0.0)
                     .unwrap_or(1200.0);
-                for (clip, span) in
-                    self.arrangement_detail_clip_spans(&state.project, viewport.start..viewport_end)
-                {
-                    let Some(waveform) = state.waveforms.get(&clip.asset()) else {
-                        continue;
-                    };
-                    let Some(AudioSourceBinding::VerifiedFile(file)) =
-                        canonical_sources.sources().get(&clip.asset())
-                    else {
-                        continue;
-                    };
-                    let Some((src_start, src_end)) = waveform_source::visible_clip_source_span(
-                        clip,
-                        clip.start(),
-                        span,
-                        waveform.source_frames(),
-                    ) else {
-                        continue;
-                    };
-                    if needs_detail_window(
-                        waveform,
-                        src_start,
-                        src_end,
-                        viewport.length,
-                        lane_width,
-                        scale,
-                    ) {
-                        desired.push((
-                            file.waveform_detail_identity(),
-                            src_start,
-                            src_end,
-                            file.clone(),
-                        ));
-                    }
-                }
+                let arrangement = self
+                    .arrangement_detail_clip_spans(&state.project, viewport.start..viewport_end)
+                    .filter_map(|(clip, span)| {
+                        let waveform = state.waveforms.get(&clip.asset())?;
+                        let AudioSourceBinding::VerifiedFile(file) =
+                            canonical_sources.sources().get(&clip.asset())?
+                        else {
+                            return None;
+                        };
+                        let (start, end) = waveform_source::visible_clip_source_span(
+                            clip,
+                            clip.start(),
+                            span,
+                            waveform.source_frames(),
+                        )?;
+                        needs_detail_window(
+                            waveform,
+                            start,
+                            end,
+                            viewport.length,
+                            lane_width,
+                            scale,
+                        )
+                        .then_some((start, end, file))
+                    });
+                cache.plan_requests(source_detail.into_iter().chain(arrangement))
+            } else {
+                cache.plan_requests(source_detail)
             }
-        }
-
-        let to_spawn = self
-            .timeline_caches
-            .waveform_detail_cache
-            .borrow_mut()
-            .plan_requests(&desired);
+        };
 
         for (generation, key, file, cancelled) in to_spawn {
             let worker_cancel = Arc::clone(&cancelled);
@@ -551,20 +543,32 @@ mod tests {
         let file = VerifiedAudioFile::inspect(path, 48_000, limits, || false).unwrap();
         let identity = file.waveform_detail_identity();
         let mut cache = WaveformDetailCache::default();
-        for (start_step, count) in [(25_000, MAX_CACHED_DETAIL_WINDOWS + 2), (300_000, 8)] {
+        // Small windows fill the entry limit; large windows fill the frame limit.
+        for (start_step, span, budget) in [
+            (25_000, 256, MAX_CACHED_DETAIL_WINDOWS),
+            (
+                300_000,
+                115_000,
+                MAX_CACHED_DETAIL_FRAMES / MAX_WAVEFORM_DETAIL_WINDOW_FRAMES,
+            ),
+        ] {
             cache.reconcile_generation(start_step);
-            // 16 Ki-frame windows exceed the entry limit; 256 Ki-frame
-            // windows exceed the PCM budget before the entry limit.
-            let span = if start_step == 25_000 { 256 } else { 115_000 };
+            let count = budget + 2;
             let desired: Vec<_> = (0..count)
                 .map(|i| {
                     let start = i as u64 * start_step;
-                    (identity, start, start + span, file.clone())
+                    (start, start + span, &file)
                 })
                 .collect();
             let mut scheduled = 0;
             for _ in 0..count + 2 {
-                let requests = cache.plan_requests(&desired);
+                let mut visited = 0;
+                let requests =
+                    cache.plan_requests(desired.iter().copied().inspect(|_| visited += 1));
+                assert_eq!(
+                    visited, budget,
+                    "planner requested another candidate after exhausting its budget"
+                );
                 if requests.is_empty() {
                     break;
                 }
@@ -581,7 +585,7 @@ mod tests {
                 }
             }
             assert!(
-                cache.plan_requests(&desired).is_empty(),
+                cache.plan_requests(desired.iter().copied()).is_empty(),
                 "static viewport keeps rereading evicted waveform detail"
             );
             assert!(scheduled > 0 && scheduled <= count);
@@ -590,8 +594,8 @@ mod tests {
                     && cache.cached_frames <= MAX_CACHED_DETAIL_FRAMES
             );
             let last = desired.last().unwrap();
-            let requests = cache.plan_requests(std::slice::from_ref(last));
-            if cache.lookup_covering(identity, last.1, last.2).is_none() {
+            let requests = cache.plan_requests([*last]);
+            if cache.lookup_covering(identity, last.0, last.1).is_none() {
                 assert_eq!(requests.len(), 1);
             }
         }
