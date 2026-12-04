@@ -193,8 +193,8 @@ fn cmd_r_plays_random_samples_across_collapsed_subfolders_without_expanding_and_
     for dir in [&kicks, &snares, &pads] {
         std::fs::create_dir_all(dir).expect("create subfolder");
     }
-    let kick_path = kicks.join("kick1.wav");
-    let snare_path = snares.join("snare1.wav");
+    let kick_path = kicks.join("Kick_É.WAV");
+    let snare_path = snares.join("Snare_東京.WAV");
     let pad_path = pads.join("pad1.wav");
     for file in [&kick_path, &snare_path, &pad_path] {
         std::fs::write(file, mono_pcm_wav(4_800)).expect("write wav fixture");
@@ -255,6 +255,11 @@ fn cmd_r_plays_random_samples_across_collapsed_subfolders_without_expanding_and_
         );
         assert_ne!(picked, pad_path);
         assert_eq!(
+            crate::theme::text(view.browser_selected_label(cx)).as_ref(),
+            picked.file_name().unwrap().to_str().unwrap(),
+            "tag editor label must identify the sample being edited"
+        );
+        assert_eq!(
             view.browser_visible_entries(cx).len(),
             2,
             "cmd-r must not expand collapsed folders"
@@ -297,6 +302,10 @@ fn cmd_r_plays_random_samples_across_collapsed_subfolders_without_expanding_and_
     editor.read_with(visual, |view, cx| {
         assert!(view.browser.random_context_sample.is_none());
         assert!(view.browser_selected_sample(cx).is_none());
+        assert_eq!(
+            crate::theme::text(view.browser_selected_label(cx)).as_ref(),
+            view.browser_selected_entry(cx).unwrap().name
+        );
     });
 
     visual.simulate_keystrokes("cmd-r");

@@ -3,6 +3,11 @@ use super::*;
 
 impl EditorView {
     pub(in crate::editor::browser) fn browser_selected_label(&self, cx: &App) -> String {
+        if self.browser.results_focused
+            && let Some(sample) = &self.browser.random_context_sample
+        {
+            return hex_session::service::text::verbatim(&sample.name);
+        }
         match self.browser_item_at(self.browser.selected_index, cx) {
             Some(key @ BrowserItemKey::ProjectSample(..)) => self
                 .browser_history_index(&key, cx)
