@@ -46,7 +46,6 @@ pub(super) fn bind_editor_keys(cx: &mut App) {
         KeyBinding::new("cmd-alt-f", CreateSelectionFades, None),
         KeyBinding::new("up", BrowserPrevious, Some("hex_browser")),
         KeyBinding::new("down", BrowserNext, Some("hex_browser")),
-        KeyBinding::new("enter", BrowserActivate, Some("hex_browser")),
         KeyBinding::new("right", BrowserPreviewSelected, Some("hex_browser")),
         KeyBinding::new("r", BrowserRandomSample, Some("hex_browser")),
         KeyBinding::new("cmd-r", BrowserRandomSampleInContext, Some("hex_browser")),
