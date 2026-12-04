@@ -1891,3 +1891,46 @@ fn new_track_sample_drop_round_trip(cx: &mut TestAppContext, auto_warp: bool, em
         );
     });
 }
+
+#[gpui::test]
+fn narrow_console_toolbar_exposes_its_mixer_controls_to_pointer_input(cx: &mut TestAppContext) {
+    let (handle, editor, _, _, _) = fixture(cx);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    let size = gpui::size(px(880.0), px(540.0));
+    visual.simulate_resize(size);
+    for tag_editor in [false, true] {
+        visual.run_until_parked();
+        if tag_editor {
+            let toggle = visual.debug_bounds("browser-control-⋯").unwrap().center();
+            visual.simulate_click(toggle, Modifiers::default());
+            visual.run_until_parked();
+            assert!(visual.debug_bounds("browser-tag-editor").is_some());
+        }
+        let workspace = visual
+            .debug_bounds("workspace-main-panel")
+            .unwrap()
+            .intersect(&gpui::Bounds::new(gpui::Point::default(), size));
+        let io = visual.debug_bounds("console-toggle-io").unwrap().center();
+        let on_toolbar = gpui::point(workspace.center().x, io.y);
+        assert!(workspace.contains(&on_toolbar));
+        if !workspace.contains(&io) {
+            visual.simulate_event(gpui::ScrollWheelEvent {
+                position: on_toolbar,
+                delta: gpui::ScrollDelta::Pixels(gpui::point(px(-1000.0), px(0.0))),
+                ..Default::default()
+            });
+            visual.run_until_parked();
+        }
+        let io = visual.debug_bounds("console-toggle-io").unwrap().center();
+        assert!(
+            workspace.contains(&io),
+            "I/O remains outside the toolbar after scrolling, workspace {workspace:?}, I/O {io:?}, tag editor {tag_editor}"
+        );
+        let before = editor.read_with(&visual, |view, _| view.session_grid.mixer_show_io);
+        visual.simulate_click(io, Modifiers::default());
+        visual.run_until_parked();
+        editor.read_with(&visual, |view, _| {
+            assert_ne!(view.session_grid.mixer_show_io, before)
+        });
+    }
+}

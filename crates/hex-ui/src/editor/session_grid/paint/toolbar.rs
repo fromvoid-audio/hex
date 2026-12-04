@@ -10,7 +10,7 @@ impl EditorView {
         page_start: usize,
         track_count: usize,
         route_feedback: Option<&'static str>,
-    ) -> Div {
+    ) -> gpui::Stateful<Div> {
         let revision = self.state.as_ref().map(|state| state.revision);
         let generation = self.project_generation;
         let selected_scene = self.session_grid.selected_scene;
@@ -20,6 +20,10 @@ impl EditorView {
             .map(|cell| cell.0)
             .or(self.selected_track);
         let mut row = div()
+            .id("session-toolbar")
+            .w_full()
+            .min_w_0()
+            .overflow_x_scroll()
             .h(px(SESSION_TOOLBAR_HEIGHT))
             .flex_shrink_0()
             .flex()
