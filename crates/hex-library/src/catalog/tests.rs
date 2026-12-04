@@ -484,6 +484,75 @@ fn fingerprint(catalog: &SampleCatalog, path: &Path) -> Option<Fingerprint> {
 }
 
 #[cfg(target_os = "macos")]
+fn empty_walk() -> Walk<'static> {
+    Walk {
+        control: ScanControl::default(),
+        home_media: None,
+        selected_roots: None,
+        deferred_roots: VecDeque::new(),
+        visited: BTreeSet::new(),
+        inspected: 0,
+        path_bytes: 0,
+        result: CatalogScan::default(),
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn recursion_stays_with_an_enumerated_child_even_if_its_parent_moves() {
+    use std::os::unix::fs::symlink;
+
+    let fixture = Fixture::new();
+    let folder = fixture.0.join("original");
+    let child = folder.join("kit");
+    write(&child.join("inside.wav"), b"original");
+    let moved = fixture.0.join("moved");
+    let mut entries = directory::Directory::identify(&folder)
+        .unwrap()
+        .1
+        .entries(&folder)
+        .unwrap();
+    let entry = entries.next().unwrap().unwrap();
+    assert_eq!(entry.kind(&entries).unwrap(), directory::Kind::Directory);
+    let mut walk = empty_walk();
+
+    fs::rename(&folder, &moved).unwrap();
+    write(&child.join("outside.wav"), b"replacement");
+    walk.visit(&child, 1, VisitSource::Child(&entry, &entries));
+    let names: Vec<_> = walk
+        .result
+        .catalog
+        .entries()
+        .iter()
+        .map(|row| row.path.clone())
+        .collect();
+    assert_eq!(names, [child.join("inside.wav")]);
+
+    walk.visited.clear();
+    walk.result = CatalogScan::default();
+    // A selected nested Place is deferred at depth zero. Retain the already
+    // identified child while its original path is replaced a second time.
+    walk.selected_roots = Some(BTreeSet::from([
+        fs::canonicalize(moved.join("kit")).unwrap()
+    ]));
+    walk.visit(&child, 1, VisitSource::Child(&entry, &entries));
+    assert_eq!(walk.deferred_roots.len(), 1);
+    fs::rename(moved.join("kit"), moved.join("saved-kit")).unwrap();
+    symlink(&child, moved.join("kit")).unwrap();
+    walk.visit_deferred_roots();
+    assert_eq!(walk.result.catalog.entries().len(), 1);
+    assert_eq!(
+        walk.result.catalog.entries()[0].path,
+        child.join("inside.wav")
+    );
+    walk.result = CatalogScan::default();
+    walk.visited.clear();
+    walk.visit(&child, 1, VisitSource::Child(&entry, &entries));
+    assert!(walk.result.catalog.entries().is_empty());
+    assert!(walk.result.errors.is_empty());
+}
+
+#[cfg(target_os = "macos")]
 #[test]
 fn scan_reads_wav_facts_from_the_folder_that_yielded_the_entry() {
     use std::os::unix::fs::{PermissionsExt, symlink};
@@ -509,16 +578,7 @@ fn scan_reads_wav_facts_from_the_folder_that_yielded_the_entry() {
     let mut replacement = minimal_wav(44_100, 1, 16, 32);
     replacement.extend_from_slice(&[0; 64]);
     write(&path, &replacement);
-    let mut walk = Walk {
-        control: ScanControl::default(),
-        home_media: None,
-        selected_roots: None,
-        deferred_roots: VecDeque::new(),
-        visited: BTreeSet::new(),
-        inspected: 0,
-        path_bytes: 0,
-        result: CatalogScan::default(),
-    };
+    let mut walk = empty_walk();
     let mut record = || {
         walk.add_sample(path.clone(), entry.name(), &entry, &entries);
         let listed = walk.result.catalog.entries.pop();
