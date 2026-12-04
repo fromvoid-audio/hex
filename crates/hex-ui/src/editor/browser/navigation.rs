@@ -581,11 +581,20 @@ impl EditorView {
             self.browser.project_samples.borrow_mut().take();
             return None;
         };
-        let query = self.browser.search.read(cx).text().to_lowercase();
+        let text = self.browser.search.read(cx).text();
         let mut cache = self.browser.project_samples.borrow_mut();
-        if let Some(cached) = cache.as_ref().filter(|cached| {
-            cached.is_current(self.project_generation, state) && cached.query == query
-        }) {
+        let current = cache
+            .as_ref()
+            .filter(|cached| cached.is_current(self.project_generation, state));
+        if let Some(cached) = current
+            && cached.query.eq_ignore_ascii_case(text)
+        {
+            return Some(Rc::clone(cached));
+        }
+        let query = text.to_lowercase();
+        if let Some(cached) = current
+            && cached.query == query
+        {
             return Some(Rc::clone(cached));
         }
         let mut rows: Vec<_> = state

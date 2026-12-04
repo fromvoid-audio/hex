@@ -334,6 +334,47 @@ fn project_sample_history_resolves_asset_identity_after_rows_move(cx: &mut TestA
 }
 
 #[gpui::test]
+fn project_sample_search_keeps_case_insensitive_results_across_cached_repaints(
+    cx: &mut TestAppContext,
+) {
+    use crate::editor::rendered_test_fixture::{audio_project, editor_window};
+
+    let (project, _, _, _) = audio_project();
+    let mut model = Editor::new(project, 1).unwrap();
+    model
+        .execute(Command::ImportAudioTrack {
+            name: "kit".into(),
+            path: "ΟΣ Kit.WAV".into(),
+            sample_rate: 48_000,
+            frames: 24,
+        })
+        .unwrap();
+    let (_, editor) = editor_window(cx, model.project().clone(), Arc::default());
+    editor.update(cx, |view, cx| {
+        for (query, expected) in [
+            ("KIT", Some("ΟΣ Kit.WAV")),
+            ("kIt", Some("ΟΣ Kit.WAV")),
+            ("ΟΣ", Some("ΟΣ Kit.WAV")),
+            ("ος", Some("ΟΣ Kit.WAV")),
+            ("οσ", None),
+            ("MISSING", Some("missing.wav")),
+        ] {
+            view.browser
+                .search
+                .update(cx, |input, cx| input.set_text(query, cx));
+            for _ in 0..2 {
+                let rows = view.browser_project_samples(cx).unwrap();
+                assert_eq!(rows.rows.len(), usize::from(expected.is_some()));
+                assert_eq!(
+                    rows.rows.first().map(|sample| sample.name.as_str()),
+                    expected
+                );
+            }
+        }
+    });
+}
+
+#[gpui::test]
 fn project_sample_label_follows_the_selected_asset_when_rows_move(cx: &mut TestAppContext) {
     use crate::editor::rendered_test_fixture::{audio_project, editor_window};
 
