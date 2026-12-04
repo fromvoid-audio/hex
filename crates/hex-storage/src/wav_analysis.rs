@@ -140,7 +140,8 @@ pub fn publish(dir: &Path, source: &Path, stamp: &[u8], bytes: &[u8]) -> io::Res
     }
     let path = adjacent(source);
     fs::create_dir_all(dir)?;
-    publish_sidecar(&path, bytes)?;
+    // Keep ownership of this sidecar until its matching receipt is installed.
+    let _publication = publish_sidecar(&path, bytes)?;
     let mut h = Sha256::new();
     h.update(stamp);
     h.update(MAGIC);
@@ -184,12 +185,12 @@ pub fn publish(dir: &Path, source: &Path, stamp: &[u8], bytes: &[u8]) -> io::Res
     Ok(())
 }
 
-fn publish_sidecar(path: &Path, bytes: &[u8]) -> io::Result<()> {
+fn publish_sidecar(path: &Path, bytes: &[u8]) -> io::Result<File> {
     // A cold import can skip opening a missing sidecar for update. The open
     // descriptor in replace_known_analysis validates any file we change.
     #[cfg(unix)]
     match fs::symlink_metadata(path).and_then(|_| replace_known_analysis(path, bytes)) {
-        Ok(()) => return Ok(()),
+        Ok(file) => return Ok(file),
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
         Err(e) => return Err(e),
     }
@@ -198,21 +199,28 @@ fn publish_sidecar(path: &Path, bytes: &[u8]) -> io::Result<()> {
     side.write_all(MAGIC)?;
     side.write_all(bytes)?;
     side.flush()?;
-    match side.persist_noclobber(path) {
-        Ok(_) => {}
-        Err(e) if e.error.kind() == io::ErrorKind::AlreadyExists => {
-            replace_known_analysis(path, bytes)?;
-        }
-        Err(e) => return Err(e.error),
+    #[cfg(unix)]
+    if let Err(error) = side.as_file().try_lock().map_err(io::Error::from)
+        && error.kind() != io::ErrorKind::Unsupported
+    {
+        return Err(error);
     }
-    Ok(())
+    // A volume without locks supports initial publication only: the existing
+    // sidecar update below requires a successful descriptor lock.
+    match side.persist_noclobber(path) {
+        Ok(file) => Ok(file),
+        Err(e) if e.error.kind() == io::ErrorKind::AlreadyExists => {
+            replace_known_analysis(path, bytes)
+        }
+        Err(e) => Err(e.error),
+    }
 }
 
 // Update only the same open, singly linked regular file whose signature was
 // checked. A concurrent rename must never clobber the replacement at this path.
 // A crash during an update results in a checksum miss on the next import.
 #[cfg(unix)]
-fn replace_known_analysis(path: &Path, bytes: &[u8]) -> io::Result<()> {
+fn replace_known_analysis(path: &Path, bytes: &[u8]) -> io::Result<File> {
     use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
     let mut file = OpenOptions::new()
         .read(true)
@@ -231,17 +239,42 @@ fn replace_known_analysis(path: &Path, bytes: &[u8]) -> io::Result<()> {
     }
     file.write_all(bytes)?;
     file.set_len((MAGIC.len() + bytes.len()) as u64)?;
-    file.flush()
+    file.flush()?;
+    Ok(file)
 }
 
 #[cfg(not(unix))]
-fn replace_known_analysis(_path: &Path, _bytes: &[u8]) -> io::Result<()> {
+fn replace_known_analysis(_path: &Path, _bytes: &[u8]) -> io::Result<File> {
     Err(io::ErrorKind::AlreadyExists.into())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
+    #[test]
+    fn publisher_keeps_exclusive_sidecar_access_until_the_receipt_handoff() {
+        for existing in [false, true] {
+            let d = tempfile::tempdir().unwrap();
+            let wav = d.path().join("source.wav");
+            let private = d.path().join("receipts");
+            let stamp = b"same source at different project rates";
+            if existing {
+                publish(&private, &wav, stamp, b"old peaks").unwrap();
+            }
+            let publisher = publish_sidecar(&adjacent(&wav), b"first rate").unwrap();
+            let competing = publish(&private, &wav, stamp, b"second rate");
+            assert!(matches!(competing, Err(e) if e.kind() == io::ErrorKind::WouldBlock));
+            assert_eq!(fs::read(adjacent(&wav)).unwrap(), b"HEXWAV01first rate");
+            drop(publisher);
+            publish(&private, &wav, stamp, b"second rate").unwrap();
+            assert_eq!(
+                load(&private, &wav, stamp, 16, || false).as_deref(),
+                Some(&b"second rate"[..])
+            );
+        }
+    }
+
     #[test]
     fn cancelled_multiblock_analysis_can_be_reopened_with_its_exact_bytes() {
         let d = tempfile::tempdir().unwrap();
