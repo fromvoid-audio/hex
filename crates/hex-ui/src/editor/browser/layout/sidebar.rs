@@ -295,6 +295,7 @@ impl EditorView {
             {
                 let color = item.color;
                 let menu_target = item.target(index);
+                let toggle_target = menu_target.clone();
                 let name = item.name.clone();
                 let enabled = item.enabled;
                 let swatch = div()
@@ -334,8 +335,16 @@ impl EditorView {
                         cx.listener(move |view, _, window, cx| {
                             window.prevent_default();
                             cx.stop_propagation();
-                            view.set_browser_collection_enabled(index, !enabled, cx);
-                            cx.notify();
+                            if view.browser.layout.collections_editing
+                                && view
+                                    .browser
+                                    .layout
+                                    .collection_at_target(&toggle_target)
+                                    .is_some()
+                                && view.set_browser_collection_enabled(index, !enabled, cx)
+                            {
+                                cx.notify();
+                            }
                         }),
                     )
                     .child(theme::text(if enabled { "☑" } else { "☐" }));
@@ -509,6 +518,7 @@ impl EditorView {
             let drop_entity = cx.entity();
             let tooltip_entity = drop_entity.clone();
             let drop_target = menu_target.clone();
+            let select_target = menu_target.clone();
             let drop_name_audio = name.clone();
             let drop_name_device = name.clone();
             collections = collections.child(
@@ -522,12 +532,7 @@ impl EditorView {
                     .cursor_pointer()
                     .can_drop(move |payload, _, cx| {
                         let view = drop_entity.read(cx);
-                        if view
-                            .browser
-                            .layout
-                            .collection_at_target(&drop_target)
-                            .is_none()
-                        {
+                        if !view.browser.layout.collection_row_active(&drop_target) {
                             return false;
                         }
                         if let Some(audio) = payload.downcast_ref::<drag::BrowserAudioDrag>() {
@@ -615,9 +620,12 @@ impl EditorView {
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |view, _, window, cx| {
+                            window.prevent_default();
+                            if !view.browser.layout.collection_row_active(&select_target) {
+                                return;
+                            }
                             view.select_browser_source(BrowserSection::Collection(index), cx);
                             view.browser.results_focus.focus(window);
-                            window.prevent_default();
                             cx.notify();
                         }),
                     )
