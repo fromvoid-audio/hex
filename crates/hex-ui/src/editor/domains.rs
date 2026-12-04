@@ -241,6 +241,8 @@ pub(in crate::editor) struct PersistenceState {
     pub(in crate::editor) export_pending: bool,
     pub(in crate::editor) bounce_control: Option<hex_session::service::ExportControl>,
     pub(in crate::editor) bounce_fraction: f32,
+    pub(in crate::editor) bounce_progress_revision: u64,
+    pub(in crate::editor) in_place_bounce: Option<super::bounce_visual::InPlaceBounceDisplay>,
     /// `b` is held during the active Arrangement clip drag; release bounces.
     pub(in crate::editor) drag_bounce_held: bool,
     pub(in crate::editor) pending_bounce_drop: Option<super::bounce::PendingBounceDrop>,

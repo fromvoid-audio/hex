@@ -1,5 +1,9 @@
 //! Export cancellation, progress accounting, storage allowance, and range sizing.
 use super::*;
+use std::sync::{
+    OnceLock,
+    atomic::{AtomicU16, AtomicU64},
+};
 
 /// Maximum offline causal preroll duration permitted for a single export or
 /// bounce job (1 hour). Interactive seek retains its smaller engine budget;
@@ -11,6 +15,46 @@ pub fn max_export_preroll_frames(sample_rate: u32) -> u64 {
     u64::from(sample_rate).saturating_mul(MAX_EXPORT_PREROLL_SECONDS)
 }
 
+/// Fixed resolution of lock-free live peak bins captured per bounce output.
+pub const BOUNCE_PREVIEW_BINS: usize = 256;
+
+/// Live lifecycle phase of one planned bounce output.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum BounceItemState {
+    /// Planned and waiting for a parallel worker slot.
+    Queued,
+    /// Claimed by a worker and rendering or staging audio.
+    Active,
+    /// Rendered and verified/decoded; waiting for final atomic adoption.
+    Done,
+}
+
+/// Snapshot of one bounce output's live progress and waveform preview peaks.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BounceItemProgress {
+    pub state: BounceItemState,
+    /// Overall item progress in `[0.0, 1.0]` (including preroll, tail, and staging).
+    pub fraction: f32,
+    /// Fraction of the authored clip span `[start, end)` rendered so far in `[0.0, 1.0]`.
+    pub fill_fraction: f32,
+    /// Number of leading bins in `peaks` populated with rendered audio (`0..=BOUNCE_PREVIEW_BINS`).
+    pub filled_bins: usize,
+    /// Quantized stereo max-abs peaks (`0..=255` -> `[0.0, 1.0]`) across `[start, end)`.
+    pub peaks: [u8; BOUNCE_PREVIEW_BINS],
+}
+
+impl BounceItemProgress {
+    pub const fn queued() -> Self {
+        Self {
+            state: BounceItemState::Queued,
+            fraction: 0.0,
+            fill_fraction: 0.0,
+            filled_bins: 0,
+            peaks: [0; BOUNCE_PREVIEW_BINS],
+        }
+    }
+}
+
 /// A cancellation/progress handle belonging to one admitted job. Never reuse it.
 #[derive(Clone, Debug, Default)]
 pub struct ExportControl {
@@ -19,13 +63,37 @@ pub struct ExportControl {
     pub(super) processed: Arc<AtomicU64>,
     pub(super) total: Arc<AtomicU64>,
     pub(super) bounce_units: Arc<AtomicU64>,
+    pub(super) bounce_revision: Arc<AtomicU64>,
+    pub(super) bounce_items: Arc<OnceLock<Box<[BounceItemSlot]>>>,
     pub(super) bounce_item: Option<BounceItem>,
 }
 
 const BOUNCE_PROGRESS_UNITS: u64 = 10_000;
+const BOUNCE_ITEM_PROGRESS_UNITS: u16 = 10_000;
+
+#[derive(Debug)]
+pub(super) struct BounceItemSlot {
+    /// 0 = queued, 1..=9_999 = active (1 = started, 9_999 = rendered/staging), 10_000 = done.
+    progress_units: AtomicU16,
+    /// Fraction of the authored clip span `[start, end)` rendered in `0..=10_000`.
+    fill_units: AtomicU16,
+    /// Quantized stereo max-abs peaks (`0..=255`) across the authored clip span.
+    peaks: [AtomicU8; BOUNCE_PREVIEW_BINS],
+}
+
+impl BounceItemSlot {
+    fn new() -> Self {
+        Self {
+            progress_units: AtomicU16::new(0),
+            fill_units: AtomicU16::new(0),
+            peaks: std::array::from_fn(|_| AtomicU8::new(0)),
+        }
+    }
+}
 
 #[derive(Clone, Debug)]
 pub(super) struct BounceItem {
+    index: usize,
     share_units: u64,
     reported_units: Arc<AtomicU64>,
 }
@@ -73,6 +141,69 @@ impl ExportControl {
         self.bounce_units.load(Ordering::Acquire) as f32 / BOUNCE_PROGRESS_UNITS as f32
     }
 
+    /// Monotonic revision bumped whenever overall or per-item bounce progress
+    /// or preview peaks advance, enabling cheap single-load UI polling.
+    pub fn bounce_progress_revision(&self) -> u64 {
+        self.bounce_revision.load(Ordering::Acquire)
+    }
+
+    /// Pre-allocate lock-free per-item progress/peak slots for `count` outputs.
+    /// Idempotent when called with the same count; rejects mismatched counts.
+    pub fn prepare_bounce_items(&self, count: usize) -> Result<(), ExportError> {
+        if count == 0 || count > BOUNCE_PROGRESS_UNITS as usize {
+            return Err(ExportError::Invalid("invalid bounce progress item"));
+        }
+        let slots = self
+            .bounce_items
+            .get_or_init(|| (0..count).map(|_| BounceItemSlot::new()).collect());
+        if slots.len() != count {
+            return Err(ExportError::Invalid("bounce progress item count differs"));
+        }
+        Ok(())
+    }
+
+    /// Snapshot one bounce output's live state, progress, and rendered peaks.
+    pub fn bounce_item_progress(&self, index: usize) -> BounceItemProgress {
+        let Some(slot) = self.bounce_items.get().and_then(|slots| slots.get(index)) else {
+            return BounceItemProgress::queued();
+        };
+        let units = slot.progress_units.load(Ordering::Acquire);
+        let fill_units = slot.fill_units.load(Ordering::Acquire);
+        let (state, fraction) = if units == 0 {
+            (BounceItemState::Queued, 0.0)
+        } else if units >= BOUNCE_ITEM_PROGRESS_UNITS {
+            (BounceItemState::Done, 1.0)
+        } else {
+            (
+                BounceItemState::Active,
+                f32::from(units - 1) / f32::from(BOUNCE_ITEM_PROGRESS_UNITS - 1),
+            )
+        };
+        let fill_units = if state == BounceItemState::Done {
+            BOUNCE_ITEM_PROGRESS_UNITS
+        } else {
+            fill_units.min(BOUNCE_ITEM_PROGRESS_UNITS)
+        };
+        let fill_fraction = f32::from(fill_units) / f32::from(BOUNCE_ITEM_PROGRESS_UNITS);
+        let filled_bins = (usize::from(fill_units) * BOUNCE_PREVIEW_BINS
+            / usize::from(BOUNCE_ITEM_PROGRESS_UNITS))
+        .min(BOUNCE_PREVIEW_BINS);
+        let mut peaks = [0_u8; BOUNCE_PREVIEW_BINS];
+        for (dst, src) in peaks[..filled_bins]
+            .iter_mut()
+            .zip(&slot.peaks[..filled_bins])
+        {
+            *dst = src.load(Ordering::Relaxed);
+        }
+        BounceItemProgress {
+            state,
+            fraction,
+            fill_fraction,
+            filled_bins,
+            peaks,
+        }
+    }
+
     /// Scope the frame counters to one output within a serial or parallel bounce
     /// job. The stop/adoption fence stays shared and each item contributes its
     /// own monotonic share to the parent progress bar.
@@ -80,12 +211,21 @@ impl ExportControl {
         if index >= count || count > BOUNCE_PROGRESS_UNITS as usize {
             return Err(ExportError::Invalid("invalid bounce progress item"));
         }
+        self.prepare_bounce_items(count)?;
+        if let Some(slot) = self.bounce_items.get().and_then(|slots| slots.get(index))
+            && slot.progress_units.fetch_max(1, Ordering::AcqRel) == 0
+        {
+            self.bounce_revision.fetch_add(1, Ordering::Release);
+        }
         let unit = |i: usize| i as u64 * BOUNCE_PROGRESS_UNITS / count as u64;
         Ok(Self {
             state: Arc::clone(&self.state),
             claimed: Arc::clone(&self.claimed),
             bounce_units: Arc::clone(&self.bounce_units),
+            bounce_revision: Arc::clone(&self.bounce_revision),
+            bounce_items: Arc::clone(&self.bounce_items),
             bounce_item: Some(BounceItem {
+                index,
                 share_units: unit(index + 1) - unit(index),
                 reported_units: Arc::new(AtomicU64::new(0)),
             }),
@@ -98,13 +238,110 @@ impl ExportControl {
     /// succeed. The exact job terminal still owns final success or failure.
     pub fn finish_bounce_item(&self) {
         if let Some(item) = &self.bounce_item {
+            let mut changed = false;
             let prev = item
                 .reported_units
                 .fetch_max(item.share_units, Ordering::AcqRel);
             if item.share_units > prev {
                 self.bounce_units
                     .fetch_add(item.share_units - prev, Ordering::Release);
+                changed = true;
             }
+            if let Some(slot) = self
+                .bounce_items
+                .get()
+                .and_then(|slots| slots.get(item.index))
+            {
+                let prev_fill = slot
+                    .fill_units
+                    .fetch_max(BOUNCE_ITEM_PROGRESS_UNITS, Ordering::AcqRel);
+                let prev_prog = slot
+                    .progress_units
+                    .fetch_max(BOUNCE_ITEM_PROGRESS_UNITS, Ordering::AcqRel);
+                if prev_fill < BOUNCE_ITEM_PROGRESS_UNITS || prev_prog < BOUNCE_ITEM_PROGRESS_UNITS
+                {
+                    changed = true;
+                }
+            }
+            if changed {
+                self.bounce_revision.fetch_add(1, Ordering::Release);
+            }
+        }
+    }
+
+    /// Record rendered stereo peak bins and authored-span fill progress for one
+    /// bounce output block. Uses only bounded lock-free atomics.
+    pub(crate) fn record_bounce_preview(
+        &self,
+        rendered_before: u64,
+        span_frames: u64,
+        block: &[hex_engine::Frame],
+    ) {
+        if span_frames == 0 || block.is_empty() || rendered_before >= span_frames {
+            return;
+        }
+        let Some(item) = &self.bounce_item else {
+            return;
+        };
+        let Some(slot) = self
+            .bounce_items
+            .get()
+            .and_then(|slots| slots.get(item.index))
+        else {
+            return;
+        };
+        let usable = (span_frames - rendered_before).min(block.len() as u64) as usize;
+        if usable == 0 {
+            return;
+        }
+        let bins = BOUNCE_PREVIEW_BINS as u128;
+        let total = u128::from(span_frames);
+        if span_frames >= BOUNCE_PREVIEW_BINS as u64 {
+            let mut current_bin = ((u128::from(rendered_before) * bins) / total) as usize;
+            let mut bin_peak = 0.0_f32;
+            for (offset, frame) in block[..usable].iter().enumerate() {
+                let frame_pos = rendered_before + offset as u64;
+                let bin = (((u128::from(frame_pos) * bins) / total) as usize)
+                    .min(BOUNCE_PREVIEW_BINS - 1);
+                if bin != current_bin {
+                    let quantized = (bin_peak.clamp(0.0, 1.0) * 255.0).round() as u8;
+                    slot.peaks[current_bin].fetch_max(quantized, Ordering::Relaxed);
+                    current_bin = bin;
+                    bin_peak = 0.0;
+                }
+                let sample = frame[0].abs().max(frame[1].abs());
+                if sample.is_finite() && sample > bin_peak {
+                    bin_peak = sample;
+                }
+            }
+            let quantized = (bin_peak.clamp(0.0, 1.0) * 255.0).round() as u8;
+            slot.peaks[current_bin].fetch_max(quantized, Ordering::Relaxed);
+        } else {
+            for (offset, frame) in block[..usable].iter().enumerate() {
+                let frame_pos = rendered_before + offset as u64;
+                let bin_start = (((u128::from(frame_pos) * bins) / total) as usize)
+                    .min(BOUNCE_PREVIEW_BINS - 1);
+                let bin_end = (((u128::from(frame_pos + 1) * bins) / total) as usize)
+                    .max(bin_start + 1)
+                    .min(BOUNCE_PREVIEW_BINS);
+                let sample = frame[0].abs().max(frame[1].abs());
+                let quantized = if sample.is_finite() {
+                    (sample.clamp(0.0, 1.0) * 255.0).round() as u8
+                } else {
+                    0
+                };
+                for dst in &slot.peaks[bin_start..bin_end] {
+                    dst.fetch_max(quantized, Ordering::Relaxed);
+                }
+            }
+        }
+        let rendered_after = rendered_before + usable as u64;
+        let fill_units = ((u128::from(rendered_after) * u128::from(BOUNCE_ITEM_PROGRESS_UNITS))
+            / total)
+            .min(u128::from(BOUNCE_ITEM_PROGRESS_UNITS)) as u16;
+        let prev = slot.fill_units.fetch_max(fill_units, Ordering::AcqRel);
+        if fill_units > prev {
+            self.bounce_revision.fetch_add(1, Ordering::Release);
         }
     }
 
@@ -136,6 +373,7 @@ impl ExportControl {
         let processed = self.processed.fetch_add(count as u64, Ordering::Release) + count as u64;
         if let Some(item) = &self.bounce_item {
             let total = self.total.load(Ordering::Relaxed);
+            let mut changed = false;
             let units = item
                 .share_units
                 .saturating_sub(1)
@@ -145,6 +383,23 @@ impl ExportControl {
             let prev = item.reported_units.fetch_max(units, Ordering::AcqRel);
             if units > prev {
                 self.bounce_units.fetch_add(units - prev, Ordering::Release);
+                changed = true;
+            }
+            let item_units = 1
+                + (u64::from(BOUNCE_ITEM_PROGRESS_UNITS - 2)
+                    .saturating_mul(processed.min(total))
+                    .checked_div(total)
+                    .unwrap_or(0)) as u16;
+            if let Some(slot) = self
+                .bounce_items
+                .get()
+                .and_then(|slots| slots.get(item.index))
+                && item_units > slot.progress_units.fetch_max(item_units, Ordering::AcqRel)
+            {
+                changed = true;
+            }
+            if changed {
+                self.bounce_revision.fetch_add(1, Ordering::Release);
             }
         }
     }

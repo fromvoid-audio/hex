@@ -231,14 +231,27 @@ impl EditorView {
         let Some(state) = &self.state else {
             return;
         };
-        if let Err(reason) = state
+        let plan = match state
             .project
             .validate_bounce_adoption(&target, in_place, adoption)
             .and_then(|()| state.project.plan_arrangement_bounce(&target, in_place))
         {
-            self.error = Some(reason.to_string().into());
-            return;
-        }
+            Ok(plan) => plan,
+            Err(reason) => {
+                self.error = Some(reason.to_string().into());
+                return;
+            }
+        };
+        let in_place_display = (in_place && target.is_whole_track())
+            .then(|| {
+                super::bounce_visual::InPlaceBounceDisplay::from_plan(
+                    self.project_generation,
+                    &state.project,
+                    &target,
+                    &plan,
+                )
+            })
+            .flatten();
         let control = ExportControl::default();
         if self.enqueue(Request::BounceArrangement {
             project_generation: self.project_generation,
@@ -249,19 +262,28 @@ impl EditorView {
             control: control.clone(),
         }) {
             self.persistence.bounce_fraction = 0.0;
+            self.persistence.bounce_progress_revision = 0;
+            self.persistence.in_place_bounce = in_place_display;
             self.persistence.bounce_control = Some(control);
             self.status = "bouncing audio · escape cancels".into();
         }
     }
 
     pub(super) fn poll_bounce_progress(&mut self) -> bool {
-        let fraction = self
-            .persistence
-            .bounce_control
-            .as_ref()
-            .map_or(0.0, hex_session::service::ExportControl::bounce_fraction);
-        let changed = self.persistence.bounce_fraction != fraction;
+        let (fraction, revision) =
+            self.persistence
+                .bounce_control
+                .as_ref()
+                .map_or((0.0, 0), |control| {
+                    (
+                        control.bounce_fraction(),
+                        control.bounce_progress_revision(),
+                    )
+                });
+        let changed = self.persistence.bounce_fraction != fraction
+            || self.persistence.bounce_progress_revision != revision;
         self.persistence.bounce_fraction = fraction;
+        self.persistence.bounce_progress_revision = revision;
         changed
     }
 
@@ -281,6 +303,9 @@ impl EditorView {
             return false;
         };
         control.cancel();
+        self.persistence.bounce_fraction = 0.0;
+        self.persistence.bounce_progress_revision = 0;
+        self.persistence.in_place_bounce = None;
         if let Some(drop) = self.persistence.pending_bounce_drop.take() {
             drop.drag.retire();
         }
@@ -322,6 +347,149 @@ mod tests {
         visual.simulate_keystrokes("escape");
         visual.run_until_parked();
         assert!(job.is_cancelled());
+    }
+
+    #[gpui::test]
+    fn in_place_bounce_shows_per_track_progress_and_retires_cleanly(cx: &mut TestAppContext) {
+        let (handle, editor, _, _, _files) = fixture_with_bounce_media(cx, true);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        let (tracks, plan) = editor.update(&mut visual, |view, cx| {
+            view.viewport = Some(crate::editor::viewport::Viewport {
+                start: 0,
+                length: 96_000,
+            });
+            let state = view.state.as_ref().unwrap();
+            let tracks: Vec<_> = state
+                .project
+                .tracks()
+                .iter()
+                .map(hex_project::Track::id)
+                .collect();
+            assert_eq!(tracks.len(), 2);
+            let target = hex_project::BounceTarget::Tracks(tracks.clone());
+            let plan = state
+                .project
+                .plan_arrangement_bounce(&target, true)
+                .unwrap();
+            assert_eq!(plan.len(), 2);
+            let job = hex_session::service::ExportControl::default();
+            job.prepare_bounce_items(plan.len()).unwrap();
+            view.persistence.in_place_bounce =
+                crate::editor::bounce_visual::InPlaceBounceDisplay::from_plan(
+                    view.project_generation,
+                    &state.project,
+                    &target,
+                    &plan,
+                );
+            view.persistence.bounce_control = Some(job);
+            cx.notify();
+            (tracks, plan)
+        });
+        let _ = plan;
+        visual.run_until_parked();
+        let (t0, t1) = (tracks[0].value(), tracks[1].value());
+        let sel = |name: String| -> &'static str { Box::leak(name.into_boxed_str()) };
+
+        // Initially both tracks are dimmed/queued: pending footprint + header rail + badge visible, no filled clip yet.
+        for id in [t0, t1] {
+            assert!(
+                visual
+                    .debug_bounds(sel(format!("bounce-track-overlay-{id}")))
+                    .is_some()
+            );
+            assert!(
+                visual
+                    .debug_bounds(sel(format!("bounce-track-pending-{id}")))
+                    .is_some()
+            );
+            assert!(
+                visual
+                    .debug_bounds(sel(format!("bounce-track-badge-{id}")))
+                    .is_some()
+            );
+            assert!(
+                visual
+                    .debug_bounds(sel(format!("bounce-header-progress-{id}")))
+                    .is_some()
+            );
+            assert!(
+                visual
+                    .debug_bounds(sel(format!("bounce-track-filled-{id}")))
+                    .is_none()
+            );
+            assert!(
+                visual
+                    .debug_bounds(sel(format!("bounce-header-fill-{id}")))
+                    .is_none()
+            );
+        }
+
+        // Start item 1 out of order (parallel LPTF): poll_bounce_progress detects the Active transition.
+        let item1 = editor.read_with(&visual, |view, _| {
+            view.persistence
+                .bounce_control
+                .as_ref()
+                .unwrap()
+                .for_bounce_item(1, 2)
+                .unwrap()
+        });
+        editor.update(&mut visual, |view, cx| {
+            assert!(view.poll_bounce_progress());
+            cx.notify();
+        });
+        visual.run_until_parked();
+
+        // Finish item 1 while item 0 is still Queued: track 1 fills completely while track 0 stays pending.
+        item1.finish_bounce_item();
+        editor.update(&mut visual, |view, cx| {
+            assert!(view.poll_bounce_progress());
+            cx.notify();
+        });
+        visual.run_until_parked();
+        assert!(
+            visual
+                .debug_bounds(sel(format!("bounce-track-filled-{t1}")))
+                .is_some()
+        );
+        assert!(
+            visual
+                .debug_bounds(sel(format!("bounce-track-pending-{t1}")))
+                .is_none()
+        );
+        assert!(
+            visual
+                .debug_bounds(sel(format!("bounce-header-fill-{t1}")))
+                .is_some()
+        );
+        assert!(
+            visual
+                .debug_bounds(sel(format!("bounce-track-pending-{t0}")))
+                .is_some()
+        );
+        assert!(
+            visual
+                .debug_bounds(sel(format!("bounce-track-filled-{t0}")))
+                .is_none()
+        );
+
+        // Abandoning/completing retires every per-track overlay cleanly.
+        editor.update(&mut visual, |view, cx| {
+            assert!(view.abandon_bounce());
+            cx.notify();
+        });
+        visual.run_until_parked();
+        for id in [t0, t1] {
+            assert!(
+                visual
+                    .debug_bounds(sel(format!("bounce-track-overlay-{id}")))
+                    .is_none()
+            );
+            assert!(
+                visual
+                    .debug_bounds(sel(format!("bounce-header-progress-{id}")))
+                    .is_none()
+            );
+        }
     }
 
     #[gpui::test]

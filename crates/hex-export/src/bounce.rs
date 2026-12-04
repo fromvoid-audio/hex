@@ -456,7 +456,14 @@ fn render_arrangement_bounce_partitioned_with_threshold(
             frames,
             &Publication::CreateNew,
             ExportFormat::Float32,
-            || Ok(ExactResidentBounce { playback, control }),
+            || {
+                Ok(ExactResidentBounce {
+                    playback,
+                    control,
+                    rendered: 0,
+                    span_frames: frames,
+                })
+            },
         );
     }
     let mut audio =
@@ -478,6 +485,7 @@ fn render_arrangement_bounce_partitioned_with_threshold(
                 return Err(ExportError::Invalid("bounce produced a non-finite sample"));
             }
             audio.append(&block[..count])?;
+            control.record_bounce_preview(rendered, frames, &block[..count]);
             rendered += count as u64;
             control.advance(count);
         }
@@ -557,6 +565,8 @@ fn render_arrangement_bounce_partitioned_with_threshold(
 struct ExactResidentBounce<'a> {
     playback: Box<SessionPlayback>,
     control: &'a ExportControl,
+    rendered: u64,
+    span_frames: u64,
 }
 
 impl BlockRenderer for ExactResidentBounce<'_> {
@@ -569,6 +579,9 @@ impl BlockRenderer for ExactResidentBounce<'_> {
             if block.iter().flatten().any(|s| !s.is_finite()) {
                 return Err(ExportError::Invalid("bounce produced a non-finite sample"));
             }
+            self.control
+                .record_bounce_preview(self.rendered, self.span_frames, block);
+            self.rendered = self.rendered.saturating_add(block.len() as u64);
             self.control.advance(block.len());
         }
         Ok(())

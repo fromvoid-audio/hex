@@ -16,8 +16,8 @@ use crate::{DocumentAudioMode, PreparedImport, Session, SessionError, SourcePlan
 use hex_engine::{PreparedRevision, playback::Playback};
 use hex_export::ExportReport;
 pub use hex_export::{
-    ExportControl, ExportFormat, ExportProgress, ExportSignal, Publication as ExportPublication,
-    Stem,
+    BOUNCE_PREVIEW_BINS, BounceItemProgress, BounceItemState, ExportControl, ExportFormat,
+    ExportProgress, ExportSignal, Publication as ExportPublication, Stem,
 };
 use hex_media::{Limits, ResampleLimits, decode_wav_file, waveform::Waveform};
 use hex_project::{Command, Created, Project};

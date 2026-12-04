@@ -120,10 +120,18 @@ impl EditorView {
                 .h(px(1.0))
                 .bg(rgb(theme::color(theme::PaletteRole::Border))),
         );
+        let bounce_dimmed = self.is_track_bouncing_in_place(track_id);
         if track.is_group() {
-            clip_area = clip_area.children([crate::editor::group_overview::view(
-                self, state, track, viewport,
-            )]);
+            let overview = crate::editor::group_overview::view(self, state, track, viewport);
+            clip_area = clip_area.children([if bounce_dimmed {
+                div()
+                    .absolute()
+                    .inset_0()
+                    .opacity(crate::editor::bounce_visual::BOUNCE_DIMMED_CLIP_OPACITY)
+                    .children([overview])
+            } else {
+                overview
+            }]);
         }
         // Keep the divider out of layout: clips, pointer projection and the Main
         // lane must all use the complete timeline width. Paint beneath clips to
@@ -165,11 +173,16 @@ impl EditorView {
                 .debug_selector(move || format!("arrangement-clip-layer-{}", track_id.value()))
                 .opacity(if self.automation_view.enabled {
                     0.22
+                } else if bounce_dimmed {
+                    crate::editor::bounce_visual::BOUNCE_DIMMED_CLIP_OPACITY
                 } else {
                     1.0
                 })
                 .child(content),
         );
+        if let Some(overlay) = self.in_place_bounce_lane_overlay(track, viewport) {
+            clip_area = clip_area.child(overlay);
+        }
         let move_display = self
             .time_range_move_display()
             .filter(|_| self.time_range_copy_view().is_none());

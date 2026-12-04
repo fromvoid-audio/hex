@@ -13,9 +13,9 @@ use hex_engine::{Frame, OutputCapture, OutputCaptureId, OutputCapturePlan};
 use std::sync::atomic::{AtomicBool, AtomicU8};
 
 pub use control::{
-    ExportControl, ExportProgress, ExportSignal, MAX_EXPORT_PREROLL_SECONDS,
-    control_storage_allowance, control_storage_allowance_for_format, controlled_frame_count,
-    max_export_preroll_frames,
+    BOUNCE_PREVIEW_BINS, BounceItemProgress, BounceItemState, ExportControl, ExportProgress,
+    ExportSignal, MAX_EXPORT_PREROLL_SECONDS, control_storage_allowance,
+    control_storage_allowance_for_format, controlled_frame_count, max_export_preroll_frames,
 };
 pub(super) use foreign::foreign_linear_runtime;
 use foreign::{compensated_frames, main_compensation, render_prepared_using_pages};
