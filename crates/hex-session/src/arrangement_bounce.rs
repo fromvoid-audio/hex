@@ -475,6 +475,9 @@ impl Session {
             .collect::<Vec<_>>();
         let mut published = Vec::new();
         let result = (|| {
+            control
+                .prepare_bounce_items(plan.len())
+                .map_err(|e| e.to_string())?;
             let mut prepared = Vec::new();
             let mut files = Vec::new();
             for (index, (item, path)) in plan.iter().zip(&paths).enumerate() {

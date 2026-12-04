@@ -103,9 +103,9 @@ mod stale_temporary;
 mod stems;
 mod wave_pool;
 pub use controlled::{
-    ExportControl, ExportJobSpec, ExportProgress, ExportSignal, ForeignLinearExportSpec,
-    render_linear_main_with_foreign, render_prepared_controlled,
-    render_prepared_controlled_with_device_resources,
+    BOUNCE_PREVIEW_BINS, BounceItemProgress, BounceItemState, ExportControl, ExportJobSpec,
+    ExportProgress, ExportSignal, ForeignLinearExportSpec, render_linear_main_with_foreign,
+    render_prepared_controlled, render_prepared_controlled_with_device_resources,
     render_prepared_with_device_resources_and_policy, render_prepared_with_foreign,
     render_prepared_with_options, render_prepared_with_pages_and_policy,
 };

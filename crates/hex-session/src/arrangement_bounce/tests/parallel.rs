@@ -114,6 +114,18 @@ fn parallel_multi_track_in_place_bounce_preserves_pcm_skips_empty_and_undoes_ato
         )
         .unwrap();
     assert_eq!(control.bounce_fraction(), 1.0);
+    // Every planned item reached Done with full authored-span fill and captured audible peaks.
+    for index in 0..5 {
+        let item = control.bounce_item_progress(index);
+        assert_eq!(item.state, hex_export::BounceItemState::Done);
+        assert_eq!(item.fraction, 1.0);
+        assert_eq!(item.fill_fraction, 1.0);
+        assert_eq!(item.filled_bins, hex_export::BOUNCE_PREVIEW_BINS);
+        assert!(
+            item.peaks.iter().any(|&peak| peak > 0),
+            "item {index} should capture non-zero preview peaks"
+        );
+    }
 
     // Every non-empty ordinary track is now flattened to one audio clip with no instrument.
     for &track in &ordinary_tracks {
@@ -203,6 +215,18 @@ fn multi_track_bounce_spills_past_resident_budget_into_verified_streamed_sources
         )
         .unwrap();
     assert_eq!(control.bounce_fraction(), 1.0);
+    // Every planned item reached Done with full authored-span fill and captured audible peaks.
+    for index in 0..5 {
+        let item = control.bounce_item_progress(index);
+        assert_eq!(item.state, hex_export::BounceItemState::Done);
+        assert_eq!(item.fraction, 1.0);
+        assert_eq!(item.fill_fraction, 1.0);
+        assert_eq!(item.filled_bins, hex_export::BOUNCE_PREVIEW_BINS);
+        assert!(
+            item.peaks.iter().any(|&peak| peak > 0),
+            "item {index} should capture non-zero preview peaks"
+        );
+    }
     assert!(
         session.resident_frames <= session.max_resident_frames,
         "resident frames {} must stay within {}",

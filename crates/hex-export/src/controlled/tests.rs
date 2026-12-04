@@ -51,6 +51,65 @@ fn parallel_bounce_progress_sums_out_of_order_items_monotonically() {
 }
 
 #[test]
+fn per_item_bounce_progress_tracks_queued_active_peaks_and_done() {
+    let job = ExportControl::default();
+    job.prepare_bounce_items(3).unwrap();
+    // Mismatched count is rejected.
+    assert!(job.prepare_bounce_items(2).is_err());
+
+    let rev0 = job.bounce_progress_revision();
+    for i in 0..3 {
+        let item = job.bounce_item_progress(i);
+        assert_eq!(item.state, BounceItemState::Queued);
+        assert_eq!(item.fraction, 0.0);
+        assert_eq!(item.fill_fraction, 0.0);
+        assert_eq!(item.filled_bins, 0);
+    }
+
+    // Starting item 2 out of order transitions only item 2 to Active and bumps revision.
+    let second = job.for_bounce_item(2, 3).unwrap();
+    let rev1 = job.bounce_progress_revision();
+    assert!(rev1 > rev0);
+    assert_eq!(job.bounce_item_progress(0).state, BounceItemState::Queued);
+    assert_eq!(job.bounce_item_progress(2).state, BounceItemState::Active);
+
+    // Recording preview blocks populates quantized peaks and advances fill_fraction.
+    second.total.store(512, Ordering::Relaxed);
+    let half_block = [[0.5_f32, -0.25_f32]; 256];
+    second.record_bounce_preview(0, 512, &half_block);
+    second.advance(256);
+    let rev2 = job.bounce_progress_revision();
+    assert!(rev2 > rev1);
+    let mid = job.bounce_item_progress(2);
+    assert_eq!(mid.state, BounceItemState::Active);
+    assert!(mid.fraction > 0.4 && mid.fraction < 0.6);
+    assert!((mid.fill_fraction - 0.5).abs() < 0.01);
+    assert_eq!(mid.filled_bins, BOUNCE_PREVIEW_BINS / 2);
+    assert!(mid.peaks[..mid.filled_bins].iter().all(|&p| p == 128));
+    assert!(mid.peaks[mid.filled_bins..].iter().all(|&p| p == 0));
+
+    // Short span (< BOUNCE_PREVIEW_BINS) fills bins without gaps.
+    let short = job.for_bounce_item(0, 3).unwrap();
+    short.record_bounce_preview(0, 64, &[[1.0_f32, 0.0]; 32]);
+    let short_mid = job.bounce_item_progress(0);
+    assert_eq!(short_mid.filled_bins, BOUNCE_PREVIEW_BINS / 2);
+    assert!(
+        short_mid.peaks[..short_mid.filled_bins]
+            .iter()
+            .all(|&p| p == 255)
+    );
+
+    // Finishing item 2 marks it Done (1.0) while item 1 stays Queued.
+    second.finish_bounce_item();
+    let done = job.bounce_item_progress(2);
+    assert_eq!(done.state, BounceItemState::Done);
+    assert_eq!(done.fraction, 1.0);
+    assert_eq!(done.fill_fraction, 1.0);
+    assert_eq!(done.filled_bins, BOUNCE_PREVIEW_BINS);
+    assert_eq!(job.bounce_item_progress(1).state, BounceItemState::Queued);
+}
+
+#[test]
 fn control_storage_quote_counts_owned_capacity_and_rejects_unbounded_selection() {
     let mut editor = Editor::new(hex_project::Project::new(48000).unwrap(), 1).unwrap();
     let Created::Track(track) = editor
