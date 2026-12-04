@@ -1022,7 +1022,7 @@ impl EditorView {
                         return;
                     }
                     let Some(current) =
-                        view.browser_history_index(&BrowserItemKey::File(click_path.clone()), cx)
+                        view.painted_browser_file_index(&click_path, click_kind, cx)
                     else {
                         return;
                     };
@@ -1063,7 +1063,7 @@ impl EditorView {
                         return;
                     }
                     let Some(current) =
-                        view.browser_history_index(&BrowserItemKey::File(sampler_path.clone()), cx)
+                        view.painted_browser_file_index(&sampler_path, EntryKind::WaveAudio, cx)
                     else {
                         return;
                     };
