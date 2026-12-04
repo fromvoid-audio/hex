@@ -1327,3 +1327,81 @@ fn live_waveform_streams_prefix_peaks_for_single_pass_resampled_and_resident_imp
     assert!(control.live_waveform().is_none());
     assert_eq!(control.progress().phase, AudioBatchPhase::Completed);
 }
+
+#[test]
+fn spill_threshold_streams_pcm_while_preserving_full_resident_headroom_for_adpcm() {
+    let files = Files::new();
+    let pcm = files.wav("pcm.wav", 48_000, 16, 4096);
+    // Tiny valid IMA ADPCM WAV (2 blocks = 1,010 frames): resident-only encoding.
+    let adpcm = {
+        const ALIGN: u32 = 256;
+        const SAMPLES_PER_BLOCK: u32 = (ALIGN - 4) * 2 + 1;
+        let blocks = 2_u32;
+        let data = blocks * ALIGN;
+        let path = files.0.join("tiny_adpcm.wav");
+        let mut bytes = Vec::from(*b"RIFF");
+        bytes.extend_from_slice(&(40 + data).to_le_bytes());
+        bytes.extend_from_slice(b"WAVEfmt ");
+        bytes.extend_from_slice(&20_u32.to_le_bytes());
+        bytes.extend_from_slice(&0x11_u16.to_le_bytes());
+        bytes.extend_from_slice(&1_u16.to_le_bytes());
+        bytes.extend_from_slice(&48_000_u32.to_le_bytes());
+        bytes.extend_from_slice(&(48_000 * ALIGN / SAMPLES_PER_BLOCK).to_le_bytes());
+        bytes.extend_from_slice(&(ALIGN as u16).to_le_bytes());
+        bytes.extend_from_slice(&4_u16.to_le_bytes());
+        bytes.extend_from_slice(&2_u16.to_le_bytes());
+        bytes.extend_from_slice(&(SAMPLES_PER_BLOCK as u16).to_le_bytes());
+        bytes.extend_from_slice(b"data");
+        bytes.extend_from_slice(&data.to_le_bytes());
+        bytes.resize(bytes.len() + data as usize, 0);
+        std::fs::write(&path, bytes).unwrap();
+        path
+    };
+
+    let reservation = crate::SourcePlanReservation {
+        reader: hex_media::VerifiedWavReaderLimits::new(
+            hex_media::WavReaderLimits::new(
+                crate::MAX_STREAMED_FILE_BYTES,
+                crate::MAX_STREAMED_SOURCE_FRAMES,
+                4_096,
+                4_096,
+            ),
+            256 * 1024,
+        ),
+        max_retained_sources: 16,
+        max_path_bytes: 16 * 1024,
+        max_manifest_bytes: 256 * 1024,
+    };
+    let mut s = Session::new_with_audio_mode(
+        48_000,
+        16,
+        32_000_000,
+        crate::DocumentAudioMode::Resident,
+        Some(reservation),
+    )
+    .unwrap();
+    // Simulate a session already at the 8M working-set spill threshold while
+    // retaining 24M frames of true resident capacity.
+    s.resident_frames = RETAINED_FRAMES;
+
+    // 1. Both single-file planning and batch import spill a streamable PCM WAV
+    //    to verified file backing without consuming resident PCM.
+    assert!(
+        s.plan_file_import(&pcm).unwrap().is_some(),
+        "single-file import must spill streamable PCM past the 8M working-set threshold"
+    );
+    let op = capture(&s, vec![pcm.clone()]);
+    op.run(&mut s, None, context).unwrap();
+    assert_eq!(s.resident_frames(), RETAINED_FRAMES);
+    assert_eq!(s.verified_sources.len(), 1);
+
+    // 2. A resident-only ADPCM WAV must fall back to the remaining 24M resident
+    //    capacity rather than failing with "resident audio frame limit reached".
+    assert!(
+        s.plan_file_import(&adpcm).unwrap().is_none(),
+        "resident-only ADPCM must fall back to resident decode while capacity remains"
+    );
+    let op = capture(&s, vec![adpcm]);
+    op.run(&mut s, None, context).unwrap();
+    assert_eq!(s.resident_frames(), RETAINED_FRAMES + 1_010);
+}

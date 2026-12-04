@@ -103,32 +103,51 @@ pub(super) fn replace(
         Editor::new(session.project().clone(), history_capacity).map_err(|e| e.to_string())?;
     let mut editor = std::mem::replace(&mut session.editor, temporary);
     let prepare = |target: &Project| -> Result<_, PreparationError> {
-        let candidate = resident_audio::prepare_document_media(
-            session,
-            events,
-            current,
-            admission,
-            |allowance, admission| {
-                super::recovery::prepare_project(
-                    session,
-                    history_capacity,
-                    target.clone(),
-                    media_base.unwrap_or_else(|| Path::new(".")),
-                    session.audio_mode(),
-                    session.source_plan_reservation(),
-                    session.native_reservation,
-                    allowance,
-                    admission,
-                )
-            },
-        )?;
+        let build = |force_file_backed: bool, events: &mut WorkerEvents| {
+            resident_audio::prepare_document_media(
+                session,
+                events,
+                current,
+                admission,
+                |allowance, admission| {
+                    super::recovery::prepare_project_with_file_backing(
+                        session,
+                        history_capacity,
+                        target.clone(),
+                        media_base.unwrap_or_else(|| Path::new(".")),
+                        session.audio_mode(),
+                        session.source_plan_reservation(),
+                        session.native_reservation,
+                        allowance,
+                        admission,
+                        force_file_backed,
+                    )
+                },
+            )
+        };
+        let candidate = build(false, events)?;
         if cancellation.is_cancelled() {
             return Err("sample rate change cancelled".to_owned().into());
         }
-        let prepared = resident_audio::prepare_document_replacement(
+        match resident_audio::prepare_document_replacement(
             &candidate, session, context, events, current, admission,
-        )?;
-        Ok((candidate, prepared))
+        ) {
+            Ok(prepared) => Ok((candidate, prepared)),
+            Err(reason)
+                if resident_audio::can_retry_replacement_file_backed(&candidate, &reason) =>
+            {
+                drop(candidate);
+                let candidate = build(true, events)?;
+                if cancellation.is_cancelled() {
+                    return Err("sample rate change cancelled".to_owned().into());
+                }
+                let prepared = resident_audio::prepare_document_replacement(
+                    &candidate, session, context, events, current, admission,
+                )?;
+                Ok((candidate, prepared))
+            }
+            Err(reason) => Err(reason.into()),
+        }
     };
     let result = editor.change_sample_rate_prepared(action, outgoing, prepare);
     session.editor = editor;

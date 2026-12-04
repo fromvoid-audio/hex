@@ -480,7 +480,6 @@ impl AudioBatchImport {
             max_resident_frames: session.max_resident_frames(),
             pcm_frame_allowance: session
                 .max_resident_frames()
-                .min(RETAINED_FRAMES)
                 .saturating_sub(session.resident_frames()),
             source_epoch: session.semantic_source_epoch,
         })
@@ -499,6 +498,15 @@ impl AudioBatchImport {
     ) -> Result<bool, AudioBatchError> {
         let Some(reservation) = reservation else {
             return Ok(false);
+        };
+        // Spill plain streamable batches once resident working-set usage would
+        // exceed RETAINED_FRAMES, while keeping full pcm_frame_allowance for
+        // resident-only encodings and auto-warp imports.
+        let spill_allowance = if self.options.warp == hex_project::AudioImportWarp::Off {
+            self.pcm_frame_allowance
+                .min(RETAINED_FRAMES.saturating_sub(self.resident_frames))
+        } else {
+            self.pcm_frame_allowance
         };
         let mut required = 0u64;
         for (index, path) in self.paths.iter().enumerate() {
@@ -536,7 +544,7 @@ impl AudioBatchImport {
             required = required
                 .checked_add(frames)
                 .ok_or(SessionError::Invalid("import pcm frame count overflow"))?;
-            if required > self.pcm_frame_allowance {
+            if required > spill_allowance {
                 return Ok(true);
             }
         }

@@ -17,8 +17,11 @@ pub(super) use gate::install_checkpoint_gate;
 #[cfg(feature = "recovery-checkpoint-test-support")]
 pub use gate::{HeldCheckpoint, hold_next_checkpoint};
 pub(super) use open::{
-    OpenCandidate, absolute_document_path, open_source_with_limits, prepare_project, read_source,
+    OpenCandidate, absolute_document_path, open_source_with_file_backing,
+    prepare_project_with_file_backing, read_source,
 };
+#[cfg(test)]
+pub(super) use open::{open_source_with_limits, prepare_project};
 #[cfg(test)]
 pub(super) use save_image::SaveImage;
 use save_image::checkpoint_path;
