@@ -51,7 +51,7 @@ impl SessionPlayback {
                 Err(SessionPlaybackError::InvalidCommand)
             };
         }
-        if !self.require_continuous_insert || !previous.playing || self.live_restart {
+        if !self.require_continuous_insert || !previous.clocks.playing || self.live_restart {
             return Ok(false);
         }
         let before_main = previous.revision.arrangement().main_latency_frames();
@@ -161,18 +161,18 @@ impl SessionPlayback {
         }
         if pending.started_at.is_none() {
             let started_at = NonZeroU64::MIN
-                .checked_add(previous.performance_frame)
+                .checked_add(previous.clocks.performance_frame)
                 .ok_or(SessionPlaybackError::ArithmeticOverflow)?;
             let started = match pending.transition {
                 RemovalTransition::Move(movement) => {
                     let indices = movement.indices();
                     let valid = indices
                         .into_iter()
-                        .all(|index| previous.track_faders.get(index).is_some());
+                        .all(|index| previous.route_state.track_faders.get(index).is_some());
                     if valid {
                         let rate = previous.revision.arrangement().sample_rate();
                         for index in indices {
-                            if let Some(fader) = previous.track_faders.get_mut(index) {
+                            if let Some(fader) = previous.route_state.track_faders.get_mut(index) {
                                 fader.begin_removal(rate);
                             }
                         }
@@ -205,16 +205,20 @@ impl SessionPlayback {
                 }
                 | RemovalTransition::Instrument(index) => {
                     let rate = previous.revision.arrangement().sample_rate();
-                    previous.track_faders.get_mut(index).is_some_and(|fader| {
-                        fader.begin_removal(rate);
-                        true
-                    })
+                    previous
+                        .route_state
+                        .track_faders
+                        .get_mut(index)
+                        .is_some_and(|fader| {
+                            fader.begin_removal(rate);
+                            true
+                        })
                 }
                 RemovalTransition::Mute(mask) => {
                     let rate = previous.revision.arrangement().sample_rate();
                     let mut started_any = false;
                     for index in mask.iter_indices() {
-                        let Some(fader) = previous.track_faders.get_mut(index) else {
+                        let Some(fader) = previous.route_state.track_faders.get_mut(index) else {
                             return Err(SessionPlaybackError::DeviceRuntime);
                         };
                         fader.begin_mute(rate);
@@ -335,7 +339,7 @@ impl SessionPlayback {
                     let arrangement = previous.revision.arrangement();
                     for index in movement.indices() {
                         if let Some(track) = arrangement.tracks().get(index)
-                            && let Some(fader) = previous.track_faders.get_mut(index)
+                            && let Some(fader) = previous.route_state.track_faders.get_mut(index)
                         {
                             fader.cancel_removal(
                                 track.mix().channel_gain(),
@@ -368,7 +372,7 @@ impl SessionPlayback {
                 | RemovalTransition::Instrument(index) => {
                     let arrangement = previous.revision.arrangement();
                     if let Some(track) = arrangement.tracks().get(index)
-                        && let Some(fader) = previous.track_faders.get_mut(index)
+                        && let Some(fader) = previous.route_state.track_faders.get_mut(index)
                     {
                         fader.cancel_removal(track.mix().channel_gain(), arrangement.sample_rate());
                     }
@@ -376,7 +380,7 @@ impl SessionPlayback {
                 RemovalTransition::Mute(mask) => {
                     let rate = previous.revision.arrangement().sample_rate();
                     for index in mask.iter_indices() {
-                        if let Some(fader) = previous.track_faders.get_mut(index) {
+                        if let Some(fader) = previous.route_state.track_faders.get_mut(index) {
                             fader.cancel_mute(rate);
                         }
                     }
@@ -402,7 +406,7 @@ impl SessionPlayback {
                 Err(SessionPlaybackError::InvalidCommand)
             };
         }
-        if !previous.playing || self.live_restart || previous.return_fade.is_some() {
+        if !previous.clocks.playing || self.live_restart || previous.return_fade.is_some() {
             return Ok(false);
         }
         let old = previous.revision.arrangement();
@@ -411,8 +415,8 @@ impl SessionPlayback {
             || old.main_latency_frames() != new.main_latency_frames()
             || old.tracks().len() != new.tracks().len()
             || old.tracks().len() > 256
-            || previous.routes.len() != old.tracks().len()
-            || self.routes.len() != new.tracks().len()
+            || previous.route_state.routes.len() != old.tracks().len()
+            || self.route_state.routes.len() != new.tracks().len()
             || !old
                 .tracks()
                 .iter()
@@ -423,7 +427,7 @@ impl SessionPlayback {
                 .iter()
                 .map(|bus| bus.id)
                 .eq(new.return_buses().iter().map(|bus| bus.id))
-            || previous.track_faders[..previous.routes.len()]
+            || previous.route_state.track_faders[..previous.route_state.routes.len()]
                 .iter()
                 .any(|fader| fader.is_removing())
         {

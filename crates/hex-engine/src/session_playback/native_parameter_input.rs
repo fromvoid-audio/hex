@@ -746,18 +746,23 @@ pub(super) mod tests {
             );
             chain.begin_block();
             process_range_with_external(
-                Some(&mut processing),
-                None,
                 chain,
                 0..1,
                 pcm,
-                0,
-                Some(&Origin),
-                clock,
-                0,
-                0,
-                &mut RefuseForeign,
-                &mut None,
+                crate::native_parameter_input::StageTiming {
+                    offset: 0,
+                    clock: Some(&Origin),
+                    output_clock: clock,
+                    input_arrival: 0,
+                    output_arrival: 0,
+                },
+                crate::native_parameter_input::StageIo {
+                    input: Some(&mut processing),
+                    external: None,
+                    foreign: &mut RefuseForeign,
+                    key: None,
+                    observer: &mut None,
+                },
             )
             .unwrap();
             chain.commit_block();

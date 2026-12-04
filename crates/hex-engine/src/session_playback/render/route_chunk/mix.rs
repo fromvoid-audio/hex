@@ -113,17 +113,17 @@ impl SessionPlayback {
         let Some(output) = output.get_mut(..len) else {
             return Err(SessionPlaybackError::DeviceRuntime);
         };
-        let capture_id = OutputCaptureId::Track(self.route_scratch[index].id);
-        let track_id = self.route_scratch[index].id;
+        let capture_id = OutputCaptureId::Track(self.scratch.routes[index].id);
+        let track_id = self.scratch.routes[index].id;
         let recording_track = self.revision.gain_recording_track() == Some(track_id);
-        let mixer_recording_track = self.mixer_recording_scratch.affects_track(track_id);
+        let mixer_recording_track = self.scratch.mixer_recording.affects_track(track_id);
         let recording_override = self.gain_recording_override.filter(|_| recording_track);
         let write_back = capture.is_some() || self.device_metering;
         let static_mix = !recording_track
             && !mixer_recording_track
             && !track.has_gain_automation()
             && !options.smoothing
-            && !self.track_fader_scratch[index].mute_active()
+            && !self.scratch.track_faders[index].mute_active()
             && track.sends().is_empty();
 
         if static_mix {
@@ -168,13 +168,14 @@ impl SessionPlayback {
                 .checked_add(frame_index as u64)
                 .ok_or(SessionPlaybackError::ArithmeticOverflow)?;
             let live_gain = if recording_track {
-                self.live_gain_scratch
+                self.scratch
+                    .live_gain
                     .next(track, content_frame, recording_override, sample_rate)
             } else {
                 None
             };
             let live_mixer = if mixer_recording_track {
-                self.mixer_recording_scratch.next_for_track(
+                self.scratch.mixer_recording.next_for_track(
                     track,
                     return_buses,
                     content_frame,
@@ -193,19 +194,19 @@ impl SessionPlayback {
                 track.mix()
             };
             let mix = if live_gain.is_some() || live_mixer.has_mix_override() {
-                self.track_fader_scratch[index].follow(mix.channel_gain());
-                if self.track_fader_scratch[index].mute_active() {
-                    let scale = self.track_fader_scratch[index].next_mute_scale();
+                self.scratch.track_faders[index].follow(mix.channel_gain());
+                if self.scratch.track_faders[index].mute_active() {
+                    let scale = self.scratch.track_faders[index].next_mute_scale();
                     let gain = mix.channel_gain();
                     mix.with_channel_gain([gain[0] * scale, gain[1] * scale])
                 } else {
                     mix
                 }
             } else if track.has_gain_automation() || recording_override.is_some() {
-                let gain = self.track_fader_scratch[index].next_automated(mix.channel_gain());
+                let gain = self.scratch.track_faders[index].next_automated(mix.channel_gain());
                 mix.with_channel_gain(gain)
             } else if options.smoothing {
-                mix.with_channel_gain(self.track_fader_scratch[index].next())
+                mix.with_channel_gain(self.scratch.track_faders[index].next())
             } else {
                 mix
             };
@@ -215,8 +216,8 @@ impl SessionPlayback {
                 mix
             };
             let contribution = if options.already_mixed {
-                let scaled = if self.track_fader_scratch[index].mute_active() {
-                    let scale = self.track_fader_scratch[index].next_mute_scale();
+                let scaled = if self.scratch.track_faders[index].mute_active() {
+                    let scale = self.scratch.track_faders[index].next_mute_scale();
                     [source[0] * scale, source[1] * scale]
                 } else {
                     *source
@@ -243,7 +244,8 @@ impl SessionPlayback {
                             |(_, gain)| gain,
                         );
                     let target = self
-                        .return_scratch
+                        .scratch
+                        .returns
                         .get_mut(send.return_index)
                         .ok_or(SessionPlaybackError::DeviceRuntime)?;
                     target[frame_index][0] += contribution[0] * send_gain;
@@ -251,7 +253,8 @@ impl SessionPlayback {
                 }
                 if let Some((return_index, send_gain)) = live_mixer.extra_send {
                     let target = self
-                        .return_scratch
+                        .scratch
+                        .returns
                         .get_mut(return_index)
                         .ok_or(SessionPlaybackError::DeviceRuntime)?;
                     target[frame_index][0] += contribution[0] * send_gain;

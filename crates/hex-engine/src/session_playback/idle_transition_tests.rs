@@ -106,8 +106,8 @@ fn paused_predecessor_settles_full_transitions_instead_of_deferring_forever() {
     assert_eq!(probe.dropped_transitions(), 0);
     // Both legacy twins held (and settled) the same CAPACITY transitions.
     assert_eq!(probe.settled_transitions(), 2 * CAPACITY as u32);
-    assert!(!candidate.playing);
-    assert!(candidate.tail_groups.iter().all(Option::is_none));
+    assert!(!candidate.clocks.playing);
+    assert!(candidate.tails.groups.iter().all(Option::is_none));
     // The candidate owns exactly the new switch's transition: on resume it
     // renders once for TRANSITION_FRAMES and ends, neither dropped nor doubled.
     assert!(!candidate.device_chains[0].committed_range_is_quiescent(0..1));

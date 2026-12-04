@@ -17,6 +17,7 @@ use hex_project::{GroupOutputMuteRange, ReturnId, RoutingOwner, TrackId};
 pub use latency_observation::{OutputLatency, ProcessorGraphLatency};
 #[cfg(feature = "instrument-test-support")]
 pub use printed_branch_probe::PrintedBranchProbe;
+pub(crate) use runtime::{BlockStageWindow, TrackFrameInput};
 #[cfg(test)]
 use std::collections::BTreeMap;
 use std::{mem::size_of, sync::Arc};

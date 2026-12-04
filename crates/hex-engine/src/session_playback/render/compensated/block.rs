@@ -38,11 +38,12 @@ impl SessionPlayback {
         self.compensation
             .as_ref()
             .is_some_and(|runtime| runtime.graph.has_group_outputs())
-            && (self.detached_tail_group_limit != 0
+            && (self.tails.group_limit != 0
                 || self
-                    .release_scratch
+                    .scratch
+                    .releases
                     .last()
-                    .is_some_and(|entry| entry.location.track_index() >= self.route_scratch.len()))
+                    .is_some_and(|entry| entry.location.track_index() >= self.scratch.routes.len()))
     }
 
     /// Steady-state block execution for compensated graphs (including
@@ -57,12 +58,12 @@ impl SessionPlayback {
     pub(in super::super) fn can_block_compensated_route(&self, count: usize) -> bool {
         if count <= 1
             || count > 256
-            || !self.playing
-            || self.resident_source_scratch.len() != self.route_scratch.len()
-            || self.resident_source_scratch.is_empty()
+            || !self.clocks.playing
+            || self.scratch.resident_sources.len() != self.scratch.routes.len()
+            || self.scratch.resident_sources.is_empty()
             || !self.current_sampler_keyboards.is_empty()
             || self.current_sampler_console
-            || !self.suppression_scratch.is_empty()
+            || !self.scratch.suppressions.is_empty()
             || self.analytic_continuations.iter().any(Option::is_some)
         {
             return false;
@@ -71,7 +72,7 @@ impl SessionPlayback {
             return false;
         };
         if !compensation.graph.supports_block_compensated_routing()
-            || self.return_scratch.len() != compensation.graph.returns.len()
+            || self.scratch.returns.len() != compensation.graph.returns.len()
         {
             return false;
         }
@@ -94,7 +95,6 @@ impl SessionPlayback {
         inputs: RenderBlockInputs<'_>,
         foreign: &mut dyn hex_lattice::ForeignProcessors,
         external: Option<&dyn hex_lattice::NativeExternalAutomationSet>,
-        tail_scratch: &mut [[Frame; 256]],
         render_scratch: &mut RenderScratch,
     ) -> Result<(), SessionPlaybackError> {
         let count = output.len();
@@ -110,20 +110,21 @@ impl SessionPlayback {
             &mut render_scratch.perf_beats,
         )?;
         let mut return_written_mask = 0_u64;
-        if self.return_scratch.len() > 64 {
-            for scratch in &mut self.return_scratch[64..] {
+        if self.scratch.returns.len() > 64 {
+            for scratch in &mut self.scratch.returns[64..] {
                 scratch[..count].fill([0.0; 2]);
             }
         }
         let (detached, detached_sends) = if self.has_grouped_detached_tails() {
-            let cells = self.route_scratch.len() * count;
-            let planes = tail_scratch
+            let cells = self.scratch.routes.len() * count;
+            let planes = render_scratch
+                .grouped_tail
                 .as_flattened_mut()
                 .get_mut(..2 * cells)
                 .ok_or(SessionPlaybackError::DeviceRuntime)?;
             let (output_plane, send_plane) = planes.split_at_mut(cells);
             output_plane.fill([0.0; 2]);
-            let mut sends = self.has_tail_route_sends.then_some(send_plane);
+            let mut sends = self.tails.has_route_sends.then_some(send_plane);
             if let Some(plane) = sends.as_deref_mut() {
                 plane.fill([0.0; 2]);
             }
@@ -151,7 +152,11 @@ impl SessionPlayback {
                     self.revision.arrangement().sample_rate(),
                 )
             });
-        let timing = timing_view_for(revision.session(), self.periodic_tempo(), self.anchor);
+        let timing = timing_view_for(
+            revision.session(),
+            self.periodic_tempo(),
+            self.clocks.anchor,
+        );
         let wave_count = self
             .compensation
             .as_ref()
@@ -168,7 +173,7 @@ impl SessionPlayback {
                     && !has_group_input[target]
                 {
                     has_group_input[target] = true;
-                    self.resident_source_scratch[target][..count].fill([0.0; 2]);
+                    self.scratch.resident_sources[target][..count].fill([0.0; 2]);
                 }
             }
         }
@@ -345,22 +350,28 @@ impl SessionPlayback {
             .compensation
             .as_mut()
             .ok_or(SessionPlaybackError::DeviceRuntime)?;
+        let mut stage_window = crate::signal_graph::BlockStageWindow {
+            offset: frame_offset,
+            stamps,
+            stamp_summary,
+            key_taps: &self.scratch.resident_sources,
+            key_buf,
+        };
         compensation
             .process_main_block(
                 &mut self.main_chain,
                 output,
-                frame_offset,
-                stamps,
-                stamp_summary,
-                &self.resident_source_scratch,
-                key_buf,
-                foreign,
-                observer,
-                native_parameter_input::active_processing_mut(
-                    &mut self.native_parameter_state,
-                    &mut self.live_native_input,
-                ),
-                external,
+                &mut stage_window,
+                crate::native_parameter_input::StageIo {
+                    input: native_parameter_input::active_processing_mut(
+                        &mut self.native_parameter_state,
+                        &mut self.live_native_input,
+                    ),
+                    external,
+                    foreign,
+                    key: None,
+                    observer,
+                },
             )
             .map_err(|_| SessionPlaybackError::DeviceRuntime)?;
         self.return_effect_tails.render_main_chunk(

@@ -48,7 +48,7 @@ impl SessionPlayback {
         } else {
             None
         };
-        let mut detached_sends = if grouped && self.has_tail_route_sends {
+        let mut detached_sends = if grouped && self.tails.has_route_sends {
             Some([[0.0; 2]; MAX_TRACKS])
         } else {
             None
@@ -67,13 +67,17 @@ impl SessionPlayback {
             )?;
         }
         let region = self.active_loop_region();
-        let timing = timing_view_for(revision.session(), self.periodic_tempo(), self.anchor);
+        let timing = timing_view_for(
+            revision.session(),
+            self.periodic_tempo(),
+            self.clocks.anchor,
+        );
         let batched_sends = resident_source.is_some_and(|batch| batch.batched_sends);
         let return_offset = resident_source
             .filter(|batch| batch.batched_sends)
             .map_or(0, |batch| batch.index);
         if !batched_sends {
-            for scratch in &mut self.return_scratch {
+            for scratch in &mut self.scratch.returns {
                 scratch[0] = [0.0; 2];
             }
         }
@@ -106,7 +110,7 @@ impl SessionPlayback {
                             let work_start = self.render_work.track(index);
                             resident_return_track_taps(
                                 track,
-                                self.resident_source_scratch[index][batch.index],
+                                self.scratch.resident_sources[index][batch.index],
                                 batch.passthrough[index],
                                 true,
                             );
@@ -114,10 +118,10 @@ impl SessionPlayback {
                         }
                         continue;
                     }
-                    let route = self.route_scratch[index];
+                    let route = self.scratch.routes[index];
                     // The aligned owner was already timed with its batch.
                     if let Some(batch) = resident_source.filter(|batch| batch.aligned[index]) {
-                        let main = self.resident_source_scratch[index][batch.index];
+                        let main = self.scratch.resident_sources[index][batch.index];
                         self.compensation
                             .as_mut()
                             .ok_or(SessionPlaybackError::DeviceRuntime)?
@@ -139,7 +143,7 @@ impl SessionPlayback {
                         let route = batch.passthrough[index];
                         let frame = resident_return_track_taps(
                             track,
-                            self.resident_source_scratch[index][batch.index],
+                            self.scratch.resident_sources[index][batch.index],
                             route,
                             self.device_metering,
                         );
@@ -151,13 +155,13 @@ impl SessionPlayback {
                             // mute, so its mix is exactly the static track mix.
                             track
                                 .mix()
-                                .with_channel_gain(self.track_fader_scratch[index].next())
+                                .with_channel_gain(self.scratch.track_faders[index].next())
                                 .apply_frame(frame)
                         }
                     } else {
                         let mut audio = [[0.0; 2]];
                         let mut generator = [[0.0; 2]];
-                        if self.playing {
+                        if self.clocks.playing {
                             let instrument_index = resident_source
                                 .filter(|batch| batch.instrument[index])
                                 .map(|batch| batch.index);
@@ -169,7 +173,8 @@ impl SessionPlayback {
                                 .map(|batch| batch.index)
                             {
                                 audio[0] = *self
-                                    .resident_source_scratch
+                                    .scratch
+                                    .resident_sources
                                     .get(index)
                                     .and_then(|samples| samples.get(sample_index))
                                     .ok_or(SessionPlaybackError::DeviceRuntime)?;
@@ -184,9 +189,9 @@ impl SessionPlayback {
                                         route,
                                         historical_floor: self.historical_floor_for(index),
                                         interactive_onset_floor: (loop_pass == 0)
-                                            .then_some(self.interactive_onset_floor)
+                                            .then_some(self.clocks.interactive_onset_floor)
                                             .flatten(),
-                                        suppressions: &self.suppression_scratch,
+                                        suppressions: &self.scratch.suppressions,
                                         continuations: &self.analytic_continuations,
                                         index,
                                         // Retained Main history can keep this path active
@@ -213,7 +218,8 @@ impl SessionPlayback {
                             // scheduler, even when this track has no local instrument.
                             if let Some(sample_index) = instrument_index {
                                 generator[0] = *self
-                                    .resident_source_scratch
+                                    .scratch
+                                    .resident_sources
                                     .get(index)
                                     .and_then(|samples| samples.get(sample_index))
                                     .ok_or(SessionPlaybackError::DeviceRuntime)?;
@@ -231,14 +237,14 @@ impl SessionPlayback {
                                         ),
                                         route: effective_midi_route(
                                             &self.revision,
-                                            &self.route_scratch,
+                                            &self.scratch.routes,
                                             index,
                                         )?,
                                         historical_floor: self.historical_floor_for(index),
                                         interactive_onset_floor: (loop_pass == 0)
-                                            .then_some(self.interactive_onset_floor)
+                                            .then_some(self.clocks.interactive_onset_floor)
                                             .flatten(),
-                                        suppressions: &self.suppression_scratch,
+                                        suppressions: &self.scratch.suppressions,
                                         continuations: &self.analytic_continuations,
                                         index,
                                         raw: true,
@@ -246,9 +252,9 @@ impl SessionPlayback {
                                         timing: &timing,
                                         table: self.revision.session().sine_table(),
                                     },
-                                    &self.route_scratch,
-                                    self.historical_floor,
-                                    &self.route_historical_floors,
+                                    &self.scratch.routes,
+                                    self.clocks.historical_floor,
+                                    &self.clocks.route_historical_floors,
                                     &mut self.spans,
                                     performance_frame,
                                     arrangement_frame,
@@ -287,22 +293,22 @@ impl SessionPlayback {
                                             self.midi_admission.as_ref(),
                                         ),
                                         sources,
-                                        routes: &self.route_scratch,
+                                        routes: &self.scratch.routes,
                                         runtimes: &mut self.mutable_instruments,
                                         onsets: &mut self.mutable_onsets,
-                                        suppressions: &self.suppression_scratch,
+                                        suppressions: &self.scratch.suppressions,
                                         events: &mut self.mutable_events,
                                         spans: &mut self.spans,
                                         performance_frame,
                                         arrangement_frame,
                                         arrangement_loop_pass: loop_pass,
                                         transient: None,
-                                        chase_at_start: self.interactive_start_frame
+                                        chase_at_start: self.clocks.interactive_start_frame
                                             == Some(performance_frame),
                                         interactive_onset_floor: (loop_pass == 0)
-                                            .then_some(self.interactive_onset_floor)
+                                            .then_some(self.clocks.interactive_onset_floor)
                                             .flatten(),
-                                        pending_shared_chase: self.pending_shared_chase,
+                                        pending_shared_chase: self.route_state.pending_shared_chase,
                                         loop_region: if self.linear_arrangement_export {
                                             None
                                         } else {
@@ -319,7 +325,7 @@ impl SessionPlayback {
                                 )?;
                             }
                         }
-                        for release in &self.release_scratch {
+                        for release in &self.scratch.releases {
                             if release.location.track_index() == index
                                 && release.location.tail_group().is_none()
                             {
@@ -329,12 +335,12 @@ impl SessionPlayback {
                                     &self.retained_contexts,
                                     &self.analytic_continuations,
                                     performance_frame,
-                                    self.playing,
+                                    self.clocks.playing,
                                     &mut generator,
                                 )?;
                             }
                         }
-                        if !self.playing {
+                        if !self.clocks.playing {
                             if self.source_input_receiver() == Some(index) {
                                 let parameter_context =
                                     instrument_automation::SourceAutomation::new(
@@ -373,11 +379,11 @@ impl SessionPlayback {
                                 let source_clock = runtime
                                     .source_monitor_clock(
                                         timing
-                                            .frame_to_beat(self.performance_frame)
+                                            .frame_to_beat(self.clocks.performance_frame)
                                             .map_err(|_| SessionPlaybackError::TempoConversion)?
                                             .raw(),
                                         timing
-                                            .tempo_micro_bpm_at_frame(self.performance_frame)
+                                            .tempo_micro_bpm_at_frame(self.clocks.performance_frame)
                                             .ok_or(SessionPlaybackError::TempoConversion)?,
                                         timing.sample_rate(),
                                     )
@@ -416,7 +422,7 @@ impl SessionPlayback {
                             !keyboard.is_source_input() && keyboard.track() == route.id
                         }) {
                             let clock = keyboard
-                                .musical_clock(&timing, performance_frame, self.playing)
+                                .musical_clock(&timing, performance_frame, self.clocks.playing)
                                 .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
                             keyboard
                                 .render(&mut generator, Some(&clock))
@@ -450,16 +456,17 @@ impl SessionPlayback {
                                     performance: performance_frame,
                                     arrangement: arrangement_frame,
                                     loop_pass,
-                                    playing: self.playing,
-                                    chase: self.interactive_start_frame == Some(performance_frame),
+                                    playing: self.clocks.playing,
+                                    chase: self.clocks.interactive_start_frame
+                                        == Some(performance_frame),
                                     interactive_onset_floor: (loop_pass == 0)
-                                        .then_some(self.interactive_onset_floor)
+                                        .then_some(self.clocks.interactive_onset_floor)
                                         .flatten(),
                                 },
                                 foreign_arrangement::SessionRoute {
                                     route: effective_midi_route(
                                         &self.revision,
-                                        &self.route_scratch,
+                                        &self.scratch.routes,
                                         index,
                                     )?,
                                     midi: crate::session_inventory::EffectiveSessionMidi::new(
@@ -500,7 +507,7 @@ impl SessionPlayback {
                                     track,
                                     route.owner,
                                     arrangement_frame,
-                                    self.playing,
+                                    self.clocks.playing,
                                 )
                         }) {
                             let source = input.frames[frame_offset];
@@ -512,29 +519,34 @@ impl SessionPlayback {
                                 index,
                                 track,
                                 &mut self.device_chains[index],
-                                audio[0],
-                                generator[0],
-                                frame_offset,
-                                self.device_metering,
-                                foreign,
-                                observer,
-                                native_parameter_input::active_processing_mut(
-                                    &mut self.native_parameter_state,
-                                    &mut self.live_native_input,
-                                ),
-                                external,
+                                crate::signal_graph::TrackFrameInput {
+                                    audio: audio[0],
+                                    generator: generator[0],
+                                    offset: frame_offset,
+                                    metered: self.device_metering,
+                                },
+                                crate::native_parameter_input::StageIo {
+                                    input: native_parameter_input::active_processing_mut(
+                                        &mut self.native_parameter_state,
+                                        &mut self.live_native_input,
+                                    ),
+                                    external,
+                                    foreign,
+                                    key: None,
+                                    observer,
+                                },
                             )
                             .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
                         let recording_track =
                             self.revision.gain_recording_track() == Some(route.id);
                         let mixer_recording_track =
-                            self.mixer_recording_scratch.affects_track(route.id);
+                            self.scratch.mixer_recording.affects_track(route.id);
                         let override_gain =
                             self.gain_recording_override.filter(|_| recording_track);
                         let sample_rate = self.revision.arrangement().sample_rate();
                         let live_gain = if recording_track {
                             compensation.fader_content_frame(index).and_then(|frame| {
-                                self.live_gain_scratch.next(
+                                self.scratch.live_gain.next(
                                     track,
                                     frame,
                                     override_gain,
@@ -548,7 +560,7 @@ impl SessionPlayback {
                             compensation.fader_content_frame(index).map_or_else(
                                 Default::default,
                                 |frame| {
-                                    self.mixer_recording_scratch.next_mix_for_track(
+                                    self.scratch.mixer_recording.next_mix_for_track(
                                         track,
                                         frame,
                                         sample_rate,
@@ -569,7 +581,7 @@ impl SessionPlayback {
                             compensation.fader_mix(track, index, live_gain)
                         };
                         if let Some(mix) = mix {
-                            let fader = &mut self.track_fader_scratch[index];
+                            let fader = &mut self.scratch.track_faders[index];
                             let mix = if live_gain.is_some() || live_mixer.has_mix_override() {
                                 fader.follow(mix.channel_gain());
                                 mix
@@ -608,8 +620,8 @@ impl SessionPlayback {
                     if let crate::signal_graph::TrackOutput::Return { target, .. } =
                         compensation.graph.tracks[index].output
                     {
-                        self.return_scratch[target][return_offset][0] += main[0];
-                        self.return_scratch[target][return_offset][1] += main[1];
+                        self.scratch.returns[target][return_offset][0] += main[0];
+                        self.scratch.returns[target][return_offset][1] += main[1];
                     }
                     if let Some(capture) = capture.as_mut() {
                         capture.add_prepared_frame(
@@ -635,7 +647,7 @@ impl SessionPlayback {
                         let sample_rate = self.revision.arrangement().sample_rate();
                         for send_index in 0..compensation.graph.tracks[index].sends.len() {
                             let send = &compensation.graph.tracks[index].sends[send_index];
-                            let live_send_active = self.mixer_recording_scratch.affects_send(
+                            let live_send_active = self.scratch.mixer_recording.affects_send(
                                 route.id,
                                 send_index,
                                 return_buses,
@@ -644,7 +656,8 @@ impl SessionPlayback {
                             let gain = if let Some(frame) = send_frame
                                 && live_send_active
                             {
-                                self.mixer_recording_scratch
+                                self.scratch
+                                    .mixer_recording
                                     .next_send_for_track(
                                         compiled_track,
                                         return_buses,
@@ -666,17 +679,17 @@ impl SessionPlayback {
                             let sent = compensation
                                 .edge(edge, [send_mixed[0] * gain, send_mixed[1] * gain])
                                 .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
-                            self.return_scratch[target][return_offset][0] += sent[0];
-                            self.return_scratch[target][return_offset][1] += sent[1];
+                            self.scratch.returns[target][return_offset][0] += sent[0];
+                            self.scratch.returns[target][return_offset][1] += sent[1];
                         }
-                        if let Some(target) = self.mixer_recording_scratch.extra_return_send_index(
+                        if let Some(target) = self.scratch.mixer_recording.extra_return_send_index(
                             route.id,
                             return_buses,
                             compiled_track,
                         ) {
-                            let gain = self.mixer_recording_scratch.next_extra_send(sample_rate);
-                            self.return_scratch[target][return_offset][0] += send_mixed[0] * gain;
-                            self.return_scratch[target][return_offset][1] += send_mixed[1] * gain;
+                            let gain = self.scratch.mixer_recording.next_extra_send(sample_rate);
+                            self.scratch.returns[target][return_offset][0] += send_mixed[0] * gain;
+                            self.scratch.returns[target][return_offset][1] += send_mixed[1] * gain;
                         }
                     }
                     self.render_work.finish(work_start);
@@ -689,7 +702,7 @@ impl SessionPlayback {
                         .ok_or(SessionPlaybackError::DeviceRuntime)?;
 
                     let bus = &self.revision.arrangement().return_buses()[index];
-                    let mut frame = self.return_scratch[index][return_offset];
+                    let mut frame = self.scratch.returns[index][return_offset];
                     compensation
                         .effects_with_foreign(
                             crate::signal_graph::Owner::Return(index),
@@ -697,20 +710,24 @@ impl SessionPlayback {
                             &mut self.return_chains[index],
                             &mut frame,
                             frame_offset,
-                            foreign,
-                            observer,
-                            native_parameter_input::active_processing_mut(
-                                &mut self.native_parameter_state,
-                                &mut self.live_native_input,
-                            ),
-                            external,
+                            crate::native_parameter_input::StageIo {
+                                input: native_parameter_input::active_processing_mut(
+                                    &mut self.native_parameter_state,
+                                    &mut self.live_native_input,
+                                ),
+                                external,
+                                foreign,
+                                key: None,
+                                observer,
+                            },
                         )
                         .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
                     if let Some(matrix) = bus.matrix {
                         frame = matrix.apply(frame);
                     }
                     if let Some(fade) = self
-                        .return_fade_scratch
+                        .scratch
+                        .return_fade
                         .as_mut()
                         .filter(|fade| fade.id == bus.id)
                     {
@@ -738,13 +755,13 @@ impl SessionPlayback {
                         let sent = compensation
                             .edge(edge, [frame[0] * gain, frame[1] * gain])
                             .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
-                        self.return_scratch[target][return_offset][0] += sent[0];
-                        self.return_scratch[target][return_offset][1] += sent[1];
+                        self.scratch.returns[target][return_offset][0] += sent[0];
+                        self.scratch.returns[target][return_offset][1] += sent[1];
                     }
                     let main = compensation
                         .edge(compensation.graph.returns[index].main, frame)
                         .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
-                    self.return_scratch[index][return_offset] = main;
+                    self.scratch.returns[index][return_offset] = main;
                     if let Some(capture) = capture.as_mut() {
                         capture.add_prepared_frame(
                             owner,
@@ -770,7 +787,7 @@ impl SessionPlayback {
                 output[0][1] += main[1];
             }
         }
-        for scratch in &self.return_scratch {
+        for scratch in &self.scratch.returns {
             output[0][0] += scratch[return_offset][0];
             output[0][1] += scratch[return_offset][1];
         }
@@ -786,7 +803,7 @@ impl SessionPlayback {
                 foreign,
             )?;
         }
-        if self.playing {
+        if self.clocks.playing {
             self.return_effect_tails
                 .render_chunk(output, frame_offset, capture, foreign)?;
         }

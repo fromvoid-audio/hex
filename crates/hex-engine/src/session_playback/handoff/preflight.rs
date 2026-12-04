@@ -172,7 +172,7 @@ impl SessionPlayback {
                 });
             let retirement = if let Some(removal) = source_removal {
                 SourceEffectRetirement::Staged(removal)
-            } else if live && !previous.playing && !previous.monitor_source_releases {
+            } else if live && !previous.clocks.playing && !previous.monitor_source_releases {
                 SourceEffectRetirement::Quiet
             } else {
                 SourceEffectRetirement::Keep
@@ -288,7 +288,7 @@ impl SessionPlayback {
             // run instead (Pulse #3770, #3774).
             Err(SessionPlaybackError::MutableInstrumentActive)
                 if live
-                    && previous.playing
+                    && previous.clocks.playing
                     && self.candidate_admission_open
                     && shared_sources::short_source_release_blocks_reenable(
                         &self.revision,
@@ -337,18 +337,20 @@ impl SessionPlayback {
     /// Pairs track chains by route identity and Return chains by bus identity,
     /// as the planner does; read-only, bounded and allocation-free.
     pub(in crate::session_playback) fn device_transition_busy(&self, previous: &Self) -> bool {
-        let tracks = self
-            .routes
-            .iter()
-            .zip(&self.device_chains)
-            .any(|(route, chain)| {
-                previous
-                    .routes
-                    .iter()
-                    .position(|old| old.id == route.id)
-                    .and_then(|index| previous.device_chains.get(index))
-                    .is_some_and(|old| chain.transition_busy_from(old))
-            });
+        let tracks =
+            self.route_state
+                .routes
+                .iter()
+                .zip(&self.device_chains)
+                .any(|(route, chain)| {
+                    previous
+                        .route_state
+                        .routes
+                        .iter()
+                        .position(|old| old.id == route.id)
+                        .and_then(|index| previous.device_chains.get(index))
+                        .is_some_and(|old| chain.transition_busy_from(old))
+                });
         let returns = self
             .revision
             .arrangement()
@@ -373,8 +375,9 @@ impl SessionPlayback {
     /// `device_transition_busy`. Only called while `previous` renders no
     /// device chains; bounded by the existing chains and allocation-free.
     pub(super) fn settle_idle_device_transitions(&self, previous: &mut Self) {
-        for (route, chain) in self.routes.iter().zip(&self.device_chains) {
+        for (route, chain) in self.route_state.routes.iter().zip(&self.device_chains) {
             if let Some(old) = previous
+                .route_state
                 .routes
                 .iter()
                 .position(|old| old.id == route.id)
@@ -415,7 +418,7 @@ impl SessionPlayback {
         self.context_lease_plan.clear();
         let old_contexts = previous.revision.arrangement().shared_contexts();
         let new_contexts = self.revision.arrangement().shared_contexts();
-        for release in &self.release_scratch {
+        for release in &self.scratch.releases {
             let Some(id) = release.voice.sampler().context_id() else {
                 continue;
             };
@@ -455,7 +458,7 @@ impl SessionPlayback {
         )
         .map_err(|_| SessionPlaybackError::ReleaseBankFull)?;
 
-        for release in &mut self.release_scratch {
+        for release in &mut self.scratch.releases {
             let Some(id) = release.voice.sampler().context_id() else {
                 continue;
             };

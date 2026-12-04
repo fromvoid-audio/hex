@@ -52,7 +52,9 @@ impl SessionPlayback {
         {
             return Err(SessionPlaybackError::InvalidCommand);
         }
-        if previous.pending_shared_chase.is_some() || previous.pending_shared_live.is_some() {
+        if previous.route_state.pending_shared_chase.is_some()
+            || previous.route_state.pending_shared_live.is_some()
+        {
             return Err(SessionPlaybackError::MutableInstrumentChase);
         }
         if let Some(old_keyboard) = previous.computer_keyboard.as_ref()
@@ -60,11 +62,13 @@ impl SessionPlayback {
             && self.computer_keyboard.is_some()
         {
             let unchanged = previous
+                .route_state
                 .routes
                 .iter()
                 .position(|route| route.id == old_keyboard.track())
                 .zip(
-                    self.routes
+                    self.route_state
+                        .routes
                         .iter()
                         .position(|route| route.id == old_keyboard.track()),
                 )
@@ -93,7 +97,7 @@ impl SessionPlayback {
             restart,
             Restart::Ordinary | Restart::Baked | Restart::ConfirmedInsert { force: true }
         );
-        let continuous_insert = self.require_continuous_insert && previous.playing;
+        let continuous_insert = self.require_continuous_insert && previous.clocks.playing;
         let main_pass_cut = self
             .native_removal
             .and_then(|pending| pending.main_pass_transition());
@@ -152,7 +156,7 @@ impl SessionPlayback {
         {
             return Err(SessionPlaybackError::RevisionSampleRateMismatch);
         }
-        let fresh = if previous.playing && !previous.foreign_arrangement.is_empty() {
+        let fresh = if previous.clocks.playing && !previous.foreign_arrangement.is_empty() {
             fresh_unconnected_track(
                 self.revision.arrangement().tracks(),
                 previous.revision.arrangement().tracks(),
@@ -168,10 +172,11 @@ impl SessionPlayback {
             .timing()
             .same_map(previous.revision.session().timing());
         let authored_clock_epoch = if same_base_timing {
-            previous.authored_clock_epoch
+            previous.clocks.authored_epoch
         } else {
             previous
-                .authored_clock_epoch
+                .clocks
+                .authored_epoch
                 .checked_add(1)
                 .ok_or(SessionPlaybackError::ArithmeticOverflow)?
         };
@@ -187,7 +192,7 @@ impl SessionPlayback {
         let hosted_cut = match (
             !has_groups,
             continuous_insert,
-            confirmed_insert || (!previous.playing && self.require_continuous_insert),
+            confirmed_insert || (!previous.clocks.playing && self.require_continuous_insert),
         ) {
             (true, _, true) => foreign_arrangement::HeldInstrumentCut::Confirmed,
             (true, true, false) => foreign_arrangement::HeldInstrumentCut::Offer,
@@ -253,10 +258,10 @@ impl SessionPlayback {
             &previous.foreign_arrangement,
             [&self.revision, &previous.revision],
             foreign_arrangement::FrameContext {
-                performance: previous.performance_frame,
-                arrangement: previous.arrangement_frame,
-                loop_pass: previous.arrangement_loop_pass,
-                playing: previous.playing,
+                performance: previous.clocks.performance_frame,
+                arrangement: previous.clocks.arrangement_frame,
+                loop_pass: previous.clocks.arrangement_loop_pass,
+                playing: previous.clocks.playing,
                 chase: false,
                 interactive_onset_floor: previous.interactive_note_onset_floor(),
             },
@@ -271,7 +276,7 @@ impl SessionPlayback {
             foreign_handoff_out,
         )?;
         if self.analytic_continuations.len() != MAX_TRACKS
-            || self.analytic_continuation_scratch.len() != MAX_TRACKS
+            || self.scratch.analytic_continuations.len() != MAX_TRACKS
             || previous.analytic_continuations.len() != MAX_TRACKS
         {
             return Err(SessionPlaybackError::SharedAnalyticContext);
@@ -357,9 +362,9 @@ impl SessionPlayback {
                             .any(|new| new.canonical_track_id() == track.canonical_track_id())
                 });
         if midi_layout_changed
-            && (previous.playing
-                || previous.performance_frame != 0
-                || previous.arrangement_frame != 0)
+            && (previous.clocks.playing
+                || previous.clocks.performance_frame != 0
+                || previous.clocks.arrangement_frame != 0)
         {
             return Err(SessionPlaybackError::Arrangement(
                 MIDI_SOURCE_LAYOUT_CHANGED,

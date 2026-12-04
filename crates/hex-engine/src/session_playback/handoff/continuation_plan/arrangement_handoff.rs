@@ -32,8 +32,9 @@ pub(in crate::session_playback::handoff) fn handoff_arrangement_instrument_chang
         arrangement_cut,
         candidate_loop_end,
     } = candidate;
-    for (old_index, _) in previous.routes.iter().enumerate() {
-        let old_route = effective_midi_route(&previous.revision, &previous.routes, old_index)?;
+    for (old_index, _) in previous.route_state.routes.iter().enumerate() {
+        let old_route =
+            effective_midi_route(&previous.revision, &previous.route_state.routes, old_index)?;
         if faded_instrument_track == Some(old_route.id)
             || !arrangement_instrument_changed
                 .get(old_index)
@@ -61,12 +62,12 @@ pub(in crate::session_playback::handoff) fn handoff_arrangement_instrument_chang
             .tracks()
             .get(new_index)
             .ok_or(SessionPlaybackError::UnknownTrack)?;
-        let cut_frame = previous.arrangement_frame;
+        let cut_frame = previous.clocks.arrangement_frame;
         let new_cut_frame = arrangement_cut;
         let wrap_frame = candidate_loop_end
             .map(|end| {
                 end.checked_sub(new_cut_frame)
-                    .and_then(|remaining| previous.performance_frame.checked_add(remaining))
+                    .and_then(|remaining| previous.clocks.performance_frame.checked_add(remaining))
                     .ok_or(SessionPlaybackError::ArithmeticOverflow)
             })
             .transpose()?;
@@ -137,6 +138,7 @@ pub(in crate::session_playback::handoff) fn handoff_arrangement_instrument_chang
                     .checked_sub(new_cut_frame)
                     .ok_or(SessionPlaybackError::ArithmeticOverflow)?;
                 let candidate_end = previous
+                    .clocks
                     .performance_frame
                     .checked_add(elapsed)
                     .ok_or(SessionPlaybackError::ArithmeticOverflow)?;
@@ -147,7 +149,7 @@ pub(in crate::session_playback::handoff) fn handoff_arrangement_instrument_chang
             }
         }
         if shared_sources::track_has_analytic_source(&previous.revision, old_index) {
-            if previous.playing {
+            if previous.clocks.playing {
                 let mut failure = None;
                 old_track
                     .for_each_active_midi_span(cut_frame, old_floor, |span, sampler| {
@@ -164,7 +166,7 @@ pub(in crate::session_playback::handoff) fn handoff_arrangement_instrument_chang
                         }
                         let voice_result =
                             if source_powered_off(previous, powered_off_receivers, old_index)
-                                || (arrangement_cut == previous.arrangement_frame
+                                || (arrangement_cut == previous.clocks.arrangement_frame
                                     && shared_sources::track_has_analytic_source(
                                         revision, new_index,
                                     ))
@@ -175,7 +177,7 @@ pub(in crate::session_playback::handoff) fn handoff_arrangement_instrument_chang
                                     span.end,
                                     sampler.detach(&previous.analytic_continuations),
                                     cut_frame,
-                                    previous.performance_frame,
+                                    previous.clocks.performance_frame,
                                 )
                             } else {
                                 MidiReleaseVoice::from_finite_span(
@@ -184,7 +186,7 @@ pub(in crate::session_playback::handoff) fn handoff_arrangement_instrument_chang
                                     span.end,
                                     sampler.detach(&previous.analytic_continuations),
                                     cut_frame,
-                                    previous.performance_frame,
+                                    previous.clocks.performance_frame,
                                 )
                             };
                         let voice = match voice_result {
@@ -221,7 +223,8 @@ pub(in crate::session_playback::handoff) fn handoff_arrangement_instrument_chang
                                 failure = Some(SessionPlaybackError::ArithmeticOverflow);
                                 return;
                             };
-                            let Some(end_frame) = previous.performance_frame.checked_add(elapsed)
+                            let Some(end_frame) =
+                                previous.clocks.performance_frame.checked_add(elapsed)
                             else {
                                 failure = Some(SessionPlaybackError::ArithmeticOverflow);
                                 return;
@@ -256,7 +259,7 @@ pub(in crate::session_playback::handoff) fn handoff_arrangement_instrument_chang
                                 order: 0,
                                 mix: gain_recording::effective_mix(
                                     old_track,
-                                    previous.arrangement_frame,
+                                    previous.clocks.arrangement_frame,
                                     previous.revision.gain_recording_track(),
                                     previous.live_gain.audible(),
                                 ),
@@ -265,8 +268,8 @@ pub(in crate::session_playback::handoff) fn handoff_arrangement_instrument_chang
                                     old_index,
                                     old_route.owner,
                                     span.clip,
-                                    previous.arrangement_frame,
-                                    previous.performance_frame,
+                                    previous.clocks.arrangement_frame,
+                                    previous.clocks.performance_frame,
                                 ) {
                                     Ok((gain, _)) => gain,
                                     Err(error) => {
@@ -342,7 +345,8 @@ pub(in crate::session_playback::handoff) fn handoff_arrangement_instrument_chang
                 .flatten()
                 .copied()
             {
-                if start >= new_cut_frame || (!previous.playing && gate_end > new_cut_frame) {
+                if start >= new_cut_frame || (!previous.clocks.playing && gate_end > new_cut_frame)
+                {
                     continue;
                 }
                 let candidate_end =
@@ -352,6 +356,7 @@ pub(in crate::session_playback::handoff) fn handoff_arrangement_instrument_chang
                     .ok_or(SessionPlaybackError::ArithmeticOverflow)?;
                 let until_frame = until_wrap(
                     previous
+                        .clocks
                         .performance_frame
                         .checked_add(elapsed)
                         .ok_or(SessionPlaybackError::ArithmeticOverflow)?,
@@ -385,6 +390,7 @@ pub(in crate::session_playback::handoff) fn handoff_arrangement_instrument_chang
                     let end =
                         candidate_loop_end.map_or(span.end, |loop_end| span.end.min(loop_end));
                     let until_frame = match previous
+                        .clocks
                         .performance_frame
                         .checked_add(end.saturating_sub(new_cut_frame))
                     {

@@ -148,8 +148,8 @@ fn metered_resident_return_matches_scalar_pcm_and_meters_through_launch_and_loop
             actual.set_device_metering(true);
             reference.set_device_metering(true);
             if !stationary {
-                actual.track_faders[0].retarget([0.0; 2], 48_000);
-                reference.track_faders[0].retarget([0.0; 2], 48_000);
+                actual.route_state.track_faders[0].retarget([0.0; 2], 48_000);
+                reference.route_state.track_faders[0].retarget([0.0; 2], 48_000);
             }
             if session {
                 for runtime in [&mut actual, &mut reference] {
@@ -187,7 +187,7 @@ fn metered_resident_return_matches_scalar_pcm_and_meters_through_launch_and_loop
                     actual.render(chunk).unwrap();
                 }
                 if index == 0 && partition == 256 {
-                    let used_window = actual.return_scratch[0][16] != [0.0; 2];
+                    let used_window = actual.scratch.returns[0][16] != [0.0; 2];
                     assert_eq!(
                         used_window, !graph_feed,
                         "batched compensated routing eligibility"
@@ -419,7 +419,7 @@ fn session_independent_alignment_matches_scalar_audio_and_visible_meters() {
         let b_obs = crate::PreparedPlaybackObservation::prepare_on_control(&b).unwrap();
         let mut actual = SessionPlayback::new(a).unwrap();
         let mut scalar = SessionPlayback::new(b).unwrap();
-        scalar.resident_source_scratch.clear();
+        scalar.scratch.resident_sources.clear();
         for runtime in [&mut actual, &mut scalar] {
             runtime.set_device_metering(true);
             runtime
@@ -490,12 +490,12 @@ fn session_independent_alignment_matches_scalar_audio_and_visible_meters() {
             assert_eq!(output, expected, "partition={partition} block={block}");
             if partition == 256 && block == 1 {
                 assert_ne!(
-                    actual.resident_source_scratch[2][255],
+                    actual.scratch.resident_sources[2][255],
                     [0.4, -0.2],
                     "eligible track must advance through its aligned window"
                 );
                 assert_ne!(
-                    actual.resident_source_scratch[1][255],
+                    actual.scratch.resident_sources[1][255],
                     [0.4, -0.2],
                     "metered device chain advances through block compensated routing with matching meters"
                 );

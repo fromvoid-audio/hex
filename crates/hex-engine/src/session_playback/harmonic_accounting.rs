@@ -219,10 +219,13 @@ fn admitted_inventory_accounting_includes_detached_mutable_tail_ledgers() {
     old.render(&mut [[0.0; 2]; 96]).unwrap();
     let mut candidate = SessionPlayback::new(inventory(64, false, 100)).unwrap();
     candidate.try_inherit_state_from(&mut old).unwrap();
-    let tails = candidate.tail_mutable_instruments.iter().flatten().count();
-    assert_eq!(candidate.releases.capacity(), SESSION_RELEASE_CAPACITY);
+    let tails = candidate.tails.mutable_instruments.iter().flatten().count();
     assert_eq!(
-        candidate.release_scratch.capacity(),
+        candidate.route_state.releases.capacity(),
+        SESSION_RELEASE_CAPACITY
+    );
+    assert_eq!(
+        candidate.scratch.releases.capacity(),
         SESSION_RELEASE_CAPACITY
     );
     let existing = candidate.accounted_runtime_storage_bytes().unwrap();
@@ -246,20 +249,24 @@ fn admitted_inventory_accounting_charges_retained_memoryless_suffixes() {
     old.render(&mut [[0.0; 2]; 96]).unwrap();
     let mut candidate = SessionPlayback::new(inventory_with_eq(64, false, 100, true)).unwrap();
     candidate.try_inherit_state_from(&mut old).unwrap();
-    let tails = candidate.tail_groups.iter().flatten().count();
+    let tails = candidate.tails.groups.iter().flatten().count();
     let suffixes: usize = candidate
-        .tail_groups
+        .tails
+        .groups
         .iter()
         .enumerate()
         .filter_map(|(slot, chain)| {
             chain
                 .as_ref()
-                .map(|chain| chain.len() - candidate.tail_suffix_starts[slot])
+                .map(|chain| chain.len() - candidate.tails.suffix_starts[slot])
         })
         .sum();
-    assert_eq!(candidate.releases.capacity(), SESSION_RELEASE_CAPACITY);
     assert_eq!(
-        candidate.release_scratch.capacity(),
+        candidate.route_state.releases.capacity(),
+        SESSION_RELEASE_CAPACITY
+    );
+    assert_eq!(
+        candidate.scratch.releases.capacity(),
         SESSION_RELEASE_CAPACITY
     );
     let existing = candidate.accounted_runtime_storage_bytes().unwrap();

@@ -156,15 +156,20 @@ impl SessionPlayback {
             mut routed_sends,
         } = routing;
         let track_count = self.revision.arrangement().tracks().len();
-        if self.detached_tail_group_limit == 0
+        if self.tails.group_limit == 0
             && self
-                .release_scratch
+                .scratch
+                .releases
                 .last()
                 .is_none_or(|release| release.location.track_index() < track_count)
         {
             return Ok(());
         }
-        let timing = timing_view_for(self.revision.session(), self.periodic_tempo(), self.anchor);
+        let timing = timing_view_for(
+            self.revision.session(),
+            self.periodic_tempo(),
+            self.clocks.anchor,
+        );
         let table = self.revision.session().sine_table().as_ref();
         let graph = routed
             .as_ref()
@@ -174,11 +179,13 @@ impl SessionPlayback {
         let mut rendered_mutable_tails = [false; SESSION_TAIL_GROUP_CAPACITY];
         let mut rendered_tail_suffixes = [false; SESSION_TAIL_GROUP_CAPACITY];
         let mut tail_cursor = self
-            .release_scratch
+            .scratch
+            .releases
             .partition_point(|entry| entry.location.track_index() < track_count);
-        while tail_cursor < self.release_scratch.len() {
+        while tail_cursor < self.scratch.releases.len() {
             let release = self
-                .release_scratch
+                .scratch
+                .releases
                 .get(tail_cursor)
                 .ok_or(SessionPlaybackError::ReleaseBankFull)?;
             let Some(group) = release.location.tail_group() else {
@@ -191,7 +198,7 @@ impl SessionPlayback {
                         &self.retained_contexts,
                         &self.analytic_continuations,
                         performance_frame,
-                        self.playing,
+                        self.clocks.playing,
                         &mut captured[..output.len()],
                         None,
                     )?;
@@ -210,7 +217,7 @@ impl SessionPlayback {
                         &self.retained_contexts,
                         &self.analytic_continuations,
                         performance_frame,
-                        self.playing,
+                        self.clocks.playing,
                         output,
                         capture
                             .as_ref()
@@ -232,7 +239,8 @@ impl SessionPlayback {
             };
             let group_start = tail_cursor;
             while self
-                .release_scratch
+                .scratch
+                .releases
                 .get(tail_cursor)
                 .is_some_and(|entry| entry.location.tail_group() == Some(group))
             {
@@ -240,25 +248,27 @@ impl SessionPlayback {
             }
             let group_index = usize::from(group);
             let chain = self
-                .tail_groups
+                .tails
+                .groups
                 .get_mut(group_index)
                 .and_then(Option::as_mut)
                 .ok_or(SessionPlaybackError::DeviceRuntime)?;
             let mut tail_buffer = [[0.0; 2]; 256];
             let tail_output = &mut tail_buffer[..output.len()];
-            for release in &self.release_scratch[group_start..tail_cursor] {
+            for release in &self.scratch.releases[group_start..tail_cursor] {
                 render_release_raw(
                     release,
                     self.revision.arrangement().shared_contexts(),
                     &self.retained_contexts,
                     &self.analytic_continuations,
                     performance_frame,
-                    self.playing,
+                    self.clocks.playing,
                     tail_output,
                 )?;
             }
             if let Some(tail) = self
-                .tail_mutable_instruments
+                .tails
+                .mutable_instruments
                 .get_mut(group_index)
                 .and_then(Option::as_mut)
             {
@@ -274,13 +284,14 @@ impl SessionPlayback {
                         performance_frame,
                         tail_output,
                         &timing,
-                        self.playing,
+                        self.clocks.playing,
                     )?;
                 }
             }
             if !chain.is_empty() {
                 let suffix_start = self
-                    .tail_suffix_starts
+                    .tails
+                    .suffix_starts
                     .get(group_index)
                     .copied()
                     .ok_or(SessionPlaybackError::DeviceRuntime)?;
@@ -297,7 +308,8 @@ impl SessionPlayback {
                     .map_err(|_| SessionPlaybackError::DeviceRuntime)?;
                 let active = !chain.speculative_range_is_quiescent(suffix_start..effect_count);
                 *self
-                    .tail_output_scratch
+                    .tails
+                    .output_scratch
                     .get_mut(group_index)
                     .ok_or(SessionPlaybackError::DeviceRuntime)? = active;
             }
@@ -305,7 +317,8 @@ impl SessionPlayback {
                 .get_mut(group_index)
                 .ok_or(SessionPlaybackError::DeviceRuntime)? = true;
             if let Some(matrix) = self
-                .tail_suffix_matrices
+                .tails
+                .suffix_matrices
                 .get(group_index)
                 .copied()
                 .flatten()
@@ -313,22 +326,23 @@ impl SessionPlayback {
                 matrix.apply_block(tail_output);
             }
             let mix = self
-                .tail_mixes
+                .tails
+                .mixes
                 .get(group_index)
                 .copied()
                 .ok_or(SessionPlaybackError::DeviceRuntime)?;
-            if let Some(tail) = self.tail_mutable_instruments[group_index].as_ref() {
+            if let Some(tail) = self.tails.mutable_instruments[group_index].as_ref() {
                 add_detached_source_sends(
                     &tail.sends,
                     self.revision.arrangement().return_buses(),
-                    &mut self.return_scratch,
+                    &mut self.scratch.returns,
                     mix,
                     tail_output,
                 )?;
             }
             emit_detached_tail(
                 graph,
-                self.tail_track_ids[group_index],
+                self.tails.track_ids[group_index],
                 mix,
                 tail_output,
                 output,
@@ -336,10 +350,10 @@ impl SessionPlayback {
                 capture,
                 &mut routed,
                 &mut routed_sends,
-                self.tail_route_sends[group_index],
+                self.tails.route_sends[group_index],
             )?;
         }
-        for group_index in 0..self.detached_tail_group_limit {
+        for group_index in 0..self.tails.group_limit {
             if rendered_mutable_tails
                 .get(group_index)
                 .copied()
@@ -348,7 +362,8 @@ impl SessionPlayback {
                 continue;
             }
             let Some(tail) = self
-                .tail_mutable_instruments
+                .tails
+                .mutable_instruments
                 .get_mut(group_index)
                 .and_then(Option::as_mut)
             else {
@@ -366,16 +381,18 @@ impl SessionPlayback {
                 performance_frame,
                 tail_output,
                 &timing,
-                self.playing,
+                self.clocks.playing,
             )?;
             let chain = self
-                .tail_groups
+                .tails
+                .groups
                 .get_mut(group_index)
                 .and_then(Option::as_mut)
                 .ok_or(SessionPlaybackError::DeviceRuntime)?;
             if !chain.is_empty() {
                 let suffix_start = self
-                    .tail_suffix_starts
+                    .tails
+                    .suffix_starts
                     .get(group_index)
                     .copied()
                     .ok_or(SessionPlaybackError::DeviceRuntime)?;
@@ -392,7 +409,8 @@ impl SessionPlayback {
                     .map_err(|_| SessionPlaybackError::DeviceRuntime)?;
                 let active = !chain.speculative_range_is_quiescent(suffix_start..effect_count);
                 *self
-                    .tail_output_scratch
+                    .tails
+                    .output_scratch
                     .get_mut(group_index)
                     .ok_or(SessionPlaybackError::DeviceRuntime)? = active;
                 *rendered_tail_suffixes
@@ -400,7 +418,8 @@ impl SessionPlayback {
                     .ok_or(SessionPlaybackError::DeviceRuntime)? = true;
             }
             if let Some(matrix) = self
-                .tail_suffix_matrices
+                .tails
+                .suffix_matrices
                 .get(group_index)
                 .copied()
                 .flatten()
@@ -408,20 +427,21 @@ impl SessionPlayback {
                 matrix.apply_block(tail_output);
             }
             let mix = self
-                .tail_mixes
+                .tails
+                .mixes
                 .get(group_index)
                 .copied()
                 .ok_or(SessionPlaybackError::DeviceRuntime)?;
             add_detached_source_sends(
                 &tail.sends,
                 self.revision.arrangement().return_buses(),
-                &mut self.return_scratch,
+                &mut self.scratch.returns,
                 mix,
                 tail_output,
             )?;
             emit_detached_tail(
                 graph,
-                self.tail_track_ids[group_index],
+                self.tails.track_ids[group_index],
                 mix,
                 tail_output,
                 output,
@@ -429,19 +449,20 @@ impl SessionPlayback {
                 capture,
                 &mut routed,
                 &mut routed_sends,
-                self.tail_route_sends[group_index],
+                self.tails.route_sends[group_index],
             )?;
         }
         // Once an old source has stopped, its committed effect history still
         // owns output. Advance that suffix exactly once per render chunk using
         // real zero input, then keep its captured matrix and mix in the path.
-        for group_index in 0..self.detached_tail_group_limit {
+        for group_index in 0..self.tails.group_limit {
             if rendered_tail_suffixes
                 .get(group_index)
                 .copied()
                 .unwrap_or(true)
                 || !self
-                    .tail_output_scratch
+                    .tails
+                    .output_scratch
                     .get(group_index)
                     .copied()
                     .unwrap_or(false)
@@ -449,12 +470,14 @@ impl SessionPlayback {
                 continue;
             }
             let chain = self
-                .tail_groups
+                .tails
+                .groups
                 .get_mut(group_index)
                 .and_then(Option::as_mut)
                 .ok_or(SessionPlaybackError::DeviceRuntime)?;
             let suffix_start = self
-                .tail_suffix_starts
+                .tails
+                .suffix_starts
                 .get(group_index)
                 .copied()
                 .ok_or(SessionPlaybackError::DeviceRuntime)?;
@@ -476,11 +499,13 @@ impl SessionPlayback {
                 .map_err(|_| SessionPlaybackError::DeviceRuntime)?;
             let active = !chain.speculative_range_is_quiescent(suffix_start..effect_count);
             *self
-                .tail_output_scratch
+                .tails
+                .output_scratch
                 .get_mut(group_index)
                 .ok_or(SessionPlaybackError::DeviceRuntime)? = active;
             if let Some(matrix) = self
-                .tail_suffix_matrices
+                .tails
+                .suffix_matrices
                 .get(group_index)
                 .copied()
                 .flatten()
@@ -488,13 +513,14 @@ impl SessionPlayback {
                 matrix.apply_block(tail_output);
             }
             let mix = self
-                .tail_mixes
+                .tails
+                .mixes
                 .get(group_index)
                 .copied()
                 .ok_or(SessionPlaybackError::DeviceRuntime)?;
             emit_detached_tail(
                 graph,
-                self.tail_track_ids[group_index],
+                self.tails.track_ids[group_index],
                 mix,
                 tail_output,
                 output,
@@ -502,7 +528,7 @@ impl SessionPlayback {
                 capture,
                 &mut routed,
                 &mut routed_sends,
-                self.tail_route_sends[group_index],
+                self.tails.route_sends[group_index],
             )?;
         }
         Ok(())

@@ -127,7 +127,7 @@ fn staged_hosted_reorder_fades_only_its_track_and_switches_to_the_fresh_binding(
         ..request
     }));
     assert!(after.advance_native_removal_from(&mut before).is_err());
-    assert!(!before.track_faders[0].active());
+    assert!(!before.route_state.track_faders[0].active());
     after.hosted_move = Some(HostedMoveRequest::Reorder(request));
     assert_eq!(
         after.advance_native_removal_from(&mut before),
@@ -137,11 +137,11 @@ fn staged_hosted_reorder_fades_only_its_track_and_switches_to_the_fresh_binding(
     assert!(after.try_inherit_state_live_from(&mut before).is_err());
     assert_eq!(before.performance_frame(), before_fade);
     verify_bed(&mut before, previous_binding, &mut block[..31]);
-    assert!(before.track_faders[0].active());
-    assert!(!before.track_faders[1].active());
+    assert!(before.route_state.track_faders[0].active());
+    assert!(!before.route_state.track_faders[1].active());
     after.cancel_native_removal_from(&mut before);
     verify_bed(&mut before, previous_binding, &mut block);
-    assert!(!before.track_faders[0].active());
+    assert!(!before.route_state.track_faders[0].active());
     assert_eq!(
         after.advance_native_removal_from(&mut before),
         Ok(NativeRemovalProgress::Fading)
@@ -154,8 +154,8 @@ fn staged_hosted_reorder_fades_only_its_track_and_switches_to_the_fresh_binding(
     let cut = before.performance_frame();
     after.try_inherit_state_live_from(&mut before).unwrap();
     assert_eq!(after.performance_frame(), cut);
-    assert!(after.track_faders[0].active());
-    assert!(!after.track_faders[1].active());
+    assert!(after.route_state.track_faders[0].active());
+    assert!(!after.route_state.track_faders[1].active());
     verify_bed(&mut after, binding, &mut block);
 }
 

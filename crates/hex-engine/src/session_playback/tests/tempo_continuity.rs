@@ -91,12 +91,12 @@ fn remapped_cursor_past_an_unretimed_loop_end_wraps_inside_the_loop() {
     .unwrap();
     old.apply(SessionPlaybackCommand::Play).unwrap();
     render_frames(&mut old, 64, 4_500);
-    let pass = old.arrangement_loop_pass;
+    let pass = old.clocks.arrangement_loop_pass;
     let mut next =
         SessionPlayback::new(revision(&arrangement_at(60_000_000, region), table)).unwrap();
     next.try_inherit_state_from(&mut old).unwrap();
     assert_eq!(next.arrangement_frame(), 9_000 - 4_800);
-    assert_eq!(next.arrangement_loop_pass, pass + 1);
+    assert_eq!(next.clocks.arrangement_loop_pass, pass + 1);
     assert!(next.active_loop_region().is_some());
 }
 
@@ -110,17 +110,17 @@ fn held_note_across_a_remapped_cut_is_released_once_without_a_new_onset() {
     .unwrap();
     old.apply(SessionPlaybackCommand::Play).unwrap();
     render_frames(&mut old, 64, 3_001);
-    assert!(old.releases.is_empty());
+    assert!(old.route_state.releases.is_empty());
     let mut next =
         SessionPlayback::new(revision(&arrangement_at(60_000_000, None), table)).unwrap();
     next.try_inherit_state_from(&mut old).unwrap();
     // The note held over beats 0..8 is released at the cut exactly once,
     // and its remapped occurrence is suppressed rather than chased.
-    assert_eq!(next.releases.len(), 1);
-    let release_end = next.releases[0].end_frame();
+    assert_eq!(next.route_state.releases.len(), 1);
+    let release_end = next.route_state.releases[0].end_frame();
     assert!(release_end > next.performance_frame());
-    assert_eq!(next.suppressions.len(), 1);
-    assert!(next.suppressions[0].until_frame > release_end);
+    assert_eq!(next.route_state.suppressions.len(), 1);
+    assert!(next.route_state.suppressions[0].until_frame > release_end);
     let mut tail = vec![[0.0; 2]; (release_end - next.performance_frame()) as usize];
     next.render(&mut tail).unwrap();
     assert!(tail.iter().any(|frame| *frame != [0.0; 2]));
@@ -147,8 +147,8 @@ fn remapped_suppression_ends_at_the_loop_wrap_so_the_next_pass_sounds() {
     next.try_inherit_state_from(&mut old).unwrap();
     assert_eq!(next.arrangement_frame(), 6_002);
     let wrap = next.performance_frame() + (48_000 - 6_002);
-    assert_eq!(next.suppressions.len(), 1);
-    assert_eq!(next.suppressions[0].until_frame, wrap);
+    assert_eq!(next.route_state.suppressions.len(), 1);
+    assert_eq!(next.route_state.suppressions[0].until_frame, wrap);
     // The next loop pass starts the note again.
     render_frames(&mut next, 512, (48_000 - 6_002) as usize);
     let mut pass = [[0.0; 2]; 256];
@@ -220,8 +220,8 @@ fn remapped_release_follows_only_the_candidate_loop_when_one_side_loops() {
         .unwrap();
         next.try_inherit_state_from(&mut old).unwrap();
         assert_eq!(next.arrangement_frame(), 4_790, "block={block}");
-        assert_eq!(next.releases.len(), 1, "block={block}");
-        let tail = next.releases[0].end_frame() - next.performance_frame();
+        assert_eq!(next.route_state.releases.len(), 1, "block={block}");
+        let tail = next.route_state.releases[0].end_frame() - next.performance_frame();
         (next, tail)
     };
     for block in [1, 64, 512] {
@@ -572,8 +572,13 @@ fn tempo_remap_after_instrument_changes_does_not_duplicate_old_note() {
     next.try_inherit_state_from(&mut middle).unwrap();
     assert_eq!(next.arrangement_frame(), 256);
     let wrap = next.performance_frame() + (24_000 - 256);
-    assert!(!next.suppressions.is_empty());
-    assert!(next.suppressions.iter().all(|s| s.until_frame <= wrap));
+    assert!(!next.route_state.suppressions.is_empty());
+    assert!(
+        next.route_state
+            .suppressions
+            .iter()
+            .all(|s| s.until_frame <= wrap)
+    );
     let mut output = [[0.0; 2]; 64];
     next.render(&mut output).unwrap();
     assert_eq!(output[..8], [[0.2; 2]; 8]);
@@ -617,6 +622,7 @@ fn tempo_remap_preserves_session_tail_after_return_to_arrangement() {
             .unwrap();
         assert!(
             playback
+                .route_state
                 .releases
                 .iter()
                 .any(|entry| entry.timeline == ReleaseTimeline::Session)
@@ -638,7 +644,8 @@ fn tempo_remap_preserves_session_tail_after_return_to_arrangement() {
     .unwrap();
     next.try_inherit_state_from(&mut previous).unwrap();
     assert!(
-        next.releases
+        next.route_state
+            .releases
             .iter()
             .any(|entry| entry.timeline == ReleaseTimeline::Session)
     );

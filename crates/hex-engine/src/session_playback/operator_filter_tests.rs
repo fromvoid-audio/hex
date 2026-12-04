@@ -176,7 +176,7 @@ fn operator_filter_imports_sounding_analytic_notes_without_retrigger_or_duplicat
                     .len(),
                 1
             );
-            assert!(target.releases.is_empty());
+            assert!(target.route_state.releases.is_empty());
             let mut a = [[0.0; 2]; 1];
             let mut b = a;
             target.render(&mut a).unwrap();
@@ -316,7 +316,7 @@ fn operator_filter_imports_released_analytic_voice_with_original_gate_and_finite
         render_checkpoint_prefix(&mut next, 1),
         render_checkpoint_prefix(&mut reference, 1)
     );
-    assert!(next.releases.is_empty());
+    assert!(next.route_state.releases.is_empty());
     let release = next.mutable_instruments[0]
         .as_ref()
         .unwrap()

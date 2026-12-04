@@ -40,19 +40,19 @@ fn ordinary_fresh_mutable_install_suppresses_precut_gates_with_atomic_capacity_r
         old.render(&mut [[0.0; 2]; 64]).unwrap();
         let old_owner = old.owner(track);
         let mut candidate = ordinary_mutable_playback(&enabled, &registry);
-        candidate.release_capacity = 0;
+        candidate.route_state.release_capacity = 0;
         assert_eq!(
             candidate.try_inherit_state_from(&mut old),
             Err(SessionPlaybackError::ReleaseBankFull)
         );
         assert_eq!(old.performance_frame(), 64);
         assert_eq!(old.owner(track), old_owner);
-        assert!(old.suppressions.is_empty());
+        assert!(old.route_state.suppressions.is_empty());
         assert_eq!(candidate.performance_frame(), 0);
-        assert!(candidate.suppressions.is_empty());
-        candidate.release_capacity = SESSION_RELEASE_CAPACITY;
+        assert!(candidate.route_state.suppressions.is_empty());
+        candidate.route_state.release_capacity = SESSION_RELEASE_CAPACITY;
         candidate.try_inherit_state_from(&mut old).unwrap();
-        assert_eq!(candidate.suppressions.len(), 1);
+        assert_eq!(candidate.route_state.suppressions.len(), 1);
         let mut silent = [[1.0; 2]; 64];
         candidate.render(&mut silent).unwrap();
         assert_eq!(silent, [[0.0; 2]; 64]);
@@ -592,7 +592,8 @@ pub(super) fn unchanged_mutable_arrangement_and_session_owners_keep_history_acro
             candidate.try_inherit_state_from(&mut playback).unwrap();
             assert!(
                 playback
-                    .tail_mutable_instruments
+                    .tails
+                    .mutable_instruments
                     .iter()
                     .all(Option::is_none)
             );
@@ -764,8 +765,9 @@ fn unchanged_mutable_session_route_carries_across_another_route_source_edit() {
     ))
     .unwrap();
     candidate.try_inherit_state_from(&mut previous).unwrap();
-    assert!(candidate.historical_floor.is_some());
+    assert!(candidate.clocks.historical_floor.is_some());
     let second_index = candidate
+        .route_state
         .routes
         .iter()
         .position(|route| route.id == second_track)
@@ -777,7 +779,8 @@ fn unchanged_mutable_session_route_carries_across_another_route_source_edit() {
     );
     assert!(
         candidate
-            .tail_mutable_instruments
+            .tails
+            .mutable_instruments
             .iter()
             .all(Option::is_none)
     );
@@ -902,10 +905,11 @@ fn mutable_arrangement_continuity_uses_track_ids_after_an_earlier_track_is_remov
     retained_oracle.render(&mut oracle_prefix).unwrap();
     let mut candidate = SessionPlayback::new(candidate_revision).unwrap();
     candidate.try_inherit_state_from(&mut playback).unwrap();
-    assert_eq!(candidate.routes[0].id, retained_track);
+    assert_eq!(candidate.route_state.routes[0].id, retained_track);
     assert!(
         candidate
-            .tail_mutable_instruments
+            .tails
+            .mutable_instruments
             .iter()
             .any(Option::is_some)
     );
@@ -979,7 +983,8 @@ fn mutable_arrangement_source_change_does_not_take_the_exact_continuity_path() {
     assert_eq!(playback.performance_frame(), frame_before_handoff);
     assert!(
         playback
-            .tail_mutable_instruments
+            .tails
+            .mutable_instruments
             .iter()
             .all(Option::is_none)
     );
@@ -1342,8 +1347,8 @@ pub(super) fn mutable_prefix_refusal_rolls_back_audio_transport_and_occurrence_l
     let project = with_test_instrument(&project(0.5, 0, 8 << 32), id, 0);
     let prepared = revision_with_instrument_registry(&project, Arc::clone(&table), &registry);
     let mut playback = SessionPlayback::new(Arc::clone(&prepared)).unwrap();
-    let track = playback.routes[0].id;
-    playback.routes[0].pending = Some(PendingRoute {
+    let track = playback.route_state.routes[0].id;
+    playback.route_state.routes[0].pending = Some(PendingRoute {
         note_chase: crate::NoteChase::On,
         frame: 8,
         beat: BeatTime::ZERO,
@@ -1364,7 +1369,7 @@ pub(super) fn mutable_prefix_refusal_rolls_back_audio_transport_and_occurrence_l
         playback.owner(track),
         Some(SessionPlaybackOwner::Arrangement)
     );
-    assert!(playback.routes[0].pending.is_some());
+    assert!(playback.route_state.routes[0].pending.is_some());
     assert!(
         playback.mutable_instruments[0]
             .as_ref()
@@ -2082,7 +2087,8 @@ pub(super) fn mutable_revision_handoff_keeps_old_gate_and_suffix_until_tail_quie
     // Empty authoring does not replace the retained source or its live history.
     assert!(
         candidate
-            .tail_mutable_instruments
+            .tails
+            .mutable_instruments
             .iter()
             .all(Option::is_none)
     );
@@ -2103,7 +2109,8 @@ pub(super) fn mutable_revision_handoff_keeps_old_gate_and_suffix_until_tail_quie
     assert_eq!(actual_tail, expected_tail);
     assert!(
         candidate
-            .tail_mutable_instruments
+            .tails
+            .mutable_instruments
             .iter()
             .all(Option::is_none)
     );

@@ -118,18 +118,18 @@ fn ordinary_restored_or_added_authored_notes_suppress_past_and_admit_future_atom
             warm(&mut old, selected_session);
             let owner = old.owner(full.tracks()[0].id());
             let mut next = ordinary_mutable_playback(&full, registry);
-            next.release_capacity = 0;
+            next.route_state.release_capacity = 0;
             assert_eq!(
                 next.try_inherit_state_from(&mut old),
                 Err(SessionPlaybackError::ReleaseBankFull)
             );
             assert_eq!(old.performance_frame(), 64);
             assert_eq!(old.owner(full.tracks()[0].id()), owner);
-            assert!(old.suppressions.is_empty());
-            assert!(next.suppressions.is_empty());
-            next.release_capacity = SESSION_RELEASE_CAPACITY;
+            assert!(old.route_state.suppressions.is_empty());
+            assert!(next.route_state.suppressions.is_empty());
+            next.route_state.release_capacity = SESSION_RELEASE_CAPACITY;
             next.try_inherit_state_from(&mut old).unwrap();
-            assert_eq!(next.suppressions.len(), 1);
+            assert_eq!(next.route_state.suppressions.len(), 1);
             let mut silent = [[1.0; 2]; 64];
             next.render(&mut silent).unwrap();
             assert_eq!(silent, [[0.0; 2]; 64]);
@@ -163,7 +163,7 @@ fn ordinary_restored_or_added_authored_notes_suppress_past_and_admit_future_atom
         warm(&mut old, false);
         let mut restored = ordinary_mutable_playback(&full, registry);
         restored.try_inherit_state_from(&mut old).unwrap();
-        assert_eq!(restored.suppressions.len(), 1);
+        assert_eq!(restored.route_state.suppressions.len(), 1);
 
         // Suppression belongs to one occurrence, not later Session iterations or transport passes.
         for transport_loop in [false, true] {
@@ -214,7 +214,7 @@ fn newly_enabled_notes_do_not_chase_missing_mutable_history() {
             warm(&mut old, selected_session);
             let mut next = ordinary_mutable_playback(&full, registry);
             next.try_inherit_state_from(&mut old).unwrap();
-            assert_eq!(next.suppressions.len(), 1);
+            assert_eq!(next.route_state.suppressions.len(), 1);
             let mut output = [[1.0; 2]; 64];
             next.render(&mut output).unwrap();
             assert_eq!(output, [[0.0; 2]; 64]);
@@ -299,7 +299,7 @@ fn ordinary_existing_authored_identity_marker_or_owner_changes_remain_strict() {
                 );
                 assert_eq!(old.performance_frame(), 64);
                 assert_eq!(next.performance_frame(), 0);
-                assert!(next.suppressions.is_empty());
+                assert!(next.route_state.suppressions.is_empty());
             }
         }
         // Moving a globally existing clip to an already existing different track is not new.
@@ -413,7 +413,7 @@ fn section_duplicate_undo_restores_prefix_without_chasing_a_past_gate() {
                     Err(SessionPlaybackError::MutableInstrumentChase)
                 );
                 let mut restored = ordinary_mutable_playback(editor.project(), registry);
-                restored.release_capacity = 0;
+                restored.route_state.release_capacity = 0;
                 assert_eq!(
                     restored.try_inherit_state_from(&mut shortened),
                     Err(SessionPlaybackError::ReleaseBankFull)
@@ -423,8 +423,8 @@ fn section_duplicate_undo_restores_prefix_without_chasing_a_past_gate() {
                     clock
                 );
                 assert_eq!(restored.performance_frame(), 0);
-                assert!(restored.suppressions.is_empty());
-                restored.release_capacity = SESSION_RELEASE_CAPACITY;
+                assert!(restored.route_state.suppressions.is_empty());
+                restored.route_state.release_capacity = SESSION_RELEASE_CAPACITY;
                 restored.try_inherit_state_from(&mut shortened).unwrap();
                 let mut output = [[0.0; 2]; 64];
                 restored.render(&mut output).unwrap();
@@ -447,7 +447,8 @@ fn section_duplicate_undo_restores_prefix_without_chasing_a_past_gate() {
                     );
                     assert!(
                         restored
-                            .tail_mutable_instruments
+                            .tails
+                            .mutable_instruments
                             .iter()
                             .flatten()
                             .all(|tail| tail.runtime.proofs().all(ended)),

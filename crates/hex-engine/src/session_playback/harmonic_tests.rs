@@ -319,7 +319,7 @@ fn routed_session_owner_imports_held_and_releasing_notes_through_first_paint_and
     old.render(&mut old_pcm).unwrap();
     old_reference.render(&mut [[0.0; 2]; 512]).unwrap();
     analytic_oracle.render(&mut [[0.0; 2]; 512]).unwrap();
-    assert!(old.arrangement_loop_pass > 0);
+    assert!(old.clocks.arrangement_loop_pass > 0);
     assert!(old_pcm.iter().flatten().any(|sample| sample.abs() > 0.01));
 
     let custom = edit_track(

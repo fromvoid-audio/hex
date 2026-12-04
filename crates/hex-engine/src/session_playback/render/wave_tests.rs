@@ -181,15 +181,17 @@ fn flat_wave_reclaims_all_chains_and_finishes_wave_when_inline_track_fails() {
     let result = playback.render_internal_borrowed::<dyn MediaPages>(
         &mut failed_buf,
         None,
-        Some(&mut observer),
-        Some(&mut capture),
-        &mut hex_lattice::RefuseForeign,
+        super::dispatch::RenderHost {
+            observer: Some(&mut observer),
+            capture: Some(&mut capture),
+            foreign: &mut hex_lattice::RefuseForeign,
+            wave: Some(&mut exec),
+        },
         RenderBlockInputs {
             sources: None,
             live_audio: None,
             pending_monitor_pcm: false,
         },
-        Some(&mut exec),
     );
 
     assert_eq!(result, Err(SessionPlaybackError::DeviceRuntime));
@@ -283,15 +285,17 @@ fn compensated_wave_reclaims_all_chains_and_finishes_wave_when_inline_track_fail
     let result = playback.render_internal_borrowed::<dyn MediaPages>(
         &mut failed_buf,
         None,
-        Some(&mut observer),
-        Some(&mut capture),
-        &mut hex_lattice::RefuseForeign,
+        super::dispatch::RenderHost {
+            observer: Some(&mut observer),
+            capture: Some(&mut capture),
+            foreign: &mut hex_lattice::RefuseForeign,
+            wave: Some(&mut exec),
+        },
         RenderBlockInputs {
             sources: None,
             live_audio: None,
             pending_monitor_pcm: false,
         },
-        Some(&mut exec),
     );
 
     assert_eq!(result, Err(SessionPlaybackError::DeviceRuntime));
@@ -997,11 +1001,13 @@ fn pipelined_compensated_blocks_reclaim_chains_on_capture_error() {
     let err = pipelined.render_internal_with_foreign_and_wave::<dyn MediaPages>(
         &mut failed_out,
         None,
+        super::dispatch::RenderHost {
+            observer: None,
+            capture: Some(&mut fail_cap),
+            foreign: &mut hex_lattice::RefuseForeign,
+            wave: Some(&mut exec),
+        },
         None,
-        Some(&mut fail_cap),
-        None,
-        &mut hex_lattice::RefuseForeign,
-        Some(&mut exec),
     );
     assert!(err.is_err());
     assert!(fail_cap.failed);

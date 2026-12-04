@@ -196,9 +196,10 @@ impl Handoff {
             else {
                 continue;
             };
-            let old = effective_midi_route(&previous.revision, &previous.routes, old_index)?;
+            let old =
+                effective_midi_route(&previous.revision, &previous.route_state.routes, old_index)?;
             let new =
-                effective_midi_route(&candidate.revision, &candidate.route_scratch, new_index)?;
+                effective_midi_route(&candidate.revision, &candidate.scratch.routes, new_index)?;
             let RouteOwner::Session { clip, .. } = old.owner else {
                 return Err(INCOMPATIBLE_HANDOFF);
             };

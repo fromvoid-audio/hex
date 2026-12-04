@@ -41,7 +41,7 @@ fn one_resident_leaf_reroutes_between_main_and_group_and_other_edits_refuse() {
         "the exact inverse keeps the Group and its other child"
     );
     let mut changed = next;
-    changed.routes[0].owner = RouteOwner::Silence;
+    changed.route_state.routes[0].owner = RouteOwner::Silence;
     assert_eq!(changed.group_reroute_from(&old), None);
     let device = next_editor.project().track(leaf).unwrap().devices()[0].id();
     for command in [
@@ -109,13 +109,18 @@ fn one_resident_leaf_reroutes_between_main_and_group_and_other_edits_refuse() {
     let streamed_after = streamed(next_editor.project(), &media, [19; 32]);
     let changed_stream = streamed(next_editor.project(), &media, [31; 32]);
     let mut old = SessionPlayback::new(Arc::clone(&streamed_before)).unwrap();
-    old.playing = true;
+    old.clocks.playing = true;
     let mut next = SessionPlayback::new(Arc::clone(&streamed_after)).unwrap();
     next.require_continuous_insert = true;
     assert_eq!(next.group_reroute_from(&old), Some(2));
     assert!(next.plan_native_removal_from(&old).unwrap());
     assert_eq!(old.group_reroute_from(&next), Some(2));
-    assert!(old.track_faders.iter().all(|fader| !fader.active()));
+    assert!(
+        old.route_state
+            .track_faders
+            .iter()
+            .all(|fader| !fader.active())
+    );
 
     for (old, next) in [
         (&streamed_before, &changed_stream),
@@ -123,13 +128,18 @@ fn one_resident_leaf_reroutes_between_main_and_group_and_other_edits_refuse() {
         (&streamed_before, &after),
     ] {
         let mut old = SessionPlayback::new(Arc::clone(old)).unwrap();
-        old.playing = true;
+        old.clocks.playing = true;
         let mut next = SessionPlayback::new(Arc::clone(next)).unwrap();
         next.require_continuous_insert = true;
         assert_eq!(next.group_reroute_from(&old), None);
         assert_eq!(old.group_reroute_from(&next), None);
         assert!(!next.plan_native_removal_from(&old).unwrap());
-        assert!(old.track_faders.iter().all(|fader| !fader.active()));
+        assert!(
+            old.route_state
+                .track_faders
+                .iter()
+                .all(|fader| !fader.active())
+        );
     }
 }
 fn streamed(

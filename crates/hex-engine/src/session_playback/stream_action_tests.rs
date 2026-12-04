@@ -872,6 +872,7 @@ fn callback_stream_projection_refuses_clock_overflow_without_changing_runtime() 
     actual
         .session_runtime_mut_for_stream_action()
         .unwrap()
+        .clocks
         .performance_frame = u64::MAX;
     let before = (
         actual.position(),

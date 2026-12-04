@@ -2,14 +2,22 @@
 
 use super::*;
 
+/// Borrowed host callbacks and wave executor shared across render dispatch layers.
+pub(super) struct RenderHost<'o, 'ob, 'c, 'f, 'w> {
+    pub(super) observer: Option<&'o mut crate::NodeSignalObserver<'ob>>,
+    pub(super) capture: Option<&'c mut (dyn CaptureSink + 'c)>,
+    pub(super) foreign: &'f mut (dyn hex_lattice::ForeignProcessors + 'f),
+    pub(super) wave: Option<&'w mut (dyn crate::wave_executor::WaveExecutor + 'w)>,
+}
+
 impl SessionPlayback {
     /// An edit at the stopped origin may have retained an original bus/Main
     /// endpoint. Drain its actual zero-input tail before it can return. A
     /// paused transport away from the origin retains its existing freeze;
     /// explicit Stop has already reset the tail bank in the command owner.
     pub(super) fn stopped_edit_tails(&self) -> bool {
-        self.performance_frame == 0
-            && self.arrangement_frame == 0
+        self.clocks.performance_frame == 0
+            && self.clocks.arrangement_frame == 0
             && self
                 .return_effect_tails
                 .slots()
@@ -24,7 +32,7 @@ impl SessionPlayback {
     /// is then silent and committed chain state stays frozen, so live device
     /// transitions cannot drain by rendering (Pulse #4558).
     pub(in crate::session_playback) fn renders_no_device_chains(&self) -> bool {
-        !self.playing
+        !self.clocks.playing
             && !self.monitor_source_releases
             && !self.stopped_input_has_history()
             && self.computer_keyboard.is_none()
@@ -39,7 +47,7 @@ impl SessionPlayback {
     /// chain immediately while preserving surviving foreign instrument gates
     /// across paused edits.
     pub(in crate::session_playback) fn paused_fenced_cut_eligible(&self) -> bool {
-        !self.playing
+        !self.clocks.playing
             && !self.stopped_input_has_history()
             && self.computer_keyboard.is_none()
             && self.current_sampler_keyboards.is_empty()
@@ -57,7 +65,7 @@ impl SessionPlayback {
     /// monitor path for live input, releases, residual tails and foreign
     /// sources. The stopped origin retains its existing handoff policy.
     pub(in crate::session_playback) fn can_freeze_idle_latency_history(&self) -> bool {
-        (self.performance_frame != 0 || self.arrangement_frame != 0)
+        (self.clocks.performance_frame != 0 || self.clocks.arrangement_frame != 0)
             && !self.stopped_input_has_history()
             && self.revision.arrangement().main_latency_frames() != 0
             && self.computer_keyboard.is_none()
@@ -70,8 +78,8 @@ impl SessionPlayback {
                 .iter()
                 .flatten()
                 .all(|runtime| runtime.committed_is_quiescent())
-            && self.tail_groups.iter().all(Option::is_none)
-            && self.tail_mutable_instruments.iter().all(Option::is_none)
+            && self.tails.groups.iter().all(Option::is_none)
+            && self.tails.mutable_instruments.iter().all(Option::is_none)
             && self
                 .return_effect_tails
                 .slots()
@@ -135,53 +143,60 @@ impl SessionPlayback {
         sources: Option<crate::native_device_resources::SamplerSourcesRef<'_>>,
         foreign: &mut dyn hex_lattice::ForeignProcessors,
     ) -> Result<(), SessionPlaybackError> {
-        self.render_internal_with_foreign_and_wave(
-            output, pages, observer, capture, sources, foreign, None,
-        )
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn render_internal_with_foreign_and_wave<P: MediaPages + ?Sized>(
-        &mut self,
-        output: &mut [Frame],
-        pages: Option<&mut P>,
-        observer: Option<&mut crate::NodeSignalObserver<'_>>,
-        capture: Option<&mut dyn CaptureSink>,
-        sources: Option<crate::native_device_resources::SamplerSourcesRef<'_>>,
-        foreign: &mut dyn hex_lattice::ForeignProcessors,
-        wave: Option<&mut dyn crate::wave_executor::WaveExecutor>,
-    ) -> Result<(), SessionPlaybackError> {
         self.render_internal_with_live_audio(
             output,
             pages,
-            observer,
-            capture,
-            foreign,
+            RenderHost {
+                observer,
+                capture,
+                foreign,
+                wave: None,
+            },
             RenderBlockInputs {
                 sources,
                 live_audio: None,
                 pending_monitor_pcm: false,
             },
-            wave,
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
+    pub(super) fn render_internal_with_foreign_and_wave<P: MediaPages + ?Sized>(
+        &mut self,
+        output: &mut [Frame],
+        pages: Option<&mut P>,
+        host: RenderHost<'_, '_, '_, '_, '_>,
+        sources: Option<crate::native_device_resources::SamplerSourcesRef<'_>>,
+    ) -> Result<(), SessionPlaybackError> {
+        self.render_internal_with_live_audio(
+            output,
+            pages,
+            host,
+            RenderBlockInputs {
+                sources,
+                live_audio: None,
+                pending_monitor_pcm: false,
+            },
+        )
+    }
+
     pub(super) fn render_internal_with_live_audio<P: MediaPages + ?Sized>(
         &mut self,
         output: &mut [Frame],
         pages: Option<&mut P>,
-        observer: Option<&mut crate::NodeSignalObserver<'_>>,
-        capture: Option<&mut dyn CaptureSink>,
-        foreign: &mut dyn hex_lattice::ForeignProcessors,
+        host: RenderHost<'_, '_, '_, '_, '_>,
         inputs: RenderBlockInputs<'_>,
-        wave: Option<&mut dyn crate::wave_executor::WaveExecutor>,
     ) -> Result<(), SessionPlaybackError> {
         // The runtime keeps this revision throughout rendering. Its cloned
         // handle cannot become the final owner on the callback.
         let revision =
             (!self.revision.foreign_automation.is_empty()).then(|| Arc::clone(&self.revision));
         let mut authored;
+        let RenderHost {
+            observer,
+            capture,
+            foreign,
+            wave,
+        } = host;
         let foreign = if let Some(revision) = revision.as_ref() {
             authored = crate::foreign_automation::WithPrograms {
                 programs: &revision.foreign_automation,
@@ -190,6 +205,12 @@ impl SessionPlayback {
             &mut authored as &mut dyn hex_lattice::ForeignProcessors
         } else {
             foreign
+        };
+        let host = RenderHost {
+            observer,
+            capture,
+            foreign,
+            wave,
         };
         match pages {
             Some(pages) => {
@@ -200,35 +221,27 @@ impl SessionPlayback {
                     pages,
                     fades: &mut fades,
                 };
-                let result = self.render_internal_metered(
-                    output,
-                    Some(&mut faded),
-                    observer,
-                    capture,
-                    foreign,
-                    inputs,
-                    wave,
-                );
+                let result = self.render_internal_metered(output, Some(&mut faded), host, inputs);
                 self.stream_miss_fades = fades;
                 result
             }
-            None => self.render_internal_metered::<P>(
-                output, None, observer, capture, foreign, inputs, wave,
-            ),
+            None => self.render_internal_metered::<P>(output, None, host, inputs),
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn render_internal_metered<P: MediaPages + ?Sized>(
         &mut self,
         output: &mut [Frame],
         pages: Option<&mut P>,
-        observer: Option<&mut crate::NodeSignalObserver<'_>>,
-        capture: Option<&mut dyn CaptureSink>,
-        foreign: &mut dyn hex_lattice::ForeignProcessors,
+        host: RenderHost<'_, '_, '_, '_, '_>,
         inputs: RenderBlockInputs<'_>,
-        wave: Option<&mut dyn crate::wave_executor::WaveExecutor>,
     ) -> Result<(), SessionPlaybackError> {
+        let RenderHost {
+            observer,
+            capture,
+            foreign,
+            wave,
+        } = host;
         self.render_work.begin(&self.revision, self.device_metering);
         let result = if self.device_metering {
             // Keep bounded scratch outside the mutable playback borrow; the
@@ -240,11 +253,13 @@ impl SessionPlayback {
             let result = self.render_on_active_route(
                 output,
                 pages,
-                observer,
-                Some(&mut meter),
-                foreign,
+                RenderHost {
+                    observer,
+                    capture: Some(&mut meter),
+                    foreign,
+                    wave,
+                },
                 inputs,
-                wave,
             );
             if result.is_err() {
                 meter.invalidate();
@@ -252,7 +267,17 @@ impl SessionPlayback {
             self.meter_cells = cells;
             result
         } else {
-            self.render_on_active_route(output, pages, observer, capture, foreign, inputs, wave)
+            self.render_on_active_route(
+                output,
+                pages,
+                RenderHost {
+                    observer,
+                    capture,
+                    foreign,
+                    wave,
+                },
+                inputs,
+            )
         };
         self.render_work
             .publish(&self.revision, output.len(), result.is_ok());
@@ -280,23 +305,25 @@ impl SessionPlayback {
         self.render_internal_borrowed::<dyn MediaPages>(
             output,
             None,
-            observer,
-            capture,
-            foreign,
+            RenderHost {
+                observer,
+                capture,
+                foreign,
+                wave: None,
+            },
             RenderBlockInputs {
                 sources: None,
                 live_audio: None,
                 pending_monitor_pcm,
             },
-            None,
         )
     }
 
     pub(in crate::session_playback) fn permits_resident_pause_source_monitor(&self) -> bool {
-        !self.playing
+        !self.clocks.playing
             && !self.linear_arrangement_export
-            && (self.performance_frame != 0 || self.arrangement_frame != 0)
-            && self.anchor.is_none()
+            && (self.clocks.performance_frame != 0 || self.clocks.arrangement_frame != 0)
+            && self.clocks.anchor.is_none()
             && self.transient_loop.is_none()
             && self.current_sampler_keyboards.is_empty()
             && self
@@ -305,29 +332,31 @@ impl SessionPlayback {
                 .flatten()
                 .all(MutableInstrumentTrackRuntime::is_source_owner)
             && !self.midi_capture_active()
-            && self.tail_groups.iter().all(Option::is_none)
-            && self.tail_mutable_instruments.iter().all(Option::is_none)
-            && self.releases.iter().all(|release| {
+            && self.tails.groups.iter().all(Option::is_none)
+            && self.tails.mutable_instruments.iter().all(Option::is_none)
+            && self.route_state.releases.iter().all(|release| {
                 release.location.tail_group().is_none()
-                    && release.location.track_index() < self.routes.len()
+                    && release.location.track_index() < self.route_state.routes.len()
             })
             && !self.stopped_edit_tails()
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn render_on_active_route<P: MediaPages + ?Sized>(
         &mut self,
         output: &mut [Frame],
         pages: Option<&mut P>,
-        observer: Option<&mut crate::NodeSignalObserver<'_>>,
-        capture: Option<&mut dyn CaptureSink>,
-        foreign: &mut dyn hex_lattice::ForeignProcessors,
+        host: RenderHost<'_, '_, '_, '_, '_>,
         inputs: RenderBlockInputs<'_>,
-        wave: Option<&mut dyn crate::wave_executor::WaveExecutor>,
     ) -> Result<(), SessionPlaybackError> {
+        let RenderHost {
+            observer,
+            capture,
+            foreign,
+            wave,
+        } = host;
         if self.defer_paused_source_monitor
-            && !self.playing
-            && (self.performance_frame != 0 || self.arrangement_frame != 0)
+            && !self.clocks.playing
+            && (self.clocks.performance_frame != 0 || self.clocks.arrangement_frame != 0)
             && inputs.live_audio.is_none()
         {
             // Includes the suffix of a callback that just completed a Pause
@@ -350,7 +379,17 @@ impl SessionPlayback {
             monitor.end_resident_interval();
             self.paused_source_monitor = Some(monitor);
         }
-        self.render_internal_borrowed(output, pages, observer, capture, foreign, inputs, wave)
+        self.render_internal_borrowed(
+            output,
+            pages,
+            RenderHost {
+                observer,
+                capture,
+                foreign,
+                wave,
+            },
+            inputs,
+        )
     }
 
     /// Recompute the exclusive upper bound on populated detached tail slots.
@@ -358,11 +397,12 @@ impl SessionPlayback {
     /// tails) so `render_internal_borrowed` can shrink monotonically without
     /// scanning all 256 tail slots (192 KiB) on every render block.
     pub(in crate::session_playback) fn refresh_detached_tail_group_limit(&mut self) {
-        self.detached_tail_group_limit = self
-            .tail_groups
+        self.tails.group_limit = self
+            .tails
+            .groups
             .iter()
-            .zip(&self.tail_mutable_instruments)
-            .zip(&self.tail_output_active)
+            .zip(&self.tails.mutable_instruments)
+            .zip(&self.tails.output_active)
             .rposition(|((chain, instrument), active)| {
                 chain.is_some() || instrument.is_some() || *active
             })

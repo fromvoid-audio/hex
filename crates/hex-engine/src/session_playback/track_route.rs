@@ -23,7 +23,7 @@ impl SessionPlayback {
                 || playback.revision.scalar_automation.is_some()
                 || playback.revision.native_parameter_input_target().is_some()
                 || playback.revision.gain_recording_track().is_some()
-                || playback.routes.iter().any(|route| {
+                || playback.route_state.routes.iter().any(|route| {
                     !matches!(route.owner, RouteOwner::Arrangement)
                         || route.pending.is_some()
                         || route.audio_release.is_some()

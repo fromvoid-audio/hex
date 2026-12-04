@@ -40,13 +40,14 @@ pub(in crate::session_playback::handoff) fn mutable_prefix_shortening(
         let (old_onset, old_gate, old_pitch, old_channel, old_velocity) = proof.signature.details();
         proof.signature.key() == key
             && !proof.note_off_sent
-            && proof.onset_frame < previous.performance_frame
-            && proof.gate_end_frame > previous.performance_frame
+            && proof.onset_frame < previous.clocks.performance_frame
+            && proof.gate_end_frame > previous.clocks.performance_frame
             && (old_onset, old_pitch, old_channel, old_velocity)
                 == (onset, pitch, channel, velocity)
             && gate < old_gate
     };
     let actual = previous
+        .route_state
         .routes
         .iter()
         .position(|route| route.id == key.track)
@@ -61,7 +62,8 @@ pub(in crate::session_playback::handoff) fn mutable_prefix_shortening(
         .and_then(Option::as_ref)
         .is_some_and(|runtime| runtime.proofs().any(matches))
         || previous
-            .tail_mutable_instruments
+            .tails
+            .mutable_instruments
             .iter()
             .flatten()
             .any(|tail| tail.runtime.proofs().any(matches));
@@ -168,7 +170,8 @@ impl SessionPlayback {
                             arithmetic_failure = true;
                             return;
                         };
-                        let Some(end_frame) = previous.performance_frame.checked_add(elapsed)
+                        let Some(end_frame) =
+                            previous.clocks.performance_frame.checked_add(elapsed)
                         else {
                             arithmetic_failure = true;
                             return;
@@ -208,7 +211,7 @@ impl SessionPlayback {
                 frame
             }
             RouteOwner::Session { clip, origin, .. } => {
-                let frame = previous.performance_frame;
+                let frame = previous.clocks.performance_frame;
                 let end = frame
                     .checked_add(1)
                     .ok_or(SessionPlaybackError::ArithmeticOverflow)?;
@@ -245,6 +248,7 @@ impl SessionPlayback {
                                     span.iteration,
                                     if revision.source_routing().source(track_index).is_some() {
                                         previous
+                                            .route_state
                                             .routes
                                             .iter()
                                             .find(|route| route.id == track_id)
@@ -267,7 +271,7 @@ impl SessionPlayback {
                 frame
             }
             RouteOwner::SessionAudio { .. } | RouteOwner::Silence => {
-                return Ok((candidates, 0, previous.performance_frame));
+                return Ok((candidates, 0, previous.clocks.performance_frame));
             }
         };
         Ok((candidates, count, source_frame))

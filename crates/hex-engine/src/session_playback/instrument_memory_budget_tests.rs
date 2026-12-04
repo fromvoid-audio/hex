@@ -115,8 +115,8 @@ fn installing_a_midi_processor_respects_the_combined_active_pair_budget() {
     // One hundred pairs leave room for exactly one transpose pair.
     let _guard = DeclaredBytesGuard::new((MAX_GRAPH_RUNTIME_PAIR_BYTES - pair_bytes) / 200);
     let mut playback = SessionPlayback::new(revision).unwrap();
-    let first = playback.routes[0].id;
-    let second = playback.routes[1].id;
+    let first = playback.route_state.routes[0].id;
+    let second = playback.route_state.routes[1].id;
     let id = std::num::NonZeroU64::new(1234).unwrap();
     playback
         .install_track_midi_processor_on_control(first, id, &processor)
@@ -166,16 +166,16 @@ fn instrument_memory_budget_retained_tails_refuse_bytes_without_moving_owners() 
             runtime
                 .inherit_from(donor.mutable_instruments[0].as_ref().unwrap())
                 .unwrap();
-            previous.tail_groups[slot] = Some(hex_lattice::NativeRuntimeChain::empty());
-            previous.tail_suffix_starts[slot] = 0;
-            previous.tail_mutable_instruments[slot] =
+            previous.tails.groups[slot] = Some(hex_lattice::NativeRuntimeChain::empty());
+            previous.tails.suffix_starts[slot] = 0;
+            previous.tails.mutable_instruments[slot] =
                 Some(crate::mutable_instrument::MutableInstrumentTail::new(
                     track,
                     runtime,
                     Default::default(),
                     None,
                 ));
-            previous.tail_mixes[slot] = crate::PreparedTrackMix::identity();
+            previous.tails.mixes[slot] = crate::PreparedTrackMix::identity();
         }
         previous.refresh_detached_tail_group_limit();
         if with_midi_tail {
@@ -205,7 +205,7 @@ fn instrument_memory_budget_retained_tails_refuse_bytes_without_moving_owners() 
             tail_runtime
                 .inherit_from(with_processor.mutable_instruments[0].as_ref().unwrap())
                 .unwrap();
-            previous.tail_mutable_instruments[tails - 1]
+            previous.tails.mutable_instruments[tails - 1]
                 .as_mut()
                 .unwrap()
                 .runtime = tail_runtime;
@@ -214,12 +214,13 @@ fn instrument_memory_budget_retained_tails_refuse_bytes_without_moving_owners() 
         if extra == 0 && !with_midi_tail {
             result.unwrap();
             assert_eq!(
-                candidate.tail_mutable_instruments.iter().flatten().count(),
+                candidate.tails.mutable_instruments.iter().flatten().count(),
                 tails
             );
             assert!(
                 previous
-                    .tail_mutable_instruments
+                    .tails
+                    .mutable_instruments
                     .iter()
                     .all(Option::is_none)
             );
@@ -230,12 +231,13 @@ fn instrument_memory_budget_retained_tails_refuse_bytes_without_moving_owners() 
                 "extra bytes per twin {extra}, MIDI tail {with_midi_tail}"
             );
             assert_eq!(
-                previous.tail_mutable_instruments.iter().flatten().count(),
+                previous.tails.mutable_instruments.iter().flatten().count(),
                 tails
             );
             assert!(
                 candidate
-                    .tail_mutable_instruments
+                    .tails
+                    .mutable_instruments
                     .iter()
                     .all(Option::is_none)
             );

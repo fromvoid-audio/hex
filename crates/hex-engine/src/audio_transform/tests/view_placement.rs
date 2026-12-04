@@ -680,10 +680,12 @@ fn uncommitted_repeat_gap_prepares_source_and_silence_without_cache_aliasing() {
             assert!(
                 context
                     .compile_view_projection(
-                        tempo,
-                        &other,
-                        other.audio_edit().unwrap(),
-                        asset,
+                        super::super::view::ViewCompileTarget {
+                            tempo_map: tempo,
+                            clip: &other,
+                            edit: other.audio_edit().unwrap(),
+                            asset,
+                        },
                         crate::compile::PreparedAudioSourceRef::Resident(source),
                         preview,
                     )
@@ -720,10 +722,12 @@ fn uncommitted_repeat_gap_prepares_source_and_silence_without_cache_aliasing() {
         }
         let normal = context
             .compile_view(
-                tempo,
-                clip,
-                edit,
-                asset,
+                super::super::view::ViewCompileTarget {
+                    tempo_map: tempo,
+                    clip,
+                    edit,
+                    asset,
+                },
                 crate::compile::PreparedAudioSourceRef::Resident(source),
             )
             .unwrap();

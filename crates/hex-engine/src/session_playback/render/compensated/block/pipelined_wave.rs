@@ -144,17 +144,18 @@ impl SessionPlayback {
             || inputs.sources.is_some()
             || self.computer_keyboard.is_some()
             || self.source_input_receiver().is_some()
-            || !self.release_scratch.is_empty()
-            || self.detached_tail_group_limit != 0
+            || !self.scratch.releases.is_empty()
+            || self.tails.group_limit != 0
             || self
-                .route_scratch
+                .scratch
+                .routes
                 .iter()
                 .any(|route| route.audio_release.is_some())
             || native_parameter_input::has_active_processing(
                 &self.native_parameter_state,
                 &self.live_native_input,
             )
-            || self.mixer_recording_scratch.is_active()
+            || self.scratch.mixer_recording.is_active()
             || self.return_effect_tails.slots().iter().any(Option::is_some)
             || !self.can_block_compensated_route(WAVE_MAX_FRAMES)
         {
@@ -181,8 +182,8 @@ impl SessionPlayback {
             else {
                 return Ok(None);
             };
-            let track_count = self.route_scratch.len();
-            let return_count = self.return_scratch.len();
+            let track_count = self.scratch.routes.len();
+            let return_count = self.scratch.returns.len();
             if track_count == 0
                 || track_count != compensation.graph.tracks.len()
                 || return_count != compensation.graph.returns.len()
@@ -275,7 +276,11 @@ impl SessionPlayback {
         };
 
         let region = self.active_loop_region();
-        let timing = timing_view_for(revision.session(), self.periodic_tempo(), self.anchor);
+        let timing = timing_view_for(
+            revision.session(),
+            self.periodic_tempo(),
+            self.clocks.anchor,
+        );
         let has_group_input = [false; MAX_TRACKS];
         let main_lag = if return_count > 0 { 2usize } else { 1usize };
         let hist_max_len = usize::try_from(horizon)
@@ -314,7 +319,7 @@ impl SessionPlayback {
                     .and_then(Option::as_ref)
                     .is_some();
                 fast_resident_track[index] =
-                    matches!(self.route_scratch[index].owner, RouteOwner::Arrangement)
+                    matches!(self.scratch.routes[index].owner, RouteOwner::Arrangement)
                         && track.instrument.is_none()
                         && track.midi_source_index.is_none()
                         && !has_mutable
@@ -575,7 +580,7 @@ impl SessionPlayback {
                     let ret_audio: &mut [Frame] = if WIDE {
                         &mut wide_returns[index][..BLOCK_FRAMES]
                     } else {
-                        &mut self.return_scratch[index][..BLOCK_FRAMES]
+                        &mut self.scratch.returns[index][..BLOCK_FRAMES]
                     };
                     if (prev_return_written_mask & (1_u64 << index)) == 0 {
                         ret_audio.fill([0.0; 2]);
@@ -731,7 +736,7 @@ impl SessionPlayback {
                                     .as_mut()
                                     .ok_or(SessionPlaybackError::DeviceRuntime)?;
                                 let bus = &self.revision.arrangement().return_buses()[index];
-                                apply_return_bus_mix(buf, bus, &mut self.return_fade_scratch);
+                                apply_return_bus_mix(buf, bus, &mut self.scratch.return_fade);
                                 let main_edge = compensation.graph.returns[index].main;
                                 compensation
                                     .edge_block(main_edge, buf)
@@ -812,7 +817,7 @@ impl SessionPlayback {
                                     ret_accum,
                                     &mut return_written_mask,
                                 )?;
-                                let track_id = self.route_scratch[index].id;
+                                let track_id = self.scratch.routes[index].id;
                                 let capture_selected = capture.as_deref().is_some_and(|sink| {
                                     sink.selects(OutputCaptureId::Track(track_id))
                                 });

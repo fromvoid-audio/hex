@@ -161,15 +161,21 @@ impl SessionPlayback {
 
         // MIDI lifecycle planning follows root owners; local audio cell ownership
         // remains independent and is restored before publication.
-        for index in 0..self.route_scratch.len() {
+        for index in 0..self.scratch.routes.len() {
             if self.revision.arrangement().tracks()[index]
                 .midi_source_index
                 .is_none()
             {
                 continue;
             }
-            let id = self.route_scratch[index].id;
-            let Some(old) = previous.routes.iter().find(|route| route.id == id).copied() else {
+            let id = self.scratch.routes[index].id;
+            let Some(old) = previous
+                .route_state
+                .routes
+                .iter()
+                .find(|route| route.id == id)
+                .copied()
+            else {
                 continue;
             };
             let valid_clip = |clip| {
@@ -185,7 +191,7 @@ impl SessionPlayback {
                         .audio_clip(clip)
                         .is_some_and(|clip| clip.track == id)
             };
-            self.route_scratch[index].owner = match old.owner {
+            self.scratch.routes[index].owner = match old.owner {
                 RouteOwner::Session { clip, .. } | RouteOwner::SessionAudio { clip, .. }
                     if !valid_clip(clip) =>
                 {
@@ -193,7 +199,7 @@ impl SessionPlayback {
                 }
                 owner => owner,
             };
-            self.route_scratch[index].pending =
+            self.scratch.routes[index].pending =
                 old.pending.filter(|pending| match pending.target {
                     RouteTarget::Session(clip) => valid_clip(clip),
                     _ => true,
@@ -211,8 +217,8 @@ impl SessionPlayback {
         } else {
             candidate_floor
         };
-        let visible_state_changed = self.route_scratch != previous.routes
-            || previous.performance_frame != self.performance_frame
+        let visible_state_changed = self.scratch.routes != previous.route_state.routes
+            || previous.clocks.performance_frame != self.clocks.performance_frame
             || timing_changed;
         let route_new_tail_sends = match self.validate_detached_tails_and_demand(
             previous,

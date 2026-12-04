@@ -507,6 +507,29 @@ impl SignalRuntime {
             self.graph.plan.nodes()[self.graph.tracks[index].fader].output_arrival_frames,
         )
     }
+}
+
+/// One frame's track input samples, block offset, and metering flag for
+/// compensated per-frame track processing.
+#[derive(Clone, Copy)]
+pub(crate) struct TrackFrameInput {
+    pub(crate) audio: Frame,
+    pub(crate) generator: Frame,
+    pub(crate) offset: usize,
+    pub(crate) metered: bool,
+}
+
+/// Shared compensated block window and sidechain scratch passed across effect
+/// stages within one block render.
+pub(crate) struct BlockStageWindow<'a> {
+    pub(crate) offset: usize,
+    pub(crate) stamps: crate::compensation::IncomingStamps<'a>,
+    pub(crate) stamp_summary: Option<crate::compensation::IncomingStampSummary>,
+    pub(crate) key_taps: &'a [[Frame; 256]],
+    pub(crate) key_buf: &'a mut [Frame; 256],
+}
+
+impl SignalRuntime {
     pub(crate) fn process_main(
         &mut self,
         chain: &mut hex_lattice::NativeRuntimeChain,
@@ -518,83 +541,70 @@ impl SignalRuntime {
             chain,
             frames,
             offset,
-            &mut hex_lattice::RefuseForeign,
-            observer,
-            None,
-            None,
+            crate::native_parameter_input::StageIo {
+                input: None,
+                external: None,
+                foreign: &mut hex_lattice::RefuseForeign,
+                key: None,
+                observer,
+            },
         )
     }
-    #[allow(clippy::too_many_arguments)]
+
     pub(crate) fn process_main_with_foreign(
         &mut self,
         chain: &mut hex_lattice::NativeRuntimeChain,
         frames: &mut [Frame],
         offset: usize,
-        foreign: &mut dyn hex_lattice::ForeignProcessors,
-        observer: &mut Option<&mut crate::NodeSignalObserver<'_>>,
-        mut input: Option<&mut crate::native_parameter_input::Processing>,
-        external: Option<&dyn hex_lattice::NativeExternalAutomationSet>,
+        mut io: crate::native_parameter_input::StageIo<'_, '_, '_>,
     ) -> Result<(), Invalid> {
         if frames.len() != 1 || chain.len() != self.graph.main_devices.len() {
             return Err(Invalid("main content-origin plan does not match runtime"));
         }
         for index in 0..self.graph.main_devices.len() {
             let node = self.graph.main_devices[index];
-            self.process_effect_stage(
-                node,
-                index,
-                chain,
-                &mut frames[0],
-                offset,
-                foreign,
-                observer,
-                input.as_deref_mut(),
-                external,
-            )?;
+            self.process_effect_stage(node, index, chain, &mut frames[0], offset, io.reborrow())?;
         }
         Ok(())
     }
-    #[allow(clippy::too_many_arguments)]
+
     pub(crate) fn process_track(
         &mut self,
         index: usize,
         track: &Track,
         chain: &mut hex_lattice::NativeRuntimeChain,
-        audio: Frame,
-        generator: Frame,
-        offset: usize,
-        metered: bool,
+        frame_input: TrackFrameInput,
         observer: &mut Option<&mut crate::NodeSignalObserver<'_>>,
     ) -> Result<Frame, Invalid> {
         self.process_track_with_foreign(
             index,
             track,
             chain,
-            audio,
-            generator,
-            offset,
-            metered,
-            &mut hex_lattice::RefuseForeign,
-            observer,
-            None,
-            None,
+            frame_input,
+            crate::native_parameter_input::StageIo {
+                input: None,
+                external: None,
+                foreign: &mut hex_lattice::RefuseForeign,
+                key: None,
+                observer,
+            },
         )
     }
-    #[allow(clippy::too_many_arguments)]
+
     pub(crate) fn process_track_with_foreign(
         &mut self,
         index: usize,
         track: &Track,
         chain: &mut hex_lattice::NativeRuntimeChain,
-        mut audio: Frame,
-        mut generator: Frame,
-        offset: usize,
-        metered: bool,
-        foreign: &mut dyn hex_lattice::ForeignProcessors,
-        observer: &mut Option<&mut crate::NodeSignalObserver<'_>>,
-        mut input: Option<&mut crate::native_parameter_input::Processing>,
-        external: Option<&dyn hex_lattice::NativeExternalAutomationSet>,
+        frame_input: TrackFrameInput,
+        mut io: crate::native_parameter_input::StageIo<'_, '_, '_>,
     ) -> Result<Frame, Invalid> {
+        let TrackFrameInput {
+            mut audio,
+            mut generator,
+            offset,
+            metered,
+        } = frame_input;
         let printed = if self.graph.tracks[index].printed_merge.is_some() {
             std::mem::replace(&mut audio, [0.0; 2])
         } else {
@@ -610,10 +620,7 @@ impl SignalRuntime {
             chain,
             &mut audio,
             offset,
-            foreign,
-            observer,
-            input.as_deref_mut(),
-            external,
+            io.reborrow(),
         )?;
         track.apply_instrument_input_gain(std::slice::from_mut(&mut audio));
         if metered {
@@ -642,10 +649,7 @@ impl SignalRuntime {
             chain,
             &mut mixed,
             offset,
-            foreign,
-            observer,
-            input,
-            external,
+            io,
         )?;
         if let Some((processed_edge, printed_edge)) = self.graph.tracks[index].printed_merge {
             let processed = self.edge(processed_edge, mixed)?;
@@ -654,6 +658,7 @@ impl SignalRuntime {
         }
         Ok(mixed)
     }
+
     pub(crate) fn process_return(
         &mut self,
         index: usize,
@@ -668,14 +673,16 @@ impl SignalRuntime {
             chain,
             frame,
             offset,
-            &mut hex_lattice::RefuseForeign,
-            observer,
-            None,
-            None,
+            crate::native_parameter_input::StageIo {
+                input: None,
+                external: None,
+                foreign: &mut hex_lattice::RefuseForeign,
+                key: None,
+                observer,
+            },
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn effects_with_foreign(
         &mut self,
         owner: Owner,
@@ -683,32 +690,18 @@ impl SignalRuntime {
         chain: &mut hex_lattice::NativeRuntimeChain,
         frame: &mut Frame,
         offset: usize,
-        foreign: &mut dyn hex_lattice::ForeignProcessors,
-        observer: &mut Option<&mut crate::NodeSignalObserver<'_>>,
-        mut input: Option<&mut crate::native_parameter_input::Processing>,
-        external: Option<&dyn hex_lattice::NativeExternalAutomationSet>,
+        mut io: crate::native_parameter_input::StageIo<'_, '_, '_>,
     ) -> Result<(), Invalid> {
         for index in stages {
             let node = match owner {
                 Owner::Track(track) => self.graph.tracks[track].devices[index],
                 Owner::Return(bus) => self.graph.returns[bus].devices[index],
             };
-            self.process_effect_stage(
-                node,
-                index,
-                chain,
-                frame,
-                offset,
-                foreign,
-                observer,
-                input.as_deref_mut(),
-                external,
-            )?;
+            self.process_effect_stage(node, index, chain, frame, offset, io.reborrow())?;
         }
         Ok(())
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn process_effect_stage(
         &mut self,
         node: usize,
@@ -716,10 +709,7 @@ impl SignalRuntime {
         chain: &mut hex_lattice::NativeRuntimeChain,
         frame: &mut Frame,
         offset: usize,
-        foreign: &mut dyn hex_lattice::ForeignProcessors,
-        observer: &mut Option<&mut crate::NodeSignalObserver<'_>>,
-        input: Option<&mut crate::native_parameter_input::Processing>,
-        external: Option<&dyn hex_lattice::NativeExternalAutomationSet>,
+        mut io: crate::native_parameter_input::StageIo<'_, '_, '_>,
     ) -> Result<(), Invalid> {
         let key = if let Some(stage) = self.graph.key_stages.get(node).copied().flatten() {
             *frame = self.edge(stage.main_edge, *frame)?;
@@ -737,19 +727,17 @@ impl SignalRuntime {
         };
         let output_clock = OriginClock(output_stamp.as_ref());
         crate::native_parameter_input::process_range_with_key(
-            input,
-            external,
             chain,
             index..index + 1,
             std::slice::from_mut(frame),
-            offset,
-            Some(&clock),
-            Some(&output_clock),
-            planned.input_arrival_frames,
-            planned.output_arrival_frames,
-            foreign,
-            key.as_ref().map(std::slice::from_ref),
-            observer,
+            crate::native_parameter_input::StageTiming {
+                offset,
+                clock: Some(&clock),
+                output_clock: Some(&output_clock),
+                input_arrival: planned.input_arrival_frames,
+                output_arrival: planned.output_arrival_frames,
+            },
+            io.with_key(key.as_ref().map(std::slice::from_ref)),
         )?;
         if output_stamp.is_none() {
             *frame = [0.0; 2];
@@ -757,31 +745,24 @@ impl SignalRuntime {
         Ok(())
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn process_effect_stage_block(
         &mut self,
         node: usize,
         index: usize,
         chain: &mut hex_lattice::NativeRuntimeChain,
         frames: &mut [Frame],
-        offset: usize,
-        stamps: crate::compensation::IncomingStamps<'_>,
-        stamp_summary: Option<crate::compensation::IncomingStampSummary>,
-        key_taps: &[[Frame; 256]],
-        key_buf: &mut [Frame; 256],
-        foreign: &mut dyn hex_lattice::ForeignProcessors,
-        observer: &mut Option<&mut crate::NodeSignalObserver<'_>>,
-        input: Option<&mut crate::native_parameter_input::Processing>,
-        external: Option<&dyn hex_lattice::NativeExternalAutomationSet>,
+        window: &mut BlockStageWindow<'_>,
+        mut io: crate::native_parameter_input::StageIo<'_, '_, '_>,
     ) -> Result<(), Invalid> {
         let count = frames.len();
         let has_key = if let Some(stage) = self.graph.key_stages.get(node).copied().flatten() {
             self.edge_block(stage.main_edge, frames)?;
-            let source = key_taps
+            let source = window
+                .key_taps
                 .get(stage.source_track)
                 .ok_or(Invalid("sidechain key source is missing"))?;
-            key_buf[..count].copy_from_slice(&source[..count]);
-            self.edge_block(stage.key_edge, &mut key_buf[..count])?;
+            window.key_buf[..count].copy_from_slice(&source[..count]);
+            self.edge_block(stage.key_edge, &mut window.key_buf[..count])?;
             true
         } else {
             false
@@ -789,68 +770,44 @@ impl SignalRuntime {
         let planned = &self.graph.plan.nodes()[node];
         let input_clock = crate::compensation::OriginWindow::from_incoming(
             &self.delays,
-            stamps,
+            window.stamps,
             planned.input_arrival_frames,
-            stamp_summary,
+            window.stamp_summary,
         );
         let output_clock = crate::compensation::OriginWindow::from_incoming(
             &self.delays,
-            stamps,
+            window.stamps,
             planned.output_arrival_frames,
-            stamp_summary,
+            window.stamp_summary,
         );
         crate::native_parameter_input::process_range_with_key(
-            input,
-            external,
             chain,
             index..index + 1,
             frames,
-            offset,
-            Some(&input_clock),
-            Some(&output_clock),
-            planned.input_arrival_frames,
-            planned.output_arrival_frames,
-            foreign,
-            has_key.then_some(&key_buf[..count]),
-            observer,
+            crate::native_parameter_input::StageTiming {
+                offset: window.offset,
+                clock: Some(&input_clock),
+                output_clock: Some(&output_clock),
+                input_arrival: planned.input_arrival_frames,
+                output_arrival: planned.output_arrival_frames,
+            },
+            io.with_key(has_key.then_some(&window.key_buf[..count])),
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn process_main_block(
         &mut self,
         chain: &mut hex_lattice::NativeRuntimeChain,
         frames: &mut [Frame],
-        offset: usize,
-        stamps: crate::compensation::IncomingStamps<'_>,
-        stamp_summary: Option<crate::compensation::IncomingStampSummary>,
-        key_taps: &[[Frame; 256]],
-        key_buf: &mut [Frame; 256],
-        foreign: &mut dyn hex_lattice::ForeignProcessors,
-        observer: &mut Option<&mut crate::NodeSignalObserver<'_>>,
-        mut input: Option<&mut crate::native_parameter_input::Processing>,
-        external: Option<&dyn hex_lattice::NativeExternalAutomationSet>,
+        window: &mut BlockStageWindow<'_>,
+        mut io: crate::native_parameter_input::StageIo<'_, '_, '_>,
     ) -> Result<(), Invalid> {
         if chain.len() != self.graph.main_devices.len() {
             return Err(Invalid("main content-origin plan does not match runtime"));
         }
         for index in 0..self.graph.main_devices.len() {
             let node = self.graph.main_devices[index];
-            self.process_effect_stage_block(
-                node,
-                index,
-                chain,
-                frames,
-                offset,
-                stamps,
-                stamp_summary,
-                key_taps,
-                key_buf,
-                foreign,
-                observer,
-                input.as_deref_mut(),
-                external,
-            )?;
+            self.process_effect_stage_block(node, index, chain, frames, window, io.reborrow())?;
         }
         Ok(())
     }

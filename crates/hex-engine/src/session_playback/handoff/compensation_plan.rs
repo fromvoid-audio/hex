@@ -202,8 +202,8 @@ impl SessionPlayback {
         if matches!(
             policy,
             DeviceEditTailPolicy::Preserve | DeviceEditTailPolicy::RequireConfirmation
-        ) || (previous.performance_frame == 0
-            && previous.arrangement_frame == 0
+        ) || (previous.clocks.performance_frame == 0
+            && previous.clocks.arrangement_frame == 0
             && previous.renders_no_device_chains())
         {
             return true;
@@ -332,7 +332,7 @@ impl SessionPlayback {
         else {
             return Ok(retained);
         };
-        if previous.interactive_start_frame == Some(previous.performance_frame) {
+        if previous.clocks.interactive_start_frame == Some(previous.clocks.performance_frame) {
             return Ok(retained);
         }
         for (index, ((next, runtime), retained)) in new
@@ -360,9 +360,10 @@ impl SessionPlayback {
                 continue;
             };
             let Some((route, old_route)) = self
-                .route_scratch
+                .scratch
+                .routes
                 .get_mut(index)
-                .zip(previous.routes.get(old_index))
+                .zip(previous.route_state.routes.get(old_index))
             else {
                 continue;
             };
@@ -409,7 +410,7 @@ impl SessionPlayback {
             };
             if same_source && runtime.can_inherit_from(old_runtime) {
                 runtime
-                    .inherit_at_latency_cut(old_runtime, previous.performance_frame)
+                    .inherit_at_latency_cut(old_runtime, previous.clocks.performance_frame)
                     .map_err(|_| SessionPlaybackError::DeviceRuntime)?;
                 route.current_incarnation = old_route.current_incarnation;
                 route.current_first_frame = old_route.current_first_frame;
@@ -657,7 +658,7 @@ pub(super) fn single_track_latency_edit(
     previous: &SessionPlayback,
     approved_cut: bool,
 ) -> Option<(TrackId, u64)> {
-    if !(previous.playing || approved_cut)
+    if !(previous.clocks.playing || approved_cut)
         || candidate.revision.contains_streamed_sources()
         || previous.revision.contains_streamed_sources()
         || candidate.loop_region().is_some()
@@ -674,7 +675,7 @@ pub(super) fn single_track_latency_edit(
         || previous.computer_keyboard.is_some()
         || !previous.current_sampler_keyboards.is_empty()
         || previous.monitor_source_releases
-        || !previous.releases.is_empty()
+        || !previous.route_state.releases.is_empty()
         || !previous.foreign_arrangement.is_empty()
         || !candidate
             .revision
@@ -682,15 +683,15 @@ pub(super) fn single_track_latency_edit(
             .main_device_chain
             .is_empty()
         || !previous.revision.arrangement().main_device_chain.is_empty()
-        || previous.tail_groups.iter().any(Option::is_some)
-        || previous.tail_output_active.iter().any(|active| *active)
+        || previous.tails.groups.iter().any(Option::is_some)
+        || previous.tails.output_active.iter().any(|active| *active)
         || previous
             .return_effect_tails
             .slots()
             .iter()
             .flatten()
             .any(|tail| tail.output_active)
-        || previous.routes.iter().any(|route| {
+        || previous.route_state.routes.iter().any(|route| {
             route.owner != RouteOwner::Arrangement
                 || route.pending.is_some()
                 || route.audio_release.is_some()

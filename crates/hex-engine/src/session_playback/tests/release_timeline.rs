@@ -19,6 +19,7 @@ fn retained_release_timelines_survive_route_changes_and_handoff() {
     playback.render(&mut [[0.0; 2]; 1]).unwrap();
     assert!(
         playback
+            .route_state
             .releases
             .iter()
             .any(|entry| entry.timeline == ReleaseTimeline::Arrangement)
@@ -34,19 +35,26 @@ fn retained_release_timelines_survive_route_changes_and_handoff() {
     );
     assert!(
         playback
+            .route_state
             .releases
             .iter()
             .any(|entry| entry.timeline == ReleaseTimeline::Session)
     );
 
     let before: Vec<_> = playback
+        .route_state
         .releases
         .iter()
         .map(|entry| entry.timeline)
         .collect();
     let mut next = SessionPlayback::new(revision).unwrap();
     next.try_inherit_state_from(&mut playback).unwrap();
-    let after: Vec<_> = next.releases.iter().map(|entry| entry.timeline).collect();
+    let after: Vec<_> = next
+        .route_state
+        .releases
+        .iter()
+        .map(|entry| entry.timeline)
+        .collect();
     assert_eq!(after, before);
 }
 
@@ -74,7 +82,7 @@ fn compensated_release_matches_scalar_through_expiry() {
     let revision = revision(editor.project(), Arc::new(hex_devices::SineTable::new()));
     let mut block = SessionPlayback::new(Arc::clone(&revision)).unwrap();
     let mut scalar = SessionPlayback::new(revision).unwrap();
-    scalar.resident_source_scratch.clear();
+    scalar.scratch.resident_sources.clear();
     for playback in [&mut block, &mut scalar] {
         playback.apply(SessionPlaybackCommand::Play).unwrap();
         playback.render(&mut [[0.0; 2]; 512]).unwrap();
@@ -84,9 +92,10 @@ fn compensated_release_matches_scalar_through_expiry() {
                 quantization: LaunchQuantization::Immediate,
             })
             .unwrap();
-        assert!(!playback.releases.is_empty());
+        assert!(!playback.route_state.releases.is_empty());
     }
     let end = scalar
+        .route_state
         .releases
         .iter()
         .map(ReleaseEntry::end_frame)
@@ -113,17 +122,26 @@ fn compensated_release_matches_scalar_through_expiry() {
     assert!(max_slice > 1);
     assert!(pcm.iter().flatten().any(|sample| sample.abs() > 1e-6));
 
-    while scalar.performance_frame <= end {
+    while scalar.clocks.performance_frame <= end {
         let mut got = [[0.0; 2]; 127];
         let mut expected = got;
         block.render(&mut got).unwrap();
         scalar.render(&mut expected).unwrap();
         assert_eq!(got, expected);
     }
-    assert!(block.arrangement_loop_pass > 0);
-    assert_eq!(block.arrangement_loop_pass, scalar.arrangement_loop_pass);
-    assert!(block.releases.is_empty());
-    assert!(scalar.releases.is_empty());
-    assert_eq!(block.performance_frame, scalar.performance_frame);
-    assert_eq!(block.arrangement_frame, scalar.arrangement_frame);
+    assert!(block.clocks.arrangement_loop_pass > 0);
+    assert_eq!(
+        block.clocks.arrangement_loop_pass,
+        scalar.clocks.arrangement_loop_pass
+    );
+    assert!(block.route_state.releases.is_empty());
+    assert!(scalar.route_state.releases.is_empty());
+    assert_eq!(
+        block.clocks.performance_frame,
+        scalar.clocks.performance_frame
+    );
+    assert_eq!(
+        block.clocks.arrangement_frame,
+        scalar.clocks.arrangement_frame
+    );
 }

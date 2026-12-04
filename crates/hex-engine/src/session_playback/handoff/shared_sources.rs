@@ -8,7 +8,9 @@ pub(super) fn compensated_long_source_bypass(
     candidate: &SessionPlayback,
     previous: &SessionPlayback,
 ) -> bool {
-    if !previous.playing || (candidate.compensation.is_none() && previous.compensation.is_none()) {
+    if !previous.clocks.playing
+        || (candidate.compensation.is_none() && previous.compensation.is_none())
+    {
         return false;
     }
     let limit = u64::from(candidate.revision.arrangement().sample_rate().div_ceil(200));
@@ -50,7 +52,8 @@ pub(super) fn power_off_fade_blocks_reenable(
     previous: &SessionPlayback,
 ) -> bool {
     previous
-        .tail_mutable_instruments
+        .tails
+        .mutable_instruments
         .iter()
         .flatten()
         .any(|tail| {
@@ -77,7 +80,8 @@ pub(super) fn short_source_release_blocks_reenable(
             && track.instrument_slot_enabled()
             && track.instrument_id.is_some_and(|device| {
                 previous
-                    .tail_mutable_instruments
+                    .tails
+                    .mutable_instruments
                     .iter()
                     .flatten()
                     .any(|tail| {
@@ -87,7 +91,7 @@ pub(super) fn short_source_release_blocks_reenable(
                             && !tail.runtime.has_committed_live_occurrences()
                             && tail.runtime.proofs().all(|note| {
                                 note.note_off_sent
-                                    || note.gate_end_frame <= previous.performance_frame
+                                    || note.gate_end_frame <= previous.clocks.performance_frame
                             })
                             && !tail.runtime.committed_is_quiescent()
                     })
@@ -109,7 +113,7 @@ pub(super) fn reenabled_release_receivers_into(
     receivers.fill(None);
     let tracks = candidate.revision.arrangement().tracks();
     let short_limit = u64::from(candidate.revision.arrangement().sample_rate().div_ceil(200));
-    for (slot, tail) in previous.tail_mutable_instruments.iter().enumerate() {
+    for (slot, tail) in previous.tails.mutable_instruments.iter().enumerate() {
         let Some(tail) = tail.as_ref().filter(|tail| {
             !tail.is_powering_off()
                 && (!tail.committed_is_quiescent() || tail.runtime.has_committed_live_occurrences())
@@ -127,6 +131,7 @@ pub(super) fn reenabled_release_receivers_into(
             continue;
         };
         let old_index = previous
+            .route_state
             .routes
             .iter()
             .position(|route| route.id == tail.track_id);
@@ -145,7 +150,7 @@ pub(super) fn reenabled_release_receivers_into(
                         &candidate.device_chains[index],
                         &previous.device_chains[old_index],
                     )
-                    && !previous.track_faders[old_index].active()
+                    && !previous.route_state.track_faders[old_index].active()
             });
         // Retain the exact ordered suffix and post-fader sends. A detached
         // source cannot stand in for compensation and typed route histories.
@@ -154,25 +159,26 @@ pub(super) fn reenabled_release_receivers_into(
             track,
             candidate.revision.arrangement().return_buses(),
         ) == Some(tail.sends);
-        let detached_chain = previous.tail_groups[slot].as_ref();
+        let detached_chain = previous.tails.groups[slot].as_ref();
         let same_processing_path = no_compensation
             && same_sends
             && !track.has_gain_automation()
             && candidate.revision.gain_recording_track() != Some(tail.track_id)
             && previous.revision.gain_recording_track() != Some(tail.track_id)
             && track.instrument_output_gain == 1.0
-            && previous.tail_mixes[slot] == track.mix()
-            && previous.tail_suffix_matrices[slot] == track.instrument_suffix_matrix()
+            && previous.tails.mixes[slot] == track.mix()
+            && previous.tails.suffix_matrices[slot] == track.instrument_suffix_matrix()
             && tail_runtime_suffix_start(
                 &candidate.device_chains[index],
                 track.instrument_position(),
             )
-            .is_ok_and(|start| previous.tail_suffix_starts[slot] == start)
+            .is_ok_and(|start| previous.tails.suffix_starts[slot] == start)
             && detached_chain.is_some_and(|chain| {
                 source_release_chain_matches(track, &candidate.device_chains[index], chain)
             })
-            && !previous.tail_output_active[slot]
+            && !previous.tails.output_active[slot]
             && !previous
+                .route_state
                 .releases
                 .iter()
                 .any(|release| release.location.tail_group().map(usize::from) == Some(slot));
@@ -180,10 +186,10 @@ pub(super) fn reenabled_release_receivers_into(
         let released = long_release
             && tail.runtime.committed_live_gates_released()
             && tail.runtime.proofs().all(|note| {
-                note.note_off_sent || note.gate_end_frame <= previous.performance_frame
+                note.note_off_sent || note.gate_end_frame <= previous.clocks.performance_frame
             });
         if timing_changed
-            || !previous.playing
+            || !previous.clocks.playing
             || !same_receiver
             || !same_processing_path
             || !released
@@ -194,7 +200,7 @@ pub(super) fn reenabled_release_receivers_into(
         {
             if long_release
                 && !timing_changed
-                && previous.playing
+                && previous.clocks.playing
                 && track.canonical_track_id() == Some(tail.track_id)
                 && old_index.is_some_and(|old_index| {
                     let old = &previous.revision.arrangement().tracks()[old_index];
@@ -313,6 +319,7 @@ impl SharedSourceHandoff {
                 let held_input = previous.computer_keyboard.as_ref().is_some_and(|keyboard| {
                     keyboard.has_mutable_source_input_voices()
                         && previous
+                            .route_state
                             .routes
                             .iter()
                             .position(|route| route.id == keyboard.track())
@@ -427,9 +434,9 @@ impl SharedSourceHandoff {
                             let index = usize::from(contributor);
                             let Some(track) = revision.arrangement().tracks().get(index) else { return false };
                             let Some(id) = track.canonical_track_id() else { return false };
-                            let Some(old_index) = previous.routes.iter().position(|route| route.id == id) else { return false };
+                            let Some(old_index) = previous.route_state.routes.iter().position(|route| route.id == id) else { return false };
                             let Some(old_track) = previous.revision.arrangement().tracks().get(old_index) else { return false };
-                            let old_route = effective_midi_route(&previous.revision, &previous.routes, old_index);
+                            let old_route = effective_midi_route(&previous.revision, &previous.route_state.routes, old_index);
                             let new_route = effective_midi_route(revision, routes, index);
                             old_routing.source(old_index) == Some(source)
                                 && old_routing.contributes(old_index)
@@ -467,7 +474,11 @@ pub(super) fn pending_unchanged_source_start(
     track: TrackId,
     owner: RouteOwner,
 ) -> bool {
-    let old = previous.routes.iter().position(|route| route.id == track);
+    let old = previous
+        .route_state
+        .routes
+        .iter()
+        .position(|route| route.id == track);
     let new = candidate
         .arrangement()
         .tracks()
@@ -477,15 +488,16 @@ pub(super) fn pending_unchanged_source_start(
         previous.revision.source_routing().source(old) == candidate.source_routing().source(new)
     });
     same_binding
-        && previous.playing
-        && previous.interactive_start_frame == Some(previous.performance_frame)
+        && previous.clocks.playing
+        && previous.clocks.interactive_start_frame == Some(previous.clocks.performance_frame)
         && matches!(owner, RouteOwner::Arrangement)
         && previous
+            .route_state
             .routes
             .iter()
             .position(|route| route.id == track)
             .and_then(|index| {
-                effective_midi_route(&previous.revision, &previous.routes, index).ok()
+                effective_midi_route(&previous.revision, &previous.route_state.routes, index).ok()
             })
             .is_some_and(|route| route.owner == owner && route.pending.is_none())
         && previous
@@ -502,7 +514,12 @@ pub(super) fn completed_unchanged_source(
     track: TrackId,
     owner: RouteOwner,
 ) -> bool {
-    let Some(index) = previous.routes.iter().position(|route| route.id == track) else {
+    let Some(index) = previous
+        .route_state
+        .routes
+        .iter()
+        .position(|route| route.id == track)
+    else {
         return false;
     };
     let Some(receiver) = previous.revision.source_routing().receiver_index(index) else {
@@ -522,7 +539,8 @@ pub(super) fn completed_unchanged_source(
     {
         return false;
     }
-    let Ok(route) = effective_midi_route(&previous.revision, &previous.routes, index) else {
+    let Ok(route) = effective_midi_route(&previous.revision, &previous.route_state.routes, index)
+    else {
         return false;
     };
     if route.pending.is_some() || route.owner != owner {
@@ -568,8 +586,9 @@ pub(super) fn analytic_import_sources_match(
     }
     for &index in old.contributors(old_receiver) {
         let index = usize::from(index);
-        let track = previous.routes[index].id;
+        let track = previous.route_state.routes[index].id;
         let Some(next) = candidate
+            .route_state
             .routes
             .iter()
             .position(|route| route.id == track)
@@ -582,7 +601,7 @@ pub(super) fn analytic_import_sources_match(
         {
             return Ok(false);
         }
-        let route = effective_midi_route(&previous.revision, &previous.routes, index)?;
+        let route = effective_midi_route(&previous.revision, &previous.route_state.routes, index)?;
         if route.pending.is_some() {
             return Ok(false);
         }
@@ -715,8 +734,10 @@ pub(super) fn contributor_mute_changes(
         {
             return None;
         }
-        let old_route = effective_midi_route(old_revision, &previous.routes, index).ok()?;
-        let new_route = effective_midi_route(new_revision, &candidate.routes, next).ok()?;
+        let old_route =
+            effective_midi_route(old_revision, &previous.route_state.routes, index).ok()?;
+        let new_route =
+            effective_midi_route(new_revision, &candidate.route_state.routes, next).ok()?;
         if old_route.owner != new_route.owner || old_route.pending != new_route.pending {
             return None;
         }
@@ -806,6 +827,7 @@ pub(super) fn plan_release_audio_owner(
         return Ok(ReleaseAudioPlan {
             current_receiver: None,
             old_receiver: previous
+                .route_state
                 .routes
                 .iter()
                 .position(|route| route.id == release.track_id),
@@ -817,6 +839,7 @@ pub(super) fn plan_release_audio_owner(
         ));
     }
     let old_receiver = previous
+        .route_state
         .routes
         .iter()
         .position(|route| route.id == origin.receiver)
@@ -863,7 +886,7 @@ pub(super) fn plan_release_audio_owner(
         release.source_origin = Some(origin);
         release.mix = gain_recording::effective_mix(
             &candidate.arrangement().tracks()[receiver],
-            previous.arrangement_frame,
+            previous.clocks.arrangement_frame,
             candidate.gain_recording_track(),
             None,
         );
@@ -882,7 +905,7 @@ pub(super) fn plan_release_audio_owner(
         previous,
         &previous.revision.arrangement().tracks()[old_receiver],
         old_receiver,
-        previous.arrangement_frame,
+        previous.clocks.arrangement_frame,
     );
     Ok(ReleaseAudioPlan {
         current_receiver: None,
@@ -906,18 +929,26 @@ fn analytic_source_has_precut(
         let id = track
             .canonical_track_id()
             .ok_or(SessionPlaybackError::UnknownTrack)?;
-        let old_index = previous.routes.iter().position(|route| route.id == id);
+        let old_index = previous
+            .route_state
+            .routes
+            .iter()
+            .position(|route| route.id == id);
         let owner = old_index
-            .map(|old| effective_midi_route(&previous.revision, &previous.routes, old))
+            .map(|old| effective_midi_route(&previous.revision, &previous.route_state.routes, old))
             .transpose()?
             .map_or(RouteOwner::Arrangement, |route| route.owner);
         match owner {
             RouteOwner::Arrangement => {
                 let mut past = false;
                 track
-                    .for_each_active_midi_span(previous.arrangement_frame, None, |span, _| {
-                        past |= span.start < previous.arrangement_frame;
-                    })
+                    .for_each_active_midi_span(
+                        previous.clocks.arrangement_frame,
+                        None,
+                        |span, _| {
+                            past |= span.start < previous.clocks.arrangement_frame;
+                        },
+                    )
                     .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
                 if past {
                     return Ok(true);
@@ -931,14 +962,14 @@ fn analytic_source_has_precut(
                 .midi_clip_for_track(clip, id) else {
                     continue;
                 };
-                let frame = previous.performance_frame;
+                let frame = previous.clocks.performance_frame;
                 let end = frame
                     .checked_add(1)
                     .ok_or(SessionPlaybackError::ArithmeticOverflow)?;
                 let clock = timing_view_for(
                     revision.session(),
                     previous.periodic_tempo(),
-                    previous.anchor,
+                    previous.clocks.anchor,
                 );
                 if let Some(floor) = old_index.and_then(|old| previous.historical_floor_for(old)) {
                     clip.instrument_template()

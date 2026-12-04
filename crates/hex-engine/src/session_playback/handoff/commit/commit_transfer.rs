@@ -93,7 +93,7 @@ impl SessionPlayback {
 
         for (slot, receiver) in reenabled_release_receivers.iter().copied().enumerate() {
             if let Some(index) = receiver {
-                let tail = previous.tail_mutable_instruments[slot]
+                let tail = previous.tails.mutable_instruments[slot]
                     .as_ref()
                     .ok_or(SessionPlaybackError::DeviceRuntime)?;
                 self.mutable_instruments[index]
@@ -147,10 +147,10 @@ impl SessionPlayback {
             // Earlier stages only planned scratch state; these exact donor
             // ledgers, routes, revision and admitted envelopes are still intact.
             let loop_plan = if arrangement_loop_cut
-                && previous.playing
+                && previous.clocks.playing
                 && carried_cut.is_none()
-                && arrangement_cut == previous.arrangement_frame
-                && arrangement_cut_pass == previous.arrangement_loop_pass
+                && arrangement_cut == previous.clocks.arrangement_frame
+                && arrangement_cut_pass == previous.clocks.arrangement_loop_pass
             {
                 loop_gate_continuation::plan(previous, self, old_index, new_index)
             } else {
@@ -184,6 +184,7 @@ impl SessionPlayback {
                 .and_then(Option::as_ref)
                 .ok_or(SessionPlaybackError::DeviceRuntime)?;
             let new_route = self
+                .route_state
                 .routes
                 .get(new_index)
                 .ok_or(SessionPlaybackError::UnknownTrack)?;
@@ -213,7 +214,7 @@ impl SessionPlayback {
             .ok_or(SessionPlaybackError::ReleaseBankFull)?;
         for (slot, active) in active_tail_groups.iter().copied().enumerate() {
             if active {
-                if let Some(chain) = &previous.tail_groups[slot] {
+                if let Some(chain) = &previous.tails.groups[slot] {
                     retained_bytes = retained_bytes
                         .checked_add(
                             chain
@@ -222,7 +223,7 @@ impl SessionPlayback {
                         )
                         .ok_or(SessionPlaybackError::ReleaseBankFull)?;
                 }
-                if let Some(tail) = &previous.tail_mutable_instruments[slot] {
+                if let Some(tail) = &previous.tails.mutable_instruments[slot] {
                     retained_bytes = retained_bytes
                         .checked_add(
                             tail.runtime
@@ -352,17 +353,19 @@ impl SessionPlayback {
         let faded_instrument_track = self
             .native_removal
             .and_then(|pending| pending.faded_instrument_track(previous));
-        for (old_index, _) in previous.routes.iter().enumerate() {
+        for (old_index, _) in previous.route_state.routes.iter().enumerate() {
             // These staged cuts end the predecessor DSP. Keep its history
             // with the old graph for control-side retirement.
             if ends_verified_group_history(old_index) || reorder_cut == Some(old_index) {
                 continue;
             }
-            let old_route = effective_midi_route(&previous.revision, &previous.routes, old_index)?;
+            let old_route =
+                effective_midi_route(&previous.revision, &previous.route_state.routes, old_index)?;
             if faded_instrument_track == Some(old_route.id) {
                 continue;
             }
             if let Some(new_index) = self
+                .route_state
                 .routes
                 .iter()
                 .position(|new_route| new_route.id == old_route.id)
@@ -430,7 +433,7 @@ impl SessionPlayback {
         // transfer above cannot supply the detached suffix's committed state.
         for (slot, receiver) in reenabled_release_receivers.iter().copied().enumerate() {
             if let Some(index) = receiver {
-                let tail = previous.tail_groups[slot]
+                let tail = previous.tails.groups[slot]
                     .as_mut()
                     .ok_or(SessionPlaybackError::DeviceRuntime)?;
                 self.device_chains[index].transfer_history_from(tail);
@@ -450,57 +453,58 @@ impl SessionPlayback {
             &mut self.main_chain,
             &mut previous.main_chain,
         )?;
-        for slot in 0..previous.tail_groups.len() {
+        for slot in 0..previous.tails.groups.len() {
             if active_tail_groups.get(slot).copied().unwrap_or(false)
-                && previous.tail_groups[slot].is_some()
+                && previous.tails.groups[slot].is_some()
                 && let (Some(candidate), Some(previous_group)) = (
-                    self.tail_groups.get_mut(slot),
-                    previous.tail_groups.get_mut(slot),
+                    self.tails.groups.get_mut(slot),
+                    previous.tails.groups.get_mut(slot),
                 )
             {
                 std::mem::swap(candidate, previous_group);
-                self.tail_track_ids[slot] = previous.tail_track_ids[slot];
-                self.tail_route_sends[slot] = previous.tail_route_sends[slot];
-                self.has_tail_route_sends |= self.tail_route_sends[slot];
-                self.tail_proven_grouped[slot] = previous.tail_proven_grouped[slot];
+                self.tails.track_ids[slot] = previous.tails.track_ids[slot];
+                self.tails.route_sends[slot] = previous.tails.route_sends[slot];
+                self.tails.has_route_sends |= self.tails.route_sends[slot];
+                self.tails.proven_grouped[slot] = previous.tails.proven_grouped[slot];
                 if let (Some(candidate_active), Some(previous_active)) = (
-                    self.tail_output_active.get_mut(slot),
-                    previous.tail_output_active.get(slot).copied(),
+                    self.tails.output_active.get_mut(slot),
+                    previous.tails.output_active.get(slot).copied(),
                 ) {
                     *candidate_active = previous_active;
                 }
                 if let (Some(candidate_scratch), Some(previous_scratch)) = (
-                    self.tail_output_scratch.get_mut(slot),
-                    previous.tail_output_active.get(slot).copied(),
+                    self.tails.output_scratch.get_mut(slot),
+                    previous.tails.output_active.get(slot).copied(),
                 ) {
                     *candidate_scratch = previous_scratch;
                 }
                 if let (Some(candidate_mix), Some(previous_mix)) = (
-                    self.tail_mixes.get_mut(slot),
-                    previous.tail_mixes.get(slot).copied(),
+                    self.tails.mixes.get_mut(slot),
+                    previous.tails.mixes.get(slot).copied(),
                 ) {
                     *candidate_mix = previous_mix;
                 }
                 if let (Some(candidate_start), Some(previous_start)) = (
-                    self.tail_suffix_starts.get_mut(slot),
-                    previous.tail_suffix_starts.get(slot).copied(),
+                    self.tails.suffix_starts.get_mut(slot),
+                    previous.tails.suffix_starts.get(slot).copied(),
                 ) {
                     *candidate_start = previous_start;
                 }
                 if let (Some(candidate_matrix), Some(previous_matrix)) = (
-                    self.tail_suffix_matrices.get_mut(slot),
-                    previous.tail_suffix_matrices.get(slot).copied(),
+                    self.tails.suffix_matrices.get_mut(slot),
+                    previous.tails.suffix_matrices.get(slot).copied(),
                 ) {
                     *candidate_matrix = previous_matrix;
                 }
                 if previous
-                    .tail_mutable_instruments
+                    .tails
+                    .mutable_instruments
                     .get(slot)
                     .and_then(Option::as_ref)
                     .is_some_and(|tail| !tail.committed_is_quiescent())
                     && let (Some(candidate), Some(previous_tail)) = (
-                        self.tail_mutable_instruments.get_mut(slot),
-                        previous.tail_mutable_instruments.get_mut(slot),
+                        self.tails.mutable_instruments.get_mut(slot),
+                        previous.tails.mutable_instruments.get_mut(slot),
                     )
                 {
                     std::mem::swap(candidate, previous_tail);
@@ -510,7 +514,7 @@ impl SessionPlayback {
         for (old_index, slot) in old_track_tail_slots.iter().copied().enumerate() {
             if let Some(slot) = slot
                 && let (Some(candidate), Some(old_chain)) = (
-                    self.tail_groups.get_mut(slot),
+                    self.tails.groups.get_mut(slot),
                     previous.device_chains.get_mut(old_index),
                 )
                 && candidate.is_none()
@@ -520,7 +524,7 @@ impl SessionPlayback {
                     .copied()
                     .flatten()
                     .map(|(start, _)| start);
-                self.tail_proven_grouped[slot] = route_new_tail_sends
+                self.tails.proven_grouped[slot] = route_new_tail_sends
                     && suffix_start.is_some_and(|start| {
                         start < old_chain.len()
                             && old_chain
@@ -529,7 +533,7 @@ impl SessionPlayback {
                                 .skip(start)
                                 .all(|entry| entry.foreign_processor().is_some())
                     })
-                    && !self.release_scratch.iter().any(|release| {
+                    && !self.scratch.releases.iter().any(|release| {
                         release
                             .location
                             .tail_group()
@@ -540,42 +544,46 @@ impl SessionPlayback {
                     old_chain,
                     hex_lattice::NativeRuntimeChain::empty(),
                 ));
-                self.tail_track_ids[slot] = previous.routes.get(old_index).map(|route| route.id);
-                self.tail_route_sends[slot] = route_new_tail_sends
+                self.tails.track_ids[slot] = previous
+                    .route_state
+                    .routes
+                    .get(old_index)
+                    .map(|route| route.id);
+                self.tails.route_sends[slot] = route_new_tail_sends
                     && old_graph
                         .and_then(|graph| graph.tracks.get(old_index))
                         .is_some_and(|track| {
                             !track.sends.is_empty() || !track.audio_feeds.is_empty()
                         });
-                self.has_tail_route_sends |= self.tail_route_sends[slot];
+                self.tails.has_route_sends |= self.tails.route_sends[slot];
                 if let (Some(active), Some(prepared_active)) = (
-                    self.tail_output_active.get_mut(slot),
+                    self.tails.output_active.get_mut(slot),
                     old_track_tail_output_active.get(old_index).copied(),
                 ) {
                     *active = prepared_active;
-                    if let Some(scratch) = self.tail_output_scratch.get_mut(slot) {
+                    if let Some(scratch) = self.tails.output_scratch.get_mut(slot) {
                         *scratch = prepared_active;
                     }
                 }
                 if let (Some(tail_mix), Some(old_track)) = (
-                    self.tail_mixes.get_mut(slot),
+                    self.tails.mixes.get_mut(slot),
                     previous.revision.arrangement().tracks().get(old_index),
                 ) {
                     *tail_mix = gain_recording::detached_mix(
                         previous,
                         old_track,
                         old_index,
-                        previous.arrangement_frame,
+                        previous.clocks.arrangement_frame,
                     );
                 }
                 if let (Some(start), Some((suffix_start, _))) = (
-                    self.tail_suffix_starts.get_mut(slot),
+                    self.tails.suffix_starts.get_mut(slot),
                     old_track_tail_metadata.get(old_index).copied().flatten(),
                 ) {
                     *start = suffix_start;
                 }
                 if let (Some(matrix), Some((_, suffix_matrix))) = (
-                    self.tail_suffix_matrices.get_mut(slot),
+                    self.tails.suffix_matrices.get_mut(slot),
                     old_track_tail_metadata.get(old_index).copied().flatten(),
                 ) {
                     *matrix = suffix_matrix;
@@ -586,9 +594,13 @@ impl SessionPlayback {
             let Some(slot) = slot else {
                 continue;
             };
-            let track_id = previous.routes.get(old_index).map(|route| route.id);
+            let track_id = previous
+                .route_state
+                .routes
+                .get(old_index)
+                .map(|route| route.id);
             if let (Some(candidate), Some(track_id)) =
-                (self.tail_mutable_instruments.get_mut(slot), track_id)
+                (self.tails.mutable_instruments.get_mut(slot), track_id)
                 && candidate.is_none()
                 && let Some(mut old_runtime) = previous
                     .mutable_instruments
@@ -600,7 +612,7 @@ impl SessionPlayback {
                     .copied()
                     .unwrap_or(false)
                 {
-                    old_runtime.cut_gate_deadlines_at(previous.performance_frame);
+                    old_runtime.cut_gate_deadlines_at(previous.clocks.performance_frame);
                 }
                 let sends = if retain_mutable_sends[old_index] {
                     let arrangement = previous.revision.arrangement();
@@ -627,26 +639,34 @@ impl SessionPlayback {
                     tail = tail.with_power_off_receiver(track.instrument_output_gain);
                     // The existing group bank reserves this slot. No downstream
                     // DSP is moved out of the active receiver.
-                    self.tail_groups[slot] = Some(hex_lattice::NativeRuntimeChain::empty());
+                    self.tails.groups[slot] = Some(hex_lattice::NativeRuntimeChain::empty());
                 }
                 *candidate = Some(tail);
             }
         }
-        self.receiver_power_off_slots
+        self.tails
+            .receiver_power_off_slots
             .copy_from_slice(receiver_power_off_slots);
-        for (index, route) in self.route_scratch.iter().enumerate() {
+        for (index, route) in self.scratch.routes.iter().enumerate() {
             let old_index = previous
+                .route_state
                 .routes
                 .get(index)
                 .filter(|old| old.id == route.id)
                 .map(|_| index)
-                .or_else(|| previous.routes.iter().position(|old| old.id == route.id));
+                .or_else(|| {
+                    previous
+                        .route_state
+                        .routes
+                        .iter()
+                        .position(|old| old.id == route.id)
+                });
             if let Some(old_index) = old_index {
                 if let Some((outgoing, incoming)) = verified_flat_group_faders
                     && (old_index == outgoing || old_index == incoming)
                 {
                     let arrangement = self.revision.arrangement();
-                    let fader = &mut self.track_faders[index];
+                    let fader = &mut self.route_state.track_faders[index];
                     let gain = arrangement.tracks()[index].mix().channel_gain();
                     if old_index == incoming {
                         // Fade the new post-device output once. The leaf fader
@@ -659,22 +679,22 @@ impl SessionPlayback {
                     }
                     continue;
                 }
-                self.track_faders[index] = previous.track_faders[old_index];
+                self.route_state.track_faders[index] = previous.route_state.track_faders[old_index];
                 let old_track = &previous.revision.arrangement().tracks()[old_index];
                 let track = &self.revision.arrangement().tracks()[index];
                 let rate = self.revision.arrangement().sample_rate();
                 let ordinary_track = old_track.source_id.is_none() && track.source_id.is_none();
                 if track.mix().muted() {
-                    self.track_faders[index].clear_mute();
-                } else if previous.playing && ordinary_track {
+                    self.route_state.track_faders[index].clear_mute();
+                } else if previous.clocks.playing && ordinary_track {
                     if old_track.mix().muted() {
                         // Ramp newly unmuted tracks smoothly from silence over 5 ms.
-                        self.track_faders[index].begin_unmute(rate);
+                        self.route_state.track_faders[index].begin_unmute(rate);
                     } else {
-                        self.track_faders[index].cancel_mute(rate);
+                        self.route_state.track_faders[index].cancel_mute(rate);
                     }
                 } else {
-                    self.track_faders[index].clear_mute();
+                    self.route_state.track_faders[index].clear_mute();
                 }
                 if !track.has_gain_automation() {
                     let gain = track.mix().channel_gain();
@@ -682,11 +702,11 @@ impl SessionPlayback {
                         .native_removal
                         .is_some_and(|pending| pending.faded_track(previous, route.id))
                     {
-                        self.track_faders[index].cancel_removal(gain, rate);
+                        self.route_state.track_faders[index].cancel_removal(gain, rate);
                     } else {
-                        self.track_faders[index].retarget(gain, rate);
+                        self.route_state.track_faders[index].retarget(gain, rate);
                     }
-                } else if previous.playing
+                } else if previous.clocks.playing
                     && self
                         .revision
                         .gain_recording_track()
@@ -695,37 +715,41 @@ impl SessionPlayback {
                         || old_track.gain_envelope != track.gain_envelope
                         || old_track.mix().channel_gain() != track.mix().channel_gain())
                 {
-                    self.track_faders[index].begin_automation_handoff(rate);
+                    self.route_state.track_faders[index].begin_automation_handoff(rate);
                 }
             }
         }
-        std::mem::swap(&mut self.routes, &mut self.route_scratch);
+        std::mem::swap(&mut self.route_state.routes, &mut self.scratch.routes);
         self.analytic_continuations
-            .copy_from_slice(&self.analytic_continuation_scratch);
-        std::mem::swap(&mut self.releases, &mut self.release_scratch);
-        self.release_order = next_order;
-        self.release_order_scratch = next_order;
-        std::mem::swap(&mut self.suppressions, &mut self.suppression_scratch);
-        self.performance_frame = previous.performance_frame;
-        self.pending_scene_follow = previous.pending_scene_follow.filter(|follow| {
-            matches!(
-                self.revision
+            .copy_from_slice(&self.scratch.analytic_continuations);
+        std::mem::swap(&mut self.route_state.releases, &mut self.scratch.releases);
+        self.route_state.release_order = next_order;
+        self.scratch.release_order = next_order;
+        std::mem::swap(
+            &mut self.route_state.suppressions,
+            &mut self.scratch.suppressions,
+        );
+        self.clocks.performance_frame = previous.clocks.performance_frame;
+        self.route_state.pending_scene_follow =
+            previous.route_state.pending_scene_follow.filter(|follow| {
+                matches!(
+                    self.revision
+                        .session()
+                        .scene_follow_action(follow.source_scene),
+                    Some(hex_project::SceneFollowAction::NextScene { .. })
+                ) && self
+                    .revision
                     .session()
-                    .scene_follow_action(follow.source_scene),
-                Some(hex_project::SceneFollowAction::NextScene { .. })
-            ) && self
-                .revision
-                .session()
-                .scene_cell_range(follow.next_scene)
-                .is_some()
-        });
-        self.arrangement_frame = arrangement_cut;
-        self.arrangement_loop_pass = arrangement_cut_pass;
-        self.interactive_start_frame = previous.interactive_start_frame;
-        self.interactive_onset_floor = old_floor;
-        self.pending_shared_chase = pending_shared_chase;
-        self.pending_shared_live = pending_shared_live;
-        self.playing = previous.playing;
+                    .scene_cell_range(follow.next_scene)
+                    .is_some()
+            });
+        self.clocks.arrangement_frame = arrangement_cut;
+        self.clocks.arrangement_loop_pass = arrangement_cut_pass;
+        self.clocks.interactive_start_frame = previous.clocks.interactive_start_frame;
+        self.clocks.interactive_onset_floor = old_floor;
+        self.route_state.pending_shared_chase = pending_shared_chase;
+        self.route_state.pending_shared_live = pending_shared_live;
+        self.clocks.playing = previous.clocks.playing;
         // Streamed voices continuing the same source position keep their
         // page-miss fade across the replacement (`crate::stream_miss_fade`).
         self.stream_miss_fades = previous.stream_miss_fades;
@@ -738,15 +762,16 @@ impl SessionPlayback {
         }
         self.capture_epoch = capture_epoch;
         previous.capture_epoch = previous_capture_epoch;
-        self.authored_clock_epoch = authored_clock_epoch;
-        self.anchor = candidate_anchor;
-        self.historical_floor = inherited_floor;
-        self.route_historical_floors
+        self.clocks.authored_epoch = authored_clock_epoch;
+        self.clocks.anchor = candidate_anchor;
+        self.clocks.historical_floor = inherited_floor;
+        self.clocks
+            .route_historical_floors
             .copy_from_slice(candidate_route_floors);
-        self.route_state_generation = if visible_state_changed {
-            previous.route_state_generation.wrapping_add(1)
+        self.route_state.generation = if visible_state_changed {
+            previous.route_state.generation.wrapping_add(1)
         } else {
-            previous.route_state_generation
+            previous.route_state.generation
         };
         if clock_transfer == GROUP_ROUTE_HISTORY_TRANSFER {
             let (candidate, old) = self
@@ -785,6 +810,7 @@ impl SessionPlayback {
         // Ordinary onset suppressions cannot shorten a held gate. Check for
         // admitted cuts once instead of searching the whole list for each proof.
         let has_gate_cutoffs = self
+            .route_state
             .suppressions
             .iter()
             .any(|entry| entry.gate_cutoff_frame().is_some());
@@ -799,7 +825,8 @@ impl SessionPlayback {
                 (!preserved).then(|| old.source_input_id()).flatten()
             });
         for runtime in self.mutable_instruments.iter_mut().flatten().chain(
-            self.tail_mutable_instruments
+            self.tails
+                .mutable_instruments
                 .iter_mut()
                 .flatten()
                 .filter(|tail| !tail.is_powering_off())
@@ -838,18 +865,23 @@ impl SessionPlayback {
                 &disconnected,
                 retained,
                 retained_live,
-                previous.performance_frame,
+                previous.clocks.performance_frame,
             );
-            runtime.reconcile_gate_deadlines_at(previous.performance_frame, |signature| {
+            runtime.reconcile_gate_deadlines_at(previous.clocks.performance_frame, |signature| {
                 let key = signature.key();
                 let arrangement_key = || {
                     previous
+                        .route_state
                         .routes
                         .iter()
                         .position(|route| route.id == key.track)
                         .is_some_and(|index| {
-                            effective_midi_route(&previous.revision, &previous.routes, index)
-                                .is_ok_and(|route| route.owner == RouteOwner::Arrangement)
+                            effective_midi_route(
+                                &previous.revision,
+                                &previous.route_state.routes,
+                                index,
+                            )
+                            .is_ok_and(|route| route.owner == RouteOwner::Arrangement)
                         })
                 };
                 if revision.midi_clip_inactive(key.track, key.clip)
@@ -857,6 +889,7 @@ impl SessionPlayback {
                     || (cut_arrangement_mutable_gates
                         && arrangement_key()
                         && !previous
+                            .route_state
                             .routes
                             .iter()
                             .position(|route| route.id == key.track)
@@ -864,23 +897,24 @@ impl SessionPlayback {
                     || (!timing_changed
                         && old_loop == new_loop
                         && !midi_layout_changed
-                        && key.loop_pass == previous.arrangement_loop_pass
+                        && key.loop_pass == previous.clocks.arrangement_loop_pass
                         && arrangement_key()
                         && previous
                             .revision
                             .retained_midi_prefix_end(revision, key)
                             .is_some_and(|(end_beat, end)| {
-                                end <= previous.arrangement_frame
+                                end <= previous.clocks.arrangement_frame
                                     && signature.details().1 > end_beat
                             }))
                 {
-                    return Some(previous.performance_frame);
+                    return Some(previous.clocks.performance_frame);
                 }
                 if !has_gate_cutoffs {
                     return None;
                 }
                 let (onset, old_gate, pitch, channel, velocity) = signature.details();
-                self.suppressions
+                self.route_state
+                    .suppressions
                     .iter()
                     .filter_map(|entry| {
                         let cutoff = entry.gate_cutoff_frame()?;

@@ -60,7 +60,6 @@ impl AudioCandidatePreparation {
 
     /// Prepare one transient native input through the same original-bank custody.
     /// No authored points, provider owner or publication authority are fabricated.
-    #[allow(clippy::too_many_arguments)]
     pub fn prepare_with_effect_registry_and_native_parameter_input_on_control(
         &mut self,
         project: &Project,
@@ -80,7 +79,6 @@ impl AudioCandidatePreparation {
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn prepare_with_sampler(
         &mut self,
         project: &Project,

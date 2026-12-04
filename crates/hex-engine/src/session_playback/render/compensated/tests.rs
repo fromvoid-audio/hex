@@ -31,7 +31,7 @@ fn grouped_passthrough_preserves_nested_inputs_and_delayed_stereo_pcm() {
     let revision = crate::signal_graph::tests::prepare(&f).unwrap();
     let mut block = SessionPlayback::new(Arc::clone(&revision)).unwrap();
     let mut scalar = SessionPlayback::new(revision).unwrap();
-    scalar.resident_source_scratch.clear();
+    scalar.scratch.resident_sources.clear();
     for runtime in [&mut block, &mut scalar] {
         runtime.apply(SessionPlaybackCommand::Play).unwrap();
         runtime.render(&mut [[0.; 2]; 1]).unwrap();
@@ -91,7 +91,7 @@ fn aligned_main_sum_preserves_sample_order_across_a_loop() {
     assert_eq!(revision.arrangement().main_latency_frames(), 7);
     let mut batched = SessionPlayback::new(Arc::clone(&revision)).unwrap();
     let mut scalar = SessionPlayback::new(revision).unwrap();
-    scalar.resident_source_scratch.clear();
+    scalar.scratch.resident_sources.clear();
     for playback in [&mut batched, &mut scalar] {
         playback.apply(SessionPlaybackCommand::Play).unwrap();
     }
@@ -107,9 +107,18 @@ fn aligned_main_sum_preserves_sample_order_across_a_loop() {
     for (actual, expected) in actual.into_iter().zip(expected) {
         assert_eq!(actual.map(f32::to_bits), expected.map(f32::to_bits));
     }
-    assert_eq!(batched.arrangement_frame, scalar.arrangement_frame);
-    assert_eq!(batched.arrangement_loop_pass, scalar.arrangement_loop_pass);
-    assert_eq!(batched.performance_frame, scalar.performance_frame);
+    assert_eq!(
+        batched.clocks.arrangement_frame,
+        scalar.clocks.arrangement_frame
+    );
+    assert_eq!(
+        batched.clocks.arrangement_loop_pass,
+        scalar.clocks.arrangement_loop_pass
+    );
+    assert_eq!(
+        batched.clocks.performance_frame,
+        scalar.clocks.performance_frame
+    );
 }
 
 #[test]
@@ -125,8 +134,8 @@ fn unity_batch_preserves_each_meter_tap_and_refuses_active_faders() {
         .unwrap(),
     );
     let mut runtime = SessionPlayback::new(revision).unwrap();
-    runtime.resident_source_scratch = vec![[[0.0; 2]; 256]];
-    runtime.track_fader_scratch[0] =
+    runtime.scratch.resident_sources = vec![[[0.0; 2]; 256]];
+    runtime.scratch.track_faders[0] =
         crate::session_playback::track_fader::TrackFader::new([1.0; 2]);
     let input = [
         [-0.0, 0.0],
@@ -134,7 +143,7 @@ fn unity_batch_preserves_each_meter_tap_and_refuses_active_faders() {
         [0.75, -0.25],
         [f32::INFINITY, f32::NAN],
     ];
-    runtime.resident_source_scratch[0][..input.len()].copy_from_slice(&input);
+    runtime.scratch.resident_sources[0][..input.len()].copy_from_slice(&input);
     let mut routes = [ResidentRoute::Scalar; MAX_TRACKS];
     routes[0] = ResidentRoute::Passthrough;
     let aligned = [false; MAX_TRACKS];
@@ -142,7 +151,7 @@ fn unity_batch_preserves_each_meter_tap_and_refuses_active_faders() {
     assert!(routes[0] == ResidentRoute::Unity);
     let actual = hex_lattice::DeviceMeter::default();
     let expected = hex_lattice::DeviceMeter::default();
-    for (original, batched) in input.into_iter().zip(runtime.resident_source_scratch[0]) {
+    for (original, batched) in input.into_iter().zip(runtime.scratch.resident_sources[0]) {
         let first = original.map(|sample| sample + 0.0);
         let second = first.map(|sample| sample + 0.0);
         expected.observe_input(&[first]);
@@ -153,12 +162,12 @@ fn unity_batch_preserves_each_meter_tap_and_refuses_active_faders() {
         actual.observe_output(&[batched]);
         assert_eq!(actual.take_peaks(), expected.take_peaks());
     }
-    runtime.track_fader_scratch[0].retarget([0.5; 2], 48_000);
-    runtime.resident_source_scratch[0][0] = [-0.25, 0.5];
+    runtime.scratch.track_faders[0].retarget([0.5; 2], 48_000);
+    runtime.scratch.resident_sources[0][0] = [-0.25, 0.5];
     routes[0] = ResidentRoute::Passthrough;
     runtime.prepare_unity_faders(1, &mut routes, &aligned);
     assert!(routes[0] == ResidentRoute::Passthrough);
-    assert_eq!(runtime.resident_source_scratch[0][0], [-0.25, 0.5]);
+    assert_eq!(runtime.scratch.resident_sources[0][0], [-0.25, 0.5]);
 }
 
 #[test]
@@ -294,7 +303,7 @@ fn return_capture_and_refusal(gain: f32, session: bool) {
     // Each runtime has its own meter endpoints for independent readings.
     let mut actual = create_runtime();
     let mut scalar = create_runtime();
-    scalar.resident_source_scratch.clear();
+    scalar.scratch.resident_sources.clear();
     for runtime in [&mut actual, &mut scalar] {
         runtime.set_device_metering(true);
         if let Some(scene) = scene {
@@ -349,7 +358,7 @@ fn return_capture_and_refusal(gain: f32, session: bool) {
     let expected = capture(&mut scalar, scalar_plan.as_ref());
     let captured = capture(&mut actual, actual_plan.as_ref());
     assert!(
-        actual.return_scratch[0][1..]
+        actual.scratch.returns[0][1..]
             .iter()
             .any(|frame| *frame != [0.0; 2]),
         "batched send window"
@@ -755,9 +764,9 @@ fn resident_alignment_matches_scalar_automation_capture_seek_and_rollback() {
     assert_eq!(revision.arrangement().main_latency_frames(), 288);
     let mut batched = SessionPlayback::new(Arc::clone(&revision)).unwrap();
     let mut scalar = SessionPlayback::new(revision).unwrap();
-    scalar.resident_source_scratch.clear();
+    scalar.scratch.resident_sources.clear();
     for runtime in [&mut batched, &mut scalar] {
-        runtime.track_faders[0].retarget([0.7, 0.2], 48_000);
+        runtime.route_state.track_faders[0].retarget([0.7, 0.2], 48_000);
         runtime.set_device_metering(true);
         runtime.apply(SessionPlaybackCommand::Play).unwrap();
     }
@@ -802,8 +811,14 @@ fn resident_alignment_matches_scalar_automation_capture_seek_and_rollback() {
     for size in [1, 7, 256, 512] {
         assert_eq!(render(&mut batched, size), render(&mut scalar, size));
     }
-    assert_eq!(batched.track_faders[0], scalar.track_faders[0]);
-    assert_eq!(batched.arrangement_frame, scalar.arrangement_frame);
+    assert_eq!(
+        batched.route_state.track_faders[0],
+        scalar.route_state.track_faders[0]
+    );
+    assert_eq!(
+        batched.clocks.arrangement_frame,
+        scalar.clocks.arrangement_frame
+    );
     for runtime in [&mut batched, &mut scalar] {
         runtime.apply(SessionPlaybackCommand::Seek(61)).unwrap();
     }
@@ -1009,8 +1024,14 @@ fn active_browser_insert_blocks_match_single_frames_through_launch_finish_and_wr
             );
         }
         assert_eq!(actual, expected);
-        assert_eq!(batched.arrangement_frame, scalar.arrangement_frame);
-        assert_eq!(batched.arrangement_loop_pass, scalar.arrangement_loop_pass);
+        assert_eq!(
+            batched.clocks.arrangement_frame,
+            scalar.clocks.arrangement_frame
+        );
+        assert_eq!(
+            batched.clocks.arrangement_loop_pass,
+            scalar.clocks.arrangement_loop_pass
+        );
     }
 }
 
@@ -1098,7 +1119,7 @@ fn block_compensated_route_matches_scalar_with_sidechain_group_return_and_main_l
     );
     let mut batched = SessionPlayback::new(Arc::clone(&revision)).unwrap();
     let mut scalar = SessionPlayback::new(revision).unwrap();
-    scalar.resident_source_scratch.clear();
+    scalar.scratch.resident_sources.clear();
     for runtime in [&mut batched, &mut scalar] {
         runtime.set_device_metering(true);
         runtime.apply(SessionPlaybackCommand::Play).unwrap();
@@ -1185,7 +1206,10 @@ fn block_compensated_route_matches_scalar_with_sidechain_group_return_and_main_l
         assert!(batch_size > 1);
         assert_eq!(scalar_size, 1);
     }
-    assert_eq!(batched.arrangement_frame, scalar.arrangement_frame);
+    assert_eq!(
+        batched.clocks.arrangement_frame,
+        scalar.clocks.arrangement_frame
+    );
     for runtime in [&mut batched, &mut scalar] {
         runtime.apply(SessionPlaybackCommand::Seek(61)).unwrap();
     }
@@ -1298,7 +1322,7 @@ fn compensated_parameter_gestures_match_scalar_pcm_and_receipts() {
             );
             let mut block = SessionPlayback::new(Arc::clone(&revision)).unwrap();
             let mut scalar = SessionPlayback::new(revision).unwrap();
-            scalar.resident_source_scratch.clear();
+            scalar.scratch.resident_sources.clear();
             for playback in [&mut block, &mut scalar] {
                 playback.apply(SessionPlaybackCommand::Play).unwrap();
                 playback.render(&mut [[0.0; 2]; 768]).unwrap();
@@ -1455,7 +1479,7 @@ fn parallel_wave_executes_return_buses_behind_512_frame_pdc() {
     );
     let mut parallel = SessionPlayback::new(Arc::clone(&revision)).unwrap();
     let mut scalar = SessionPlayback::new(revision).unwrap();
-    scalar.resident_source_scratch.clear();
+    scalar.scratch.resident_sources.clear();
     for runtime in [&mut parallel, &mut scalar] {
         runtime.apply(SessionPlaybackCommand::Play).unwrap();
     }
@@ -1537,7 +1561,7 @@ fn block_compensated_route_handles_active_audio_release_and_scalar_automation() 
         let revision = crate::signal_graph::tests::prepare(&f).unwrap();
         let mut block = SessionPlayback::new(Arc::clone(&revision)).unwrap();
         let mut scalar = SessionPlayback::new(revision).unwrap();
-        scalar.resident_source_scratch.clear();
+        scalar.scratch.resident_sources.clear();
         for runtime in [&mut block, &mut scalar] {
             runtime.apply(SessionPlaybackCommand::Play).unwrap();
             runtime
@@ -1566,7 +1590,7 @@ fn block_compensated_route_handles_active_audio_release_and_scalar_automation() 
         block.render(&mut trig_a).unwrap();
         scalar.render(&mut trig_b).unwrap();
         assert_eq!(trig_a, trig_b);
-        assert!(block.routes[0].audio_release.is_some());
+        assert!(block.route_state.routes[0].audio_release.is_some());
         assert!(
             block.can_block_compensated_route(256),
             "active audio_release fade must stay eligible for block compensated routing"
@@ -1585,7 +1609,7 @@ fn block_compensated_route_handles_active_audio_release_and_scalar_automation() 
         assert_eq!(out_a, out_b);
         assert!(max_slice > 1, "expected block slice > 1, got {max_slice}");
         assert!(
-            block.routes[0].audio_release.is_none(),
+            block.route_state.routes[0].audio_release.is_none(),
             "expired audio_release must be pruned after block render"
         );
     }
@@ -1696,7 +1720,7 @@ fn block_compensated_route_handles_active_audio_release_and_scalar_automation() 
         };
         let mut block = SessionPlayback::new(Arc::clone(&revision)).unwrap();
         let mut scalar = SessionPlayback::new(revision).unwrap();
-        scalar.resident_source_scratch.clear();
+        scalar.scratch.resident_sources.clear();
         for runtime in [&mut block, &mut scalar] {
             runtime.apply(SessionPlaybackCommand::Play).unwrap();
         }
@@ -1792,7 +1816,7 @@ fn in_place_resident_tracks_and_zero_delay_static_sends_match_scalar_bit_for_bit
     );
     let mut block = SessionPlayback::new(Arc::clone(&revision)).unwrap();
     let mut scalar = SessionPlayback::new(revision).unwrap();
-    scalar.resident_source_scratch.clear();
+    scalar.scratch.resident_sources.clear();
     for runtime in [&mut block, &mut scalar] {
         runtime.apply(SessionPlaybackCommand::Play).unwrap();
     }
@@ -1954,7 +1978,7 @@ fn streamed_tracks_batch_in_per_frame_compensated_fallback_without_per_frame_pag
     );
     let mut batched = SessionPlayback::new(Arc::clone(&revision)).unwrap();
     let mut scalar = SessionPlayback::new(revision).unwrap();
-    scalar.resident_source_scratch.clear();
+    scalar.scratch.resident_sources.clear();
     batched.apply(SessionPlaybackCommand::Play).unwrap();
     scalar.apply(SessionPlaybackCommand::Play).unwrap();
     assert!(
@@ -2061,9 +2085,10 @@ fn muted_streamed_track_with_active_fader_smoothing_reports_stream_demand() {
 
     // While the track fader is smoothing (e.g. fading out to mute), inline rendering
     // still reads raw audio, so stream demand must report its page extent.
-    playback.track_faders[0] = crate::session_playback::track_fader::TrackFader::new([1.0; 2]);
-    playback.track_faders[0].retarget([0.0; 2], rate);
-    assert!(playback.track_faders[0].active());
+    playback.route_state.track_faders[0] =
+        crate::session_playback::track_fader::TrackFader::new([1.0; 2]);
+    playback.route_state.track_faders[0].retarget([0.0; 2], rate);
+    assert!(playback.route_state.track_faders[0].active());
     let mut smoothing = Vec::new();
     playback
         .visit_ordinary_stream_chunk(256, None, &mut |extent| {

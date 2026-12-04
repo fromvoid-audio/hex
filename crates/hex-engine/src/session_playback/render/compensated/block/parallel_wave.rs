@@ -107,7 +107,7 @@ impl SessionPlayback {
                         {
                             continue;
                         }
-                        let route = self.route_scratch[index];
+                        let route = self.scratch.routes[index];
                         let chain_owner = crate::ProcessorChainOwner::Track(route.id.value());
                         let dragged = match active_drag_owner {
                             Some(drag_owner) if drag_owner == chain_owner => true,
@@ -283,7 +283,6 @@ impl SessionPlayback {
         Ok(staged)
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn stage_parallel_track_task<P: MediaPages + ?Sized>(
         &mut self,
         index: usize,
@@ -295,7 +294,7 @@ impl SessionPlayback {
     ) -> Result<usize, SessionPlaybackError> {
         let count = ctx.count;
         let work_start = self.render_work.track(index);
-        let route = self.route_scratch[index];
+        let route = self.scratch.routes[index];
         let mut arrivals = [crate::wave_executor::WaveStageArrival::default();
             crate::wave_executor::MAX_WAVE_STAGES];
         let (has_instrument, has_midi_source, device_count) = {
@@ -328,10 +327,11 @@ impl SessionPlayback {
             || self.revision.source_routing().is_shared(index)
             || !matches!(route.owner, RouteOwner::Arrangement);
         let first_release = self
-            .release_scratch
+            .scratch
+            .releases
             .partition_point(|entry| entry.location.track_index() < index);
         let release_end = first_release
-            + self.release_scratch[first_release..]
+            + self.scratch.releases[first_release..]
                 .partition_point(|entry| entry.location.track_index() == index);
         let has_generator =
             first_release < release_end || has_analytic_source || has_mutable_instrument;
@@ -374,9 +374,9 @@ impl SessionPlayback {
                                 route,
                                 historical_floor: self.historical_floor_for(index),
                                 interactive_onset_floor: (ctx.loop_pass == 0)
-                                    .then_some(self.interactive_onset_floor)
+                                    .then_some(self.clocks.interactive_onset_floor)
                                     .flatten(),
-                                suppressions: &self.suppression_scratch,
+                                suppressions: &self.scratch.suppressions,
                                 continuations: &self.analytic_continuations,
                                 index,
                                 raw: true,
@@ -421,14 +421,14 @@ impl SessionPlayback {
                                 ),
                                 route: effective_midi_route(
                                     &self.revision,
-                                    &self.route_scratch,
+                                    &self.scratch.routes,
                                     index,
                                 )?,
                                 historical_floor: self.historical_floor_for(index),
                                 interactive_onset_floor: (ctx.loop_pass == 0)
-                                    .then_some(self.interactive_onset_floor)
+                                    .then_some(self.clocks.interactive_onset_floor)
                                     .flatten(),
-                                suppressions: &self.suppression_scratch,
+                                suppressions: &self.scratch.suppressions,
                                 continuations: &self.analytic_continuations,
                                 index,
                                 raw: true,
@@ -436,9 +436,9 @@ impl SessionPlayback {
                                 timing: &ctx.timing,
                                 table: self.revision.session().sine_table(),
                             },
-                            &self.route_scratch,
-                            self.historical_floor,
-                            &self.route_historical_floors,
+                            &self.scratch.routes,
+                            self.clocks.historical_floor,
+                            &self.clocks.route_historical_floors,
                             &mut self.spans,
                             ctx.performance_frame,
                             ctx.arrangement_frame,
@@ -454,22 +454,22 @@ impl SessionPlayback {
                                     self.midi_admission.as_ref(),
                                 ),
                                 sources: inputs.sources,
-                                routes: &self.route_scratch,
+                                routes: &self.scratch.routes,
                                 runtimes: &mut self.mutable_instruments,
                                 onsets: &mut self.mutable_onsets,
-                                suppressions: &self.suppression_scratch,
+                                suppressions: &self.scratch.suppressions,
                                 events: &mut self.mutable_events,
                                 spans: &mut self.spans,
                                 performance_frame: ctx.performance_frame,
                                 arrangement_frame: ctx.arrangement_frame,
                                 arrangement_loop_pass: ctx.loop_pass,
                                 transient: None,
-                                chase_at_start: self.interactive_start_frame
+                                chase_at_start: self.clocks.interactive_start_frame
                                     == Some(ctx.performance_frame),
                                 interactive_onset_floor: (ctx.loop_pass == 0)
-                                    .then_some(self.interactive_onset_floor)
+                                    .then_some(self.clocks.interactive_onset_floor)
                                     .flatten(),
-                                pending_shared_chase: self.pending_shared_chase,
+                                pending_shared_chase: self.route_state.pending_shared_chase,
                                 loop_region: if self.linear_arrangement_export {
                                     None
                                 } else {
@@ -482,7 +482,7 @@ impl SessionPlayback {
                             None,
                         )?;
                     }
-                    for release in &self.release_scratch[first_release..release_end] {
+                    for release in &self.scratch.releases[first_release..release_end] {
                         let remaining = release.end_frame().saturating_sub(ctx.performance_frame);
                         let frames = count.min(usize::try_from(remaining).unwrap_or(usize::MAX));
                         render_release_raw(
@@ -507,7 +507,7 @@ impl SessionPlayback {
                         .edge_block(source_input_edge, audio)
                         .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
                     if ctx.has_group_input[index] {
-                        add_main_track(audio, &self.resident_source_scratch[index][..count]);
+                        add_main_track(audio, &self.scratch.resident_sources[index][..count]);
                     }
                     track.apply_instrument_input_gain(audio);
                     if self.device_metering {
@@ -566,7 +566,7 @@ impl SessionPlayback {
         return_written_mask: &mut u64,
     ) -> Result<usize, SessionPlaybackError> {
         if index < 64 && (*return_written_mask & (1_u64 << index)) == 0 {
-            self.return_scratch[index][..ctx.count].fill([0.0; 2]);
+            self.scratch.returns[index][..ctx.count].fill([0.0; 2]);
             *return_written_mask |= 1_u64 << index;
         }
         let mut arrivals = [crate::wave_executor::WaveStageArrival::default();
@@ -593,7 +593,7 @@ impl SessionPlayback {
         match exec.push_task(
             index,
             moved,
-            &self.return_scratch[index][..ctx.count],
+            &self.scratch.returns[index][..ctx.count],
             ctx.frame_offset,
             0,
             device_count,
@@ -633,7 +633,7 @@ impl SessionPlayback {
                 // already been consumed during staging, so reclaiming directly into
                 // `resident_source_scratch[index]` eliminates a full scratch copy.
                 let (owner_index, chain, err) =
-                    exec.reclaim_task(slot, &mut self.resident_source_scratch[index][..count]);
+                    exec.reclaim_task(slot, &mut self.scratch.resident_sources[index][..count]);
                 self.device_chains[owner_index] = chain;
                 if wave_err.is_some() {
                     return;
@@ -672,7 +672,7 @@ impl SessionPlayback {
                 let (owner_index, chain, err) = if has_feeds {
                     exec.reclaim_task(slot, &mut scratch.send[..count])
                 } else {
-                    exec.reclaim_task(slot, &mut self.return_scratch[index][..count])
+                    exec.reclaim_task(slot, &mut self.scratch.returns[index][..count])
                 };
                 self.return_chains[owner_index] = chain;
                 if wave_err.is_some() {

@@ -230,7 +230,10 @@ fn stopped_foreign_main_and_paused_shared_source_releases_advance_once_together(
         );
         assert!(warm.iter().flatten().any(|sample| *sample > 0.0));
         assert_eq!(
-            (attached.arrangement_frame, attached.performance_frame),
+            (
+                attached.clocks.arrangement_frame,
+                attached.clocks.performance_frame
+            ),
             (0, 0)
         );
         attached.apply(SessionPlaybackCommand::Play).unwrap();
@@ -254,7 +257,10 @@ fn stopped_foreign_main_and_paused_shared_source_releases_advance_once_together(
                 .committed_range_is_quiescent(0..removed.main_chain.len())
         );
         assert_eq!(
-            (removed.arrangement_frame, removed.performance_frame),
+            (
+                removed.clocks.arrangement_frame,
+                removed.clocks.performance_frame
+            ),
             (0, 0)
         );
         // No sample elapses between input removal and Main replacement: the
@@ -266,7 +272,8 @@ fn stopped_foreign_main_and_paused_shared_source_releases_advance_once_together(
         assert_eq!(candidate.mutable_instruments.iter().flatten().count(), 1);
         assert!(
             candidate
-                .tail_mutable_instruments
+                .tails
+                .mutable_instruments
                 .iter()
                 .all(Option::is_none)
         );
@@ -316,7 +323,10 @@ fn stopped_foreign_main_and_paused_shared_source_releases_advance_once_together(
                 )
                 .unwrap();
             assert_eq!(
-                (candidate.arrangement_frame, candidate.performance_frame),
+                (
+                    candidate.clocks.arrangement_frame,
+                    candidate.clocks.performance_frame
+                ),
                 (0, 0)
             );
             start = end;

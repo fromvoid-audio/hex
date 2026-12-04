@@ -63,20 +63,21 @@ impl SessionPlayback {
         else {
             return false;
         };
-        let slots = self.tail_mutable_instruments.len();
+        let slots = self.tails.mutable_instruments.len();
         for slot in 0..slots {
             let matching_owner = self
-                .tail_mutable_instruments
+                .tails
+                .mutable_instruments
                 .get(slot)
                 .and_then(Option::as_ref)
                 .is_some_and(|tail| tail.track_id.value() == owner);
             if !matching_owner {
                 continue;
             }
-            let Some(previous) = self.tail_groups.get(slot).and_then(Option::as_ref) else {
+            let Some(previous) = self.tails.groups.get(slot).and_then(Option::as_ref) else {
                 continue;
             };
-            let Some(suffix_start) = self.tail_suffix_starts.get(slot).copied() else {
+            let Some(suffix_start) = self.tails.suffix_starts.get(slot).copied() else {
                 continue;
             };
             let Some(candidate) = self.device_chains.get_mut(track_index) else {
@@ -184,7 +185,7 @@ impl SessionPlayback {
         for chain in &mut self.return_chains {
             chain.cancel_all_processor_auditions();
         }
-        for chain in self.tail_groups.iter_mut().flatten() {
+        for chain in self.tails.groups.iter_mut().flatten() {
             chain.cancel_all_processor_auditions();
         }
         self.main_chain.cancel_all_processor_auditions();
@@ -192,7 +193,7 @@ impl SessionPlayback {
     }
 
     pub(crate) fn cancel_retired_processor_auditions(&mut self) {
-        for chain in self.tail_groups.iter_mut().flatten() {
+        for chain in self.tails.groups.iter_mut().flatten() {
             chain.cancel_all_processor_auditions();
         }
         self.return_effect_tails.cancel_all_processor_auditions();

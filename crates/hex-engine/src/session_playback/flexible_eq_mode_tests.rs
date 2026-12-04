@@ -93,8 +93,8 @@ fn flexible_eq_second_mode_switch_defers_until_the_first_fade_drains() {
         Some(SessionPlaybackError::DeviceTransitionBusy)
     );
     assert!(third.require_fresh_candidate().is_ok());
-    assert!(second.playing);
-    assert!(second.tail_groups.iter().all(Option::is_none));
+    assert!(second.clocks.playing);
+    assert!(second.tails.groups.iter().all(Option::is_none));
     // 256 fade frames at 48 kHz, 64 already rendered: drain in odd blocks.
     let mut rendered = 64;
     while third.device_transition_busy(&second) {
@@ -108,7 +108,7 @@ fn flexible_eq_second_mode_switch_defers_until_the_first_fade_drains() {
     third
         .try_inherit_state_from(&mut second)
         .expect("drained fade admits the second switch");
-    assert_eq!(third.tail_groups.iter().flatten().count(), 0);
+    assert_eq!(third.tails.groups.iter().flatten().count(), 0);
     let mut after = vec![[0.0; 2]; 2048];
     third.render(&mut after).expect("left/right render");
     output.extend_from_slice(&after);
@@ -159,7 +159,7 @@ fn flexible_eq_mode_switch_retargets_live_chain_without_a_detached_tail() {
     changed
         .try_inherit_state_from(&mut previous)
         .expect("mode switch retargets");
-    assert_eq!(changed.tail_groups.iter().flatten().count(), 0);
+    assert_eq!(changed.tails.groups.iter().flatten().count(), 0);
 
     let mut after = vec![[0.0; 2]; 2048];
     changed.render(&mut after).expect("changed render");

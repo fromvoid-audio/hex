@@ -189,10 +189,15 @@ impl SessionPlayback {
         // Its approved cut can still use the usual processor-history plan.
         let mapped_main_clock = same_base_timing && new_loop_region == old_loop_region;
         if confirmed_insert
-            && (previous.playing
+            && (previous.clocks.playing
                 || !mapped_main_clock
-                || previous.periodic_tempo() != self.periodic_tempo_at(previous.arrangement_frame)
-                || previous.routes.iter().any(|route| route.pending.is_some()))
+                || previous.periodic_tempo()
+                    != self.periodic_tempo_at(previous.clocks.arrangement_frame)
+                || previous
+                    .route_state
+                    .routes
+                    .iter()
+                    .any(|route| route.pending.is_some()))
         {
             return Err(SessionPlaybackError::InvalidCommand);
         }
@@ -239,7 +244,8 @@ impl SessionPlayback {
         let donor_epoch_matches = previous.compensation.as_ref().is_none_or(|old| {
             old.delays.latest_stamp().is_none_or(|stamp| {
                 !stamp.transport_is_running
-                    || stamp.performance_frame.checked_add(1) == Some(previous.performance_frame)
+                    || stamp.performance_frame.checked_add(1)
+                        == Some(previous.clocks.performance_frame)
             })
         });
         // First upstream lookahead introduces a new empty delay epoch. There
@@ -295,7 +301,7 @@ impl SessionPlayback {
                             )
                     })
             })
-            && !previous.tail_output_active.iter().any(|active| *active)
+            && !previous.tails.output_active.iter().any(|active| *active)
             && !previous
                 .return_effect_tails
                 .slots()
@@ -307,7 +313,7 @@ impl SessionPlayback {
         // A track with no source qualifies for the cold history check even
         // when another track has a hosted generator. The gate handoff above
         // still uses its separate fresh-generator admission check.
-        let history_track = if previous.playing {
+        let history_track = if previous.clocks.playing {
             let old = previous.revision.arrangement().tracks();
             let new = self.revision.arrangement().tracks();
             cold_added_track(new, old)
@@ -330,7 +336,7 @@ impl SessionPlayback {
                                 .zip(previous.compensation.as_ref())
                                 .filter(|(_, old)| old.delays.history_ready())
                                 .and_then(|(candidate, old)| {
-                                    previous.arrangement_frame.checked_sub(u64::from(
+                                    previous.clocks.arrangement_frame.checked_sub(u64::from(
                                         candidate.horizon().max(old.horizon()),
                                     ))
                                 })
@@ -356,7 +362,7 @@ impl SessionPlayback {
                         fresh_added_audio_track(
                             new,
                             old,
-                            previous.arrangement_frame,
+                            previous.clocks.arrangement_frame,
                             ended_by,
                             clock_ready && !has_foreign,
                         )
@@ -386,10 +392,11 @@ impl SessionPlayback {
                 .any(|tail| tail.output_active)
         {
             let safe = !force_restart
-                && previous.playing
+                && previous.clocks.playing
                 && same_base_timing
                 && old_loop_region == new_loop_region
-                && previous.periodic_tempo() == self.periodic_tempo_at(previous.arrangement_frame)
+                && previous.periodic_tempo()
+                    == self.periodic_tempo_at(previous.clocks.arrangement_frame)
                 && donor_epoch_matches
                 && previous
                     .compensation
@@ -444,7 +451,7 @@ impl SessionPlayback {
                     !matches!(history, FreshHistory::ColdTrack(id) if staged_track == Some(*id))
                 })
                 .or_else(|| {
-                    if !previous.playing
+                    if !previous.clocks.playing
                         || !same_base_timing
                         || self.revision.arrangement().tracks().len().checked_add(1)
                             != Some(previous.revision.arrangement().tracks().len())
@@ -459,7 +466,7 @@ impl SessionPlayback {
                         || if old_loop_region.is_some() {
                             candidate.horizon() != old.horizon()
                         } else {
-                            previous.arrangement_frame
+                            previous.clocks.arrangement_frame
                                 < u64::from(candidate.horizon().max(old.horizon()))
                         }
                     {
@@ -489,7 +496,7 @@ impl SessionPlayback {
                         fresh_added_audio_track(
                             previous.revision.arrangement().tracks(),
                             self.revision.arrangement().tracks(),
-                            previous.arrangement_frame,
+                            previous.clocks.arrangement_frame,
                             None,
                             true,
                         )
@@ -524,7 +531,8 @@ impl SessionPlayback {
         let group_route_track = if continuous_insert
             && !force_restart
             && mapped_main_clock
-            && previous.periodic_tempo() == self.periodic_tempo_at(previous.arrangement_frame)
+            && previous.periodic_tempo()
+                == self.periodic_tempo_at(previous.clocks.arrangement_frame)
             && donor_epoch_matches
         {
             self.native_removal
@@ -541,9 +549,10 @@ impl SessionPlayback {
             .native_removal
             .and_then(|pending| pending.verified_flat_group_faders(previous));
         let removed_send_clock = !force_restart
-            && previous.playing
+            && previous.clocks.playing
             && mapped_main_clock
-            && previous.periodic_tempo() == self.periodic_tempo_at(previous.arrangement_frame)
+            && previous.periodic_tempo()
+                == self.periodic_tempo_at(previous.clocks.arrangement_frame)
             && donor_epoch_matches
             && self.revision.arrangement().main_latency_frames()
                 == previous.revision.arrangement().main_latency_frames()
@@ -619,9 +628,9 @@ impl SessionPlayback {
             {
                 Some(0)
             }
-            _ if previous.playing
-                || previous.performance_frame != 0
-                || previous.arrangement_frame != 0 =>
+            _ if previous.clocks.playing
+                || previous.clocks.performance_frame != 0
+                || previous.clocks.arrangement_frame != 0 =>
             {
                 None
             }
@@ -757,17 +766,19 @@ impl SessionPlayback {
         // a proven retained foreign tail. Keep the predecessor alive instead.
         if relocate
             && previous
-                .tail_proven_grouped
+                .tails
+                .proven_grouped
                 .iter()
                 .enumerate()
                 .any(|(slot, proven)| {
                     *proven
                         && (previous
-                            .tail_output_active
+                            .tails
+                            .output_active
                             .get(slot)
                             .copied()
                             .unwrap_or(false)
-                            || previous.releases.iter().any(|release| {
+                            || previous.route_state.releases.iter().any(|release| {
                                 release
                                     .location
                                     .tail_group()
@@ -783,7 +794,7 @@ impl SessionPlayback {
             return Err(SessionPlaybackError::LatencyLayoutChanged);
         }
         let same_periodic_timing =
-            previous.periodic_tempo() == self.periodic_tempo_at(previous.arrangement_frame);
+            previous.periodic_tempo() == self.periodic_tempo_at(previous.clocks.arrangement_frame);
         if foreign_handoff.has_held_session()
             && (relocate
                 || !same_base_timing
@@ -798,16 +809,17 @@ impl SessionPlayback {
         let compatible_instrument_loop_edit = same_base_timing
             && new_loop_region != old_loop_region
             && (foreign_handoff.keeps_unautomated_loop_clock
-                || (previous.anchor.is_none() && foreign_handoff.keeps_first_pass_loop_clock));
+                || (previous.clocks.anchor.is_none()
+                    && foreign_handoff.keeps_first_pass_loop_clock));
         // A fresh compensation epoch can start at the same running cursor
         // when the timing map and loop are unchanged.
         let running_restart =
-            relocate && previous.playing && mapped_main_clock && same_periodic_timing;
+            relocate && previous.clocks.playing && mapped_main_clock && same_periodic_timing;
         // A paused fenced device edit whose compensation layout relocates can
         // keep the exact paused cursor and surviving foreign instrument gates
         // when timing and loop scope are unchanged.
         let paused_preserved_foreign_edit = relocate
-            && !previous.playing
+            && !previous.clocks.playing
             && self.require_continuous_insert
             && foreign_handoff.requires_clock_continuity
             && !force_restart
@@ -864,7 +876,7 @@ impl SessionPlayback {
                 .then_some(previous.compensation.as_ref())
                 .flatten()
                 .map(|runtime| &runtime.delays),
-            previous.authored_clock_epoch,
+            previous.clocks.authored_epoch,
             authored_clock_epoch,
             carried_cut.is_some(),
         ) {
@@ -883,35 +895,37 @@ impl SessionPlayback {
         }
         // A paused cursor keeps its Arrangement beat across an edited base
         // tempo map, like the running handoff below (Pulse #4118).
-        let paused_cursor =
-            if relocate && !previous.playing && !confirmed_insert && !paused_preserved_foreign_edit
-            {
-                Some(
-                    if self
-                        .revision
-                        .session()
-                        .timing()
-                        .same_map(previous.revision.session().timing())
-                    {
-                        previous.arrangement_frame
-                    } else {
-                        candidate_arrangement_cut(
-                            previous,
-                            &base_timing_for(
-                                self.revision.session(),
-                                self.periodic_tempo_at(previous.arrangement_frame),
-                            ),
-                            self.loop_region(),
-                        )?
-                        .0
-                    },
-                )
-            } else {
-                None
-            };
+        let paused_cursor = if relocate
+            && !previous.clocks.playing
+            && !confirmed_insert
+            && !paused_preserved_foreign_edit
+        {
+            Some(
+                if self
+                    .revision
+                    .session()
+                    .timing()
+                    .same_map(previous.revision.session().timing())
+                {
+                    previous.clocks.arrangement_frame
+                } else {
+                    candidate_arrangement_cut(
+                        previous,
+                        &base_timing_for(
+                            self.revision.session(),
+                            self.periodic_tempo_at(previous.clocks.arrangement_frame),
+                        ),
+                        self.loop_region(),
+                    )?
+                    .0
+                },
+            )
+        } else {
+            None
+        };
         // A changed timing map or loop relocates a fresh audio epoch to the
         // musically equivalent frame as a Play-from.
-        let running_relocate = relocate && previous.playing && !running_restart;
+        let running_relocate = relocate && previous.clocks.playing && !running_restart;
 
         Ok(CompensationPlan {
             donor_epoch_matches,

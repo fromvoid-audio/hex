@@ -52,7 +52,7 @@ impl SessionPlayback {
         index: usize,
         track: &crate::Track,
     ) -> bool {
-        self.routes.get(index).is_some_and(|route| {
+        self.route_state.routes.get(index).is_some_and(|route| {
             matches!(route.owner, RouteOwner::Arrangement)
                 && route.pending.is_none()
                 && route.audio_release.is_none()
@@ -117,7 +117,7 @@ impl SessionPlayback {
     }
 
     fn direct_instrument_removal_route(&self, index: usize, track: &crate::Track) -> bool {
-        self.routes.get(index).is_some_and(|route| {
+        self.route_state.routes.get(index).is_some_and(|route| {
             matches!(route.owner, RouteOwner::Arrangement)
                 && route.pending.is_none()
                 && route.audio_release.is_none()
@@ -298,9 +298,9 @@ mod tests {
         old.render(&mut [[0.0; 2]; 32]).unwrap();
         let mut next = SessionPlayback::new(after).unwrap();
         assert_eq!(next.direct_instrument_removal_from(&old), Some(0));
-        next.routes[0].owner = RouteOwner::Silence;
+        next.route_state.routes[0].owner = RouteOwner::Silence;
         assert!(next.direct_instrument_removal_from(&old).is_none());
-        next.routes[0].owner = RouteOwner::Arrangement;
+        next.route_state.routes[0].owner = RouteOwner::Arrangement;
         next.require_continuous_insert = true;
         assert_eq!(
             next.advance_native_removal_from(&mut old).unwrap(),
@@ -309,7 +309,7 @@ mod tests {
         old.render(&mut [[0.0; 2]; 64]).unwrap();
         next.cancel_native_removal_from(&mut old);
         old.render(&mut [[0.0; 2]; 240]).unwrap();
-        assert!(!old.track_faders[0].active());
+        assert!(!old.route_state.track_faders[0].active());
         assert_eq!(
             next.advance_native_removal_from(&mut old).unwrap(),
             super::super::NativeRemovalProgress::Fading
@@ -320,7 +320,7 @@ mod tests {
             super::super::NativeRemovalProgress::Ready
         );
         next.try_inherit_state_live_from(&mut old).unwrap();
-        assert!(next.releases.is_empty());
+        assert!(next.route_state.releases.is_empty());
         let mut output = [[1.0; 2]; 64];
         next.render(&mut output).unwrap();
         assert_eq!(output, [[0.0; 2]; 64]);
@@ -453,9 +453,9 @@ mod tests {
             super::super::NativeRemovalProgress::Ready
         );
         next.try_inherit_state_live_from(&mut old).unwrap();
-        assert!(next.releases.is_empty());
-        assert!(next.tail_groups.iter().all(Option::is_none));
-        assert!(next.tail_mutable_instruments.iter().all(Option::is_none));
+        assert!(next.route_state.releases.is_empty());
+        assert!(next.tails.groups.iter().all(Option::is_none));
+        assert!(next.tails.mutable_instruments.iter().all(Option::is_none));
 
         // After the cut, track 1 (instrument + track Delay) contributes pure silence while
         // track 0 (bed) + its 0.5 send through the shared Return remain active (1.5 * BED).
@@ -541,7 +541,7 @@ mod tests {
         next.cancel_native_removal_from(&mut old);
         let mut recovered = [[0.0; 2]; FADE];
         old.render(&mut recovered).unwrap();
-        assert!(!old.track_faders[0].active());
+        assert!(!old.route_state.track_faders[0].active());
         assert!(recovered[FADE - 1][0].abs() > 1e-4);
 
         // Re-stage and finish removal -> pure silence, zero detached tails.
@@ -555,8 +555,8 @@ mod tests {
             super::super::NativeRemovalProgress::Ready
         );
         next.try_inherit_state_live_from(&mut old).unwrap();
-        assert!(next.releases.is_empty());
-        assert!(next.tail_mutable_instruments.iter().all(Option::is_none));
+        assert!(next.route_state.releases.is_empty());
+        assert!(next.tails.mutable_instruments.iter().all(Option::is_none));
         let mut post = [[1.0; 2]; 64];
         next.render(&mut post).unwrap();
         assert_eq!(post, [[0.0; 2]; 64]);

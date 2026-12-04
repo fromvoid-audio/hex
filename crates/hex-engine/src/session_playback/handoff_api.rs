@@ -14,9 +14,9 @@ impl SessionPlayback {
         self.require_fresh_candidate()?;
         self.validate_legacy_transport(arrangement_frame, performance_frame)?;
         self.candidate_admission_open = false;
-        self.arrangement_frame = arrangement_frame;
-        self.performance_frame = performance_frame;
-        self.playing = playing;
+        self.clocks.arrangement_frame = arrangement_frame;
+        self.clocks.performance_frame = performance_frame;
+        self.clocks.playing = playing;
         Ok(())
     }
 
@@ -41,24 +41,31 @@ impl SessionPlayback {
     /// A Session runtime can fall back to the legacy finite renderer only when
     /// doing so cannot discard a selected route or any carried control state.
     pub(crate) fn can_demote_to_arrangement(&self) -> bool {
-        self.routes.iter().enumerate().all(|(index, route)| {
-            if route.owner != RouteOwner::Arrangement || route.pending.is_some() {
-                return false;
-            }
-            let Some(track) = self.revision.arrangement().tracks().get(index) else {
-                return false;
-            };
-            if !track.instrument_enabled() {
-                return true;
-            }
-            let mut active = false;
-            track
-                .for_each_active_midi_span(self.arrangement_frame, None, |_, _| active = true)
-                .is_ok()
-                && !active
-        }) && self.releases.is_empty()
-            && self.suppressions.is_empty()
-            && (self.performance_frame == 0
+        self.route_state
+            .routes
+            .iter()
+            .enumerate()
+            .all(|(index, route)| {
+                if route.owner != RouteOwner::Arrangement || route.pending.is_some() {
+                    return false;
+                }
+                let Some(track) = self.revision.arrangement().tracks().get(index) else {
+                    return false;
+                };
+                if !track.instrument_enabled() {
+                    return true;
+                }
+                let mut active = false;
+                track
+                    .for_each_active_midi_span(self.clocks.arrangement_frame, None, |_, _| {
+                        active = true
+                    })
+                    .is_ok()
+                    && !active
+            })
+            && self.route_state.releases.is_empty()
+            && self.route_state.suppressions.is_empty()
+            && (self.clocks.performance_frame == 0
                 || !self
                     .revision
                     .arrangement()
@@ -68,22 +75,28 @@ impl SessionPlayback {
     }
 
     pub(crate) fn has_active_arrangement_voices(&self) -> bool {
-        self.routes.iter().enumerate().any(|(index, route)| {
-            if route.owner != RouteOwner::Arrangement {
-                return false;
-            }
-            let Some(track) = self.revision.arrangement().tracks().get(index) else {
-                return false;
-            };
-            if !track.instrument_enabled() {
-                return false;
-            }
-            let mut active = false;
-            track
-                .for_each_active_midi_span(self.arrangement_frame, None, |_, _| active = true)
-                .is_err()
-                || active
-        })
+        self.route_state
+            .routes
+            .iter()
+            .enumerate()
+            .any(|(index, route)| {
+                if route.owner != RouteOwner::Arrangement {
+                    return false;
+                }
+                let Some(track) = self.revision.arrangement().tracks().get(index) else {
+                    return false;
+                };
+                if !track.instrument_enabled() {
+                    return false;
+                }
+                let mut active = false;
+                track
+                    .for_each_active_midi_span(self.clocks.arrangement_frame, None, |_, _| {
+                        active = true
+                    })
+                    .is_err()
+                    || active
+            })
     }
 
     /// Offline bounce completion after the isolated source's final gate. Checks
@@ -94,7 +107,7 @@ impl SessionPlayback {
     pub fn arrangement_bounce_is_quiescent(&self) -> bool {
         !self.has_active_arrangement_voices()
             && !self.foreign_arrangement.has_held_notes()
-            && self.releases.is_empty()
+            && self.route_state.releases.is_empty()
             && self
                 .mutable_instruments
                 .iter()
@@ -107,8 +120,8 @@ impl SessionPlayback {
                 .chain(self.return_chains.iter())
                 .chain(std::iter::once(&self.main_chain))
                 .all(|c| c.committed_range_is_quiescent(0..c.len()))
-            && self.tail_groups.iter().all(Option::is_none)
-            && self.tail_mutable_instruments.iter().all(Option::is_none)
+            && self.tails.groups.iter().all(Option::is_none)
+            && self.tails.mutable_instruments.iter().all(Option::is_none)
     }
 
     /// Release an input scheduler only after its control-side replacement has
@@ -118,7 +131,8 @@ impl SessionPlayback {
         input: crate::mutable_instrument::LiveInputId,
     ) {
         for runtime in self.mutable_instruments.iter_mut().flatten().chain(
-            self.tail_mutable_instruments
+            self.tails
+                .mutable_instruments
                 .iter_mut()
                 .flatten()
                 .filter(|tail| !tail.is_powering_off())
@@ -140,16 +154,16 @@ impl SessionPlayback {
     }
 
     pub fn release_voice_count(&self) -> usize {
-        self.releases.len()
+        self.route_state.releases.len()
     }
 
     pub fn release_voice_capacity(&self) -> usize {
-        self.release_capacity
+        self.route_state.release_capacity
     }
 
     /// Preallocated shared capacity for carried and outgoing voices.
     pub fn release_storage_capacity(&self) -> usize {
-        self.release_capacity
+        self.route_state.release_capacity
     }
 
     /// Reconcile this unused prepared runtime with an accepted predecessor.

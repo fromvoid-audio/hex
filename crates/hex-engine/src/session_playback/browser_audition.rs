@@ -97,57 +97,62 @@ impl SessionPlayback {
     /// Called once after the exact successor inherits transport. The frozen
     /// grid stays with that successor until control-side graph reclamation.
     pub(crate) fn inherit_browser_audition(&mut self, previous: &Self) {
-        if !self.playing {
+        if !self.clocks.playing {
             return;
         }
         let project = self.revision.arrangement();
         let old = previous.revision.arrangement();
         let prior = previous.browser_audition.voices;
         let mut voices = VoiceState {
-            retired_pass: self.arrangement_loop_pass,
+            retired_pass: self.clocks.arrangement_loop_pass,
             ..Default::default()
         };
         if !prior.is_empty() || self.browser_audition.voices.retired_until != 0 {
-            for route in &mut self.routes {
+            for route in &mut self.route_state.routes {
                 route.retired_browser_start = None;
             }
         }
-        if prior.retired_until > previous.arrangement_frame
-            && prior.retired_pass == self.arrangement_loop_pass
+        if prior.retired_until > previous.clocks.arrangement_frame
+            && prior.retired_pass == self.clocks.arrangement_loop_pass
         {
-            for (route, old_track) in previous.routes.iter().zip(old.tracks()) {
+            for (route, old_track) in previous.route_state.routes.iter().zip(old.tracks()) {
                 let Some(start) = route.retired_browser_start else {
                     continue;
                 };
                 let Some(original) = clip_at(old_track, start) else {
                     continue;
                 };
-                if !(start..original.end).contains(&previous.arrangement_frame) {
+                if !(start..original.end).contains(&previous.clocks.arrangement_frame) {
                     continue;
                 }
                 if let Some((index, clip)) = retained_clip(project, route.id, start, original)
-                    && let Some(target) = self.routes.get_mut(index)
+                    && let Some(target) = self.route_state.routes.get_mut(index)
                 {
-                    voices.retire(target, start, clip.end, self.arrangement_frame);
+                    voices.retire(target, start, clip.end, self.clocks.arrangement_frame);
                 }
             }
         }
         if let Some(promoted) = prior.promoted_retired
-            && promoted.pass == self.arrangement_loop_pass
-            && (promoted.start..promoted.end).contains(&previous.arrangement_frame)
+            && promoted.pass == self.clocks.arrangement_loop_pass
+            && (promoted.start..promoted.end).contains(&previous.clocks.arrangement_frame)
             && let Some(original) = audition_clip(old, promoted.track, promoted.start)
             && let Some((index, clip)) =
                 retained_clip(project, promoted.track, promoted.start, original)
-            && let Some(target) = self.routes.get_mut(index)
+            && let Some(target) = self.route_state.routes.get_mut(index)
         {
-            voices.retire(target, promoted.start, clip.end, self.arrangement_frame);
+            voices.retire(
+                target,
+                promoted.start,
+                clip.end,
+                self.clocks.arrangement_frame,
+            );
         }
         let carry_voice = |mut voice: Voice| {
             let original = audition_clip(old, voice.track, voice.start)?;
             let (_, clip) = retained_clip(project, voice.track, voice.start, original)?;
             voice.end = clip.end;
             // Editing a sounding gate cannot restart an already finished audition.
-            if self.performance_frame < voice.finish {
+            if self.clocks.performance_frame < voice.finish {
                 voice.finish = voice.launch.checked_add(voice.end - voice.start)?;
             }
             Some(voice)
@@ -165,7 +170,7 @@ impl SessionPlayback {
                 pending
                     .timing
                     .grid
-                    .next_frame(tempo, self.arrangement_frame)
+                    .next_frame(tempo, self.clocks.arrangement_frame)
                     .ok()
                     .and_then(|next| {
                         if let Some(region) = self.active_loop_region()
@@ -178,16 +183,17 @@ impl SessionPlayback {
                                 .ok()
                                 .filter(|frame| *frame < region.end())
                                 .unwrap_or(region.start());
-                            (region.end() - self.arrangement_frame)
+                            (region.end() - self.clocks.arrangement_frame)
                                 .checked_add(wrapped - region.start())
                         } else {
-                            next.checked_sub(self.arrangement_frame)
+                            next.checked_sub(self.clocks.arrangement_frame)
                         }
                     })
             } else {
                 Some(0)
             };
-            if let Some(launch) = delay.and_then(|delay| self.performance_frame.checked_add(delay))
+            if let Some(launch) =
+                delay.and_then(|delay| self.clocks.performance_frame.checked_add(delay))
                 && let Some(finish) = launch.checked_add(clip.end - clip.start)
             {
                 let next_voice = Voice {
@@ -196,28 +202,28 @@ impl SessionPlayback {
                     end: clip.end,
                     launch,
                     finish,
-                    pass: self.arrangement_loop_pass,
+                    pass: self.clocks.arrangement_loop_pass,
                 };
-                let defer_behind_sounding_active = launch > self.performance_frame
+                let defer_behind_sounding_active = launch > self.clocks.performance_frame
                     && voices.active.is_some_and(|old| {
                         // A retrigger of the same occurrence can replace a waiting
                         // launch, but its sounding PCM continues to the new onset.
-                        self.performance_frame < old.finish
-                            && (old.launch <= self.performance_frame
+                        self.clocks.performance_frame < old.finish
+                            && (old.launch <= self.clocks.performance_frame
                                 || (old.track, old.start) != (pending.track, pending.start))
                     });
                 if defer_behind_sounding_active {
                     if let Some(old_pending) = voices.pending.take()
                         && (old_pending.track, old_pending.start) != (pending.track, pending.start)
                         && let Some(index) = track_index(project, old_pending.track)
-                        && let Some(route) = self.routes.get_mut(index)
-                        && old_pending.pass == self.arrangement_loop_pass
+                        && let Some(route) = self.route_state.routes.get_mut(index)
+                        && old_pending.pass == self.clocks.arrangement_loop_pass
                     {
                         voices.retire(
                             route,
                             old_pending.start,
                             old_pending.end,
-                            self.arrangement_frame,
+                            self.clocks.arrangement_frame,
                         );
                     }
                     voices.pending = Some(next_voice);
@@ -225,10 +231,10 @@ impl SessionPlayback {
                     for old in [voices.active, voices.pending.take()].into_iter().flatten() {
                         if (old.track, old.start) != (pending.track, pending.start)
                             && let Some(index) = track_index(project, old.track)
-                            && let Some(route) = self.routes.get_mut(index)
-                            && old.pass == self.arrangement_loop_pass
+                            && let Some(route) = self.route_state.routes.get_mut(index)
+                            && old.pass == self.clocks.arrangement_loop_pass
                         {
-                            voices.retire(route, old.start, old.end, self.arrangement_frame);
+                            voices.retire(route, old.start, old.end, self.clocks.arrangement_frame);
                         }
                     }
                     voices.active = Some(next_voice);

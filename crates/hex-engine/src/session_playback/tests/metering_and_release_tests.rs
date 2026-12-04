@@ -54,7 +54,7 @@ fn instrument_metering_preserves_pcm_and_host_trim_keeps_live_note_identity() {
         let mut trimmed = SessionPlayback::new(prepared).unwrap();
         trimmed.try_inherit_state_from(&mut ordinary).unwrap();
         assert!(
-            trimmed.releases.is_empty(),
+            trimmed.route_state.releases.is_empty(),
             "host trim must not create a duplicate voice release"
         );
         ordinary.render(&mut a).unwrap();

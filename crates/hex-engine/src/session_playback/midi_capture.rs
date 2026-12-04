@@ -3,18 +3,18 @@ use super::*;
 use crate::{Invalid, computer_keyboard::KeyboardActivationClock, midi_capture::*};
 impl SessionPlayback {
     pub(crate) fn arrangement_loop_pass(&self) -> u64 {
-        self.arrangement_loop_pass
+        self.clocks.arrangement_loop_pass
     }
     pub(crate) fn midi_capture_clock(&self, route: MidiCaptureRoute) -> MidiCaptureClock {
         match route {
             MidiCaptureRoute::Arrangement => MidiCaptureClock {
-                content_frame: self.arrangement_frame,
-                performance_frame: self.performance_frame,
-                loop_pass: self.arrangement_loop_pass,
+                content_frame: self.clocks.arrangement_frame,
+                performance_frame: self.clocks.performance_frame,
+                loop_pass: self.clocks.arrangement_loop_pass,
             },
             MidiCaptureRoute::SessionMidi { .. } => MidiCaptureClock {
-                content_frame: self.performance_frame,
-                performance_frame: self.performance_frame,
+                content_frame: self.clocks.performance_frame,
+                performance_frame: self.clocks.performance_frame,
                 loop_pass: 0,
             },
         }
@@ -54,19 +54,19 @@ impl SessionPlayback {
             MidiCaptureRoute::Arrangement => {
                 let pos = match active_loop {
                     Some((loop_start, loop_end)) => {
-                        loop_start < loop_end && self.arrangement_frame < loop_end
+                        loop_start < loop_end && self.clocks.arrangement_frame < loop_end
                     }
                     None => {
-                        self.arrangement_frame >= binding.first_frame
-                            && self.arrangement_frame < binding.end_frame
+                        self.clocks.arrangement_frame >= binding.first_frame
+                            && self.clocks.arrangement_frame < binding.end_frame
                     }
                 };
                 (binding.loop_region == active_loop, pos)
             }
             MidiCaptureRoute::SessionMidi { .. } => (
                 binding.loop_region.is_none() && active_loop.is_none(),
-                self.performance_frame >= binding.first_frame
-                    && self.performance_frame < binding.end_frame,
+                self.clocks.performance_frame >= binding.first_frame
+                    && self.clocks.performance_frame < binding.end_frame,
             ),
         };
         if binding.take_id == 0
@@ -91,6 +91,7 @@ impl SessionPlayback {
             ));
         }
         let route = self
+            .route_state
             .routes
             .iter()
             .position(|route| self.route_matches_binding(route, binding))
@@ -106,7 +107,7 @@ impl SessionPlayback {
         Ok(self.midi_capture_clock(binding.route))
     }
     fn capture_route_supported(&self) -> bool {
-        self.playing
+        self.clocks.playing
             && !self.linear_arrangement_export
             && !self.current_sampler_console
             && !self.revision.contains_streamed_sources()
@@ -136,6 +137,7 @@ impl SessionPlayback {
                 }
             };
             let route_supported = self
+                .route_state
                 .routes
                 .get(route_index)
                 .is_some_and(|route| self.route_matches_binding(route, binding));
@@ -188,6 +190,7 @@ impl SessionPlayback {
             }
         };
         let route_supported = self
+            .route_state
             .routes
             .get(route_index)
             .is_some_and(|route| self.route_matches_binding(route, binding));

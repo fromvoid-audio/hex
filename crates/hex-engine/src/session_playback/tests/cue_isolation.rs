@@ -63,7 +63,7 @@ fn cue_only_replaces_target_pending_and_leaves_independent_arrangement_sentinel_
     let before = (
         playback.performance_frame(),
         playback.arrangement_frame(),
-        playback.arrangement_loop_pass,
+        playback.clocks.arrangement_loop_pass,
     );
     playback
         .apply(SessionPlaybackCommand::CueMidiClip {
@@ -79,11 +79,12 @@ fn cue_only_replaces_target_pending_and_leaves_independent_arrangement_sentinel_
         (
             playback.performance_frame(),
             playback.arrangement_frame(),
-            playback.arrangement_loop_pass
+            playback.clocks.arrangement_loop_pass
         ),
         before
     );
     let release_end = playback
+        .route_state
         .releases
         .iter()
         .map(|e| e.voice.end_frame())

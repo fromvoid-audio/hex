@@ -125,7 +125,7 @@ fn utility_filter_bypass_track_return_main_matches_automated_wet_and_dry_referen
                 }
                 let mut next = make(editor.project(), Some(candidate.revision.session()));
                 next.try_inherit_state_from(&mut candidate).unwrap();
-                assert!(next.tail_groups.iter().all(Option::is_none));
+                assert!(next.tails.groups.iter().all(Option::is_none));
                 assert!(next.return_effect_tails.slots().iter().all(Option::is_none));
                 let actual = render(&mut next, 512, 7);
                 let wet = render(&mut wet, 512, 127);

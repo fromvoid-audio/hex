@@ -23,6 +23,7 @@ impl SessionPlayback {
             .as_ref()
             .filter(|keyboard| keyboard.is_source_input())?;
         let contributor = self
+            .route_state
             .routes
             .iter()
             .position(|route| route.id == keyboard.track())?;

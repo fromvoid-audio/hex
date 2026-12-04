@@ -351,11 +351,11 @@ fn compensated_route_and_failed_render_preserve_the_frozen_snapshot_and_transact
     assert!(observed > 1);
     assert_eq!(actual, expected);
     input.publish(value);
-    tested.arrangement_frame = u64::MAX - 1;
+    tested.clocks.arrangement_frame = u64::MAX - 1;
     assert!(tested.render(&mut actual).is_err());
     assert_eq!(actual, [[0.0; 2]; 128]);
     assert_eq!(tested.performance_frame(), 128);
-    tested.arrangement_frame = 128;
+    tested.clocks.arrangement_frame = 128;
     tested.render(&mut actual).unwrap();
     oracle.render(&mut expected).unwrap();
     assert_eq!(actual, expected, "failed renders preserve native history");

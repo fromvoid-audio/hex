@@ -117,7 +117,6 @@ impl RuntimeOwner {
             output, pages, observer, project, foreign, None,
         )
     }
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn render_with_foreign_processors_and_wave(
         &mut self,
         output: &mut [crate::Frame],
@@ -142,7 +141,6 @@ impl RuntimeOwner {
         }
         result
     }
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn render_with_pages_and_signal_observers_and_wave<P: crate::MediaPages + ?Sized>(
         &mut self,
         output: &mut [crate::Frame],

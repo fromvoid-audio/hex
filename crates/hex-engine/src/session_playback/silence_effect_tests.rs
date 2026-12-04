@@ -29,12 +29,15 @@ fn audio_with_filter() -> SessionPlayback {
 fn silence(playback: &mut SessionPlayback) {
     playback
         .apply(SessionPlaybackCommand::StopTrack {
-            track: playback.routes[0].id,
+            track: playback.route_state.routes[0].id,
             quantization: LaunchQuantization::Immediate,
         })
         .unwrap();
-    assert!(matches!(playback.routes[0].owner, RouteOwner::Silence));
-    assert!(playback.releases.is_empty());
+    assert!(matches!(
+        playback.route_state.routes[0].owner,
+        RouteOwner::Silence
+    ));
+    assert!(playback.route_state.releases.is_empty());
 }
 
 #[test]
@@ -61,11 +64,11 @@ fn silent_route_filter_residual_freezes_on_pause_and_cuts_on_global_discontinuit
     silence(&mut reference);
     silence(&mut paused);
     paused.apply(SessionPlaybackCommand::Pause).unwrap();
-    let position = paused.performance_frame;
+    let position = paused.clocks.performance_frame;
     let mut output = [[1.0; 2]; 64];
     paused.render(&mut output).unwrap();
     assert_eq!(output, [[0.0; 2]; 64]);
-    assert_eq!(paused.performance_frame, position);
+    assert_eq!(paused.clocks.performance_frame, position);
     paused.apply(SessionPlaybackCommand::Play).unwrap();
     let mut expected = [[0.0; 2]; 64];
     reference.render(&mut expected).unwrap();

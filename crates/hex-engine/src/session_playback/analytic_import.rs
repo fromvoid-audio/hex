@@ -72,22 +72,29 @@ impl SessionPlayback {
         plan: &mut ImportPlan,
     ) -> Result<bool, SessionPlaybackError> {
         plan.len = 0;
-        if !previous.playing {
+        if !previous.clocks.playing {
             return Ok(false);
         }
-        let old_route = effective_midi_route(&previous.revision, &previous.routes, old_index)?;
+        let old_route =
+            effective_midi_route(&previous.revision, &previous.route_state.routes, old_index)?;
         if previous
             .mutable_instruments
             .get(old_index)
             .is_some_and(Option::is_some)
             || old_route.pending.is_some()
-            || previous.releases.iter().any(|r| r.track_id == old_route.id)
             || previous
+                .route_state
+                .releases
+                .iter()
+                .any(|r| r.track_id == old_route.id)
+            || previous
+                .route_state
                 .suppressions
                 .iter()
                 .any(|s| s.track == old_route.id)
             || previous
-                .tail_mutable_instruments
+                .tails
+                .mutable_instruments
                 .iter()
                 .flatten()
                 .any(|t| t.track_id == old_route.id)
@@ -161,7 +168,7 @@ impl SessionPlayback {
                 .copied()
                 .flatten()
                 .is_some_and(|r| {
-                    r.elapsed_at(previous.performance_frame)
+                    r.elapsed_at(previous.clocks.performance_frame)
                         .map_or(true, |n| n < r.duration())
                 })
             {
@@ -196,18 +203,20 @@ impl SessionPlayback {
                 old_index,
                 old_route.owner,
                 signature.key().clip,
-                previous.arrangement_frame,
-                previous.performance_frame,
+                previous.clocks.arrangement_frame,
+                previous.clocks.performance_frame,
             )?;
             plan.proofs[plan.len] = Some(MutableOccurrence {
                 signature,
                 id,
-                onset_frame: previous.performance_frame,
+                onset_frame: previous.clocks.performance_frame,
                 gate_end_frame: previous
+                    .clocks
                     .performance_frame
                     .checked_add(gate.saturating_sub(cut))
                     .ok_or(SessionPlaybackError::ArithmeticOverflow)?,
                 quiet_deadline_frame: previous
+                    .clocks
                     .performance_frame
                     .checked_add(
                         end.checked_sub(cut)
@@ -226,7 +235,7 @@ impl SessionPlayback {
         };
         match old_route.owner {
             RouteOwner::Arrangement => {
-                let cut = previous.arrangement_frame;
+                let cut = previous.clocks.arrangement_frame;
                 let old_floor = previous.interactive_note_onset_floor();
                 let mut failure = None;
                 old_track
@@ -240,7 +249,7 @@ impl SessionPlayback {
                         {
                             return;
                         }
-                        if previous.arrangement_loop_pass > 0
+                        if previous.clocks.arrangement_loop_pass > 0
                             && previous.loop_region().is_some_and(|r| {
                                 r.enabled() && span.start < r.start() && span.gate_end <= r.start()
                             })
@@ -253,7 +262,7 @@ impl SessionPlayback {
                                 span.clip,
                                 span.note,
                                 span.iteration,
-                                previous.arrangement_loop_pass,
+                                previous.clocks.arrangement_loop_pass,
                             ),
                             span.onset_beat,
                             span.gate_end_beat,
@@ -280,6 +289,7 @@ impl SessionPlayback {
                 .midi_clip_for_track(clip, old_route.id)
                 .ok_or(SessionPlaybackError::UnknownClip)?;
                 let end = previous
+                    .clocks
                     .performance_frame
                     .checked_add(1)
                     .ok_or(SessionPlaybackError::ArithmeticOverflow)?;
@@ -289,7 +299,7 @@ impl SessionPlayback {
                         .query_after_onset_with_origin_and_note_chase(
                             origin,
                             clock,
-                            (previous.performance_frame, end),
+                            (previous.clocks.performance_frame, end),
                             spans,
                             floor,
                             old_route.owner.note_chase(),
@@ -300,7 +310,7 @@ impl SessionPlayback {
                         .query_with_origin_and_note_chase(
                             origin,
                             clock,
-                            (previous.performance_frame, end),
+                            (previous.clocks.performance_frame, end),
                             spans,
                             old_route.owner.note_chase(),
                         )
@@ -330,7 +340,7 @@ impl SessionPlayback {
                         span.start_frame,
                         span.gate_end_frame,
                         span.end_frame,
-                        previous.performance_frame,
+                        previous.clocks.performance_frame,
                         sampler,
                     )?;
                 }

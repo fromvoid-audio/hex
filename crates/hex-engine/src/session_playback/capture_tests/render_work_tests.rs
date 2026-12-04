@@ -142,7 +142,7 @@ fn refused_empty_and_stopped_renders_cannot_publish_fresh_zero_work() {
             .all(|(_, meter)| meter.sample().is_none())
     );
     runtime.set_device_metering(true);
-    runtime.arrangement_frame = u64::MAX - 8;
+    runtime.clocks.arrangement_frame = u64::MAX - 8;
     assert!(runtime.render(&mut [[0.0; 2]; 32]).is_err());
     assert!(
         observation

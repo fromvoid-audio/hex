@@ -474,12 +474,30 @@ impl AudioTransformPreparation {
         }
         if edit.content_view.is_some() {
             return self
-                .compile_content_with_window(tempo_map, clip, edit, asset, source, window_offset)
+                .compile_content_with_window(
+                    super::view::ViewCompileTarget {
+                        tempo_map,
+                        clip,
+                        edit,
+                        asset,
+                    },
+                    source,
+                    window_offset,
+                )
                 .map(Some);
         }
         if edit.placement.is_some() {
             return self
-                .compile_view_with_window(tempo_map, clip, edit, asset, source, window_offset)
+                .compile_view_with_window(
+                    super::view::ViewCompileTarget {
+                        tempo_map,
+                        clip,
+                        edit,
+                        asset,
+                    },
+                    source,
+                    window_offset,
+                )
                 .map(Some);
         }
         let (_, _, view_start, view_end) = edit.projected_domain(tempo_map)?;

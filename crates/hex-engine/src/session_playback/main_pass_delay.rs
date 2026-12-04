@@ -67,8 +67,8 @@ impl SessionPlayback {
                 .iter()
                 .flatten()
                 .any(|tail| tail.output_active)
-            || old.tail_output_active.iter().any(|active| *active)
-            || !old.releases.is_empty()
+            || old.tails.output_active.iter().any(|active| *active)
+            || !old.route_state.releases.is_empty()
         {
             return None;
         }
@@ -103,8 +103,8 @@ impl SessionPlayback {
                 .iter()
                 .flatten()
                 .any(|tail| tail.output_active)
-            || old.tail_output_active.iter().any(|active| *active)
-            || !old.releases.is_empty()
+            || old.tails.output_active.iter().any(|active| *active)
+            || !old.route_state.releases.is_empty()
         {
             return None;
         }
@@ -202,7 +202,7 @@ impl SessionPlayback {
             || self.stopped_input.is_some()
             || old.return_fade.is_some()
             || old.live_gain.audible().is_some()
-            || old.track_faders[..old.routes.len()]
+            || old.route_state.track_faders[..old.route_state.routes.len()]
                 .iter()
                 .any(|fader| fader.active())
             || old
@@ -211,8 +211,8 @@ impl SessionPlayback {
                 .iter()
                 .flatten()
                 .any(|tail| tail.output_active)
-            || old.tail_output_active.iter().any(|active| *active)
-            || !old.releases.is_empty()
+            || old.tails.output_active.iter().any(|active| *active)
+            || !old.route_state.releases.is_empty()
             || !before
                 .tracks()
                 .iter()
@@ -312,7 +312,7 @@ impl SessionPlayback {
             && signal
                 .delays
                 .latest_stamp()
-                .is_some_and(|stamp| stamp.authored_clock_epoch == Some(self.authored_clock_epoch))
+                .is_some_and(|stamp| stamp.authored_clock_epoch == Some(self.clocks.authored_epoch))
             && signal.graph.direct_return_send(bus.id, send.gain)
             && signal
                 .graph
@@ -331,7 +331,7 @@ impl SessionPlayback {
         let signal = self.compensation.as_ref()?;
         let stamp = signal.delays.latest_stamp()?;
         if !stamp.transport_is_running
-            || stamp.performance_frame.checked_add(1) != Some(self.performance_frame)
+            || stamp.performance_frame.checked_add(1) != Some(self.clocks.performance_frame)
         {
             return None;
         }
@@ -346,7 +346,7 @@ impl SessionPlayback {
         if before.tracks().len() != after.tracks().len()
             || before.return_buses().len() != after.return_buses().len()
             || before.master_mix() != after.master_mix()
-            || old.routes.len() != self.routes.len()
+            || old.route_state.routes.len() != self.route_state.routes.len()
         {
             return false;
         }
@@ -411,7 +411,12 @@ fn track_route_unchanged(
     _right: &Track,
     index: usize,
 ) -> bool {
-    let Some((old_route, next_route)) = old.routes.get(index).zip(next.routes.get(index)) else {
+    let Some((old_route, next_route)) = old
+        .route_state
+        .routes
+        .get(index)
+        .zip(next.route_state.routes.get(index))
+    else {
         return false;
     };
     old_route.id == next_route.id

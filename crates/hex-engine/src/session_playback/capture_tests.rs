@@ -194,7 +194,7 @@ fn nonlinear_track_and_shared_return_capture_follow_actual_processing_order() {
         let plan = runtime
             .output_capture_plan(
                 &[
-                    OutputCaptureId::Track(runtime.routes[0].id),
+                    OutputCaptureId::Track(runtime.route_state.routes[0].id),
                     OutputCaptureId::Return(prepared.arrangement().return_buses()[0].id),
                 ],
                 512,
@@ -277,7 +277,7 @@ fn selected_outputs_keep_shared_unselected_sends_and_independent_post_mix_pcm() 
         let mut runtime = linear(Arc::clone(&revision));
         runtime.set_device_metering(true);
         let mut main_only = linear(Arc::clone(&revision));
-        let track = runtime.routes[0].id;
+        let track = runtime.route_state.routes[0].id;
         let bus = revision.arrangement().return_buses()[0].id;
         let plan = runtime
             .output_capture_plan(
@@ -346,7 +346,7 @@ fn selected_outputs_keep_shared_unselected_sends_and_independent_post_mix_pcm() 
 fn empty_chains_keep_direct_main_rounding_and_capture_partition_offsets() {
     let revision = audio_fixture(false, false, false);
     let mut runtime = linear(Arc::clone(&revision));
-    let id = OutputCaptureId::Track(runtime.routes[1].id);
+    let id = OutputCaptureId::Track(runtime.route_state.routes[1].id);
     let plan = runtime.output_capture_plan(&[id], 512).unwrap();
     let mut expected_main = [[0.0; 2]; 512];
     linear(Arc::clone(&revision))
@@ -381,7 +381,7 @@ fn empty_chains_keep_direct_main_rounding_and_capture_partition_offsets() {
 fn capture_preflight_refuses_duplicate_missing_stale_capacity_without_runtime_mutation() {
     let revision = audio_fixture(false, false, false);
     let mut runtime = linear(Arc::clone(&revision));
-    let id = OutputCaptureId::Track(runtime.routes[0].id);
+    let id = OutputCaptureId::Track(runtime.route_state.routes[0].id);
     assert_eq!(
         runtime.output_capture_plan(&[id, id], 1).unwrap_err(),
         OutputCaptureError::DuplicateOwner
@@ -418,10 +418,10 @@ fn capture_preflight_refuses_duplicate_missing_stale_capacity_without_runtime_mu
         (&plan, 511, OutputCaptureError::InsufficientCapacity),
     ] {
         let before = (
-            runtime.performance_frame,
-            runtime.arrangement_frame,
+            runtime.clocks.performance_frame,
+            runtime.clocks.arrangement_frame,
             runtime.candidate_admission_open,
-            runtime.routes.clone(),
+            runtime.route_state.routes.clone(),
         );
         let mut main = [[9.0; 2]; 512];
         let mut output = vec![[9.0; 2]; capacity];
@@ -436,10 +436,10 @@ fn capture_preflight_refuses_duplicate_missing_stale_capacity_without_runtime_mu
         assert!(output.iter().all(|frame| *frame == [0.0; 2]));
         assert_eq!(
             (
-                runtime.performance_frame,
-                runtime.arrangement_frame,
+                runtime.clocks.performance_frame,
+                runtime.clocks.arrangement_frame,
                 runtime.candidate_admission_open,
-                runtime.routes.clone()
+                runtime.route_state.routes.clone()
             ),
             before
         );
@@ -488,8 +488,8 @@ fn late_chunk_refusal_invalidates_capture_and_retry_preserves_clock_and_history(
         runtime.render(&mut [[0.0; 2]; 1]).unwrap();
         // Inject a finite range-overflow fault only on chunk two; the held
         // instrument has committed history and advances speculatively in chunk one.
-        runtime.arrangement_frame = u64::MAX - 300;
-        let routes = runtime.routes.clone();
+        runtime.clocks.arrangement_frame = u64::MAX - 300;
+        let routes = runtime.route_state.routes.clone();
         let plan = runtime
             .output_capture_plan(&[OutputCaptureId::Track(track)], 512)
             .unwrap();
@@ -503,11 +503,11 @@ fn late_chunk_refusal_invalidates_capture_and_retry_preserves_clock_and_history(
         );
         assert_eq!(main, [[0.0; 2]; 512]);
         assert_eq!(capture.valid_frames(), 0);
-        assert_eq!(runtime.performance_frame, 1);
-        assert_eq!(runtime.arrangement_frame, u64::MAX - 300);
-        assert_eq!(runtime.routes, routes);
-        assert!(runtime.releases.is_empty());
-        runtime.arrangement_frame = 1;
+        assert_eq!(runtime.clocks.performance_frame, 1);
+        assert_eq!(runtime.clocks.arrangement_frame, u64::MAX - 300);
+        assert_eq!(runtime.route_state.routes, routes);
+        assert!(runtime.route_state.releases.is_empty());
+        runtime.clocks.arrangement_frame = 1;
         runtime
             .render_with_capture(&mut main, &mut capture)
             .unwrap();
@@ -526,7 +526,7 @@ fn interactive_capture_rechecks_arrangement_cut_after_launch_and_revision_loop_c
     let prepared = revision(&original, Arc::new(hex_devices::SineTable::new()));
     let mut runtime = SessionPlayback::new(Arc::clone(&prepared)).unwrap();
     runtime.apply(SessionPlaybackCommand::Play).unwrap();
-    let id = OutputCaptureId::Track(runtime.routes[0].id);
+    let id = OutputCaptureId::Track(runtime.route_state.routes[0].id);
     let plan = runtime.output_capture_plan(&[id], 8).unwrap();
     let clip = prepared.session().midi_clips()[0].id;
     runtime
@@ -535,7 +535,10 @@ fn interactive_capture_rechecks_arrangement_cut_after_launch_and_revision_loop_c
             quantization: LaunchQuantization::FourQuarter,
         })
         .unwrap();
-    let clock = (runtime.performance_frame, runtime.arrangement_frame);
+    let clock = (
+        runtime.clocks.performance_frame,
+        runtime.clocks.arrangement_frame,
+    );
     let mut main = [[9.0; 2]; 8];
     let mut captured = main;
     let mut buffers = [&mut captured[..]];
@@ -547,7 +550,10 @@ fn interactive_capture_rechecks_arrangement_cut_after_launch_and_revision_loop_c
         ))
     );
     assert_eq!(
-        (runtime.performance_frame, runtime.arrangement_frame),
+        (
+            runtime.clocks.performance_frame,
+            runtime.clocks.arrangement_frame
+        ),
         clock
     );
     assert_eq!(view.valid_frames(), 0);
@@ -977,8 +983,8 @@ fn analytic_hybrid_empty_chain_captures_audio_and_release_under_one_owner() {
         let mut retarget = SessionPlayback::new(retarget_revision).unwrap();
         retarget.set_device_metering(metered);
         retarget.try_inherit_state_from(&mut gain_source).unwrap();
-        assert!(retarget.releases.is_empty());
-        assert!(retarget.tail_groups.iter().all(Option::is_none));
+        assert!(retarget.route_state.releases.is_empty());
+        assert!(retarget.tails.groups.iter().all(Option::is_none));
         let retarget_plan = retarget
             .output_capture_plan(&[OutputCaptureId::Track(project.tracks()[0].id())], 16)
             .unwrap();
@@ -1089,7 +1095,7 @@ fn analytic_hybrid_empty_chain_captures_audio_and_release_under_one_owner() {
 fn capture_bounds_and_handoff_generation_exhaustion_refuse_before_runtime_mutation() {
     let revision = audio_fixture(false, false, false);
     let mut runtime = linear(Arc::clone(&revision));
-    let id = OutputCaptureId::Track(runtime.routes[0].id);
+    let id = OutputCaptureId::Track(runtime.route_state.routes[0].id);
     let plan = runtime.output_capture_plan(&[id], 1).unwrap();
     let mut oversized = vec![[9.0; 2]; MAX_OUTPUT_CAPTURE_FRAMES + 1];
     let mut buffers: [&mut [Frame]; 1] = [&mut oversized];
@@ -1127,8 +1133,8 @@ fn capture_bounds_and_handoff_generation_exhaustion_refuse_before_runtime_mutati
             candidate.capture_epoch,
             previous.performance_frame(),
             candidate.performance_frame(),
-            previous.routes.clone(),
-            candidate.routes.clone(),
+            previous.route_state.routes.clone(),
+            candidate.route_state.routes.clone(),
         );
         assert_eq!(
             candidate.try_inherit_state_from(&mut previous),
@@ -1140,8 +1146,8 @@ fn capture_bounds_and_handoff_generation_exhaustion_refuse_before_runtime_mutati
                 candidate.capture_epoch,
                 previous.performance_frame(),
                 candidate.performance_frame(),
-                previous.routes.clone(),
-                candidate.routes.clone()
+                previous.route_state.routes.clone(),
+                candidate.route_state.routes.clone()
             ),
             before
         );
@@ -1152,7 +1158,7 @@ fn capture_bounds_and_handoff_generation_exhaustion_refuse_before_runtime_mutati
 fn reused_capture_buffers_only_clear_rendered_prefix_on_success() {
     let mut runtime = linear(audio_fixture(true, false, false));
     let ids = [
-        OutputCaptureId::Track(runtime.routes[0].id),
+        OutputCaptureId::Track(runtime.route_state.routes[0].id),
         OutputCaptureId::Return(runtime.revision.arrangement().return_buses()[0].id),
     ];
     let plan = runtime
@@ -1285,9 +1291,9 @@ fn owned_track_and_return_late_abort_close_transactions_before_retry_or_handoff(
         tested.set_device_metering(true);
         let observation =
             crate::PreparedPlaybackObservation::prepare_on_control(&revision).unwrap();
-        let track_id = tested.routes[0].id;
+        let track_id = tested.route_state.routes[0].id;
         let return_id = revision.arrangement().return_buses()[0].id;
-        tested.arrangement_frame = u64::MAX - 300;
+        tested.clocks.arrangement_frame = u64::MAX - 300;
         let mut observed = 0;
         let mut actual = [[9.0; 2]; 512];
         assert!(
@@ -1317,7 +1323,7 @@ fn owned_track_and_return_late_abort_close_transactions_before_retry_or_handoff(
                 .take_track_output(),
             0.0
         );
-        assert_eq!(tested.performance_frame, 4);
+        assert_eq!(tested.clocks.performance_frame, 4);
         let candidate = linear(revision);
         // This provider forbids inheriting an open transaction. A next-begin
         // implicit restore is insufficient at the immediate handoff frontier.
@@ -1331,12 +1337,15 @@ fn owned_track_and_return_late_abort_close_transactions_before_retry_or_handoff(
                     .chain
             )
         );
-        tested.arrangement_frame = 4;
+        tested.clocks.arrangement_frame = 4;
         let mut expected = actual;
         tested.render(&mut actual).unwrap();
         reference.render(&mut expected).unwrap();
         assert_eq!(actual, expected);
-        assert_eq!(tested.performance_frame, reference.performance_frame);
+        assert_eq!(
+            tested.clocks.performance_frame,
+            reference.clocks.performance_frame
+        );
     }
 }
 
@@ -1346,7 +1355,7 @@ fn owned_stopped_monitor_drains_private_history_and_closes_transactions() {
         let revision = owned_effect_revision(compensated);
         let mut tested = linear(Arc::clone(&revision));
         tested.render(&mut [[0.0; 2]; 16]).unwrap();
-        tested.playing = false;
+        tested.clocks.playing = false;
         // Install an idle canonical keyboard fixture so the public renderer
         // enters stopped monitoring rather than its no-monitor silence path.
         let keyboard_project = project(0.375, 0, 1 << 26);
@@ -1364,7 +1373,10 @@ fn owned_stopped_monitor_drains_private_history_and_closes_transactions() {
             Err(crate::playback::StreamQuantumProjectionError::Unsupported)
         );
         tested.linear_arrangement_export = linear_export;
-        let before = (tested.arrangement_frame, tested.performance_frame);
+        let before = (
+            tested.clocks.arrangement_frame,
+            tested.clocks.performance_frame,
+        );
         let mut output = [[0.0; 2]; 128];
         let mut master = [[0.0; 2]; 128];
         let mut stem = [[0.0; 2]; 128];
@@ -1396,7 +1408,13 @@ fn owned_stopped_monitor_drains_private_history_and_closes_transactions() {
             output.iter().any(|frame| *frame != [0.0; 2]),
             "compensated={compensated}"
         );
-        assert_eq!((tested.arrangement_frame, tested.performance_frame), before);
+        assert_eq!(
+            (
+                tested.clocks.arrangement_frame,
+                tested.clocks.performance_frame
+            ),
+            before
+        );
         let candidate = linear(revision);
         assert!(candidate.device_chains[0].can_inherit_from(&tested.device_chains[0]));
         assert!(candidate.return_chains[0].can_inherit_from(&tested.return_chains[0]));

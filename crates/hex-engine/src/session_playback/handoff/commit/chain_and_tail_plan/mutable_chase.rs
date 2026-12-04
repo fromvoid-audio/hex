@@ -46,8 +46,9 @@ impl SessionPlayback {
         // analytic source query cannot reconstruct the old feedback state.
         // Keep the prior graph audible until that occurrence is quiescent.
         // Removed/replaced sources still use the detached-tail path below.
-        for (new_index, new_route) in self.routes.iter().enumerate() {
+        for (new_index, new_route) in self.route_state.routes.iter().enumerate() {
             let Some(old_index) = previous
+                .route_state
                 .routes
                 .iter()
                 .position(|route| route.id == new_route.id)
@@ -68,7 +69,8 @@ impl SessionPlayback {
                 continue;
             }
             let RouteOwner::Session { clip, .. } =
-                effective_midi_route(&previous.revision, &previous.routes, old_index)?.owner
+                effective_midi_route(&previous.revision, &previous.route_state.routes, old_index)?
+                    .owner
             else {
                 continue;
             };
@@ -97,8 +99,9 @@ impl SessionPlayback {
 
         // Analytic candidates retain their existing no-chase rule. Mutable
         // candidates are checked against owned dispatch proofs below.
-        for (new_index, new_route) in self.routes.iter().enumerate() {
+        for (new_index, new_route) in self.route_state.routes.iter().enumerate() {
             let old_index = previous
+                .route_state
                 .routes
                 .iter()
                 .position(|route| route.id == new_route.id);
@@ -107,7 +110,8 @@ impl SessionPlayback {
                 .and_then(Option::as_ref)
                 .is_some_and(|runtime| !runtime.committed_is_quiescent());
             let active_old_tail = previous
-                .tail_mutable_instruments
+                .tails
+                .mutable_instruments
                 .iter()
                 .flatten()
                 .any(|tail| tail.track_id == new_route.id && !tail.committed_is_quiescent());
@@ -140,17 +144,19 @@ impl SessionPlayback {
             }
 
             let previous_owner = previous
+                .route_state
                 .routes
                 .iter()
                 .find(|route| route.id == new_route.id)
                 .and_then(|route| {
                     previous
+                        .route_state
                         .routes
                         .iter()
                         .position(|candidate| candidate.id == route.id)
                 })
                 .map(|index| {
-                    effective_midi_route(&previous.revision, &previous.routes, index)
+                    effective_midi_route(&previous.revision, &previous.route_state.routes, index)
                         .map(|route| route.owner)
                 })
                 .transpose()?
@@ -179,7 +185,7 @@ impl SessionPlayback {
                     {
                         false
                     } else {
-                        let frame = previous.performance_frame;
+                        let frame = previous.clocks.performance_frame;
                         let end = frame
                             .checked_add(1)
                             .ok_or(SessionPlaybackError::ArithmeticOverflow)?;
@@ -216,7 +222,7 @@ impl SessionPlayback {
         let mut pending_shared_chase = None;
         // A mutable candidate may retain only occurrences proven to have been dispatched under
         // the old law. The fresh-install exception only supplies bounded suppression below.
-        for new_index in 0..self.routes.len() {
+        for new_index in 0..self.route_state.routes.len() {
             let receiver = self
                 .revision
                 .source_routing()
@@ -237,15 +243,18 @@ impl SessionPlayback {
             // contributor edits still require the canonical occurrence proof.
             if source_carried
                 && previous
+                    .route_state
                     .routes
                     .iter()
-                    .position(|route| route.id == self.routes[new_index].id)
+                    .position(|route| route.id == self.route_state.routes[new_index].id)
                     .is_none_or(|old| {
                         previous.revision.source_routing().source(old)
                             != self.revision.source_routing().source(new_index)
                     })
             {
-                if previous.interactive_start_frame == Some(previous.performance_frame) {
+                if previous.clocks.interactive_start_frame
+                    == Some(previous.clocks.performance_frame)
+                {
                     // A new binding is not part of the already admitted pending
                     // cursor chase. Retry after its first render instead.
                     return Err(SessionPlaybackError::MutableInstrumentChase);
@@ -253,10 +262,12 @@ impl SessionPlayback {
                 continue;
             }
             let new_route = self
+                .route_state
                 .routes
                 .get(new_index)
                 .ok_or(SessionPlaybackError::UnknownTrack)?;
             let old_index = previous
+                .route_state
                 .routes
                 .iter()
                 .position(|route| route.id == new_route.id);
@@ -270,12 +281,14 @@ impl SessionPlayback {
                 continue;
             }
             let old_route = old_index
-                .map(|index| effective_midi_route(&previous.revision, &previous.routes, index))
+                .map(|index| {
+                    effective_midi_route(&previous.revision, &previous.route_state.routes, index)
+                })
                 .transpose()?;
             let candidate_owner = if let Some(old_route) = old_route {
                 if old_route
                     .pending
-                    .is_some_and(|pending| pending.frame > previous.performance_frame)
+                    .is_some_and(|pending| pending.frame > previous.clocks.performance_frame)
                 {
                     return Err(SessionPlaybackError::MutableInstrumentRouteBoundary);
                 }
@@ -401,9 +414,9 @@ impl SessionPlayback {
             }
             for candidate in candidates[..candidate_count].iter().flatten().copied() {
                 let exact = mutable_proof_deadline(previous, new_route.id, candidate.signature);
-                let carried = previous.suppressions.iter().any(|entry| {
+                let carried = previous.route_state.suppressions.iter().any(|entry| {
                     entry.mutable_signature() == Some(candidate.signature)
-                        && entry.until_frame > previous.performance_frame
+                        && entry.until_frame > previous.clocks.performance_frame
                 });
                 let shortening = (!timing_changed
                     && old_loop == new_loop
@@ -427,7 +440,7 @@ impl SessionPlayback {
                     && mutable_prefix_restoration(previous, &self.revision, candidate);
                 let same_key =
                     mutable_key_has_live_proof(previous, new_route.id, candidate.signature.key())
-                        || previous.suppressions.iter().any(|entry| {
+                        || previous.route_state.suppressions.iter().any(|entry| {
                             entry.track == new_route.id
                                 && (entry.clip, entry.note, entry.iteration)
                                     == (
@@ -435,7 +448,7 @@ impl SessionPlayback {
                                         candidate.signature.key().note,
                                         candidate.signature.key().iteration,
                                     )
-                                && entry.until_frame > previous.performance_frame
+                                && entry.until_frame > previous.clocks.performance_frame
                                 && entry.mutable_signature().is_some()
                         });
                 if candidate.source_frame < source_frame
@@ -462,10 +475,10 @@ impl SessionPlayback {
                         ))
                 {
                     let eligible = source_carried
-                        && previous.playing
+                        && previous.clocks.playing
                         && previous.compensation.is_none()
                         && self.compensation.is_none()
-                        && previous.interactive_start_frame.is_none()
+                        && previous.clocks.interactive_start_frame.is_none()
                         && !timing_changed
                         && old_loop.is_none()
                         && new_loop.is_none()
@@ -493,7 +506,7 @@ impl SessionPlayback {
                     }
                     pending_shared_chase = Some(super::super::PendingSharedChase {
                         signature: candidate.signature,
-                        frame: previous.performance_frame,
+                        frame: previous.clocks.performance_frame,
                     });
                 }
                 if same_key && exact.is_none() && !carried && shortening.is_none() && !restoration {
@@ -507,10 +520,12 @@ impl SessionPlayback {
             self.computer_keyboard.as_ref(),
         ) && old_keyboard.has_muted_source_onset()
             && let Some(old_index) = previous
+                .route_state
                 .routes
                 .iter()
                 .position(|route| route.id == old_keyboard.track())
             && let Some(new_index) = self
+                .route_state
                 .routes
                 .iter()
                 .position(|route| route.id == old_keyboard.track())
@@ -544,12 +559,14 @@ impl SessionPlayback {
         if let (Some(old_keyboard), Some(next_keyboard)) = (
             previous.computer_keyboard.as_ref(),
             self.computer_keyboard.as_ref(),
-        ) && previous.playing
+        ) && previous.clocks.playing
             && let Some(new_index) = self
+                .route_state
                 .routes
                 .iter()
                 .position(|route| route.id == old_keyboard.track())
             && let Some(old_index) = previous
+                .route_state
                 .routes
                 .iter()
                 .position(|route| route.id == old_keyboard.track())
@@ -571,16 +588,17 @@ impl SessionPlayback {
                     .receiver_index(old_index)
                     .ok_or(SessionPlaybackError::InvalidCommand)?;
                 let authored_extra = pending_shared_chase.is_some_and(|pending| {
-                    self.routes
+                    self.route_state
+                        .routes
                         .iter()
                         .position(|route| route.id == pending.signature.key().track)
                         .and_then(|index| self.revision.source_routing().receiver_index(index))
                         == Some(receiver)
                 });
-                let eligible = previous.playing
+                let eligible = previous.clocks.playing
                     && previous.compensation.is_none()
                     && self.compensation.is_none()
-                    && previous.interactive_start_frame.is_none()
+                    && previous.clocks.interactive_start_frame.is_none()
                     && !timing_changed
                     && old_loop.is_none()
                     && new_loop.is_none()
@@ -610,7 +628,7 @@ impl SessionPlayback {
                         .source_input_id()
                         .ok_or(SessionPlaybackError::InvalidCommand)?,
                     token,
-                    frame: previous.performance_frame,
+                    frame: previous.clocks.performance_frame,
                 });
             }
         }

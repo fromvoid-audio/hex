@@ -147,14 +147,14 @@ fn fresh_hosted_track_cut_accepts_direct_arrangement_with_or_without_a_held_gate
         movement.receiver_binding.epoch += 1;
         candidate.hosted_move = Some(HostedMoveRequest::Instrument(movement));
         let clock = original.performance_frame();
-        let gain = original.track_faders[0].current();
+        let gain = original.route_state.track_faders[0].current();
         assert!(matches!(
             candidate.advance_native_removal_from(&mut original),
             Err(crate::session_playback::foreign_arrangement::INCOMPATIBLE_HANDOFF)
         ));
         assert_eq!(original.performance_frame(), clock);
-        assert_eq!(original.track_faders[0].current(), gain);
-        assert!(!original.track_faders[0].active());
+        assert_eq!(original.route_state.track_faders[0].current(), gain);
+        assert!(!original.route_state.track_faders[0].active());
     }
 }
 

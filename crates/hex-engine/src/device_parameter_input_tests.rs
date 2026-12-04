@@ -91,14 +91,12 @@ fn ordinary_factory_prepares_external_provider_union_with_live_arm() {
     let (compiled, _) = crate::compile::project_with_source_bank(
         editor.project(),
         crate::compile::SourceBank::Resident(&media),
-        Some(std::sync::Arc::new(crate::SineTable::new())),
-        &registry,
-        &instruments,
-        None,
-        None,
-        None,
-        Some(gain),
-        &[mute, host],
+        crate::compile::CompileOptions {
+            sine_table: Some(std::sync::Arc::new(crate::SineTable::new())),
+            native_input: Some(gain),
+            external_inputs: &[mute, host],
+            ..crate::compile::CompileOptions::new(&registry, &instruments)
+        },
     )
     .unwrap();
     let prepared = &compiled.tracks()[0].device_chain;

@@ -60,6 +60,42 @@ pub fn project(
     project_with_registry(snapshot, media, registry)
 }
 
+/// Borrowed control-side compilation registries, caches, and input targets.
+pub(crate) struct CompileOptions<'a, 'd> {
+    pub(crate) sine_table: Option<Arc<hex_devices::SineTable>>,
+    pub(crate) registry: &'a hex_lattice::NativeDeviceRegistry<'d>,
+    pub(crate) instrument_registry: &'a hex_lattice::NativeInstrumentRegistry<'d>,
+    pub(crate) shared_contexts: Option<Arc<crate::shared_analytic::SharedAnalyticContextTable>>,
+    pub(crate) preprepared_instruments:
+        Option<&'a mut crate::shared_analytic::PrePreparedInstruments>,
+    pub(crate) gain_envelope_validated: bool,
+    pub(crate) transforms: Option<&'a crate::audio_transform::AudioTransformPreparation>,
+    pub(crate) samplers:
+        Option<&'a dyn crate::native_device_resources::InstrumentResourcePreparation>,
+    pub(crate) native_input: Option<crate::device_automation::NativeParameterInputTarget>,
+    pub(crate) external_inputs: &'a [crate::device_automation::NativeParameterInputTarget],
+}
+
+impl<'a, 'd> CompileOptions<'a, 'd> {
+    pub(crate) fn new(
+        registry: &'a hex_lattice::NativeDeviceRegistry<'d>,
+        instrument_registry: &'a hex_lattice::NativeInstrumentRegistry<'d>,
+    ) -> Self {
+        Self {
+            sine_table: None,
+            registry,
+            instrument_registry,
+            shared_contexts: None,
+            preprepared_instruments: None,
+            gain_envelope_validated: false,
+            transforms: None,
+            samplers: None,
+            native_input: None,
+            external_inputs: &[],
+        }
+    }
+}
+
 pub fn project_with_registry(
     snapshot: &hex_project::Project,
     media: &BTreeMap<AssetId, Audio>,
@@ -70,11 +106,7 @@ pub fn project_with_registry(
         snapshot,
         |asset, project_rate| resolve_resident(asset, project_rate, media),
         None,
-        None,
-        registry,
-        instruments,
-        None,
-        None,
+        CompileOptions::new(registry, instruments),
     )
     .map(|(project, _)| project)
 }
@@ -91,11 +123,7 @@ pub fn project_with_instrument_registry(
         snapshot,
         |asset, project_rate| resolve_resident(asset, project_rate, media),
         None,
-        None,
-        effects,
-        instruments,
-        None,
-        None,
+        CompileOptions::new(effects, instruments),
     )
     .map(|(project, _)| project)
 }
@@ -119,11 +147,7 @@ pub fn project_with_prepared_audio_sources(
         snapshot,
         |asset, project_rate| resolve_prepared(asset, project_rate, sources, generation),
         None,
-        None,
-        registry,
-        instruments,
-        None,
-        None,
+        CompileOptions::new(registry, instruments),
     )
     .map(|(project, _)| project)
 }
@@ -147,11 +171,7 @@ pub fn project_with_prepared_pitch_sources(
         snapshot,
         |asset, rate| SourceBank::MixedWithPitch(sources, pitched, generation).resolve(asset, rate),
         None,
-        None,
-        registry,
-        instruments,
-        None,
-        None,
+        CompileOptions::new(registry, instruments),
     )
     .map(|(project, _)| project)
 }
@@ -200,47 +220,36 @@ fn project_with_pitch_sources_and_midi_preview_and_contexts(
     let registry = builtin_native_registry()?;
     project_with_pitch_sources_and_effects(
         snapshot,
-        sources,
-        pitched,
-        generation,
-        sine_table,
-        shared_contexts,
-        transforms,
-        registry,
+        SourceBank::MixedWithPitch(sources, pitched, generation),
+        CompileOptions {
+            sine_table,
+            shared_contexts,
+            transforms,
+            ..CompileOptions::new(registry, builtin_native_instrument_registry()?)
+        },
     )
 }
 
-#[allow(clippy::too_many_arguments)] // The existing source bindings and borrowed host registry.
-pub(crate) fn project_with_pitch_sources_and_effects(
-    snapshot: &hex_project::Project,
-    sources: &BTreeMap<AssetId, PreparedAudioSource>,
-    pitched: &BTreeMap<crate::StreamSourceKey, Arc<StreamedSourceMetadata>>,
-    generation: u64,
-    sine_table: Option<Arc<hex_devices::SineTable>>,
-    shared_contexts: Option<Arc<crate::shared_analytic::SharedAnalyticContextTable>>,
-    transforms: Option<&crate::audio_transform::AudioTransformPreparation>,
-    registry: &hex_lattice::NativeDeviceRegistry<'_>,
+pub(crate) fn project_with_pitch_sources_and_effects<'a>(
+    snapshot: &'a hex_project::Project,
+    sources: SourceBank<'a>,
+    options: CompileOptions<'_, '_>,
 ) -> Result<(Project, crate::MidiArrangementPreview), Invalid> {
+    let generation = match sources {
+        SourceBank::Resident(_) => 1,
+        SourceBank::Mixed(_, generation) | SourceBank::MixedWithPitch(_, _, generation) => {
+            generation
+        }
+    };
     if generation == 0 {
         return Err(Invalid("stream source generation must be positive"));
     }
-    let instruments = builtin_native_instrument_registry()?;
-    compile_with_midi_preview(
+    compile_with_midi_preview_and_instruments_scoped(
         snapshot,
-        |asset, project_rate| {
-            if pitched.is_empty() {
-                resolve_prepared(asset, project_rate, sources, generation)
-            } else {
-                SourceBank::MixedWithPitch(sources, pitched, generation)
-                    .resolve(asset, project_rate)
-            }
-        },
-        sine_table,
-        registry,
-        instruments,
-        shared_contexts,
-        transforms,
+        |asset, project_rate| sources.resolve(asset, project_rate),
+        options,
     )
+    .map(|(project, preview, _)| (project, preview))
 }
 
 /// Compile playback and its bounded Arrangement MIDI preview in one control-side
@@ -299,85 +308,23 @@ fn project_with_midi_preview_and_table_and_instrument_contexts(
     shared_contexts: Option<Arc<crate::shared_analytic::SharedAnalyticContextTable>>,
     transforms: Option<&crate::audio_transform::AudioTransformPreparation>,
 ) -> Result<(Project, crate::MidiArrangementPreview), Invalid> {
-    compile_with_midi_preview(
-        snapshot,
-        |asset, project_rate| resolve_resident(asset, project_rate, media),
-        sine_table,
-        registry,
-        instruments,
-        shared_contexts,
-        transforms,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-fn compile_with_midi_preview<'a>(
-    snapshot: &'a hex_project::Project,
-    resolver: impl FnMut(&'a Asset, u32) -> Result<PreparedAudioSourceRef<'a>, Invalid>,
-    sine_table: Option<Arc<hex_devices::SineTable>>,
-    registry: &hex_lattice::NativeDeviceRegistry<'_>,
-    instrument_registry: &hex_lattice::NativeInstrumentRegistry<'_>,
-    shared_contexts: Option<Arc<crate::shared_analytic::SharedAnalyticContextTable>>,
-    transforms: Option<&crate::audio_transform::AudioTransformPreparation>,
-) -> Result<(Project, crate::MidiArrangementPreview), Invalid> {
-    compile_with_midi_preview_scoped(
-        snapshot,
-        resolver,
-        sine_table,
-        registry,
-        instrument_registry,
-        shared_contexts,
-        transforms,
-        None,
-        None,
-        &[],
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-fn compile_with_midi_preview_scoped<'a>(
-    snapshot: &'a hex_project::Project,
-    resolver: impl FnMut(&'a Asset, u32) -> Result<PreparedAudioSourceRef<'a>, Invalid>,
-    sine_table: Option<Arc<hex_devices::SineTable>>,
-    registry: &hex_lattice::NativeDeviceRegistry<'_>,
-    instrument_registry: &hex_lattice::NativeInstrumentRegistry<'_>,
-    shared_contexts: Option<Arc<crate::shared_analytic::SharedAnalyticContextTable>>,
-    transforms: Option<&crate::audio_transform::AudioTransformPreparation>,
-    samplers: Option<&dyn crate::native_device_resources::InstrumentResourcePreparation>,
-    native_input: Option<crate::device_automation::NativeParameterInputTarget>,
-    external_inputs: &[crate::device_automation::NativeParameterInputTarget],
-) -> Result<(Project, crate::MidiArrangementPreview), Invalid> {
     compile_with_midi_preview_and_instruments_scoped(
         snapshot,
-        resolver,
-        sine_table,
-        registry,
-        instrument_registry,
-        shared_contexts,
-        None,
-        false,
-        transforms,
-        samplers,
-        native_input,
-        external_inputs,
+        |asset, project_rate| resolve_resident(asset, project_rate, media),
+        CompileOptions {
+            sine_table,
+            shared_contexts,
+            transforms,
+            ..CompileOptions::new(registry, instruments)
+        },
     )
     .map(|(project, preview, _)| (project, preview))
 }
 
-#[allow(clippy::too_many_arguments)]
 fn compile_with_midi_preview_and_instruments_scoped<'a>(
     snapshot: &'a hex_project::Project,
     resolver: impl FnMut(&'a Asset, u32) -> Result<PreparedAudioSourceRef<'a>, Invalid>,
-    sine_table: Option<Arc<hex_devices::SineTable>>,
-    registry: &hex_lattice::NativeDeviceRegistry<'_>,
-    instrument_registry: &hex_lattice::NativeInstrumentRegistry<'_>,
-    shared_contexts: Option<Arc<crate::shared_analytic::SharedAnalyticContextTable>>,
-    preprepared_instruments: Option<&mut crate::shared_analytic::PrePreparedInstruments>,
-    gain_envelope_validated: bool,
-    transforms: Option<&crate::audio_transform::AudioTransformPreparation>,
-    samplers: Option<&dyn crate::native_device_resources::InstrumentResourcePreparation>,
-    native_input: Option<crate::device_automation::NativeParameterInputTarget>,
-    external_inputs: &[crate::device_automation::NativeParameterInputTarget],
+    options: CompileOptions<'_, '_>,
 ) -> Result<
     (
         Project,
@@ -399,21 +346,8 @@ fn compile_with_midi_preview_and_instruments_scoped<'a>(
     previews
         .try_reserve_exact(clip_count)
         .map_err(|_| Invalid("could not reserve midi preview index"))?;
-    let (project, mut compiled_previews, source_instruments) = compile_project_scoped(
-        snapshot,
-        resolver,
-        Some(&mut previews),
-        sine_table,
-        registry,
-        instrument_registry,
-        shared_contexts,
-        preprepared_instruments,
-        gain_envelope_validated,
-        transforms,
-        samplers,
-        native_input,
-        external_inputs,
-    )?;
+    let (project, mut compiled_previews, source_instruments) =
+        compile_project_scoped(snapshot, resolver, Some(&mut previews), options)?;
     compiled_previews.sort_unstable_by_key(|clip| clip.clip_id);
     Ok((
         project,
@@ -422,50 +356,21 @@ fn compile_with_midi_preview_and_instruments_scoped<'a>(
     ))
 }
 
-#[allow(clippy::too_many_arguments)]
 fn compile_project<'a>(
     snapshot: &'a hex_project::Project,
     resolve_source: impl FnMut(&'a Asset, u32) -> Result<PreparedAudioSourceRef<'a>, Invalid>,
     previews: Option<&mut Vec<crate::MidiClipPreview>>,
-    _prepared_sine_table: Option<Arc<hex_devices::SineTable>>,
-    registry: &hex_lattice::NativeDeviceRegistry<'_>,
-    instrument_registry: &hex_lattice::NativeInstrumentRegistry<'_>,
-    shared_contexts: Option<Arc<crate::shared_analytic::SharedAnalyticContextTable>>,
-    transforms: Option<&crate::audio_transform::AudioTransformPreparation>,
+    options: CompileOptions<'_, '_>,
 ) -> Result<(Project, Vec<crate::MidiClipPreview>), Invalid> {
-    compile_project_scoped(
-        snapshot,
-        resolve_source,
-        previews,
-        _prepared_sine_table,
-        registry,
-        instrument_registry,
-        shared_contexts,
-        None,
-        false,
-        transforms,
-        None,
-        None,
-        &[],
-    )
-    .map(|(project, previews, _)| (project, previews))
+    compile_project_scoped(snapshot, resolve_source, previews, options)
+        .map(|(project, previews, _)| (project, previews))
 }
 
-#[allow(clippy::too_many_arguments)]
 fn compile_project_scoped<'a>(
     snapshot: &'a hex_project::Project,
     resolve_source: impl FnMut(&'a Asset, u32) -> Result<PreparedAudioSourceRef<'a>, Invalid>,
     previews: Option<&mut Vec<crate::MidiClipPreview>>,
-    _prepared_sine_table: Option<Arc<hex_devices::SineTable>>,
-    registry: &hex_lattice::NativeDeviceRegistry<'_>,
-    instrument_registry: &hex_lattice::NativeInstrumentRegistry<'_>,
-    shared_contexts: Option<Arc<crate::shared_analytic::SharedAnalyticContextTable>>,
-    preprepared_instruments: Option<&mut crate::shared_analytic::PrePreparedInstruments>,
-    gain_envelope_validated: bool,
-    transforms: Option<&crate::audio_transform::AudioTransformPreparation>,
-    samplers: Option<&dyn crate::native_device_resources::InstrumentResourcePreparation>,
-    native_input: Option<crate::device_automation::NativeParameterInputTarget>,
-    external_inputs: &[crate::device_automation::NativeParameterInputTarget],
+    options: CompileOptions<'_, '_>,
 ) -> Result<
     (
         Project,
@@ -475,23 +380,9 @@ fn compile_project_scoped<'a>(
     Invalid,
 > {
     let fallback = crate::audio_transform::AudioTransformPreparation::default();
-    let transforms = transforms.unwrap_or(&fallback);
+    let transforms = options.transforms.unwrap_or(&fallback);
     transforms.compile_transaction(|| {
-        compile_project_inner(
-            snapshot,
-            resolve_source,
-            previews,
-            _prepared_sine_table,
-            registry,
-            instrument_registry,
-            shared_contexts,
-            preprepared_instruments,
-            gain_envelope_validated,
-            transforms,
-            samplers,
-            native_input,
-            external_inputs,
-        )
+        compile_project_inner(snapshot, resolve_source, previews, options, transforms)
     })
 }
 
@@ -557,47 +448,23 @@ fn validate_resident(asset: &Asset, project_rate: u32, audio: &Audio) -> Result<
 }
 
 #[cfg(test)]
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn project_with_source_bank<'a>(
     snapshot: &'a hex_project::Project,
     sources: SourceBank<'a>,
-    sine_table: Option<Arc<hex_devices::SineTable>>,
-    registry: &hex_lattice::NativeDeviceRegistry<'_>,
-    instruments: &hex_lattice::NativeInstrumentRegistry<'_>,
-    shared_contexts: Option<Arc<crate::shared_analytic::SharedAnalyticContextTable>>,
-    transforms: Option<&crate::audio_transform::AudioTransformPreparation>,
-    samplers: Option<&dyn crate::native_device_resources::InstrumentResourcePreparation>,
-    native_input: Option<crate::device_automation::NativeParameterInputTarget>,
-    external_inputs: &[crate::device_automation::NativeParameterInputTarget],
+    options: CompileOptions<'_, '_>,
 ) -> Result<(Project, crate::MidiArrangementPreview), Invalid> {
-    compile_with_midi_preview_scoped(
+    compile_with_midi_preview_and_instruments_scoped(
         snapshot,
         |asset, rate| sources.resolve(asset, rate),
-        sine_table,
-        registry,
-        instruments,
-        shared_contexts,
-        transforms,
-        samplers,
-        native_input,
-        external_inputs,
+        options,
     )
+    .map(|(project, preview, _)| (project, preview))
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn project_with_source_bank_and_instruments<'a>(
     snapshot: &'a hex_project::Project,
     sources: SourceBank<'a>,
-    sine_table: Option<Arc<hex_devices::SineTable>>,
-    registry: &hex_lattice::NativeDeviceRegistry<'_>,
-    instruments: &hex_lattice::NativeInstrumentRegistry<'_>,
-    shared_contexts: Arc<crate::shared_analytic::SharedAnalyticContextTable>,
-    preprepared_instruments: &mut crate::shared_analytic::PrePreparedInstruments,
-    gain_envelope_validated: bool,
-    transforms: Option<&crate::audio_transform::AudioTransformPreparation>,
-    samplers: Option<&dyn crate::native_device_resources::InstrumentResourcePreparation>,
-    native_input: Option<crate::device_automation::NativeParameterInputTarget>,
-    external_inputs: &[crate::device_automation::NativeParameterInputTarget],
+    options: CompileOptions<'_, '_>,
 ) -> Result<
     (
         Project,
@@ -609,15 +476,6 @@ pub(crate) fn project_with_source_bank_and_instruments<'a>(
     compile_with_midi_preview_and_instruments_scoped(
         snapshot,
         |asset, rate| sources.resolve(asset, rate),
-        sine_table,
-        registry,
-        instruments,
-        Some(shared_contexts),
-        Some(preprepared_instruments),
-        gain_envelope_validated,
-        transforms,
-        samplers,
-        native_input,
-        external_inputs,
+        options,
     )
 }

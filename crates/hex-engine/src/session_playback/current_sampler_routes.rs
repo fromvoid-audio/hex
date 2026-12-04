@@ -43,7 +43,12 @@ impl SessionPlayback {
         &self,
         index: usize,
     ) -> Option<(usize, usize)> {
-        let reservation = self.routes.get(index)?.pending?.current_reservation?;
+        let reservation = self
+            .route_state
+            .routes
+            .get(index)?
+            .pending?
+            .current_reservation?;
         Some((reservation.incoming_voices, reservation.incoming_onsets))
     }
     #[cfg(test)]
@@ -51,7 +56,7 @@ impl SessionPlayback {
         &self,
         index: usize,
     ) -> Option<(u64, usize, usize)> {
-        let route = self.routes.get(index)?;
+        let route = self.route_state.routes.get(index)?;
         let proofs = self
             .mutable_instruments
             .get(index)?
@@ -61,11 +66,13 @@ impl SessionPlayback {
             route.current_incarnation,
             proofs
                 .iter()
-                .filter(|p| !p.note_off_sent && p.gate_end_frame > self.performance_frame)
+                .filter(|p| !p.note_off_sent && p.gate_end_frame > self.clocks.performance_frame)
                 .count(),
             proofs
                 .iter()
-                .filter(|p| p.note_off_sent && p.quiet_deadline_frame > self.performance_frame)
+                .filter(|p| {
+                    p.note_off_sent && p.quiet_deadline_frame > self.clocks.performance_frame
+                })
                 .count(),
         ))
     }
@@ -104,7 +111,8 @@ impl SessionPlayback {
             return Err(SessionPlaybackError::InvalidCommand);
         }
         let route = self
-            .route_scratch
+            .scratch
+            .routes
             .get(index)
             .copied()
             .ok_or(SessionPlaybackError::UnknownTrack)?;
@@ -179,7 +187,7 @@ impl SessionPlayback {
                                     span.clip,
                                     span.note,
                                     span.iteration,
-                                    self.arrangement_loop_pass,
+                                    self.clocks.arrangement_loop_pass,
                                 );
                                 if gate >= cut {
                                     offs.insert(key)?;
@@ -208,7 +216,7 @@ impl SessionPlayback {
                     let timing = timing_view_for(
                         self.revision.session(),
                         self.periodic_tempo(),
-                        self.anchor,
+                        self.clocks.anchor,
                     );
                     prepared
                         .instrument_template()
@@ -258,8 +266,11 @@ impl SessionPlayback {
                 )
                 .midi_clip_for_track(clip, route.id)
                 .ok_or(SessionPlaybackError::UnknownClip)?;
-                let timing =
-                    timing_view_for(self.revision.session(), self.periodic_tempo(), self.anchor);
+                let timing = timing_view_for(
+                    self.revision.session(),
+                    self.periodic_tempo(),
+                    self.clocks.anchor,
+                );
                 prepared
                     .instrument_template()
                     .query_with_origin_and_note_chase(
@@ -340,10 +351,10 @@ impl SessionPlayback {
         if !self.current_sampler_console {
             return Ok(());
         }
-        self.current_route_cut_scratch.fill(None);
-        for index in 0..self.route_scratch.len() {
+        self.scratch.current_route_cut.fill(None);
+        for index in 0..self.scratch.routes.len() {
             let proven_current = self.current_sampler_route_track(index);
-            let Some(pending) = self.route_scratch[index]
+            let Some(pending) = self.scratch.routes[index]
                 .pending
                 .filter(|p| p.frame <= performance)
             else {
@@ -351,9 +362,13 @@ impl SessionPlayback {
             };
             let is_audio = matches!(pending.target,RouteTarget::Session(clip) if self.revision.session().audio_clip(clip).is_some());
             let beat = if matches!(pending.target, RouteTarget::Session(_)) && !is_audio {
-                timing_view_for(self.revision.session(), self.periodic_tempo(), self.anchor)
-                    .frame_to_beat(performance)
-                    .map_err(|_| SessionPlaybackError::TempoConversion)?
+                timing_view_for(
+                    self.revision.session(),
+                    self.periodic_tempo(),
+                    self.clocks.anchor,
+                )
+                .frame_to_beat(performance)
+                .map_err(|_| SessionPlaybackError::TempoConversion)?
             } else {
                 pending.beat
             };
@@ -364,29 +379,31 @@ impl SessionPlayback {
                     return Err(SessionPlaybackError::InvalidCommand);
                 }
                 let slot = self
-                    .current_route_cut_scratch
+                    .scratch
+                    .current_route_cut
                     .get_mut(index)
                     .ok_or(SessionPlaybackError::InvalidCommand)?;
                 *slot = Some(CurrentPendingCut {
                     current_sampler_cut: false,
                     owner,
-                    incarnation: self.route_scratch[index].current_incarnation,
+                    incarnation: self.scratch.routes[index].current_incarnation,
                     frame: performance,
                 });
                 continue;
             }
             let Some(reserved) = pending.current_reservation else {
-                if owner != self.route_scratch[index].owner {
+                if owner != self.scratch.routes[index].owner {
                     return Err(SessionPlaybackError::InvalidCommand);
                 }
                 let slot = self
-                    .current_route_cut_scratch
+                    .scratch
+                    .current_route_cut
                     .get_mut(index)
                     .ok_or(SessionPlaybackError::InvalidCommand)?;
                 *slot = Some(CurrentPendingCut {
                     current_sampler_cut: false,
                     owner,
-                    incarnation: self.route_scratch[index].current_incarnation,
+                    incarnation: self.scratch.routes[index].current_incarnation,
                     frame: performance,
                 });
                 continue;
@@ -408,7 +425,8 @@ impl SessionPlayback {
                 return Err(SessionPlaybackError::ReleaseBankFull);
             }
             let slot = self
-                .current_route_cut_scratch
+                .scratch
+                .current_route_cut
                 .get_mut(index)
                 .ok_or(SessionPlaybackError::InvalidCommand)?;
             *slot = Some(CurrentPendingCut {

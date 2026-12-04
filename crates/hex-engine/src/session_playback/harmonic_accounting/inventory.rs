@@ -351,7 +351,8 @@ pub(super) fn ownership(runtime: &SessionPlayback, proposed: bool) -> Ownership 
         .map(&mut collect)
         .collect();
     let retained = runtime
-        .tail_mutable_instruments
+        .tails
+        .mutable_instruments
         .iter()
         .flatten()
         .map(|tail| collect(&tail.runtime))
@@ -370,12 +371,12 @@ pub(super) fn ownership(runtime: &SessionPlayback, proposed: bool) -> Ownership 
             .unwrap();
         base = base
             .checked_sub(
-                runtime.tail_mutable_instruments.capacity()
+                runtime.tails.mutable_instruments.capacity()
                     * size_of::<Option<MutableInstrumentTail>>(),
             )
             .unwrap()
             .checked_add(
-                runtime.tail_mutable_instruments.capacity()
+                runtime.tails.mutable_instruments.capacity()
                     * size_of::<Option<payload::TailOwner>>(),
             )
             .unwrap();
@@ -410,7 +411,7 @@ pub(super) fn ownership(runtime: &SessionPlayback, proposed: bool) -> Ownership 
         .map(|chain| chain.stateful_count())
         .sum();
     let active_effect_bytes = active_chains.map(|chain| chain.declared_pair_bytes()).sum();
-    let retained_chains = runtime.tail_groups.iter().flatten().chain(
+    let retained_chains = runtime.tails.groups.iter().flatten().chain(
         runtime
             .return_effect_tails
             .slots()
@@ -426,13 +427,14 @@ pub(super) fn ownership(runtime: &SessionPlayback, proposed: bool) -> Ownership 
         .map(|chain| chain.declared_pair_bytes())
         .sum();
     let suffixes = runtime
-        .tail_groups
+        .tails
+        .groups
         .iter()
         .enumerate()
         .filter_map(|(index, chain)| {
             chain
                 .as_ref()
-                .map(|chain| chain.len() - runtime.tail_suffix_starts[index])
+                .map(|chain| chain.len() - runtime.tails.suffix_starts[index])
         })
         .sum::<usize>()
         + runtime

@@ -11,6 +11,28 @@ pub(super) struct HandoffDemand<'a> {
     pub window: Option<StreamChunkWindow>,
 }
 
+/// Pure stream-demand query coordinates for one chunk planning pass.
+#[derive(Clone, Copy)]
+pub(super) struct StreamChunkQuery<'a> {
+    pub(super) routes: &'a [TrackRoute],
+    pub(super) performance_frame: u64,
+    pub(super) arrangement_frame: u64,
+    pub(super) route_generation: u64,
+    pub(super) loop_pass: u64,
+    pub(super) playing: bool,
+    pub(super) maximum_frames: usize,
+}
+
+#[derive(Clone, Copy)]
+struct HandoffPreviewSpec<'a> {
+    maximum_frames: usize,
+    playing: Option<bool>,
+    ordinary: bool,
+    fenced_restart: bool,
+    continuation: Option<&'a hex_lattice::ForeignConfigurationContinuation<'a>>,
+    anchor: Option<&'a handoff::PreparedTempoAnchor>,
+}
+
 /// The history that will own the planned render frontier. A seek and a fresh
 /// compensation epoch start empty; a copy/swap handoff reads the donor history.
 #[derive(Clone, Copy)]
@@ -41,13 +63,18 @@ impl SessionPlayback {
             || (!ordinary
                 && (!self.supports_closed_stream_demand()
                     || !previous.supports_closed_stream_demand()))
-            || previous.playing != (fade_remaining != 0)
-            || previous.routes.iter().any(|route| route.pending.is_some())
+            || previous.clocks.playing != (fade_remaining != 0)
+            || previous
+                .route_state
+                .routes
+                .iter()
+                .any(|route| route.pending.is_some())
         {
             return Err(SessionPlaybackError::InvalidCommand);
         }
         self.require_fresh_candidate()?;
         let performance = previous
+            .clocks
             .performance_frame
             .checked_add(u64::from(fade_remaining))
             .ok_or(SessionPlaybackError::ArithmeticOverflow)?;
@@ -57,16 +84,16 @@ impl SessionPlayback {
         // Only scalar coordinates are projected. The shared planner's demand
         // branch may use scratch but commits no render history or route.
         let checkpoint = (
-            previous.performance_frame,
-            previous.arrangement_frame,
-            previous.arrangement_loop_pass,
-            previous.playing,
+            previous.clocks.performance_frame,
+            previous.clocks.arrangement_frame,
+            previous.clocks.arrangement_loop_pass,
+            previous.clocks.playing,
         );
         (
-            previous.performance_frame,
-            previous.arrangement_frame,
-            previous.arrangement_loop_pass,
-            previous.playing,
+            previous.clocks.performance_frame,
+            previous.clocks.arrangement_frame,
+            previous.clocks.arrangement_loop_pass,
+            previous.clocks.playing,
         ) = (performance, arrangement, pass, false);
         let mut demand = HandoffDemand {
             ordinary,
@@ -77,10 +104,10 @@ impl SessionPlayback {
         };
         let plan = self.inherit_state_at_device_insert_cut(previous, None, Some(&mut demand));
         (
-            previous.performance_frame,
-            previous.arrangement_frame,
-            previous.arrangement_loop_pass,
-            previous.playing,
+            previous.clocks.performance_frame,
+            previous.clocks.arrangement_frame,
+            previous.clocks.arrangement_loop_pass,
+            previous.clocks.playing,
         ) = checkpoint;
         plan?;
         demand
@@ -243,7 +270,7 @@ impl SessionPlayback {
         )
     }
 
-    #[allow(clippy::too_many_arguments)] // Preserve the actual source, preview scope and exact borrowed matcher.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn preview_stream_handoff_with_continuation_and_report(
         &mut self,
         previous: &mut Self,
@@ -256,13 +283,15 @@ impl SessionPlayback {
     ) -> Result<(StreamChunkWindow, SessionHandoffReport), SessionPlaybackError> {
         self.preview_stream_handoff_plan(
             previous,
-            maximum_frames,
-            playing,
+            HandoffPreviewSpec {
+                maximum_frames,
+                playing,
+                ordinary,
+                fenced_restart,
+                continuation,
+                anchor: None,
+            },
             visit,
-            ordinary,
-            fenced_restart,
-            continuation,
-            None,
         )
     }
 
@@ -277,29 +306,33 @@ impl SessionPlayback {
         self.validate_tempo_cut(previous, anchor, claimed)?;
         self.preview_stream_handoff_plan(
             previous,
-            maximum_frames,
-            None,
+            HandoffPreviewSpec {
+                maximum_frames,
+                playing: None,
+                ordinary: claimed.is_none(),
+                fenced_restart: false,
+                continuation: None,
+                anchor: Some(anchor),
+            },
             visit,
-            claimed.is_none(),
-            false,
-            None,
-            Some(anchor),
         )
         .map(|(window, _)| window)
     }
 
-    #[allow(clippy::too_many_arguments)] // Stream demand and the exact handoff proof have separate inputs.
     fn preview_stream_handoff_plan(
         &mut self,
         previous: &mut Self,
-        maximum_frames: usize,
-        playing: Option<bool>,
+        spec: HandoffPreviewSpec<'_>,
         visit: &mut impl FnMut(StreamResourceExtent) -> Result<(), Invalid>,
-        ordinary: bool,
-        fenced_restart: bool,
-        continuation: Option<&hex_lattice::ForeignConfigurationContinuation<'_>>,
-        anchor: Option<&handoff::PreparedTempoAnchor>,
     ) -> Result<(StreamChunkWindow, SessionHandoffReport), SessionPlaybackError> {
+        let HandoffPreviewSpec {
+            maximum_frames,
+            playing,
+            ordinary,
+            fenced_restart,
+            continuation,
+            anchor,
+        } = spec;
         if self.linear_arrangement_export
             || previous.linear_arrangement_export
             || (!ordinary
@@ -358,72 +391,44 @@ impl SessionPlayback {
     ) -> Result<StreamChunkWindow, Invalid> {
         self.visit_stream_chunk_in_scope(
             self.linear_arrangement_export,
-            &self.routes,
-            self.performance_frame,
-            self.arrangement_frame,
-            self.route_state_generation,
-            self.arrangement_loop_pass,
-            playing.unwrap_or(self.playing),
-            maximum_frames,
+            StreamChunkQuery {
+                routes: &self.route_state.routes,
+                performance_frame: self.clocks.performance_frame,
+                arrangement_frame: self.clocks.arrangement_frame,
+                route_generation: self.route_state.generation,
+                loop_pass: self.clocks.arrangement_loop_pass,
+                playing: playing.unwrap_or(self.clocks.playing),
+                maximum_frames,
+            },
             visit,
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn visit_stream_chunk_in_scope(
         &self,
         ordinary: bool,
-        routes: &[TrackRoute],
-        performance_frame: u64,
-        arrangement_frame: u64,
-        route_generation: u64,
-        loop_pass: u64,
-        playing: bool,
-        maximum_frames: usize,
+        query: StreamChunkQuery<'_>,
         visit: &mut impl FnMut(StreamResourceExtent) -> Result<(), Invalid>,
     ) -> Result<StreamChunkWindow, Invalid> {
         self.visit_stream_chunk_with_history(
             ordinary,
-            routes,
-            performance_frame,
-            arrangement_frame,
-            route_generation,
-            loop_pass,
-            playing,
-            maximum_frames,
+            query,
             visit,
             ScalarOriginHistory::Current(self),
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn visit_stream_chunk_with_history(
         &self,
         ordinary: bool,
-        routes: &[TrackRoute],
-        performance_frame: u64,
-        arrangement_frame: u64,
-        route_generation: u64,
-        loop_pass: u64,
-        playing: bool,
-        maximum_frames: usize,
+        query: StreamChunkQuery<'_>,
         visit: &mut impl FnMut(StreamResourceExtent) -> Result<(), Invalid>,
         history: ScalarOriginHistory<'_>,
     ) -> Result<StreamChunkWindow, Invalid> {
         if !ordinary && !self.supports_closed_stream_demand() {
             return Err(Invalid("stream demand requires a closed audio runtime"));
         }
-        self.visit_stream_chunk_sources_with_history(
-            routes,
-            performance_frame,
-            arrangement_frame,
-            route_generation,
-            loop_pass,
-            playing,
-            maximum_frames,
-            visit,
-            history,
-        )
+        self.visit_stream_chunk_sources_with_history(query, visit, history)
     }
     /// Ordinary prepared playback retains its existing keyboard and compensated
     /// render owners. Paused monitoring reads no clip pages. Running playback
@@ -437,29 +442,37 @@ impl SessionPlayback {
         visit: &mut impl FnMut(StreamResourceExtent) -> Result<(), Invalid>,
     ) -> Result<StreamChunkWindow, Invalid> {
         self.visit_stream_chunk_sources_at(
-            &self.routes,
-            self.performance_frame,
-            self.arrangement_frame,
-            self.route_state_generation,
-            self.arrangement_loop_pass,
-            playing.unwrap_or(self.playing),
-            maximum_frames,
+            StreamChunkQuery {
+                routes: &self.route_state.routes,
+                performance_frame: self.clocks.performance_frame,
+                arrangement_frame: self.clocks.arrangement_frame,
+                route_generation: self.route_state.generation,
+                loop_pass: self.clocks.arrangement_loop_pass,
+                playing: playing.unwrap_or(self.clocks.playing),
+                maximum_frames,
+            },
             visit,
         )
     }
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn visit_stream_chunk_sources_at(
         &self,
-        routes: &[TrackRoute],
-        performance_frame: u64,
-        arrangement_frame: u64,
-        route_generation: u64,
-        loop_pass: u64,
-        playing: bool,
-        maximum_frames: usize,
+        query: StreamChunkQuery<'_>,
         visit: &mut impl FnMut(StreamResourceExtent) -> Result<(), Invalid>,
     ) -> Result<StreamChunkWindow, Invalid> {
         self.visit_stream_chunk_sources_with_history(
+            query,
+            visit,
+            ScalarOriginHistory::Current(self),
+        )
+    }
+
+    fn visit_stream_chunk_sources_with_history(
+        &self,
+        query: StreamChunkQuery<'_>,
+        visit: &mut impl FnMut(StreamResourceExtent) -> Result<(), Invalid>,
+        history: ScalarOriginHistory<'_>,
+    ) -> Result<StreamChunkWindow, Invalid> {
+        let StreamChunkQuery {
             routes,
             performance_frame,
             arrangement_frame,
@@ -467,24 +480,7 @@ impl SessionPlayback {
             loop_pass,
             playing,
             maximum_frames,
-            visit,
-            ScalarOriginHistory::Current(self),
-        )
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn visit_stream_chunk_sources_with_history(
-        &self,
-        routes: &[TrackRoute],
-        performance_frame: u64,
-        arrangement_frame: u64,
-        route_generation: u64,
-        loop_pass: u64,
-        playing: bool,
-        maximum_frames: usize,
-        visit: &mut impl FnMut(StreamResourceExtent) -> Result<(), Invalid>,
-        history: ScalarOriginHistory<'_>,
-    ) -> Result<StreamChunkWindow, Invalid> {
+        } = query;
         let mut window = StreamChunkWindow {
             performance_frame,
             arrangement_frame,
@@ -635,7 +631,7 @@ impl SessionPlayback {
                 ScalarOriginHistory::Current(owner) => (
                     Some(owner),
                     performance_frame
-                        .checked_sub(owner.performance_frame)
+                        .checked_sub(owner.clocks.performance_frame)
                         .ok_or(Invalid("scalar origin frontier is after demand"))?,
                 ),
                 ScalarOriginHistory::Empty => (None, 0),
@@ -664,6 +660,7 @@ impl SessionPlayback {
                             let owner =
                                 owner.ok_or(Invalid("scalar projection owner is unavailable"))?;
                             let projected = owner
+                                .clocks
                                 .performance_frame
                                 .checked_add(source)
                                 .ok_or(Invalid("scalar origin performance overflow"))?;
@@ -744,10 +741,10 @@ impl SessionPlayback {
         raw_audio: bool,
     ) -> bool {
         // Buffered/ordered paths read raw audio even when postmix is muted.
-        let power_off_slot = self.receiver_power_off_slots[index]
+        let power_off_slot = self.tails.receiver_power_off_slots[index]
             .map(usize::from)
             .is_some_and(|slot| {
-                self.tail_mutable_instruments[slot]
+                self.tails.mutable_instruments[slot]
                     .as_ref()
                     .is_some_and(|tail| !tail.committed_is_quiescent())
             });
@@ -756,6 +753,7 @@ impl SessionPlayback {
             || power_off_slot
             || self.revision.source_routing().is_shared(index)
             || self
+                .route_state
                 .track_faders
                 .get(index)
                 .is_some_and(|fader| fader.active())
@@ -787,7 +785,7 @@ impl SessionPlayback {
         &self,
         pages: &mut P,
     ) {
-        if !self.playing {
+        if !self.clocks.playing {
             return;
         }
         let depth = pages.prefetch_lookahead_pages();
@@ -799,7 +797,7 @@ impl SessionPlayback {
             return;
         }
         let mut segments: [Option<(u64, u64)>; 2] = [None, None];
-        let start = self.arrangement_frame;
+        let start = self.clocks.arrangement_frame;
         if let Some(region) = self.active_loop_region_at(start)
             && start < region.end()
         {
@@ -837,7 +835,7 @@ impl SessionPlayback {
             if span_budget == 0 {
                 break;
             }
-            for (index, route) in self.routes.iter().enumerate() {
+            for (index, route) in self.route_state.routes.iter().enumerate() {
                 if span_budget == 0 {
                     break;
                 }
@@ -861,7 +859,7 @@ impl SessionPlayback {
         }
 
         let session_horizon = usize::try_from(horizon).unwrap_or(usize::MAX);
-        for (index, route) in self.routes.iter().enumerate() {
+        for (index, route) in self.route_state.routes.iter().enumerate() {
             let RouteOwner::SessionAudio { clip, launch_frame } = route.owner else {
                 continue;
             };
@@ -875,7 +873,7 @@ impl SessionPlayback {
             let _ = self.visit_session_audio_demand(
                 clip,
                 launch_frame,
-                self.performance_frame,
+                self.clocks.performance_frame,
                 session_horizon,
                 &mut |extent| {
                     if let crate::StreamResourceKey::Audio(source) = extent.source {

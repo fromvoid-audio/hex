@@ -8,102 +8,142 @@ use hex_lattice::{
 };
 use hex_lattice_contract::DeviceAutomationTarget;
 
-/// Shared input transaction with an optional fully materialized scalar window.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn process_range_with_external(
-    input: Option<&mut Processing>,
-    external: Option<&dyn hex_lattice::NativeExternalAutomationSet>,
-    chain: &mut NativeRuntimeChain,
-    range: std::ops::Range<usize>,
-    frames: &mut [Frame],
-    offset: usize,
-    clock: Option<&dyn NativeInstrumentClock>,
-    output_clock: Option<&dyn NativeInstrumentClock>,
-    input_arrival: u32,
-    output_arrival: u32,
-    foreign: &mut dyn ForeignProcessors,
-    observer: &mut Option<&mut NodeSignalObserver<'_>>,
-) -> Result<(), Invalid> {
-    process_range_with_key(
-        input,
-        external,
-        chain,
-        range,
-        frames,
-        offset,
-        clock,
-        output_clock,
-        input_arrival,
-        output_arrival,
-        foreign,
-        None,
-        observer,
-    )
+/// Per-stage timing clocks and latency arrivals for native effect processing.
+#[derive(Clone, Copy)]
+pub(crate) struct StageTiming<'a> {
+    pub(crate) offset: usize,
+    pub(crate) clock: Option<&'a dyn NativeInstrumentClock>,
+    pub(crate) output_clock: Option<&'a dyn NativeInstrumentClock>,
+    pub(crate) input_arrival: u32,
+    pub(crate) output_arrival: u32,
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn process_range_with_key(
-    input: Option<&mut Processing>,
-    external: Option<&dyn hex_lattice::NativeExternalAutomationSet>,
+impl<'a> StageTiming<'a> {
+    pub(crate) const fn zero_latency(
+        offset: usize,
+        clock: Option<&'a dyn NativeInstrumentClock>,
+    ) -> Self {
+        Self {
+            offset,
+            clock,
+            output_clock: clock,
+            input_arrival: 0,
+            output_arrival: 0,
+        }
+    }
+}
+
+/// Borrowed host I/O, transient input, external automation, sidechain key, and
+/// signal observer passed to native effect chain stage execution.
+pub(crate) struct StageIo<'a, 'b, 'c> {
+    pub(crate) input: Option<&'a mut Processing>,
+    pub(crate) external: Option<&'a dyn hex_lattice::NativeExternalAutomationSet>,
+    pub(crate) foreign: &'a mut dyn ForeignProcessors,
+    pub(crate) key: Option<&'a [Frame]>,
+    pub(crate) observer: &'a mut Option<&'b mut NodeSignalObserver<'c>>,
+}
+
+impl<'a, 'b, 'c> StageIo<'a, 'b, 'c> {
+    pub(crate) fn reborrow(&mut self) -> StageIo<'_, 'b, 'c> {
+        StageIo {
+            input: self.input.as_deref_mut(),
+            external: self.external,
+            foreign: &mut *self.foreign,
+            key: self.key,
+            observer: &mut *self.observer,
+        }
+    }
+
+    pub(crate) fn with_key<'k>(&'k mut self, key: Option<&'k [Frame]>) -> StageIo<'k, 'b, 'c> {
+        StageIo {
+            input: self.input.as_deref_mut(),
+            external: self.external,
+            foreign: &mut *self.foreign,
+            key,
+            observer: &mut *self.observer,
+        }
+    }
+}
+
+/// Shared input transaction with an optional fully materialized scalar window.
+pub(crate) fn process_range_with_external(
     chain: &mut NativeRuntimeChain,
     range: std::ops::Range<usize>,
     frames: &mut [Frame],
-    offset: usize,
-    clock: Option<&dyn NativeInstrumentClock>,
-    output_clock: Option<&dyn NativeInstrumentClock>,
-    input_arrival: u32,
-    output_arrival: u32,
-    foreign: &mut dyn ForeignProcessors,
-    key: Option<&[Frame]>,
-    observer: &mut Option<&mut NodeSignalObserver<'_>>,
+    timing: StageTiming<'_>,
+    io: StageIo<'_, '_, '_>,
 ) -> Result<(), Invalid> {
+    process_range_with_key(chain, range, frames, timing, StageIo { key: None, ..io })
+}
+
+pub(crate) fn process_range_with_key(
+    chain: &mut NativeRuntimeChain,
+    range: std::ops::Range<usize>,
+    frames: &mut [Frame],
+    timing: StageTiming<'_>,
+    io: StageIo<'_, '_, '_>,
+) -> Result<(), Invalid> {
+    let StageIo {
+        input,
+        external,
+        foreign,
+        key,
+        observer,
+    } = io;
     if let Some(input) = input {
         input.process_with_external(
-            external,
             chain,
             range,
             frames,
-            offset,
-            clock,
-            output_clock,
-            input_arrival,
-            output_arrival,
-            foreign,
-            key,
-            observer,
+            timing,
+            StageIo {
+                input: None,
+                external,
+                foreign,
+                key,
+                observer,
+            },
         )
     } else {
         dispatch_stage(
             chain,
             range,
             frames,
-            offset,
-            clock,
-            output_clock,
-            foreign,
+            timing,
             None,
-            external,
-            key,
-            observer,
+            StageIo {
+                input: None,
+                external,
+                foreign,
+                key,
+                observer,
+            },
         )
         .map_err(|_| Invalid("native effect processing failed"))
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn dispatch_stage(
     chain: &mut NativeRuntimeChain,
     range: std::ops::Range<usize>,
     frames: &mut [Frame],
-    offset: usize,
-    clock: Option<&dyn NativeInstrumentClock>,
-    output_clock: Option<&dyn NativeInstrumentClock>,
-    foreign: &mut dyn ForeignProcessors,
+    timing: StageTiming<'_>,
     transient: Option<&mut NativeTransientProcessing>,
-    external: Option<&dyn hex_lattice::NativeExternalAutomationSet>,
-    key: Option<&[Frame]>,
-    observer: &mut Option<&mut NodeSignalObserver<'_>>,
+    io: StageIo<'_, '_, '_>,
 ) -> Result<(), hex_lattice_contract::DeviceContractError> {
+    let StageTiming {
+        offset,
+        clock,
+        output_clock,
+        ..
+    } = timing;
+    let StageIo {
+        external,
+        foreign,
+        key,
+        observer,
+        ..
+    } = io;
     let mut observe = |owner, device, kind, phase, offset, frames: &[Frame]| {
         if let Some(observer) = observer.as_mut() {
             observer.observe_signal(
@@ -303,27 +343,19 @@ impl Processing {
 
     /// Different device arrivals require separate calls. Missing origins defer
     /// both Set and Clear; they cannot produce fabricated recording timestamps.
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn process_with_external(
         &mut self,
-        external: Option<&dyn hex_lattice::NativeExternalAutomationSet>,
         chain: &mut NativeRuntimeChain,
         range: std::ops::Range<usize>,
         frames: &mut [Frame],
-        offset: usize,
-        clock: Option<&dyn NativeInstrumentClock>,
-        output_clock: Option<&dyn NativeInstrumentClock>,
-        input_arrival: u32,
-        output_arrival: u32,
-        foreign: &mut dyn ForeignProcessors,
-        key: Option<&[Frame]>,
-        observer: &mut Option<&mut NodeSignalObserver<'_>>,
+        timing: StageTiming<'_>,
+        io: StageIo<'_, '_, '_>,
     ) -> Result<(), Invalid> {
         let (origin, arrival) =
             if self.input.operation.target() == DeviceAutomationTarget::HostOutputGain {
-                (output_clock, output_arrival)
+                (timing.output_clock, timing.output_arrival)
             } else {
-                (clock, input_arrival)
+                (timing.clock, timing.input_arrival)
             };
         let stamp = origin.and_then(|origin| {
             Some((
@@ -335,26 +367,15 @@ impl Processing {
         let performance_frame = self
             .performance_start
             .checked_add(
-                u64::try_from(offset).map_err(|_| Invalid("native input frame offset overflow"))?,
+                u64::try_from(timing.offset)
+                    .map_err(|_| Invalid("native input frame offset overflow"))?,
             )
             .ok_or(Invalid("native input processing clock overflow"))?;
         let remaining = self
             .final_arrival
             .checked_sub(arrival)
             .ok_or(Invalid("native input stage exceeds final arrival"))?;
-        let result = dispatch_stage(
-            chain,
-            range,
-            frames,
-            offset,
-            clock,
-            output_clock,
-            foreign,
-            transient.as_mut(),
-            external,
-            key,
-            observer,
-        );
+        let result = dispatch_stage(chain, range, frames, timing, transient.as_mut(), io);
         if result.is_err() {
             self.applied = None;
             return Err(Invalid("native parameter input processing failed"));

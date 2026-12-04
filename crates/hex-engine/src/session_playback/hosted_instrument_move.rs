@@ -15,7 +15,7 @@ impl SessionPlayback {
         let HostedMoveRequest::Instrument(request) = self.hosted_move? else {
             return None;
         };
-        if !previous.playing
+        if !previous.clocks.playing
             || self.loop_region().is_some()
             || previous.loop_region().is_some()
             || self.revision.contains_streamed_sources()
@@ -26,8 +26,8 @@ impl SessionPlayback {
             || previous.computer_keyboard.is_some()
             || self.live_expression.is_some()
             || previous.live_expression.is_some()
-            || !self.releases.is_empty()
-            || !previous.releases.is_empty()
+            || !self.route_state.releases.is_empty()
+            || !previous.route_state.releases.is_empty()
         {
             return None;
         }

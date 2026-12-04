@@ -437,8 +437,11 @@ pub(super) fn detached_mix(
     );
     let recording = playback.gain_recording_override.is_some()
         && playback.revision.gain_recording_track() == track.canonical_track_id();
-    if !track.has_gain_automation() && !recording && playback.track_faders[index].active() {
-        mix.with_channel_gain(playback.track_faders[index].current())
+    if !track.has_gain_automation()
+        && !recording
+        && playback.route_state.track_faders[index].active()
+    {
+        mix.with_channel_gain(playback.route_state.track_faders[index].current())
     } else {
         mix
     }
@@ -469,7 +472,7 @@ impl SessionPlayback {
     pub(crate) fn clear_gain_recording_override(&mut self) {
         self.gain_recording_override = None;
         self.live_gain = LiveGain::default();
-        self.live_gain_scratch = LiveGain::default();
+        self.scratch.live_gain = LiveGain::default();
         self.clear_mixer_recording_override();
     }
     pub(crate) fn release_gain_recording_override(&mut self) {
@@ -499,7 +502,7 @@ impl SessionPlayback {
                 .is_some_and(|id| id.value() == track)
         {
             self.mixer_recording = LiveMixerState::default();
-            self.mixer_recording_scratch = LiveMixerState::default();
+            self.scratch.mixer_recording = LiveMixerState::default();
             return self.set_gain_recording_override(track, value);
         }
         let track_id = self
@@ -523,7 +526,7 @@ impl SessionPlayback {
     }
     pub(crate) fn clear_mixer_recording_override(&mut self) {
         self.mixer_recording = LiveMixerState::default();
-        self.mixer_recording_scratch = LiveMixerState::default();
+        self.scratch.mixer_recording = LiveMixerState::default();
     }
     pub(crate) fn release_mixer_recording_override(&mut self) {
         self.mixer_recording.desired = None;
@@ -567,7 +570,10 @@ impl SessionPlayback {
                 .output_arrival_frames;
             let delay = final_arrival.checked_sub(arrival)?;
             let (frame, pass) = if arrival == 0 {
-                (self.arrangement_frame, self.arrangement_loop_pass)
+                (
+                    self.clocks.arrangement_frame,
+                    self.clocks.arrangement_loop_pass,
+                )
             } else {
                 let origin = compensation.delays.stamp_at_delay(arrival - 1)?;
                 (origin.arrangement_frame, origin.loop_pass)
@@ -575,9 +581,9 @@ impl SessionPlayback {
             Some((frame, u64::from(delay), pass))
         } else {
             Some((
-                self.arrangement_frame,
+                self.clocks.arrangement_frame,
                 u64::from(final_arrival),
-                self.arrangement_loop_pass,
+                self.clocks.arrangement_loop_pass,
             ))
         }
     }
@@ -607,7 +613,10 @@ impl SessionPlayback {
                 .output_arrival_frames;
             let delay = final_arrival.checked_sub(arrival)?;
             let (frame, pass) = if arrival == 0 {
-                (self.arrangement_frame, self.arrangement_loop_pass)
+                (
+                    self.clocks.arrangement_frame,
+                    self.clocks.arrangement_loop_pass,
+                )
             } else {
                 let origin = compensation.delays.stamp_at_delay(arrival - 1)?;
                 (origin.arrangement_frame, origin.loop_pass)
@@ -616,9 +625,9 @@ impl SessionPlayback {
         } else {
             // A Main-only delay does not require upstream compensation rings.
             Some((
-                self.arrangement_frame,
+                self.clocks.arrangement_frame,
                 u64::from(final_arrival),
-                self.arrangement_loop_pass,
+                self.clocks.arrangement_loop_pass,
             ))
         }
     }
@@ -792,15 +801,15 @@ mod tests {
         runtime.render(&mut [[0.0; 2]; 8]).unwrap();
         oracle.render(&mut [[0.0; 2]; 8]).unwrap();
         let committed = runtime.live_gain;
-        let frame = runtime.arrangement_frame;
-        runtime.arrangement_frame = u64::MAX - 300;
+        let frame = runtime.clocks.arrangement_frame;
+        runtime.clocks.arrangement_frame = u64::MAX - 300;
         let mut output = [[9.0; 2]; 512];
         assert!(runtime.render(&mut output).is_err());
         assert_eq!(output, [[0.0; 2]; 512]);
-        assert_eq!(runtime.performance_frame, 8);
-        assert_eq!(runtime.arrangement_frame, u64::MAX - 300);
+        assert_eq!(runtime.clocks.performance_frame, 8);
+        assert_eq!(runtime.clocks.arrangement_frame, u64::MAX - 300);
         assert_eq!(runtime.live_gain, committed);
-        runtime.arrangement_frame = frame;
+        runtime.clocks.arrangement_frame = frame;
         let mut actual = [[0.0; 2]; 16];
         let mut expected = actual;
         runtime.render(&mut actual).unwrap();
@@ -822,7 +831,7 @@ mod tests {
             .unwrap();
         runtime.render(&mut [[0.0; 2]; 16]).unwrap();
         let source = &runtime.revision.arrangement().tracks()[0];
-        let actual = detached_mix(&runtime, source, 0, runtime.arrangement_frame);
+        let actual = detached_mix(&runtime, source, 0, runtime.clocks.arrangement_frame);
         let gain = 0.8 * 16.0 / 240.0;
         let expected = source.recording_mix(gain);
         for (actual, expected) in actual

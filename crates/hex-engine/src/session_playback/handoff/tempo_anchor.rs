@@ -254,30 +254,33 @@ impl SessionPlayback {
         self.require_fresh_candidate()?;
         let ordinary = claimed.is_none();
         if !anchor.matches_tempo_source(&previous.revision, &self.revision, claimed)
-            || !previous.playing
-            || previous.performance_frame >= anchor.performance_frame
+            || !previous.clocks.playing
+            || previous.clocks.performance_frame >= anchor.performance_frame
             || previous.transient_loop.is_some()
             || self.transient_loop.is_some()
             || self.revision.scalar_automation.is_some()
             || previous.revision.scalar_automation.is_some()
             || !ordinary && !previous.supports_closed_stream_demand()
             || self
+                .route_state
                 .routes
                 .iter()
-                .chain(&previous.routes)
+                .chain(&previous.route_state.routes)
                 .any(|route| route.owner != RouteOwner::Arrangement || route.pending.is_some())
         {
             return Err(SessionPlaybackError::InvalidCommand);
         }
         self.visit_stream_chunk_with_history(
             ordinary,
-            &self.routes,
-            anchor.performance_frame,
-            anchor.mapped_cut.0,
-            previous.route_state_generation.wrapping_add(1),
-            anchor.mapped_cut.1,
-            true,
-            maximum_frames,
+            super::stream_demand::StreamChunkQuery {
+                routes: &self.route_state.routes,
+                performance_frame: anchor.performance_frame,
+                arrangement_frame: anchor.mapped_cut.0,
+                route_generation: previous.route_state.generation.wrapping_add(1),
+                loop_pass: anchor.mapped_cut.1,
+                playing: true,
+                maximum_frames,
+            },
             visit,
             super::stream_demand::ScalarOriginHistory::Empty,
         )
@@ -293,9 +296,9 @@ impl SessionPlayback {
         // The live runtimes retain their own graphs. Validation neither
         // upgrades a weak handle nor drops an owner on the callback.
         if !anchor.matches_tempo_source(&previous.revision, &self.revision, claimed)
-            || !previous.playing
-            || previous.arrangement_frame != anchor.arrangement_frame
-            || previous.performance_frame != anchor.performance_frame
+            || !previous.clocks.playing
+            || previous.clocks.arrangement_frame != anchor.arrangement_frame
+            || previous.clocks.performance_frame != anchor.performance_frame
             || previous.transient_loop.is_some()
             || self.transient_loop.is_some()
             || match anchor.loop_state {
@@ -303,7 +306,7 @@ impl SessionPlayback {
                 None => {
                     previous.loop_region().is_some()
                         || self.loop_region().is_some()
-                        || previous.arrangement_loop_pass != 0
+                        || previous.clocks.arrangement_loop_pass != 0
                 }
             }
             || (previous.compensation.is_none() && self.compensation.is_none())
@@ -329,15 +332,16 @@ impl SessionPlayback {
     ) -> Result<Option<(u64, u64)>, SessionPlaybackError> {
         let old_base = previous.revision.session().timing();
         let new_base = self.revision.session().timing();
-        if !previous.playing
+        if !previous.clocks.playing
             || previous.compensation.is_none()
             || self.compensation.is_none()
             || previous.transient_loop.is_some()
             || self.transient_loop.is_some()
             || self
+                .route_state
                 .routes
                 .iter()
-                .chain(&previous.routes)
+                .chain(&previous.route_state.routes)
                 .any(|route| route.owner != RouteOwner::Arrangement || route.pending.is_some())
             || self
                 .revision

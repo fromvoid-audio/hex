@@ -4,26 +4,30 @@ use std::sync::Arc;
 impl SessionPlayback {
     pub(super) fn pause_analytic_sources(&mut self) -> Result<(), SessionPlaybackError> {
         let revision = Arc::clone(&self.revision);
-        self.route_scratch.copy_from_slice(&self.routes);
-        self.release_scratch.clear();
-        self.release_scratch.extend(
-            self.releases
+        self.scratch
+            .routes
+            .copy_from_slice(&self.route_state.routes);
+        self.scratch.releases.clear();
+        self.scratch.releases.extend(
+            self.route_state
+                .releases
                 .iter()
                 .copied()
-                .filter(|entry| entry.end_frame() > self.performance_frame),
+                .filter(|entry| entry.end_frame() > self.clocks.performance_frame),
         );
-        self.release_order_scratch = self.release_order;
-        self.suppression_scratch.clear();
-        self.suppression_scratch
-            .extend_from_slice(&self.suppressions);
-        let performance = self.performance_frame;
+        self.scratch.release_order = self.route_state.release_order;
+        self.scratch.suppressions.clear();
+        self.scratch
+            .suppressions
+            .extend_from_slice(&self.route_state.suppressions);
+        let performance = self.clocks.performance_frame;
         // Historical onsets may already live in the retained release bank
         // after tempo/source handoff. They cannot be queried again under the
         // new clock, but their held gates still belong to clips and Pause must
         // release them at the existing source age.
         let mut index = 0;
-        while index < self.release_scratch.len() {
-            let entry = &mut self.release_scratch[index];
+        while index < self.scratch.releases.len() {
+            let entry = &mut self.scratch.releases[index];
             let cut = entry.sample_frame(performance)?;
             if let Some(voice) = entry
                 .voice
@@ -33,14 +37,14 @@ impl SessionPlayback {
                 entry.voice = voice;
                 index += 1;
             } else {
-                self.release_scratch.remove(index);
+                self.scratch.releases.remove(index);
             }
         }
         let end = performance
             .checked_add(1)
             .ok_or(SessionPlaybackError::ArithmeticOverflow)?;
-        for index in 0..self.routes.len() {
-            let route = effective_midi_route(&revision, &self.routes, index)?;
+        for index in 0..self.route_state.routes.len() {
+            let route = effective_midi_route(&revision, &self.route_state.routes, index)?;
             let track = &revision.arrangement().tracks()[index];
             if !track.source_input_enabled() {
                 continue;
@@ -74,7 +78,7 @@ impl SessionPlayback {
             self.capture_outgoing_with_source_binding(
                 index,
                 route.owner,
-                self.arrangement_frame,
+                self.clocks.arrangement_frame,
                 performance,
                 true,
                 self.interactive_note_onset_floor(),
@@ -90,22 +94,22 @@ impl SessionPlayback {
                         .map(|region| {
                             region
                                 .end()
-                                .checked_sub(self.arrangement_frame)
+                                .checked_sub(self.clocks.arrangement_frame)
                                 .and_then(|frames| performance.checked_add(frames))
                                 .ok_or(SessionPlaybackError::ArithmeticOverflow)
                         })
                         .transpose()?;
                     track
                         .for_each_active_midi_span(
-                            self.arrangement_frame,
+                            self.clocks.arrangement_frame,
                             self.interactive_note_onset_floor(),
                             |span, _| {
-                                if span.start >= self.arrangement_frame {
+                                if span.start >= self.clocks.arrangement_frame {
                                     return;
                                 }
                                 let Some(until) = span
                                     .end
-                                    .checked_sub(self.arrangement_frame)
+                                    .checked_sub(self.clocks.arrangement_frame)
                                     .and_then(|frames| performance.checked_add(frames))
                                 else {
                                     failure = Some(SessionPlaybackError::ArithmeticOverflow);
@@ -113,8 +117,8 @@ impl SessionPlayback {
                                 };
                                 let until = pass_end.map_or(until, |pass_end| until.min(pass_end));
                                 if let Err(error) = pause_suppress(
-                                    &mut self.suppression_scratch,
-                                    self.release_capacity,
+                                    &mut self.scratch.suppressions,
+                                    self.route_state.release_capacity,
                                     route.id,
                                     span.clip,
                                     span.note,
@@ -137,8 +141,11 @@ impl SessionPlayback {
                     )
                     .midi_clip_for_track(clip, route.id)
                     .ok_or(SessionPlaybackError::UnknownClip)?;
-                    let timing =
-                        timing_view_for(revision.session(), self.periodic_tempo(), self.anchor);
+                    let timing = timing_view_for(
+                        revision.session(),
+                        self.periodic_tempo(),
+                        self.clocks.anchor,
+                    );
                     let template = prepared.instrument_template();
                     if let Some(floor) = self.historical_floor_for(index) {
                         template.query_after_onset_with_origin_and_note_chase(
@@ -162,8 +169,8 @@ impl SessionPlayback {
                     for span in self.spans.spans() {
                         if span.start_frame < performance {
                             pause_suppress(
-                                &mut self.suppression_scratch,
-                                self.release_capacity,
+                                &mut self.scratch.suppressions,
+                                self.route_state.release_capacity,
                                 route.id,
                                 span.clip,
                                 span.note,
@@ -176,15 +183,15 @@ impl SessionPlayback {
                 RouteOwner::SessionAudio { .. } | RouteOwner::Silence => {}
             }
         }
-        self.check_release_reservations(&self.route_scratch, self.release_scratch.len())?;
-        self.release_scratch.sort_unstable_by_key(|entry| {
+        self.check_release_reservations(&self.scratch.routes, self.scratch.releases.len())?;
+        self.scratch.releases.sort_unstable_by_key(|entry| {
             (
                 entry.location.track_index(),
                 entry.location.tail_group(),
                 entry.order,
             )
         });
-        self.suppression_scratch.sort_unstable_by_key(|entry| {
+        self.scratch.suppressions.sort_unstable_by_key(|entry| {
             (
                 entry.track,
                 entry.clip,
@@ -194,9 +201,12 @@ impl SessionPlayback {
                 entry.mutable_signature(),
             )
         });
-        std::mem::swap(&mut self.releases, &mut self.release_scratch);
-        std::mem::swap(&mut self.suppressions, &mut self.suppression_scratch);
-        self.release_order = self.release_order_scratch;
+        std::mem::swap(&mut self.route_state.releases, &mut self.scratch.releases);
+        std::mem::swap(
+            &mut self.route_state.suppressions,
+            &mut self.scratch.suppressions,
+        );
+        self.route_state.release_order = self.scratch.release_order;
         Ok(())
     }
 }

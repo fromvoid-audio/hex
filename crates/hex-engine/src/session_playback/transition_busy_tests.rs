@@ -90,8 +90,8 @@ fn full_device_transition_capacity_defers_the_whole_handoff_until_it_drains() {
     // Nothing moved: the candidate stays admissible and the predecessor keeps
     // its chain, playing state and an empty retirement bank.
     assert!(candidate.require_fresh_candidate().is_ok());
-    assert!(previous.playing);
-    assert!(previous.tail_groups.iter().all(Option::is_none));
+    assert!(previous.clocks.playing);
+    assert!(previous.tails.groups.iter().all(Option::is_none));
     assert!(!previous.device_chains[0].committed_range_is_quiescent(0..1));
 
     // Rendering the predecessor across block partitions drains the oldest
@@ -108,7 +108,7 @@ fn full_device_transition_capacity_defers_the_whole_handoff_until_it_drains() {
     candidate
         .try_inherit_state_from(&mut previous)
         .expect("drained transition admits the handoff");
-    assert!(candidate.tail_groups.iter().all(Option::is_none));
+    assert!(candidate.tails.groups.iter().all(Option::is_none));
     assert!(!candidate.device_chains[0].committed_range_is_quiescent(0..1));
     assert_eq!(probe.dropped_transitions(), 0);
 }
@@ -230,8 +230,8 @@ fn idle_busy_transition_with_return_tail_refuses_without_settling_donor() {
     let probe = Arc::new(Probe::default());
     let mut previous = playback(project, &table);
     // A paused transport away from the origin freezes the retained tail.
-    previous.performance_frame = 1;
-    previous.arrangement_frame = 1;
+    previous.clocks.performance_frame = 1;
+    previous.clocks.arrangement_frame = 1;
     let mut mode = 0;
     let mut chain = fixture_chain(device, mode, &probe);
     for _ in 0..CAPACITY {

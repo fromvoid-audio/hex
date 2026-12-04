@@ -280,7 +280,6 @@ impl Playback {
 
     /// Foreign-processor render entry that also executes eligible independent
     /// native waves through `wave`.
-    #[allow(clippy::too_many_arguments)]
     pub fn render_with_foreign_processors_and_wave(
         &mut self,
         output: &mut [Frame],
@@ -524,7 +523,7 @@ impl Playback {
             None,
         )
     }
-    #[allow(clippy::too_many_arguments)] // Exact borrowed comparison plus the existing preview inputs.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn preview_stream_handoff_with_continuation_and_report(
         &mut self,
         previous: &mut Self,
@@ -676,7 +675,6 @@ impl Playback {
 
     /// Page-backed project/device observations that also execute eligible
     /// independent native waves through `wave`.
-    #[allow(clippy::too_many_arguments)]
     pub fn render_with_pages_and_signal_observers_and_wave<P: MediaPages + ?Sized>(
         &mut self,
         output: &mut [Frame],

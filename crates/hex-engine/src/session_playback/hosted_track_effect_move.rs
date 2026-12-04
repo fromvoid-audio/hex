@@ -192,7 +192,7 @@ impl SessionPlayback {
     ) -> bool {
         let old = previous.revision.arrangement();
         let new = self.revision.arrangement();
-        if !previous.playing
+        if !previous.clocks.playing
             || old.tracks().len() != new.tracks().len()
             || [self, previous].into_iter().any(|runtime| {
                 let arrangement = runtime.revision.arrangement();
@@ -213,8 +213,8 @@ impl SessionPlayback {
                     || runtime.stopped_input.is_some()
                     || runtime.computer_keyboard.is_some()
                     || runtime.live_expression.is_some()
-                    || !runtime.releases.is_empty()
-                    || runtime.tail_output_active.iter().any(|active| *active)
+                    || !runtime.route_state.releases.is_empty()
+                    || runtime.tails.output_active.iter().any(|active| *active)
                     || runtime
                         .return_effect_tails
                         .slots()
@@ -234,7 +234,7 @@ impl SessionPlayback {
             .enumerate()
             .all(|(index, (before, after))| {
                 let direct = |runtime: &Self, row: &crate::Track| {
-                    runtime.routes.get(index).is_some_and(|route| {
+                    runtime.route_state.routes.get(index).is_some_and(|route| {
                         matches!(route.owner, RouteOwner::Arrangement)
                             && route.pending.is_none()
                             && route.audio_release.is_none()

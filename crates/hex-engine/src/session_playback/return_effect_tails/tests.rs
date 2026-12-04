@@ -252,12 +252,12 @@ fn main_insert_before_existing_vst3_with_refreshed_bindings_succeeds_paused_and_
                             false,
                         )
                         .expect("paused Main VST3 insert preview must succeed");
-                    let cursor = predecessor.arrangement_frame;
+                    let cursor = predecessor.clocks.arrangement_frame;
                     candidate
                         .try_inherit_state_live_from(&mut predecessor)
                         .expect("paused Main VST3 insert commit must succeed");
-                    assert!(!candidate.playing);
-                    assert_eq!(candidate.arrangement_frame, cursor);
+                    assert!(!candidate.clocks.playing);
+                    assert_eq!(candidate.clocks.arrangement_frame, cursor);
                     candidate.apply(SessionPlaybackCommand::Play).unwrap();
                 }
                 Mode::PlayingConfirmedCut => {
@@ -410,12 +410,12 @@ fn return_insert_before_existing_vst3_with_refreshed_bindings_succeeds_paused_an
                             false,
                         )
                         .expect("paused Return VST3 insert preview must succeed");
-                    let cursor = predecessor.arrangement_frame;
+                    let cursor = predecessor.clocks.arrangement_frame;
                     candidate
                         .try_inherit_state_live_from(&mut predecessor)
                         .expect("paused Return VST3 insert commit must succeed");
-                    assert!(!candidate.playing);
-                    assert_eq!(candidate.arrangement_frame, cursor);
+                    assert!(!candidate.clocks.playing);
+                    assert_eq!(candidate.clocks.arrangement_frame, cursor);
                     candidate.apply(SessionPlaybackCommand::Play).unwrap();
                 }
                 Mode::PlayingConfirmedCut => {

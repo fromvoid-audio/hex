@@ -53,7 +53,7 @@ impl SessionPlayback {
         let index = reordered?;
         for playback in [self, previous] {
             let track = playback.revision.arrangement().tracks().get(index)?;
-            let route = playback.routes.get(index)?;
+            let route = playback.route_state.routes.get(index)?;
             if track.instrument_id.is_some()
                 || track.source_id.is_some()
                 || track.midi_source_index.is_some()
@@ -66,7 +66,7 @@ impl SessionPlayback {
             }
         }
         let track = previous.revision.arrangement().tracks().get(index)?;
-        let route = previous.routes.get(index)?;
+        let route = previous.route_state.routes.get(index)?;
         match route.owner {
             RouteOwner::Arrangement if !track.clips.is_empty() => Some(index),
             RouteOwner::SessionAudio { clip, .. }
@@ -269,7 +269,12 @@ mod tests {
                 // proof; the resident-only Group class must never begin a fade.
                 assert!(!next.plan_native_removal_from(&old).unwrap());
                 assert!(!next.native_removal_pending());
-                assert!(old.track_faders.iter().all(|fader| !fader.active()));
+                assert!(
+                    old.route_state
+                        .track_faders
+                        .iter()
+                        .all(|fader| !fader.active())
+                );
             }
         }
         let track_index = before
@@ -345,7 +350,7 @@ mod tests {
                         quantization: crate::LaunchQuantization::OneBar,
                     })
                     .unwrap();
-                    assert!(old.routes[track_index].pending.is_some());
+                    assert!(old.route_state.routes[track_index].pending.is_some());
                 } else {
                     let second = before
                         .session()
@@ -359,7 +364,7 @@ mod tests {
                         quantization: crate::LaunchQuantization::Immediate,
                     })
                     .unwrap();
-                    assert!(old.routes[track_index].audio_release.is_some());
+                    assert!(old.route_state.routes[track_index].audio_release.is_some());
                 }
                 let mut next = SessionPlayback::new(Arc::clone(&after)).unwrap();
                 next.require_continuous_insert = true;
@@ -367,7 +372,7 @@ mod tests {
                     next.advance_native_removal_from(&mut old).unwrap(),
                     NativeRemovalProgress::NotApplicable
                 );
-                assert!(!old.track_faders[track_index].active());
+                assert!(!old.route_state.track_faders[track_index].active());
             }
         }
         for cancel in [false, true] {
@@ -385,7 +390,7 @@ mod tests {
                 0
             };
             old.render(&mut [[0.0; 2]; 32]).unwrap();
-            let owner = old.routes[track_index].owner;
+            let owner = old.route_state.routes[track_index].owner;
             for changed in [changed_source.as_ref(), missing_source.as_ref()]
                 .into_iter()
                 .flatten()
@@ -396,7 +401,7 @@ mod tests {
                     changed.advance_native_removal_from(&mut old).unwrap(),
                     NativeRemovalProgress::NotApplicable
                 );
-                assert!(!old.track_faders[track_index].active());
+                assert!(!old.route_state.track_faders[track_index].active());
             }
             for refused in &group_refusals {
                 let mut refused = SessionPlayback::new(Arc::clone(refused)).unwrap();
@@ -406,7 +411,7 @@ mod tests {
                     refused.advance_native_removal_from(&mut old).unwrap(),
                     NativeRemovalProgress::NotApplicable
                 );
-                assert!(!old.track_faders[track_index].active());
+                assert!(!old.route_state.track_faders[track_index].active());
             }
             let mut next = SessionPlayback::new(Arc::clone(&after)).unwrap();
             next.require_continuous_insert = true;
@@ -421,7 +426,7 @@ mod tests {
                 next.cancel_native_removal_from(&mut old);
                 old.render(&mut fading).unwrap();
                 assert_eq!(fading[FADE - 1], SIGNAL);
-                assert!(!old.track_faders[track_index].active());
+                assert!(!old.route_state.track_faders[track_index].active());
             } else {
                 assert_eq!(
                     next.advance_native_removal_from(&mut old).unwrap(),
@@ -436,9 +441,9 @@ mod tests {
                 }
                 next.render(&mut fading).unwrap();
                 assert_eq!(fading[FADE - 1], SIGNAL);
-                assert!(!next.track_faders[track_index].active());
+                assert!(!next.route_state.track_faders[track_index].active());
                 assert_eq!(next.performance_frame(), (launch + 32 + FADE * 2) as u64);
-                assert_eq!(next.routes[track_index].owner, owner);
+                assert_eq!(next.route_state.routes[track_index].owner, owner);
             }
         }
     }

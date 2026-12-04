@@ -91,10 +91,12 @@ impl RendererRuntime {
                                 index,
                                 track,
                                 &mut self.device_chains[index],
-                                audio[0],
-                                generator[0],
-                                offset,
-                                false,
+                                TrackFrameInput {
+                                    audio: audio[0],
+                                    generator: generator[0],
+                                    offset,
+                                    metered: false,
+                                },
                                 &mut None,
                             )?;
                             let mixed = compensation.fader(track, index, None, processed)?;

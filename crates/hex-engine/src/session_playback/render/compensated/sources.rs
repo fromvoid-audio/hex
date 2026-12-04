@@ -32,6 +32,14 @@ pub(in super::super) struct ResidentSourceWindow {
     pub(in super::super) chase_at_start: bool,
 }
 
+struct ResidentTrackPrep<'a> {
+    window: ResidentSourceWindow,
+    batch_analytic: bool,
+    loop_fade: Option<crate::loop_seam::LoopEndFade>,
+    active_loop: Option<hex_project::LoopRegion>,
+    timing: &'a SessionTimingView<'a>,
+}
+
 pub(in super::super) fn add_main_track(main: &mut [Frame], track: &[Frame]) {
     for (mixed, sample) in main.iter_mut().zip(track) {
         mixed[0] += sample[0];
@@ -141,7 +149,7 @@ impl SessionPlayback {
         passthrough: &mut [ResidentRoute; MAX_TRACKS],
     ) {
         passthrough.fill(ResidentRoute::Scalar);
-        if !self.release_scratch.is_empty() {
+        if !self.scratch.releases.is_empty() {
             return;
         }
         let Some(compensation) = self.compensation.as_ref() else {
@@ -168,7 +176,7 @@ impl SessionPlayback {
             &self.live_native_input,
         );
         let precompute = self.revision.wave_precompute;
-        for (index, (route, done)) in self.route_scratch.iter().zip(passthrough).enumerate() {
+        for (index, (route, done)) in self.scratch.routes.iter().zip(passthrough).enumerate() {
             let track = &self.revision.arrangement().tracks()[index];
             let chain_owner = crate::ProcessorChainOwner::Track(route.id.value());
             if group_receivers[index]
@@ -181,7 +189,7 @@ impl SessionPlayback {
                 || (has_scalar && precompute.track_has_scalar_automation(index))
                 || active_drag_owner == Some(chain_owner)
                 || self.revision.gain_recording_track() == Some(route.id)
-                || self.mixer_recording_scratch.affects_track(route.id)
+                || self.scratch.mixer_recording.affects_track(route.id)
                 || track.has_gain_automation()
                 || track.instrument_id.is_some()
                 || track.instrument.is_some()
@@ -210,11 +218,11 @@ impl SessionPlayback {
         passthrough: &mut [ResidentRoute; MAX_TRACKS],
         aligned: &[bool; MAX_TRACKS],
     ) {
-        for index in 0..self.route_scratch.len() {
+        for index in 0..self.scratch.routes.len() {
             if passthrough[index] != ResidentRoute::Passthrough || aligned[index] {
                 continue;
             }
-            let fader = self.track_fader_scratch[index];
+            let fader = self.scratch.track_faders[index];
             if fader.active() || fader.current() != [1.0; 2] {
                 continue;
             }
@@ -242,33 +250,33 @@ impl SessionPlayback {
         if !compensation.resident_return_graph_is_passthrough()
             || !compensation.resident_return_sends_are_independent()
             || frames > 256
-            || self.route_scratch.len() > routes.len()
-            || self.route_scratch.len() != compensation.graph.tracks.len()
-            || self.resident_source_scratch.len() != self.route_scratch.len()
-            || self.return_scratch.len() != compensation.graph.returns.len()
+            || self.scratch.routes.len() > routes.len()
+            || self.scratch.routes.len() != compensation.graph.tracks.len()
+            || self.scratch.resident_sources.len() != self.scratch.routes.len()
+            || self.scratch.returns.len() != compensation.graph.returns.len()
             || compensation.graph.owner_order.iter().any(|owner| {
-                matches!(*owner, crate::signal_graph::Owner::Track(index) if index >= self.route_scratch.len())
+                matches!(*owner, crate::signal_graph::Owner::Track(index) if index >= self.scratch.routes.len())
             })
-            || routes[..self.route_scratch.len()]
+            || routes[..self.scratch.routes.len()]
                 .iter()
                 .enumerate()
-                .any(|(index, route)| *route == ResidentRoute::Scalar || self.track_fader_scratch[index].active())
+                .any(|(index, route)| *route == ResidentRoute::Scalar || self.scratch.track_faders[index].active())
         {
             return false;
         }
-        for scratch in &mut self.return_scratch {
+        for scratch in &mut self.scratch.returns {
             scratch[..frames].fill([0.0; 2]);
         }
         for owner in &compensation.graph.owner_order {
             if let crate::signal_graph::Owner::Track(index) = *owner {
                 let work_start = self.render_work.track(index);
-                let samples = &self.resident_source_scratch[index][..frames];
+                let samples = &self.scratch.resident_sources[index][..frames];
                 let track = &self.revision.arrangement().tracks()[index];
                 let mix = track
                     .mix()
-                    .with_channel_gain(self.track_fader_scratch[index].current());
+                    .with_channel_gain(self.scratch.track_faders[index].current());
                 for send in &compensation.graph.tracks[index].sends {
-                    for (output, input) in self.return_scratch[send.target][..frames]
+                    for (output, input) in self.scratch.returns[send.target][..frames]
                         .iter_mut()
                         .zip(samples)
                     {
@@ -304,7 +312,7 @@ impl SessionPlayback {
         let mut aligned = [[0.0; 2]; 256];
         let aligned = &mut aligned[..main.len()];
         for (index, (samples, &route)) in
-            self.resident_source_scratch.iter().zip(routes).enumerate()
+            self.scratch.resident_sources.iter().zip(routes).enumerate()
         {
             let crate::signal_graph::TrackOutput::Main { edge } =
                 compensation.graph.tracks[index].output
@@ -319,7 +327,7 @@ impl SessionPlayback {
                 let track = &self.revision.arrangement().tracks()[index];
                 let mix = track
                     .mix()
-                    .with_channel_gain(self.track_fader_scratch[index].current());
+                    .with_channel_gain(self.scratch.track_faders[index].current());
                 for (output, &sample) in aligned.iter_mut().zip(samples) {
                     *output =
                         mix.apply_frame(resident_return_track_taps(track, sample, route, false));
@@ -348,20 +356,19 @@ impl SessionPlayback {
         live_track: Option<TrackId>,
     ) -> Result<(), SessionPlaybackError> {
         let ResidentSourceWindow {
-            performance_frame,
             arrangement_frame,
             frames,
             mutable_loop_pass,
-            interactive_onset_floor,
-            chase_at_start,
+            ..
         } = window;
-        if frames > 256 || self.resident_source_scratch.len() != self.route_scratch.len() {
+        if frames > 256 || self.scratch.resident_sources.len() != self.scratch.routes.len() {
             return Err(SessionPlaybackError::DeviceRuntime);
         }
         // Keep small Session graphs on the original one-frame path; larger
         // graphs can amortize the preparation work across the window.
         let batch_session = self
-            .route_scratch
+            .scratch
+            .routes
             .iter()
             .filter(|route| matches!(route.owner, RouteOwner::SessionAudio { .. }))
             .take(4)
@@ -377,313 +384,398 @@ impl SessionPlayback {
             });
         eligible.fill(false);
         instruments.fill(false);
-        let batch_analytic = self.suppression_scratch.is_empty()
+        let batch_analytic = self.scratch.suppressions.is_empty()
             && self.analytic_continuations.iter().all(Option::is_none);
         let revision = Arc::clone(&self.revision);
-        let timing = timing_view_for(revision.session(), self.periodic_tempo(), self.anchor);
+        let timing = timing_view_for(
+            revision.session(),
+            self.periodic_tempo(),
+            self.clocks.anchor,
+        );
         let active_loop = mutable_loop_pass.and_then(|_| self.active_loop_region());
-        for (index, (route, scratch)) in self
-            .route_scratch
-            .iter()
-            .zip(self.resident_source_scratch.iter_mut())
-            .enumerate()
-        {
+        let prep = ResidentTrackPrep {
+            window,
+            batch_analytic,
+            loop_fade,
+            active_loop,
+            timing: &timing,
+        };
+        for index in 0..self.scratch.routes.len() {
             let work_start = self.render_work.track(index);
-            let output = &mut scratch[..frames];
-            output.fill([0.0; 2]);
+            let route = self.scratch.routes[index];
+            self.scratch.resident_sources[index][..frames].fill([0.0; 2]);
             if live_track == Some(route.id)
-                || !self.browser_audition.voices.for_track(route).is_empty()
+                || !self.browser_audition.voices.for_track(&route).is_empty()
             {
                 // The ordinary per-frame route consumes the live clip clock.
                 self.render_work.finish(work_start);
                 continue;
             }
-            if batch_analytic && self.revision.source_routing().is_shared(index) {
-                let track = self
-                    .revision
-                    .arrangement()
-                    .tracks()
-                    .get(index)
-                    .ok_or(SessionPlaybackError::UnknownTrack)?;
-                let audio_free = match route.owner {
-                    RouteOwner::Arrangement => track.clips.is_empty(),
-                    RouteOwner::Session { .. } | RouteOwner::Silence => true,
-                    RouteOwner::SessionAudio { .. } => false,
-                };
-                if audio_free
-                    && track.receives_source_audio()
-                    && self
-                        .mutable_instruments
-                        .get(index)
-                        .is_some_and(Option::is_none)
-                {
-                    let floor = self
-                        .historical_floor
-                        .into_iter()
-                        .chain(self.route_historical_floors.get(index).copied().flatten())
-                        .max();
-                    render_source_instrument_chunk(
-                        RouteSourceContext {
-                            revision: &self.revision,
-                            midi: crate::session_inventory::EffectiveSessionMidi::new(
-                                self.revision.session(),
-                                self.midi_admission.as_ref(),
-                            ),
-                            route: effective_midi_route(
-                                &self.revision,
-                                &self.route_scratch,
-                                index,
-                            )?,
-                            historical_floor: floor,
-                            interactive_onset_floor,
-                            suppressions: &self.suppression_scratch,
-                            continuations: &self.analytic_continuations,
-                            index,
-                            raw: true,
-                            loop_fade: None,
-                            timing: &timing,
-                            table: self.revision.session().sine_table(),
-                        },
-                        &self.route_scratch,
-                        self.historical_floor,
-                        &self.route_historical_floors,
-                        &mut self.spans,
-                        performance_frame,
-                        arrangement_frame,
-                        output,
-                    )?;
-                    *instruments
-                        .get_mut(index)
-                        .ok_or(SessionPlaybackError::DeviceRuntime)? = true;
-                    self.render_work.finish(work_start);
-                    continue;
-                }
+            if self.try_prepare_shared_analytic_source(index, route, &prep, instruments)? {
+                self.render_work.finish(work_start);
+                continue;
             }
             match route.owner {
                 RouteOwner::Arrangement => {
-                    let track = self
-                        .revision
-                        .arrangement()
-                        .tracks()
-                        .get(index)
-                        .ok_or(SessionPlaybackError::UnknownTrack)?;
-                    if let Some(arrangement_loop_pass) = mutable_loop_pass
-                        && batch_analytic
-                        && track.clips.is_empty()
-                        && track.receives_source_audio()
-                        && track.midi_source_index.is_none()
-                        && !self.revision.source_routing().is_shared(index)
-                        && track
-                            .instrument
-                            .as_ref()
-                            .is_some_and(|device| device.mutable && device.volumes.is_none())
-                        && track.instrument_id.is_some_and(|device| {
-                            self.revision
-                                .session()
-                                .instrument_automation_at(index, device)
-                                .is_none()
-                        })
-                        && self.mutable_instruments[index]
-                            .as_ref()
-                            .is_some_and(|runtime| runtime.can_batch_isolated_window(frames as u64))
-                    {
-                        render_isolated_mutable_window(
-                            MutableInstrumentChunkContext {
-                                revision: &self.revision,
-                                midi: crate::session_inventory::EffectiveSessionMidi::new(
-                                    self.revision.session(),
-                                    self.midi_admission.as_ref(),
-                                ),
-                                sources: None,
-                                routes: &self.route_scratch,
-                                runtimes: &mut self.mutable_instruments,
-                                onsets: &mut self.mutable_onsets,
-                                suppressions: &self.suppression_scratch,
-                                events: &mut self.mutable_events,
-                                spans: &mut self.spans,
-                                performance_frame,
-                                arrangement_frame,
-                                arrangement_loop_pass,
-                                transient: None,
-                                chase_at_start,
-                                interactive_onset_floor,
-                                pending_shared_chase: None,
-                                loop_region: active_loop,
-                                timing: &timing,
-                            },
-                            index,
-                            track,
-                            output,
-                        )?;
-                        instruments[index] = true;
-                    } else if batch_analytic
-                        && track.clips.is_empty()
-                        && track.midi_source_index.is_none()
-                        && !self.revision.source_routing().is_shared(index)
-                        && self
-                            .mutable_instruments
-                            .get(index)
-                            .is_some_and(Option::is_none)
-                        && track
-                            .instrument
-                            .as_ref()
-                            .is_some_and(|instrument| !instrument.mutable)
-                    {
-                        track
-                            .render_raw_instrument(
-                                (arrangement_frame, performance_frame),
-                                output,
-                                &self.suppression_scratch,
-                                &self.analytic_continuations,
-                                Some(self.revision.session().timing()),
-                                interactive_onset_floor,
-                            )
-                            .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
-                        *instruments
-                            .get_mut(index)
-                            .ok_or(SessionPlaybackError::DeviceRuntime)? = true;
-                    } else if route.audio_release.is_none()
-                        && (!track.has_streamed_clips || pages.is_some())
-                    {
-                        if track.audio_content_enabled() {
-                            track
-                                .render_raw_audio(arrangement_frame, output, pages.as_deref_mut())
-                                .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
-                            if let Some(fade) = loop_fade {
-                                fade.apply(arrangement_frame, output);
-                            }
-                        }
-                        *eligible
-                            .get_mut(index)
-                            .ok_or(SessionPlaybackError::DeviceRuntime)? = true;
-                    }
+                    self.prepare_arrangement_resident_source(
+                        index,
+                        route,
+                        &prep,
+                        pages.as_deref_mut(),
+                        eligible,
+                        instruments,
+                    )?;
                 }
                 RouteOwner::Session { clip, .. } if batch_analytic => {
-                    let track = self
-                        .revision
-                        .arrangement()
-                        .tracks()
-                        .get(index)
-                        .ok_or(SessionPlaybackError::UnknownTrack)?;
-                    if track.midi_source_index.is_some()
-                        || self.revision.source_routing().is_shared(index)
-                        || !self
-                            .mutable_instruments
-                            .get(index)
-                            .is_some_and(Option::is_none)
-                    {
-                        self.render_work.finish(work_start);
-                        continue;
-                    }
-                    let midi = crate::session_inventory::EffectiveSessionMidi::new(
-                        self.revision.session(),
-                        self.midi_admission.as_ref(),
-                    );
-                    let prepared = midi
-                        .midi_clip_for_track(clip, route.id)
-                        .ok_or(SessionPlaybackError::UnknownClip)?;
-                    if prepared.track != route.id {
-                        return Err(SessionPlaybackError::ClipTrackMismatch);
-                    }
-                    if !prepared.instrument_enabled()
-                        || prepared.instrument_template().is_event_source()
-                    {
-                        self.render_work.finish(work_start);
-                        continue;
-                    }
-                    let floor = self
-                        .historical_floor
-                        .into_iter()
-                        .chain(self.route_historical_floors.get(index).copied().flatten())
-                        .max();
-                    render_route_source_chunk::<dyn MediaPages, _>(
-                        RouteSourceContext {
-                            revision: &self.revision,
-                            midi,
-                            route: *route,
-                            historical_floor: floor,
-                            interactive_onset_floor,
-                            suppressions: &self.suppression_scratch,
-                            continuations: &self.analytic_continuations,
-                            index,
-                            raw: true,
-                            loop_fade: None,
-                            timing: &timing,
-                            table: self.revision.session().sine_table(),
-                        },
-                        &mut self.spans,
-                        performance_frame,
-                        arrangement_frame,
-                        output,
-                        None,
-                        SourceStage::Instrument,
+                    self.prepare_session_midi_resident_source(
+                        index,
+                        route,
+                        clip,
+                        &prep,
+                        instruments,
                     )?;
-                    *instruments
-                        .get_mut(index)
-                        .ok_or(SessionPlaybackError::DeviceRuntime)? = true;
                 }
                 // A fading outgoing clip renders on the per-frame route path.
                 RouteOwner::SessionAudio { clip, launch_frame }
                     if batch_session && route.audio_release.is_none() =>
                 {
-                    let track = self
-                        .revision
-                        .arrangement()
-                        .tracks()
-                        .get(index)
-                        .ok_or(SessionPlaybackError::UnknownTrack)?;
-                    let is_eligible = eligible
-                        .get_mut(index)
-                        .ok_or(SessionPlaybackError::DeviceRuntime)?;
-                    if !track.audio_content_enabled() {
-                        *is_eligible = true;
-                        self.render_work.finish(work_start);
-                        continue;
-                    }
-                    let prepared = self
-                        .revision
-                        .session()
-                        .audio_clip(clip)
-                        .ok_or(SessionPlaybackError::UnknownClip)?;
-                    if prepared.track != route.id {
-                        return Err(SessionPlaybackError::ClipTrackMismatch);
-                    }
-                    match prepared.source() {
-                        PreparedAudioSource::Resident(audio) => {
-                            if prepared.active {
-                                render_resident_session_audio(
-                                    prepared,
-                                    audio,
-                                    launch_frame,
-                                    performance_frame,
-                                    output,
-                                    crate::PreparedTrackMix::identity(),
-                                )?;
-                            }
-                            *is_eligible = true;
-                        }
-                        PreparedAudioSource::Streamed(_) => {
-                            if let Some(pages) = pages.as_deref_mut() {
-                                if prepared.active {
-                                    render_session_audio_clip(
-                                        &self.revision,
-                                        route.id,
-                                        clip,
-                                        launch_frame,
-                                        performance_frame,
-                                        output,
-                                        crate::PreparedTrackMix::identity(),
-                                        Some(pages),
-                                    )?;
-                                }
-                                *is_eligible = true;
-                            }
-                        }
-                    }
+                    self.prepare_session_audio_resident_source(
+                        index,
+                        route,
+                        (clip, launch_frame),
+                        &prep,
+                        pages.as_deref_mut(),
+                        eligible,
+                    )?;
                 }
                 _ => {}
             }
             self.render_work.finish(work_start);
+        }
+        Ok(())
+    }
+
+    fn try_prepare_shared_analytic_source(
+        &mut self,
+        index: usize,
+        route: TrackRoute,
+        prep: &ResidentTrackPrep<'_>,
+        instruments: &mut [bool; MAX_TRACKS],
+    ) -> Result<bool, SessionPlaybackError> {
+        if !prep.batch_analytic || !self.revision.source_routing().is_shared(index) {
+            return Ok(false);
+        }
+        let track = self
+            .revision
+            .arrangement()
+            .tracks()
+            .get(index)
+            .ok_or(SessionPlaybackError::UnknownTrack)?;
+        let audio_free = match route.owner {
+            RouteOwner::Arrangement => track.clips.is_empty(),
+            RouteOwner::Session { .. } | RouteOwner::Silence => true,
+            RouteOwner::SessionAudio { .. } => false,
+        };
+        if !audio_free
+            || !track.receives_source_audio()
+            || !self
+                .mutable_instruments
+                .get(index)
+                .is_some_and(Option::is_none)
+        {
+            return Ok(false);
+        }
+        let floor = self
+            .clocks
+            .historical_floor
+            .into_iter()
+            .chain(
+                self.clocks
+                    .route_historical_floors
+                    .get(index)
+                    .copied()
+                    .flatten(),
+            )
+            .max();
+        let output = &mut self.scratch.resident_sources[index][..prep.window.frames];
+        render_source_instrument_chunk(
+            RouteSourceContext {
+                revision: &self.revision,
+                midi: crate::session_inventory::EffectiveSessionMidi::new(
+                    self.revision.session(),
+                    self.midi_admission.as_ref(),
+                ),
+                route: effective_midi_route(&self.revision, &self.scratch.routes, index)?,
+                historical_floor: floor,
+                interactive_onset_floor: prep.window.interactive_onset_floor,
+                suppressions: &self.scratch.suppressions,
+                continuations: &self.analytic_continuations,
+                index,
+                raw: true,
+                loop_fade: None,
+                timing: prep.timing,
+                table: self.revision.session().sine_table(),
+            },
+            &self.scratch.routes,
+            self.clocks.historical_floor,
+            &self.clocks.route_historical_floors,
+            &mut self.spans,
+            prep.window.performance_frame,
+            prep.window.arrangement_frame,
+            output,
+        )?;
+        *instruments
+            .get_mut(index)
+            .ok_or(SessionPlaybackError::DeviceRuntime)? = true;
+        Ok(true)
+    }
+
+    fn prepare_arrangement_resident_source<P: MediaPages + ?Sized>(
+        &mut self,
+        index: usize,
+        route: TrackRoute,
+        prep: &ResidentTrackPrep<'_>,
+        pages: Option<&mut P>,
+        eligible: &mut [bool; MAX_TRACKS],
+        instruments: &mut [bool; MAX_TRACKS],
+    ) -> Result<(), SessionPlaybackError> {
+        let track = self
+            .revision
+            .arrangement()
+            .tracks()
+            .get(index)
+            .ok_or(SessionPlaybackError::UnknownTrack)?;
+        let output = &mut self.scratch.resident_sources[index][..prep.window.frames];
+        if let Some(arrangement_loop_pass) = prep.window.mutable_loop_pass
+            && prep.batch_analytic
+            && track.clips.is_empty()
+            && track.receives_source_audio()
+            && track.midi_source_index.is_none()
+            && !self.revision.source_routing().is_shared(index)
+            && track
+                .instrument
+                .as_ref()
+                .is_some_and(|device| device.mutable && device.volumes.is_none())
+            && track.instrument_id.is_some_and(|device| {
+                self.revision
+                    .session()
+                    .instrument_automation_at(index, device)
+                    .is_none()
+            })
+            && self.mutable_instruments[index]
+                .as_ref()
+                .is_some_and(|runtime| runtime.can_batch_isolated_window(prep.window.frames as u64))
+        {
+            render_isolated_mutable_window(
+                MutableInstrumentChunkContext {
+                    revision: &self.revision,
+                    midi: crate::session_inventory::EffectiveSessionMidi::new(
+                        self.revision.session(),
+                        self.midi_admission.as_ref(),
+                    ),
+                    sources: None,
+                    routes: &self.scratch.routes,
+                    runtimes: &mut self.mutable_instruments,
+                    onsets: &mut self.mutable_onsets,
+                    suppressions: &self.scratch.suppressions,
+                    events: &mut self.mutable_events,
+                    spans: &mut self.spans,
+                    performance_frame: prep.window.performance_frame,
+                    arrangement_frame: prep.window.arrangement_frame,
+                    arrangement_loop_pass,
+                    transient: None,
+                    chase_at_start: prep.window.chase_at_start,
+                    interactive_onset_floor: prep.window.interactive_onset_floor,
+                    pending_shared_chase: None,
+                    loop_region: prep.active_loop,
+                    timing: prep.timing,
+                },
+                index,
+                track,
+                output,
+            )?;
+            instruments[index] = true;
+        } else if prep.batch_analytic
+            && track.clips.is_empty()
+            && track.midi_source_index.is_none()
+            && !self.revision.source_routing().is_shared(index)
+            && self
+                .mutable_instruments
+                .get(index)
+                .is_some_and(Option::is_none)
+            && track
+                .instrument
+                .as_ref()
+                .is_some_and(|instrument| !instrument.mutable)
+        {
+            track
+                .render_raw_instrument(
+                    (prep.window.arrangement_frame, prep.window.performance_frame),
+                    output,
+                    &self.scratch.suppressions,
+                    &self.analytic_continuations,
+                    Some(self.revision.session().timing()),
+                    prep.window.interactive_onset_floor,
+                )
+                .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
+            *instruments
+                .get_mut(index)
+                .ok_or(SessionPlaybackError::DeviceRuntime)? = true;
+        } else if route.audio_release.is_none() && (!track.has_streamed_clips || pages.is_some()) {
+            if track.audio_content_enabled() {
+                track
+                    .render_raw_audio(prep.window.arrangement_frame, output, pages)
+                    .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
+                if let Some(fade) = prep.loop_fade {
+                    fade.apply(prep.window.arrangement_frame, output);
+                }
+            }
+            *eligible
+                .get_mut(index)
+                .ok_or(SessionPlaybackError::DeviceRuntime)? = true;
+        }
+        Ok(())
+    }
+
+    fn prepare_session_midi_resident_source(
+        &mut self,
+        index: usize,
+        route: TrackRoute,
+        clip: ClipId,
+        prep: &ResidentTrackPrep<'_>,
+        instruments: &mut [bool; MAX_TRACKS],
+    ) -> Result<(), SessionPlaybackError> {
+        let track = self
+            .revision
+            .arrangement()
+            .tracks()
+            .get(index)
+            .ok_or(SessionPlaybackError::UnknownTrack)?;
+        if track.midi_source_index.is_some()
+            || self.revision.source_routing().is_shared(index)
+            || !self
+                .mutable_instruments
+                .get(index)
+                .is_some_and(Option::is_none)
+        {
+            return Ok(());
+        }
+        let midi = crate::session_inventory::EffectiveSessionMidi::new(
+            self.revision.session(),
+            self.midi_admission.as_ref(),
+        );
+        let prepared = midi
+            .midi_clip_for_track(clip, route.id)
+            .ok_or(SessionPlaybackError::UnknownClip)?;
+        if prepared.track != route.id {
+            return Err(SessionPlaybackError::ClipTrackMismatch);
+        }
+        if !prepared.instrument_enabled() || prepared.instrument_template().is_event_source() {
+            return Ok(());
+        }
+        let floor = self
+            .clocks
+            .historical_floor
+            .into_iter()
+            .chain(
+                self.clocks
+                    .route_historical_floors
+                    .get(index)
+                    .copied()
+                    .flatten(),
+            )
+            .max();
+        let output = &mut self.scratch.resident_sources[index][..prep.window.frames];
+        render_route_source_chunk::<dyn MediaPages, _>(
+            RouteSourceContext {
+                revision: &self.revision,
+                midi,
+                route,
+                historical_floor: floor,
+                interactive_onset_floor: prep.window.interactive_onset_floor,
+                suppressions: &self.scratch.suppressions,
+                continuations: &self.analytic_continuations,
+                index,
+                raw: true,
+                loop_fade: None,
+                timing: prep.timing,
+                table: self.revision.session().sine_table(),
+            },
+            &mut self.spans,
+            prep.window.performance_frame,
+            prep.window.arrangement_frame,
+            output,
+            None,
+            SourceStage::Instrument,
+        )?;
+        *instruments
+            .get_mut(index)
+            .ok_or(SessionPlaybackError::DeviceRuntime)? = true;
+        Ok(())
+    }
+
+    fn prepare_session_audio_resident_source<P: MediaPages + ?Sized>(
+        &mut self,
+        index: usize,
+        route: TrackRoute,
+        (clip, launch_frame): (ClipId, u64),
+        prep: &ResidentTrackPrep<'_>,
+        pages: Option<&mut P>,
+        eligible: &mut [bool; MAX_TRACKS],
+    ) -> Result<(), SessionPlaybackError> {
+        let track = self
+            .revision
+            .arrangement()
+            .tracks()
+            .get(index)
+            .ok_or(SessionPlaybackError::UnknownTrack)?;
+        let is_eligible = eligible
+            .get_mut(index)
+            .ok_or(SessionPlaybackError::DeviceRuntime)?;
+        if !track.audio_content_enabled() {
+            *is_eligible = true;
+            return Ok(());
+        }
+        let prepared = self
+            .revision
+            .session()
+            .audio_clip(clip)
+            .ok_or(SessionPlaybackError::UnknownClip)?;
+        if prepared.track != route.id {
+            return Err(SessionPlaybackError::ClipTrackMismatch);
+        }
+        let output = &mut self.scratch.resident_sources[index][..prep.window.frames];
+        match prepared.source() {
+            PreparedAudioSource::Resident(audio) => {
+                if prepared.active {
+                    render_resident_session_audio(
+                        prepared,
+                        audio,
+                        launch_frame,
+                        prep.window.performance_frame,
+                        output,
+                        crate::PreparedTrackMix::identity(),
+                    )?;
+                }
+                *is_eligible = true;
+            }
+            PreparedAudioSource::Streamed(_) => {
+                if let Some(pages) = pages {
+                    if prepared.active {
+                        render_session_audio_clip(
+                            &self.revision,
+                            route.id,
+                            clip,
+                            launch_frame,
+                            prep.window.performance_frame,
+                            output,
+                            crate::PreparedTrackMix::identity(),
+                            Some(pages),
+                        )?;
+                    }
+                    *is_eligible = true;
+                }
+            }
         }
         Ok(())
     }
@@ -717,12 +809,13 @@ impl SessionPlayback {
             &self.live_native_input,
         );
         let precompute = self.revision.wave_precompute;
-        let session_alignment_blocked = !self.release_scratch.is_empty()
-            || self.tail_output_scratch.iter().any(|active| *active);
+        let session_alignment_blocked = !self.scratch.releases.is_empty()
+            || self.tails.output_scratch.iter().any(|active| *active);
         for (index, ((route, scratch), aligned)) in self
-            .route_scratch
+            .scratch
+            .routes
             .iter()
-            .zip(&mut self.resident_source_scratch)
+            .zip(&mut self.scratch.resident_sources)
             .zip(aligned)
             .enumerate()
         {
@@ -744,7 +837,7 @@ impl SessionPlayback {
                 || observer.is_some_and(|obs| obs.observes_owner(chain_owner))
                 || (has_scalar && precompute.track_has_scalar_automation(index))
                 || self.revision.gain_recording_track() == Some(route.id)
-                || self.mixer_recording_scratch.affects_track(route.id)
+                || self.scratch.mixer_recording.affects_track(route.id)
             {
                 continue;
             }
@@ -816,24 +909,28 @@ impl SessionPlayback {
                         ..*origins
                     };
                     crate::native_parameter_input::process_range_with_key(
-                        None,
-                        None,
                         chain,
                         stage..stage + 1,
                         samples,
-                        0,
-                        Some(&input),
-                        Some(&output),
-                        planned.input_arrival_frames,
-                        planned.output_arrival_frames,
-                        &mut hex_lattice::RefuseForeign,
-                        None,
-                        &mut None,
+                        crate::native_parameter_input::StageTiming {
+                            offset: 0,
+                            clock: Some(&input),
+                            output_clock: Some(&output),
+                            input_arrival: planned.input_arrival_frames,
+                            output_arrival: planned.output_arrival_frames,
+                        },
+                        crate::native_parameter_input::StageIo {
+                            input: None,
+                            external: None,
+                            foreign: &mut hex_lattice::RefuseForeign,
+                            key: None,
+                            observer: &mut None,
+                        },
                     )
                     .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
                 }
             }
-            let fader = &mut self.track_fader_scratch[index];
+            let fader = &mut self.scratch.track_faders[index];
             let automated = track.has_gain_automation();
             for (offset, frame) in samples.iter_mut().enumerate() {
                 let mix = if automated {
@@ -878,7 +975,7 @@ impl SessionPlayback {
             return Ok(None);
         };
         if !compensation.graph.independent_main_routes()
-            || self.tail_output_scratch.iter().any(|active| *active)
+            || self.tails.output_scratch.iter().any(|active| *active)
             || self
                 .return_effect_tails
                 .slots()
@@ -916,17 +1013,21 @@ impl SessionPlayback {
         loop_pass: u64,
     ) -> Result<TransportStamp, SessionPlaybackError> {
         let revision = Arc::clone(&self.revision);
-        let timing = timing_view_for(revision.session(), self.periodic_tempo(), self.anchor);
+        let timing = timing_view_for(
+            revision.session(),
+            self.periodic_tempo(),
+            self.clocks.anchor,
+        );
         let beat = timing
             .frame_to_beat(performance_frame)
             .map_err(|_| SessionPlaybackError::TempoConversion)?;
         let session = self.revision.session();
         let arrangement_beat = session.timing().frame_to_beat(arrangement_frame).ok();
         Ok(TransportStamp {
-            authored_clock_epoch: Some(self.authored_clock_epoch),
+            authored_clock_epoch: Some(self.clocks.authored_epoch),
             tempo_micro_bpm: timing.micro_bpm_at_frame(performance_frame).ok(),
             performance_frame,
-            transport_is_running: self.playing,
+            transport_is_running: self.clocks.playing,
             arrangement_frame,
             loop_pass,
             performance_beat_raw: beat.raw(),
@@ -967,7 +1068,7 @@ impl SessionPlayback {
             .map(|cycle| cycle.beat_range_raw());
         if cycle_first == cycle_last
             && self.periodic_tempo().is_none()
-            && self.anchor.is_none()
+            && self.clocks.anchor.is_none()
             && performance_frame == arrangement_frame
         {
             let meter_map = session.meter_map();
@@ -979,9 +1080,9 @@ impl SessionPlayback {
                 let meter = meter_map.meter_at(hex_project::BeatTime::ZERO);
                 return Ok(Some(UniformStampRun {
                     len: count,
-                    authored_clock_epoch: Some(self.authored_clock_epoch),
+                    authored_clock_epoch: Some(self.clocks.authored_epoch),
                     tempo_micro_bpm: micro_bpm,
-                    transport_is_running: self.playing,
+                    transport_is_running: self.clocks.playing,
                     meter,
                     cycle_beats_raw: cycle_first,
                     loop_pass,
@@ -1051,83 +1152,20 @@ impl SessionPlayback {
             .map(|cycle| cycle.beat_range_raw());
         if count <= 256 && cycle_first == cycle_last {
             let canonical_aligned = self.periodic_tempo().is_none()
-                && self.anchor.is_none()
+                && self.clocks.anchor.is_none()
                 && performance_frame == arrangement_frame;
             if canonical_aligned {
-                if let Some(micro_bpm) = session
-                    .timing()
-                    .fill_constant_segment_beats(arrangement_frame, &mut arr_beats[..count])
-                {
-                    let meter_map = session.meter_map();
-                    let constant_meter =
-                        (meter_map.points().len() <= 1).then(|| meter_map.meter_at(arr_beats[0]));
-                    let epoch = Some(self.authored_clock_epoch);
-                    let playing = self.playing;
-                    if let Some(meter) = constant_meter {
-                        let mut frame = arrangement_frame;
-                        if cycle_first.is_none() {
-                            for (slot, &arr_beat) in out.iter_mut().zip(&arr_beats[..count]) {
-                                let beat_raw = arr_beat.raw();
-                                *slot = Some(TransportStamp {
-                                    authored_clock_epoch: epoch,
-                                    tempo_micro_bpm: Some(micro_bpm),
-                                    performance_frame: frame,
-                                    transport_is_running: playing,
-                                    arrangement_frame: frame,
-                                    loop_pass,
-                                    performance_beat_raw: beat_raw,
-                                    arrangement_beat_raw: Some(beat_raw),
-                                    meter: Some(meter),
-                                    cycle_beats_raw: None,
-                                });
-                                frame += 1;
-                            }
-                        } else {
-                            for (slot, &arr_beat) in out.iter_mut().zip(&arr_beats[..count]) {
-                                let beat_raw = arr_beat.raw();
-                                *slot = Some(TransportStamp {
-                                    authored_clock_epoch: epoch,
-                                    tempo_micro_bpm: Some(micro_bpm),
-                                    performance_frame: frame,
-                                    transport_is_running: playing,
-                                    arrangement_frame: frame,
-                                    loop_pass,
-                                    performance_beat_raw: beat_raw,
-                                    arrangement_beat_raw: Some(beat_raw),
-                                    meter: Some(meter),
-                                    cycle_beats_raw: cycle_first,
-                                });
-                                frame += 1;
-                            }
-                        }
-                    } else {
-                        let mut frame = arrangement_frame;
-                        for (slot, &arr_beat) in out.iter_mut().zip(&arr_beats[..count]) {
-                            let beat_raw = arr_beat.raw();
-                            *slot = Some(TransportStamp {
-                                authored_clock_epoch: epoch,
-                                tempo_micro_bpm: Some(micro_bpm),
-                                performance_frame: frame,
-                                transport_is_running: playing,
-                                arrangement_frame: frame,
-                                loop_pass,
-                                performance_beat_raw: beat_raw,
-                                arrangement_beat_raw: Some(beat_raw),
-                                meter: Some(meter_map.meter_at(arr_beat)),
-                                cycle_beats_raw: cycle_first,
-                            });
-                            frame += 1;
-                        }
-                    }
-                    return Ok(Some(IncomingStampSummary {
-                        transport_is_running: playing,
-                        constant_tempo_micro_bpm: Some(micro_bpm),
-                        contiguous_running: playing,
-                        monotonic_arr_beats: true,
-                    }));
+                if let Some(summary) = self.fill_canonical_constant_stamps(
+                    arrangement_frame,
+                    loop_pass,
+                    cycle_first,
+                    out,
+                    &mut arr_beats[..count],
+                ) {
+                    return Ok(Some(summary));
                 }
             } else {
-                let timing = timing_view_for(session, self.periodic_tempo(), self.anchor);
+                let timing = timing_view_for(session, self.periodic_tempo(), self.clocks.anchor);
                 if let Some(micro_bpm) =
                     timing.fill_constant_range_beats(performance_frame, &mut perf_beats[..count])
                     && session
@@ -1138,8 +1176,8 @@ impl SessionPlayback {
                     let meter_map = session.meter_map();
                     let constant_meter =
                         (meter_map.points().len() <= 1).then(|| meter_map.meter_at(arr_beats[0]));
-                    let epoch = Some(self.authored_clock_epoch);
-                    let playing = self.playing;
+                    let epoch = Some(self.clocks.authored_epoch);
+                    let playing = self.clocks.playing;
                     for (i, slot) in out.iter_mut().enumerate() {
                         let arr_beat = arr_beats[i];
                         let meter = constant_meter.unwrap_or_else(|| meter_map.meter_at(arr_beat));
@@ -1171,6 +1209,49 @@ impl SessionPlayback {
             *slot = Some(self.compensated_stamp(perf, arr, loop_pass)?);
         }
         Ok(None)
+    }
+
+    fn fill_canonical_constant_stamps(
+        &self,
+        arrangement_frame: u64,
+        loop_pass: u64,
+        cycle_first: Option<(u64, u64)>,
+        out: &mut [Option<TransportStamp>],
+        arr_beats: &mut [hex_project::BeatTime],
+    ) -> Option<IncomingStampSummary> {
+        let session = self.revision.session();
+        let micro_bpm = session
+            .timing()
+            .fill_constant_segment_beats(arrangement_frame, arr_beats)?;
+        let meter_map = session.meter_map();
+        let constant_meter =
+            (meter_map.points().len() <= 1).then(|| meter_map.meter_at(arr_beats[0]));
+        let epoch = Some(self.clocks.authored_epoch);
+        let playing = self.clocks.playing;
+        let mut frame = arrangement_frame;
+        for (slot, &arr_beat) in out.iter_mut().zip(arr_beats.iter()) {
+            let beat_raw = arr_beat.raw();
+            let meter = constant_meter.unwrap_or_else(|| meter_map.meter_at(arr_beat));
+            *slot = Some(TransportStamp {
+                authored_clock_epoch: epoch,
+                tempo_micro_bpm: Some(micro_bpm),
+                performance_frame: frame,
+                transport_is_running: playing,
+                arrangement_frame: frame,
+                loop_pass,
+                performance_beat_raw: beat_raw,
+                arrangement_beat_raw: Some(beat_raw),
+                meter: Some(meter),
+                cycle_beats_raw: cycle_first,
+            });
+            frame += 1;
+        }
+        Some(IncomingStampSummary {
+            transport_is_running: playing,
+            constant_tempo_micro_bpm: Some(micro_bpm),
+            contiguous_running: playing,
+            monotonic_arr_beats: true,
+        })
     }
 
     /// Append a stamp immediately before consuming that frame. Pre-pushing
