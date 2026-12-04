@@ -3,7 +3,7 @@ use super::{MarkMenuEntry, MarkTypeEditorModal, MarkTypeInlineEdit, PendingStart
 use crate::editor::{EditorView, browser_input, transport::MiniTooltip};
 use crate::theme;
 use gpui::{
-    AnyElement, Context, Hsla, MouseButton, Pixels, Point, Window, div, prelude::*, px, rgb, rgba,
+    AnyElement, Context, Hsla, MouseButton, Pixels, Point, Window, div, prelude::*, px, rgb,
 };
 use hex_project::{Command, ElementColor, FocalMarkTarget, MAX_MARK_TYPES, MarkTypeId};
 use hex_session::service::Request;
@@ -893,7 +893,7 @@ impl EditorView {
                 .flex()
                 .items_center()
                 .justify_center()
-                .bg(rgba(0x00000088))
+                .bg(theme::modal_backdrop())
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|view, _, window, cx| {

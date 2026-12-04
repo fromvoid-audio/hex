@@ -2,7 +2,7 @@
 use super::model::{HsbChannel, ThemeChannel, ThemeRole};
 use super::{EditorView, ThemeSettingsEscape};
 use crate::theme::{self, PaletteRole};
-use gpui::{Context, Div, Stateful, Window, div, prelude::*, px, rgb, rgba};
+use gpui::{Context, Div, Stateful, Window, div, prelude::*, px, rgb};
 
 impl EditorView {
     pub(in super::super) fn render_theme_settings(
@@ -219,7 +219,7 @@ impl EditorView {
                 .flex()
                 .items_center()
                 .justify_center()
-                .bg(rgba(0x00000088))
+                .bg(theme::modal_backdrop())
                 .child(card),
         )
     }

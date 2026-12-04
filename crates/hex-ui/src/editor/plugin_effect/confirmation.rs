@@ -243,7 +243,7 @@ impl EditorView {
                 .items_center()
                 .justify_center()
                 .p_4()
-                .bg(gpui::rgba(0x00000077))
+                .bg(theme::modal_backdrop())
                 .track_focus(&modal_focus)
                 .key_context("hex_device_confirmation")
                 .on_action(
