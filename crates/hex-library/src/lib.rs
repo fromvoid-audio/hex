@@ -184,6 +184,7 @@ pub fn scan_directory(directory: impl AsRef<Path>) -> Result<DirectoryListing, S
     };
     let truncated = entries.len() > MAX_RETAINED_ENTRIES || enumeration_truncated;
     entries.truncate(MAX_RETAINED_ENTRIES);
+    entries.shrink_to(MAX_RETAINED_ENTRIES);
     Ok(DirectoryListing {
         directory,
         entries,
@@ -397,7 +398,12 @@ mod tests {
         let listing = scan_directory(&fixture.0).expect("bounded scan");
         assert_eq!(listing.enumerated_entries, MAX_ENUMERATED_ENTRIES);
         assert!(listing.truncated);
-        assert!(listing.entries.len() <= MAX_RETAINED_ENTRIES);
+        assert_eq!(listing.entries.len(), MAX_RETAINED_ENTRIES);
+        assert!(
+            listing.entries.capacity() <= MAX_RETAINED_ENTRIES,
+            "a capped scan retained {} row slots",
+            listing.entries.capacity()
+        );
     }
 
     #[test]
