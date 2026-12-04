@@ -196,6 +196,9 @@ impl PlaybackCache {
             if i > ENTRIES * 3 {
                 return Err(io::ErrorKind::InvalidData.into());
             }
+            if i.is_multiple_of(32) && cancel() {
+                return Err(io::ErrorKind::Interrupted.into());
+            }
             let entry = entry?;
             let entry_path = entry.path();
             // The staged extent replaces this path. Its final bytes and slot
@@ -266,6 +269,9 @@ impl PlaybackCache {
                 cursor += take as u64;
             }
             stage.flush()?;
+            if cancel() {
+                return Err(io::ErrorKind::Interrupted.into());
+            }
             fs::rename(&pending, &path)?;
             let mut receipt = tempfile::NamedTempFile::new_in(dir)?;
             receipt.write_all(&stamp(stage.get_ref(), &id)?)?;
@@ -284,6 +290,46 @@ impl PlaybackCache {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn cancellation_during_cache_directory_scan_stops_a_small_publication() {
+        let dir = tempfile::tempdir().unwrap();
+        for n in 0..96 {
+            fs::write(dir.path().join(format!("{n:064x}.pcm")), [0u8; 16]).unwrap();
+        }
+        let key = PlaybackKey {
+            fingerprint: [91; 32],
+            frames: 2,
+            rate: 44_100,
+            conversion: 0,
+        };
+        let mut writer = PlaybackWriter::new(key).unwrap();
+        writer.append(&[[0.25, -0.5]; 2]).unwrap();
+        let cache = writer.finish().unwrap();
+        let pending = dir.path().join("writer.partial");
+        let destination = dir.path().join(name(key));
+        let mut scan_polls = 0;
+        let result = cache.retain_local(dir.path(), || {
+            if !pending.exists() {
+                scan_polls += 1;
+            }
+            scan_polls >= 2
+        });
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::Interrupted);
+        let result = cache.retain_local(dir.path(), || {
+            pending.metadata().is_ok_and(|m| m.len() == 16)
+        });
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::Interrupted);
+        assert!(!destination.exists());
+        assert!(!destination.with_extension("seal").exists());
+        assert!(!pending.exists());
+        assert!(dir.path().join(format!("{:064x}.pcm", 0)).is_file());
+        cache.retain_local(dir.path(), || false).unwrap();
+        let restored = PlaybackCache::reopen_local(dir.path(), key, || false).unwrap();
+        let mut samples = [[0.; 2]; 2];
+        restored.read(0, &mut samples).unwrap();
+        assert_eq!(samples, [[0.25, -0.5]; 2]);
+    }
+
     #[test]
     fn repairing_a_cache_extent_does_not_evict_an_unrelated_sealed_extent() {
         let dir = tempfile::tempdir().unwrap();
