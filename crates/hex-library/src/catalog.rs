@@ -500,7 +500,28 @@ impl SampleCatalog {
         if old == new || !old.is_absolute() || !new.is_absolute() {
             return;
         }
-        self.relocate_paths(|path| remap_under_root(path, old, new));
+        self.relocate_entries(|path| remap_under_root(path, old, new));
+        let mut moved_tags = Vec::new();
+        self.tags.retain(|path, tags| {
+            if tags.is_empty() {
+                return false;
+            }
+            let Some(next) = remap_under_root(path, old, new) else {
+                return true;
+            };
+            moved_tags.push((next, std::mem::take(tags)));
+            false
+        });
+        for (path, tags) in moved_tags {
+            self.merge_relocated_tags(path, tags);
+        }
+        for members in self.collections.values_mut() {
+            let remapped: BTreeSet<PathBuf> = members
+                .iter()
+                .map(|path| remap_under_root(path, old, new).unwrap_or_else(|| path.clone()))
+                .collect();
+            *members = remapped;
+        }
     }
 
     /// Relocate exactly one file after a name-preserving filesystem move. Missing samples
@@ -514,10 +535,29 @@ impl SampleCatalog {
         {
             return;
         }
-        self.relocate_paths(|path| (path == source).then(|| destination.to_owned()));
+        self.relocate_entries(|path| (path == source).then(|| destination.to_owned()));
+        if let Some(tags) = self.tags.remove(source) {
+            self.merge_relocated_tags(destination.to_owned(), tags);
+        }
+        for members in self.collections.values_mut() {
+            if members.remove(source) {
+                members.insert(destination.to_owned());
+            }
+        }
     }
 
-    fn relocate_paths(&mut self, remap: impl Fn(&Path) -> Option<PathBuf>) {
+    fn merge_relocated_tags(&mut self, path: PathBuf, incoming: BTreeSet<String>) {
+        // Keep destination assignments first. Incoming tags fill any free slots in order.
+        let target = self.tags.entry(path).or_default();
+        for tag in incoming {
+            if target.len() >= MAX_TAGS_PER_SAMPLE {
+                break;
+            }
+            target.insert(tag);
+        }
+    }
+
+    fn relocate_entries(&mut self, remap: impl Fn(&Path) -> Option<PathBuf>) {
         let mut moved = false;
         // A destination can also be another entry's original path.
         let mut moved_records = Vec::new();
@@ -532,35 +572,6 @@ impl SampleCatalog {
             moved = true;
         }
         self.records.extend(moved_records);
-        // Keep destination assignments first when two samples become aliases.
-        // Incoming tags fill the remaining slots in their BTreeSet order.
-        let mut moved_tags = Vec::new();
-        self.tags.retain(|path, tags| {
-            if tags.is_empty() {
-                return false;
-            }
-            let Some(next) = remap(path) else {
-                return true;
-            };
-            moved_tags.push((next, std::mem::take(tags)));
-            false
-        });
-        for (path, set) in moved_tags {
-            let target = self.tags.entry(path).or_default();
-            for tag in set {
-                if target.len() >= MAX_TAGS_PER_SAMPLE {
-                    break;
-                }
-                target.insert(tag);
-            }
-        }
-        for members in self.collections.values_mut() {
-            let remapped: BTreeSet<PathBuf> = members
-                .iter()
-                .map(|path| remap(path).unwrap_or_else(|| path.clone()))
-                .collect();
-            *members = remapped;
-        }
         // A relocated entry may now alias one already cataloged under `new`.
         let mut seen = BTreeSet::new();
         let before = self.entries.len();
