@@ -381,6 +381,53 @@ fn device_comparison_click_title_period_menu_copy_and_real_undo_are_one_shared_r
 }
 
 #[gpui::test]
+fn device_comparison_indicator_tracks_folded_midi_switch_and_undo(cx: &mut TestAppContext) {
+    let directory = Directory::new();
+    let (service, _, track, _, _, _) = actor_utility_fixture();
+    service
+        .submit(Request::Edit(Command::InsertMidiProcessor {
+            track,
+            state: hex_engine::default_native_device_state_for_class(
+                NativeDeviceClass::MidiProcessor,
+                hex_lattice_contract::DeviceTypeId::from_static("hex.midi.velocity"),
+            )
+            .unwrap(),
+        }))
+        .unwrap();
+    let event = receive_service_event(&service);
+    let Some(Created::Device(device)) = event.created else {
+        panic!("midi processor insertion failed: {:?}", event.error);
+    };
+    let (handle, editor) = directory.window(cx, service, event.state, track, None);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(1600.0), px(700.0)));
+    visual.run_until_parked();
+
+    let thumb_offset = |visual: &mut VisualTestContext| {
+        let center = point_for(visual, "device-comparison", device);
+        point_for(visual, "device-comparison-thumb", device).x - center.x
+    };
+    assert!(thumb_offset(&mut visual) < px(0.0));
+    title(&mut visual, device);
+    visual.simulate_keystrokes("-");
+    visual.run_until_parked();
+    editor.read_with(cx, |view, _| {
+        assert!(view.device_panel.collapsed.contains(&device))
+    });
+    let switch = point_for(&mut visual, "device-comparison", device);
+    visual.simulate_click(switch, Modifiers::default());
+    pump_until(&editor, cx, settled);
+    visual.run_until_parked();
+    assert_eq!(slot(&editor, cx, device), DeviceVariant::B);
+    assert!(thumb_offset(&mut visual) > px(0.0));
+    visual.simulate_keystrokes("cmd-z");
+    pump_until(&editor, cx, settled);
+    visual.run_until_parked();
+    assert_eq!(slot(&editor, cx, device), DeviceVariant::A);
+    assert!(thumb_offset(&mut visual) < px(0.0));
+}
+
+#[gpui::test]
 fn device_comparison_period_respects_browser_ime_musical_and_modal_focus(cx: &mut TestAppContext) {
     let directory = Directory::new();
     let (service, state, track, device, _, _) = actor_utility_fixture();

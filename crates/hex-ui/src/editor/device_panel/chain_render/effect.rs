@@ -27,7 +27,14 @@ pub(in crate::editor) fn render_midi_processor(
             })
         });
     let leading = bypass_action(view, device, NativeDeviceClass::MidiProcessor, cx);
-    let header_actions = device_actions(view, device, selected, device_view.is_ok(), cx);
+    let header_actions = device_actions(
+        view,
+        device,
+        NativeDeviceClass::MidiProcessor,
+        selected,
+        device_view.is_ok(),
+        cx,
+    );
     let rendered = match &device_view {
         _ if view.device_panel.collapsed.contains(&device_id) => fold::frame(
             view,
@@ -147,7 +154,14 @@ pub(in crate::editor) fn render_effect(
         device_view.as_ref().ok(),
     );
     let leading = bypass_action(view, device, NativeDeviceClass::Effect, cx);
-    let header_actions = device_actions(view, device, selected, device_view.is_ok(), cx);
+    let header_actions = device_actions(
+        view,
+        device,
+        NativeDeviceClass::Effect,
+        selected,
+        device_view.is_ok(),
+        cx,
+    );
     let output = device_meter::render(view, device, cx);
     let rendered = match &device_view {
         _ if view.device_panel.collapsed.contains(&device_id) => fold::frame(

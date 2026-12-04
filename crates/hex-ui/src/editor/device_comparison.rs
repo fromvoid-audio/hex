@@ -3,7 +3,8 @@ use super::{EditorView, context_menu::EditorContextAction, device_panel};
 use crate::context_menu::{MenuItem, PopupMenu};
 use crate::theme;
 use gpui::{
-    Context, Div, FocusHandle, MouseButton, Pixels, Point, Stateful, Window, div, prelude::*,
+    Context, Div, FocusHandle, MouseButton, Pixels, Point, Stateful, Window, div, prelude::*, px,
+    rgb,
 };
 use hex_engine::NativeDeviceClass;
 use hex_project::{DeviceComparisonAction as Action, DeviceId, DeviceVariant as Slot};
@@ -57,29 +58,60 @@ pub(super) fn actions(
         Slot::A => "a",
         Slot::B => "b",
     };
-    let tooltip = if target.owner.type_id == hex_lattice_contract::VST3_DEVICE_TYPE_ID {
-        "click to switch · right-click to copy"
-    } else {
-        "click to switch · right-click to copy · , selects a · . selects b · opt-, copies a to b · opt-. copies b to a"
-    };
-    div().child(
-        super::device_panel::segment_button(
-            format!("device-comparison-{}", device.id().value()),
+    let id = device.id();
+    let control_id = format!("device-comparison-{}", id.value());
+    let button = if target.owner.type_id == hex_lattice_contract::VST3_DEVICE_TYPE_ID {
+        device_panel::segment_button(
+            control_id,
             label,
-            tooltip,
+            "click to switch · right-click to copy",
             theme::DeviceActionRole::Normal,
             selected,
         )
-        .on_click(cx.listener(move |view, _, _, cx| {
-            view.perform_device_comparison(target, cx);
-        }))
-        .on_mouse_down(
-            MouseButton::Right,
-            cx.listener(move |view, event: &gpui::MouseDownEvent, window, cx| {
-                cx.stop_propagation();
-                view.open_device_comparison_menu(target, event.position, window, cx);
-            }),
-        ),
+    } else {
+        // The letter and its position both identify the installed slot. The
+        // entire rail remains a single switch, including the unfilled half.
+        let active = theme::device_segment_style(true);
+        let thumb = div()
+            .debug_selector(move || format!("device-comparison-thumb-{}", id.value()))
+            .w(px(10.0))
+            .h_full()
+            .rounded(px(hex_widgets::CONTROL_CORNER_RADIUS))
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(rgb(active.background))
+            .text_color(rgb(active.text))
+            .text_size(px(10.0))
+            .child(theme::text(label));
+        let rail = hex_widgets::action_surface(theme::device_segment_style(false))
+            .w(px(hex_widgets::DEVICE_FRAME_HEADER_WIDTH
+                - 2.0 * hex_widgets::DEVICE_FRAME_HEADER_PADDING))
+            .h(px(hex_widgets::DEVICE_HEADER_ACTION_SIZE))
+            .when_else(
+                target.expected == Slot::A,
+                |rail| rail.justify_start(),
+                |rail| rail.justify_end(),
+            )
+            .child(thumb);
+        device_panel::button_details(
+            rail,
+            control_id,
+            "click to switch · right-click to copy · , selects a · . selects b · opt-, copies a to b · opt-. copies b to a",
+        )
+    };
+    div().child(
+        button
+            .on_click(cx.listener(move |view, _, _, cx| {
+                view.perform_device_comparison(target, cx);
+            }))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |view, event: &gpui::MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    view.open_device_comparison_menu(target, event.position, window, cx);
+                }),
+            ),
     )
 }
 
