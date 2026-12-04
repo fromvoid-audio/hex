@@ -293,4 +293,11 @@ impl OverrangeCache {
         self.requested = false;
         self.retry = false;
     }
+
+    pub(in crate::editor) fn shutdown(&mut self, timeout: std::time::Duration) -> bool {
+        self.clear();
+        self.worker
+            .take()
+            .is_none_or(|mut worker| worker.shutdown(timeout))
+    }
 }

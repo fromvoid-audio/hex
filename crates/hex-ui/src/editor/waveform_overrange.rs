@@ -10,16 +10,16 @@ use super::{
     waveform_source::{bounded_clip_detail_overrange, bounded_clip_overrange},
 };
 use hex_project::{Clip, ClipFade};
-use hex_session::CachedOverrange as Overrange;
-use hex_session::CachedWaveform;
+use hex_session::{CachedOverrange as Overrange, CachedWaveform, bounded_worker::BoundedWorker};
 use std::{
     collections::HashMap,
     ops::Range,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
-        mpsc::{self, Receiver, SyncSender, TryRecvError, TrySendError},
+        mpsc::{TryRecvError, TrySendError},
     },
+    time::Duration,
 };
 
 const QUEUE_CAPACITY: usize = 8;
@@ -85,24 +85,25 @@ pub(super) enum Admission {
 }
 
 pub(super) struct Worker {
-    sender: SyncSender<Job>,
-    replies: Receiver<Reply>,
+    worker: BoundedWorker<Job, Reply>,
     latest: HashMap<u64, Arc<AtomicBool>>,
-    #[cfg(all(test, any(feature = "ui-unit-tier", feature = "ui-test-support")))]
-    exited: Arc<AtomicBool>,
 }
 
 impl Worker {
     #[cfg(all(test, feature = "ui-test-support"))]
     pub(super) fn exit_observer(&self) -> Arc<AtomicBool> {
-        Arc::clone(&self.exited)
+        self.worker.exit_observer()
     }
     #[cfg(all(test, feature = "ui-unit-tier"))]
     pub(super) fn saturated_for_test(
         request: &Request,
-    ) -> (Self, Receiver<Job>, SyncSender<Reply>) {
-        let (sender, jobs) = mpsc::sync_channel(QUEUE_CAPACITY);
-        let (reply_tx, replies) = mpsc::sync_channel(QUEUE_CAPACITY);
+    ) -> (
+        Self,
+        std::sync::mpsc::Receiver<Job>,
+        std::sync::mpsc::SyncSender<Reply>,
+    ) {
+        let (sender, jobs) = std::sync::mpsc::sync_channel(QUEUE_CAPACITY);
+        let (reply_tx, replies) = std::sync::mpsc::sync_channel(QUEUE_CAPACITY);
         for _ in 0..QUEUE_CAPACITY {
             sender
                 .try_send(Job {
@@ -113,10 +114,8 @@ impl Worker {
         }
         (
             Self {
-                sender,
-                replies,
+                worker: BoundedWorker::from_channels(sender, replies),
                 latest: HashMap::new(),
-                exited: Arc::new(AtomicBool::new(false)),
             },
             jobs,
             reply_tx,
@@ -124,34 +123,20 @@ impl Worker {
     }
     /// Start on the editor control side, never from a paint or audio callback.
     pub fn new() -> std::io::Result<Self> {
-        let (sender, jobs) = mpsc::sync_channel::<Job>(QUEUE_CAPACITY);
-        let (reply_tx, replies) = mpsc::sync_channel::<Reply>(QUEUE_CAPACITY);
-        #[cfg(all(test, any(feature = "ui-unit-tier", feature = "ui-test-support")))]
-        let exited = Arc::new(AtomicBool::new(false));
-        #[cfg(all(test, any(feature = "ui-unit-tier", feature = "ui-test-support")))]
-        let thread_exited = Arc::clone(&exited);
-        std::thread::Builder::new()
-            .name("hex-waveform-overrange".into())
-            .spawn(move || {
-                while let Ok(job) = jobs.recv() {
-                    if let Some(reply) = calculate(job) {
-                        // Only this background thread may wait for a full reply
-                        // queue. Dropping the receiver wakes it during shutdown.
-                        if reply_tx.send(reply).is_err() {
-                            break;
-                        }
-                    }
-                }
-                #[cfg(all(test, any(feature = "ui-unit-tier", feature = "ui-test-support")))]
-                thread_exited.store(true, Ordering::Release);
-            })?;
+        let worker = BoundedWorker::spawn("hex-waveform-overrange", QUEUE_CAPACITY, calculate)?;
         Ok(Self {
-            sender,
-            replies,
+            worker,
             latest: HashMap::new(),
-            #[cfg(all(test, any(feature = "ui-unit-tier", feature = "ui-test-support")))]
-            exited,
         })
+    }
+
+    /// Cancel all in-flight slots and join the session-owned worker thread within `timeout`.
+    pub fn shutdown(&mut self, timeout: Duration) -> bool {
+        for token in self.latest.values() {
+            token.store(true, Ordering::Release);
+        }
+        self.latest.clear();
+        self.worker.shutdown(timeout)
     }
 
     /// Invalidates the old request in this slot even if replacement is full.
@@ -171,7 +156,7 @@ impl Worker {
             request,
             cancelled: Arc::clone(&cancelled),
         };
-        match self.sender.try_send(job) {
+        match self.worker.try_send(job) {
             Ok(()) => {
                 self.latest.insert(slot, cancelled);
                 Admission::Queued
@@ -191,7 +176,7 @@ impl Worker {
     /// Drain one current result. Cancelled or superseded results are discarded.
     pub fn try_recv(&mut self) -> Result<Reply, TryRecvError> {
         loop {
-            let reply = self.replies.try_recv()?;
+            let reply = self.worker.try_recv()?;
             let current = self.latest.get(&reply.slot).is_some_and(|token| {
                 Arc::ptr_eq(token, &reply.cancelled) && !token.load(Ordering::Acquire)
             });
@@ -208,7 +193,7 @@ impl Drop for Worker {
         for token in self.latest.values() {
             token.store(true, Ordering::Release);
         }
-        // Sender/receiver destruction disconnects both queues without a UI join.
+        // BoundedWorker::drop disconnects both queues without stalling the UI thread.
     }
 }
 
@@ -359,15 +344,17 @@ mod tests {
         }
     }
 
-    fn harness() -> (Worker, Receiver<Job>, SyncSender<Reply>) {
-        let (sender, jobs) = mpsc::sync_channel(QUEUE_CAPACITY);
-        let (reply_tx, replies) = mpsc::sync_channel(QUEUE_CAPACITY);
+    fn harness() -> (
+        Worker,
+        std::sync::mpsc::Receiver<Job>,
+        std::sync::mpsc::SyncSender<Reply>,
+    ) {
+        let (sender, jobs) = std::sync::mpsc::sync_channel(QUEUE_CAPACITY);
+        let (reply_tx, replies) = std::sync::mpsc::sync_channel(QUEUE_CAPACITY);
         (
             Worker {
-                sender,
-                replies,
+                worker: BoundedWorker::from_channels(sender, replies),
                 latest: HashMap::new(),
-                exited: Arc::new(AtomicBool::new(false)),
             },
             jobs,
             reply_tx,
@@ -470,11 +457,12 @@ mod tests {
         let mut worker = Worker::new().unwrap();
         assert_eq!(worker.submit(request(7)), Admission::Queued);
         let reply = worker
-            .replies
+            .worker
             .recv_timeout(std::time::Duration::from_millis(500))
             .expect("background reply");
         assert_eq!(reply.id, 7);
         assert!(reply.columns.is_some());
+        assert!(worker.shutdown(std::time::Duration::from_millis(500)));
     }
 
     #[test]
@@ -492,7 +480,7 @@ mod tests {
     #[test]
     fn background_thread_exits_after_owner_is_dropped() {
         let mut worker = Worker::new().unwrap();
-        let exited = Arc::clone(&worker.exited);
+        let exited = worker.worker.exit_observer();
         assert_eq!(worker.submit(request(7)), Admission::Queued);
         drop(worker);
         let deadline = std::time::Instant::now() + std::time::Duration::from_millis(500);

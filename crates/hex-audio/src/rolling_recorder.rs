@@ -15,6 +15,8 @@
 
 mod history;
 pub use history::{RollingHistory, RollingSnapshot};
+mod worker;
+pub use worker::{RollingKeepJob, RollingWorker, RollingWriteError};
 #[cfg(test)]
 mod tests;
 

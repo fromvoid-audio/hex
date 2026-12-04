@@ -86,6 +86,10 @@ impl WaveformViewCache {
     pub(super) fn set_vertical_zoom(&self, zoom: WaveformVerticalZoom) {
         self.vertical_zoom.set(zoom);
     }
+
+    pub(super) fn shutdown_overrange(&self, timeout: std::time::Duration) -> bool {
+        self.geometry.borrow_mut().shutdown_overrange(timeout)
+    }
 }
 
 impl std::ops::Deref for WaveformViewCache {

@@ -17,6 +17,7 @@ pub(crate) mod fixture;
 mod monitor_stream;
 pub use monitor_stream::{MonitorBlock, MonitorStream, MonitorStreamError};
 mod monitor;
+mod setup;
 mod take;
 mod take_alignment;
 #[cfg(test)]
@@ -33,6 +34,10 @@ pub use coordinated::{
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 pub use monitor::{InputMonitor, InputMonitorEnd, MonitorCapture};
 use rtrb::{Consumer, Producer, RingBuffer};
+pub use setup::{
+    MonitorInputSetupJob, PreparedMonitorInput, PreparedTake, TakeSetupJob,
+    spawn_monitor_input_setup, spawn_selected_take_setup,
+};
 use std::{
     fmt,
     panic::{AssertUnwindSafe, catch_unwind},

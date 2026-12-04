@@ -1,21 +1,13 @@
 //! Live Arrangement audio recording take lifecycle: start, monitor gating,
 //! poll tick, stop/retirement, and session take commit.
 use super::{
-    Binding, EditorMode, EditorView, MonitorAction, Monitoring, PreparedTake, Stage,
-    monitor_action, open_selected_take,
+    Binding, EditorMode, EditorView, MonitorAction, Monitoring, PreparedTake, Stage, monitor_action,
 };
-use hex_audio::input_capture::CoordinatedOutcome;
+use hex_audio::input_capture::{CoordinatedOutcome, spawn_selected_take_setup};
 use hex_session::{import_batch_decode::AudioBatchContext, service::Request};
 use std::{
     path::PathBuf,
-    sync::{
-        Arc,
-        atomic::{
-            AtomicBool,
-            Ordering::{Acquire, Release},
-        },
-        mpsc::{self, TryRecvError},
-    },
+    sync::{atomic::Ordering::Acquire, mpsc::TryRecvError},
 };
 
 impl EditorView {
@@ -26,10 +18,8 @@ impl EditorView {
             return;
         }
         match &mut self.audio_recorder.stage {
-            Stage::Opening {
-                binding, cancel, ..
-            } => {
-                cancel.store(true, Release);
+            Stage::Opening { binding, setup } => {
+                setup.cancel();
                 if let Some(audio) = self.audio.as_ref().filter(|audio| {
                     audio.control.output_identity() == Some(binding.source.output_identity)
                 }) {
@@ -142,8 +132,6 @@ impl EditorView {
                 return;
             }
         };
-        let cancel = Arc::new(AtomicBool::new(false));
-        let worker_cancel = Arc::clone(&cancel);
         let input = self.audio_recorder.input.as_ref().map(|(id, _)| id.clone());
         let track_monitoring = self
             .state
@@ -156,29 +144,20 @@ impl EditorView {
             hex_project::InputMonitoring::Auto => self.audio_recorder.software_monitor,
             hex_project::InputMonitoring::Off => false,
         };
-        let (sender, result) = mpsc::sync_channel(1);
-        if let Err(error) = std::thread::Builder::new()
-            .name("hex-record-input-setup".into())
-            .spawn(move || {
-                let job = open_selected_take(
-                    reader,
-                    rate,
-                    document,
-                    &worker_cancel,
-                    input,
-                    software_monitor,
-                );
-                let _ = sender.send(job);
-            })
-        {
-            self.error = Some(format!("audio recording setup failed · {error}").into());
-            return;
-        }
-        self.audio_recorder.stage = Stage::Opening {
-            binding,
-            cancel,
-            result,
+        let setup = match spawn_selected_take_setup(
+            reader,
+            rate,
+            move || hex_session::service::sample_take_root(document.as_deref()),
+            input,
+            software_monitor,
+        ) {
+            Ok(setup) => setup,
+            Err(error) => {
+                self.error = Some(format!("audio recording setup failed · {error}").into());
+                return;
+            }
         };
+        self.audio_recorder.stage = Stage::Opening { binding, setup };
         self.audio_recorder.stop_transport_after = false;
         self.error = None;
         self.status = self.audio_recorder.input_status("preparing audio input");
@@ -188,10 +167,8 @@ impl EditorView {
     pub(in crate::editor) fn finish_audio_recording_before_stop(&mut self) -> bool {
         self.audio_recorder.record_after_monitor = None;
         match &mut self.audio_recorder.stage {
-            Stage::Opening {
-                binding, cancel, ..
-            } => {
-                cancel.store(true, Release);
+            Stage::Opening { binding, setup } => {
+                setup.cancel();
                 if let Some(audio) = self.audio.as_ref().filter(|audio| {
                     audio.control.output_identity() == Some(binding.source.output_identity)
                 }) {
@@ -280,13 +257,9 @@ impl EditorView {
         let stage = std::mem::take(&mut self.audio_recorder.stage);
         match stage {
             Stage::Idle => paused_changed,
-            Stage::Opening {
-                binding,
-                cancel,
-                result,
-            } => match result.try_recv() {
+            Stage::Opening { binding, mut setup } => match setup.try_recv() {
                 Ok(Ok(PreparedTake { job, monitor })) => {
-                    let mut stopping = cancel.load(Acquire)
+                    let mut stopping = setup.is_canceled()
                         || self.project_generation != binding.context.project_generation
                         || self
                             .state
@@ -357,7 +330,7 @@ impl EditorView {
                     }) {
                         audio.control.reclaim_sample_recording();
                     }
-                    if cancel.load(Acquire) {
+                    if setup.is_canceled() {
                         self.status = "audio recording canceled".into();
                     } else {
                         self.error = Some(format!("audio recording failed · {error}").into());
@@ -376,18 +349,14 @@ impl EditorView {
                             .and_then(|audio| audio.control.output_identity())
                             != Some(binding.source.output_identity)
                     {
-                        cancel.store(true, Release);
+                        setup.cancel();
                         if let Some(audio) = self.audio.as_ref().filter(|audio| {
                             audio.control.output_identity() == Some(binding.source.output_identity)
                         }) {
                             audio.control.stop_sample_recording();
                         }
                     }
-                    self.audio_recorder.stage = Stage::Opening {
-                        binding,
-                        cancel,
-                        result,
-                    };
+                    self.audio_recorder.stage = Stage::Opening { binding, setup };
                     false
                 }
                 Err(TryRecvError::Disconnected) => {

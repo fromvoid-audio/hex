@@ -2,11 +2,12 @@
 //! Session prepares the exact renderer and retains its storage hold. The input
 //! worker owns the device until Finished. A take waits for both that lease and
 //! the output callback's monitor return.
-use super::{
-    EditorMode, EditorView, MonitorAction, Monitoring, monitor_action, selected_input_config,
-};
+use super::{EditorMode, EditorView, MonitorAction, Monitoring, monitor_action};
 use hex_audio::{
-    input_capture::{InputPhase, MonitorCapture, MonitorStream},
+    input_capture::{
+        InputPhase, MonitorCapture, MonitorInputSetupJob, PreparedMonitorInput as PreparedInput,
+        spawn_monitor_input_setup,
+    },
     input_devices::InputDeviceId,
     prepared::{AppliedAudioSource, input_monitor::MonitorStatus},
 };
@@ -14,7 +15,10 @@ use hex_engine::PausedTrackMonitor;
 use hex_session::service::{
     PausedInputMonitorRequest, Request, ResidentGraphSubmission, SubmitError,
 };
-use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::{
+    sync::mpsc::{self, Receiver, TryRecvError},
+    time::Duration,
+};
 
 #[derive(Clone, PartialEq, Eq)]
 struct Target {
@@ -35,11 +39,6 @@ impl Target {
     }
 }
 
-struct PreparedInput {
-    capture: MonitorCapture,
-    stream: Box<MonitorStream>,
-}
-
 #[derive(Default)]
 enum Phase {
     #[default]
@@ -51,7 +50,7 @@ enum Phase {
     Opening {
         target: Target,
         monitor: PausedTrackMonitor,
-        input: Receiver<Result<PreparedInput, String>>,
+        input: MonitorInputSetupJob,
     },
     Installed {
         target: Target,
@@ -84,7 +83,17 @@ impl PausedInput {
     pub(super) fn user_changed_target(&mut self) {
         self.failed = None;
     }
-    fn open(&mut self, target: &Target) -> Result<Receiver<Result<PreparedInput, String>>, String> {
+    pub(super) fn shutdown(&mut self, timeout: Duration) -> bool {
+        match std::mem::take(&mut self.phase) {
+            Phase::Idle | Phase::Preparing { .. } => true,
+            Phase::Opening { mut input, .. } => input.shutdown(timeout),
+            Phase::Installed { capture, .. } | Phase::Stopping { capture, .. } => {
+                capture.stop_on_control();
+                true
+            }
+        }
+    }
+    fn open(&mut self, target: &Target) -> Result<MonitorInputSetupJob, String> {
         #[cfg(all(
             test,
             feature = "ui-test-support",
@@ -92,34 +101,11 @@ impl PausedInput {
             target_arch = "aarch64"
         ))]
         if let Some(input) = self.fixture_input.take() {
-            return Ok(input);
+            return Ok(MonitorInputSetupJob::from_test_receiver(input));
         }
-        open_input(target)
+        spawn_monitor_input_setup(target.rate, target.input.clone())
+            .map_err(|error| error.to_string())
     }
-}
-
-fn open_input(target: &Target) -> Result<Receiver<Result<PreparedInput, String>>, String> {
-    let selected = target.input.clone();
-    let rate = target.rate;
-    let (send, receive) = mpsc::sync_channel(1);
-    std::thread::Builder::new()
-        .name("hex-monitor-input-setup".into())
-        .spawn(move || {
-            let result = (|| {
-                let (id, config) = selected_input_config(rate, selected.as_ref())?;
-                let (capture, feed) = MonitorCapture::open_on_control(id, config)
-                    .map_err(|error| error.to_string())?;
-                let stream = MonitorStream::new_on_control(feed, rate)
-                    .map_err(|_| "input and output sample rates differ".to_owned())?;
-                Ok(PreparedInput {
-                    capture,
-                    stream: Box::new(stream),
-                })
-            })();
-            let _ = send.try_send(result);
-        })
-        .map_err(|error| error.to_string())?;
-    Ok(receive)
 }
 
 impl EditorView {
@@ -269,7 +255,7 @@ impl EditorView {
             Phase::Opening {
                 target,
                 monitor,
-                input,
+                mut input,
             } => match input.try_recv() {
                 Err(TryRecvError::Empty) => (
                     Phase::Opening {
@@ -484,6 +470,7 @@ mod tests {
     use super::*;
     use crate::editor::worker_ui_fixture;
     use gpui::TestAppContext;
+    use hex_audio::input_capture::MonitorStream;
     use std::{
         sync::atomic::Ordering::Acquire,
         time::{Duration, Instant},

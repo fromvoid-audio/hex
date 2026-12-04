@@ -1,9 +1,18 @@
 use super::*;
 use crate::editor::clip_drag_ui_test::{audio_project, editor_window};
 use gpui::{AppContext, Modifiers, MouseButton, TestAppContext, VisualTestContext};
-use hex_audio::{input_capture::CoordinatedOutcome, input_devices::InputDevice};
+use hex_audio::{
+    input_capture::{
+        CoordinatedOutcome, MonitorStream, TakeSetupJob, spawn_coordinated_take_gated,
+    },
+    input_devices::InputDevice,
+};
 use hex_session::service::Request;
-use std::sync::mpsc;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering::Acquire},
+    mpsc,
+};
 
 #[gpui::test]
 fn track_arm_is_exclusive_and_owns_recording_target_until_disarmed(cx: &mut TestAppContext) {
@@ -86,8 +95,7 @@ fn audio_arm_refuses_changes_during_preparation_and_clears_stale_target(cx: &mut
                 track: first,
                 context,
             },
-            cancel: Arc::new(AtomicBool::new(false)),
-            result,
+            setup: TakeSetupJob::from_test_parts(Arc::new(AtomicBool::new(false)), result),
         };
         view.toggle_audio_arm(second, view.project_generation);
         assert!(
@@ -190,8 +198,7 @@ fn monitored_fixture(
     editor.update(cx, |view, _| {
         view.audio_recorder.stage = Stage::Opening {
             binding,
-            cancel: Arc::new(AtomicBool::new(false)),
-            result,
+            setup: TakeSetupJob::from_test_parts(Arc::new(AtomicBool::new(false)), result),
         };
         assert!(view.tick_audio_recording());
         assert!(matches!(
@@ -606,8 +613,7 @@ fn software_monitor_toggle_is_explicit_and_locked_during_setup(cx: &mut TestAppC
                 track,
                 context,
             },
-            cancel: Arc::new(AtomicBool::new(false)),
-            result,
+            setup: TakeSetupJob::from_test_parts(Arc::new(AtomicBool::new(false)), result),
         };
         view.toggle_software_monitor();
         assert!(view.audio_recorder.software_monitor);
@@ -802,8 +808,7 @@ fn close_is_refused_during_audio_preparation(cx: &mut TestAppContext) {
                     track,
                     context,
                 },
-                cancel: Arc::new(AtomicBool::new(false)),
-                result,
+                setup: TakeSetupJob::from_test_parts(Arc::new(AtomicBool::new(false)), result),
             };
             view.request_window_close(window, cx);
             assert!(view.error.as_ref().unwrap().contains("finish pending work"));
@@ -842,8 +847,7 @@ fn preparation_cancellation_and_failed_take_do_not_submit_a_clip(cx: &mut TestAp
         };
         view.audio_recorder.stage = Stage::Opening {
             binding,
-            cancel: Arc::clone(&cancel),
-            result,
+            setup: TakeSetupJob::from_test_parts(Arc::clone(&cancel), result),
         };
         assert!(view.audio_recorder.blocks_edits());
         view.toggle_midi_recording();
