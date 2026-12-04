@@ -346,7 +346,7 @@ impl SessionPlayback {
                 self.return_chains.get_mut(new_index),
                 previous.return_chains.get_mut(old_index),
             ) {
-                return_tail_plan.transfer_bus_history(new_index, candidate, old);
+                return_tail_plan.transfer_bus_history(new_index, candidate, old)?;
             }
         }
         let faded_instrument_track = self
@@ -899,7 +899,7 @@ impl SessionPlayback {
         if let Some(groups) = groups {
             groups.commit();
         }
-        return_tail_plan.transfer_main_history(&mut self.main_chain, &mut previous.main_chain);
+        return_tail_plan.transfer_main_history(&mut self.main_chain, &mut previous.main_chain)?;
         self.foreign_arrangement.inherit_handoff(
             &mut previous.foreign_arrangement,
             foreign_handoff,

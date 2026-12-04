@@ -157,6 +157,7 @@ impl SessionPlayback {
             continuation,
             tail_policy,
             return_tail_plan,
+            |chain, start| validate_foreign_tail_sources(self, chain, start),
         )?;
         return_tail_plan.preflight_main(
             &previous.main_chain,
@@ -188,6 +189,7 @@ impl SessionPlayback {
             } else {
                 tail_policy.for_chain(old_main, new_main)
             },
+            |chain, start| validate_foreign_tail_sources(self, chain, start),
         )?;
         if clock_transfer == 2
             && self.compensation.is_none()

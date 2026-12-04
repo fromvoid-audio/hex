@@ -731,7 +731,22 @@ impl SessionPlayback {
                         || (tail_policy.for_chain(&bus.device_chain, &new_bus.device_chain)
                             == DeviceEditTailPolicy::Cut
                             && (validate_foreign_tail_sources(self, old, 0).is_ok()
-                                || (confirmed_insert && new.can_inherit_from(old))))
+                                || (confirmed_insert && new.can_inherit_from(old))
+                                || {
+                                    let mut start = 0;
+                                    while start < old.len().min(new.len())
+                                        && old.configuration_matches_range(new, start..start + 1)
+                                    {
+                                        start += 1;
+                                    }
+                                    start > 0
+                                        && start < old.len()
+                                        && new.can_inherit_from_excluding_old_range(
+                                            old,
+                                            start..old.len(),
+                                        )
+                                        && validate_foreign_tail_sources(self, old, start).is_ok()
+                                }))
                 });
                 if !can_relocate {
                     return Err(SessionPlaybackError::LatencyLayoutChanged);
