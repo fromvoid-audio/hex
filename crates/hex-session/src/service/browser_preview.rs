@@ -7,8 +7,8 @@
 //! used cache keyed by path and source file identity. Concurrent
 //! resident requests for a path wait for the same in-flight decode. A cold-load
 //! request that exceeds the source or converted frame budget leaves cached PCM
-//! intact, including after resident-only decoding. Waiters then retry with their own output rate. Incremental
-//! fixed-frame WAV audition instead uses [`PreviewWindowSource`] and can open a
+//! intact, including after resident-only decoding. Waiters retry at their own
+//! output rate. Incremental fixed-frame WAV audition uses [`PreviewWindowSource`] and can open a
 //! separate descriptor while waveform preparation is still running. The
 //! waveform never resamples: its bins summarise the source at its own rate and
 //! span the converted playback length. Each retained PCM source also keeps its
