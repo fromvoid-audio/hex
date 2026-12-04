@@ -187,7 +187,7 @@ fn browser_history_restores_native_item_and_scroll_identity_without_focus_or_aud
     let generation = editor.read_with(visual, |view, _| view.browser.playback_generation);
     click(visual, "browser-history-back");
     visual.update(|window,cx|editor.read_with(cx,|view,cx| {
-        assert!(matches!(view.browser_selected_item(cx),Some(crate::editor::browser::BrowserItemKey::File(path)) if path==selected));
+        assert!(matches!(view.browser_selected_item(cx),Some(crate::editor::browser::BrowserItemKey::Entry(path, _)) if path==selected));
         let entries=view.browser_visible_entries(cx);
         assert_eq!(entries[view.browser.scroll.logical_scroll_top_index()].path,top);
         assert!(!view.browser.search.read(cx).focus_handle().is_focused(window));
@@ -285,7 +285,7 @@ fn browser_history_query_back_restores_item_before_filter_and_ime_restore_is_not
     click(visual, "browser-history-back");
     editor.read_with(visual,|view,cx| {
         assert_eq!(view.browser.search.read(cx).text(),"");
-        assert!(matches!(view.browser_selected_item(cx),Some(crate::editor::browser::BrowserItemKey::File(path)) if path.ends_with("loop.wav")),"query back must restore the original highlighted identity");
+        assert!(matches!(view.browser_selected_item(cx),Some(crate::editor::browser::BrowserItemKey::Entry(path, _)) if path.ends_with("loop.wav")),"query back must restore the original highlighted identity");
     });
     click(visual, "browser-search");
     visual.update(|window, cx| {
@@ -352,7 +352,7 @@ fn browser_history_same_name_rows_collection_and_queued_query_observer_keep_late
     visual.run_until_parked();
     click(visual, "browser-collection-0");
     click(visual, "browser-history-back");
-    editor.read_with(visual,|view,cx|assert!(matches!(view.browser_selected_item(cx),Some(crate::editor::browser::BrowserItemKey::File(path)) if path==target)));
+    editor.read_with(visual,|view,cx|assert!(matches!(view.browser_selected_item(cx),Some(crate::editor::browser::BrowserItemKey::Entry(path, _)) if path==target)));
     click(visual, "browser-history-forward");
     editor.read_with(visual, |view, _| {
         assert_eq!(view.browser.section, BrowserSection::Collection(0))
@@ -368,7 +368,7 @@ fn browser_history_same_name_rows_collection_and_queued_query_observer_keep_late
     });
     visual.run_until_parked();
     assert_eq!(query(&editor, visual), "loop");
-    editor.read_with(visual,|view,cx|assert!(matches!(view.browser_selected_item(cx),Some(crate::editor::browser::BrowserItemKey::File(path)) if path==target)));
+    editor.read_with(visual,|view,cx|assert!(matches!(view.browser_selected_item(cx),Some(crate::editor::browser::BrowserItemKey::Entry(path, _)) if path==target)));
     click(visual, "browser-history-forward");
     assert_eq!(query(&editor, visual), "new query");
     // Latest deliberate source selection cancels any deferred position restore.
@@ -881,7 +881,7 @@ fn review_history_waits_for_the_used_catalog_not_an_unrelated_scan(cx: &mut Test
         editor.update(visual, |view, _| view.browser.auto_audition = false);
         click(visual, "browser-entry-0");
         let selected = editor.read_with(visual, |view, cx| {
-            let Some(crate::editor::browser::BrowserItemKey::File(path)) =
+            let Some(crate::editor::browser::BrowserItemKey::Entry(path, _)) =
                 view.browser_selected_item(cx)
             else {
                 panic!("expected actual file-provider selection")
@@ -900,12 +900,12 @@ fn review_history_waits_for_the_used_catalog_not_an_unrelated_scan(cx: &mut Test
             );
             view.restore_browser_history_position(cx);
             assert_eq!(view.browser_selected_item(cx).is_none(), indexed, "indexed={indexed}");
-            if !indexed { assert!(matches!(view.browser_selected_item(cx), Some(crate::editor::browser::BrowserItemKey::File(path)) if path == selected)); }
+            if !indexed { assert!(matches!(view.browser_selected_item(cx), Some(crate::editor::browser::BrowserItemKey::Entry(path, _)) if path == selected)); }
             cx.notify();
         });
         visual.run_until_parked();
         editor.read_with(visual, |view, cx| {
-            assert!(matches!(view.browser_selected_item(cx), Some(crate::editor::browser::BrowserItemKey::File(path)) if path == selected));
+            assert!(matches!(view.browser_selected_item(cx), Some(crate::editor::browser::BrowserItemKey::Entry(path, _)) if path == selected));
             assert!(view.pending_requests.is_empty() && view.audio_pub.pending_audio_commands.is_empty());
             assert!(view.browser.playback_path.is_none());
         });
@@ -947,7 +947,7 @@ fn review_history_root_projection_restores_both_directions_and_quiesces(cx: &mut
         assert!(!view.browser.loading && !view.browser.tree.history_loading());
         assert!(!view.browser.samples.history_loading());
         assert_eq!(view.browser.directory, view.browser.home);
-        let Some(crate::editor::browser::BrowserItemKey::File(path)) =
+        let Some(crate::editor::browser::BrowserItemKey::Entry(path, _)) =
             view.browser_selected_item(cx)
         else {
             panic!("actual Samples root must be selected")
@@ -960,7 +960,7 @@ fn review_history_root_projection_restores_both_directions_and_quiesces(cx: &mut
     let (all_root, before) = editor.read_with(visual, |view, cx| {
         assert!(!view.browser.loading && !view.browser.tree.history_loading());
         assert!(!view.browser.samples.history_loading());
-        let Some(crate::editor::browser::BrowserItemKey::File(path)) =
+        let Some(crate::editor::browser::BrowserItemKey::Entry(path, _)) =
             view.browser_selected_item(cx)
         else {
             panic!("actual All root must be selected")
@@ -991,7 +991,7 @@ fn review_history_root_projection_restores_both_directions_and_quiesces(cx: &mut
             notifications.get()
         );
         editor.read_with(visual, |view, cx| {
-            assert!(matches!(view.browser_selected_item(cx), Some(crate::editor::browser::BrowserItemKey::File(path)) if path == expected), "history must settle the actual saved root after {selector}");
+            assert!(matches!(view.browser_selected_item(cx), Some(crate::editor::browser::BrowserItemKey::Entry(path, _)) if path == expected), "history must settle the actual saved root after {selector}");
             assert!(!view.browser.tree.history_loading(), "projection must reach a clean fixed point");
             let state = view.state.as_ref().unwrap();
             assert_eq!(state.project, before.project);
@@ -1029,7 +1029,7 @@ fn review_readiness_obsolete_tree_worker_does_not_hold_saved_root(cx: &mut TestA
     editor.update(visual, |view, _| view.browser.auto_audition = false);
     click(visual, "browser-entry-0");
     let saved = editor.read_with(visual, |view, cx| {
-        let Some(crate::editor::browser::BrowserItemKey::File(path)) =
+        let Some(crate::editor::browser::BrowserItemKey::Entry(path, _)) =
             view.browser_selected_item(cx)
         else {
             panic!("saved Samples root")
@@ -1051,7 +1051,7 @@ fn review_readiness_obsolete_tree_worker_does_not_hold_saved_root(cx: &mut TestA
         assert_eq!(view.browser.section, BrowserSection::Samples);
         assert!(view.browser.tree.test_worker_busy(), "physical ownership is retained");
         assert_eq!(view.browser.tree.requests_started, started, "no second worker");
-        assert!(matches!(view.browser_selected_item(cx), Some(crate::editor::browser::BrowserItemKey::File(path)) if path == saved), "obsolete worker blocked the already available saved root");
+        assert!(matches!(view.browser_selected_item(cx), Some(crate::editor::browser::BrowserItemKey::Entry(path, _)) if path == saved), "obsolete worker blocked the already available saved root");
         assert!(view.pending_requests.is_empty() && view.audio_pub.pending_audio_commands.is_empty());
         assert!(view.browser.playback_path.is_none());
     });
@@ -1060,7 +1060,7 @@ fn review_readiness_obsolete_tree_worker_does_not_hold_saved_root(cx: &mut TestA
     visual.run_until_parked();
     editor.read_with(visual, |view, cx| {
         assert!(!view.browser.tree.test_worker_busy());
-        assert!(matches!(view.browser_selected_item(cx), Some(crate::editor::browser::BrowserItemKey::File(path)) if path == saved));
+        assert!(matches!(view.browser_selected_item(cx), Some(crate::editor::browser::BrowserItemKey::Entry(path, _)) if path == saved));
     });
 }
 
@@ -1138,7 +1138,7 @@ fn review_readiness_indexed_expansion_waits_then_restores_native_top(cx: &mut Te
         visual.run_until_parked();
         let restored = editor.read_with(visual, |view, cx| {
             assert!(!view.browser.tree.test_worker_busy());
-            assert!(matches!(view.browser_selected_item(cx), Some(crate::editor::browser::BrowserItemKey::File(path)) if path == anchor));
+            assert!(matches!(view.browser_selected_item(cx), Some(crate::editor::browser::BrowserItemKey::Entry(path, _)) if path == anchor));
             assert!(view.pending_requests.is_empty() && view.audio_pub.pending_audio_commands.is_empty());
             assert!(view.browser.playback_path.is_none());
             let entries = view.browser_visible_entries(cx);

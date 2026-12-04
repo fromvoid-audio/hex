@@ -154,7 +154,7 @@ impl EditorView {
 
     fn browser_collection_assignment_target(&self, cx: &App) -> Option<BrowserItemKey> {
         if let Some(path) = self.browser_tag_target_sample(cx) {
-            return Some(BrowserItemKey::File(path));
+            return Some(BrowserItemKey::Entry(path, EntryKind::WaveAudio));
         }
         self.browser_selected_item(cx).filter(|item| {
             matches!(
@@ -175,7 +175,7 @@ impl EditorView {
         }
         let target = self.browser_collection_assignment_target(cx).map(Rc::new);
         let target_path = match target.as_deref() {
-            Some(BrowserItemKey::File(path)) => Some(path),
+            Some(BrowserItemKey::Entry(path, EntryKind::WaveAudio)) => Some(path),
             _ => None,
         };
         let assigned_tags: std::collections::BTreeSet<String> = target_path
@@ -246,7 +246,7 @@ impl EditorView {
                 let col_name = &destination.name;
                 let col_color = item.color;
                 let assigned = match target.as_deref() {
-                    Some(BrowserItemKey::File(path)) => self
+                    Some(BrowserItemKey::Entry(path, EntryKind::WaveAudio)) => self
                         .browser
                         .samples
                         .catalog
@@ -305,7 +305,7 @@ impl EditorView {
                                     return;
                                 }
                                 let outcome = match current {
-                                    Some(BrowserItemKey::File(path)) => {
+                                    Some(BrowserItemKey::Entry(path, EntryKind::WaveAudio)) => {
                                         view.toggle_sample_collection(&path, &destination.name, cx)
                                     }
                                     Some(BrowserItemKey::Device(class, id)) => {

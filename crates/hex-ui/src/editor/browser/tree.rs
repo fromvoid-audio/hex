@@ -50,12 +50,12 @@ impl EditorView {
         };
         let entries = self.browser_visible_entries(cx);
         let index = match selection {
-            BrowserItemKey::File(path) => {
+            BrowserItemKey::Entry(path, kind) => {
                 if let Some(index) = entries.iter().position(|entry| entry.path == path) {
-                    if entries[index].kind != EntryKind::WaveAudio {
+                    if entries[index].kind != kind || kind != EntryKind::WaveAudio {
                         self.browser_selection_audition(None, cx);
                     }
-                    Some(self.browser_file_row_start(cx) + index)
+                    (entries[index].kind == kind).then(|| self.browser_file_row_start(cx) + index)
                 } else {
                     self.browser_selection_audition(None, cx);
                     entries
@@ -92,7 +92,7 @@ impl EditorView {
         self.checkpoint_browser_history(cx);
         self.browser.random_context_sample = None;
         let selection = self.browser_selected_item(cx);
-        let folder = BrowserItemKey::File(path.clone());
+        let folder = BrowserItemKey::Entry(path.clone(), EntryKind::Directory);
         let previous_row = if self.browser.tree.expanded.contains(&path) {
             self.browser.tree.close(&path);
             None

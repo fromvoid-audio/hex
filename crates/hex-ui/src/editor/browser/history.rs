@@ -30,7 +30,7 @@ impl Entry {
     fn bounded(&self) -> bool {
         let path_fits = |path: &PathBuf| path.as_os_str().as_encoded_bytes().len() <= FIELD_BYTES;
         let key_fits = |key: &Option<BrowserItemKey>| match key {
-            Some(BrowserItemKey::File(path)) | Some(BrowserItemKey::Plugin(path, _)) => {
+            Some(BrowserItemKey::Entry(path, _)) | Some(BrowserItemKey::Plugin(path, _)) => {
                 path_fits(path)
             }
             _ => true,
@@ -339,7 +339,7 @@ impl EditorView {
         if rows.files.contains(&index) {
             return files
                 .get(index - rows.files.start)
-                .map(|entry| BrowserItemKey::File(entry.path.clone()));
+                .map(|entry| BrowserItemKey::Entry(entry.path.clone(), entry.kind));
         }
         if rows.devices.contains(&index) {
             return devices
@@ -379,9 +379,9 @@ impl EditorView {
         );
         match key {
             BrowserItemKey::ProjectSample(..) => None,
-            BrowserItemKey::File(path) => files
+            BrowserItemKey::Entry(path, kind) => files
                 .iter()
-                .position(|entry| &entry.path == path)
+                .position(|entry| &entry.path == path && &entry.kind == kind)
                 .map(|i| rows.files.start + i),
             BrowserItemKey::Device(class, id) => devices
                 .iter()

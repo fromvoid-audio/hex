@@ -26,7 +26,7 @@ impl EditorView {
                     || "no item selected".into(),
                     |row| hex_session::service::text::verbatim(&row.name),
                 ),
-            Some(BrowserItemKey::File(path)) => path.file_name().map_or_else(
+            Some(BrowserItemKey::Entry(path, _)) => path.file_name().map_or_else(
                 || "no item selected".into(),
                 |name| hex_session::service::text::verbatim(name.to_string_lossy()),
             ),
