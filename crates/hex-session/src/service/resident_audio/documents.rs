@@ -531,21 +531,8 @@ pub(in crate::service) fn import_file(
             *current = accepted;
             return Ok(prepared);
         }
-        let output_limit = usize::try_from(allowance)
-            .map_err(|_| SessionError::Invalid("resident frame limit exceeds addressable range"))?;
-        if output_limit == 0 {
-            return Err(SessionError::Invalid("resident audio frame limit reached"));
-        }
         let path = absolute_document_path(&path).map_err(SessionError::NativeAudio)?;
-        let decoded = decode.decode(path, Limits::new(IMPORT_FILE_LIMIT, IMPORT_FRAME_LIMIT))?;
-        PreparedImport::at_rate(
-            decoded,
-            session.project().sample_rate(),
-            ResampleLimits {
-                max_source_frames: IMPORT_FRAME_LIMIT,
-                max_output_frames: output_limit,
-            },
-        )?
+        decode.prepare_resident(session, path, allowance)?
     };
     let expected = session.project().clone();
     let mut accepted = None;

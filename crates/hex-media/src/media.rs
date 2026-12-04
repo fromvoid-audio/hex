@@ -120,15 +120,16 @@ pub(crate) fn scan<R: Read + Seek>(
 pub(crate) fn decode(
     bytes: &[u8],
     max_frames: usize,
+    pcm_frames: usize,
     cancel: &AtomicBool,
 ) -> Result<(Audio, u32, usize), ImportError> {
     if bytes.len() < 4 {
         return Err(ImportError::Invalid("truncated RIFF/WAVE header"));
     }
     match &bytes[..4] {
-        b"RIFF" | b"RF64" | b"BW64" => wav::decode(bytes, max_frames, cancel),
-        b"FORM" => aiff::decode(bytes, max_frames, cancel),
-        b"fLaC" => flac::decode(bytes, max_frames, cancel),
+        b"RIFF" | b"RF64" | b"BW64" => wav::decode(bytes, max_frames, pcm_frames, cancel),
+        b"FORM" => aiff::decode(bytes, max_frames, pcm_frames, cancel),
+        b"fLaC" => flac::decode(bytes, max_frames, pcm_frames, cancel),
         _ => Err(ImportError::Invalid("missing RIFF/WAVE header")),
     }
 }
@@ -145,7 +146,9 @@ pub(crate) fn decode_recoverable(
     match &bytes[..4] {
         b"RIFF" | b"RF64" | b"BW64" => wav::decode_recoverable(bytes, max_frames, cancel),
         b"FORM" => aiff::decode_recoverable(bytes, max_frames, cancel),
-        b"fLaC" => flac::decode(bytes, max_frames, cancel).map(|decoded| (decoded, None)),
+        b"fLaC" => {
+            flac::decode(bytes, max_frames, max_frames, cancel).map(|decoded| (decoded, None))
+        }
         _ => Err(ImportError::Invalid("missing RIFF/WAVE header")),
     }
 }

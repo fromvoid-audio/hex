@@ -294,6 +294,50 @@ fn aiff_and_aifc_encodings_stream_recover_and_reject_malformed() {
 }
 
 #[test]
+fn tight_pcm_allowance_preserves_only_valid_recovery_reports() {
+    let running = std::sync::atomic::AtomicBool::new(false);
+    let decode = |bytes: &[u8], hard, allowance| {
+        let path = temp_file("aifc", bytes);
+        crate::decode_audio_file_with_pcm_allowance(
+            &path,
+            Limits::new(bytes.len(), hard),
+            allowance,
+            &running,
+        )
+    };
+    let samples: Vec<_> = [0.25_f32, 0.5]
+        .into_iter()
+        .flat_map(f32::to_be_bytes)
+        .collect();
+    let mut complete = build_aiff(b"AIFC", 1, 48_000, 32, 2, Some(b"fl32"), &samples);
+    assert!(matches!(
+        decode(&complete, 2, 1),
+        Err(ImportError::LimitExceeded("pcm buffer frames"))
+    ));
+    assert_eq!(decode(&complete, 2, 2).unwrap().frames(), 2);
+
+    complete.truncate(complete.len() - 4);
+    assert!(matches!(
+        decode(&complete, 2, 0),
+        Err(ImportError::Truncated(WavTruncation {
+            readable_frames: 1,
+            missing_bytes: 4,
+            partial_frame_bytes: 0
+        }))
+    ));
+    assert!(matches!(
+        decode(&complete, 0, 0),
+        Err(ImportError::LimitExceeded("decoded frames"))
+    ));
+    let offset = complete.len() - 4;
+    complete[offset..].copy_from_slice(&f32::NAN.to_be_bytes());
+    assert!(matches!(
+        decode(&complete, 2, 0),
+        Err(ImportError::Invalid("float samples must be finite"))
+    ));
+}
+
+#[test]
 fn flac_decodes_streams_verifies_pages_and_rejects_corruption() {
     let total_frames = 300_usize;
     let left: Vec<i32> = (0..total_frames)

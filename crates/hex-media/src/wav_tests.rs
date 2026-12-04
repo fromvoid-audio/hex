@@ -599,7 +599,7 @@ fn strict_truncated_decode_preserves_validation_limits_cancellation_and_recovery
         Err(ImportError::LimitExceeded("decoded frames"))
     ));
     assert!(matches!(
-        crate::wav::decode(&truncated_pcm, 16, &AtomicBool::new(true)),
+        crate::wav::decode(&truncated_pcm, 16, 16, &AtomicBool::new(true)),
         Err(ImportError::Cancelled)
     ));
     assert_eq!(

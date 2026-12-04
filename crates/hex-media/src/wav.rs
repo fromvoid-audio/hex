@@ -544,6 +544,7 @@ struct PreparedDecode<'a> {
 pub(super) fn decode(
     bytes: &[u8],
     max_frames: usize,
+    pcm_frames: usize,
     cancel: &AtomicBool,
 ) -> Result<(Audio, u32, usize), ImportError> {
     let prepared = prepare_decode(bytes, max_frames, cancel)?;
@@ -551,6 +552,9 @@ pub(super) fn decode(
         // scan_recoverable already refuses truncated block-compressed (ADPCM) inputs.
         validate_samples(prepared.data, prepared.layout.format, cancel)?;
         return Err(ImportError::Truncated(truncation));
+    }
+    if prepared.frame_count > pcm_frames {
+        return Err(ImportError::LimitExceeded("pcm buffer frames"));
     }
     if prepared.layout.format.samples_per_block != 0 {
         crate::adpcm::decode(

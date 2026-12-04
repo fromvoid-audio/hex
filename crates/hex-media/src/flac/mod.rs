@@ -269,6 +269,7 @@ pub(super) fn scan<R: Read + Seek>(
 pub(super) fn decode(
     bytes: &[u8],
     max_frames: usize,
+    pcm_frames: usize,
     cancel: &AtomicBool,
 ) -> Result<(Audio, u32, usize), ImportError> {
     let mut cursor = Cursor::new(bytes);
@@ -283,6 +284,9 @@ pub(super) fn decode(
         return Err(ImportError::LimitExceeded("decoded frames"));
     }
 
+    if frame_count > pcm_frames {
+        return Err(ImportError::LimitExceeded("pcm buffer frames"));
+    }
     let mut frames = Vec::new();
     frames
         .try_reserve_exact(frame_count)
