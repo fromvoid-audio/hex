@@ -350,6 +350,63 @@ fn project_sample_rows_recheck_a_replaced_snapshot_at_the_same_revision(cx: &mut
 }
 
 #[gpui::test]
+fn project_sample_placement_retires_worker_seek_before_edit_response(cx: &mut TestAppContext) {
+    use std::sync::{Arc, atomic::Ordering::Acquire};
+
+    let mut fixture = crate::editor::worker_ui_fixture::open(cx, vec![]);
+    let path = fixture.editor.read_with(cx, |view, _| {
+        view.test_environment.root().join("seek-source.wav")
+    });
+    std::fs::write(&path, mono_pcm_wav(24)).unwrap();
+    fixture.editor.update(cx, |view, _| {
+        assert!(view.enqueue(Request::Import(path)));
+    });
+    let deadline = crate::test_wait::hang_deadline();
+    loop {
+        fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
+        let ready = fixture.editor.update(cx, |view, cx| {
+            view.tick(cx);
+            let state = view.state.as_ref().unwrap();
+            assert!(view.error.is_none(), "{:?}", view.error);
+            state.project.assets().next().is_some()
+                && view.audio_pub.applied_project_revision == Some(state.revision)
+                && view.worker_requests_pending == 0
+        });
+        if ready {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "import was not applied"
+        );
+        std::thread::yield_now();
+    }
+    let cancelled_before_response = fixture.editor.update(cx, |view, cx| {
+        let state = view.state.as_ref().unwrap();
+        let revision = state.revision;
+        let asset = state.project.assets().next().unwrap().id();
+        view.selected_track = Some(state.project.tracks()[0].id());
+        view.request_history_playback(16);
+        let pending = view
+            .audio_pub
+            .prepared_seek
+            .as_ref()
+            .expect("worker seek admitted");
+        let cancelled = Arc::clone(&pending.worker_cancel);
+        assert!(!cancelled.load(Acquire));
+        view.insert_browser_project_sample(view.project_generation, revision, asset, cx);
+        assert!(view.browser.insertion_flight.is_some(), "{:?}", view.error);
+        assert_eq!(view.state.as_ref().unwrap().revision, revision);
+        cancelled.load(Acquire)
+    });
+    fixture.finish(cx);
+    assert!(
+        cancelled_before_response,
+        "placement left the preceding seek live"
+    );
+}
+
+#[gpui::test]
 fn project_sample_enter_reuses_asset_and_undoes_placement(cx: &mut TestAppContext) {
     let (handle, editor, _directory, path) = fixture(cx);
     let visual = &mut VisualTestContext::from_window(handle, cx);
