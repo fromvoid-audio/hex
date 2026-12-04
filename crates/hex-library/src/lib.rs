@@ -3,7 +3,7 @@
 //! original paths.
 //!
 //! # Dependencies
-//! Filesystem/catalog work runs on control workers. Exclusive file moves use rustix on macOS and Linux.
+//! Filesystem/catalog work runs on control workers. Exclusive moves and nonblocking sample opens use rustix on macOS and Linux.
 //!
 //! # Does not own
 //! Does not decode audio, mutate projects, navigate UI or perform callback work. Catalog records
