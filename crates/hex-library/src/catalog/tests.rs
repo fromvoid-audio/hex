@@ -175,6 +175,60 @@ fn preserves_native_path_bytes_and_skips_symlink_cycles_and_file_aliases() {
 }
 
 #[test]
+fn nested_selected_roots_keep_their_full_scan_depth_in_either_order() {
+    let fixture = Fixture::new();
+    let outer = fixture.0.clone();
+    let wav = fixture.file(&format!("{}deep.wav", "d/".repeat(MAX_SCAN_DEPTH + 3)));
+    let outer_only = scan_samples(std::slice::from_ref(&outer));
+    assert!(outer_only.truncated);
+    assert!(outer_only.catalog.entries().is_empty());
+
+    for depth in [8, MAX_SCAN_DEPTH, MAX_SCAN_DEPTH + 1] {
+        let inner = outer.join("d/".repeat(depth));
+        for roots in [
+            [outer.clone(), inner.clone()],
+            [inner.clone(), outer.clone()],
+        ] {
+            let progress = AtomicUsize::new(0);
+            let scan = scan_samples_with(
+                &roots,
+                ScanControl {
+                    progress: Some(&progress),
+                    ..ScanControl::default()
+                },
+            );
+            assert_eq!(scan.catalog.entries().len(), 1, "{roots:?}");
+            assert_eq!(scan.catalog.entries()[0].path, wav);
+            assert!(!scan.truncated, "{roots:?}");
+            assert_eq!(progress.load(AtomicOrdering::Relaxed), MAX_SCAN_DEPTH + 4);
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn nested_selected_root_keeps_the_first_discovered_alias_spelling() {
+    use std::os::unix::fs::symlink;
+
+    let fixture = Fixture::new();
+    let wav = fixture.file("parent/child/Kick.WAV");
+    let parent = fixture.0.join("parent");
+    let alias = fixture.0.join("chosen");
+    symlink(parent.join("child"), &alias).unwrap();
+    for (roots, expected) in [
+        ([parent.clone(), alias.clone()], wav),
+        ([alias.clone(), parent], alias.join("Kick.WAV")),
+    ] {
+        let scan = scan_samples(&roots);
+        assert!(scan.errors.is_empty());
+        assert!(!scan.truncated);
+        assert_eq!(scan.fingerprinted, 1);
+        assert_eq!(scan.catalog.entries().len(), 1);
+        assert_eq!(scan.catalog.entries()[0].path, expected);
+    }
+}
+
+#[test]
 fn bounded_depth_and_roots_are_visible_and_cache_excludes_removed_roots() {
     let fixture = Fixture::new();
     let nested = format!("{}sample.wav", "d/".repeat(MAX_SCAN_DEPTH + 1));
