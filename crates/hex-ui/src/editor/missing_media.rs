@@ -671,21 +671,6 @@ impl EditorView {
             .flex_col();
         for (index, row) in panel.rows.iter().enumerate() {
             let media = &row.media;
-            let mut uses = media
-                .usages
-                .iter()
-                .map(|usage| usage.describe())
-                .collect::<Vec<_>>()
-                .join(", ");
-            if media.usage_count > media.usages.len() {
-                uses.push_str(&format!(" +{}", media.usage_count - media.usages.len()));
-            }
-            if media.usage_count == 0 {
-                uses = "unused".into();
-            }
-            if media.device_original {
-                uses.push_str(" · device original");
-            }
             let (status, detail) = match &row.resolution {
                 Resolution::Missing => ("missing", None),
                 Resolution::Found(path, CandidateFit::Unverified(_)) => (
@@ -745,7 +730,7 @@ impl EditorView {
                         .text_xs()
                         .text_color(muted)
                         .truncate()
-                        .child(theme::text(format!("used in {uses}"))),
+                        .child(usage_label(media)),
                 );
             if let Some(detail) = detail {
                 entry = entry.child(
@@ -931,6 +916,28 @@ impl EditorView {
                 ),
         )
     }
+}
+
+fn usage_label(media: &MissingMedia) -> gpui::SharedString {
+    let mut uses = media
+        .usages
+        .iter()
+        .map(|usage| usage.describe())
+        .collect::<Vec<_>>()
+        .join(", ");
+    if media.usage_count > media.usages.len() {
+        uses.push_str(&format!(" +{}", media.usage_count - media.usages.len()));
+    }
+    if media.usage_count == 0 {
+        uses = "unused".into();
+    }
+    if media.device_original {
+        uses.push_str(" · device original");
+    }
+    theme::text(format!(
+        "used in {}",
+        hex_session::service::text::verbatim(uses)
+    ))
 }
 
 fn open_request(
