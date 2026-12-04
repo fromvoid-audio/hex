@@ -117,10 +117,9 @@ impl EditorView {
             if generation != self.project_generation || revision != state.revision {
                 return Err("sample insertion canceled · project changed".into());
             }
-            state
-                .project
-                .existing_import_frames(asset)
-                .map_err(|_| "sample insertion refused · source is unavailable")?;
+            if !self.browser_project_sample_importable(state, asset) {
+                return Err("sample insertion refused · source is unavailable".into());
+            }
             self.admit_browser_insertion(PendingBrowserInsertionSource::ProjectSample(asset), cx)
         })();
         if let Err(error) = result {
@@ -203,7 +202,7 @@ impl EditorView {
                 }
             }
             PendingBrowserInsertionSource::ProjectSample(asset) => {
-                if state.project.existing_import_frames(asset).is_err() {
+                if !self.browser_project_sample_importable(state, asset) {
                     self.error = Some("sample insertion refused · source is unavailable".into());
                     return;
                 }

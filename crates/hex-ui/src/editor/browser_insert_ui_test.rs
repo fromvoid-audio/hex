@@ -307,6 +307,13 @@ fn project_sample_history_resolves_asset_identity_after_rows_move(cx: &mut TestA
             view.browser.selected_index = selected;
             assert_eq!(view.browser_history_index(&first, cx), Some(0));
             assert_eq!(view.browser_history_index(&second, cx), Some(1));
+            let state = view.state.as_ref().unwrap();
+            for key in [&first, &second] {
+                let BrowserItemKey::ProjectSample(_, _, asset) = key else {
+                    panic!("expected project sample")
+                };
+                assert!(view.browser_project_sample_importable(state, *asset));
+            }
         }
         view.browser.selected_index = 0;
         view.browser
@@ -341,6 +348,8 @@ fn project_sample_rows_recheck_a_replaced_snapshot_at_the_same_revision(cx: &mut
         let initial = view.state.clone().unwrap();
         assert_eq!(initial.revision, replacement.revision);
         assert!(replacement.project.asset_offline(id));
+        assert!(view.browser_project_sample_importable(&initial, id));
+        assert!(!view.browser_project_sample_importable(&replacement, id));
         view.state = Some(replacement);
         assert!(view.browser_item_at(0, cx).is_none());
         assert_eq!(view.browser_history_index(&selected, cx), None);

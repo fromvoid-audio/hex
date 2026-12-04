@@ -78,7 +78,7 @@ impl EditorView {
                 && state.revision == drag.revision
                 && drag.project_asset.is_none_or(|asset| {
                     self.browser.section == crate::editor::browser::BrowserSection::ProjectSamples
-                        && state.project.existing_import_frames(asset).is_ok()
+                        && self.browser_project_sample_importable(state, asset)
                 })
                 && state.project.sample_rate() == drag.sample_rate
                 && viewport.start == drag.viewport().start
