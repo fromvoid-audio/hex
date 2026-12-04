@@ -5,7 +5,8 @@
 use super::*;
 use sha2::{Digest, Sha256};
 use std::fs::{self, OpenOptions};
-use std::os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt};
+use std::io::{Read, Write};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 const CAP: u64 = 16 * GIB;
@@ -124,7 +125,7 @@ impl PlaybackCache {
         let copy = regular(&path).ok()?;
         let Some(slot) = SnapshotDescriptor::claim(fd_limit) else {
             let mut writer = PlaybackWriter::new(key)?;
-            let target = writer.cache.segment.file.lock().ok()?.try_clone().ok()?;
+            let target = &writer.cache.segment.file;
             let mut bytes = vec![0; size.min(COPY_BLOCK_BYTES) as usize];
             let mut cursor = 0;
             while cursor < size {
@@ -144,7 +145,7 @@ impl PlaybackCache {
         reserve_bytes(size)?;
         Some(Self {
             segment: Arc::new(Segment {
-                file: Mutex::new(copy),
+                file: copy,
                 _snapshot: Some(slot),
                 reserved: AtomicU64::new(size),
             }),
@@ -252,12 +253,7 @@ impl PlaybackCache {
             .map_err(|e| e.error)?;
         let mut stage = io::BufWriter::new(stage);
         let result = (|| {
-            let original = self
-                .segment
-                .file
-                .lock()
-                .map_err(|_| io::ErrorKind::Other)?
-                .try_clone()?;
+            let original = &self.segment.file;
             let mut cursor = 0u64;
             let mut bytes = vec![0; size.min(COPY_BLOCK_BYTES) as usize];
             while cursor < size {
