@@ -593,6 +593,7 @@ impl EditorView {
                 | Request::CompareDevice { .. }
                 | Request::LoadDevicePreset { .. }
                 | Request::SetDeviceParameter { .. }
+                | Request::InsertProjectSample { .. }
                 | Request::Import(_)
                 | Request::LoadFirstSampler { .. }
                 | Request::ImportAudioBatch { .. }
