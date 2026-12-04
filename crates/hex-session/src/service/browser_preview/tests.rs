@@ -323,7 +323,11 @@ fn a_waiting_job_reuses_the_decode_only_if_the_file_still_matches() {
         };
         recv.recv_timeout(Duration::from_secs(1)).unwrap();
         // Complete the simulated in-flight decode the way `source` does.
-        let (audio, identity) = decode_preview_source(&path, 48_000, &RUNNING).unwrap();
+        let (PreviewPcm::Decoded(audio), identity) =
+            decode_preview_source(&path, 48_000, &RUNNING).unwrap()
+        else {
+            panic!("short sample must decode")
+        };
         if changed {
             fs::write(&path, wav_mono(&[200; 96])).unwrap();
         }

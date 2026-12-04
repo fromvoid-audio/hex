@@ -41,18 +41,7 @@ fn decode_polled(
     frame_count: usize,
     mut poll: impl FnMut() -> Result<(), ImportError>,
 ) -> Result<(Audio, u32, usize), ImportError> {
-    let window_bytes = format
-        .block_align
-        .saturating_mul(blocks_per_cancel_check(format.samples_per_block));
-    let windows = data.chunks(window_bytes.max(1));
-    // The container has validated the block layout. Check every channel header
-    // in the immutable payload before reserving stereo PCM or decoding samples.
-    for window in windows.clone() {
-        poll()?;
-        for block in window.chunks_exact(format.block_align) {
-            validate_header(block, format)?;
-        }
-    }
+    validate_headers(data, format, &mut poll)?;
     poll()?;
     let mut frames = Vec::new();
     frames
@@ -63,7 +52,7 @@ fn decode_polled(
         .try_reserve_exact(format.samples_per_block)
         .map_err(|_| ImportError::AllocationFailed)?;
     block_frames.resize(format.samples_per_block, [0.0; 2]);
-    for window in windows {
+    for window in block_windows(data, format) {
         poll()?;
         for block in window.chunks_exact(format.block_align) {
             if format.encoding == 17 {
@@ -81,6 +70,29 @@ fn decode_polled(
     let audio = Audio::new(format.sample_rate, frames)
         .map_err(|_| ImportError::Invalid("invalid decoded adpcm audio"))?;
     Ok((audio, format.sample_rate, frame_count))
+}
+
+fn block_windows(data: &[u8], format: Format) -> std::slice::Chunks<'_, u8> {
+    let bytes = format
+        .block_align
+        .saturating_mul(blocks_per_cancel_check(format.samples_per_block));
+    data.chunks(bytes.max(1))
+}
+
+/// After container validation, these are the only fallible encoded fields.
+/// Native samples produced by either integer decoder are finite by construction.
+pub(super) fn validate_headers(
+    data: &[u8],
+    format: Format,
+    mut poll: impl FnMut() -> Result<(), ImportError>,
+) -> Result<(), ImportError> {
+    for window in block_windows(data, format) {
+        poll()?;
+        for block in window.chunks_exact(format.block_align) {
+            validate_header(block, format)?;
+        }
+    }
+    Ok(())
 }
 
 fn validate_header(block: &[u8], format: Format) -> Result<(), ImportError> {
