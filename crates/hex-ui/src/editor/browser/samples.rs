@@ -286,11 +286,12 @@ impl EditorView {
         catalog: SampleCatalog,
         cx: &mut Context<Self>,
     ) -> bool {
-        let remap = !self.browser_place_unavailable()
-            && matches!(
-                self.browser.section,
-                BrowserSection::All | BrowserSection::Samples | BrowserSection::Place(_)
-            );
+        let remap = match self.browser.section {
+            BrowserSection::All | BrowserSection::Samples => true,
+            BrowserSection::Place(_) => !self.browser_place_unavailable(),
+            BrowserSection::Collection(_) => self.browser.results_focused,
+            _ => false,
+        };
         let selection = remap.then(|| self.browser_selected_item(cx)).flatten();
         let changed = self.browser.samples.replace(catalog);
         if changed && remap {

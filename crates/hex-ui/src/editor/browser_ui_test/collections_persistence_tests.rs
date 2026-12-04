@@ -1004,3 +1004,63 @@ fn collection_rename_enter_follows_its_original_collection_and_refuses_replaceme
         });
     }
 }
+
+#[gpui::test]
+fn enter_inserts_the_selected_collection_file_after_rescanning(cx: &mut TestAppContext) {
+    use hex_library::catalog::{ScanControl, scan_samples_with};
+    cx.update(crate::editor::bind_editor_keys);
+    let (handle, editor, track, directory, path) = browser_drag_fixture(cx);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+    let roots = std::slice::from_ref(&directory.0);
+    let earlier = directory.0.join("earlier.wav");
+    let mut initial = scan_samples(roots).catalog;
+    for member in [&path, &earlier] {
+        initial.add_to_collection("favorites", member).unwrap();
+    }
+    editor.update(&mut visual, |view, cx| {
+        view.selected_track = Some(track);
+        view.browser.auto_audition = false;
+        view.select_browser_source(BrowserSection::Collection(0), cx);
+        view.apply_sample_catalog(initial, cx);
+        cx.notify();
+    });
+    visual.run_until_parked();
+    let row = visual.debug_bounds("browser-entry-0").unwrap();
+    visual.simulate_click(row.center(), Modifiers::default());
+    assert_eq!(
+        editor.read_with(&visual, |v, cx| v.browser_selected_sample(cx)),
+        Some(path.clone())
+    );
+    let refresh = |visual: &mut VisualTestContext| {
+        editor.update(visual, |view, cx| {
+            let refreshed = scan_samples_with(
+                roots,
+                ScanControl {
+                    previous: Some(&view.browser.samples.catalog),
+                    ..ScanControl::default()
+                },
+            );
+            assert!(view.apply_sample_catalog(refreshed.catalog, cx));
+            cx.notify();
+        });
+        visual.run_until_parked();
+    };
+    std::fs::copy(&path, &earlier).unwrap();
+    refresh(&mut visual);
+    visual.simulate_keystrokes("enter");
+    editor.read_with(&visual, |view, _| {
+        assert!(
+            matches!(view.test_probes.last_enqueued_import_to_track.as_ref(),
+            Some((source, target, _, _)) if source == &path && *target == track),
+            "unexpected sample import: {:?}",
+            view.test_probes.last_enqueued_import_to_track
+        );
+    });
+    std::fs::remove_file(&path).unwrap();
+    refresh(&mut visual);
+    editor.read_with(&visual, |view, cx| {
+        assert_eq!(view.browser_selected_item(cx), None);
+        assert!(!view.browser.results_focused);
+    });
+}
