@@ -514,6 +514,14 @@ impl Project {
         &self,
         skip_sidechain: Option<crate::DeviceId>,
     ) -> Result<BTreeSet<(RoutingOwner, RoutingOwner)>, Invalid> {
+        self.playable_audio_edges_skipping(skip_sidechain, None)
+    }
+
+    pub(crate) fn playable_audio_edges_skipping(
+        &self,
+        skip_sidechain: Option<crate::DeviceId>,
+        skip_output_route: Option<(crate::DeviceId, u16)>,
+    ) -> Result<BTreeSet<(RoutingOwner, RoutingOwner)>, Invalid> {
         let mut audio = BTreeSet::new();
         // Each track owns at most one effective dry output edge (group, Main,
         // explicit Track, explicit Return, or SendsOnly). Include all of them
@@ -595,7 +603,11 @@ impl Project {
                 self.sidechain_destination(route.device)?,
             ));
         }
-        for route in &self.device_output_routes {
+        for route in self
+            .device_output_routes
+            .iter()
+            .filter(|route| Some((route.device, route.bus_index)) != skip_output_route)
+        {
             let source = self.device_output_source_owner(route.device)?;
             let target = route.destination.into_routing_owner();
             if target == source {

@@ -128,6 +128,7 @@ pub(in crate::editor) struct DevicePanelState {
     pub(super) compressor_displays: HashMap<DeviceId, compressor_panel::display::DisplayState>,
     pub(super) filter_previews: HashMap<DeviceId, filter_panel::Preview>,
     pub(in crate::editor) compressor_sidechains: compressor_panel::sidechain::Controls,
+    pub(in crate::editor) device_output_routes: super::output_routing::Controls,
     pub(super) auto_pan_previews: HashMap<DeviceId, auto_pan_panel::PreviewCache>,
     pub(super) shifter_previews: HashMap<DeviceId, shifter_panel::PreviewCache>,
     pub(super) reverb_previews: HashMap<DeviceId, reverb_panel::PreviewCache>,
