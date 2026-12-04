@@ -128,18 +128,21 @@ fn collections_membership_filtering_crud_and_missing_media_round_trip(cx: &mut T
     visual.simulate_click(toggle_btn.center(), Modifiers::default());
     visual.run_until_parked();
 
-    for disable in [false, true] {
+    enum Change {
+        Rename,
+        Disable,
+        Reorder,
+    }
+    for change in [Change::Rename, Change::Disable, Change::Reorder] {
         let checkbox = visual
             .debug_bounds("browser-collection-assign-0")
             .unwrap()
             .center();
         visual.update(|window, cx| {
-            editor.update(cx, |view, cx| {
-                if disable {
-                    assert!(view.set_browser_collection_enabled(0, false, cx));
-                } else {
-                    view.rename_browser_collection(0, "renamed", cx).unwrap();
-                }
+            editor.update(cx, |view, cx| match change {
+                Change::Rename => view.rename_browser_collection(0, "renamed", cx).unwrap(),
+                Change::Disable => assert!(view.set_browser_collection_enabled(0, false, cx)),
+                Change::Reorder => assert!(view.reorder_browser_collection(0, 1, cx)),
             });
             // Deliver the press to the still-painted checkbox.
             window.dispatch_input(
@@ -164,10 +167,10 @@ fn collections_membership_filtering_crud_and_missing_media_round_trip(cx: &mut T
                 "a retired checkbox created a collection in the catalog"
             );
             assert_eq!(view.collection_item_counts(0), (0, 0));
-            if disable {
-                assert!(view.set_browser_collection_enabled(0, true, cx));
-            } else {
-                view.rename_browser_collection(0, "favorites", cx).unwrap();
+            match change {
+                Change::Rename => view.rename_browser_collection(0, "favorites", cx).unwrap(),
+                Change::Disable => assert!(view.set_browser_collection_enabled(0, true, cx)),
+                Change::Reorder => assert!(view.reorder_browser_collection(1, 0, cx)),
             }
             cx.notify();
         });
