@@ -20,6 +20,21 @@ pub struct WaveformDetailIdentity {
     pub playback_frames: u64,
 }
 
+/// The verified reader and PCM availability for one detail read. A failed
+/// read can be remembered without retaining the manifest, audio or file handle.
+#[derive(Debug)]
+pub struct WaveformDetailBinding {
+    facts: std::sync::Weak<VerifiedAudioFileFacts>,
+    prepared: bool,
+}
+
+impl WaveformDetailBinding {
+    pub fn matches(&self, file: &VerifiedAudioFile) -> bool {
+        self.facts.as_ptr() == Arc::as_ptr(&file.facts)
+            && self.prepared == file.playback_cache.is_some()
+    }
+}
+
 impl VerifiedAudioFile {
     /// Content-addressed identity of this verified source's project-rate audio.
     pub fn waveform_detail_identity(&self) -> WaveformDetailIdentity {
@@ -28,6 +43,14 @@ impl VerifiedAudioFile {
             project_rate: self.project_rate(),
             conversion: self.conversion_version(),
             playback_frames: self.playback_frames(),
+        }
+    }
+
+    /// Identify this reader for failure caching. Successful PCM remains shareable by content.
+    pub fn waveform_detail_binding(&self) -> WaveformDetailBinding {
+        WaveformDetailBinding {
+            facts: Arc::downgrade(&self.facts),
+            prepared: self.playback_cache.is_some(),
         }
     }
 
@@ -271,10 +294,13 @@ mod tests {
             .expect("detail window must retain exact PCM");
         assert_eq!(samples, &expected[10_000..14_500]);
 
+        let original_binding = file.waveform_detail_binding();
+        assert!(original_binding.matches(&file.clone()));
         // Playback-cache fast path matches bit-for-bit.
         file.prepare_waveform_with_progress(true, || false, |_, _| {})
             .unwrap();
         assert!(file.playback_cache().is_some());
+        assert!(!original_binding.matches(&file));
         std::fs::remove_file(path).unwrap();
         let cached = file
             .read_waveform_detail_window(10_000, 14_500, || false)
@@ -309,6 +335,10 @@ mod tests {
             file.read_waveform_detail_window(10_000, 14_500, || true)
                 .is_err()
         );
+        let cached_binding = file.waveform_detail_binding();
+        assert!(cached_binding.matches(&file));
+        drop(file);
+        assert!(cached_binding.facts.upgrade().is_none());
     }
 
     #[test]

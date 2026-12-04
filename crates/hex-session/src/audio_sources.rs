@@ -11,7 +11,9 @@
 mod analysis;
 mod detail_window;
 mod file_waveform;
-pub use detail_window::{MAX_WAVEFORM_DETAIL_WINDOW_FRAMES, WaveformDetailIdentity};
+pub use detail_window::{
+    MAX_WAVEFORM_DETAIL_WINDOW_FRAMES, WaveformDetailBinding, WaveformDetailIdentity,
+};
 #[cfg(test)]
 pub(crate) mod granular_tests;
 pub(crate) mod group_windows;
