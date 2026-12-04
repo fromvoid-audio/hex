@@ -107,3 +107,276 @@ fn resident_sink_opens_and_publishes_audible_retained_receiver() {
             .any(|(_, peak)| *peak > 0.0)
     );
 }
+
+struct StreamedOpenSink {
+    inner: OfflineSink,
+    reservation: SourcePlanReservation,
+}
+
+impl WorkerAudioSink for StreamedOpenSink {
+    fn resident_publication_enabled(&self) -> bool {
+        true
+    }
+    fn resident_admission(&self) -> [DeviceResourceAdmission<'_>; 3] {
+        self.inner.resident_admission()
+    }
+    fn native_sampler_hold(&self) -> NativeSamplerReservationHold {
+        self.inner.native_sampler_hold()
+    }
+    fn ordinary_source_reservation(&self) -> Option<SourcePlanReservation> {
+        Some(self.reservation)
+    }
+    fn initialize(&mut self, shutdown: &AtomicBool) -> Result<u32, String> {
+        self.inner.initialize(shutdown)
+    }
+    fn canonical_changed(&mut self, source: Arc<CanonicalAudioSourceSnapshot>) {
+        self.inner.canonical_changed(source);
+    }
+    fn poll(&mut self) {
+        self.inner.poll();
+    }
+    fn close(&mut self) {
+        self.inner.close();
+    }
+    fn prepare_resident_file_metadata(
+        &mut self,
+        input: crate::service::audio_sink::ResidentFileInput<'_>,
+    ) -> Result<Option<crate::service::audio_sink::ResidentFileMetadata>, String> {
+        if input.files.is_empty() {
+            return Ok(None);
+        }
+        let mut sources = std::collections::BTreeMap::new();
+        for (id, file) in input.files {
+            sources.insert(
+                *id,
+                Arc::new(
+                    file.source_metadata(*id, input.semantic_source_epoch)
+                        .map_err(|e| e.to_string())?,
+                ),
+            );
+        }
+        crate::service::audio_sink::ResidentFileMetadata::new(input.semantic_source_epoch, sources)
+            .map(Some)
+    }
+    fn publish_resident_transition(
+        &mut self,
+        playback: Playback,
+        resources: Option<&hex_engine::native_device_resources::PreparedDeviceResources>,
+        observation: Arc<hex_engine::PreparedPlaybackObservation>,
+        metadata: ResidentPublicationMetadata,
+        policy: ResidentPublicationPolicy,
+        limit: usize,
+        admit: &mut dyn FnMut(&[DeviceResourceAdmission<'_>]) -> Result<(), String>,
+        _inputs: crate::service::audio_sink::ResidentPublicationInputs<'_>,
+    ) -> Result<ResidentPublicationAcceptance, ResidentPublicationRefusal> {
+        self.inner.publish_resident(
+            playback,
+            resources,
+            observation,
+            metadata,
+            policy,
+            limit,
+            admit,
+        )
+    }
+}
+
+fn streamed_open_service(max_resident_frames: u64) -> Service {
+    let retained = hex_engine::MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES * 4;
+    let reservation = SourcePlanReservation {
+        reader: hex_media::VerifiedWavReaderLimits::new(
+            hex_media::WavReaderLimits::new(
+                crate::MAX_STREAMED_FILE_BYTES,
+                crate::MAX_STREAMED_SOURCE_FRAMES,
+                4_096,
+                4_096,
+            ),
+            1024 * 1024,
+        ),
+        max_retained_sources: 32,
+        max_path_bytes: 1024 * 1024,
+        max_manifest_bytes: 4 * 1024 * 1024,
+    }
+    .validate()
+    .unwrap();
+    Service::with_audio_sink_and_native_reservation(
+        16,
+        max_resident_frames,
+        None,
+        Box::new(StreamedOpenSink {
+            inner: OfflineSink {
+                observed: Arc::new(Observed::default()),
+                pending: None,
+            },
+            reservation,
+        }),
+        crate::ResidentNativeReservation {
+            storage: hex_engine::AudioStorageLedgerReservation {
+                data_rows: 1024,
+                handle_rows: 128,
+                root_rows: 128,
+                max_retained_bytes: retained,
+                max_construction_peak_bytes: retained
+                    + hex_engine::MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES,
+            },
+            max_scan_frames: 8_000_000,
+        },
+    )
+    .unwrap()
+}
+
+fn write_pcm16_wav(path: &std::path::Path, rate: u32, frames: usize) {
+    let data = u32::try_from(frames * 4).unwrap();
+    let mut bytes = Vec::with_capacity(44 + data as usize);
+    bytes.extend_from_slice(b"RIFF");
+    bytes.extend_from_slice(&(36 + data).to_le_bytes());
+    bytes.extend_from_slice(b"WAVEfmt ");
+    bytes.extend_from_slice(&16_u32.to_le_bytes());
+    bytes.extend_from_slice(&1_u16.to_le_bytes());
+    bytes.extend_from_slice(&2_u16.to_le_bytes());
+    bytes.extend_from_slice(&rate.to_le_bytes());
+    bytes.extend_from_slice(&(rate * 4).to_le_bytes());
+    bytes.extend_from_slice(&4_u16.to_le_bytes());
+    bytes.extend_from_slice(&16_u16.to_le_bytes());
+    bytes.extend_from_slice(b"data");
+    bytes.extend_from_slice(&data.to_le_bytes());
+    for i in 0..frames {
+        let sample = ((i as i32 * 97) % 16_384) as i16;
+        bytes.extend_from_slice(&sample.to_le_bytes());
+        bytes.extend_from_slice(&sample.to_le_bytes());
+    }
+    std::fs::write(path, bytes).unwrap();
+}
+
+#[test]
+fn opening_another_project_with_resampled_predecessor_spills_instead_of_frame_limit() {
+    let files = sampler_export::tests::Files::new(false);
+    let dir = files.source().parent().unwrap();
+    // 44.1 kHz -> 48 kHz keeps both 441 source frames and 480 playback frames
+    // (921 total resident frames). Only the 480 playback frames appear in the
+    // active snapshot's kept phase; the 441 source frames appear in peak/construction.
+    let resampled_a = dir.join("track_a_44k.wav");
+    write_pcm16_wav(&resampled_a, 44_100, 441);
+    let plain_b = dir.join("track_b_48k.wav");
+    write_pcm16_wav(&plain_b, 48_000, 600);
+
+    // Save Project B (600 plain 48 kHz frames) cleanly on a separate session.
+    let project_b_path = dir.join("project_b.hex");
+    {
+        let mut s = Session::new(48_000, 8, 10_000).unwrap();
+        let decoded = hex_media::decode_wav_file(
+            &plain_b,
+            hex_media::Limits::new(IMPORT_FILE_LIMIT, IMPORT_FRAME_LIMIT),
+        )
+        .unwrap();
+        let prepared = PreparedImport::at_rate(
+            decoded,
+            48_000,
+            hex_media::ResampleLimits {
+                max_source_frames: IMPORT_FRAME_LIMIT,
+                max_output_frames: IMPORT_FRAME_LIMIT,
+            },
+        )
+        .unwrap();
+        s.import(prepared).unwrap();
+        hex_storage::save_new(&project_b_path, s.project()).unwrap();
+    }
+
+    // Cap at 1_200 frames: Project A uses 921 resident frames (441 source + 480 playback).
+    // Without construction_frames in replacement_frame_allowance, 1_200 - 480 = 720 >= 600
+    // would decode Project B resident and fail with "resident audio frame limit reached"
+    // at 921 + 600 = 1_521 > 1_200.
+    let service = streamed_open_service(1_200);
+    let _ = sampler_export::tests::event(&service);
+    service.submit(Request::Import(resampled_a)).unwrap();
+    let imported = sampler_export::tests::event(&service);
+    assert!(imported.error.is_none(), "{:?}", imported.error);
+
+    service.submit(Request::Open(project_b_path)).unwrap();
+    let opened = sampler_export::tests::event(&service);
+    assert!(
+        opened.error.is_none(),
+        "opening another project must spill plain media instead of failing: {:?}",
+        opened.error
+    );
+    assert!(opened.project_replaced);
+    assert_eq!(opened.state.project.tracks().len(), 1);
+}
+
+#[test]
+fn opening_another_project_with_transformed_and_plain_clips_spills_plain_assets() {
+    let files = sampler_export::tests::Files::new(false);
+    let dir = files.source().parent().unwrap();
+    let wav_a = dir.join("predecessor_48k.wav");
+    write_pcm16_wav(&wav_a, 48_000, 600);
+    let wav_b_plain = dir.join("b_plain_48k.wav");
+    write_pcm16_wav(&wav_b_plain, 48_000, 400);
+    let wav_b_rev = dir.join("b_rev_48k.wav");
+    write_pcm16_wav(&wav_b_rev, 48_000, 300);
+
+    // Build Project B: one plain 400-frame clip + one reversed 300-frame clip
+    // (the reversed clip allocates an additional 300-frame derived buffer on compile).
+    let project_b_path = dir.join("project_b_mixed.hex");
+    {
+        let mut s = Session::new(48_000, 8, 10_000).unwrap();
+        for wav in [&wav_b_plain, &wav_b_rev] {
+            let decoded = hex_media::decode_wav_file(
+                wav,
+                hex_media::Limits::new(IMPORT_FILE_LIMIT, IMPORT_FRAME_LIMIT),
+            )
+            .unwrap();
+            let prepared = PreparedImport::at_rate(
+                decoded,
+                48_000,
+                hex_media::ResampleLimits {
+                    max_source_frames: IMPORT_FRAME_LIMIT,
+                    max_output_frames: IMPORT_FRAME_LIMIT,
+                },
+            )
+            .unwrap();
+            s.import(prepared).unwrap();
+        }
+        let warp_clip = s.project().tracks()[1].clips()[0].id();
+        let warp = hex_project::default_audio_warp(
+            s.project().clip(warp_clip).unwrap(),
+            s.project().tempo_map(),
+            hex_project::WarpMode::Beats {
+                preserve: hex_project::BeatsPreserve::Transients,
+                tail: hex_project::BeatsTail::Forward,
+                decay: 100,
+            },
+        )
+        .unwrap();
+        s.command(Command::SetAudioClipWarp {
+            clip: warp_clip,
+            settings: Some(warp),
+        })
+        .unwrap();
+        s.command(Command::SetAudioClipPitch {
+            clip: warp_clip,
+            cents: 200,
+        })
+        .unwrap();
+        hex_storage::save_new(&project_b_path, s.project()).unwrap();
+    }
+
+    // Cap at 1_400 frames: Project A holds 600 frames.
+    // Raw assets of Project B are 400 + 300 = 700 (600 + 700 = 1_300 <= 1_400),
+    // but compiling the Beats-warped pitched clip adds 300 derived frames (1_600 > 1_400).
+    // Spilling the plain 400-frame asset leaves 600 + 300 + 300 = 1_200 <= 1_400.
+    let service = streamed_open_service(1_400);
+    let _ = sampler_export::tests::event(&service);
+    service.submit(Request::Import(wav_a)).unwrap();
+    let imported = sampler_export::tests::event(&service);
+    assert!(imported.error.is_none(), "{:?}", imported.error);
+
+    service.submit(Request::Open(project_b_path)).unwrap();
+    let opened = sampler_export::tests::event(&service);
+    assert!(
+        opened.error.is_none(),
+        "opening mixed project must spill plain assets for transform headroom: {:?}",
+        opened.error
+    );
+    assert!(opened.project_replaced);
+    assert_eq!(opened.state.project.tracks().len(), 2);
+}

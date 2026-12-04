@@ -145,7 +145,9 @@ impl AudioPolicy {
                 hex_media::WavReaderLimits::new(
                     hex_session::MAX_STREAMED_FILE_BYTES,
                     hex_session::MAX_STREAMED_SOURCE_FRAMES,
-                    32,
+                    // Match hex-media's resident header ceiling so valid files with
+                    // many metadata chunks stream instead of falling back to resident PCM.
+                    4_096,
                     // Output pages are not source windows: downsampling also
                     // needs the resampler halo. The worker already reserves
                     // and accounts this bounded source scratch before decode.
@@ -491,6 +493,39 @@ mod tests {
             hex_session::MAX_STREAMED_FILE_BYTES
         );
         assert_eq!(MAX_SOURCE_FRAMES, 8_000_000);
+        assert!(reservation.reader.reader.max_header_count >= 4_096);
+    }
+
+    #[test]
+    fn source_reservation_streams_wav_with_many_metadata_chunks() {
+        let dir =
+            std::env::temp_dir().join(format!("hex-audio-policy-chunks-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("many-chunks.wav");
+        let mut body = Vec::from(*b"WAVEfmt ");
+        body.extend_from_slice(&16_u32.to_le_bytes());
+        body.extend_from_slice(&1_u16.to_le_bytes());
+        body.extend_from_slice(&2_u16.to_le_bytes());
+        body.extend_from_slice(&48_000_u32.to_le_bytes());
+        body.extend_from_slice(&(48_000_u32 * 4).to_le_bytes());
+        body.extend_from_slice(&4_u16.to_le_bytes());
+        body.extend_from_slice(&16_u16.to_le_bytes());
+        for _ in 0..40 {
+            body.extend_from_slice(b"JUNK");
+            body.extend_from_slice(&2_u32.to_le_bytes());
+            body.extend_from_slice(&[0_u8; 2]);
+        }
+        body.extend_from_slice(b"data");
+        body.extend_from_slice(&16_u32.to_le_bytes());
+        body.extend_from_slice(&[0_u8; 16]);
+        let mut bytes = Vec::from(*b"RIFF");
+        bytes.extend_from_slice(&(body.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(&body);
+        std::fs::write(&path, bytes).unwrap();
+        let limits = AudioPolicy::source_reservation().reader.reader;
+        let reader = hex_media::WavFrameReader::open(&path, limits).unwrap();
+        assert_eq!(reader.source_frames(), 4);
+        let _ = std::fs::remove_dir_all(&dir);
     }
     #[test]
     fn ordinary_program_allowance_covers_all_immutable_roles_without_widening_closed_publication() {
