@@ -405,23 +405,57 @@ fn drag_dropping_samples_and_devices_onto_collection_adds_displays_and_persists(
 
     let entry_selector: &'static str =
         Box::leak(format!("browser-entry-{kick_index}").into_boxed_str());
-    let sample_row = visual
-        .debug_bounds(entry_selector)
-        .expect("rendered sample row");
-    let fav_row = visual
-        .debug_bounds("browser-collection-0")
-        .expect("favorites collection row");
-    let start = sample_row.center();
-    let target = fav_row.center();
-    visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
-    visual.simulate_mouse_move(
-        start + gpui::point(px(12.0), px(0.0)),
-        Some(MouseButton::Left),
-        Modifiers::default(),
-    );
-    visual.simulate_mouse_move(target, Some(MouseButton::Left), Modifiers::default());
-    visual.simulate_mouse_up(target, MouseButton::Left, Modifiers::default());
+    let drop_on_first = |visual: &mut VisualTestContext, selector: &'static str, reorder: bool| {
+        let start = visual
+            .debug_bounds(selector)
+            .expect("rendered browser row")
+            .center();
+        let target = visual
+            .debug_bounds("browser-collection-0")
+            .unwrap()
+            .center();
+        visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_move(
+            start + gpui::point(px(12.0), px(0.0)),
+            Some(MouseButton::Left),
+            Modifiers::default(),
+        );
+        visual.simulate_mouse_move(target, Some(MouseButton::Left), Modifiers::default());
+        if reorder {
+            visual.update(|window, cx| {
+                editor.update(cx, |view, cx| {
+                    assert!(view.reorder_browser_collection(0, 1, cx))
+                });
+                window.dispatch_input(
+                    gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                        position: target,
+                        button: MouseButton::Left,
+                        modifiers: Modifiers::default(),
+                        click_count: 1,
+                    }),
+                    cx,
+                );
+            });
+        } else {
+            visual.simulate_mouse_up(target, MouseButton::Left, Modifiers::default());
+        }
+        visual.run_until_parked();
+    };
+    drop_on_first(&mut visual, entry_selector, true);
+    editor.update(&mut visual, |view, cx| {
+        assert_eq!(view.browser.layout.collection_name(0), Some("inspiration"));
+        assert_eq!(
+            view.collection_item_counts(0),
+            (0, 0),
+            "sample entered the replacement collection"
+        );
+        assert_eq!(view.collection_item_counts(1), (0, 0));
+        assert!(view.browser.active_audio_drag.is_none());
+        assert!(view.reorder_browser_collection(1, 0, cx));
+        cx.notify();
+    });
     visual.run_until_parked();
+    drop_on_first(&mut visual, entry_selector, false);
 
     editor.read_with(&visual, |view, _| {
         assert!(view.browser.active_audio_drag.is_none());
@@ -430,20 +464,7 @@ fn drag_dropping_samples_and_devices_onto_collection_adds_displays_and_persists(
     });
 
     // Dropping the same sample again is idempotent.
-    let sample_row = visual.debug_bounds(entry_selector).unwrap();
-    let fav_row = visual.debug_bounds("browser-collection-0").unwrap();
-    let start = sample_row.center();
-    let target = fav_row.center();
-    visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
-    visual.simulate_mouse_move(
-        start + gpui::point(px(12.0), px(0.0)),
-        Some(MouseButton::Left),
-        Modifiers::default(),
-    );
-    visual.simulate_mouse_move(target, Some(MouseButton::Left), Modifiers::default());
-    visual.simulate_mouse_up(target, MouseButton::Left, Modifiers::default());
-    visual.run_until_parked();
-
+    drop_on_first(&mut visual, entry_selector, false);
     editor.read_with(&visual, |view, _| {
         assert_eq!(view.collection_item_counts(0), (1, 0));
         assert_eq!(view.status.as_str(), "already in favorites");
@@ -474,21 +495,20 @@ fn drag_dropping_samples_and_devices_onto_collection_adds_displays_and_persists(
         )
         .into_boxed_str(),
     );
-    let device_row = visual
-        .debug_bounds(device_selector)
-        .expect("rendered browser device row");
-    let fav_row = visual.debug_bounds("browser-collection-0").unwrap();
-    let start = device_row.center();
-    let target = fav_row.center();
-    visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
-    visual.simulate_mouse_move(
-        start + gpui::point(px(12.0), px(0.0)),
-        Some(MouseButton::Left),
-        Modifiers::default(),
-    );
-    visual.simulate_mouse_move(target, Some(MouseButton::Left), Modifiers::default());
-    visual.simulate_mouse_up(target, MouseButton::Left, Modifiers::default());
+    drop_on_first(&mut visual, device_selector, true);
+    editor.update(&mut visual, |view, cx| {
+        assert_eq!(
+            view.collection_item_counts(0),
+            (0, 0),
+            "device entered the replacement collection"
+        );
+        assert_eq!(view.collection_item_counts(1), (1, 0));
+        assert!(view.device_panel.active_native_drag.is_none());
+        assert!(view.reorder_browser_collection(1, 0, cx));
+        cx.notify();
+    });
     visual.run_until_parked();
+    drop_on_first(&mut visual, device_selector, false);
 
     editor.read_with(&visual, |view, _| {
         assert!(view.device_panel.active_native_drag.is_none());
