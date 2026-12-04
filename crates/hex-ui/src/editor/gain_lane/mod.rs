@@ -134,6 +134,10 @@ impl GainLane {
             .is_some_and(|binding| binding.edit_state.is_editing())
     }
 
+    pub(super) fn point_draft_active(&self) -> bool {
+        self.draft.is_some() || self.group_draft.is_some()
+    }
+
     pub(super) fn pointer_is_active(&self) -> bool {
         self.draft.is_some_and(|draft| draft.pointer.is_some())
             || self.group_draft.is_some()
@@ -305,8 +309,7 @@ impl EditorView {
             binding.entity.read(cx).is_interacting() || binding.entity.read(cx).is_editing()
         });
         if busy
-            || self.gain_lane.draft.is_some()
-            || self.gain_lane.group_draft.is_some()
+            || self.gain_lane.point_draft_active()
             || self.gain_lane.marquee.is_some()
             || self.gain_lane.pending.is_some()
         {
