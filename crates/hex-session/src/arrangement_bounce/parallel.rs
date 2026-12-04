@@ -101,9 +101,16 @@ pub(crate) fn prepare_bounce_media(
             hex_media::Limits::new(IMPORT_FILE_LIMIT, IMPORT_FRAME_LIMIT),
         )
         .map_err(|e| e.to_string())?;
-        return PreparedImport::new(decoded)
-            .map(PreparedBounceMedia::Resident)
-            .map_err(|e| e.to_string());
+        let prepared = PreparedImport::new(decoded).map_err(|e| e.to_string())?;
+        let actual = prepared.retained_pcm_frames().map_err(|e| e.to_string())?;
+        let extra = actual.saturating_sub(frames);
+        if extra == 0 || try_reserve_resident_frames(remaining_resident_frames, extra) {
+            return Ok(PreparedBounceMedia::Resident(prepared));
+        }
+        // Decoded Vec capacity exceeded remaining resident headroom: refund and
+        // spill this output into a content-verified streamed source instead.
+        remaining_resident_frames.fetch_add(frames, Ordering::AcqRel);
+        drop(prepared);
     }
     if let Some(reservation) = source_reservation {
         let want_waveform = audio_mode == DocumentAudioMode::Resident;
@@ -163,6 +170,7 @@ pub(crate) fn run_bounce_plan<R: Send>(
     plan: &[BounceTrack],
     paths: &[PathBuf],
     control: &hex_export::ExportControl,
+    resident_frame_budget: Option<u64>,
     published: &mut Vec<PathBuf>,
     mut prepare: impl FnMut(
         &Session,
@@ -193,7 +201,11 @@ pub(crate) fn run_bounce_plan<R: Send>(
             .capacity_frames()
             .map_err(|_| "resident native frame budget overflows".to_owned())?,
     );
-    let initial_resident_budget = session.max_resident_frames.saturating_sub(used_resident);
+    let session_headroom = session.max_resident_frames.saturating_sub(used_resident);
+    let initial_resident_budget = match resident_frame_budget {
+        Some(budget) => budget.min(session_headroom),
+        None => session_headroom,
+    };
     let remaining_resident_frames = AtomicU64::new(initial_resident_budget);
     // Keep dense playback caching aligned with verified_import's 48-file ceiling.
     let dense = session.verified_sources.len().saturating_add(plan.len()) >= 48;
