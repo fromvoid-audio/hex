@@ -170,6 +170,7 @@ impl WaveTaskSlot {
             return;
         }
         let frames = &mut self.buffer[..self.frames];
+        let external = clock.external_automation();
         let mut ignore_observer = |_, _, _, _, _, _: &[Frame]| {};
         if !self.compensated {
             let stage_clock = WaveStageClock {
@@ -184,7 +185,8 @@ impl WaveTaskSlot {
                     Some(&stage_clock),
                     Some(&stage_clock),
                 )
-                .with_foreign(&mut hex_lattice::RefuseForeign),
+                .with_foreign(&mut hex_lattice::RefuseForeign)
+                .with_external(external),
                 &mut ignore_observer,
             );
             if let Err(err) = result {
@@ -210,7 +212,8 @@ impl WaveTaskSlot {
                     Some(&input_clock),
                     Some(&output_clock),
                 )
-                .with_foreign(&mut hex_lattice::RefuseForeign),
+                .with_foreign(&mut hex_lattice::RefuseForeign)
+                .with_external(external),
                 &mut ignore_observer,
             );
             if let Err(err) = result {

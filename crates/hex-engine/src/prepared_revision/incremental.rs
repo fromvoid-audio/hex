@@ -458,6 +458,7 @@ fn prepare_mixer_only(
         }
     }
 
+    let wave_precompute = wave_precompute::WaveParallelPrecompute::compute(&arrangement, None);
     Ok(PreparedRevision {
         source_routing: previous_revision.source_routing.clone(),
         resource_scope: previous_revision.resource_scope,
@@ -473,6 +474,7 @@ fn prepare_mixer_only(
         native_parameter_input: None,
         scalar_automation: None,
         foreign_automation: Default::default(),
+        wave_precompute,
     })
 }
 
@@ -750,6 +752,7 @@ fn prepare_arrangement_midi(
         Vec::new()
     };
 
+    let wave_precompute = wave_precompute::WaveParallelPrecompute::compute(&arrangement, None);
     Ok(Some(PreparedRevision {
         source_routing,
         resource_scope: previous_revision.resource_scope,
@@ -765,6 +768,7 @@ fn prepare_arrangement_midi(
         native_parameter_input: None,
         scalar_automation: None,
         foreign_automation: Default::default(),
+        wave_precompute,
     }))
 }
 
@@ -932,6 +936,7 @@ fn prepare_single_effect_chain(
         previous_revision.mutable_track_revisions.clone()
     };
 
+    let wave_precompute = wave_precompute::WaveParallelPrecompute::compute(&arrangement, None);
     Ok(Some(PreparedRevision {
         source_routing: previous_revision.source_routing.clone(),
         resource_scope: previous_revision.resource_scope,
@@ -947,6 +952,7 @@ fn prepare_single_effect_chain(
         native_parameter_input: None,
         scalar_automation: None,
         foreign_automation: Default::default(),
+        wave_precompute,
     }))
 }
 

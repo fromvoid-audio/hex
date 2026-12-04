@@ -49,6 +49,12 @@ impl SessionPlayback {
         let mut base_max_delay = 0usize;
         let mut high_delays = [0u32; crate::wave_executor::WAVE_CLOCK_HIGH_DELAY_WINDOWS];
         let mut high_delay_count = 0usize;
+        let active_drag_owner = native_parameter_input::active_processing_owner(
+            &self.native_parameter_state,
+            &self.live_native_input,
+        );
+        let precompute = self.revision.wave_precompute;
+        let mut wave_uses_external = false;
         {
             let compensation = self
                 .compensation
@@ -56,18 +62,6 @@ impl SessionPlayback {
                 .ok_or(SessionPlaybackError::DeviceRuntime)?;
             let base_limit_u32 = crate::wave_executor::WAVE_CLOCK_HISTORY_FRAMES as u32;
             let horizon = compensation.horizon();
-            let owner_has_external = |owner: crate::ProcessorChainOwner| {
-                external.is_some()
-                    && self
-                        .revision
-                        .scalar_automation
-                        .as_deref()
-                        .is_some_and(|bindings| {
-                            bindings
-                                .iter()
-                                .any(|binding| binding.input.identity().owner() == owner)
-                        })
-            };
             let check_stage_delays =
                 |devices: &[usize],
                  high_delays: &mut [u32; crate::wave_executor::WAVE_CLOCK_HIGH_DELAY_WINDOWS],
@@ -78,9 +72,6 @@ impl SessionPlayback {
                     let mut pending_len = 0usize;
                     let mut local_base = 0usize;
                     for &node in devices {
-                        if compensation.graph.stage_has_key(node) {
-                            return false;
-                        }
                         let planned = &compensation.graph.plan.nodes()[node];
                         for delay in [planned.input_arrival_frames, planned.output_arrival_frames] {
                             if delay > horizon {
@@ -110,65 +101,83 @@ impl SessionPlayback {
                 let owner = compensation.graph.owner_order[owner_wave.start + local];
                 match owner {
                     crate::signal_graph::Owner::Track(index) => {
-                        let track = &self.revision.arrangement().tracks()[index];
+                        if !precompute.track_static_eligible(index)
+                            || ctx.source_input_receiver == Some(index)
+                            || self.source_effects.has_chain(index)
+                        {
+                            continue;
+                        }
                         let route = self.route_scratch[index];
                         let chain_owner = crate::ProcessorChainOwner::Track(route.id.value());
+                        let dragged = match active_drag_owner {
+                            Some(drag_owner) if drag_owner == chain_owner => true,
+                            Some(crate::ProcessorChainOwner::Source(_)) => self
+                                .mutable_instruments
+                                .get(index)
+                                .and_then(Option::as_ref)
+                                .is_some(),
+                            _ => false,
+                        };
+                        if dragged {
+                            continue;
+                        }
                         let observed = observer
                             .as_deref()
                             .is_some_and(|obs| obs.observes_owner(chain_owner));
+                        if observed {
+                            continue;
+                        }
                         let keyboard_track = self
                             .computer_keyboard
                             .as_ref()
                             .is_some_and(|kb| !kb.is_source_input() && kb.track() == route.id);
-                        let devices = &compensation.graph.tracks[index].devices;
-                        if !observed
-                            && !owner_has_external(chain_owner)
-                            && track.instrument_position() == 0
-                            && !keyboard_track
-                            && ctx.source_input_receiver != Some(index)
-                            && track.foreign_instrument.is_none()
-                            && !self.source_effects.has_chain(index)
-                            && !devices.is_empty()
-                            && devices.len() <= crate::wave_executor::MAX_WAVE_STAGES
-                            && self.device_chains[index]
-                                .foreign_bindings()
-                                .next()
-                                .is_none()
-                            && check_stage_delays(
-                                devices,
+                        if keyboard_track {
+                            continue;
+                        }
+                        let delays_ok = precompute.track_zero_delay(index)
+                            || check_stage_delays(
+                                &compensation.graph.tracks[index].devices,
                                 &mut high_delays,
                                 &mut high_delay_count,
                                 &mut base_max_delay,
-                            )
-                        {
+                            );
+                        if delays_ok {
                             *is_eligible = true;
                             eligible_count += 1;
+                            if external.is_some() && precompute.track_has_scalar_automation(index) {
+                                wave_uses_external = true;
+                            }
                         }
                     }
                     crate::signal_graph::Owner::Return(index) => {
+                        if !precompute.return_static_eligible(index) {
+                            continue;
+                        }
                         let bus_id = self.revision.arrangement().return_buses()[index].id.value();
                         let chain_owner = crate::ProcessorChainOwner::Return(bus_id);
+                        if active_drag_owner == Some(chain_owner) {
+                            continue;
+                        }
                         let observed = observer
                             .as_deref()
                             .is_some_and(|obs| obs.observes_owner(chain_owner));
-                        let devices = &compensation.graph.returns[index].devices;
-                        if !observed
-                            && !owner_has_external(chain_owner)
-                            && !devices.is_empty()
-                            && devices.len() <= crate::wave_executor::MAX_WAVE_STAGES
-                            && self.return_chains[index]
-                                .foreign_bindings()
-                                .next()
-                                .is_none()
-                            && check_stage_delays(
-                                devices,
+                        if observed {
+                            continue;
+                        }
+                        let delays_ok = precompute.return_zero_delay(index)
+                            || check_stage_delays(
+                                &compensation.graph.returns[index].devices,
                                 &mut high_delays,
                                 &mut high_delay_count,
                                 &mut base_max_delay,
-                            )
-                        {
+                            );
+                        if delays_ok {
                             *is_eligible = true;
                             eligible_count += 1;
+                            if external.is_some() && precompute.return_has_scalar_automation(index)
+                            {
+                                wave_uses_external = true;
+                            }
                         }
                     }
                 }
@@ -194,6 +203,12 @@ impl SessionPlayback {
             base_max_delay,
             &mut high_delays[..high_delay_count],
         );
+        if wave_uses_external
+            && let (Some(bindings), Some(external)) =
+                (self.revision.scalar_automation.as_deref(), external)
+        {
+            clock_window.fill_external_automation(bindings, external, ctx.count);
+        }
 
         let mut prep_err: Option<SessionPlaybackError> = None;
         for (local, &is_eligible) in eligible.iter().enumerate().take(wave_len) {

@@ -12,7 +12,9 @@ mod frame;
 mod sources;
 
 use sources::resident_return_track_taps;
-pub(super) use sources::{BatchedSources, ResidentRoute, ResidentSourceWindow, add_main_track};
+pub(super) use sources::{
+    BatchedSources, ResidentAlignContext, ResidentRoute, ResidentSourceWindow, add_main_track,
+};
 
 #[cfg(test)]
 mod tests;

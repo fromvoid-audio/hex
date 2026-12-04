@@ -231,6 +231,7 @@ impl RevisionAssembly {
             native_parameter_input,
             scalar_automation,
             foreign_automation: _,
+            wave_precompute: _,
         }) = revision
         {
             if *resource_scope != self.current_sampler_scope
@@ -389,6 +390,8 @@ impl RevisionAssembly {
             self.preview.take(),
         ) {
             (Some(arrangement), Some(session), Some(midi_preview)) => {
+                let wave_precompute =
+                    wave_precompute::WaveParallelPrecompute::compute(arrangement.as_ref(), None);
                 self.revision_value = Some(PreparedRevision {
                     source_routing,
                     resource_scope: self.current_sampler_scope,
@@ -405,6 +408,7 @@ impl RevisionAssembly {
                     native_parameter_input: self.native_parameter_input,
                     scalar_automation: None,
                     foreign_automation: Default::default(),
+                    wave_precompute,
                 });
             }
             (arrangement, session, preview) => {
@@ -469,6 +473,7 @@ impl RevisionAssembly {
             native_parameter_input: _,
             scalar_automation: _,
             foreign_automation: _,
+            wave_precompute: _,
         }) = self.revision_value.take()
         {
             self.arrangement = Some(arrangement);
@@ -597,6 +602,7 @@ impl RevisionAssembly {
                 native_parameter_input: _,
                 scalar_automation: _,
                 foreign_automation,
+                wave_precompute: _,
             } = revision;
             source_routing.visit_storage(l)?;
             foreign_automation.visit_storage(l)?;

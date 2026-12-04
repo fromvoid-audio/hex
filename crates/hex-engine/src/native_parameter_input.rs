@@ -259,6 +259,11 @@ impl Processing {
         }
     }
 
+    #[inline]
+    pub(crate) fn target_owner(&self) -> hex_lattice::ProcessorChainOwner {
+        self.input.identity.owner()
+    }
+
     /// Input only for the current receiving instrument, never its MIDI
     /// contributors or a retained release processor.
     pub(crate) fn for_source(

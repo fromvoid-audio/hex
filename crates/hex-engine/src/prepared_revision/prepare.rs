@@ -190,6 +190,7 @@ impl PreparedRevision {
                 .prepare_scalar_automation(binding.input)?;
         }
         prepared.scalar_automation = Some(result.into_boxed_slice());
+        prepared.refresh_wave_precompute();
         Ok(prepared)
     }
 
@@ -739,6 +740,8 @@ impl PreparedRevision {
                 midi_bank_bytes,
                 midi_bank_references,
             )?;
+            let wave_precompute =
+                wave_precompute::WaveParallelPrecompute::compute(&arrangement, None);
             Ok(Self {
                 source_routing,
                 resource_scope: samplers.and_then(|sources| sources.private_scope()),
@@ -762,6 +765,7 @@ impl PreparedRevision {
                 native_parameter_input: native_input,
                 scalar_automation: None,
                 foreign_automation: Default::default(),
+                wave_precompute,
             })
         })
     }
@@ -940,6 +944,7 @@ impl PreparedRevision {
             midi_bank_bytes,
             midi_bank_references,
         )?;
+        let wave_precompute = wave_precompute::WaveParallelPrecompute::compute(&arrangement, None);
         Ok(Self {
             source_routing,
             resource_scope: None,
@@ -955,6 +960,7 @@ impl PreparedRevision {
             native_parameter_input: None,
             scalar_automation: None,
             foreign_automation: Default::default(),
+            wave_precompute,
         })
     }
 }

@@ -122,12 +122,22 @@ pub(super) fn resident_return_track_taps(
     frame
 }
 
+pub(in super::super) struct ResidentAlignContext<'a> {
+    pub(in super::super) arrangement_frame: u64,
+    pub(in super::super) frames: usize,
+    pub(in super::super) origins: Option<(&'a [Option<TransportStamp>], u32)>,
+    pub(in super::super) observer: Option<&'a crate::NodeSignalObserver<'a>>,
+    pub(in super::super) has_scalar: bool,
+}
+
 impl SessionPlayback {
     /// Identify resident tracks whose local processing is a pure pass-through;
     /// raw samples stay in scratch so meter observations remain per frame.
     pub(in super::super) fn classify_resident_passthrough_tracks(
         &self,
         eligible: &[bool; MAX_TRACKS],
+        observer: Option<&crate::NodeSignalObserver<'_>>,
+        has_scalar: bool,
         passthrough: &mut [ResidentRoute; MAX_TRACKS],
     ) {
         passthrough.fill(ResidentRoute::Scalar);
@@ -153,14 +163,23 @@ impl SessionPlayback {
                 }
             }
         }
+        let active_drag_owner = native_parameter_input::active_processing_owner(
+            &self.native_parameter_state,
+            &self.live_native_input,
+        );
+        let precompute = self.revision.wave_precompute;
         for (index, (route, done)) in self.route_scratch.iter().zip(passthrough).enumerate() {
             let track = &self.revision.arrangement().tracks()[index];
+            let chain_owner = crate::ProcessorChainOwner::Track(route.id.value());
             if group_receivers[index]
                 || !eligible[index]
                 || !matches!(
                     route.owner,
                     RouteOwner::Arrangement | RouteOwner::SessionAudio { .. }
                 )
+                || observer.is_some_and(|obs| obs.observes_owner(chain_owner))
+                || (has_scalar && precompute.track_has_scalar_automation(index))
+                || active_drag_owner == Some(chain_owner)
                 || self.revision.gain_recording_track() == Some(route.id)
                 || self.mixer_recording_scratch.affects_track(route.id)
                 || track.has_gain_automation()
@@ -672,12 +691,17 @@ impl SessionPlayback {
     /// rings. The frame loop still pushes stamps and sums in its original order.
     pub(in super::super) fn align_resident_tracks(
         &mut self,
-        arrangement_frame: u64,
-        frames: usize,
+        ctx: ResidentAlignContext<'_>,
         eligible: &[bool; MAX_TRACKS],
-        origins: Option<(&[Option<TransportStamp>], u32)>,
         aligned: &mut [bool; MAX_TRACKS],
     ) -> Result<(), SessionPlaybackError> {
+        let ResidentAlignContext {
+            arrangement_frame,
+            frames,
+            origins,
+            observer,
+            has_scalar,
+        } = ctx;
         aligned.fill(false);
         let Some(compensation) = self.compensation.as_mut() else {
             return Ok(());
@@ -688,12 +712,13 @@ impl SessionPlayback {
         arrangement_frame
             .checked_add(frames as u64)
             .ok_or(SessionPlaybackError::ArithmeticOverflow)?;
+        let active_drag_owner = native_parameter_input::active_processing_owner(
+            &self.native_parameter_state,
+            &self.live_native_input,
+        );
+        let precompute = self.revision.wave_precompute;
         let session_alignment_blocked = !self.release_scratch.is_empty()
-            || self.tail_output_scratch.iter().any(|active| *active)
-            || native_parameter_input::has_active_processing(
-                &self.native_parameter_state,
-                &self.live_native_input,
-            );
+            || self.tail_output_scratch.iter().any(|active| *active);
         for (index, ((route, scratch), aligned)) in self
             .route_scratch
             .iter()
@@ -701,11 +726,23 @@ impl SessionPlayback {
             .zip(aligned)
             .enumerate()
         {
+            let chain_owner = crate::ProcessorChainOwner::Track(route.id.value());
+            let dragged = match active_drag_owner {
+                Some(drag_owner) if drag_owner == chain_owner => true,
+                Some(crate::ProcessorChainOwner::Source(_)) => self
+                    .mutable_instruments
+                    .get(index)
+                    .is_some_and(Option::is_some),
+                _ => false,
+            };
             if !eligible[index]
                 || !matches!(
                     route.owner,
                     RouteOwner::Arrangement | RouteOwner::SessionAudio { .. }
                 )
+                || dragged
+                || observer.is_some_and(|obs| obs.observes_owner(chain_owner))
+                || (has_scalar && precompute.track_has_scalar_automation(index))
                 || self.revision.gain_recording_track() == Some(route.id)
                 || self.mixer_recording_scratch.affects_track(route.id)
             {
@@ -841,11 +878,6 @@ impl SessionPlayback {
             return Ok(None);
         };
         if !compensation.graph.independent_main_routes()
-            || native_parameter_input::has_active_processing(
-                &self.native_parameter_state,
-                &self.live_native_input,
-            )
-            || self.mixer_recording_scratch.is_active()
             || self.tail_output_scratch.iter().any(|active| *active)
             || self
                 .return_effect_tails

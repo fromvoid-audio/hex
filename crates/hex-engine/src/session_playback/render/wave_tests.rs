@@ -1188,3 +1188,350 @@ fn scene_beyond_wave_capacity_renders_last_track_and_capture() {
             .all(|(i, stem)| i == 3 || *stem == [[0.; 2]; 32])
     );
 }
+
+#[test]
+fn subwave_chunking_executes_waves_above_max_wave_tasks_in_parallel_bit_exact() {
+    let track_count = crate::wave_executor::MAX_WAVE_TASKS + 4;
+    let specs = vec![&[] as &[u32]; track_count];
+    let mut f = fixture(&specs, 512);
+    fill_distinct_media(&mut f, 512);
+    let tracks = f.tracks.clone();
+    insert_utility_on_tracks(&mut f, &tracks);
+    // Add one Return bus so compensated wave routing activates.
+    let Created::ReturnTrack(ret) = f
+        .editor
+        .execute(Command::AddReturnTrack { name: "ret".into() })
+        .unwrap()
+    else {
+        panic!("expected return track");
+    };
+    f.editor
+        .execute(Command::InsertReturnDevice {
+            return_track: ret,
+            before: None,
+            state: crate::default_native_device_state(DeviceTypeId::from_static("hex.utility"))
+                .unwrap(),
+        })
+        .unwrap();
+
+    let revision = Arc::new(
+        PreparedRevision::prepare(
+            f.editor.project(),
+            &f.media,
+            Arc::new(crate::SineTable::new()),
+            None,
+        )
+        .unwrap(),
+    );
+    let mut serial = SessionPlayback::new(Arc::clone(&revision)).unwrap();
+    let mut parallel = SessionPlayback::new(Arc::clone(&revision)).unwrap();
+    serial.apply(SessionPlaybackCommand::Play).unwrap();
+    parallel.apply(SessionPlaybackCommand::Play).unwrap();
+
+    let mut exec = CountingWaveExecutor::new(4);
+    let mut serial_out = vec![[0.0; 2]; 256];
+    let mut parallel_out = vec![[0.0; 2]; 256];
+    serial.render(&mut serial_out).unwrap();
+    parallel
+        .render_with_wave_executor(&mut parallel_out, &mut exec)
+        .unwrap();
+
+    assert_eq!(
+        exec.waves_started, 2,
+        "132 tracks must split into 2 parallel sub-waves (128 + 4)"
+    );
+    assert_eq!(exec.tasks_pushed, track_count);
+    assert_eq!(exec.tasks_reclaimed, track_count);
+    assert_eq!(exec.waves_finished, 2);
+    for (i, (a, b)) in serial_out.iter().zip(&parallel_out).enumerate() {
+        assert_eq!(
+            a.map(f32::to_bits),
+            b.map(f32::to_bits),
+            "sub-wave frame {i} diverged"
+        );
+    }
+}
+
+#[test]
+fn scalar_automated_tracks_execute_in_parallel_wave_bit_exact() {
+    use crate::{
+        BorrowedMediaPage, BorrowedScalarPage, ScalarAutomationBinding, ScalarFileIdentity,
+        ScalarProjectionIdentity, ScalarSourceKey, ScalarSourceMetadata,
+    };
+    use hex_lattice_contract::DeviceAutomationTarget;
+    use sha2::{Digest, Sha256};
+
+    struct ScalarPages {
+        key: ScalarSourceKey,
+        values: Vec<f32>,
+        coverage: Vec<u64>,
+    }
+    impl MediaPages for ScalarPages {
+        fn page(&mut self, _: crate::StreamSourceKey, _: u64) -> Option<BorrowedMediaPage<'_>> {
+            None
+        }
+        fn request_page(&mut self, _: crate::StreamSourceKey, _: u64) {}
+        fn scalar_page(
+            &mut self,
+            key: ScalarSourceKey,
+            page_index: u64,
+        ) -> Option<BorrowedScalarPage<'_>> {
+            if key != self.key || page_index != 0 {
+                return None;
+            }
+            Some(BorrowedScalarPage {
+                key,
+                page_index,
+                values: &self.values,
+                coverage: &self.coverage,
+            })
+        }
+        fn request_scalar_page(&mut self, _: ScalarSourceKey, _: u64) {}
+    }
+
+    let mut f = fixture(&[&[] as &[u32]; 8], 512);
+    fill_distinct_media(&mut f, 512);
+    let tracks = f.tracks.clone();
+    insert_utility_on_tracks(&mut f, &tracks);
+    let Created::ReturnTrack(ret) = f
+        .editor
+        .execute(Command::AddReturnTrack { name: "ret".into() })
+        .unwrap()
+    else {
+        panic!("expected return track");
+    };
+    f.editor
+        .execute(Command::InsertReturnDevice {
+            return_track: ret,
+            before: None,
+            state: crate::default_native_device_state(DeviceTypeId::from_static("hex.utility"))
+                .unwrap(),
+        })
+        .unwrap();
+
+    let device = f.editor.project().track(tracks[0]).unwrap().devices()[0].id();
+    let target = DeviceAutomationTarget::HostInputGain;
+    let mut hash = Sha256::new();
+    hex_project::visit_automation_projection_identity(f.editor.project().tempo_map(), &mut |b| {
+        hash.update(b)
+    });
+    let key = ScalarSourceKey::new(7, 1, 1).unwrap();
+    let source = ScalarSourceMetadata::new(
+        key,
+        crate::ScalarSourceTarget::Device { device, target },
+        48_000,
+        0,
+        512,
+        ScalarProjectionIdentity {
+            version: hex_project::AUTOMATION_PROJECTION_VERSION,
+            fingerprint: hash.finalize().into(),
+        },
+        ScalarFileIdentity {
+            format_version: 2,
+            file_bytes: 100,
+            terminal_chain: [1; 32],
+        },
+    )
+    .unwrap();
+    let revision = Arc::new(
+        PreparedRevision::prepare_with_scalar_automation(
+            f.editor.project(),
+            &f.media,
+            Arc::new(crate::SineTable::new()),
+            None,
+            ScalarAutomationBinding {
+                device,
+                target,
+                source,
+            },
+        )
+        .unwrap(),
+    );
+    assert!(revision.wave_precompute.track_has_scalar_automation(0));
+    assert!(!revision.wave_precompute.track_has_scalar_automation(1));
+
+    let mut values = vec![0.0_f32; 512];
+    for (i, v) in values.iter_mut().enumerate() {
+        *v = (i as f32 / 511.0).clamp(0.0, 1.0);
+    }
+    let coverage = vec![u64::MAX; 8];
+    let mut serial_pages = ScalarPages {
+        key,
+        values: values.clone(),
+        coverage: coverage.clone(),
+    };
+    let mut parallel_pages = ScalarPages {
+        key,
+        values,
+        coverage,
+    };
+
+    let mut serial = SessionPlayback::new(Arc::clone(&revision)).unwrap();
+    let mut parallel = SessionPlayback::new(Arc::clone(&revision)).unwrap();
+    serial.apply(SessionPlaybackCommand::Play).unwrap();
+    parallel.apply(SessionPlaybackCommand::Play).unwrap();
+
+    let mut exec = CountingWaveExecutor::new(4);
+    let mut serial_out = vec![[0.0; 2]; 256];
+    let mut parallel_out = vec![[0.0; 2]; 256];
+    serial
+        .render_with_pages(&mut serial_out, &mut serial_pages)
+        .unwrap();
+    parallel
+        .render_with_pages_and_signal_observers_and_wave(
+            &mut parallel_out,
+            &mut parallel_pages,
+            None,
+            None,
+            Some(&mut exec),
+        )
+        .unwrap();
+
+    assert_eq!(exec.waves_started, 1);
+    assert_eq!(
+        exec.tasks_pushed, 8,
+        "all 8 tracks including scalar-automated track 0 must execute in parallel"
+    );
+    for (i, (a, b)) in serial_out.iter().zip(&parallel_out).enumerate() {
+        assert_eq!(
+            a.map(f32::to_bits),
+            b.map(f32::to_bits),
+            "scalar automated wave frame {i} diverged"
+        );
+    }
+}
+
+#[test]
+fn active_parameter_drag_disqualifies_only_dragged_owner_and_matches_serial() {
+    use hex_lattice::{NativeTransientOperation, NativeTransientValue};
+    use hex_lattice_contract::{DeviceAutomationTarget, HostGain};
+
+    let mut f = fixture(&[&[] as &[u32]; 8], 512);
+    fill_distinct_media(&mut f, 512);
+    let tracks = f.tracks.clone();
+    insert_utility_on_tracks(&mut f, &tracks);
+    let Created::ReturnTrack(ret) = f
+        .editor
+        .execute(Command::AddReturnTrack { name: "ret".into() })
+        .unwrap()
+    else {
+        panic!("expected return track");
+    };
+    f.editor
+        .execute(Command::InsertReturnDevice {
+            return_track: ret,
+            before: None,
+            state: crate::default_native_device_state(DeviceTypeId::from_static("hex.utility"))
+                .unwrap(),
+        })
+        .unwrap();
+
+    let device = f.editor.project().track(tracks[0]).unwrap().devices()[0].id();
+    let target = DeviceAutomationTarget::HostInputGain;
+    let revision = Arc::new(
+        PreparedRevision::prepare_for_native_parameter_input(
+            f.editor.project(),
+            &f.media,
+            Arc::new(crate::SineTable::new()),
+            None,
+            device,
+            target,
+        )
+        .unwrap(),
+    );
+
+    let mut serial = SessionPlayback::new(Arc::clone(&revision)).unwrap();
+    let mut parallel = SessionPlayback::new(Arc::clone(&revision)).unwrap();
+    serial.apply(SessionPlaybackCommand::Play).unwrap();
+    parallel.apply(SessionPlaybackCommand::Play).unwrap();
+
+    let operation = NativeTransientOperation::Set(NativeTransientValue::HostInputGain(
+        HostGain::from_db(-6.0).unwrap(),
+    ));
+    serial.set_native_parameter_input(operation).unwrap();
+    parallel.set_native_parameter_input(operation).unwrap();
+
+    let mut exec = CountingWaveExecutor::new(4);
+    let mut serial_out = vec![[0.0; 2]; 256];
+    let mut parallel_out = vec![[0.0; 2]; 256];
+    serial.render(&mut serial_out).unwrap();
+    parallel
+        .render_with_wave_executor(&mut parallel_out, &mut exec)
+        .unwrap();
+
+    assert_eq!(exec.waves_started, 1);
+    assert_eq!(
+        exec.tasks_pushed, 7,
+        "only dragged track 0 should run inline; unaffected tracks 1..8 must stay parallel"
+    );
+    let serial_receipt = serial.take_native_parameter_application().unwrap();
+    let parallel_receipt = parallel.take_native_parameter_application().unwrap();
+    assert_eq!(serial_receipt, parallel_receipt);
+    assert_eq!(serial_receipt.operation, operation);
+    for (i, (a, b)) in serial_out.iter().zip(&parallel_out).enumerate() {
+        assert_eq!(
+            a.map(f32::to_bits),
+            b.map(f32::to_bits),
+            "dragged wave frame {i} diverged"
+        );
+    }
+}
+
+#[test]
+fn observer_on_single_track_preserves_passthrough_for_unaffected_tracks_during_warmup() {
+    use crate::session_playback::render::compensated::ResidentRoute;
+
+    let mut f = fixture(&[&[8], &[], &[], &[]], 64);
+    fill_distinct_media(&mut f, 64);
+    let tracks = f.tracks.clone();
+    let _ = f
+        .editor
+        .execute(Command::GroupTracks {
+            tracks: TrackSelectionIds::new(&tracks[..2]).unwrap(),
+            name: "g".into(),
+        })
+        .unwrap();
+    let revision = crate::signal_graph::tests::prepare(&f).unwrap();
+    let mut playback = SessionPlayback::new(revision).unwrap();
+    playback.apply(SessionPlaybackCommand::Play).unwrap();
+    playback.render(&mut [[0.0; 2]; 1]).unwrap();
+    assert!(playback.compensation.is_some());
+
+    // Observe only track 2; track 3 (also a dry leaf) must remain Passthrough.
+    let observed_owner = ProcessorChainOwner::Track(tracks[2].value());
+    let filtered = FilteredNodeSignalObserver::for_owner(
+        observed_owner,
+        |_: PostNodeIdentity, _: NodeSignalPhase, _: usize, _: &[Frame]| {},
+    );
+    let observer: &crate::NodeSignalObserver<'_> = &filtered;
+
+    let mut passthrough = [ResidentRoute::Scalar; MAX_TRACKS];
+    playback.classify_resident_passthrough_tracks(
+        &[true; MAX_TRACKS],
+        Some(observer),
+        false,
+        &mut passthrough,
+    );
+    let track2_idx = playback
+        .revision
+        .arrangement()
+        .tracks()
+        .iter()
+        .position(|t| t.canonical_track_id() == Some(tracks[2]))
+        .unwrap();
+    let track3_idx = playback
+        .revision
+        .arrangement()
+        .tracks()
+        .iter()
+        .position(|t| t.canonical_track_id() == Some(tracks[3]))
+        .unwrap();
+    assert!(
+        passthrough[track2_idx] == ResidentRoute::Scalar,
+        "observed track must stay scalar"
+    );
+    assert!(
+        passthrough[track3_idx] == ResidentRoute::Passthrough,
+        "unaffected track must retain passthrough during warmup"
+    );
+}

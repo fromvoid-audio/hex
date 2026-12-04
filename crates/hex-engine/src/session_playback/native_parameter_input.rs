@@ -36,6 +36,20 @@ pub(super) fn active_processing_mut<'a>(
 pub(super) fn has_active_processing(state: &Option<Box<State>>, inline: &InlineTransient) -> bool {
     state.as_deref().is_some_and(|s| s.processing.is_some()) || inline.processing.is_some()
 }
+
+pub(super) fn active_processing_owner(
+    state: &Option<Box<State>>,
+    inline: &InlineTransient,
+) -> Option<hex_lattice::ProcessorChainOwner> {
+    if let Some(processing) = state.as_deref().and_then(|s| s.processing.as_ref()) {
+        Some(processing.target_owner())
+    } else {
+        inline
+            .processing
+            .as_ref()
+            .map(crate::native_parameter_input::Processing::target_owner)
+    }
+}
 impl State {
     pub(super) fn is_empty(&self) -> bool {
         self.input.is_none()
