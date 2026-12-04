@@ -49,6 +49,7 @@ pub mod midi_random;
 pub mod midi_scale;
 pub mod midi_velocity;
 pub mod modulation;
+pub mod multiband_dynamics;
 pub mod multisample;
 pub mod operator_envelope;
 pub mod operator_state;
@@ -84,7 +85,7 @@ use hex_lattice_contract::{
 };
 use std::sync::OnceLock;
 
-static BUILTIN_NATIVE_DEVICES: [&dyn hex_lattice::NativeDeviceDefinition; 20] = [
+static BUILTIN_NATIVE_DEVICES: [&dyn hex_lattice::NativeDeviceDefinition; 21] = [
     &utility::UTILITY_DEFINITION,
     &eq8::EQ8_DEFINITION,
     &eq::EQ_DEFINITION,
@@ -105,6 +106,7 @@ static BUILTIN_NATIVE_DEVICES: [&dyn hex_lattice::NativeDeviceDefinition; 20] = 
     &redux::REDUX_DEFINITION,
     &erosion::EROSION_DEFINITION,
     &shifter::SHIFTER_DEFINITION,
+    &multiband_dynamics::MULTIBAND_DYNAMICS_DEFINITION,
 ];
 static BUILTIN_LEAF_INSTRUMENTS: [&dyn NativeInstrumentDefinition; 7] = [
     &SINE_INSTRUMENT,

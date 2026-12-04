@@ -119,6 +119,7 @@ impl_default_inline_runtime_state!(
     crate::channel_eq::ChannelEqRuntime,
     crate::eq_three::EqThreeRuntime,
     crate::erosion::ErosionRuntime,
+    crate::multiband_dynamics::MultibandDynamicsRuntime,
     crate::rattle::RattleRuntime,
     crate::redux::ReduxRuntime,
 );
@@ -211,6 +212,7 @@ impl_inline_owned_factory!(
     crate::erosion::PreparedErosion,
     crate::filter::PreparedFilter,
     crate::gate::PreparedGate,
+    crate::multiband_dynamics::PreparedMultibandDynamics,
     crate::overdrive::PreparedOverdrive,
     crate::phaser_flanger::PreparedPhaserFlanger,
     crate::rattle::PreparedRattle,
