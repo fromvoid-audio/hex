@@ -13,6 +13,17 @@ impl EditorView {
         slot
     }
 
+    /// A refresh gives painted rows fresh result cells. Only a held drag
+    /// can still consume an old slot after the cache is cleared.
+    pub(super) fn clear_browser_waveform_cache(&mut self) {
+        self.browser.preview_cache.clear();
+        let held = self.browser.active_audio_drag.as_ref();
+        self.browser.preview_pending.take_if(|request| {
+            !held.is_some_and(|drag| Rc::ptr_eq(&request.slot.metadata, &drag.metadata))
+        });
+        self.cancel_superseded_browser_audio_preview();
+    }
+
     pub(super) fn evict_browser_preview_slot(&mut self) {
         if self.browser.preview_cache.len() < PREVIEW_CACHE_CAPACITY {
             return;
@@ -104,6 +115,7 @@ impl EditorView {
         {
             // A drag started from a painted row can own newer result cells than hover.
             pending.slot = slot;
+            self.cancel_superseded_browser_audio_preview();
             return;
         }
         let request = PreviewRequest {
@@ -125,11 +137,18 @@ impl EditorView {
         let Some(in_flight) = self.browser.preview_in_flight.as_ref() else {
             return;
         };
-        let needed = self.browser.preview_selected.as_ref() == Some(&in_flight.key)
-            || self.browser.active_audio_drag.as_ref().is_some_and(|drag| {
-                drag.path == in_flight.key.path && drag.sample_rate == in_flight.key.sample_rate
-            });
-        if !needed {
+        let selected = self.browser.preview_selected.as_ref() == Some(&in_flight.key)
+            && self
+                .browser
+                .preview_cache
+                .get(&in_flight.key)
+                .is_some_and(|slot| Rc::ptr_eq(&slot.metadata, &in_flight.slot.metadata));
+        let dragged = self
+            .browser
+            .active_audio_drag
+            .as_ref()
+            .is_some_and(|drag| Rc::ptr_eq(&drag.metadata, &in_flight.slot.metadata));
+        if !selected && !dragged {
             in_flight.cancel.store(true, Ordering::Relaxed);
         }
     }

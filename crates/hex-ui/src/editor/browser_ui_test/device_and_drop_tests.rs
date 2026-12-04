@@ -851,6 +851,96 @@ fn returning_to_a_cancelled_hover_delivers_the_latest_sample_waveform(cx: &mut T
 }
 
 #[gpui::test]
+fn refresh_retires_old_selected_and_queued_waveform_requests(cx: &mut TestAppContext) {
+    use std::sync::atomic::Ordering;
+    let (handle, editor, _, directory, _) = browser_drag_fixture(cx);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+    let first = directory.0.join("selected.wav");
+    let later = directory.0.join("queued.wav");
+    std::fs::write(&first, mono_pcm_wav(32)).unwrap();
+    std::fs::write(&later, mono_pcm_wav(96)).unwrap();
+    let displaced = editor.update(&mut visual, |view, cx| {
+        view.browser.preview_selected = Some(super::super::PreviewKey {
+            path: first.clone(),
+            sample_rate: 48_000,
+        });
+        view.request_browser_audio_preview(first, 48_000, cx);
+        let running = view
+            .browser
+            .preview_in_flight
+            .as_ref()
+            .unwrap()
+            .cancel
+            .clone();
+        let queued = view.request_browser_audio_preview(later, 48_000, cx);
+        assert!(!running.load(Ordering::Relaxed));
+        assert!(view.browser.preview_pending.is_some());
+        view.refresh_browser_tree(cx);
+        assert!(
+            running.load(Ordering::Relaxed),
+            "old selected work must yield the worker"
+        );
+        assert!(
+            view.browser.preview_pending.is_none(),
+            "old hover must not start"
+        );
+        queued
+    });
+    visual.run_until_parked();
+    assert!(displaced.borrow().is_none());
+}
+
+#[gpui::test]
+fn refresh_preserves_only_the_held_drags_waveform_cells(cx: &mut TestAppContext) {
+    use std::sync::atomic::Ordering;
+    for queued in [false, true] {
+        let (handle, editor, _, directory, _) = browser_drag_fixture(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.run_until_parked();
+        let target = directory.0.join("target.wav");
+        std::fs::write(&target, mono_pcm_wav(48)).unwrap();
+        let drag = editor.update(&mut visual, |view, cx| {
+            let replaced = queued.then(|| {
+                view.request_browser_audio_preview(target.clone(), 48_000, cx);
+                view.browser
+                    .preview_in_flight
+                    .as_ref()
+                    .unwrap()
+                    .cancel
+                    .clone()
+            });
+            let drag = view
+                .audio_file_drag_payload(
+                    target.clone(),
+                    "target.wav".into(),
+                    Some(view.browser.scan_generation()),
+                    Default::default(),
+                    Default::default(),
+                )
+                .unwrap();
+            view.begin_browser_audio_drag(&drag);
+            view.request_browser_audio_preview_for_drag(&drag, cx);
+            view.refresh_browser_tree(cx);
+            let held = if let Some(replaced) = replaced {
+                assert!(
+                    replaced.load(Ordering::Relaxed),
+                    "same path but different cells"
+                );
+                view.browser.preview_pending.as_ref().unwrap()
+            } else {
+                view.browser.preview_in_flight.as_ref().unwrap()
+            };
+            assert!(Rc::ptr_eq(&held.slot.metadata, &drag.metadata));
+            assert!(!held.cancel.load(Ordering::Relaxed));
+            drag
+        });
+        visual.run_until_parked();
+        assert_eq!(drag.metadata.borrow().as_ref().unwrap().playback_frames, 48);
+    }
+}
+
+#[gpui::test]
 fn browser_superseded_preview_preparations_are_cancelled(cx: &mut TestAppContext) {
     use std::sync::atomic::{AtomicBool, Ordering};
     let (handle, editor, _, directory, _) = browser_drag_fixture(cx);
@@ -889,6 +979,9 @@ fn browser_superseded_preview_preparations_are_cancelled(cx: &mut TestAppContext
             cancel: Arc::new(AtomicBool::new(false)),
         };
         let selected = job(key("selected.wav"));
+        view.browser
+            .preview_cache
+            .insert(selected.key.clone(), selected.slot.clone());
         view.browser.preview_selected = Some(selected.key.clone());
         view.browser.preview_in_flight = Some(selected.clone());
         view.queue_browser_audio_preview(
