@@ -249,6 +249,12 @@ impl super::EditorView {
             }
             return changed;
         }
+        if (self.midi_editor.recorder.blocks_edits() && !self.midi_editor.recorder.preparing())
+            || self.audio_recorder.blocks_edits()
+            || self.native_automation_recorder.has_deferred()
+        {
+            return false;
+        }
         let same_physical_target = self.midi_editor.step.enabled
             && target
                 .zip(self.computer_keyboard.target)

@@ -467,7 +467,12 @@ impl EditorView {
                 && !self.midi_editor.recorder.blocks_edits()
                 && !self.audio_recorder.blocks_edits()
                 && !self.native_automation_recorder.has_deferred_or_busy()
-                && !self.edit_pending()
+                && self.worker_requests_pending == 0
+                && self.pending_requests.is_empty()
+                && self.audio_pub.stopped_playback_restore.is_none()
+                && self.audio_pub.recovery.generation().is_none()
+                && !self.persistence.opening_project
+                && !self.persistence.close_prompt_open
                 && self.device_panel.gesture.snapshot().is_none()
                 && let Some(state) = self.state.as_ref()
                 && let Some(mut next) = self.gain_recorder.deferred_takes.pop_front()
