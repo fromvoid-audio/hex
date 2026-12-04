@@ -10,9 +10,9 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
 
         Request::Edit(_)
             if ctx.outcome.failed_plugin_adoption
-                && (!ctx.worker.events.resident_publication_enabled()
-                    || (!ctx.worker.session.uses_ordinary_worker_publication()
-                        && ctx.worker.resident_snapshot.is_none())) =>
+                && (!ctx.worker.io.events.resident_publication_enabled()
+                    || (!ctx.worker.doc.session.uses_ordinary_worker_publication()
+                        && ctx.worker.media.resident_snapshot.is_none())) =>
         {
             ctx.outcome.error = Some("vst3 recovery lost its resident publication path".into());
         }
@@ -23,26 +23,27 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
             // Keep their Created result after the exact install.
             let originals = std::mem::take(&mut ctx.outcome.pending_unit_originals);
             let result = resident_audio::device_insert::submit_browser_edit_with_originals(
-                &mut ctx.worker.session,
+                &mut ctx.worker.doc.session,
                 command,
                 originals,
-                &ctx.worker.state,
-                ctx.worker.project_generation,
+                &ctx.worker.doc.state,
+                ctx.worker.doc.project_generation,
                 ctx.worker
+                    .media
                     .compiled
                     .as_ref()
                     .map(|(_, prepared)| prepared.as_ref()),
-                &mut ctx.worker.events,
-                &mut ctx.worker.resident_snapshot,
-                ctx.worker.export_lane.admission_with_resident_owners(
-                    ctx.worker.compiled.as_ref().map(|(_, prepared)| {
+                &mut ctx.worker.io.events,
+                &mut ctx.worker.media.resident_snapshot,
+                ctx.worker.io.export_lane.admission_with_resident_owners(
+                    ctx.worker.media.compiled.as_ref().map(|(_, prepared)| {
                         hex_engine::native_device_resources::ControlSamplerSelection {
-                            sources: ctx.worker.current_sources.as_ref(),
+                            sources: ctx.worker.media.current_sources.as_ref(),
                             prepared: Some(prepared),
                         }
                     }),
-                    ctx.worker.resident_seek.as_ref(),
-                    ctx.worker.resident_preview.as_ref(),
+                    ctx.worker.media.resident_seek.as_ref(),
+                    ctx.worker.media.resident_preview.as_ref(),
                 ),
                 ctx.outcome.request_document_intent,
                 ctx.outcome.device_insert_proposal.as_ref(),
@@ -51,16 +52,19 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                 Ok(BrowserEdit::Pending(mut staged)) => {
                     staged.publish_created = !ctx.outcome.replacing_catalog_instrument;
                     staged.proposal_control = ctx.outcome.device_insert_proposal.take();
-                    ctx.worker.pending_device_insert = Some(*staged);
+                    ctx.worker.devices.pending_device_insert = Some(*staged);
                     ctx.outcome.request_complete = false;
                     ctx.outcome.status = Some("device edit pending · waiting for audio".into());
                 }
                 Ok(BrowserEdit::Applied(new, prepared)) => {
-                    if !Arc::ptr_eq(&ctx.worker.session.project_arc(), &ctx.worker.state.project) {
+                    if !Arc::ptr_eq(
+                        &ctx.worker.doc.session.project_arc(),
+                        &ctx.worker.doc.state.project,
+                    ) {
                         if !ctx.outcome.replacing_catalog_instrument {
                             ctx.outcome.created = Some(new);
                         }
-                        ctx.worker.unsaved = true;
+                        ctx.worker.doc.unsaved = true;
                         ctx.outcome.replacement_revision = Some(prepared);
                     }
                     ctx.outcome.device_insert_proposal_accepted = true;
@@ -86,43 +90,48 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
         }
 
         Request::Edit(command)
-            if ctx.worker.session.audio_mode() == DocumentAudioMode::VerifiedStreaming
+            if ctx.worker.doc.session.audio_mode() == DocumentAudioMode::VerifiedStreaming
                 && !ctx
                     .worker
+                    .doc
                     .session
                     .uses_ordinary_worker_publication_for_command(&command)
-                && ctx.worker.resident_snapshot.is_none()
+                && ctx.worker.media.resident_snapshot.is_none()
                 && (matches!(&command, Command::PasteDevices { .. })
                     || resident_audio::device_insert::graph_edit_operation(&command).is_some()
-                    || ctx.worker.session.should_stage_verified_group_route(
+                    || ctx.worker.doc.session.should_stage_verified_group_route(
                         &command,
                         ctx.worker
+                            .media
                             .compiled
                             .as_ref()
                             .map(|(_, prepared)| prepared.as_ref()),
                     ))
                 && ctx
                     .worker
+                    .io
                     .events
                     .resident_audio()
                     .is_some_and(|sink| sink.confirms_verified_device_inserts()) =>
         {
             let result = ctx
                 .worker
+                .io
                 .events
                 .resident_audio()
                 .ok_or(SessionError::Invalid("native worker unavailable"))
                 .and_then(|sink| {
-                    ctx.worker.session.stage_verified_graph_edit(
+                    ctx.worker.doc.session.stage_verified_graph_edit(
                         command,
-                        &ctx.worker.state,
+                        &ctx.worker.doc.state,
                         ctx.worker
+                            .media
                             .compiled
                             .as_ref()
                             .map(|(_, prepared)| prepared.as_ref()),
                         sink,
                         ctx.outcome.request_document_intent,
-                        ctx.worker.device_gesture.snapshot().as_ref(),
+                        ctx.worker.devices.device_gesture.snapshot().as_ref(),
                         None,
                     )
                 });
@@ -138,7 +147,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                         }
                         .into(),
                     );
-                    ctx.worker.pending_device_insert = Some(staged);
+                    ctx.worker.devices.pending_device_insert = Some(staged);
                     ctx.outcome.request_complete = false;
                 }
                 Ok(None) => ctx.outcome.status = Some("no change".into()),
@@ -147,92 +156,94 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
         }
 
         Request::Edit(command)
-            if ctx.worker.events.resident_publication_enabled()
+            if ctx.worker.io.events.resident_publication_enabled()
                 && (ctx
                     .worker
+                    .doc
                     .session
                     .uses_ordinary_worker_publication_for_command(&command)
-                    || ctx.worker.resident_snapshot.is_some()) =>
+                    || ctx.worker.media.resident_snapshot.is_some()) =>
         {
             let recoverable_edit = ctx.outcome.time_range_copy
                 || matches!(command, Command::ResizeAudioClipView { .. });
             let context = hex_engine::AudioSourceContext {
-                project_generation: ctx.worker.project_generation,
-                editor_revision: ctx.worker.revision.saturating_add(1),
+                project_generation: ctx.worker.doc.project_generation,
+                editor_revision: ctx.worker.doc.revision.saturating_add(1),
             };
-            let admission = ctx.worker.export_lane.admission_with_resident_owners(
-                ctx.worker.compiled.as_ref().map(|(_, prepared)| {
+            let admission = ctx.worker.io.export_lane.admission_with_resident_owners(
+                ctx.worker.media.compiled.as_ref().map(|(_, prepared)| {
                     hex_engine::native_device_resources::ControlSamplerSelection {
-                        sources: ctx.worker.current_sources.as_ref(),
+                        sources: ctx.worker.media.current_sources.as_ref(),
                         prepared: Some(prepared),
                     }
                 }),
-                ctx.worker.resident_seek.as_ref(),
-                ctx.worker.resident_preview.as_ref(),
+                ctx.worker.media.resident_seek.as_ref(),
+                ctx.worker.media.resident_preview.as_ref(),
             );
             let mut switch_phases = (ctx.track_switch_request
-                && ctx.worker.events.observing_request())
+                && ctx.worker.io.events.observing_request())
             .then(super::super::diagnostics::SectionPhases::default);
             let result = ctx
                 .worker
+                .io
                 .events
                 .resident_audio()
                 .ok_or(SessionError::Invalid("native worker unavailable"))
                 .and_then(|sink| {
                     if resident_audio::device_insert::should_stage_resident_graph_edit(
-                        ctx.worker.session.project(),
+                        ctx.worker.doc.session.project(),
                         &command,
                         sink,
                     ) || resident_audio::device_insert::stages_main_power_off(
-                        ctx.worker.session.project(),
+                        ctx.worker.doc.session.project(),
                         &command,
                         sink,
                     ) || resident_audio::device_insert::running_return_power_target(
-                        ctx.worker.session.project(),
+                        ctx.worker.doc.session.project(),
                         &command,
                         sink,
                     )
                     .is_some()
                         || resident_audio::device_insert::running_main_power_on(
-                            ctx.worker.session.project(),
+                            ctx.worker.doc.session.project(),
                             &command,
                             hex_engine::AudioSourceContext {
-                                project_generation: ctx.worker.project_generation,
-                                editor_revision: ctx.worker.revision,
+                                project_generation: ctx.worker.doc.project_generation,
+                                editor_revision: ctx.worker.doc.revision,
                             },
                             sink,
                         )
                         .is_some()
                         || resident_audio::device_insert::running_return_power_on(
-                            ctx.worker.session.project(),
+                            ctx.worker.doc.session.project(),
                             &command,
                             hex_engine::AudioSourceContext {
-                                project_generation: ctx.worker.project_generation,
-                                editor_revision: ctx.worker.revision,
+                                project_generation: ctx.worker.doc.project_generation,
+                                editor_revision: ctx.worker.doc.revision,
                             },
                             sink,
                         )
                         .is_some()
                         || resident_audio::device_insert::stopped_hosted_power(
-                            ctx.worker.session.project(),
+                            ctx.worker.doc.session.project(),
                             &command,
                             hex_engine::AudioSourceContext {
-                                project_generation: ctx.worker.project_generation,
-                                editor_revision: ctx.worker.revision,
+                                project_generation: ctx.worker.doc.project_generation,
+                                editor_revision: ctx.worker.doc.revision,
                             },
                             sink,
                         )?
                         .is_some()
                     {
-                        let staged = ctx.worker.session.stage_resident_device_insert(
+                        let staged = ctx.worker.doc.session.stage_resident_device_insert(
                             command,
                             hex_engine::AudioSourceContext {
-                                project_generation: ctx.worker.project_generation,
-                                editor_revision: ctx.worker.revision,
+                                project_generation: ctx.worker.doc.project_generation,
+                                editor_revision: ctx.worker.doc.revision,
                             },
                             sink,
                             admission,
-                            ctx.worker.resident_snapshot.as_ref(),
+                            ctx.worker.media.resident_snapshot.as_ref(),
                             None,
                             None,
                             ctx.outcome.request_document_intent,
@@ -240,15 +251,17 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                         if let Some(mut staged) = staged {
                             staged.cut_devices = ctx.outcome.cut_device_clipboard.take();
                             staged.cut_tracks = ctx.outcome.cut_clipboard.take();
-                            ctx.worker.pending_device_insert = Some(staged);
+                            ctx.worker.devices.pending_device_insert = Some(staged);
                         }
                         return Ok(None);
                     }
                     ctx.worker
+                        .doc
                         .session
                         .command_resident_snapshot_timed(
                             command,
                             ctx.worker
+                                .io
                                 .adopted_device_draft
                                 .as_ref()
                                 .map(|(_, target)| *target),
@@ -257,7 +270,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                                 sink,
                                 admission,
                             },
-                            ctx.worker.resident_snapshot.as_ref(),
+                            ctx.worker.media.resident_snapshot.as_ref(),
                             switch_phases.as_mut(),
                         )
                         .map(Some)
@@ -265,11 +278,11 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
             if matches!(result, Ok(Some(_)))
                 && let Some(phases) = switch_phases
             {
-                ctx.worker.events.record_track_switch_phases(phases);
+                ctx.worker.io.events.record_track_switch_phases(phases);
             }
             match result {
                 Ok(None) => {
-                    if let Some(pending) = &ctx.worker.pending_device_insert {
+                    if let Some(pending) = &ctx.worker.devices.pending_device_insert {
                         ctx.outcome.request_complete = false;
                         ctx.outcome.status = Some(format!(
                             "{} pending · waiting for audio",
@@ -286,15 +299,18 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                         ctx.outcome.failed_plugin_publication_confirmed = true;
                     }
                     ctx.outcome.created = Some(new);
-                    if !Arc::ptr_eq(&ctx.worker.session.project_arc(), &ctx.worker.state.project) {
-                        ctx.worker.unsaved = true;
+                    if !Arc::ptr_eq(
+                        &ctx.worker.doc.session.project_arc(),
+                        &ctx.worker.doc.state.project,
+                    ) {
+                        ctx.worker.doc.unsaved = true;
                         ctx.outcome.replacement_revision = Some(Arc::clone(&snapshot.prepared));
                         ctx.outcome.status =
                             Some("resident edit accepted · waiting for audio".into());
                     } else {
                         ctx.outcome.status = Some("no change".into());
                     }
-                    ctx.worker.resident_snapshot = Some(snapshot);
+                    ctx.worker.media.resident_snapshot = Some(snapshot);
                 }
                 Err(reason) => {
                     if recoverable_edit
@@ -302,8 +318,8 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                     {
                         ctx.outcome.resident_edit_source_unavailable =
                             Some(hex_engine::AudioSourceContext {
-                                project_generation: ctx.worker.project_generation,
-                                editor_revision: ctx.worker.revision,
+                                project_generation: ctx.worker.doc.project_generation,
+                                editor_revision: ctx.worker.doc.revision,
                             });
                     }
                     ctx.outcome.error = Some(reason.to_string());
@@ -315,30 +331,30 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
             if ctx.outcome.private_sampler
                 || matches!(&command,
                 Command::BindTrackSource { source: Some(source), .. }
-                if ctx.worker.session.project().native_source(*source).is_some_and(|definition|
+                if ctx.worker.doc.session.project().native_source(*source).is_some_and(|definition|
                     hex_engine::native_device_resources::requires_private_sampler_state(definition.instrument().state()))) =>
         {
-            let current = ctx.worker.compiled.as_ref().map(|(_, p)| {
+            let current = ctx.worker.media.compiled.as_ref().map(|(_, p)| {
                 hex_engine::native_device_resources::ControlSamplerSelection {
-                    sources: ctx.worker.current_sources.as_ref(),
+                    sources: ctx.worker.media.current_sources.as_ref(),
                     prepared: Some(p.as_ref()),
                 }
             });
-            match ctx.worker.session.command_service_snapshot(
+            match ctx.worker.doc.session.command_service_snapshot(
                 command,
-                ctx.worker.export_lane.admission_with_resident_owners(
+                ctx.worker.io.export_lane.admission_with_resident_owners(
                     current,
-                    ctx.worker.resident_seek.as_ref(),
-                    ctx.worker.resident_preview.as_ref(),
+                    ctx.worker.media.resident_seek.as_ref(),
+                    ctx.worker.media.resident_preview.as_ref(),
                 ),
             ) {
                 Ok((new, snapshot)) => {
                     ctx.outcome.created = Some(new);
-                    ctx.worker.unsaved = true;
+                    ctx.worker.doc.unsaved = true;
                     ctx.outcome.replacement_revision = Some(snapshot.prepared);
                     ctx.outcome.replacement_sources = Some(snapshot.sources);
                     ctx.outcome.status = Some(
-                        if ctx.worker.events.native_audio_requested() {
+                        if ctx.worker.io.events.native_audio_requested() {
                             "sampler assigned · preparing frame-zero native arrangement"
                         } else {
                             "sampler offline export supported · native playback unavailable"
@@ -360,17 +376,17 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
             stop_frame,
             ..
         } => {
-            if expected_generation != ctx.worker.project_generation
-                || expected_revision != ctx.worker.revision
+            if expected_generation != ctx.worker.doc.project_generation
+                || expected_revision != ctx.worker.doc.revision
             {
                 ctx.outcome.error =
                     Some("midi take refused · project changed; take retained".into());
-            } else if ctx.worker.device_gesture.snapshot().is_some() {
+            } else if ctx.worker.devices.device_gesture.snapshot().is_some() {
                 ctx.outcome.error =
                     Some("midi take refused · device edit is still applying".into());
             } else {
                 match crate::midi_recording::finish_ordered_take(
-                    ctx.worker.session.project(),
+                    ctx.worker.doc.session.project(),
                     &binding,
                     &notes,
                     &expressions,
@@ -378,33 +394,36 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                     stop_frame,
                 ) {
                     Ok(Some(command)) => {
-                        let before = ctx.worker.session.project().clone();
+                        let before = ctx.worker.doc.session.project().clone();
                         match resident_audio::execute_command(
-                            &mut ctx.worker.session,
+                            &mut ctx.worker.doc.session,
                             command,
                             ctx.worker
+                                .media
                                 .compiled
                                 .as_ref()
                                 .map(|(_, artifact)| artifact.as_ref()),
                             hex_engine::AudioSourceContext {
-                                project_generation: ctx.worker.project_generation,
-                                editor_revision: ctx.worker.revision.saturating_add(1),
+                                project_generation: ctx.worker.doc.project_generation,
+                                editor_revision: ctx.worker.doc.revision.saturating_add(1),
                             },
-                            &mut ctx.worker.events,
-                            &mut ctx.worker.resident_snapshot,
-                            ctx.worker.export_lane.admission_with_resident_owners(
-                                ctx.worker.compiled.as_ref().map(|(_, prepared)| {
+                            &mut ctx.worker.io.events,
+                            &mut ctx.worker.media.resident_snapshot,
+                            ctx.worker.io.export_lane.admission_with_resident_owners(
+                                ctx.worker.media.compiled.as_ref().map(|(_, prepared)| {
                                     hex_engine::native_device_resources::ControlSamplerSelection {
-                                        sources: ctx.worker.current_sources.as_ref(),
+                                        sources: ctx.worker.media.current_sources.as_ref(),
                                         prepared: Some(prepared),
                                     }
                                 }),
-                                ctx.worker.resident_seek.as_ref(),
-                                ctx.worker.resident_preview.as_ref(),
+                                ctx.worker.media.resident_seek.as_ref(),
+                                ctx.worker.media.resident_preview.as_ref(),
                             ),
                         ) {
-                            Ok((result, prepared)) if ctx.worker.session.project() != &before => {
-                                ctx.worker.unsaved = true;
+                            Ok((result, prepared))
+                                if ctx.worker.doc.session.project() != &before =>
+                            {
+                                ctx.worker.doc.unsaved = true;
                                 ctx.outcome.replacement_revision = Some(prepared);
                                 ctx.outcome.created = Some(result);
                                 ctx.outcome.status = Some("midi take committed".into());
@@ -439,26 +458,34 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
 
         Request::Edit(command)
             if resident_audio::device_insert::is_tempo_edit(&command)
-                && ctx.worker.session.audio_mode() == DocumentAudioMode::VerifiedStreaming
-                && ctx.worker.compiled.as_ref().is_some_and(|(_, prepared)| {
-                    prepared.arrangement().main_latency_frames() != 0
-                })
+                && ctx.worker.doc.session.audio_mode() == DocumentAudioMode::VerifiedStreaming
                 && ctx
                     .worker
+                    .media
+                    .compiled
+                    .as_ref()
+                    .is_some_and(|(_, prepared)| {
+                        prepared.arrangement().main_latency_frames() != 0
+                    })
+                && ctx
+                    .worker
+                    .io
                     .events
                     .resident_audio()
                     .is_some_and(|sink| sink.verified_tempo_playing()) =>
         {
             let result = ctx
                 .worker
+                .io
                 .events
                 .resident_audio()
                 .ok_or(SessionError::Invalid("native worker unavailable"))
                 .and_then(|sink| {
-                    ctx.worker.session.stage_verified_graph_edit(
+                    ctx.worker.doc.session.stage_verified_graph_edit(
                         command,
-                        &ctx.worker.state,
+                        &ctx.worker.doc.state,
                         ctx.worker
+                            .media
                             .compiled
                             .as_ref()
                             .map(|(_, prepared)| prepared.as_ref()),
@@ -470,7 +497,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                 });
             match result {
                 Ok(Some(staged)) => {
-                    ctx.worker.pending_device_insert = Some(staged);
+                    ctx.worker.devices.pending_device_insert = Some(staged);
                     ctx.outcome.request_complete = false;
                     ctx.outcome.status = Some("tempo edit pending · waiting for audio".into());
                 }
@@ -481,34 +508,35 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
 
         Request::Edit(command) if !ctx.outcome.pending_unit_originals.is_empty() => {
             let originals = std::mem::take(&mut ctx.outcome.pending_unit_originals);
-            let before = ctx.worker.session.project().clone();
+            let before = ctx.worker.doc.session.project().clone();
             match resident_audio::execute_command_with_originals(
-                &mut ctx.worker.session,
+                &mut ctx.worker.doc.session,
                 command,
                 originals,
                 ctx.worker
+                    .media
                     .compiled
                     .as_ref()
                     .map(|(_, artifact)| artifact.as_ref()),
                 hex_engine::AudioSourceContext {
-                    project_generation: ctx.worker.project_generation,
-                    editor_revision: ctx.worker.revision.saturating_add(1),
+                    project_generation: ctx.worker.doc.project_generation,
+                    editor_revision: ctx.worker.doc.revision.saturating_add(1),
                 },
-                &mut ctx.worker.events,
-                &mut ctx.worker.resident_snapshot,
-                ctx.worker.export_lane.admission_with_resident_owners(
-                    ctx.worker.compiled.as_ref().map(|(_, prepared)| {
+                &mut ctx.worker.io.events,
+                &mut ctx.worker.media.resident_snapshot,
+                ctx.worker.io.export_lane.admission_with_resident_owners(
+                    ctx.worker.media.compiled.as_ref().map(|(_, prepared)| {
                         hex_engine::native_device_resources::ControlSamplerSelection {
-                            sources: ctx.worker.current_sources.as_ref(),
+                            sources: ctx.worker.media.current_sources.as_ref(),
                             prepared: Some(prepared),
                         }
                     }),
-                    ctx.worker.resident_seek.as_ref(),
-                    ctx.worker.resident_preview.as_ref(),
+                    ctx.worker.media.resident_seek.as_ref(),
+                    ctx.worker.media.resident_preview.as_ref(),
                 ),
             ) {
-                Ok((result, prepared)) if ctx.worker.session.project() != &before => {
-                    ctx.worker.unsaved = true;
+                Ok((result, prepared)) if ctx.worker.doc.session.project() != &before => {
+                    ctx.worker.doc.unsaved = true;
                     ctx.outcome.replacement_revision = Some(prepared);
                     if !ctx.outcome.replacing_catalog_instrument {
                         ctx.outcome.created = Some(result);
@@ -531,35 +559,41 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                     source,
                     target,
                     prepared,
-                    ctx.worker.project_generation,
-                    ctx.worker.revision,
-                    ctx.worker.keyboard_activation.as_ref(),
-                    ctx.worker.keyboard_tuning_hint.as_ref(),
-                    ctx.worker.audition_activation.as_ref(),
+                    ctx.worker.doc.project_generation,
+                    ctx.worker.doc.revision,
+                    ctx.worker.media.keyboard_activation.as_ref(),
+                    ctx.worker.media.keyboard_tuning_hint.as_ref(),
+                    ctx.worker.media.audition_activation.as_ref(),
                     false,
                 )?;
                 Ok((source != target, keyboard))
             };
-            let result = if ctx.worker.session.audio_mode() == DocumentAudioMode::VerifiedStreaming
-                && let Some(sink) = ctx.worker.events.resident_audio()
+            let result = if ctx.worker.doc.session.audio_mode()
+                == DocumentAudioMode::VerifiedStreaming
+                && let Some(sink) = ctx.worker.io.events.resident_audio()
             {
-                ctx.worker.session.command_verified_prepared_revision_with(
-                    command,
-                    ctx.worker
-                        .compiled
-                        .as_ref()
-                        .map(|(_, artifact)| artifact.as_ref()),
-                    hex_engine::AudioSourceContext {
-                        project_generation: ctx.worker.project_generation,
-                        editor_revision: ctx.worker.revision.saturating_add(1),
-                    },
-                    sink,
-                    finish,
-                )
+                ctx.worker
+                    .doc
+                    .session
+                    .command_verified_prepared_revision_with(
+                        command,
+                        ctx.worker
+                            .media
+                            .compiled
+                            .as_ref()
+                            .map(|(_, artifact)| artifact.as_ref()),
+                        hex_engine::AudioSourceContext {
+                            project_generation: ctx.worker.doc.project_generation,
+                            editor_revision: ctx.worker.doc.revision.saturating_add(1),
+                        },
+                        sink,
+                        finish,
+                    )
             } else {
-                ctx.worker.session.command_prepared_revision_with(
+                ctx.worker.doc.session.command_prepared_revision_with(
                     command,
                     ctx.worker
+                        .media
                         .compiled
                         .as_ref()
                         .map(|(_, artifact)| artifact.as_ref()),
@@ -568,7 +602,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
             };
             match result {
                 Ok((result, (prepared, (true, keyboard)))) => {
-                    ctx.worker.unsaved = true;
+                    ctx.worker.doc.unsaved = true;
                     ctx.outcome.replacement_revision = Some(prepared);
                     ctx.outcome.tuning_input_publication = keyboard;
                     ctx.outcome.created = Some(result);

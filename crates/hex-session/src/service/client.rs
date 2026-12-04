@@ -141,6 +141,18 @@ pub(super) enum ExportWork {
     Render(ExportJob),
 }
 
+/// Configuration for starting a configured [`Service`] worker pair.
+pub(super) struct ServiceStartConfig {
+    pub(super) sample_rate: u32,
+    pub(super) history_capacity: usize,
+    pub(super) max_resident_frames: u64,
+    pub(super) recovery: Option<PathBuf>,
+    pub(super) exporter: Exporter,
+    pub(super) audio: Option<Box<dyn WorkerAudioSink>>,
+    pub(super) native: Option<crate::ResidentNativeReservation>,
+    pub(super) overview_budget: crate::source_overview::OverviewBudget,
+}
+
 impl Service {
     /// Configure fresh catalog creation without filesystem work. Accepted FIFO
     /// requests retain their captured directory; explicit saved/copied state
@@ -310,7 +322,6 @@ impl Service {
         )
     }
 
-    #[allow(clippy::too_many_arguments)] // Internal composition; public constructors stay explicit.
     pub(super) fn start_configured(
         sample_rate: u32,
         history_capacity: usize,
@@ -320,7 +331,7 @@ impl Service {
         audio: Option<Box<dyn WorkerAudioSink>>,
         native: Option<crate::ResidentNativeReservation>,
     ) -> Result<Self, ServiceError> {
-        Self::start_configured_in_overview_domain(
+        Self::start_configured_in_overview_domain(ServiceStartConfig {
             sample_rate,
             history_capacity,
             max_resident_frames,
@@ -328,20 +339,24 @@ impl Service {
             exporter,
             audio,
             native,
-            crate::source_overview::OverviewBudget::standard().map_err(ServiceError::Session)?,
-        )
+            overview_budget: crate::source_overview::OverviewBudget::standard()
+                .map_err(ServiceError::Session)?,
+        })
     }
-    #[allow(clippy::too_many_arguments)] // Existing worker composition plus one shared derived-data domain.
+
     pub(super) fn start_configured_in_overview_domain(
-        sample_rate: u32,
-        history_capacity: usize,
-        max_resident_frames: u64,
-        recovery: Option<PathBuf>,
-        exporter: Exporter,
-        audio: Option<Box<dyn WorkerAudioSink>>,
-        native: Option<crate::ResidentNativeReservation>,
-        overview_budget: crate::source_overview::OverviewBudget,
+        config: ServiceStartConfig,
     ) -> Result<Self, ServiceError> {
+        let ServiceStartConfig {
+            sample_rate,
+            history_capacity,
+            max_resident_frames,
+            recovery,
+            exporter,
+            audio,
+            native,
+            overview_budget,
+        } = config;
         let recovery_slot = recovery.clone();
         let shutdown = Arc::new(AtomicBool::new(false));
         let session = if audio.is_none() {
@@ -420,18 +435,18 @@ impl Service {
             .name("hex-export".into())
             .stack_size(8 * 1024 * 1024)
             .spawn(move || {
-                run_export_worker_with_recovery(
-                    export_work_rx,
-                    export_event_tx,
+                run_export_worker_with_recovery(ExportWorkerConfig {
+                    work: export_work_rx,
+                    events: export_event_tx,
                     exporter,
-                    finished_tx,
-                    export_shutdown,
-                    export_wake_hook,
-                    worker_export_drain,
-                    Some(worker_export_recovery),
+                    finished: finished_tx,
+                    shutdown: export_shutdown,
+                    wake_hook: export_wake_hook,
+                    drain_signal: worker_export_drain,
+                    recovery: Some(worker_export_recovery),
                     #[cfg(test)]
-                    worker_test_hook,
-                )
+                    test_hook: worker_test_hook,
+                })
             })
             .map_err(ServiceError::Worker)?;
         let worker_shutdown = Arc::clone(&shutdown);
@@ -532,21 +547,21 @@ impl Service {
                         session.with_shutdown(worker_shutdown)
                     }
                 };
-                run_worker(
+                run_worker(WorkerInit {
                     session,
                     history_capacity,
-                    request_rx,
-                    worker_document_intent,
+                    requests: request_rx,
+                    document_intent: worker_document_intent,
                     events,
                     export_lane,
-                    actor_export_events,
+                    export_events: actor_export_events,
                     recovery,
                     resident_seek,
-                    track_switch_view_tx,
-                    arrangement_edit_view_tx,
-                    worker_clip_audition,
-                    worker_automation_locked,
-                )
+                    track_switch_views: track_switch_view_tx,
+                    arrangement_edit_views: arrangement_edit_view_tx,
+                    clip_audition: worker_clip_audition,
+                    automation_locked: worker_automation_locked,
+                })
             })
             .map_err(ServiceError::Worker)?;
         Ok(Self {

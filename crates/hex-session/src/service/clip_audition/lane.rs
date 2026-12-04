@@ -298,9 +298,16 @@ impl Lane {
         }
         if restore {
             self.next_attempt = Some(Instant::now() + RETRY_INTERVAL);
-            if let Err(error) =
-                resident_preview::restore(session, context, current, preview, sink, admission)
-                && let Some(diagnostics) = diagnostics
+            if let Err(error) = resident_preview::restore(
+                session,
+                context,
+                resident_preview::PreviewTarget {
+                    current,
+                    preview,
+                    sink,
+                    admission,
+                },
+            ) && let Some(diagnostics) = diagnostics
             {
                 diagnostics.record_clip_audition_restore_failure(context, &error);
             }
@@ -314,10 +321,12 @@ impl Lane {
                 session,
                 canonical_source,
                 target,
-                current,
-                preview,
-                sink,
-                admission,
+                resident_preview::PreviewTarget {
+                    current,
+                    preview,
+                    sink,
+                    admission,
+                },
                 &cancel,
             );
             let cancelled = cancel.load(Ordering::Acquire);

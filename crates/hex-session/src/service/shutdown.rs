@@ -355,10 +355,10 @@ mod tests {
             let drain_signal = Arc::new(WakeSignal::default());
             let worker_drain = Arc::clone(&drain_signal);
             let worker = thread::spawn(move || {
-                run_export_worker_with_recovery(
-                    work_rx,
-                    events_tx,
-                    Arc::new(
+                run_export_worker_with_recovery(ExportWorkerConfig {
+                    work: work_rx,
+                    events: events_tx,
+                    exporter: Arc::new(
                         |path, prepared, start, frames, signal, format, ctrl, publication| {
                             hex_export::render_prepared_with_policy(hex_export::ExportJobSpec {
                                 path,
@@ -374,13 +374,13 @@ mod tests {
                             .map_err(ExportFailure::from)
                         },
                     ),
-                    finished_tx,
-                    worker_shutdown,
-                    client::WakeHook::default(),
-                    worker_drain,
-                    Some(worker_recovery),
-                    Arc::new(std::sync::Mutex::new(None)),
-                );
+                    finished: finished_tx,
+                    shutdown: worker_shutdown,
+                    wake_hook: client::WakeHook::default(),
+                    drain_signal: worker_drain,
+                    recovery: Some(worker_recovery),
+                    test_hook: Arc::new(std::sync::Mutex::new(None)),
+                });
             });
 
             work_tx.send(ExportWork::Render(job)).unwrap();

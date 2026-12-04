@@ -28,8 +28,8 @@ pub(crate) use document_ops::{
 #[cfg(test)]
 pub(crate) use export_worker::run_export_worker;
 pub(crate) use export_worker::{
-    export_destination_is_original_media, latest_timeline_content_end, matches_reserved_paths,
-    run_export_worker_with_recovery,
+    ExportWorkerConfig, export_destination_is_original_media, latest_timeline_content_end,
+    matches_reserved_paths, run_export_worker_with_recovery,
 };
 pub(crate) use live_input::{
     TuningInputPublication, compile, native_playback, prepare_tuning_input_publication,
@@ -55,29 +55,36 @@ pub(super) enum ArrangementClipboard {
     Clips(Arc<hex_project::ClipClipboard>),
 }
 
-/// Long-lived worker state and borrowed request context carried across dispatch.
-pub(super) struct WorkerState<'a> {
+/// Document, persistence, recovery, and editing-clipboard state owned by the worker.
+pub(super) struct WorkerDocumentState<'a> {
     pub(super) session: Session,
     pub(super) history_capacity: usize,
-    pub(super) requests: Receiver<QueuedRequest>,
     pub(super) document_intent: Arc<std::sync::atomic::AtomicU64>,
-    pub(super) events: WorkerEvents,
-    pub(super) export_lane: ExportLane,
-    pub(super) recovery: Option<PathBuf>,
-    pub(super) resident_seek: Option<resident_seek::Lane>,
     pub(super) revision: u64,
     pub(super) unsaved: bool,
-    pub(super) range_clipboard: Option<ArrangementClipboard>,
-    pub(super) automation_locked: Arc<AtomicBool>,
-    pub(super) track_clipboard: Option<Arc<hex_project::TrackClipboard>>,
-    pub(super) device_clipboard: Option<Arc<hex_project::DeviceClipboard>>,
-    pub(super) media_base: Option<PathBuf>,
-    pub(super) document: Option<DocumentHandle>,
-    pub(super) journal: Option<hex_storage::Journal>,
-    pub(super) recovery_tracker: recovery::RecoveryTracker,
-    pub(super) midi_preview: Arc<hex_engine::MidiArrangementPreview>,
     pub(super) project_generation: u64,
     pub(super) state: Arc<ViewState>,
+    pub(super) document: Option<DocumentHandle>,
+    pub(super) media_base: Option<PathBuf>,
+    pub(super) recovery: Option<PathBuf>,
+    pub(super) journal: Option<hex_storage::Journal>,
+    pub(super) recovery_tracker: recovery::RecoveryTracker,
+    pub(super) range_clipboard: Option<ArrangementClipboard>,
+    pub(super) track_clipboard: Option<Arc<hex_project::TrackClipboard>>,
+    pub(super) device_clipboard: Option<Arc<hex_project::DeviceClipboard>>,
+    pub(super) automation_locked: Arc<AtomicBool>,
+    pub(super) defaults_root: Option<&'a Path>,
+}
+
+/// Compiled audio, resident preview, import decode, and live-input state owned by the worker.
+pub(super) struct WorkerMediaState {
+    pub(super) midi_preview: Arc<hex_engine::MidiArrangementPreview>,
+    pub(super) resident_seek: Option<resident_seek::Lane>,
+    pub(super) compiled: Option<(u64, Arc<PreparedRevision>)>,
+    pub(super) current_sources: Option<hex_engine::native_device_resources::ControlSamplerSources>,
+    pub(super) resident_snapshot: Option<resident_audio::Snapshot>,
+    pub(super) resident_preview: Option<resident_preview::Preview>,
+    pub(super) import_decode: truncated_import::ImportDecode,
     pub(super) keyboard_activation: Option<(
         u64,
         u64,
@@ -88,23 +95,37 @@ pub(super) struct WorkerState<'a> {
         Option<hex_engine::computer_keyboard::ComputerKeyboardTuningHint>,
     pub(super) audition_activation: Option<Arc<hex_engine::tuning_audition::TuningAuditionInput>>,
     pub(super) live_expression: Option<Arc<hex_engine::live_expression::LiveExpressionInput>>,
-    pub(super) compiled: Option<(u64, Arc<PreparedRevision>)>,
-    pub(super) current_sources: Option<hex_engine::native_device_resources::ControlSamplerSources>,
-    pub(super) resident_snapshot: Option<resident_audio::Snapshot>,
-    pub(super) resident_preview: Option<resident_preview::Preview>,
+}
+
+/// Active device/tuning gestures and in-flight device mutations owned by the worker.
+pub(super) struct WorkerDeviceState<'a> {
     pub(super) device_gesture: GestureMachine,
     pub(super) tuning_gesture: TuningGestureMachine,
     pub(super) pending_sampler_parameter: Option<SamplerEdit>,
     pub(super) pending_plugin_effect: Option<plugin_effect::Pending>,
     pub(super) pending_device_insert: Option<resident_audio::device_insert::Pending>,
     pub(super) pending_stopped_restore: Option<hex_engine::AudioSourceContext>,
+    pub(super) comparison_binding: &'a Option<ComparisonAudioBinding>,
+}
+
+/// Worker request/event channels, export lane, and automation recording lanes.
+pub(super) struct WorkerIoState<'a> {
+    pub(super) requests: Receiver<QueuedRequest>,
+    pub(super) events: WorkerEvents,
+    pub(super) export_lane: ExportLane,
     pub(super) native_automation_take: native_automation_recording::Lane,
     pub(super) plugin_recording: plugin_recording::State,
-    pub(super) defaults_root: Option<&'a Path>,
-    pub(super) import_decode: truncated_import::ImportDecode,
     pub(super) adopted_device_draft:
         &'a Option<(PathBuf, native_automation_recording::TakePublication)>,
-    pub(super) comparison_binding: &'a Option<ComparisonAudioBinding>,
+}
+
+/// Long-lived worker state and borrowed request context carried across dispatch,
+/// decomposed into four cohesive subsystem owners.
+pub(super) struct WorkerState<'a> {
+    pub(super) doc: WorkerDocumentState<'a>,
+    pub(super) media: WorkerMediaState,
+    pub(super) devices: WorkerDeviceState<'a>,
+    pub(super) io: WorkerIoState<'a>,
 }
 
 /// Per-request outcome, acknowledgement, and publication scratch fields.
@@ -280,37 +301,25 @@ struct RequestExecution {
     pub(super) outcome: RequestOutcome,
 }
 
-#[allow(clippy::too_many_arguments)] // Existing worker composition plus private ownership of the existing seek worker.
-pub(super) fn run_worker(
-    session: Session,
-    history_capacity: usize,
-    requests: Receiver<QueuedRequest>,
-    document_intent: Arc<std::sync::atomic::AtomicU64>,
-    events: WorkerEvents,
-    export_lane: ExportLane,
-    export_events: SyncSender<ExportEvent>,
-    recovery: Option<PathBuf>,
-    resident_seek: Option<resident_seek::Lane>,
-    track_switch_views: track_switch_views::Sender,
-    arrangement_edit_views: arrangement_edit_views::Sender,
-    clip_audition: Arc<clip_audition::Mailbox>,
-    automation_locked: Arc<AtomicBool>,
-) {
-    let mut worker = WorkerLoop::new(
-        session,
-        history_capacity,
-        requests,
-        document_intent,
-        events,
-        export_lane,
-        export_events,
-        recovery,
-        resident_seek,
-        track_switch_views,
-        arrangement_edit_views,
-        clip_audition,
-        automation_locked,
-    );
+/// Startup dependencies passed to [`run_worker`] and [`WorkerLoop::new`].
+pub(super) struct WorkerInit {
+    pub(super) session: Session,
+    pub(super) history_capacity: usize,
+    pub(super) requests: Receiver<QueuedRequest>,
+    pub(super) document_intent: Arc<std::sync::atomic::AtomicU64>,
+    pub(super) events: WorkerEvents,
+    pub(super) export_lane: ExportLane,
+    pub(super) export_events: SyncSender<ExportEvent>,
+    pub(super) recovery: Option<PathBuf>,
+    pub(super) resident_seek: Option<resident_seek::Lane>,
+    pub(super) track_switch_views: track_switch_views::Sender,
+    pub(super) arrangement_edit_views: arrangement_edit_views::Sender,
+    pub(super) clip_audition: Arc<clip_audition::Mailbox>,
+    pub(super) automation_locked: Arc<AtomicBool>,
+}
+
+pub(super) fn run_worker(init: WorkerInit) {
+    let mut worker = WorkerLoop::new(init);
     if !worker.bootstrap_initial_event() {
         return;
     }

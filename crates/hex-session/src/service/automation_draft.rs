@@ -127,12 +127,11 @@ pub fn discover_on_control(directory: &Path, max_entries: usize) -> Result<Draft
     DraftDiscoveryCursor::open_on_control(directory)?.next_page_on_control(max_entries)
 }
 
-// One preallocated payload per loan. The larger group row changes no
-// loan, ACK or terminal credit and is never copied into a callback.
-#[allow(clippy::large_enum_variant)]
+// One preallocated payload per loan. Boxing the wider group row keeps the enum
+// compact without changing loan, ACK, or terminal credit; callbacks never see it.
 enum BatchPayload {
-    Single([AppliedEvent; EVENTS_PER_BATCH]),
-    Group([GroupDraftEvent; EVENTS_PER_BATCH]),
+    Single(Box<[AppliedEvent; EVENTS_PER_BATCH]>),
+    Group(Box<[GroupDraftEvent; EVENTS_PER_BATCH]>),
 }
 struct Batch {
     slot: usize,
@@ -358,9 +357,9 @@ fn spawn_with_start(
     let grouped = writer.has_group_records();
     let free = std::array::from_fn(|slot| {
         let payload = if grouped {
-            BatchPayload::Group([group_empty; EVENTS_PER_BATCH])
+            BatchPayload::Group(Box::new([group_empty; EVENTS_PER_BATCH]))
         } else {
-            BatchPayload::Single([empty; EVENTS_PER_BATCH])
+            BatchPayload::Single(Box::new([empty; EVENTS_PER_BATCH]))
         };
         Some(Box::new(Batch {
             slot,

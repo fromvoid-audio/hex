@@ -346,10 +346,12 @@ impl WorkerLoop {
                                             project_generation,
                                             editor_revision: revision,
                                         },
-                                        resident_snapshot,
-                                        resident_preview,
-                                        sink,
-                                        admission,
+                                        resident_preview::PreviewTarget {
+                                            current: resident_snapshot,
+                                            preview: resident_preview,
+                                            sink,
+                                            admission,
+                                        },
                                         Some(&mut recording),
                                     );
                                 }
@@ -360,10 +362,12 @@ impl WorkerLoop {
                                         project_generation,
                                         editor_revision: revision,
                                     },
-                                    resident_snapshot,
-                                    resident_preview,
-                                    sink,
-                                    admission,
+                                    resident_preview::PreviewTarget {
+                                        current: resident_snapshot,
+                                        preview: resident_preview,
+                                        sink,
+                                        admission,
+                                    },
                                 )
                             },
                         );
@@ -450,10 +454,12 @@ impl WorkerLoop {
                                         project_generation,
                                         editor_revision: revision,
                                     },
-                                    resident_snapshot,
-                                    resident_preview,
-                                    sink,
-                                    admission,
+                                    resident_preview::PreviewTarget {
+                                        current: resident_snapshot,
+                                        preview: resident_preview,
+                                        sink,
+                                        admission,
+                                    },
                                 )
                             },
                         );
@@ -821,10 +827,12 @@ impl WorkerLoop {
                                 job,
                                 session,
                                 &snapshot,
-                                resident_snapshot.as_ref(),
-                                sink,
-                                resident_seek.as_ref(),
-                                resident_preview.as_ref(),
+                                export_lane::PrivateJobOwners {
+                                    live: resident_snapshot.as_ref(),
+                                    sink,
+                                    seeks: resident_seek.as_ref(),
+                                    preview: resident_preview.as_ref(),
+                                },
                             )
                         })
                     }

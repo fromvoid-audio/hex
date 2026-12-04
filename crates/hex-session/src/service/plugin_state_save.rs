@@ -162,7 +162,6 @@ pub(super) fn project_for_export_with_capture(
 /// plug-in state. Covers Track effects/instruments, Return effects, and Main
 /// effects (including descendants of any selected effect). The original
 /// canonical devices and their runtimes stay untouched if capture fails.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn capture_devices_for_clipboard(
     project: &Project,
     owner: hex_project::DeviceChainOwner,
@@ -250,7 +249,6 @@ pub(super) fn capture_devices_for_clipboard(
 /// Freeze the selected tracks from a temporary projection of their live
 /// plug-in state. The original canonical track and its runtime stay owned by
 /// the existing edit transaction, including when capture or paste is refused.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn capture_tracks_for_clipboard(
     project: &Project,
     tracks: &hex_project::TrackSelectionIds,

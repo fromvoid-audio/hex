@@ -25,6 +25,14 @@ pub(super) struct ActiveExport {
     pub(super) runtime_bytes: usize,
     dispatch: DispatchState,
 }
+/// Borrowed live-graph owners required when admitting a private offline export job.
+pub(super) struct PrivateJobOwners<'a> {
+    pub(super) live: Option<&'a resident_audio::Snapshot>,
+    pub(super) sink: &'a dyn WorkerAudioSink,
+    pub(super) seeks: Option<&'a super::resident_seek::Lane>,
+    pub(super) preview: Option<&'a super::resident_preview::Preview>,
+}
+
 pub(super) struct ExportLane {
     work: Option<SyncSender<ExportWork>>,
     finished: Receiver<u64>,
@@ -466,17 +474,19 @@ impl ExportLane {
     }
 
     /// Admit an independently compiled offline graph alongside the live graph.
-    #[allow(clippy::too_many_arguments)] // Both graph owners and the existing admission lanes remain explicit.
     pub(super) fn prepare_private_job(
         &mut self,
         job: &mut ExportJob,
         session: &Session,
         snapshot: &resident_audio::Snapshot,
-        live: Option<&resident_audio::Snapshot>,
-        sink: &dyn WorkerAudioSink,
-        seeks: Option<&super::resident_seek::Lane>,
-        preview: Option<&super::resident_preview::Preview>,
+        owners: PrivateJobOwners<'_>,
     ) -> Result<(), String> {
+        let PrivateJobOwners {
+            live,
+            sink,
+            seeks,
+            preview,
+        } = owners;
         self.poll();
         if job.foreign.is_none() {
             return Err("private vst3 export requires private foreign processors".into());

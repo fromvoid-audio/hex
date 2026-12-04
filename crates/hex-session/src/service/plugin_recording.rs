@@ -429,6 +429,13 @@ impl State {
         self.active.is_some()
     }
 }
+/// Borrowed audio sink, current snapshot, and admission context for post-gesture recording.
+pub(super) struct RecordingAfterTarget<'a, 'b> {
+    pub(super) sink: &'a mut dyn WorkerAudioSink,
+    pub(super) current: &'a mut Option<resident_audio::Snapshot>,
+    pub(super) admission: sampler_export::Admission<'b>,
+}
+
 impl Preparation<'_> {
     pub(super) fn handles(&self, operation: PluginGesturePreparation) -> bool {
         if let PluginGesturePreparation::Begin { recording, .. } = operation {
@@ -565,17 +572,19 @@ impl Preparation<'_> {
             .is_some_and(|active| active.pending.is_some())
             .then(|| self.pending_result())
     }
-    #[allow(clippy::too_many_arguments)] // Original host result plus the canonical publication owners.
     pub(super) fn after(
         &mut self,
         session: &mut Session,
         operation: PluginGesturePreparation,
         context: hex_engine::AudioSourceContext,
-        sink: &mut dyn WorkerAudioSink,
         result: Result<PluginParameterGestureResult, PluginParameterGestureError>,
-        current: &mut Option<resident_audio::Snapshot>,
-        admission: sampler_export::Admission<'_>,
+        target: RecordingAfterTarget<'_, '_>,
     ) -> PreparedGesture {
+        let RecordingAfterTarget {
+            sink,
+            current,
+            admission,
+        } = target;
         if let PluginGesturePreparation::Begin { snapshot, .. } = operation {
             result.map_err(host_error)?;
             let admitted = (|| {
@@ -987,7 +996,6 @@ impl Preparation<'_> {
         }
     }
 
-    #[allow(clippy::too_many_arguments)] // Exact terminal and current publication owners.
     fn finish(
         &mut self,
         session: &mut Session,

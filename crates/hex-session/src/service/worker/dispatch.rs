@@ -423,47 +423,55 @@ impl WorkerLoop {
             let mut ctx = WorkerDispatch {
                 track_switch_request: exec.meta.track_switch_request,
                 worker: WorkerState {
-                    session,
-                    history_capacity,
-                    requests,
-                    document_intent,
-                    events,
-                    export_lane,
-                    recovery,
-                    resident_seek,
-                    revision,
-                    unsaved,
-                    range_clipboard,
-                    automation_locked: Arc::clone(&automation_locked),
-                    track_clipboard,
-                    device_clipboard,
-                    media_base,
-                    document,
-                    journal,
-                    recovery_tracker,
-                    midi_preview,
-                    project_generation,
-                    state,
-                    keyboard_activation,
-                    keyboard_tuning_hint,
-                    audition_activation,
-                    live_expression,
-                    compiled,
-                    current_sources,
-                    resident_snapshot,
-                    resident_preview,
-                    device_gesture,
-                    tuning_gesture,
-                    pending_sampler_parameter,
-                    pending_plugin_effect,
-                    pending_device_insert,
-                    pending_stopped_restore,
-                    native_automation_take,
-                    plugin_recording,
-                    defaults_root,
-                    import_decode,
-                    adopted_device_draft: &adopted_device_draft,
-                    comparison_binding: &comparison_binding,
+                    doc: WorkerDocumentState {
+                        session,
+                        history_capacity,
+                        document_intent,
+                        revision,
+                        unsaved,
+                        project_generation,
+                        state,
+                        document,
+                        media_base,
+                        recovery,
+                        journal,
+                        recovery_tracker,
+                        range_clipboard,
+                        track_clipboard,
+                        device_clipboard,
+                        automation_locked: Arc::clone(&automation_locked),
+                        defaults_root,
+                    },
+                    media: WorkerMediaState {
+                        midi_preview,
+                        resident_seek,
+                        compiled,
+                        current_sources,
+                        resident_snapshot,
+                        resident_preview,
+                        import_decode,
+                        keyboard_activation,
+                        keyboard_tuning_hint,
+                        audition_activation,
+                        live_expression,
+                    },
+                    devices: WorkerDeviceState {
+                        device_gesture,
+                        tuning_gesture,
+                        pending_sampler_parameter,
+                        pending_plugin_effect,
+                        pending_device_insert,
+                        pending_stopped_restore,
+                        comparison_binding: &comparison_binding,
+                    },
+                    io: WorkerIoState {
+                        requests,
+                        events,
+                        export_lane,
+                        native_automation_take,
+                        plugin_recording,
+                        adopted_device_draft: &adopted_device_draft,
+                    },
                 },
                 outcome: RequestOutcome {
                     request_document_intent,
@@ -650,41 +658,41 @@ impl WorkerLoop {
                 | Request::RestoreStoppedPlayback
                 | Request::TuningGesture(..)) => live_input::handle(&mut ctx, req),
             };
-            session = ctx.worker.session;
-            requests = ctx.worker.requests;
-            document_intent = ctx.worker.document_intent;
-            events = ctx.worker.events;
-            export_lane = ctx.worker.export_lane;
-            recovery = ctx.worker.recovery;
-            resident_seek = ctx.worker.resident_seek;
-            revision = ctx.worker.revision;
-            unsaved = ctx.worker.unsaved;
-            range_clipboard = ctx.worker.range_clipboard;
-            track_clipboard = ctx.worker.track_clipboard;
-            device_clipboard = ctx.worker.device_clipboard;
-            media_base = ctx.worker.media_base;
-            document = ctx.worker.document;
-            journal = ctx.worker.journal;
-            recovery_tracker = ctx.worker.recovery_tracker;
-            midi_preview = ctx.worker.midi_preview;
-            state = ctx.worker.state;
-            keyboard_activation = ctx.worker.keyboard_activation;
-            keyboard_tuning_hint = ctx.worker.keyboard_tuning_hint;
-            audition_activation = ctx.worker.audition_activation;
-            live_expression = ctx.worker.live_expression;
-            compiled = ctx.worker.compiled;
-            current_sources = ctx.worker.current_sources;
-            resident_snapshot = ctx.worker.resident_snapshot;
-            resident_preview = ctx.worker.resident_preview;
-            device_gesture = ctx.worker.device_gesture;
-            tuning_gesture = ctx.worker.tuning_gesture;
-            pending_sampler_parameter = ctx.worker.pending_sampler_parameter;
-            pending_plugin_effect = ctx.worker.pending_plugin_effect;
-            pending_device_insert = ctx.worker.pending_device_insert;
-            pending_stopped_restore = ctx.worker.pending_stopped_restore;
-            native_automation_take = ctx.worker.native_automation_take;
-            plugin_recording = ctx.worker.plugin_recording;
-            import_decode = ctx.worker.import_decode;
+            session = ctx.worker.doc.session;
+            document_intent = ctx.worker.doc.document_intent;
+            revision = ctx.worker.doc.revision;
+            unsaved = ctx.worker.doc.unsaved;
+            state = ctx.worker.doc.state;
+            document = ctx.worker.doc.document;
+            media_base = ctx.worker.doc.media_base;
+            recovery = ctx.worker.doc.recovery;
+            journal = ctx.worker.doc.journal;
+            recovery_tracker = ctx.worker.doc.recovery_tracker;
+            range_clipboard = ctx.worker.doc.range_clipboard;
+            track_clipboard = ctx.worker.doc.track_clipboard;
+            device_clipboard = ctx.worker.doc.device_clipboard;
+            midi_preview = ctx.worker.media.midi_preview;
+            resident_seek = ctx.worker.media.resident_seek;
+            compiled = ctx.worker.media.compiled;
+            current_sources = ctx.worker.media.current_sources;
+            resident_snapshot = ctx.worker.media.resident_snapshot;
+            resident_preview = ctx.worker.media.resident_preview;
+            import_decode = ctx.worker.media.import_decode;
+            keyboard_activation = ctx.worker.media.keyboard_activation;
+            keyboard_tuning_hint = ctx.worker.media.keyboard_tuning_hint;
+            audition_activation = ctx.worker.media.audition_activation;
+            live_expression = ctx.worker.media.live_expression;
+            device_gesture = ctx.worker.devices.device_gesture;
+            tuning_gesture = ctx.worker.devices.tuning_gesture;
+            pending_sampler_parameter = ctx.worker.devices.pending_sampler_parameter;
+            pending_plugin_effect = ctx.worker.devices.pending_plugin_effect;
+            pending_device_insert = ctx.worker.devices.pending_device_insert;
+            pending_stopped_restore = ctx.worker.devices.pending_stopped_restore;
+            requests = ctx.worker.io.requests;
+            events = ctx.worker.io.events;
+            export_lane = ctx.worker.io.export_lane;
+            native_automation_take = ctx.worker.io.native_automation_take;
+            plugin_recording = ctx.worker.io.plugin_recording;
             device_insert_proposal = ctx.outcome.device_insert_proposal;
             device_insert_proposal_accepted = ctx.outcome.device_insert_proposal_accepted;
             seek_submitted = ctx.outcome.seek_submitted;

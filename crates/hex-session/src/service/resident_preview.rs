@@ -111,27 +111,32 @@ fn metadata(
         requires_preroll: prepared.arrangement_seek_requires_preroll(),
     }
 }
-#[allow(clippy::too_many_arguments)] // One canonical worker's actual current/preview owners and final publication hook.
+/// Borrowed canonical/preview owners, audio sink, and admission context shared
+/// across resident preview preparation, commit, restore, and input publication.
+pub(in crate::service) struct PreviewTarget<'a, 'b> {
+    pub(in crate::service) current: &'a mut Option<resident_audio::Snapshot>,
+    pub(in crate::service) preview: &'a mut Option<Preview>,
+    pub(in crate::service) sink: &'a mut dyn WorkerAudioSink,
+    pub(in crate::service) admission: sampler_export::Admission<'b>,
+}
+
 pub(super) fn device_operation(
     session: &mut Session,
     operation: GesturePreparation,
     context: hex_engine::AudioSourceContext,
-    current: &mut Option<resident_audio::Snapshot>,
-    preview: &mut Option<Preview>,
-    sink: &mut dyn WorkerAudioSink,
-    admission: sampler_export::Admission<'_>,
+    target: PreviewTarget<'_, '_>,
 ) -> crate::device_gesture::PreparedGesture {
     match operation {
-        GesturePreparation::Plugin(operation) => plugin_parameter::operation(
-            session, operation, context, current, preview, sink, admission,
-        ),
+        GesturePreparation::Plugin(operation) => {
+            plugin_parameter::operation(session, operation, context, target)
+        }
         GesturePreparation::UnchangedPairPreview(draft) => {
             if preview_owner_unchanged(
-                current.as_ref(),
-                preview.as_ref(),
+                target.current.as_ref(),
+                target.preview.as_ref(),
                 context,
                 draft.key,
-                sink.resident_publication_readiness(),
+                target.sink.resident_publication_readiness(),
             ) {
                 return Ok(None);
             }
@@ -146,10 +151,7 @@ pub(super) fn device_operation(
                 command_for_snapshot(session, draft)?,
                 identity,
                 context,
-                current,
-                preview,
-                sink,
-                admission,
+                target,
                 None,
             )
         }
@@ -165,10 +167,7 @@ pub(super) fn device_operation(
                 command_for_snapshot(session, draft)?,
                 identity,
                 context,
-                current,
-                preview,
-                sink,
-                admission,
+                target,
                 None,
             )
         }
@@ -176,23 +175,17 @@ pub(super) fn device_operation(
             session,
             command_for_snapshot(session, draft)?,
             context,
-            current,
-            preview,
-            sink,
-            admission,
+            target,
         ),
-        GesturePreparation::Restore => restore(session, context, current, preview, sink, admission),
+        GesturePreparation::Restore => restore(session, context, target),
     }
 }
-#[allow(clippy::too_many_arguments)] // Same owner/admission boundary as ordinary device gestures.
+
 pub(super) fn tuning_operation(
     session: &mut Session,
     operation: crate::tuning_gesture::TuningPreparation,
     context: hex_engine::AudioSourceContext,
-    current: &mut Option<resident_audio::Snapshot>,
-    preview: &mut Option<Preview>,
-    sink: &mut dyn WorkerAudioSink,
-    admission: sampler_export::Admission<'_>,
+    target: PreviewTarget<'_, '_>,
 ) -> crate::device_gesture::PreparedGesture {
     use crate::tuning_gesture::TuningPreparation;
     match operation {
@@ -206,41 +199,29 @@ pub(super) fn tuning_operation(
                 sequence: draft.sequence,
             }),
             context,
-            current,
-            preview,
-            sink,
-            admission,
+            target,
             None,
         ),
-        TuningPreparation::Commit(draft) => commit_preview(
-            session,
-            Command::SetTuning(draft.tuning),
-            context,
-            current,
-            preview,
-            sink,
-            admission,
-        ),
-        TuningPreparation::Restore => device_operation(
-            session,
-            GesturePreparation::Restore,
-            context,
-            current,
-            preview,
-            sink,
-            admission,
-        ),
+        TuningPreparation::Commit(draft) => {
+            commit_preview(session, Command::SetTuning(draft.tuning), context, target)
+        }
+        TuningPreparation::Restore => {
+            device_operation(session, GesturePreparation::Restore, context, target)
+        }
     }
 }
 
 pub(super) fn restore(
     session: &Session,
     context: hex_engine::AudioSourceContext,
-    current: &mut Option<resident_audio::Snapshot>,
-    preview: &mut Option<Preview>,
-    sink: &mut dyn WorkerAudioSink,
-    admission: sampler_export::Admission<'_>,
+    target: PreviewTarget<'_, '_>,
 ) -> crate::device_gesture::PreparedGesture {
+    let PreviewTarget {
+        current,
+        preview,
+        sink,
+        admission,
+    } = target;
     let snapshot = current
         .as_mut()
         .ok_or(SessionError::Invalid("canonical playback unavailable"))?;
@@ -269,20 +250,22 @@ pub(super) fn restore(
     Ok(Some((session.project_arc(), prepared)))
 }
 
-#[allow(clippy::too_many_arguments)] // One canonical worker's actual current/preview owners and verified source custody.
 pub(super) fn clip_audition(
     session: &Session,
     canonical_source: Option<&Arc<CanonicalAudioSourceSnapshot>>,
     target: clip_audition::Target,
-    current: &mut Option<resident_audio::Snapshot>,
-    preview: &mut Option<Preview>,
-    sink: &mut dyn WorkerAudioSink,
-    admission: sampler_export::Admission<'_>,
+    preview_target: PreviewTarget<'_, '_>,
     cancel: &Arc<AtomicBool>,
 ) -> crate::device_gesture::PreparedGesture {
     if session.audio_mode() == DocumentAudioMode::VerifiedStreaming
         && let clip_audition::Target::Move(move_target) = &target
     {
+        let PreviewTarget {
+            current,
+            preview,
+            sink,
+            admission,
+        } = preview_target;
         let canonical_source =
             canonical_source.ok_or(SessionError::Invalid("canonical audio source unavailable"))?;
         let canonical = current
@@ -344,24 +327,24 @@ pub(super) fn clip_audition(
                 target.command(),
                 Identity::Clip(target.clone()),
                 target.context(),
-                current,
-                preview,
-                sink,
-                admission,
+                preview_target,
                 Some(cancel),
             )
         })
 }
-#[allow(clippy::too_many_arguments)] // Last fallible publication remains inside the reserved canonical transaction.
+
 fn commit_preview(
     session: &mut Session,
     command: Command,
     context: hex_engine::AudioSourceContext,
-    current: &mut Option<resident_audio::Snapshot>,
-    preview: &mut Option<Preview>,
-    sink: &mut dyn WorkerAudioSink,
-    admission: sampler_export::Admission<'_>,
+    target: PreviewTarget<'_, '_>,
 ) -> crate::device_gesture::PreparedGesture {
+    let PreviewTarget {
+        current,
+        preview,
+        sink,
+        admission,
+    } = target;
     let next = context
         .editor_revision
         .checked_add(1)
@@ -381,18 +364,21 @@ fn commit_preview(
     *preview = None;
     Ok(Some((session.project_arc(), prepared)))
 }
-#[allow(clippy::too_many_arguments)] // One finite overlay editor and the actual publication/source union.
+
 fn prepare_preview(
     session: &Session,
     command: Command,
     identity: Identity,
     context: hex_engine::AudioSourceContext,
-    current: &mut Option<resident_audio::Snapshot>,
-    preview: &mut Option<Preview>,
-    sink: &mut dyn WorkerAudioSink,
-    admission: sampler_export::Admission<'_>,
+    target: PreviewTarget<'_, '_>,
     cancel: Option<&AtomicBool>,
 ) -> crate::device_gesture::PreparedGesture {
+    let PreviewTarget {
+        current,
+        preview,
+        sink,
+        admission,
+    } = target;
     let canonical = current
         .as_mut()
         .ok_or(SessionError::Invalid("canonical playback unavailable"))?;
@@ -436,18 +422,20 @@ fn prepare_preview(
 /// Attach monitor inputs to the actual audible overlay, keeping canonical selection/version
 /// synchronized only after acceptance. The selected target is visited as the candidate exactly
 /// once; the canonical set is an additional real owner while an overlay is active.
-#[allow(clippy::too_many_arguments)] // Exact current/preview owners and final publication are borrowed together.
 pub(super) fn publish_inputs(
     session: &Session,
-    current: &mut Option<resident_audio::Snapshot>,
-    preview: &mut Option<Preview>,
-    sink: &mut dyn WorkerAudioSink,
-    admission: sampler_export::Admission<'_>,
+    target: PreviewTarget<'_, '_>,
     mut metadata: ResidentPublicationMetadata,
     policy: ResidentPublicationPolicy,
     selected: resident_audio::RuntimeInputs,
     required: Option<resident_audio::RequiredInput>,
 ) -> Result<Option<hex_engine::computer_keyboard::ComputerKeyboardTuningHint>, SessionError> {
+    let PreviewTarget {
+        current,
+        preview,
+        sink,
+        admission,
+    } = target;
     let canonical = current
         .as_mut()
         .ok_or(SessionError::Invalid("native input source unavailable"))?;
