@@ -550,6 +550,24 @@ pub trait MediaPages {
     /// providers without a request queue ignore it.
     fn prefetch_page(&mut self, _key: StreamSourceKey, _page_index: u64) {}
 
+    /// Number of timeline lookahead pages this provider can accept beyond the
+    /// current render window. Returning `0` keeps per-span `prefetch_page`
+    /// behavior without timeline horizon lookahead.
+    fn prefetch_lookahead_pages(&self) -> usize {
+        0
+    }
+
+    /// Speculatively request one exact audio page discovered along the active
+    /// timeline horizon (upcoming clips, arrangement/clip loop wraps, and
+    /// active stems) without expanding past clip or loop boundaries.
+    fn prefetch_exact_page(&mut self, key: StreamSourceKey, page_index: u64) {
+        self.prefetch_page(key, page_index);
+    }
+
+    /// Speculatively request one scalar automation page along the active
+    /// timeline horizon. Never required for readiness, never waits.
+    fn prefetch_scalar_page(&mut self, _key: crate::ScalarSourceKey, _page_index: u64) {}
+
     /// The page together with the per-voice miss-fade table lent by the
     /// session runtime (`crate::stream_miss_fade`). Views without a table
     /// return `None` and keep source-local silence on a miss.

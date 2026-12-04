@@ -407,14 +407,27 @@ impl Endpoint {
                 let missing = pending
                     .iter()
                     .any(|(_, rows)| rows.iter().any(|row| !self.has_extent(*row)));
-                if !missing && self.demand_pending_count == 0 && self.pending_count == 1 {
-                    break;
+                if !missing && self.demand_pending_count == 0 {
+                    if self.unpinned_count <= 2 {
+                        if self.pending_count == 1 {
+                            break;
+                        }
+                        if let Ok(page) = self.ready_rx.pop() {
+                            self.pending_remove(key);
+                            self.return_buffer(page);
+                        }
+                        continue;
+                    }
+                    // Ample unpinned LRU headroom: fall through and install the
+                    // completed lookahead page so its pending slot clears and
+                    // adaptive multi-page lookahead keeps advancing on a full cache.
+                } else {
+                    if let Ok(page) = self.ready_rx.pop() {
+                        self.pending_remove(key);
+                        self.return_buffer(page);
+                    }
+                    continue;
                 }
-                if let Ok(page) = self.ready_rx.pop() {
-                    self.pending_remove(key);
-                    self.return_buffer(page);
-                }
-                continue;
             }
             let Ok(page) = self.ready_rx.pop() else { break };
             let Some(key) = page.key else {

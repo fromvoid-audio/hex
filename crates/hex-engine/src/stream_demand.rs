@@ -212,4 +212,47 @@ impl Track {
         });
         result
     }
+
+    /// Speculatively prefetch every streamed page touched in `[start, end)` in
+    /// chronological order, covering active stems, upcoming clip entries,
+    /// reversed clips, and clip-level loop wraps with zero allocation.
+    pub(crate) fn prefetch_stream_range(
+        &self,
+        start: u64,
+        end: u64,
+        budget: &mut usize,
+        pages: &mut (impl crate::MediaPages + ?Sized),
+    ) {
+        if !self.has_streamed_clips || start >= end || *budget == 0 {
+            return;
+        }
+        crate::clip_index::visit(&self.clip_index, &self.clips, start, end, |clip| {
+            if *budget == 0 {
+                return;
+            }
+            // One full cycle of a looping clip visits every distinct page it
+            // can touch; clamping avoids O(horizon / source_length) repetition
+            // on very short looping clips.
+            let clip_end = if clip.looping {
+                end.min(
+                    start
+                        .max(clip.start)
+                        .saturating_add(clip.source_length as u64),
+                )
+            } else {
+                end
+            };
+            clip.visit_streamed_spans(start, clip_end, |source, span| {
+                if *budget == 0 {
+                    return 0;
+                }
+                *budget -= 1;
+                if span.source_frame < source.playback_frames() {
+                    let page_index = span.source_frame / STREAM_PAGE_FRAMES as u64;
+                    pages.prefetch_exact_page(source.key(), page_index);
+                }
+                span.count
+            });
+        });
+    }
 }

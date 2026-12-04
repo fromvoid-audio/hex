@@ -818,6 +818,9 @@ impl SessionPlayback {
         if route_changed {
             self.advance_route_state_generation();
         }
+        if let Some(pages) = pages {
+            self.prefetch_upcoming_stream_pages(pages);
+        }
         Ok(())
     }
 

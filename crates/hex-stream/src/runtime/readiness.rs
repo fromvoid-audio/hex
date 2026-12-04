@@ -837,6 +837,28 @@ impl MediaPages for ProtectedStreamPages<'_> {
         }
         self.pages.prefetch_page(key, index);
     }
+    fn prefetch_lookahead_pages(&self) -> usize {
+        if !self.pages.endpoint.can_accept_prefetch() {
+            return 0;
+        }
+        lookahead_depth(self.pages.endpoint.cache_capacity(), self.extents.len())
+            .min(MAX_LOOKAHEAD_PAGES)
+    }
+    fn prefetch_exact_page(&mut self, key: StreamSourceKey, index: u64) {
+        if !self.pages.endpoint.can_accept_prefetch() {
+            return;
+        }
+        self.pages.prefetch_page(key, index);
+    }
+    fn prefetch_scalar_page(&mut self, key: hex_engine::ScalarSourceKey, index: u64) {
+        if !self.pages.endpoint.can_accept_prefetch() {
+            return;
+        }
+        self.pages.endpoint.prefetch(crate::ResourcePageKey {
+            source: key.into(),
+            page_index: index,
+        });
+    }
 }
 /// Exclusive borrowed promotion prepared against exact held protection. It
 /// owns no endpoint and grants no engine/publication authority; dropping it has

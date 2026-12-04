@@ -233,7 +233,25 @@ impl<P: MediaPages + ?Sized> MediaPages for MissFadedPages<'_, P> {
     }
 
     fn prefetch_page(&mut self, key: StreamSourceKey, page_index: u64) {
-        self.pages.prefetch_page(key, page_index);
+        // When the underlying provider accepts timeline-horizon lookahead,
+        // `SessionPlayback::prefetch_upcoming_stream_pages` owns lookahead
+        // across active stems, upcoming clips, and loop wraps so per-span
+        // rendering does not waste I/O prefetching past clip/loop ends.
+        if self.pages.prefetch_lookahead_pages() == 0 {
+            self.pages.prefetch_page(key, page_index);
+        }
+    }
+
+    fn prefetch_lookahead_pages(&self) -> usize {
+        self.pages.prefetch_lookahead_pages()
+    }
+
+    fn prefetch_exact_page(&mut self, key: StreamSourceKey, page_index: u64) {
+        self.pages.prefetch_exact_page(key, page_index);
+    }
+
+    fn prefetch_scalar_page(&mut self, key: crate::ScalarSourceKey, page_index: u64) {
+        self.pages.prefetch_scalar_page(key, page_index);
     }
 
     fn page_and_miss_fades(
