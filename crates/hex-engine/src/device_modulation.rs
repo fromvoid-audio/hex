@@ -394,6 +394,7 @@ fn source_provider_mapping_supported(state: &NativeDeviceState, parameter: Param
                     | hex_devices::delay::LFO_RATE
             )
         || id == hex_devices::chorus::CHORUS_TYPE_ID
+        || id == hex_devices::filter_delay::FILTER_DELAY_TYPE_ID
         || id == hex_devices::shifter::SHIFTER_TYPE_ID
         || id == hex_devices::reverb::REVERB_TYPE_ID
         || id == hex_devices::eq_three::EQ_THREE_TYPE_ID
