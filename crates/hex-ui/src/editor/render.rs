@@ -149,6 +149,20 @@ impl Render for EditorView {
         let root = div()
             // Pointer presses leave the idle poll cadence before any handler runs.
             .capture_any_mouse_down(cx.listener(|view, _, _, _| view.wake_poll()))
+            // The keymap drops the hardware-repeat flag. Only the initial
+            // Return press may activate a result and start a sample import.
+            .when(key_context.contains("hex_browser"), |root| {
+                root.on_key_down(|event: &gpui::KeyDownEvent, window, cx| {
+                    if event.keystroke.key == "enter" && !event.keystroke.modifiers.modified() {
+                        if !event.is_held
+                            && let Some(focus) = window.focused(cx)
+                        {
+                            focus.dispatch_action(&super::BrowserActivate, window, cx);
+                        }
+                        cx.stop_propagation();
+                    }
+                })
+            })
             .when(crate::diagnostics::actions_enabled(cx), |root| {
                 root.capture_any_mouse_down(|event, _, cx| {
                     crate::diagnostics::record_pointer(

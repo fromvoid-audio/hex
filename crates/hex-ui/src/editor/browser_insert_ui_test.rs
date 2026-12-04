@@ -1509,6 +1509,19 @@ fn rapid_browser_enter_queues_follow_up_insertions_without_busy_refusal(cx: &mut
         assert!(view.browser.pending_insertions.is_empty());
         view.audio_pub.offline_cursor = 2_000;
     });
+    // macOS keeps sending key-down events while Return is physically held.
+    for _ in 0..3 {
+        visual.simulate_event(gpui::KeyDownEvent {
+            keystroke: gpui::Keystroke::parse("enter").unwrap(),
+            is_held: true,
+        });
+    }
+    editor.read_with(visual, |view, _| {
+        assert!(
+            view.browser.pending_insertions.is_empty(),
+            "held Enter queued extra sample insertions"
+        );
+    });
     visual.simulate_keystrokes("enter");
     editor.update(visual, |view, _| {
         assert!(view.error.is_none(), "{:?}", view.error);
@@ -1521,6 +1534,11 @@ fn rapid_browser_enter_queues_follow_up_insertions_without_busy_refusal(cx: &mut
         assert_eq!(view.browser.pending_insertions.len(), 2);
     });
     receive_worker(&editor, visual, false);
+    // Repeats can also arrive after the worker finishes the last real press.
+    visual.simulate_event(gpui::KeyDownEvent {
+        keystroke: gpui::Keystroke::parse("enter").unwrap(),
+        is_held: true,
+    });
     editor.read_with(visual, |view, _| {
         assert!(view.error.is_none(), "{:?}", view.error);
         assert!(view.browser.insertion_flight.is_none());
