@@ -877,7 +877,8 @@ pub(crate) fn record_state(cx: &mut App, status: &str, error: Option<&str>) -> O
     cx.update_global::<SessionDiagnostics, _>(|diagnostics, _| {
         let failure = match &diagnostics.handle {
             Ok(handle) => {
-                if status != diagnostics.last_status || error != diagnostics.last_error.as_deref() {
+                let error_changed = error != diagnostics.last_error.as_deref();
+                if status != diagnostics.last_status || error_changed {
                     let status_text = hex_session::service::text::plain(status);
                     let error_text = error.map(hex_session::service::text::plain);
                     let event = format!(
@@ -886,7 +887,7 @@ pub(crate) fn record_state(cx: &mut App, status: &str, error: Option<&str>) -> O
                     );
                     if handle
                         .record_typed(
-                            if error.is_some() {
+                            if error_changed && error.is_some() {
                                 Level::Error
                             } else {
                                 Level::Info
@@ -897,7 +898,9 @@ pub(crate) fn record_state(cx: &mut App, status: &str, error: Option<&str>) -> O
                         .is_ok()
                     {
                         diagnostics.last_status = status.to_owned();
-                        diagnostics.last_error = error.map(str::to_owned);
+                        if error_changed {
+                            diagnostics.last_error = error.map(str::to_owned);
+                        }
                     }
                 }
                 handle.failure()
@@ -1039,11 +1042,45 @@ mod tests {
             "{error} · {}",
             hex_session::service::text::verbatim("/Sessions/Draft A.Take")
         );
-        cx.update(|cx| assert!(record_state(cx, &status, Some(&detail)).is_none()));
+        cx.update(|cx| {
+            for (status, error) in [
+                (status.as_str(), Some(detail.as_str())),
+                ("cursor ready", Some(detail.as_str())),
+                ("cursor ready", Some(detail.as_str())),
+                ("cursor ready", Some("different refusal")),
+                ("cursor ready", None),
+                ("retry refused", Some(detail.as_str())),
+            ] {
+                assert!(record_state(cx, status, error).is_none());
+            }
+        });
         let stats = log.handle().statistics();
         assert_eq!((stats.queue_full, stats.closed), (0, 0));
         log.shutdown().unwrap();
         let contents = std::fs::read_to_string(log.path()).unwrap();
+        let sticky = contents
+            .lines()
+            .filter(|line| {
+                line.contains("status=cursor ready; error=")
+                    && line.contains("/Sessions/Draft A.Take")
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(sticky.len(), 1);
+        assert!(
+            sticky[0].contains("level=info category=ui"),
+            "{}",
+            sticky[0]
+        );
+        for message in [
+            "status=cursor ready; error=different refusal",
+            "status=retry refused; error=",
+        ] {
+            assert!(
+                contents
+                    .lines()
+                    .any(|line| line.contains("level=error category=ui") && line.contains(message))
+            );
+        }
         let action = contents
             .split("stage=handler action_id=")
             .nth(1)
