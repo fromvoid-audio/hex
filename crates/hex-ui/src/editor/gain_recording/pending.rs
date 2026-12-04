@@ -67,15 +67,28 @@ impl SealedTake {
     pub(super) fn awaiting_commit(&self) -> bool {
         self.pending.is_some() || self.accepted_state.is_some()
     }
+    pub(super) fn project_generation(&self) -> u64 {
+        self.target.project_generation
+    }
     pub(super) fn is_deferred_for_normal_record(&self) -> bool {
         self.deferred_for_normal_record
     }
-    pub(super) fn resume_after_normal_record(&mut self, generation: u64, revision: u64) {
+    pub(super) fn resume_after_normal_record(
+        &mut self,
+        generation: u64,
+        revision: u64,
+        track_gain_epoch: Option<u64>,
+    ) {
         self.deferred_for_normal_record = false;
         if self.target.project_generation == generation
             && revision >= self.target.canonical_revision
         {
             self.target.canonical_revision = revision;
+        }
+        if self.target.control == hex_engine::MixerRecordingControl::Gain
+            && let Some(epoch) = track_gain_epoch.and_then(|value| value.checked_add(1))
+        {
+            self.target.recording_epoch = epoch;
         }
     }
 }
@@ -125,9 +138,9 @@ impl EditorView {
         self.gain_recorder.pending_gain = None;
         self.gain_recorder.binding = None;
         self.gain_recorder.gesture_target = None;
-        self.gain_recorder.mode = Mode::Retained;
-        let defer = self.midi_editor.recorder.blocks_edits() || self.audio_recorder.blocks_edits();
-        self.gain_recorder.sealed = Some(SealedTake {
+        let defer = self.midi_editor.recorder.capture_active_on_audio()
+            || self.audio_recorder.capture_active_on_audio();
+        let sealed = SealedTake {
             target,
             end: Some(end),
             proposal: None,
@@ -135,7 +148,24 @@ impl EditorView {
             accepted_state: None,
             outcome_unknown: false,
             deferred_for_normal_record: defer,
-        });
+        };
+        if defer
+            && let Some(track) = self.gain_recorder.track
+            && self.gain_recorder.deferred_takes.len() < MAX_DEFERRED_MIXER_TAKES
+        {
+            let events = std::mem::take(&mut self.gain_recorder.events);
+            self.gain_recorder.deferred_takes.push_back(DeferredTake {
+                track,
+                take: sealed,
+                events,
+            });
+            self.gain_recorder.track = None;
+            self.gain_recorder.mode = Mode::Idle;
+            self.status = "mixer automation captured · commits when recording ends".into();
+            return;
+        }
+        self.gain_recorder.mode = Mode::Retained;
+        self.gain_recorder.sealed = Some(sealed);
         if defer {
             self.status = "mixer automation captured · commits when recording ends".into();
         } else {

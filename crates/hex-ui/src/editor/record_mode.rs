@@ -65,6 +65,11 @@ pub(super) struct RecordMode {
     /// Last armed-track set submitted to the resident worker for unarmed
     /// native device automation preparation (`project_generation`, sorted tracks).
     synced_automation_tracks: Option<(u64, Vec<TrackId>)>,
+    /// True when clicking Record enqueued an audio publication (such as
+    /// `SetAutomationRecordTracks`) and must wait for it to apply before
+    /// issuing `toggle_play()` so the play command cannot race with
+    /// publication (`StreamActionBusy`).
+    pending_play_for_record: bool,
 }
 
 impl RecordMode {
@@ -72,13 +77,21 @@ impl RecordMode {
         self.normal_record
     }
 
+    pub(super) fn pending_play_for_record(&self) -> bool {
+        self.pending_play_for_record
+    }
+
     pub(super) fn set_normal_record(&mut self, enabled: bool) {
         self.normal_record = enabled;
         self.blocked_capture_attempt = None;
+        if !enabled {
+            self.pending_play_for_record = false;
+        }
     }
 
     pub(super) fn disarm_normal_record(&mut self) -> bool {
         self.blocked_capture_attempt = None;
+        self.pending_play_for_record = false;
         let was_enabled = self.normal_record;
         self.normal_record = false;
         was_enabled
@@ -125,6 +138,7 @@ impl RecordMode {
     ) -> Option<(u64, TrackId)> {
         if replaced {
             self.normal_record = false;
+            self.pending_play_for_record = false;
             self.armed_tracks.clear();
             self.synced_automation_tracks = None;
         }
@@ -295,7 +309,7 @@ impl EditorView {
         self.sync_automation_record_tracks();
     }
 
-    pub(super) fn sync_automation_record_tracks(&mut self) {
+    pub(super) fn sync_automation_record_tracks(&mut self) -> bool {
         let mut tracks = Vec::new();
         if self.automation_record_enabled() {
             tracks.extend(self.record_mode.armed_tracks_for(self.project_generation));
@@ -309,19 +323,20 @@ impl EditorView {
         if self.record_mode.synced_automation_tracks.as_ref()
             == Some(&(self.project_generation, tracks.clone()))
         {
-            return;
+            return false;
         }
         let Some(state) = self.state.as_ref() else {
-            return;
+            return false;
         };
         if self.audio_pub.document_audio_mode != hex_session::DocumentAudioMode::Resident
-            || self.native_automation_recorder.busy()
+            || self.native_automation_recorder.has_deferred_or_busy()
             || self.device_panel.gesture.snapshot().is_some()
             || self.midi_editor.recorder.blocks_edits()
             || self.audio_recorder.blocks_edits()
             || self.gain_recorder.blocks_edits()
+            || self.gain_recorder.has_deferred_takes()
         {
-            return;
+            return false;
         }
         if self.enqueue(hex_session::service::Request::SetAutomationRecordTracks {
             project_generation: self.project_generation,
@@ -329,6 +344,9 @@ impl EditorView {
             tracks: tracks.clone(),
         }) {
             self.record_mode.synced_automation_tracks = Some((self.project_generation, tracks));
+            true
+        } else {
+            false
         }
     }
 
@@ -432,10 +450,12 @@ impl EditorView {
         // nothing records until one or more tracks are armed while playing.
         self.record_mode.set_normal_record(true);
         self.error = None;
-        if self.automation_record_with_record_enabled() {
+        let synced_new_automation = if self.automation_record_with_record_enabled() {
             self.record_mode.set_automation_record(true);
-            self.sync_automation_record_tracks();
-        }
+            self.sync_automation_record_tracks()
+        } else {
+            false
+        };
 
         let has_armed = self.mode == EditorMode::Session || self.has_any_armed_track();
         let playing = self
@@ -457,7 +477,15 @@ impl EditorView {
         } else if self.start_playback_on_record_enabled() {
             if !self.persistence.opening_project && !self.persistence.close_prompt_open {
                 if self.audio.is_some() {
-                    self.toggle_play();
+                    if synced_new_automation
+                        || self.edit_pending()
+                        || self.audio_pub.pending_playback.is_some()
+                        || !self.audio_pub.playback_candidates.is_empty()
+                    {
+                        self.record_mode.pending_play_for_record = true;
+                    } else {
+                        self.toggle_play();
+                    }
                 } else if has_armed {
                     self.record_mode.disarm_normal_record();
                     self.error = Some("audio output is unavailable".into());
@@ -634,9 +662,51 @@ impl EditorView {
         })
     }
 
+    fn try_start_pending_record_playback(&mut self) -> bool {
+        if !self.record_mode.pending_play_for_record {
+            return false;
+        }
+        if !self.record_mode.normal_record_enabled()
+            || self.persistence.opening_project
+            || self.persistence.close_prompt_open
+        {
+            self.record_mode.pending_play_for_record = false;
+            return false;
+        }
+        let Some(state) = self.state.as_ref() else {
+            return false;
+        };
+        let Some(status) = self.audio_status() else {
+            self.record_mode.pending_play_for_record = false;
+            return false;
+        };
+        if status.device_fault.load(Acquire) || status.render_fault.load(Acquire) {
+            self.record_mode.pending_play_for_record = false;
+            return false;
+        }
+        if status.playing.load(Acquire) {
+            self.record_mode.pending_play_for_record = false;
+            return false;
+        }
+        let source_ready = status.recording_source().is_some_and(|source| {
+            recording_source_is_current(state, self.project_generation, source.context)
+        });
+        if !source_ready
+            || self.edit_pending()
+            || self.audio_pub.pending_playback.is_some()
+            || !self.audio_pub.playback_candidates.is_empty()
+        {
+            return false;
+        }
+        self.record_mode.pending_play_for_record = false;
+        self.toggle_play();
+        true
+    }
+
     pub(super) fn tick_record_mode(&mut self) -> bool {
         self.sync_automation_record_tracks();
-        self.try_begin_normal_record_capture()
+        let started_play = self.try_start_pending_record_playback();
+        self.try_begin_normal_record_capture() || started_play
     }
 }
 
@@ -1140,5 +1210,67 @@ mod tests {
                     .is_some_and(|err| err.contains("vst3 monitoring does not support recording"))
             );
         });
+    }
+
+    #[gpui::test]
+    fn toggle_normal_record_defers_play_when_automation_tracks_sync_is_pending(
+        cx: &mut TestAppContext,
+    ) {
+        let mut fixture = super::super::worker_ui_fixture::open_with_section_support(
+            cx,
+            vec![Command::AddTrack {
+                name: "audio".into(),
+            }],
+            false,
+            true,
+        );
+        let editor = fixture.editor.clone();
+        let audio_track = editor.update(cx, |view, _| {
+            view.state.as_ref().unwrap().project.tracks()[0].id()
+        });
+        // Arm the track while automation record is OFF, then click Record with
+        // automation_record_with_record + start_playback_on_record enabled.
+        // Record must defer toggle_play until SetAutomationRecordTracks applies
+        // so Play cannot race with publication (StreamActionBusy).
+        editor.update(cx, |view, _| {
+            view.settings
+                .playback
+                .preferences
+                .automation_record_with_record = true;
+            view.settings.playback.preferences.start_playback_on_record = true;
+            view.record_mode.set_automation_record(false);
+            view.toggle_track_arm(audio_track, view.project_generation, false);
+            view.toggle_normal_record();
+            assert!(view.record_mode.normal_record_enabled());
+            assert!(view.record_mode.automation_record_enabled());
+            assert!(
+                view.record_mode.pending_play_for_record(),
+                "must defer toggle_play while SetAutomationRecordTracks is pending"
+            );
+            assert!(view.error.is_none());
+        });
+        let deadline = crate::test_wait::hang_deadline();
+        loop {
+            fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
+            editor.update(cx, |view, cx| view.tick(cx));
+            let playing = editor.read_with(cx, |view, _| {
+                assert!(
+                    view.error.is_none(),
+                    "record play start must not fail with StreamActionBusy: {:?}",
+                    view.error
+                );
+                view.audio_status().is_some_and(|s| s.playing.load(Acquire))
+            });
+            if playing {
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        editor.read_with(cx, |view, _| {
+            assert!(!view.record_mode.pending_play_for_record());
+            assert!(view.error.is_none());
+        });
+        fixture.finish(cx);
     }
 }

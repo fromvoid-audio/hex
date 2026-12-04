@@ -463,7 +463,14 @@ impl WorkerLoop {
                     )
                 {
                     Err("native recovery requires a quiescent gesture".into())
-                } else if gesture_active && matches!(action, DeviceAutomationTakeAction::Poll) {
+                } else if gesture_active
+                    && matches!(
+                        action,
+                        DeviceAutomationTakeAction::Poll
+                            | DeviceAutomationTakeAction::PollDeferred
+                            | DeviceAutomationTakeAction::CommitDeferred
+                    )
+                {
                     // A take must never finalize somebody else's active edit.
                     Ok(Step::Progress(DeviceAutomationTakeProgress::Pending))
                 } else {
