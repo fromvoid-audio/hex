@@ -26,7 +26,7 @@ impl EditorView {
         let Some(index) = audio_index(&entries, fastrand::usize(..count)) else {
             return;
         };
-        let Some(row) = self.browser_rows(cx).files.start.checked_add(index) else {
+        let Some(row) = self.browser_file_row_start(cx).checked_add(index) else {
             return;
         };
         let Some(entry) = entries.get(index) else {
@@ -123,7 +123,7 @@ impl EditorView {
             return;
         };
         let visible = self.browser_visible_entries(cx);
-        let files_start = self.browser_rows(cx).files.start;
+        let files_start = self.browser_file_row_start(cx);
         self.checkpoint_browser_history(cx);
         if let Some(visible_index) = visible.iter().position(|entry| entry.path == picked.path)
             && let Some(row) = files_start.checked_add(visible_index)
