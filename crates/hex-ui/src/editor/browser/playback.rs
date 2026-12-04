@@ -485,17 +485,17 @@ impl EditorView {
                     });
                     return;
                 }
-                Err(PreviewFailure::SourceChanged) => {
+                Err(error @ (PreviewFailure::SourceChanged | PreviewFailure::OutputFrameLimit)) => {
                     let _ = this.update(cx, |view, cx| {
                         view.finish_browser_window_preparation(
-                            Some(PreviewFailure::SourceChanged.to_string()),
+                            Some(error.to_string()),
                             &request,
                             cx,
                         )
                     });
                     return;
                 }
-                Err(_) => {
+                Err(PreviewFailure::Failed(_)) => {
                     let _ = this.update(cx, |view, cx| {
                         view.browser.playback_in_flight = None;
                         if request.generation == view.browser.playback_generation

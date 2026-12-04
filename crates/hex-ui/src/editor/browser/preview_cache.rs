@@ -186,7 +186,7 @@ impl EditorView {
             Ok(preview) => *request.slot.metadata.borrow_mut() = Some(Rc::new(preview)),
             // A superseded job leaves its slot empty, so a later request retries.
             Err(PreviewFailure::Cancelled) => {}
-            Err(PreviewFailure::Failed(_) | PreviewFailure::SourceChanged) => {
+            Err(_) => {
                 *request.slot.error.borrow_mut() =
                     Some("audio preview could not be prepared".into());
             }
