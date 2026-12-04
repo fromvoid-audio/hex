@@ -252,6 +252,7 @@ impl EditorView {
                 if std::mem::take(&mut view.browser.samples.pending) {
                     view.refresh_sample_catalog(cx);
                 }
+                view.refresh_partial_missing_media_offer(cx);
                 cx.notify();
             });
         })
