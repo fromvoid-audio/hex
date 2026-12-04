@@ -370,31 +370,32 @@ impl EditorView {
             }
             return rows.iter().position(|row| row.asset == *asset);
         }
-        let files = self.browser_visible_entries(cx);
-        if let BrowserItemKey::Entry(path, kind) = key {
-            return files
+        // A nonempty All search puts files after devices and plug-ins.
+        // Look up the selected key before counting rows that precede it.
+        let preceding_files = || {
+            if self.browser_devices_first(cx) {
+                0
+            } else {
+                self.browser_visible_entries(cx).len()
+            }
+        };
+        match key {
+            BrowserItemKey::Entry(path, kind) => self
+                .browser_visible_entries(cx)
                 .iter()
                 .position(|entry| &entry.path == path && &entry.kind == kind)
-                .map(|local| self.browser_file_row_start(cx) + local);
-        }
-        let devices = self.browser_visible_devices(cx);
-        let plugins = self.browser_visible_plugins(cx);
-        let rows = BrowserRows::new(
-            files.len(),
-            devices.len(),
-            plugins.len(),
-            self.browser_devices_first(cx),
-        );
-        match key {
-            BrowserItemKey::ProjectSample(..) | BrowserItemKey::Entry(..) => None,
-            BrowserItemKey::Device(class, id) => devices
+                .map(|local| self.browser_file_row_start(cx) + local),
+            BrowserItemKey::Device(class, id) => self
+                .browser_visible_devices(cx)
                 .iter()
                 .position(|(candidate, entry)| candidate == class && entry.type_id == *id)
-                .map(|i| rows.devices.start + i),
-            BrowserItemKey::Plugin(path, id) => plugins
+                .map(|local| preceding_files() + local),
+            BrowserItemKey::Plugin(path, id) => self
+                .browser_visible_plugins(cx)
                 .iter()
                 .position(|row| &row.module == path && row.class == *id)
-                .map(|i| rows.plugins.start + i),
+                .map(|local| preceding_files() + self.browser_visible_devices(cx).len() + local),
+            BrowserItemKey::ProjectSample(..) => None,
         }
     }
 
