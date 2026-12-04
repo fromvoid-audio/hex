@@ -120,19 +120,8 @@ pub fn publish(dir: &Path, source: &Path, stamp: &[u8], bytes: &[u8]) -> io::Res
         return Err(io::ErrorKind::InvalidInput.into());
     }
     let path = adjacent(source);
-    let parent = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
     fs::create_dir_all(dir)?;
-    let mut side = tempfile::NamedTempFile::new_in(parent)?;
-    side.write_all(MAGIC)?;
-    side.write_all(bytes)?;
-    side.flush()?;
-    match side.persist_noclobber(&path) {
-        Ok(_) => {}
-        Err(e) if e.error.kind() == io::ErrorKind::AlreadyExists => {
-            replace_known_analysis(&path, bytes)?;
-        }
-        Err(e) => return Err(e.error),
-    }
+    publish_sidecar(&path, bytes)?;
     let mut h = Sha256::new();
     h.update(stamp);
     h.update(MAGIC);
@@ -158,6 +147,28 @@ pub fn publish(dir: &Path, source: &Path, stamp: &[u8], bytes: &[u8]) -> io::Res
     seal.write_all(&id)?;
     seal.write_all(&h.finalize())?;
     seal.persist(slot).map_err(|e| e.error)?;
+    Ok(())
+}
+
+fn publish_sidecar(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    #[cfg(unix)]
+    match replace_known_analysis(path, bytes) {
+        Ok(()) => return Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
+    }
+    let parent = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    let mut side = tempfile::NamedTempFile::new_in(parent)?;
+    side.write_all(MAGIC)?;
+    side.write_all(bytes)?;
+    side.flush()?;
+    match side.persist_noclobber(path) {
+        Ok(_) => {}
+        Err(e) if e.error.kind() == io::ErrorKind::AlreadyExists => {
+            replace_known_analysis(path, bytes)?;
+        }
+        Err(e) => return Err(e.error),
+    }
     Ok(())
 }
 
