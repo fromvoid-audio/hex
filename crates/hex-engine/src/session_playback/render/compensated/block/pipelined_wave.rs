@@ -624,6 +624,13 @@ impl SessionPlayback {
                 let b_m = step - main_lag;
                 let delay_shift = ((history_end_block - b_m) * BLOCK_FRAMES) as u32;
                 let m_offset = output_offset + b_m * BLOCK_FRAMES;
+                if let Some(sink) = capture.as_mut() {
+                    sink.pre_main(
+                        m_offset,
+                        &pending_main_in[b_m & 1],
+                        self.main_serial_latency_frames(),
+                    );
+                }
                 let mut arrivals = [WaveStageArrival::default(); MAX_WAVE_STAGES];
                 for (dst, base) in arrivals[..main_device_count]
                     .iter_mut()

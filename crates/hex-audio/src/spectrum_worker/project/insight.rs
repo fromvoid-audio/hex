@@ -22,6 +22,23 @@ const SCOPE_DECIMATION: usize = 4;
 const CORRELATION_TIME_CONSTANT_SEC: f32 = 0.14;
 const PEAK_DECAY_PER_SEC_DB: f32 = 24.0;
 const DENORMAL_FLUSH: f32 = 1.0e-20;
+/// 16-sample sub-column buckets (0.33 ms at 48 kHz) × 4096 entries cover the
+/// engine's entire `65_536`-frame maximum compensation latency in 128 KiB.
+const DELAY_BUCKET_FRAMES: usize = 16;
+const MAIN_DELAY_BUCKETS: usize = 4_096;
+
+#[derive(Clone, Copy, Debug, Default)]
+struct PreMainDelayBucket {
+    pre_peak_l: f32,
+    pre_peak_r: f32,
+    pre_sum_sq: f32,
+    sel_peak_l: f32,
+    sel_peak_r: f32,
+    sel_sum_sq: f32,
+    diff_sum_sq: f32,
+    /// Number of valid pre-Main frames in this bucket (`0..=DELAY_BUCKET_FRAMES`).
+    pre_valid_frames: u32,
+}
 
 /// One time-slice of Main stereo amplitude and 3-band spectral energy.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -230,6 +247,20 @@ pub(super) struct MainInsightAnalyzer {
     acc_selected_peak_l: f32,
     acc_selected_peak_r: f32,
     acc_selected_sum_sq: f32,
+    acc_pre_peak_l: f32,
+    acc_pre_peak_r: f32,
+    acc_pre_sum_sq: f32,
+    acc_diff_sum_sq: f32,
+    acc_pre_valid_frames: usize,
+    // Preallocated Main-latency alignment ring (16-sample buckets × 4096 = 65,536 frames)
+    delay_ring: Box<[PreMainDelayBucket]>,
+    delay_write: usize,
+    bucket_cursor: u64,
+    selected_valid_from_bucket: u64,
+    bucket_frames: usize,
+    bucket_cur: PreMainDelayBucket,
+    unselected_active_hold: usize,
+    selected_active_hold: usize,
     // Decimated stereo vectorscope ring
     scope: Box<[[f32; 2]; MAIN_STEREO_SCOPE_POINTS]>,
     scope_write: usize,
@@ -258,6 +289,7 @@ impl MainInsightAnalyzer {
             10.0_f64.powf(-f64::from(PEAK_DECAY_PER_SEC_DB) / (20.0 * f64::from(rate))) as f32;
         let columns = try_boxed_array([MainWaveformColumn::default(); MAIN_WAVEFORM_COLUMNS])?;
         let scope = try_boxed_array([[0.0; 2]; MAIN_STEREO_SCOPE_POINTS])?;
+        let delay_ring = try_boxed_slice(PreMainDelayBucket::default(), MAIN_DELAY_BUCKETS)?;
         Ok(Self {
             rate,
             samples_per_column,
@@ -276,6 +308,19 @@ impl MainInsightAnalyzer {
             acc_selected_peak_l: 0.0,
             acc_selected_peak_r: 0.0,
             acc_selected_sum_sq: 0.0,
+            acc_pre_peak_l: 0.0,
+            acc_pre_peak_r: 0.0,
+            acc_pre_sum_sq: 0.0,
+            acc_diff_sum_sq: 0.0,
+            acc_pre_valid_frames: 0,
+            delay_ring,
+            delay_write: 0,
+            bucket_cursor: 0,
+            selected_valid_from_bucket: 0,
+            bucket_frames: 0,
+            bucket_cur: PreMainDelayBucket::default(),
+            unselected_active_hold: 0,
+            selected_active_hold: 0,
             scope,
             scope_write: 0,
             scope_len: 0,
@@ -307,6 +352,19 @@ impl MainInsightAnalyzer {
         self.acc_selected_peak_l = 0.0;
         self.acc_selected_peak_r = 0.0;
         self.acc_selected_sum_sq = 0.0;
+        self.acc_pre_peak_l = 0.0;
+        self.acc_pre_peak_r = 0.0;
+        self.acc_pre_sum_sq = 0.0;
+        self.acc_diff_sum_sq = 0.0;
+        self.acc_pre_valid_frames = 0;
+        self.delay_ring.fill(PreMainDelayBucket::default());
+        self.delay_write = 0;
+        self.bucket_cursor = 0;
+        self.selected_valid_from_bucket = 0;
+        self.bucket_frames = 0;
+        self.bucket_cur = PreMainDelayBucket::default();
+        self.unselected_active_hold = 0;
+        self.selected_active_hold = 0;
         self.scope.fill([0.0; 2]);
         self.scope_write = 0;
         self.scope_len = 0;
@@ -330,12 +388,22 @@ impl MainInsightAnalyzer {
         self.acc_selected_peak_l = 0.0;
         self.acc_selected_peak_r = 0.0;
         self.acc_selected_sum_sq = 0.0;
+        self.acc_diff_sum_sq = 0.0;
+        self.selected_valid_from_bucket = self.bucket_cursor;
+        self.bucket_cur.sel_peak_l = 0.0;
+        self.bucket_cur.sel_peak_r = 0.0;
+        self.bucket_cur.sel_sum_sq = 0.0;
+        self.bucket_cur.diff_sum_sq = 0.0;
+        self.unselected_active_hold = 0;
+        self.selected_active_hold = 0;
     }
 
     /// Ingest one validated Master stereo block (`layer 0`) plus optional
-    /// selected-track layers (`1..layer_count`) laid out at `layer * layer_stride`.
+    /// selected-track layers (`1..layer_count`) laid out at `layer * layer_stride`,
+    /// along with the optional pre-Main bus sum and Main's serial latency in frames.
     /// Returns `false` and resets state if any sample is non-finite or out of bounds.
     /// Zero allocations.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn ingest(
         &mut self,
         generation: u64,
@@ -343,6 +411,8 @@ impl MainInsightAnalyzer {
         layer_count: usize,
         frames: usize,
         layer_stride: usize,
+        pre_main: Option<&[Frame]>,
+        main_latency_frames: u32,
     ) -> bool {
         let required = layer_count
             .checked_sub(1)
@@ -351,6 +421,7 @@ impl MainInsightAnalyzer {
         if layer_count == 0
             || frames > layer_stride
             || required.is_none_or(|needed| needed > samples.len())
+            || pre_main.is_some_and(|slice| slice.len() < frames)
         {
             self.reset();
             return false;
@@ -369,6 +440,18 @@ impl MainInsightAnalyzer {
                 return false;
             }
         }
+        if let Some(pre) = pre_main
+            && pre[..frames]
+                .iter()
+                .any(|f| !f[0].is_finite() || !f[1].is_finite())
+        {
+            self.reset();
+            return false;
+        }
+        let delay_buckets = ((main_latency_frames as usize + DELAY_BUCKET_FRAMES / 2)
+            / DELAY_BUCKET_FRAMES)
+            .min(MAIN_DELAY_BUCKETS - 1);
+        let hold_frames = self.rate as usize;
         let one_minus_alpha = 1.0 - self.corr_alpha;
         for frame_idx in 0..frames {
             let [l, r] = samples[frame_idx];
@@ -424,37 +507,137 @@ impl MainInsightAnalyzer {
             self.acc_mid_sq += 0.5 * mi_sq;
             self.acc_high_sq += 0.5 * hi_sq;
 
-            // Combined selected-track(s) stereo envelope for dark overlay
+            // Collect raw selected track(s) and pre-Main frame into 16-sample buckets
+            // and align by Main's serial latency so selected audio lines up with Master.
+            let mut raw_sel_l = 0.0_f32;
+            let mut raw_sel_r = 0.0_f32;
             if layer_count > 1 {
-                let mut sel_l = 0.0_f32;
-                let mut sel_r = 0.0_f32;
                 for layer in 1..layer_count {
                     let s = samples[layer * layer_stride + frame_idx];
-                    sel_l += s[0];
-                    sel_r += s[1];
+                    raw_sel_l += s[0];
+                    raw_sel_r += s[1];
                 }
-                if !sel_l.is_finite() || !sel_r.is_finite() {
+                if !raw_sel_l.is_finite() || !raw_sel_r.is_finite() {
                     self.reset();
                     return false;
                 }
-                self.acc_selected_peak_l = self.acc_selected_peak_l.max(sel_l.abs());
-                self.acc_selected_peak_r = self.acc_selected_peak_r.max(sel_r.abs());
-                self.acc_selected_sum_sq += 0.5 * (sel_l * sel_l + sel_r * sel_r);
+            }
+            let (pre_frame, has_pre) = match pre_main {
+                Some(slice) => (slice[frame_idx], true),
+                None => ([0.0, 0.0], false),
+            };
+            self.bucket_cur.sel_peak_l = self.bucket_cur.sel_peak_l.max(raw_sel_l.abs());
+            self.bucket_cur.sel_peak_r = self.bucket_cur.sel_peak_r.max(raw_sel_r.abs());
+            self.bucket_cur.sel_sum_sq += 0.5 * (raw_sel_l * raw_sel_l + raw_sel_r * raw_sel_r);
+            if has_pre {
+                self.bucket_cur.pre_peak_l = self.bucket_cur.pre_peak_l.max(pre_frame[0].abs());
+                self.bucket_cur.pre_peak_r = self.bucket_cur.pre_peak_r.max(pre_frame[1].abs());
+                self.bucket_cur.pre_sum_sq +=
+                    0.5 * (pre_frame[0] * pre_frame[0] + pre_frame[1] * pre_frame[1]);
+                let diff_l = pre_frame[0] - raw_sel_l;
+                let diff_r = pre_frame[1] - raw_sel_r;
+                self.bucket_cur.diff_sum_sq += 0.5 * (diff_l * diff_l + diff_r * diff_r);
+                self.bucket_cur.pre_valid_frames += 1;
+            }
+            self.bucket_frames += 1;
+            if self.bucket_frames >= DELAY_BUCKET_FRAMES {
+                let completed = std::mem::take(&mut self.bucket_cur);
+                self.bucket_frames = 0;
+                self.delay_ring[self.delay_write] = completed;
+                let read_idx =
+                    self.delay_write.wrapping_sub(delay_buckets) & (MAIN_DELAY_BUCKETS - 1);
+                let aligned = self.delay_ring[read_idx];
+                let read_bucket = self.bucket_cursor.saturating_sub(delay_buckets as u64);
+                self.delay_write = (self.delay_write + 1) & (MAIN_DELAY_BUCKETS - 1);
+                self.bucket_cursor = self.bucket_cursor.saturating_add(1);
+
+                if layer_count > 1 && read_bucket >= self.selected_valid_from_bucket {
+                    self.acc_selected_peak_l = self.acc_selected_peak_l.max(aligned.sel_peak_l);
+                    self.acc_selected_peak_r = self.acc_selected_peak_r.max(aligned.sel_peak_r);
+                    self.acc_selected_sum_sq += aligned.sel_sum_sq;
+                    if aligned.pre_valid_frames > 0 {
+                        self.acc_pre_valid_frames += aligned.pre_valid_frames as usize;
+                        self.acc_pre_peak_l = self.acc_pre_peak_l.max(aligned.pre_peak_l);
+                        self.acc_pre_peak_r = self.acc_pre_peak_r.max(aligned.pre_peak_r);
+                        self.acc_pre_sum_sq += aligned.pre_sum_sq;
+                        self.acc_diff_sum_sq += aligned.diff_sum_sq;
+                        if aligned.diff_sum_sq > 1.0e-12 {
+                            self.unselected_active_hold = hold_frames;
+                        } else {
+                            self.unselected_active_hold = self
+                                .unselected_active_hold
+                                .saturating_sub(DELAY_BUCKET_FRAMES);
+                        }
+                        if aligned.sel_sum_sq > 1.0e-12 {
+                            self.selected_active_hold = hold_frames;
+                        } else {
+                            self.selected_active_hold = self
+                                .selected_active_hold
+                                .saturating_sub(DELAY_BUCKET_FRAMES);
+                        }
+                    }
+                }
             }
             self.acc_frames += 1;
 
             if self.acc_frames >= self.samples_per_column {
                 let inv = 1.0 / self.acc_frames as f32;
+                let rms = (self.acc_sum_sq * inv).sqrt();
+                let raw_sel_rms = (self.acc_selected_sum_sq * inv).sqrt();
+                let (selected_peak_l, selected_peak_r, selected_rms) = if layer_count <= 1 {
+                    (0.0, 0.0, 0.0)
+                } else if self.acc_pre_valid_frames == 0 {
+                    (
+                        self.acc_selected_peak_l,
+                        self.acc_selected_peak_r,
+                        raw_sel_rms,
+                    )
+                } else {
+                    let pre_inv = 1.0 / self.acc_pre_valid_frames as f32;
+                    let pre_rms = (self.acc_pre_sum_sq * pre_inv).sqrt();
+                    let diff_rms = (self.acc_diff_sum_sq * pre_inv).sqrt();
+                    let sole_contributor = (raw_sel_rms > 1.0e-6
+                        && diff_rms <= raw_sel_rms * 1.0e-3)
+                        || (self.unselected_active_hold == 0 && self.selected_active_hold > 0);
+                    if sole_contributor {
+                        (self.acc_peak_l, self.acc_peak_r, rms)
+                    } else {
+                        let gain_rms = if pre_rms > 1.0e-5 {
+                            (rms / pre_rms).clamp(0.0, 16.0)
+                        } else {
+                            0.0
+                        };
+                        let gain_l = if self.acc_pre_peak_l > 1.0e-5
+                            && self.acc_pre_peak_l >= self.acc_selected_peak_l * 0.25
+                        {
+                            (self.acc_peak_l / self.acc_pre_peak_l).clamp(0.0, 16.0)
+                        } else {
+                            gain_rms
+                        };
+                        let gain_r = if self.acc_pre_peak_r > 1.0e-5
+                            && self.acc_pre_peak_r >= self.acc_selected_peak_r * 0.25
+                        {
+                            (self.acc_peak_r / self.acc_pre_peak_r).clamp(0.0, 16.0)
+                        } else {
+                            gain_rms
+                        };
+                        (
+                            self.acc_selected_peak_l * gain_l,
+                            self.acc_selected_peak_r * gain_r,
+                            raw_sel_rms * gain_rms,
+                        )
+                    }
+                };
                 let col = MainWaveformColumn {
                     peak_l: self.acc_peak_l,
                     peak_r: self.acc_peak_r,
-                    rms: (self.acc_sum_sq * inv).sqrt(),
+                    rms,
                     low: (self.acc_low_sq * inv).sqrt(),
                     mid: (self.acc_mid_sq * inv).sqrt(),
                     high: (self.acc_high_sq * inv).sqrt(),
-                    selected_peak_l: self.acc_selected_peak_l,
-                    selected_peak_r: self.acc_selected_peak_r,
-                    selected_rms: (self.acc_selected_sum_sq * inv).sqrt(),
+                    selected_peak_l,
+                    selected_peak_r,
+                    selected_rms,
                 };
                 self.columns[self.column_write] = col;
                 self.column_write = (self.column_write + 1) & (MAIN_WAVEFORM_COLUMNS - 1);
@@ -472,6 +655,11 @@ impl MainInsightAnalyzer {
                 self.acc_selected_peak_l = 0.0;
                 self.acc_selected_peak_r = 0.0;
                 self.acc_selected_sum_sq = 0.0;
+                self.acc_pre_peak_l = 0.0;
+                self.acc_pre_peak_r = 0.0;
+                self.acc_pre_sum_sq = 0.0;
+                self.acc_diff_sum_sq = 0.0;
+                self.acc_pre_valid_frames = 0;
             }
         }
         true
@@ -555,6 +743,19 @@ impl MainInsightAnalyzer {
             acc_selected_peak_l: _,
             acc_selected_peak_r: _,
             acc_selected_sum_sq: _,
+            acc_pre_peak_l: _,
+            acc_pre_peak_r: _,
+            acc_pre_sum_sq: _,
+            acc_diff_sum_sq: _,
+            acc_pre_valid_frames: _,
+            delay_ring,
+            delay_write: _,
+            bucket_cursor: _,
+            selected_valid_from_bucket: _,
+            bucket_frames: _,
+            bucket_cur: _,
+            unselected_active_hold: _,
+            selected_active_hold: _,
             scope_write: _,
             scope_len: _,
             scope_phase: _,
@@ -567,13 +768,24 @@ impl MainInsightAnalyzer {
             peak_decay_per_sample: _,
             generation: _,
         } = self;
-        std::mem::size_of_val(columns.as_ref()).checked_add(std::mem::size_of_val(scope.as_ref()))
+        std::mem::size_of_val(columns.as_ref())
+            .checked_add(std::mem::size_of_val(scope.as_ref()))?
+            .checked_add(std::mem::size_of_val(delay_ring.as_ref()))
     }
 
     pub(super) fn heap_storage_quote() -> Option<usize> {
         std::mem::size_of::<[MainWaveformColumn; MAIN_WAVEFORM_COLUMNS]>()
-            .checked_add(std::mem::size_of::<[[f32; 2]; MAIN_STEREO_SCOPE_POINTS]>())
+            .checked_add(std::mem::size_of::<[[f32; 2]; MAIN_STEREO_SCOPE_POINTS]>())?
+            .checked_add(MAIN_DELAY_BUCKETS.checked_mul(std::mem::size_of::<PreMainDelayBucket>())?)
     }
+}
+
+fn try_boxed_slice<T: Copy>(value: T, len: usize) -> Result<Box<[T]>, SpectrumWorkerError> {
+    let mut vec = Vec::new();
+    vec.try_reserve_exact(len)
+        .map_err(|_| SpectrumWorkerError::Allocation)?;
+    vec.resize(len, value);
+    Ok(vec.into_boxed_slice())
 }
 
 fn try_boxed_array<T: Copy, const N: usize>(
@@ -610,7 +822,7 @@ mod tests {
     }
 
     fn ingest_master(analyzer: &mut MainInsightAnalyzer, generation: u64, block: &[Frame]) -> bool {
-        analyzer.ingest(generation, block, 1, block.len(), block.len())
+        analyzer.ingest(generation, block, 1, block.len(), block.len(), None, 0)
     }
 
     #[test]
@@ -707,7 +919,7 @@ mod tests {
         packed.extend_from_slice(&track_b);
 
         let mut analyzer = MainInsightAnalyzer::new(rate).unwrap();
-        assert!(analyzer.ingest(1, &packed, 3, stride, stride));
+        assert!(analyzer.ingest(1, &packed, 3, stride, stride, None, 0));
         let snap = analyzer.snapshot();
         let last = snap.waveform_columns().last().copied().unwrap();
         assert!((last.peak_l - 0.8).abs() < 0.05);
@@ -734,7 +946,92 @@ mod tests {
 
         // Non-finite sample in a selected track layer resets cleanly.
         packed[stride] = [f32::NAN, 0.0];
-        assert!(!analyzer.ingest(1, &packed, 3, stride, stride));
+        assert!(!analyzer.ingest(1, &packed, 3, stride, stride, None, 0));
         assert!(analyzer.snapshot().waveform_columns().is_empty());
+    }
+
+    #[test]
+    fn selected_overlay_accounts_for_main_processing_and_serial_latency() {
+        let rate = 48_000;
+        let latency = 800usize; // 2 columns of serial Main plugin latency
+        let total = 4_000usize;
+
+        // 1. Single playing track through Main (+6 dB gain + 800-sample delay):
+        //    Selected waveform must match post-Main waveform identically in both
+        //    timing and amplitude (no left-shift, no smaller inner-only shape).
+        let mut pre_track = vec![[0.0_f32; 2]; total];
+        let burst = sine_block(rate, 220.0, 0, 1_200, 0.35, 0.30);
+        pre_track[400..1_600].copy_from_slice(&burst);
+        let mut master = vec![[0.0_f32; 2]; total];
+        for i in latency..total {
+            // Simulate +6 dB Main processing (2.0x gain + soft clip) delayed by `latency`.
+            master[i] = [
+                (pre_track[i - latency][0] * 2.0).clamp(-0.9, 0.9),
+                (pre_track[i - latency][1] * 2.0).clamp(-0.9, 0.9),
+            ];
+        }
+        let mut packed = Vec::with_capacity(total * 2);
+        packed.extend_from_slice(&master);
+        packed.extend_from_slice(&pre_track);
+
+        let mut solo = MainInsightAnalyzer::new(rate).unwrap();
+        assert!(solo.ingest(
+            1,
+            &packed,
+            2,
+            total,
+            total,
+            Some(&pre_track),
+            latency as u32
+        ));
+        let cols = solo.snapshot();
+        for col in cols.waveform_columns() {
+            assert_eq!(col.selected_peak_l, col.peak_l);
+            assert_eq!(col.selected_peak_r, col.peak_r);
+            assert_eq!(col.selected_rms, col.rms);
+        }
+        // Before latency elapses (columns 0..3), both Master and selected are silent.
+        assert_eq!(cols.waveform_columns()[1].selected_peak_l, 0.0);
+        // Once the delayed burst arrives, both reach ~0.70 (2x 0.35).
+        let peak_col = cols
+            .waveform_columns()
+            .iter()
+            .copied()
+            .max_by(|a, b| a.peak_l.total_cmp(&b.peak_l))
+            .unwrap();
+        assert!((peak_col.selected_peak_l - 0.70).abs() < 0.05);
+
+        // 2. Multi-track mix (selected track = 0.2, unselected track = 0.3) through
+        //    Main (+6 dB gain = 2.0x, 800-sample delay):
+        //    Selected overlay should reflect 0.2 * 2.0 = 0.4, NOT full master (1.0).
+        let sel_track = sine_block(rate, 220.0, 0, total, 0.20, 0.20);
+        let other_track = sine_block(rate, 220.0, 0, total, 0.30, 0.30);
+        let pre_mix: Vec<Frame> = sel_track
+            .iter()
+            .zip(&other_track)
+            .map(|(a, b)| [a[0] + b[0], a[1] + b[1]])
+            .collect();
+        let mut mix_master = vec![[0.0_f32; 2]; total];
+        for i in latency..total {
+            mix_master[i] = [pre_mix[i - latency][0] * 2.0, pre_mix[i - latency][1] * 2.0];
+        }
+        let mut mix_packed = Vec::with_capacity(total * 2);
+        mix_packed.extend_from_slice(&mix_master);
+        mix_packed.extend_from_slice(&sel_track);
+
+        let mut mix = MainInsightAnalyzer::new(rate).unwrap();
+        assert!(mix.ingest(
+            1,
+            &mix_packed,
+            2,
+            total,
+            total,
+            Some(&pre_mix),
+            latency as u32
+        ));
+        let last = mix.snapshot().waveform_columns().last().copied().unwrap();
+        assert!((last.peak_l - 1.0).abs() < 0.05);
+        assert!((last.selected_peak_l - 0.40).abs() < 0.05);
+        assert!((last.selected_peak_r - 0.40).abs() < 0.05);
     }
 }

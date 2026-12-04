@@ -25,12 +25,18 @@ pub enum OutputCaptureId {
     Return(ReturnId),
 }
 
-/// Actual direct post-device/post-fader Track or Return output, or Main
-/// including Returns and master gain. Monitor-only audio is outside this tap.
+/// Actual direct post-device/post-fader Track or Return output, PreMain bus
+/// sum before serial Main processing, or Main including Returns and master gain.
+/// Monitor-only audio is outside this tap.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProjectSignal {
     Track(u64),
     Return(ReturnId),
+    /// Exact pre-Main bus sum immediately before Main's serial device chain,
+    /// pass delay, and master gain/pan, tagged with Main's serial latency in frames.
+    PreMain {
+        main_latency_frames: u32,
+    },
     Master,
     /// This runtime cannot supply the requested current canonical owners.
     Unavailable,
@@ -171,6 +177,9 @@ pub(super) trait CaptureSink {
         _map: &crate::PreparedTempoMap,
     ) {
     }
+    /// Observe the exact pre-Main bus sum right before Main's serial device
+    /// chain, pass delay, and master gain/pan run on it.
+    fn pre_main(&mut self, _offset: usize, _frames: &[Frame], _main_latency_frames: u32) {}
     fn commit(&mut self, _frames: usize) {}
     fn invalidate(&mut self) {}
 }
@@ -203,6 +212,17 @@ impl CaptureSink for ProjectOutputTap<'_, '_> {
             (self.observer)(signal, self.part_offset.saturating_add(offset), frames);
         }
         Ok(())
+    }
+    fn pre_main(&mut self, offset: usize, frames: &[Frame], main_latency_frames: u32) {
+        if !self.timing_only {
+            (self.observer)(
+                ProjectSignal::PreMain {
+                    main_latency_frames,
+                },
+                self.part_offset.saturating_add(offset),
+                frames,
+            );
+        }
     }
 }
 

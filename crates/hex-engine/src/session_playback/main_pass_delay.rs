@@ -26,6 +26,16 @@ impl SessionPlayback {
                 .map_or(0, |delay| delay.latency_frames())
     }
 
+    /// Serial latency added by Main's device chain and retained pass delay,
+    /// excluding upstream track/return alignment before Main.
+    pub(crate) fn main_serial_latency_frames(&self) -> u32 {
+        let pre_main = self
+            .revision
+            .arrangement()
+            .pre_main_arrival_latency_frames();
+        self.main_output_latency_frames().saturating_sub(pre_main)
+    }
+
     /// Detect a latency-reducing Main device removal or power-off in a single-
     /// or multi-device Main chain across arbitrary track/group/return
     /// topologies while keeping the pass output latency floor unchanged until

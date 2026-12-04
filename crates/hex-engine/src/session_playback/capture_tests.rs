@@ -1377,6 +1377,7 @@ fn owned_stopped_monitor_drains_private_history_and_closes_transactions() {
                 }
             }
             ProjectSignal::Track(_) | ProjectSignal::Return(_) => panic!("unexpected owner"),
+            ProjectSignal::PreMain { .. } => {}
             ProjectSignal::Unavailable => panic!("stopped canonical monitor is available"),
         };
         let mut tap = ProjectOutputTap::new(&[1], &mut observer).unwrap();
@@ -1466,6 +1467,7 @@ fn live_project_taps_preserve_pcm_and_independent_tracks_and_returns_across_loop
                     }
                 }
                 ProjectSignal::Return(_) => panic!("unselected return"),
+                ProjectSignal::PreMain { .. } => {}
                 ProjectSignal::Unavailable => panic!("valid live selection unavailable"),
             }
         };

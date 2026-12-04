@@ -646,6 +646,7 @@ impl Stage {
                 self.seen_main[offset..end].fill(true);
                 layout.main.then(|| layout.layers() - 1)
             }
+            ProjectSignal::PreMain { .. } => None,
             ProjectSignal::Unavailable => {
                 self.valid = false;
                 return;
