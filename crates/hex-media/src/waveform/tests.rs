@@ -850,3 +850,31 @@ fn peak_builder_populates_rms_matching_summarize_peaks_and_scales_preview_rms() 
         assert!(tail[0].is_finite() && tail[1].is_finite());
     }
 }
+
+#[test]
+fn single_frame_preview_bins_preserve_partial_progress_and_exact_channel_bits() {
+    let frames = [[0.25, 0.25], [-0.0, 0.0], [-0.75, 0.5]];
+    let mut peaks = PeakBuilder::new(frames.len(), 7, 4096).unwrap();
+    peaks.observe(&frames[..1]).unwrap();
+    assert_eq!(peaks.completed_bins().len(), 1);
+    assert!(peaks.is_identical_channels());
+    peaks.observe(&frames[1..]).unwrap();
+    assert_eq!(peaks.processed(), frames.len());
+    let waveform = peaks.finish().unwrap();
+    assert!(!waveform.has_identical_channels());
+    assert_eq!(waveform.source_frames(), 7);
+    for ((frame, bin), squares) in frames
+        .iter()
+        .zip(waveform.bins())
+        .zip(waveform.rms_bins().unwrap())
+    {
+        for ((sample, peak), square) in frame.iter().zip(bin).zip(squares) {
+            assert_eq!(peak.min.to_bits(), sample.to_bits());
+            assert_eq!(peak.max.to_bits(), sample.to_bits());
+            assert_eq!(
+                square.to_bits(),
+                (f64::from(*sample).powi(2) as f32).to_bits()
+            );
+        }
+    }
+}
