@@ -646,6 +646,33 @@ fn candidate_limit_keeps_the_best_late_match_and_first_paths() {
 }
 
 #[test]
+fn relink_name_order_survives_relocation_and_reopening() {
+    let fixture = Fixture::new();
+    for i in 0..40 {
+        fixture.file(&format!("samples/{i:02}.wav"));
+    }
+    let old = fixture.0.join("samples/00.wav");
+    let new = fixture.0.join("samples/z-last.wav");
+    let mut catalog = scan_samples(std::slice::from_ref(fixture.0.path_buf())).catalog;
+    catalog.relocate_root(&old, &new);
+    let db = fixture.0.join("catalog.db");
+    catalog.save(&db).unwrap();
+    let reopened = SampleCatalog::load(&db).unwrap();
+    assert_eq!(catalog.entries(), reopened.entries());
+    for state in [&catalog, &reopened] {
+        assert_eq!(
+            state.relink_paths_by_name(std::ffi::OsStr::new("Z-LAST.WAV")),
+            std::slice::from_ref(&new)
+        );
+        assert!(
+            state
+                .relink_paths_by_name(old.file_name().unwrap())
+                .is_empty()
+        );
+    }
+}
+
+#[test]
 fn candidates_rank_fingerprint_then_name_and_size_then_name() {
     let fixture = Fixture::new();
     let renamed = fixture.0.join("a/renamed.wav");
