@@ -1,3 +1,4 @@
+#[cfg(all(test, feature = "ui-test-support"))]
 use super::EditorView;
 use gpui::{App, Global};
 use hex_engine::AudioSourceContext;
@@ -221,7 +222,7 @@ pub(super) fn install_quit_gate(cx: &mut App) {
         gate.os_request_pending.set(true);
         let editor = cx.windows().into_iter().find_map(|handle| {
             handle
-                .update(cx, |_, window, _| window.root::<EditorView>().flatten())
+                .update(cx, |_, window, cx| super::window_editor_entity(window, cx))
                 .ok()
                 .flatten()
                 .map(|editor| (handle, editor))
