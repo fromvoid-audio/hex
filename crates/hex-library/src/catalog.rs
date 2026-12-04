@@ -1286,13 +1286,8 @@ pub fn scan_samples_with(roots: &[PathBuf], control: ScanControl<'_>) -> Catalog
         {
             walk.result.missing_roots.push(root.clone());
         }
-        walk.visit(root, 0);
-        while let Some(nested) = walk.deferred_roots.pop_front() {
-            if walk.cancelled() {
-                break;
-            }
-            walk.visit(&nested, 0);
-        }
+        walk.visit(root, 0, VisitSource::Root);
+        walk.visit_deferred_roots();
     }
     let mut result = walk.result;
     if let Some(previous) = control.previous {
@@ -1309,11 +1304,23 @@ struct Walk<'a> {
     control: ScanControl<'a>,
     home_media: Option<[PathBuf; 2]>,
     selected_roots: Option<BTreeSet<PathBuf>>,
-    deferred_roots: VecDeque<PathBuf>,
+    deferred_roots: VecDeque<DeferredRoot>,
     visited: BTreeSet<PathBuf>,
     inspected: usize,
     path_bytes: usize,
     result: CatalogScan,
+}
+
+enum VisitSource<'a> {
+    Root,
+    Child(&'a directory::Entry, &'a directory::Entries),
+    Identified(PathBuf, directory::Directory),
+}
+
+struct DeferredRoot {
+    display: PathBuf,
+    identity: PathBuf,
+    opened: directory::Directory,
 }
 
 impl Walk<'_> {
@@ -1399,7 +1406,20 @@ impl Walk<'_> {
             .any(|child| name.eq_ignore_ascii_case(child))
     }
 
-    fn visit(&mut self, directory: &Path, depth: usize) {
+    fn visit_deferred_roots(&mut self) {
+        while let Some(root) = self.deferred_roots.pop_front() {
+            if self.cancelled() {
+                break;
+            }
+            self.visit(
+                &root.display,
+                0,
+                VisitSource::Identified(root.identity, root.opened),
+            );
+        }
+    }
+
+    fn visit(&mut self, directory: &Path, depth: usize, source: VisitSource<'_>) {
         if self.full() {
             return;
         }
@@ -1408,8 +1428,14 @@ impl Walk<'_> {
             self.result.truncated = true;
             return;
         }
-        let (identity, opened) = match directory::Directory::identify(directory) {
-            Ok(directory) => directory,
+        let identified = match source {
+            VisitSource::Root => directory::Directory::identify(directory).map(Some),
+            VisitSource::Child(entry, parent) => entry.open_child(parent, directory),
+            VisitSource::Identified(identity, opened) => Ok(Some((identity, opened))),
+        };
+        let (identity, opened) = match identified {
+            Ok(Some(directory)) => directory,
+            Ok(None) => return,
             Err(_) if beyond_limit => {
                 self.result.truncated = true;
                 return;
@@ -1427,7 +1453,11 @@ impl Walk<'_> {
             .is_some_and(|roots| roots.remove(&identity))
             && depth > 0
         {
-            self.deferred_roots.push_back(directory.to_path_buf());
+            self.deferred_roots.push_back(DeferredRoot {
+                display: directory.to_path_buf(),
+                identity,
+                opened,
+            });
             return;
         }
         if beyond_limit {
@@ -1485,7 +1515,7 @@ impl Walk<'_> {
                 if Self::is_protected_subdir(&path, &file_name, media_children) {
                     continue;
                 }
-                self.visit(&path, depth + 1);
+                self.visit(&path, depth + 1, VisitSource::Child(&item, &items));
             } else if kind == directory::Kind::File && is_wav(path.extension()) {
                 self.add_sample(path, file_name, &item, &items);
             }

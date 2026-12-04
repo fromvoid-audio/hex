@@ -29,15 +29,19 @@ pub(super) struct Directory {
 impl Directory {
     pub(super) fn identify(path: &Path) -> io::Result<(PathBuf, Self)> {
         #[cfg(target_os = "macos")]
-        if let Ok(fd) = open_directory(path)
-            && let Ok(name) = getpath(&fd)
-        {
-            let identity = PathBuf::from(OsString::from_vec(name.into_bytes()));
-            return Ok((identity, Self { handle: Some(fd) }));
+        if let Ok(opened) = open_directory(path).and_then(Self::from_handle) {
+            return Ok(opened);
         }
         // Some folders can be identified but not enumerated. Keep reporting
         // access failures at enumeration, including for explicitly chosen roots.
         Ok((fs::canonicalize(path)?, Self::default()))
+    }
+
+    #[cfg(target_os = "macos")]
+    fn from_handle(fd: OwnedFd) -> io::Result<(PathBuf, Self)> {
+        let name = getpath(&fd)?;
+        let identity = PathBuf::from(OsString::from_vec(name.into_bytes()));
+        Ok((identity, Self { handle: Some(fd) }))
     }
 
     pub(super) fn entries(self, path: &Path) -> io::Result<Entries> {
@@ -147,6 +151,29 @@ impl Entry {
         #[cfg(not(target_os = "macos"))]
         {
             self.0.file_type().map(Kind::from)
+        }
+    }
+
+    /// Root aliases are explicit choices. Recursive children are admitted only
+    /// as directories from their listed parent, without following a new link.
+    pub(super) fn open_child(
+        &self,
+        _parent: &Entries,
+        _path: &Path,
+    ) -> io::Result<Option<(PathBuf, Directory)>> {
+        #[cfg(target_os = "macos")]
+        {
+            use rustix::{fs::openat, io::Errno};
+            let flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::DIRECTORY | OFlags::NOFOLLOW;
+            match openat(_parent.0.fd()?, self.0.file_name(), flags, Mode::empty()) {
+                Ok(fd) => Directory::from_handle(fd).map(Some),
+                Err(Errno::NOTDIR | Errno::LOOP) => Ok(None),
+                Err(error) => Err(error.into()),
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            Directory::identify(_path).map(Some)
         }
     }
 
