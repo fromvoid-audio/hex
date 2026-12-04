@@ -920,22 +920,24 @@ impl EditorView {
 }
 
 fn usage_label(media: &MissingMedia) -> String {
-    let mut uses = media
-        .usages
-        .iter()
-        .map(|usage| usage.describe())
-        .collect::<Vec<_>>()
-        .join(", ");
-    if media.usage_count > media.usages.len() {
-        uses.push_str(&format!(" +{}", media.usage_count - media.usages.len()));
-    }
-    if media.usage_count == 0 {
-        uses = "unused".into();
-    }
+    let mut label = if media.usage_count == 0 {
+        "unused".to_owned()
+    } else {
+        let mut uses = media
+            .usages
+            .iter()
+            .map(|usage| usage.describe())
+            .collect::<Vec<_>>()
+            .join(", ");
+        if media.usage_count > media.usages.len() {
+            uses.push_str(&format!(" +{}", media.usage_count - media.usages.len()));
+        }
+        format!("used in {}", hex_session::service::text::verbatim(uses))
+    };
     if media.device_original {
-        uses.push_str(" · device original");
+        label.push_str(" · device original");
     }
-    format!("used in {}", hex_session::service::text::verbatim(uses))
+    label
 }
 
 fn open_request(
