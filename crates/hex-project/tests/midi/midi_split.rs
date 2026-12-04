@@ -220,6 +220,7 @@ fn split_refuses_project_clip_limit_and_note_duplication_limit() {
         track_io: Vec::new(),
         scene_follow_actions: Vec::new(),
         track_midi_processors: Vec::new(),
+        mark_types: Vec::new(),
         track_focal_ranges: Vec::new(),
         retained_source_paths: Vec::new(),
         aliases: Default::default(),

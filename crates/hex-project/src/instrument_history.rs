@@ -70,6 +70,7 @@ impl Project {
             arrangement_sections,
             auto_first_section,
             arrangement_locators,
+            mark_types,
             tuning,
             routing,
             audio_feeds,
@@ -97,6 +98,7 @@ impl Project {
             || arrangement_sections != &target.arrangement_sections
             || auto_first_section != &target.auto_first_section
             || arrangement_locators != &target.arrangement_locators
+            || mark_types != &target.mark_types
             || tuning != &target.tuning
             || routing != &target.routing
             || audio_feeds != &target.audio_feeds

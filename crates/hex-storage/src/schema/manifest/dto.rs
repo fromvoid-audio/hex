@@ -87,7 +87,28 @@ pub(super) struct ProjectSer<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) auto_first_section: Option<AutoFirstSectionDto>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) mark_types: Vec<MarkTypeDto>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(super) track_focal_ranges: Vec<TrackFocalRangesDto>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct MarkTypeDto {
+    pub(super) id: u64,
+    pub(super) name: String,
+    pub(super) color: String,
+}
+
+fn read_mark_types<'de, D>(deserializer: D) -> Result<Vec<MarkTypeDto>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let items: Vec<MarkTypeDto> = Vec::deserialize(deserializer)?;
+    if items.len() > hex_project::MAX_MARK_TYPES {
+        return Err(de::Error::custom("mark type count exceeds limit"));
+    }
+    Ok(items)
 }
 
 #[derive(Serialize, Deserialize)]
@@ -95,6 +116,8 @@ pub(super) struct ProjectSer<'a> {
 pub(super) struct FocalRangeDto {
     pub(super) start_raw: u64,
     pub(super) end_raw: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) mark_type: Option<u64>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -257,6 +280,8 @@ pub(super) struct ProjectDe<'a> {
     pub(super) device_output_routes: Vec<DeviceOutputRouteDto>,
     #[serde(default)]
     pub(super) auto_first_section: Option<AutoFirstSectionDto>,
+    #[serde(default, deserialize_with = "read_mark_types")]
+    pub(super) mark_types: Vec<MarkTypeDto>,
     #[serde(default, deserialize_with = "read_track_focal_ranges")]
     pub(super) track_focal_ranges: Vec<TrackFocalRangesDto>,
 }

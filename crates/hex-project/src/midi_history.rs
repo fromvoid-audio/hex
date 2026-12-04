@@ -1122,6 +1122,7 @@ fn same_shell(
         arrangement_sections,
         auto_first_section,
         arrangement_locators,
+        mark_types,
         tuning,
         routing,
         audio_feeds,
@@ -1197,6 +1198,7 @@ fn same_shell(
         || native_sources != &b.native_sources
         || !auto_sections_match
         || arrangement_locators != &b.arrangement_locators
+        || mark_types != &b.mark_types
         || tuning != &b.tuning
         || routing != &b.routing
         || audio_feeds != &b.audio_feeds

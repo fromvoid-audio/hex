@@ -4,7 +4,8 @@ use super::capabilities::{
     capabilities_for, contains_auto_first_section, contains_automation_curves_and_freeze,
     contains_device_output_routes, contains_fade_endpoint_floors, contains_linked_scene_placements,
     contains_midi_expression, contains_midi_processor, contains_session_follow_action,
-    contains_track_focal_ranges, contains_track_io_routing, validate_declared_capabilities,
+    contains_track_focal_ranges, contains_track_io_routing, contains_track_mark_types,
+    validate_declared_capabilities,
 };
 use super::devices::{
     AssetDe, AssetSer, AudioFeedDto, DeviceDe, DeviceOutputRouteDto, DeviceSer, FrozenTrackDto,
@@ -13,8 +14,8 @@ use super::devices::{
     SectionSer, SidechainDto, TempoPointDto, TrackIoDto, TrackMixerAutomationDto, TrackSer,
 };
 use super::dto::{
-    AutoFirstSectionDto, DocumentDe, DocumentSer, FocalRangeDto, ProjectSer, SceneFollowActionDto,
-    TrackFocalRangesDto, TrackMidiProcessorSer,
+    AutoFirstSectionDto, DocumentDe, DocumentSer, FocalRangeDto, MarkTypeDto, ProjectSer,
+    SceneFollowActionDto, TrackFocalRangesDto, TrackMidiProcessorSer,
 };
 use super::{SliceSeq, invalid};
 use crate::{
@@ -23,7 +24,7 @@ use crate::{
     FADE_ENDPOINT_FLOORS_SCHEMA_VERSION, LINKED_SCENE_PLACEMENTS_SCHEMA_VERSION,
     MAX_PROJECT_DOCUMENT_BYTES, MIDI_EXPRESSION_SCHEMA_VERSION, MIDI_PROCESSOR_SCHEMA_VERSION,
     Project, SESSION_FOLLOW_ACTION_SCHEMA_VERSION, StorageError, TRACK_FOCAL_RANGES_SCHEMA_VERSION,
-    TRACK_IO_ROUTING_SCHEMA_VERSION,
+    TRACK_IO_ROUTING_SCHEMA_VERSION, TRACK_MARK_TYPES_SCHEMA_VERSION,
 };
 use hex_project::{MeterPoint, Snapshot, TempoPoint};
 use std::collections::{BTreeMap, BTreeSet};
@@ -151,6 +152,15 @@ pub(crate) fn encode(project: &Project) -> Result<Vec<u8>, StorageError> {
             .map(DeviceOutputRouteDto::from)
             .collect(),
         auto_first_section: AutoFirstSectionDto::from_model(project.auto_first_section()),
+        mark_types: project
+            .mark_types()
+            .iter()
+            .map(|mt| MarkTypeDto {
+                id: mt.id().value(),
+                name: mt.name().to_owned(),
+                color: mt.color().key().to_owned(),
+            })
+            .collect(),
         track_focal_ranges: {
             let mut entries = Vec::new();
             for track in project.tracks() {
@@ -163,6 +173,7 @@ pub(crate) fn encode(project: &Project) -> Result<Vec<u8>, StorageError> {
                             .map(|range| FocalRangeDto {
                                 start_raw: range.start().raw(),
                                 end_raw: range.end().raw(),
+                                mark_type: Some(range.mark_type().value()),
                             })
                             .collect(),
                     });
@@ -172,7 +183,9 @@ pub(crate) fn encode(project: &Project) -> Result<Vec<u8>, StorageError> {
             entries
         },
     };
-    let version = if contains_fade_endpoint_floors(project) {
+    let version = if contains_track_mark_types(project) {
+        TRACK_MARK_TYPES_SCHEMA_VERSION
+    } else if contains_fade_endpoint_floors(project) {
         FADE_ENDPOINT_FLOORS_SCHEMA_VERSION
     } else if contains_track_focal_ranges(project) {
         TRACK_FOCAL_RANGES_SCHEMA_VERSION
@@ -228,6 +241,7 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<Project, StorageError> {
                 | AUTO_FIRST_SECTION_SCHEMA_VERSION
                 | TRACK_FOCAL_RANGES_SCHEMA_VERSION
                 | FADE_ENDPOINT_FLOORS_SCHEMA_VERSION
+                | TRACK_MARK_TYPES_SCHEMA_VERSION
         )
     {
         return Err(StorageError::Invalid(
@@ -346,6 +360,22 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<Project, StorageError> {
             "schemas before 136 cannot carry fade_endpoint_floors",
         ));
     }
+    if document.version < TRACK_MARK_TYPES_SCHEMA_VERSION
+        && (document
+            .capabilities
+            .iter()
+            .any(|cap| cap == "track_mark_types")
+            || !document.project.mark_types.is_empty()
+            || document
+                .project
+                .track_focal_ranges
+                .iter()
+                .any(|entry| entry.ranges.iter().any(|range| range.mark_type.is_some())))
+    {
+        return Err(StorageError::Invalid(
+            "schemas before 137 cannot carry track_mark_types",
+        ));
+    }
 
     let body = document.project;
     let native_sources = body
@@ -384,6 +414,80 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<Project, StorageError> {
         }
         tracks.push(track);
     }
+
+    let (mark_types, track_focal_ranges, next_id, migrated_legacy_focal_ranges) = if document
+        .version
+        < TRACK_MARK_TYPES_SCHEMA_VERSION
+        && !body.track_focal_ranges.is_empty()
+    {
+        // Explicit migration from schema 135..=136 untyped track_focal_ranges:
+        // synthesize one `"focus"` mark type after the legacy ID cursor.
+        let legacy_mark_type_id = body.next_id;
+        let next_id = body.next_id.checked_add(1).ok_or(StorageError::Invalid(
+            "next project id overflow during focal range migration",
+        ))?;
+        let mark_types = vec![hex_project::MarkTypeSnapshot {
+            id: legacy_mark_type_id,
+            name: "focus".to_owned(),
+            color: hex_project::ElementColor::Amber,
+        }];
+        let ranges = body
+            .track_focal_ranges
+            .into_iter()
+            .map(|entry| hex_project::TrackFocalRangesSnapshot {
+                track: entry.track,
+                ranges: entry
+                    .ranges
+                    .into_iter()
+                    .map(|range| hex_project::FocalRangeSnapshot {
+                        start: hex_project::BeatTime::from_raw(range.start_raw),
+                        end: hex_project::BeatTime::from_raw(range.end_raw),
+                        mark_type: legacy_mark_type_id,
+                    })
+                    .collect(),
+            })
+            .collect();
+        (mark_types, ranges, next_id, true)
+    } else {
+        let mark_types = body
+            .mark_types
+            .into_iter()
+            .map(|mt| {
+                Ok::<_, StorageError>(hex_project::MarkTypeSnapshot {
+                    id: mt.id,
+                    name: mt.name,
+                    color: hex_project::ElementColor::from_key(&mt.color).map_err(invalid)?,
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let ranges = body
+            .track_focal_ranges
+            .into_iter()
+            .map(|entry| {
+                let ranges = entry
+                    .ranges
+                    .into_iter()
+                    .map(|range| {
+                        let Some(mark_type) = range.mark_type else {
+                            return Err(StorageError::Invalid(
+                                "schema 137 track focal ranges require mark_type",
+                            ));
+                        };
+                        Ok(hex_project::FocalRangeSnapshot {
+                            start: hex_project::BeatTime::from_raw(range.start_raw),
+                            end: hex_project::BeatTime::from_raw(range.end_raw),
+                            mark_type,
+                        })
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                Ok::<_, StorageError>(hex_project::TrackFocalRangesSnapshot {
+                    track: entry.track,
+                    ranges,
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        (mark_types, ranges, body.next_id, false)
+    };
 
     let snapshot = Snapshot {
         aliases: body.aliases.into_snapshot()?,
@@ -431,27 +535,8 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<Project, StorageError> {
                 })
             })
             .collect::<Result<Vec<_>, _>>()?,
-        track_focal_ranges: body
-            .track_focal_ranges
-            .into_iter()
-            .map(|entry| {
-                let ranges = entry
-                    .ranges
-                    .into_iter()
-                    .map(|range| {
-                        hex_project::FocalRange::new(
-                            hex_project::BeatTime::from_raw(range.start_raw),
-                            hex_project::BeatTime::from_raw(range.end_raw),
-                        )
-                        .map_err(|err| StorageError::Invalid(err.0))
-                    })
-                    .collect::<Result<Vec<_>, _>>()?;
-                Ok::<_, StorageError>(hex_project::TrackFocalRangesSnapshot {
-                    track: entry.track,
-                    ranges,
-                })
-            })
-            .collect::<Result<Vec<_>, _>>()?,
+        mark_types,
+        track_focal_ranges,
         audio_feeds: body.audio_feeds.into_iter().map(Into::into).collect(),
         midi_routes: body.midi_routes.into_iter().map(Into::into).collect(),
         sidechains: body.sidechains.into_iter().map(Into::into).collect(),
@@ -466,7 +551,7 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<Project, StorageError> {
             .transpose()?,
         sample_rate: body.sample_rate,
         sample_rate_mode: body.sample_rate_mode.into(),
-        next_id: body.next_id,
+        next_id,
         assets: body
             .assets
             .into_iter()
@@ -509,7 +594,10 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<Project, StorageError> {
             "schemas before 136 cannot carry fade_endpoint_floors",
         ));
     }
-    let actual = capabilities_for(&project);
+    let mut actual = capabilities_for(&project);
+    if migrated_legacy_focal_ranges {
+        actual.retain(|cap| *cap != "track_mark_types");
+    }
     if document.capabilities.len() != actual.len()
         || document
             .capabilities

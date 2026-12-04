@@ -274,6 +274,7 @@ fn isolated_source(
     // This pass renders only the selected clip through its MIDI processor
     // and instrument. The live track still supplies its mixer and routing.
     snapshot.retain_clip_aliases_after_projection();
+    snapshot.mark_types.clear();
     snapshot.track_focal_ranges.clear();
     snapshot.retained_source_paths.clear();
     snapshot.frozen_tracks.clear();

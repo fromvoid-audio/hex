@@ -1463,9 +1463,10 @@ fn schema_134_round_trips_auto_first_section_migrates_legacy_and_refuses_downgra
 }
 
 #[test]
-fn schema_135_round_trips_track_focal_ranges_migrates_legacy_and_refuses_downgrade() {
-    use hex_project::{BeatTime, Command, Created, Editor, FocalRange, Project};
+fn schema_135_migrates_legacy_untyped_focal_ranges_and_refuses_downgrade() {
+    use hex_project::{BeatTime, Command, Created, Editor, ElementColor, FocalRange, Project};
 
+    // Build a valid schema-135 historical document with untyped track_focal_ranges.
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Track(track) = editor
         .execute(Command::AddTrack {
@@ -1475,50 +1476,63 @@ fn schema_135_round_trips_track_focal_ranges_migrates_legacy_and_refuses_downgra
     else {
         panic!("track");
     };
+    let Created::MarkType(mt) = editor
+        .execute(Command::AddMarkType {
+            name: "foundation".into(),
+            color: ElementColor::Orange,
+        })
+        .unwrap()
+    else {
+        panic!("mark type");
+    };
     editor
         .execute(Command::ToggleTrackFocalRange {
             tracks: vec![track],
             start: BeatTime::from_quarters(4).unwrap(),
             end: BeatTime::from_quarters(12).unwrap(),
+            mark_type: hex_project::FocalMarkTarget::Existing(mt),
         })
         .unwrap();
-    let project = editor.project().clone();
-    assert_eq!(
-        crate::schema_version_for(&project),
-        crate::TRACK_FOCAL_RANGES_SCHEMA_VERSION
-    );
 
-    let encoded = crate::encode(&project).unwrap();
-    let mut json: Value = serde_json::from_slice(&encoded).unwrap();
-    assert_eq!(json["version"], crate::TRACK_FOCAL_RANGES_SCHEMA_VERSION);
-    assert!(
-        json["capabilities"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|cap| cap == "track_focal_ranges")
-    );
-    let decoded = crate::decode(&encoded).unwrap();
-    assert_eq!(decoded, project);
+    // Synthesize an exact historical schema 135 JSON payload from a manifest base.
+    let encoded_137 = crate::encode(editor.project()).unwrap();
+    let mut legacy_135: Value = serde_json::from_slice(&encoded_137).unwrap();
+    legacy_135["version"] = serde_json::json!(crate::TRACK_FOCAL_RANGES_SCHEMA_VERSION);
+    legacy_135["capabilities"] = serde_json::json!(["track_focal_ranges"]);
+    legacy_135["project"]
+        .as_object_mut()
+        .unwrap()
+        .remove("mark_types");
+    for entry in legacy_135["project"]["track_focal_ranges"]
+        .as_array_mut()
+        .unwrap()
+    {
+        for range in entry["ranges"].as_array_mut().unwrap() {
+            range.as_object_mut().unwrap().remove("mark_type");
+        }
+    }
+
+    let migrated = crate::decode(&serde_json::to_vec(&legacy_135).unwrap()).unwrap();
+    assert_eq!(migrated.mark_types().len(), 1);
+    let focus = &migrated.mark_types()[0];
+    assert_eq!(focus.name(), "focus");
+    assert_eq!(focus.color(), ElementColor::Amber);
     assert_eq!(
-        decoded.track(track).unwrap().focal_ranges(),
+        migrated.track(track).unwrap().focal_ranges(),
         &[FocalRange::new(
             BeatTime::from_quarters(4).unwrap(),
-            BeatTime::from_quarters(12).unwrap()
+            BeatTime::from_quarters(12).unwrap(),
+            focus.id(),
         )
         .unwrap()]
     );
 
     // Schema 134 must refuse track_focal_ranges payloads cleanly.
-    let mut downgraded = json.clone();
+    let mut downgraded = legacy_135.clone();
     downgraded["version"] = serde_json::json!(crate::AUTO_FIRST_SECTION_SCHEMA_VERSION);
     assert!(crate::decode(&serde_json::to_vec(&downgraded).unwrap()).is_err());
 
-    // Newer schemas beyond newest are refused.
-    json["version"] = serde_json::json!(crate::NEWEST_SCHEMA_VERSION + 1);
-    assert!(crate::decode(&serde_json::to_vec(&json).unwrap()).is_err());
-
-    // Historical projects without focal ranges migrate cleanly with empty ranges.
+    // Historical projects without focal ranges migrate cleanly with empty mark types & ranges.
     let mut legacy_editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Track(legacy_track) = legacy_editor
         .execute(Command::AddTrack {
@@ -1530,6 +1544,7 @@ fn schema_135_round_trips_track_focal_ranges_migrates_legacy_and_refuses_downgra
     };
     let legacy_bytes = crate::encode(legacy_editor.project()).unwrap();
     let reopened = crate::decode(&legacy_bytes).unwrap();
+    assert!(reopened.mark_types().is_empty());
     assert!(
         reopened
             .track(legacy_track)
@@ -1537,6 +1552,127 @@ fn schema_135_round_trips_track_focal_ranges_migrates_legacy_and_refuses_downgra
             .focal_ranges()
             .is_empty()
     );
+}
+
+#[test]
+fn schema_137_round_trips_track_mark_types_refuses_downgrade_and_rejects_malformed() {
+    use hex_project::{
+        BeatTime, Command, Created, Editor, ElementColor, FocalMarkTarget, FocalRange, Project,
+    };
+
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+    let Created::Track(track) = editor
+        .execute(Command::AddTrack {
+            name: "lead".into(),
+        })
+        .unwrap()
+    else {
+        panic!("track");
+    };
+    let Created::MarkType(foundation) = editor
+        .execute(Command::AddMarkType {
+            name: "foundation".into(),
+            color: ElementColor::Orange,
+        })
+        .unwrap()
+    else {
+        panic!("foundation");
+    };
+    let Created::MarkType(motion) = editor
+        .execute(Command::AddMarkType {
+            name: "motion".into(),
+            color: ElementColor::Green,
+        })
+        .unwrap()
+    else {
+        panic!("motion");
+    };
+
+    // Mark types without any ranges still require schema 137 (`track_mark_types`).
+    assert_eq!(
+        crate::schema_version_for(editor.project()),
+        crate::TRACK_MARK_TYPES_SCHEMA_VERSION
+    );
+    let types_only = crate::encode(editor.project()).unwrap();
+    let types_only_json: Value = serde_json::from_slice(&types_only).unwrap();
+    assert_eq!(
+        types_only_json["version"],
+        crate::TRACK_MARK_TYPES_SCHEMA_VERSION
+    );
+    assert_eq!(
+        types_only_json["capabilities"],
+        serde_json::json!(["track_mark_types"])
+    );
+    assert_eq!(crate::decode(&types_only).unwrap(), *editor.project());
+
+    // Paint adjacent ranges of different mark types.
+    editor
+        .execute(Command::ToggleTrackFocalRange {
+            tracks: vec![track],
+            start: BeatTime::from_quarters(0).unwrap(),
+            end: BeatTime::from_quarters(4).unwrap(),
+            mark_type: FocalMarkTarget::Existing(foundation),
+        })
+        .unwrap();
+    editor
+        .execute(Command::ToggleTrackFocalRange {
+            tracks: vec![track],
+            start: BeatTime::from_quarters(4).unwrap(),
+            end: BeatTime::from_quarters(8).unwrap(),
+            mark_type: FocalMarkTarget::Existing(motion),
+        })
+        .unwrap();
+
+    let project = editor.project().clone();
+    let encoded = crate::encode(&project).unwrap();
+    let mut json: Value = serde_json::from_slice(&encoded).unwrap();
+    assert_eq!(json["version"], crate::TRACK_MARK_TYPES_SCHEMA_VERSION);
+    let caps = json["capabilities"].as_array().unwrap();
+    assert!(caps.iter().any(|cap| cap == "track_mark_types"));
+    assert!(caps.iter().any(|cap| cap == "track_focal_ranges"));
+
+    let decoded = crate::decode(&encoded).unwrap();
+    assert_eq!(decoded, project);
+    assert_eq!(
+        decoded.track(track).unwrap().focal_ranges(),
+        &[
+            FocalRange::new(
+                BeatTime::from_quarters(0).unwrap(),
+                BeatTime::from_quarters(4).unwrap(),
+                foundation,
+            )
+            .unwrap(),
+            FocalRange::new(
+                BeatTime::from_quarters(4).unwrap(),
+                BeatTime::from_quarters(8).unwrap(),
+                motion,
+            )
+            .unwrap(),
+        ]
+    );
+
+    // Schema 136 must refuse schema-137 track_mark_types payloads cleanly.
+    let mut downgraded = json.clone();
+    downgraded["version"] = serde_json::json!(crate::FADE_ENDPOINT_FLOORS_SCHEMA_VERSION);
+    assert!(crate::decode(&serde_json::to_vec(&downgraded).unwrap()).is_err());
+
+    // Schema 137 rejects focal ranges missing mark_type.
+    let mut missing_type = json.clone();
+    missing_type["project"]["track_focal_ranges"][0]["ranges"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("mark_type");
+    assert!(crate::decode(&serde_json::to_vec(&missing_type).unwrap()).is_err());
+
+    // Schema 137 rejects focal ranges referencing an unknown mark_type ID.
+    let mut unknown_type = json.clone();
+    unknown_type["project"]["track_focal_ranges"][0]["ranges"][0]["mark_type"] =
+        serde_json::json!(999_999);
+    assert!(crate::decode(&serde_json::to_vec(&unknown_type).unwrap()).is_err());
+
+    // Newer schemas beyond newest are refused.
+    json["version"] = serde_json::json!(crate::NEWEST_SCHEMA_VERSION + 1);
+    assert!(crate::decode(&serde_json::to_vec(&json).unwrap()).is_err());
 }
 
 #[test]
