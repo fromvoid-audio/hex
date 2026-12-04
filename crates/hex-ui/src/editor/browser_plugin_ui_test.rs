@@ -1397,6 +1397,12 @@ fn all_search_devices_precede_samples_and_refresh_keeps_activation_identity(
         assert!(matches!(view.browser_item_at(2, cx), Some(BrowserItemKey::File(ref p)) if p == &first));
         assert!(matches!(view.browser_item_at(3, cx), Some(BrowserItemKey::File(ref p)) if p == &last));
         assert!(view.browser_item_at(4, cx).is_none());
+        // The global hint can still point before the files or to a different file.
+        for hint in [1, 2, 3, usize::MAX] {
+            assert_eq!(view.painted_browser_file_index(hint, &first, EntryKind::WaveAudio, cx), Some(2));
+        }
+        assert_eq!(view.painted_browser_file_index(2, &first, EntryKind::Directory, cx), None);
+        assert_eq!(view.painted_browser_file_index(2, &module, EntryKind::WaveAudio, cx), None);
     });
     let device = visual
         .debug_bounds("browser-device-effect-hex.utility")

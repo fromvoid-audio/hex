@@ -1018,7 +1018,7 @@ impl EditorView {
                         return;
                     }
                     let Some(current) =
-                        view.painted_browser_file_index(&click_path, click_kind, cx)
+                        view.painted_browser_file_index(index, &click_path, click_kind, cx)
                     else {
                         return;
                     };
@@ -1058,9 +1058,12 @@ impl EditorView {
                     if view.browser_place_unavailable() {
                         return;
                     }
-                    let Some(current) =
-                        view.painted_browser_file_index(&sampler_path, EntryKind::WaveAudio, cx)
-                    else {
+                    let Some(current) = view.painted_browser_file_index(
+                        index,
+                        &sampler_path,
+                        EntryKind::WaveAudio,
+                        cx,
+                    ) else {
                         return;
                     };
                     view.browser.random_context_sample = None;
