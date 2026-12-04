@@ -180,7 +180,7 @@ impl EditorView {
                             project_revision,
                             project_generation,
                             state,
-                            playback: rejected.playback,
+                            playback: *rejected.playback,
                             install_fresh_runtime,
                             fresh_runtime_fence,
                             prepared_revision,

@@ -41,7 +41,12 @@ impl Callback {
         use hex_engine::session_playback::NativeRemovalProgress;
 
         let rendering_revoked = self.native_effects_revoked();
-        let Some(active) = self.active.as_mut().and_then(ActivePublication::legacy_mut) else {
+        let Some(active) = self
+            .custody
+            .active
+            .as_mut()
+            .and_then(ActivePublication::legacy_mut)
+        else {
             return Ok(true);
         };
         let source_free = |graph: &Publication| {
@@ -91,6 +96,7 @@ impl Callback {
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
         if let Some((binding, frames)) = next.playback.pending_foreign_main_pass() {
             let Some(delay) = self
+                .plugins
                 .native_sources
                 .settled_main_pass_delay(binding, frames)
                 .map_err(|_| PlaybackHandoffRejection::RuntimeFenceChanged)?
@@ -104,6 +110,7 @@ impl Callback {
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
         if let Some((identity, binding)) = next.playback.pending_foreign_return_pass() {
             if !self
+                .plugins
                 .native_sources
                 .settled_return_pass(identity, binding, active.playback.performance_frame())
                 .map_err(|_| PlaybackHandoffRejection::RuntimeFenceChanged)?
@@ -140,6 +147,7 @@ impl Callback {
             return Err(PlaybackHandoffRejection::RuntimeFenceChanged);
         }
         let active = self
+            .custody
             .active
             .as_mut()
             .and_then(ActivePublication::legacy_mut)
@@ -154,11 +162,11 @@ impl Callback {
     /// stage while waiting on an unbounded candidate. Return it for restoration.
     pub(super) fn defer_for_stream_pages(&mut self, mut next: Publication) {
         if !next.playback.native_removal_started() {
-            self.deferred = Some(next);
+            self.set_deferred_legacy(next);
             return;
         }
         if let Some(streams) = next.streams.as_mut() {
-            streams.cancel_install(&mut self.domain_pages);
+            streams.cancel_install(&mut self.custody.domain_pages);
         }
         self.reject_publication(
             next.revision,
@@ -177,8 +185,12 @@ impl Callback {
             _ => false,
         };
         if can_restore
-            && !self.status.closing.load(Acquire)
-            && let Some(active) = self.active.as_mut().and_then(ActivePublication::legacy_mut)
+            && !self.transport.status.closing.load(Acquire)
+            && let Some(active) = self
+                .custody
+                .active
+                .as_mut()
+                .and_then(ActivePublication::legacy_mut)
         {
             next.playback
                 .cancel_native_removal_from(&mut active.playback);
@@ -208,6 +220,7 @@ impl Callback {
     ) -> Result<bool, PlaybackHandoffRejection> {
         let stale = PlaybackHandoffRejection::RuntimeFenceChanged;
         let active = self
+            .custody
             .active
             .as_ref()
             .and_then(ActivePublication::current)
@@ -228,11 +241,16 @@ impl Callback {
             ..fence
         };
         if self.recording_source() != Some(predecessor)
-            || Self::runtime_frontier_changed(&self.status, active.revision, actual, expected)
-            || self.status.consumed_command.load(Acquire) != fence.admitted_command_ticket
-            || self.status.closing.load(Acquire)
-            || self.transport_fade.is_some()
-            || self.stream_pending_play.is_some()
+            || Self::runtime_frontier_changed(
+                &self.transport.status,
+                active.revision,
+                actual,
+                expected,
+            )
+            || self.transport.status.consumed_command.load(Acquire) != fence.admitted_command_ticket
+            || self.transport.status.closing.load(Acquire)
+            || self.custody.transport_fade.is_some()
+            || self.custody.stream_pending_play.is_some()
             || self.stream_action_pending()
         {
             return Err(stale);

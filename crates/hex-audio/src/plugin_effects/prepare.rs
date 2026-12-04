@@ -6,7 +6,6 @@ impl NativeEffect {
     /// Root calls this only after all graph references and the unique endpoint
     /// loan have returned. Old copied queues/dry history are destroyed on this
     /// control lane; failures retain the exact native/transport custody packet.
-    #[allow(clippy::result_large_err)]
     pub(crate) fn into_quiescent_on_control(
         self,
     ) -> Result<(hex_plugin_host::native::Quiescent, NativeEffectRenewal), NativeWorkerStartFailure>
@@ -50,7 +49,6 @@ impl NativeEffect {
     /// Preserve the actual source/queue owners on every preparation refusal.
     /// Root must retain the failure until observed native disposal and final
     /// control destruction; successful construction is not graph admission.
-    #[allow(clippy::result_large_err)] // Root reserves both the larger success owner and actual failure packet before startup.
     pub fn prepare_retained_on_control(
         identity: ProcessorInstanceIdentity,
         instance: Prepared,
@@ -63,7 +61,6 @@ impl NativeEffect {
     /// original diagnostic allowance; preparation/exchange peaks and opaque
     /// resource reservations remain separate and cannot alone seal
     /// a native publication. Refusal retains the original instance for disposal.
-    #[allow(clippy::result_large_err)]
     pub(crate) fn prepare_retained_with_data_limit_on_control(
         identity: ProcessorInstanceIdentity,
         instance: Prepared,
@@ -102,7 +99,6 @@ impl NativeEffect {
     /// Query and arm selected raw parameters on the original source before it
     /// moves to the worker. IDs must be sorted and unique. This control-only
     /// preparation grants no graph admission, and refusal preserves custody.
-    #[allow(clippy::result_large_err)]
     pub fn prepare_retained_with_authored_selection_on_control(
         identity: ProcessorInstanceIdentity,
         instance: Prepared,
@@ -119,7 +115,6 @@ impl NativeEffect {
         )
     }
 
-    #[allow(clippy::result_large_err)] // Refusal retains the actual source.
     pub(crate) fn prepare_with_renewal_on_control(
         identity: ProcessorInstanceIdentity,
         instance: Prepared,
@@ -149,7 +144,6 @@ impl NativeEffect {
     /// Reserve one exact continuous raw parameter on the original stereo
     /// effect. The selected raw ID must be included in the source metadata
     /// request. The host still owns graph admission and callback acceptance.
-    #[allow(clippy::result_large_err)]
     pub fn prepare_retained_with_dense_parameter_on_control(
         identity: ProcessorInstanceIdentity,
         instance: Prepared,
@@ -167,7 +161,6 @@ impl NativeEffect {
         )
     }
 
-    #[allow(clippy::result_large_err)] // The actual refused source stays in control custody.
     fn prepare_with_transport_on_control(
         identity: ProcessorInstanceIdentity,
         mut instance: Prepared,

@@ -202,17 +202,17 @@ impl ProjectCore {
                 return;
             }
         }
-        if !self.insight.ingest(
-            packet.selection.generation,
-            &packet.samples,
-            packet.selection.layer_count(),
-            packet.frames,
-            MAX_CAPTURE_FRAMES,
-            packet
+        if !self.insight.ingest(super::insight::InsightBlock {
+            generation: packet.selection.generation,
+            samples: &packet.samples,
+            layer_count: packet.selection.layer_count(),
+            frames: packet.frames,
+            layer_stride: MAX_CAPTURE_FRAMES,
+            pre_main: packet
                 .pre_main_valid
                 .then_some(&packet.pre_main[..packet.frames]),
-            packet.main_latency_frames,
-        ) {
+            main_latency_frames: packet.main_latency_frames,
+        }) {
             self.clear_all();
             return;
         }

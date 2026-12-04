@@ -134,8 +134,6 @@ pub(crate) const RETIRED: usize = 2;
 pub(crate) const NATIVE_ENDPOINT_QUEUE_CAPACITY: usize = hex_lattice::MAX_STATEFUL_PROCESSORS;
 #[cfg(test)]
 pub(crate) mod candidate_tests;
-#[cfg(all(test, feature = "allocation-probe"))]
-mod final_active_tests;
 
 mod callback;
 mod control;
@@ -168,10 +166,10 @@ pub use status::Status;
 
 use control::capture_runtime_fence;
 use policy::{
-    ActivePublication, CommandCut, QueuedCommand, QueuedPublication, RenderOutcome,
-    action_invalidates_processor_audition, command_cut, enqueue_legacy, fault_cursor_intent,
-    is_pause_action, is_stop_action, native_epoch_accepts_successor, recovery_cursor_action,
-    stale_output_start, starts_playback,
+    ActivePublication, CommandCut, DeferredPublication, QueuedCommand, QueuedPublication,
+    RenderOutcome, action_invalidates_processor_audition, command_cut, enqueue_legacy,
+    fault_cursor_intent, is_pause_action, is_stop_action, native_epoch_accepts_successor,
+    recovery_cursor_action, stale_output_start, starts_playback,
 };
 use route_snapshot::{AtomicRouteSlot, MAX_TRACKS, ROUTE_READER_ATTEMPTS};
 

@@ -108,11 +108,11 @@ fn paused_notes_use_original_generator_and_private_effect_after_host_acceptance(
         let mut result = None;
         f.data.owner_mut().unwrap().run(|callback, _| {
             result = callback
-                .native_sources
+                .plugins.native_sources
                 .test_committed_frames(binding)
                 .or_else(|| {
                     callback
-                        .paused_native_sources
+                        .plugins.paused_native_sources
                         .test_committed_frames(binding)
                 });
         });
@@ -487,8 +487,8 @@ fn exercise_dual_bank_shutdown() {
     allocation_free(|| {
         f.data.owner_mut().unwrap().run(|callback, _| {
             callback.begin_block();
-            assert!(callback.native_sources.has_endpoints());
-            assert!(callback.paused_native_sources.has_endpoints());
+            assert!(callback.plugins.native_sources.has_endpoints());
+            assert!(callback.plugins.paused_native_sources.has_endpoints());
         })
     });
     let OrdinaryFixture {

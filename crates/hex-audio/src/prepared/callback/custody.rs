@@ -2,33 +2,52 @@
 use crate::prepared::*;
 
 impl Callback {
-    pub(in crate::prepared) fn install_candidate(
+    pub(in crate::prepared) fn deferred_legacy(&self) -> Option<&Publication> {
+        self.custody
+            .deferred
+            .as_ref()
+            .and_then(DeferredPublication::legacy)
+    }
+    pub(in crate::prepared) fn take_deferred_legacy(&mut self) -> Option<Publication> {
+        DeferredPublication::take_legacy(&mut self.custody.deferred)
+    }
+    pub(in crate::prepared) fn set_deferred_legacy(&mut self, value: Publication) {
+        self.custody.deferred = Some(DeferredPublication::Legacy(value));
+    }
+    pub(in crate::prepared) fn deferred_eligible(
+        &self,
+    ) -> Option<&crate::candidate_custody::QueuedEligibleCandidate> {
+        self.custody
+            .deferred
+            .as_ref()
+            .and_then(DeferredPublication::eligible)
+    }
+    pub(in crate::prepared) fn deferred_eligible_mut(
         &mut self,
-        value: crate::candidate_custody::QueuedCandidate,
-    ) -> Result<(), crate::candidate_custody::QueuedCandidate> {
-        #[cfg(test)]
-        let allowed = self.test_admit_candidate;
-        #[cfg(not(test))]
-        let allowed = false;
-        if !allowed
-            || self.active.is_some()
-            || self.deferred.is_some()
-            || self.status.closing.load(Acquire)
-        {
-            return Err(value);
-        }
-        let active =
-            crate::candidate_custody::ActiveCandidate::install(value, &self.candidate_root)?;
-        self.active = Some(ActivePublication::Candidate(active));
-        self.status.publication_pending.store(false, Release);
-        Ok(())
+    ) -> Option<&mut crate::candidate_custody::QueuedEligibleCandidate> {
+        self.custody
+            .deferred
+            .as_mut()
+            .and_then(DeferredPublication::eligible_mut)
+    }
+    pub(in crate::prepared) fn take_deferred_eligible(
+        &mut self,
+    ) -> Option<crate::candidate_custody::QueuedEligibleCandidate> {
+        DeferredPublication::take_eligible(&mut self.custody.deferred)
+    }
+    pub(in crate::prepared) fn set_deferred_eligible(
+        &mut self,
+        value: crate::candidate_custody::QueuedEligibleCandidate,
+    ) {
+        self.custody.deferred = Some(DeferredPublication::Eligible(value));
     }
     pub(crate) fn native_endpoint_bank_data_bytes(&self) -> Option<usize> {
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
         {
-            self.native_sources
+            self.plugins
+                .native_sources
                 .data_bytes()?
-                .checked_add(self.paused_native_sources.data_bytes()?)
+                .checked_add(self.plugins.paused_native_sources.data_bytes()?)
         }
         #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
         {
@@ -36,13 +55,14 @@ impl Callback {
         }
     }
     pub(crate) fn matches_native_status(&self, status: &Arc<Status>) -> bool {
-        Arc::ptr_eq(&self.status, status)
+        Arc::ptr_eq(&self.transport.status, status)
     }
     pub(crate) fn has_action_writer(&self) -> bool {
-        self.action_writer.is_some()
+        self.transport.action_writer.is_some()
     }
     pub(crate) fn action_writer_identity(&self) -> Option<usize> {
-        self.action_writer
+        self.transport
+            .action_writer
             .as_ref()
             .map(action_outcomes::Writer::identity)
     }
@@ -53,26 +73,26 @@ impl Callback {
         client: &mut ClientEndpoints,
         authority: &crate::native_callback_owner::FinalReleaseAuthority,
     ) -> Result<(), ()> {
-        if !authority.matches(self.candidate_root.root_id())
-            || !client.matches(&self.status)
+        if !authority.matches(self.custody.candidate_root.root_id())
+            || !client.matches(&self.transport.status)
             || !client.matches_retired_scalar_output(
-                Arc::as_ptr(&self.status) as usize,
-                self.candidate_root.root_id(),
+                Arc::as_ptr(&self.transport.status) as usize,
+                self.custody.candidate_root.root_id(),
             )
         {
             return Err(());
         }
-        let Some(writer) = self.action_writer.take() else {
+        let Some(writer) = self.transport.action_writer.take() else {
             return Err(());
         };
         let Some(admission) = client.take_action_admission() else {
-            self.action_writer = Some(writer);
+            self.transport.action_writer = Some(writer);
             return Err(());
         };
         match writer.interrupt_after_quiescence(admission) {
             Ok(()) => Ok(()),
             Err((writer, admission)) => {
-                self.action_writer = Some(writer);
+                self.transport.action_writer = Some(writer);
                 client.restore_action_admission(admission);
                 Err(())
             }
@@ -81,16 +101,16 @@ impl Callback {
     pub(crate) fn candidate_root_for_native_boundary(
         &self,
     ) -> crate::candidate_custody::CandidateRoot {
-        self.candidate_root.clone()
+        self.custody.candidate_root.clone()
     }
     pub(crate) fn belongs_to_candidate_root(
         &self,
         root: &crate::candidate_custody::CandidateRoot,
     ) -> bool {
-        self.candidate_root.same_root(root)
+        self.custody.candidate_root.same_root(root)
     }
     pub(crate) fn has_active_ordinary_streams(&self) -> bool {
-        matches!(&self.active, Some(ActivePublication::Legacy(publication)) if publication.streams.is_some())
+        matches!(&self.custody.active, Some(ActivePublication::Legacy(publication)) if publication.streams.is_some())
     }
     /// Both callback carriers and the actual stream handle are terminal-owned.
     /// Release only the ordinary graph's source associations here; its actual
@@ -99,11 +119,11 @@ impl Callback {
         &mut self,
         authority: &crate::native_callback_owner::FinalReleaseAuthority,
     ) -> bool {
-        if !authority.matches(self.candidate_root.root_id()) {
+        if !authority.matches(self.custody.candidate_root.root_id()) {
             return false;
         }
-        if let Some(ActivePublication::Legacy(publication)) = self.active.as_mut() {
-            publication.release_streams_on_control(&self.candidate_root);
+        if let Some(ActivePublication::Legacy(publication)) = self.custody.active.as_mut() {
+            publication.release_streams_on_control(&self.custody.candidate_root);
             // Both carriers and the actual backend are terminal here. The
             // remaining graph is inert metadata; releasing native references
             // cannot admit reuse because this Root is already closing. Keep
@@ -114,17 +134,14 @@ impl Callback {
         true
     }
     pub(crate) fn has_active_candidate(&self) -> bool {
-        matches!(
-            self.active,
-            Some(ActivePublication::Candidate(_) | ActivePublication::Eligible(_))
-        )
+        matches!(self.custody.active, Some(ActivePublication::Eligible(_)))
     }
     pub(crate) fn extract_final_candidate_on_control(
         &mut self,
         authority: &crate::native_callback_owner::FinalReleaseAuthority,
         destination: &mut Option<crate::candidate_custody::FinalActiveReturn>,
     ) -> bool {
-        if destination.is_some() || !authority.matches(self.candidate_root.root_id()) {
+        if destination.is_some() || !authority.matches(self.custody.candidate_root.root_id()) {
             return false;
         }
         if !self.has_active_candidate() {
@@ -132,62 +149,50 @@ impl Callback {
         }
         // Prevalidated destination and authority; no provider/destructor occurs
         // between taking the active owner and securing its persistent terminal slot.
-        match self.active.take() {
-            Some(ActivePublication::Candidate(active)) => match active.return_final(authority) {
-                Ok(returned) => *destination = Some(returned),
-                Err(active) => {
-                    self.active = Some(ActivePublication::Candidate(active));
-                    return false;
-                }
-            },
+        match self.custody.active.take() {
             Some(ActivePublication::Eligible(active)) => match active.return_final(authority) {
                 Ok(returned) => {
-                    *destination = Some(crate::candidate_custody::FinalActiveReturn::Eligible(
-                        returned,
-                    ))
+                    *destination = Some(crate::candidate_custody::FinalActiveReturn(returned));
                 }
                 Err(active) => {
-                    self.active = Some(ActivePublication::Eligible(active));
+                    self.custody.active = Some(ActivePublication::Eligible(active));
                     return false;
                 }
             },
             other => {
-                self.active = other;
+                self.custody.active = other;
                 return false;
             }
         }
         true
     }
-    #[cfg(all(test, feature = "allocation-probe"))]
-    pub(in crate::prepared) fn apply_candidate_action(&mut self, action: PlaybackAction) {
-        if let Some(ActivePublication::Candidate(active)) = self.active.as_mut()
-            && active.owner.test_apply_action(action).is_err()
-        {
-            self.status.device_fault.store(true, Relaxed);
-        }
-    }
     pub(crate) fn close_candidate_custody_on_control(&mut self) {
-        self.status.closing.store(true, Release);
+        self.transport.status.closing.store(true, Release);
         self.release_device_insert_fade_pins();
-        self.candidate_root.close();
+        self.custody.candidate_root.close();
     }
     pub(crate) fn has_domain_pages(&self) -> bool {
-        self.domain_pages.iter().any(Option::is_some)
+        self.custody.domain_pages.iter().any(Option::is_some)
     }
     pub(crate) fn extract_domain_pages_on_control(
         &mut self,
         destination: &mut [Option<crate::candidate_custody::DomainEnvelope>; 2],
     ) -> bool {
         if destination.iter().any(Option::is_some)
-            || self.domain_pages.iter().enumerate().any(|(index, pages)| {
-                pages.as_ref().is_some_and(|pages| {
-                    pages.index_for(self.candidate_root.root_id()) != Some(index)
+            || self
+                .custody
+                .domain_pages
+                .iter()
+                .enumerate()
+                .any(|(index, pages)| {
+                    pages.as_ref().is_some_and(|pages| {
+                        pages.index_for(self.custody.candidate_root.root_id()) != Some(index)
+                    })
                 })
-            })
         {
             return false;
         }
-        for (from, to) in self.domain_pages.iter_mut().zip(destination) {
+        for (from, to) in self.custody.domain_pages.iter_mut().zip(destination) {
             *to = from.take();
             if let Some(pages) = to.as_ref() {
                 pages.departed_callback();
@@ -197,7 +202,7 @@ impl Callback {
     }
     pub(crate) fn drain_candidate_custody_on_control(&mut self) -> bool {
         self.close_candidate_custody_on_control();
-        if self.terminal_disposal_pending {
+        if self.custody.terminal_disposal_pending {
             return false;
         }
         // Persistent held custody precedes any destructor. A failed legacy
@@ -205,12 +210,18 @@ impl Callback {
         // Candidate carriers only move into the exact root/slot association.
         for _ in 0..2 {
             // one existing held return plus the one-slot input ring
-            if self.held_retirement.is_none() {
-                self.held_retirement = self
-                    .deferred_eligible
+            if self.custody.held_retirement.is_none() {
+                self.custody.held_retirement = self
+                    .custody
+                    .deferred
                     .take()
-                    .map(|value| ReturnedPublication::Eligible(value.reject_before_install()))
-                    .or_else(|| match self.publications.pop().ok()? {
+                    .map(|deferred| match deferred {
+                        DeferredPublication::Eligible(value) => {
+                            ReturnedPublication::Eligible(value.reject_before_install())
+                        }
+                        DeferredPublication::Legacy(value) => ReturnedPublication::Legacy(value),
+                    })
+                    .or_else(|| match self.custody.publications.pop().ok()? {
                         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
                         QueuedPublication::NativeEpoch { .. } => None,
                         QueuedPublication::Domain(pages) => {
@@ -222,41 +233,34 @@ impl Callback {
                         QueuedPublication::Legacy(value) => {
                             Some(ReturnedPublication::Legacy(value))
                         }
-                        QueuedPublication::Candidate(value) => Some(
-                            ReturnedPublication::Candidate(value.reject_before_install()),
-                        ),
                     });
             }
             if matches!(
-                self.held_retirement.as_ref(),
+                self.custody.held_retirement.as_ref(),
                 Some(ReturnedPublication::Legacy(_))
             ) {
                 if let Some(ReturnedPublication::Legacy(publication)) =
-                    self.held_retirement.as_mut()
+                    self.custody.held_retirement.as_mut()
                 {
-                    publication.release_streams_on_control(&self.candidate_root);
+                    publication.release_streams_on_control(&self.custody.candidate_root);
                 }
-                self.terminal_disposal_pending = true;
-                drop(self.held_retirement.take());
-                self.terminal_disposal_pending = false;
-            } else if let Some(value) = self.held_retirement.take() {
+                self.custody.terminal_disposal_pending = true;
+                drop(self.custody.held_retirement.take());
+                self.custody.terminal_disposal_pending = false;
+            } else if let Some(value) = self.custody.held_retirement.take() {
                 let refused = match value {
                     ReturnedPublication::Domain(pages) => {
-                        if let Some(index) = pages.index_for(self.candidate_root.root_id())
-                            && self.domain_pages[index].is_none()
+                        if let Some(index) = pages.index_for(self.custody.candidate_root.root_id())
+                            && self.custody.domain_pages[index].is_none()
                         {
-                            self.domain_pages[index] = Some(pages);
+                            self.custody.domain_pages[index] = Some(pages);
                             None
                         } else {
                             Some(ReturnedPublication::Domain(pages))
                         }
                     }
-                    ReturnedPublication::Candidate(value) => self
-                        .candidate_root
-                        .ingest(value)
-                        .err()
-                        .map(ReturnedPublication::Candidate),
                     ReturnedPublication::Eligible(value) => self
+                        .custody
                         .candidate_root
                         .ingest_eligible(value)
                         .err()
@@ -265,7 +269,7 @@ impl Callback {
                     ReturnedPublication::Legacy(value) => Some(ReturnedPublication::Legacy(value)),
                 };
                 if let Some(value) = refused {
-                    self.held_retirement = Some(value);
+                    self.custody.held_retirement = Some(value);
                     return false;
                 }
             }
@@ -274,24 +278,28 @@ impl Callback {
         {
             for _ in 0..=NATIVE_ENDPOINT_QUEUE_CAPACITY {
                 let endpoint = self
+                    .plugins
                     .held_native_return
                     .take()
-                    .or_else(|| self.native_endpoint_loans.pop().ok());
+                    .or_else(|| self.plugins.native_endpoint_loans.pop().ok());
                 let Some(endpoint) = endpoint else {
                     break;
                 };
-                if let Err(endpoint) = self.candidate_root.ingest_native_endpoint(endpoint) {
-                    self.held_native_return = Some(endpoint);
+                if let Err(endpoint) = self.custody.candidate_root.ingest_native_endpoint(endpoint)
+                {
+                    self.plugins.held_native_return = Some(endpoint);
                     return false;
                 }
             }
         }
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-        let native_endpoints_drained =
-            self.held_native_return.is_none() && self.native_endpoint_loans.is_empty();
+        let native_endpoints_drained = self.plugins.held_native_return.is_none()
+            && self.plugins.native_endpoint_loans.is_empty();
         #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
         let native_endpoints_drained = true;
-        self.held_retirement.is_none() && self.publications.is_empty() && native_endpoints_drained
+        self.custody.held_retirement.is_none()
+            && self.custody.publications.is_empty()
+            && native_endpoints_drained
     }
 
     pub(in crate::prepared) fn return_graph(&mut self, publication: Publication) {
@@ -316,25 +324,29 @@ impl Callback {
             || publication.playback.native_removal_pending())
             && let Some(streams) = publication.streams.as_mut()
         {
-            streams.cancel_install(&mut self.domain_pages);
+            streams.cancel_install(&mut self.custody.domain_pages);
         }
         self.release_refused_device_insert_cut(&publication);
         self.restore_refused_native_removal(&mut publication);
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
         self.restore_parameter_predecessor_prewarm(&publication);
         if clear_pending {
-            self.status.publication_pending.store(false, Release);
+            self.transport
+                .status
+                .publication_pending
+                .store(false, Release);
         }
         if let Some(receipt) = publication.fresh_runtime_cancellation.as_ref() {
             // The callback is the sole writer of these refusal fields. A
             // refused graph is returned in the same callback branch that
             // publishes the exact revision's reason.
             let refusal = self
+                .transport
                 .status
                 .rejected_revision()
                 .filter(|(revision, _)| *revision == publication.revision)
                 .map(|(_, reason)| reason);
-            let closing = self.status.closing.load(Acquire);
+            let closing = self.transport.status.closing.load(Acquire);
             let disposition = refusal
                 .or_else(|| (!closing).then_some(PlaybackHandoffRejection::RuntimeFenceChanged));
             if receipt.returned(disposition) && closing && refusal.is_none() {
@@ -356,10 +368,14 @@ impl Callback {
         else {
             return;
         };
-        if self.status.closing.load(Acquire) {
+        if self.transport.status.closing.load(Acquire) {
             return;
         }
-        if let Some(active) = self.active.as_mut().and_then(ActivePublication::legacy_mut)
+        if let Some(active) = self
+            .custody
+            .active
+            .as_mut()
+            .and_then(ActivePublication::legacy_mut)
             && active.revision == source.audio_revision
             && active.source_context == Some(source.context)
             && let Some(mut view) = active.stream_view()
@@ -371,8 +387,8 @@ impl Callback {
         if let ReturnedPublication::Domain(pages) = &publication {
             pages.departed_callback();
         }
-        if let Err(PushError::Full(publication)) = self.retired.push(publication) {
-            self.held_retirement = Some(publication);
+        if let Err(PushError::Full(publication)) = self.custody.retired.push(publication) {
+            self.custody.held_retirement = Some(publication);
         }
     }
 }

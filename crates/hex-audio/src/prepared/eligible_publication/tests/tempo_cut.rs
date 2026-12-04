@@ -181,10 +181,9 @@ fn verify_cut(outcome: Outcome) {
             measured_render(&mut data, &mut out[..1]);
             let mut protected = false;
             data.owner_mut().unwrap().run(|callback, _| {
-                protected = callback
-                    .deferred_eligible
-                    .as_ref()
-                    .is_some_and(|next| next.test_tempo_window_protected(&callback.domain_pages));
+                protected = callback.deferred_eligible().is_some_and(|next| {
+                    next.test_tempo_window_protected(&callback.custody.domain_pages)
+                });
             });
             if protected {
                 break;

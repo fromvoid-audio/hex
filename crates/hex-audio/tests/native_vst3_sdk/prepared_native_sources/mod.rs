@@ -437,11 +437,11 @@ fn actual_native_endpoint_moves_through_callback_and_returns_before_worker_dispo
     // Fill the actual return ring with real, control-constructed empty graph
     // owners. Pressure must leave this original endpoint in its callback cell.
     let callback = &mut data.owner_mut().unwrap().callback;
-    while !callback.retired.is_full() {
+    while !callback.custody.retired.is_full() {
         let graph = Playback::new(hex_engine::Project::new(48_000, vec![]).unwrap());
         assert!(
             callback
-                .retired
+                .custody.retired
                 .push(ReturnedPublication::Legacy(Publication {
                     pcm_frames: 0,
                     forwarded_pcm: false,

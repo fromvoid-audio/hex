@@ -64,7 +64,6 @@ impl EffectTransport {
         }
     }
 
-    #[allow(clippy::result_large_err)]
     pub(super) fn into_quiescent_on_control(
         self,
         worker: NativeWorker,

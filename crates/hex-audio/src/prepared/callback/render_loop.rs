@@ -1,6 +1,19 @@
 //! Callback rendering entry points and audible position publication.
 use crate::prepared::*;
 
+struct StreamedBlockContext<'a> {
+    domain_pages: &'a mut [Option<crate::candidate_custody::DomainEnvelope>; 2],
+    wave_pool: &'a mut Option<crate::worker_pool::AudioWorkerPool>,
+    pending_play: bool,
+    stream_prefix: u64,
+}
+
+struct StreamedBlockTaps<'a, 'b, 'c> {
+    node: Option<&'a mut hex_engine::NodeSignalObserver<'b>>,
+    project: Option<&'a mut hex_engine::ProjectOutputTap<'b, 'c>>,
+    foreign: Option<&'a mut dyn hex_lattice::ForeignProcessors>,
+}
+
 impl Callback {
     pub fn render(&mut self, output: &mut [Frame]) -> Result<(), Invalid> {
         let block = self.scheduled_transport();
@@ -13,14 +26,17 @@ impl Callback {
             && let Ok(frame) = usize::try_from(after.saturating_sub(before))
             && frame < output.len()
             && self
+                .custody
                 .active
                 .as_ref()
                 .and_then(ActivePublication::current)
                 .is_some_and(|active| active.playback.device_insert_held())
         {
-            self.native_sources.end_staging_at_rendered_prefix(frame);
+            self.plugins
+                .native_sources
+                .end_staging_at_rendered_prefix(frame);
         }
-        if self.transport_fade.is_some() && !self.transport_fade_pending() {
+        if self.custody.transport_fade.is_some() && !self.transport_fade_pending() {
             #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
             if result.is_ok()
                 && self.transport_fade_is_pause()
@@ -29,7 +45,9 @@ impl Callback {
                 && let Ok(frame) = usize::try_from(after.saturating_sub(before))
                 && frame < output.len()
             {
-                self.native_sources.end_staging_at_rendered_prefix(frame);
+                self.plugins
+                    .native_sources
+                    .end_staging_at_rendered_prefix(frame);
             }
             self.settle_transport_fade();
         }
@@ -63,11 +81,13 @@ impl Callback {
             };
             if frames > 0 {
                 let region = self
+                    .custody
                     .active
                     .as_ref()
                     .and_then(ActivePublication::current)
                     .and_then(|active| active.playback.audible_timing().1);
-                self.audible_clock
+                self.transport
+                    .audible_clock
                     .push(position, performance, frames, region);
             }
         }
@@ -75,7 +95,8 @@ impl Callback {
 
     /// Scheduled position, performance frame and playing state of the current graph.
     pub(in crate::prepared) fn scheduled_transport(&self) -> Option<(u64, u64, bool)> {
-        self.active
+        self.custody
+            .active
             .as_ref()
             .and_then(ActivePublication::current)
             .map(|active| {
@@ -88,11 +109,16 @@ impl Callback {
     }
 
     pub(in crate::prepared) fn publish_audible_position(&self) {
-        if let Some(active) = self.active.as_ref().and_then(ActivePublication::current) {
+        if let Some(active) = self
+            .custody
+            .active
+            .as_ref()
+            .and_then(ActivePublication::current)
+        {
             let playback = &active.playback;
             let (latency, _) = playback.audible_timing();
-            self.status.audible_position.store(
-                self.audible_clock.audible(
+            self.transport.status.audible_position.store(
+                self.transport.audible_clock.audible(
                     playback.position(),
                     playback.performance_frame(),
                     latency,
@@ -108,8 +134,10 @@ impl Callback {
         output: &mut [Frame],
         initial: Option<(u64, u64, bool)>,
     ) -> Result<RenderOutcome, Invalid> {
-        if self.status.device_fault.load(Acquire) {
-            if !self.status.closing.load(Acquire) && !self.device_fault_fenced_in_block {
+        if self.transport.status.device_fault.load(Acquire) {
+            if !self.transport.status.closing.load(Acquire)
+                && !self.transport.device_fault_fenced_in_block
+            {
                 self.fence_device_fault();
             }
             output.fill([0.0; 2]);
@@ -118,45 +146,35 @@ impl Callback {
                 start: initial,
             });
         }
-        let yield_successor = self.yield_stream_successor_once;
-        let scheduled_revision = self
-            .deferred
-            .as_ref()
-            .and_then(|next| {
-                matches!(
-                    next.policy,
-                    PublicationPolicy::InstallQuantizedSeekWhenReady { .. }
-                        | PublicationPolicy::InheritAtTempoCut(_)
-                )
-                .then_some(next.revision)
-            })
-            .or_else(|| {
-                self.deferred_eligible
-                    .as_ref()
-                    .filter(|next| next.tempo_cut().is_some())
-                    .map(|next| next.revision())
-            });
-        if !output.is_empty() {
-            self.yield_stream_successor_once = false;
-        }
-        if !yield_successor
-            && !self.status.closing.load(Acquire)
-            && self
+        let yield_successor = self.custody.yield_stream_successor_once;
+        let scheduled_revision =
+            self.custody
                 .deferred
                 .as_ref()
-                .is_some_and(|next| next.streams.is_some())
-        {
-            self.advance_legacy_publication(Some(output.len()));
+                .and_then(|deferred| match deferred {
+                    DeferredPublication::Legacy(next) => matches!(
+                        next.policy,
+                        PublicationPolicy::InstallQuantizedSeekWhenReady { .. }
+                            | PublicationPolicy::InheritAtTempoCut(_)
+                    )
+                    .then_some(next.revision),
+                    DeferredPublication::Eligible(next) => {
+                        next.tempo_cut().is_some().then_some(next.revision())
+                    }
+                });
+        if !output.is_empty() {
+            self.custody.yield_stream_successor_once = false;
         }
-
-        if !yield_successor
-            && !self.status.closing.load(Acquire)
-            && self
-                .deferred_eligible
-                .as_ref()
-                .is_some_and(|next| next.streaming_enabled())
-        {
-            self.advance_eligible_publication(Some(output.len()));
+        if !yield_successor && !self.transport.status.closing.load(Acquire) {
+            match self.custody.deferred.as_ref() {
+                Some(DeferredPublication::Legacy(next)) if next.streams.is_some() => {
+                    self.advance_legacy_publication(Some(output.len()));
+                }
+                Some(DeferredPublication::Eligible(next)) if next.streaming_enabled() => {
+                    self.advance_eligible_publication(Some(output.len()));
+                }
+                _ => {}
+            }
         }
         if !output.is_empty() {
             self.prepare_midi_recording_quantum(output.len());
@@ -165,12 +183,15 @@ impl Callback {
         // or its device chain is rendered, including while transport is stopped.
         // Take and live-input quanta still run so a racing take or gesture
         // receives its `OutputFailed` terminal instead of waiting on silence.
-        if self.status.render_fault.load(Acquire) {
+        if self.transport.status.render_fault.load(Acquire) {
             self.reject_paused_monitors(input_monitor::MonitorStatus::OutputFault);
-            self.sample_recording
+            self.capture
+                .sample_recording
                 .end(crate::sample_recording::End::OutputFailed);
             // Service retirement even though this block cannot supply PCM.
-            self.rolling_recorder.begin(0, None, self.rate);
+            self.capture
+                .rolling_recorder
+                .begin(0, None, self.transport.rate);
             if !output.is_empty() {
                 self.prepare_gain_recording_quantum();
                 self.prepare_native_parameter_quantum();
@@ -182,20 +203,27 @@ impl Callback {
             });
         }
         let rolling_generation = self
+            .custody
             .active
             .as_ref()
             .and_then(ActivePublication::current)
             .map(|active| active.control_context_generation);
-        if self.output_transport.is_some() {
+        if self.plugins.output_transport.is_some() {
             self.reject_paused_monitors(input_monitor::MonitorStatus::Unsupported);
-            self.sample_recording
+            self.capture
+                .sample_recording
                 .end(crate::sample_recording::End::UnsupportedOutput);
             // Service retirement even though this block cannot supply PCM.
-            self.rolling_recorder.begin(0, None, self.rate);
+            self.capture
+                .rolling_recorder
+                .begin(0, None, self.transport.rate);
         } else {
-            self.sample_recording.begin(output.len());
-            self.rolling_recorder
-                .begin(output.len(), rolling_generation, self.rate);
+            self.capture.sample_recording.begin(output.len());
+            self.capture.rolling_recorder.begin(
+                output.len(),
+                rolling_generation,
+                self.transport.rate,
+            );
         }
         if !yield_successor {
             self.prewarm_cold_device_fade(output.len());
@@ -203,7 +231,8 @@ impl Callback {
         // A ready streamed section can install above, before any frames
         // render. Only that transition replaces the original block start.
         let render_start = if scheduled_revision.is_some_and(|revision| {
-            self.active
+            self.custody
+                .active
                 .as_ref()
                 .and_then(ActivePublication::current)
                 .is_some_and(|active| active.revision == revision)
@@ -212,7 +241,7 @@ impl Callback {
         } else {
             initial
         };
-        let scheduled = if self.status.closing.load(Acquire) {
+        let scheduled = if self.transport.status.closing.load(Acquire) {
             section_launch::ScheduledCutRender::NotHandled
         } else {
             self.render_scheduled_cut(output)?
@@ -220,14 +249,16 @@ impl Callback {
         if matches!(scheduled, section_launch::ScheduledCutRender::NotHandled) {
             self.render_project(output, 0)?;
         }
-        if self.rolling_recorder.wants_main() {
-            self.rolling_recorder.observe_main(output);
+        if self.capture.rolling_recorder.wants_main() {
+            self.capture.rolling_recorder.observe_main(output);
         }
-        self.rolling_recorder
-            .finish(!self.status.closing.load(Acquire) && !self.status.render_fault.load(Acquire));
+        self.capture.rolling_recorder.finish(
+            !self.transport.status.closing.load(Acquire)
+                && !self.transport.status.render_fault.load(Acquire),
+        );
         self.report_sampler_keyboard_rejection();
-        if !self.status.closing.load(Acquire) {
-            self.sample_preview.mix(output);
+        if !self.transport.status.closing.load(Acquire) {
+            self.capture.sample_preview.mix(output);
         }
         Ok(RenderOutcome {
             audible_recorded: matches!(scheduled, section_launch::ScheduledCutRender::Switched),
@@ -243,106 +274,97 @@ impl Callback {
         if self.native_effects_revoked() {
             self.reject_paused_monitors(input_monitor::MonitorStatus::OutputFault);
             output.fill([0.0; 2]);
-            return if self.status.playing.load(Relaxed) {
+            return if self.transport.status.playing.load(Relaxed) {
                 Err(Invalid("native effect callback is revoked"))
             } else {
                 Ok(())
             };
         }
         self.read_sampler_keyboard();
-        if let Some(ActivePublication::Candidate(active)) = self.active.as_mut() {
-            self.input_monitor
-                .reject_paused(input_monitor::MonitorStatus::Unsupported);
-            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-            self.paused_notes
-                .reject_paused(input_monitor::MonitorStatus::Unsupported);
-            if self.status.closing.load(Acquire) {
-                output.fill([0.0; 2]);
-                return Ok(());
-            }
-            #[cfg(all(test, feature = "allocation-probe"))]
-            {
-                active.owner.test_render(output)?;
-                self.publish_transport();
-                return Ok(());
-            }
-            #[cfg(not(all(test, feature = "allocation-probe")))]
-            {
-                let _ = active;
-                return Err(Invalid("candidate admission is unavailable"));
-            }
-        }
-
         if !output.is_empty() {
             self.prepare_gain_recording_quantum();
             self.prepare_native_parameter_quantum();
         }
         self.reconcile_processor_audition();
         self.begin_project_spectrum(output.len());
-        let active = self.active.as_ref().and_then(ActivePublication::current);
+        let active = self
+            .custody
+            .active
+            .as_ref()
+            .and_then(ActivePublication::current);
         let targets = self
+            .capture
             .spectrum_capture
             .as_ref()
-            .and(self.spectrum_target.current_targets());
-        self.spectrum_stages.begin(
+            .and(self.capture.spectrum_target.current_targets());
+        self.capture.spectrum_stages.begin(
             targets,
-            self.spectrum_target.current_epoch(),
+            self.capture.spectrum_target.current_epoch(),
             output.len(),
             |target| {
                 active.as_ref().is_some_and(|active| {
                     active.control_context_generation == target.project_generation
                         && active.revision >= target.activation_floor
                         && active.playback.sample_rate() == target.sample_rate_hz
-                        && target.sample_rate_hz == self.rate
+                        && target.sample_rate_hz == self.transport.rate
                 })
             },
         );
-        let node_observed = self.spectrum_stages.observing();
+        let node_observed = self.capture.spectrum_stages.observing();
         let project_observed = self
+            .capture
             .spectrum_capture
             .as_ref()
             .and_then(|c| c.project.as_ref())
             .is_some_and(|p| p.observing());
         let recording_source = self.recording_source();
-        if self.sample_recording.selection().is_some_and(|layout| {
-            self.status.closing.load(Acquire)
-                || layout
-                    .expected_source
-                    .is_some_and(|source| Some(source) != recording_source)
-                || active.as_ref().is_none_or(|active| {
-                    active.control_context_generation != layout.generation
-                        || active.playback.sample_rate() != self.rate
-                        || !active.playback.project_sample_sources_supported(layout)
-                })
-        }) {
-            self.sample_recording
+        if self
+            .capture
+            .sample_recording
+            .selection()
+            .is_some_and(|layout| {
+                self.transport.status.closing.load(Acquire)
+                    || layout
+                        .expected_source
+                        .is_some_and(|source| Some(source) != recording_source)
+                    || active.as_ref().is_none_or(|active| {
+                        active.control_context_generation != layout.generation
+                            || active.playback.sample_rate() != self.transport.rate
+                            || !active.playback.project_sample_sources_supported(layout)
+                    })
+            })
+        {
+            self.capture
+                .sample_recording
                 .end(crate::sample_recording::End::SourceChanged);
         }
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-        if self.input_monitor.has_paused_binding() {
-            self.paused_notes
+        if self.capture.input_monitor.has_paused_binding() {
+            self.plugins
+                .paused_notes
                 .reject_paused(input_monitor::MonitorStatus::Unsupported);
         }
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-        if self.paused_notes.has_paused_source_binding() {
+        if self.plugins.paused_notes.has_paused_source_binding() {
             let playback = self
+                .custody
                 .active
                 .as_mut()
                 .and_then(ActivePublication::legacy_mut)
                 .filter(|graph| {
                     capture_offset == 0
-                        && !self.status.closing.load(Acquire)
-                        && self.output_transport.is_none()
-                        && self.recovery_seek_pending.is_none()
-                        && self.stream_pending_play.is_none()
-                        && self.transport_fade.is_none()
+                        && !self.transport.status.closing.load(Acquire)
+                        && self.plugins.output_transport.is_none()
+                        && self.transport.recovery_seek_pending.is_none()
+                        && self.custody.stream_pending_play.is_none()
+                        && self.custody.transport_fade.is_none()
                         && graph
                             .streams
                             .as_ref()
                             .is_none_or(|streams| streams.permits_paused_monitor())
                 })
                 .map(|graph| graph.playback.as_mut());
-            let stages = &mut self.spectrum_stages;
+            let stages = &mut self.capture.spectrum_stages;
             let mut observe = |identity: hex_engine::PostNodeIdentity,
                                phase: hex_engine::NodeSignalPhase,
                                offset: usize,
@@ -351,16 +373,16 @@ impl Callback {
             };
             let observer: Option<&mut hex_engine::NodeSignalObserver<'_>> =
                 node_observed.then_some(&mut observe);
-            if self.paused_notes.render_paused_source(
+            if self.plugins.paused_notes.render_paused_source(
                 recording_source,
-                self.status.transport_epoch.load(Acquire),
+                self.transport.status.transport_epoch.load(Acquire),
                 playback,
                 output,
                 observer,
-                self.paused_monitor_host_frames.map(|frames| {
+                self.plugins.paused_monitor_host_frames.map(|frames| {
                     native_effects::PausedNoteBanks::new(
-                        &mut self.native_sources,
-                        &mut self.paused_native_sources,
+                        &mut self.plugins.native_sources,
+                        &mut self.plugins.paused_native_sources,
                         frames,
                     )
                 }),
@@ -370,14 +392,20 @@ impl Callback {
                 return Ok(());
             }
         }
-        let active = self.active.as_ref().and_then(ActivePublication::current);
+        let active = self
+            .custody
+            .active
+            .as_ref()
+            .and_then(ActivePublication::current);
         let resident = self
+            .custody
             .active
             .as_ref()
             .is_some_and(|active| !active.streaming_enabled());
-        let mut recording = self.sample_recording.observation();
-        if self.input_monitor.has_paused_binding() {
+        let mut recording = self.capture.sample_recording.observation();
+        if self.capture.input_monitor.has_paused_binding() {
             let paused_playback = self
+                .custody
                 .active
                 .as_ref()
                 .and_then(ActivePublication::legacy)
@@ -385,31 +413,32 @@ impl Callback {
                     !node_observed
                         && !project_observed
                         && recording.is_none()
-                        && !self.status.closing.load(Acquire)
-                        && self.recovery_seek_pending.is_none()
-                        && self.stream_pending_play.is_none()
-                        && self.transport_fade.is_none()
+                        && !self.transport.status.closing.load(Acquire)
+                        && self.transport.recovery_seek_pending.is_none()
+                        && self.custody.stream_pending_play.is_none()
+                        && self.custody.transport_fade.is_none()
                         && graph
                             .streams
                             .as_ref()
                             .is_none_or(|streams| streams.permits_paused_monitor())
                 })
                 .map(|active| active.playback.as_ref());
-            if self.input_monitor.render_paused(
+            if self.capture.input_monitor.render_paused(
                 recording_source,
-                self.status.transport_epoch.load(Acquire),
+                self.transport.status.transport_epoch.load(Acquire),
                 paused_playback,
                 output,
                 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-                self.paused_monitor_host_frames
-                    .map(|frames| (&mut self.paused_native_sources, frames)),
+                self.plugins
+                    .paused_monitor_host_frames
+                    .map(|frames| (&mut self.plugins.paused_native_sources, frames)),
             ) {
                 self.publish_transport();
                 self.publish_active_routes(false);
                 return Ok(());
             }
         }
-        let monitor_track = self.input_monitor.target();
+        let monitor_track = self.capture.input_monitor.target();
         let monitor_supported = output.len() <= 256
             && resident
             && !project_observed
@@ -430,20 +459,20 @@ impl Callback {
         let mut live_input = monitor_track.map(|_| [[0.0; 2]; 256]);
         let live_len = output.len().min(256);
         let monitor = live_input.as_mut().and_then(|input| {
-            self.input_monitor.read(
+            self.capture.input_monitor.read(
                 recording_source,
                 monitor_supported,
                 playing,
                 &mut input[..live_len],
             )
         });
-        let mut rolling_track = self.rolling_recorder.track_target();
+        let mut rolling_track = self.capture.rolling_recorder.track_target();
         if let Some(track_id) = rolling_track
             && active
                 .as_ref()
                 .is_none_or(|active| !active.playback.project_output_supported(&[track_id]))
         {
-            self.rolling_recorder.discard_stage();
+            self.capture.rolling_recorder.discard_stage();
             rolling_track = None;
         }
         let rolling_track_slice = rolling_track.map(|id| [id]);
@@ -455,12 +484,12 @@ impl Callback {
         {
             return self.render_unobserved(output, capture_offset);
         }
-        if self.status.closing.load(Acquire) {
+        if self.transport.status.closing.load(Acquire) {
             output.fill([0.0; 2]);
             return Ok(());
         }
-        let stages = &mut self.spectrum_stages;
-        let targets = self.spectrum_target.current_targets();
+        let stages = &mut self.capture.spectrum_stages;
+        let targets = self.capture.spectrum_target.current_targets();
         let mut observe = |identity: hex_engine::PostNodeIdentity,
                            phase: hex_engine::NodeSignalPhase,
                            offset: usize,
@@ -468,6 +497,7 @@ impl Callback {
             stages.observe_signal(targets, identity, phase, offset, frames)
         };
         let mut project_capture = self
+            .capture
             .spectrum_capture
             .as_mut()
             .and_then(|c| c.project.as_mut());
@@ -506,7 +536,7 @@ impl Callback {
             .as_ref()
             .is_some_and(|(layout, _)| layout.timing_only);
         let recording = std::cell::RefCell::new(recording);
-        let rolling_recorder = &mut self.rolling_recorder;
+        let rolling_recorder = &mut self.capture.rolling_recorder;
         let mut observe_project = |signal, offset, frames: &[Frame]| {
             if let Some(project) = project_capture.as_mut()
                 && match signal {
@@ -563,29 +593,35 @@ impl Callback {
             None
         };
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-        let has_endpoints = self.native_sources.has_endpoints();
+        let has_endpoints = self.plugins.native_sources.has_endpoints();
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-        let mut foreign_window = NativeEffectWindow::new(&mut self.native_sources, capture_offset);
+        let mut foreign_window =
+            NativeEffectWindow::new(&mut self.plugins.native_sources, capture_offset);
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
         let foreign: Option<&mut dyn hex_lattice::ForeignProcessors> =
             has_endpoints.then_some(&mut foreign_window);
         #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
         let foreign = None;
         if let Some(mut active) = self
+            .custody
             .active
             .as_mut()
             .and_then(ActivePublication::stream_view)
         {
             let (outcome, action_pending, capacity_conflict) = Self::render_streamed_block(
                 &mut active,
-                &mut self.domain_pages,
-                &mut self.wave_pool,
-                self.stream_pending_play.is_some(),
-                self.stream_prefix,
+                StreamedBlockContext {
+                    domain_pages: &mut self.custody.domain_pages,
+                    wave_pool: &mut self.transport.wave_pool,
+                    pending_play: self.custody.stream_pending_play.is_some(),
+                    stream_prefix: self.custody.stream_prefix,
+                },
                 output,
-                node,
-                project.as_mut(),
-                foreign,
+                StreamedBlockTaps {
+                    node,
+                    project: project.as_mut(),
+                    foreign,
+                },
             );
             self.finish_streamed_render(
                 capture_offset,
@@ -596,6 +632,7 @@ impl Callback {
                 false,
             )?;
         } else if let Some(mut active) = self
+            .custody
             .active
             .as_mut()
             .and_then(ActivePublication::current_mut)
@@ -611,6 +648,7 @@ impl Callback {
                 )?;
             } else {
                 let wave = self
+                    .transport
                     .wave_pool
                     .as_mut()
                     .map(|pool| pool as &mut dyn hex_engine::WaveExecutor);
@@ -630,29 +668,24 @@ impl Callback {
         Ok(())
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn render_streamed_block(
         active: &mut crate::candidate_custody::StreamActiveView<'_>,
-        domain_pages: &mut [Option<crate::candidate_custody::DomainEnvelope>; 2],
-        wave_pool: &mut Option<crate::worker_pool::AudioWorkerPool>,
-        pending_play: bool,
-        stream_prefix: u64,
+        context: StreamedBlockContext<'_>,
         output: &mut [Frame],
-        node: Option<&mut hex_engine::NodeSignalObserver<'_>>,
-        project: Option<&mut hex_engine::ProjectOutputTap<'_, '_>>,
-        foreign: Option<&mut dyn hex_lattice::ForeignProcessors>,
+        taps: StreamedBlockTaps<'_, '_, '_>,
     ) -> (crate::candidate_custody::StreamOutcome, bool, bool) {
-        let wave = wave_pool
+        let wave = context
+            .wave_pool
             .as_mut()
             .map(|pool| pool as &mut dyn hex_engine::WaveExecutor);
         let outcome = active.render_streamed_with_foreign(
-            domain_pages,
-            pending_play,
-            stream_prefix,
+            context.domain_pages,
+            context.pending_play,
+            context.stream_prefix,
             output,
-            node,
-            project,
-            foreign,
+            taps.node,
+            taps.project,
+            taps.foreign,
             wave,
         );
         let action_pending = active.has_stream_action();
@@ -670,8 +703,8 @@ impl Callback {
         publish_before_stage: bool,
     ) -> Result<(), Invalid> {
         streaming::count_starvation(
-            &self.status,
-            self.stream_pending_play.is_some(),
+            &self.transport.status,
+            self.custody.stream_pending_play.is_some(),
             action_pending,
             &outcome,
         );
@@ -686,9 +719,9 @@ impl Callback {
             rejected_action,
             fault,
         } = streaming::record_outcome(
-            &self.status,
-            &mut self.stream_pending_play,
-            self.stream_prefix,
+            &self.transport.status,
+            &mut self.custody.stream_pending_play,
+            self.custody.stream_prefix,
             action_pending,
             outcome,
         );
@@ -716,14 +749,15 @@ impl Callback {
         output: &mut [Frame],
         capture_offset: usize,
     ) -> Result<(), Invalid> {
-        if self.status.closing.load(Acquire) {
+        if self.transport.status.closing.load(Acquire) {
             output.fill([0.0; 2]);
             return Ok(());
         }
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-        let has_endpoints = self.native_sources.has_endpoints();
+        let has_endpoints = self.plugins.native_sources.has_endpoints();
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-        let mut foreign_window = NativeEffectWindow::new(&mut self.native_sources, capture_offset);
+        let mut foreign_window =
+            NativeEffectWindow::new(&mut self.plugins.native_sources, capture_offset);
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
         let foreign: Option<&mut dyn hex_lattice::ForeignProcessors> =
             has_endpoints.then_some(&mut foreign_window);
@@ -733,20 +767,25 @@ impl Callback {
             None
         };
         if let Some(mut active) = self
+            .custody
             .active
             .as_mut()
             .and_then(ActivePublication::stream_view)
         {
             let (outcome, action_pending, capacity_conflict) = Self::render_streamed_block(
                 &mut active,
-                &mut self.domain_pages,
-                &mut self.wave_pool,
-                self.stream_pending_play.is_some(),
-                self.stream_prefix,
+                StreamedBlockContext {
+                    domain_pages: &mut self.custody.domain_pages,
+                    wave_pool: &mut self.transport.wave_pool,
+                    pending_play: self.custody.stream_pending_play.is_some(),
+                    stream_prefix: self.custody.stream_prefix,
+                },
                 output,
-                None,
-                None,
-                foreign,
+                StreamedBlockTaps {
+                    node: None,
+                    project: None,
+                    foreign,
+                },
             );
             self.finish_streamed_render(
                 capture_offset,
@@ -758,21 +797,21 @@ impl Callback {
             )?;
             return Ok(());
         }
-        if self.active.is_none()
-            && (self
+        if self.custody.active.is_none()
+            && self
+                .custody
                 .deferred
                 .as_ref()
-                .is_some_and(|next| next.streams.is_some())
-                || self
-                    .deferred_eligible
-                    .as_ref()
-                    .is_some_and(|next| next.streaming_enabled()))
+                .is_some_and(|deferred| match deferred {
+                    DeferredPublication::Legacy(next) => next.streams.is_some(),
+                    DeferredPublication::Eligible(next) => next.streaming_enabled(),
+                })
         {
             output.fill([0.0; 2]);
             let fault = streaming::record_outcome(
-                &self.status,
-                &mut self.stream_pending_play,
-                self.stream_prefix,
+                &self.transport.status,
+                &mut self.custody.stream_pending_play,
+                self.custody.stream_prefix,
                 false,
                 crate::candidate_custody::StreamOutcome {
                     progress: crate::candidate_custody::StreamProgress::Buffering {
@@ -795,11 +834,13 @@ impl Callback {
             return Ok(());
         }
         if let Some(mut active) = self
+            .custody
             .active
             .as_mut()
             .and_then(ActivePublication::current_mut)
         {
             let wave = self
+                .transport
                 .wave_pool
                 .as_mut()
                 .map(|pool| pool as &mut dyn hex_engine::WaveExecutor);

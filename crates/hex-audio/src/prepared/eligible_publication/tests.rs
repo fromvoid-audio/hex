@@ -588,10 +588,10 @@ fn actual_queue_rejection_and_return_pressure_recover_original_owners_without_in
     );
     data.owner_mut().unwrap().run(|callback, _| {
         assert!(matches!(
-            callback.held_retirement,
+            callback.custody.held_retirement,
             Some(ReturnedPublication::Eligible(_))
         ));
-        assert!(callback.active.is_none());
+        assert!(callback.custody.active.is_none());
         let mut output = [[1.0; 2]; 8];
         callback.render(&mut output).unwrap();
         assert_eq!(output, [[0.0; 2]; 8]);
@@ -958,11 +958,14 @@ fn real_utility_transfer_pressure_retry_restores_cancellation_without_changing_a
     data.owner_mut().unwrap().run(|c, _| {
         // Real Group::plan checks the actual moved Utility chain Boxes against
         // its destination allowance. No synthetic Retry/activity/owner flag.
-        c.test_eligible_transfer_allowance =
+        c.test_hooks.test_eligible_transfer_allowance =
             Some(hex_engine::MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES);
         c.begin_block();
-        assert!(c.deferred_eligible.is_some());
-        assert!(matches!(c.active, Some(ActivePublication::Eligible(_))));
+        assert!(c.deferred_eligible().is_some());
+        assert!(matches!(
+            c.custody.active,
+            Some(ActivePublication::Eligible(_))
+        ));
     });
     render(&mut data);
     assert_eq!(control.status.applied_revision.load(Acquire), 1);

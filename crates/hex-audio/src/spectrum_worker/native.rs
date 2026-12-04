@@ -15,18 +15,29 @@ pub(crate) struct NativeSpectrumReceipt {
     pub(crate) identity: NativeSpectrumIdentity,
     pub(crate) storage: crate::native_callback_owner::ChannelStorage,
 }
+pub(super) struct NativeSpectrumParts<'a> {
+    pub(super) producer: &'a Producer<CaptureBatch>,
+    pub(super) input_producer: &'a Producer<[[f32; 2]; MAX_CAPTURE_FRAMES]>,
+    pub(super) stop: &'a Arc<AtomicBool>,
+    pub(super) cores: &'a [SpectrumCore],
+    pub(super) latest_targets: &'a [Option<PublishedSpectra>],
+    pub(super) sample_rate: u32,
+    pub(super) project_capture: Option<&'a project::ProjectCapture>,
+    pub(super) project_worker: Option<&'a project::ProjectWorker>,
+}
+
 impl NativeSpectrumReceipt {
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn new(
-        producer: &Producer<CaptureBatch>,
-        input_producer: &Producer<[[f32; 2]; MAX_CAPTURE_FRAMES]>,
-        stop: &Arc<AtomicBool>,
-        cores: &[SpectrumCore],
-        latest_targets: &[Option<PublishedSpectra>],
-        sample_rate: u32,
-        project_capture: Option<&project::ProjectCapture>,
-        project_worker: Option<&project::ProjectWorker>,
-    ) -> Option<Self> {
+    pub(super) fn new(parts: NativeSpectrumParts<'_>) -> Option<Self> {
+        let NativeSpectrumParts {
+            producer,
+            input_producer,
+            stop,
+            cores,
+            latest_targets,
+            sample_rate,
+            project_capture,
+            project_worker,
+        } = parts;
         use crate::native_callback_owner::ChannelStorage;
         // Capture and Reader inline values are already in their actual callback
         // and client Boxes. Reaper lives separately in the lifecycle bundle.

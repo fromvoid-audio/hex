@@ -654,14 +654,14 @@ pub(super) mod tests;
 
 impl Callback {
     pub(super) fn return_requested_domain_pages(&mut self) {
-        for index in 0..self.domain_pages.len() {
-            if self.held_retirement.is_some() || self.retired.is_full() {
+        for index in 0..self.custody.domain_pages.len() {
+            if self.custody.held_retirement.is_some() || self.custody.retired.is_full() {
                 return;
             }
-            if self.domain_pages[index]
+            if self.custody.domain_pages[index]
                 .as_ref()
                 .is_some_and(|pages| pages.return_requested())
-                && let Some(pages) = self.domain_pages[index].take()
+                && let Some(pages) = self.custody.domain_pages[index].take()
             {
                 self.return_publication(ReturnedPublication::Domain(pages));
             }
@@ -669,7 +669,7 @@ impl Callback {
     }
 
     pub(super) fn advance_eligible_publication(&mut self, frames: Option<usize>) {
-        let Some(next) = self.deferred_eligible.as_ref() else {
+        let Some(next) = self.deferred_eligible() else {
             return;
         };
         let insert = next.device_insert().is_some();
@@ -690,34 +690,35 @@ impl Callback {
             // An ordinary replacement invalidates the old owner's discontinuity.
             // An insert instead waits for its retained, admitted frontier.
             self.cancel_active_stream_action();
-            if let Some(ActivePublication::Eligible(active)) = self.active.as_mut() {
-                active.publication_replaces_prewarm(&mut self.domain_pages);
+            if let Some(ActivePublication::Eligible(active)) = self.custody.active.as_mut() {
+                active.publication_replaces_prewarm(&mut self.custody.domain_pages);
             }
         }
         use crate::candidate_custody::InstallDecision;
-        if self.active.is_some() && self.retired.is_full() {
+        if self.custody.active.is_some() && self.custody.retired.is_full() {
             if (confirmed_insert || local_removal_started)
-                && let Some(mut next) = self.deferred_eligible.take()
+                && let Some(mut next) = self.take_deferred_eligible()
             {
                 self.return_verified_receipt(
                     &mut next,
                     Some(PlaybackHandoffRejection::RuntimeFenceChanged),
                 );
-                self.deferred_eligible = Some(next);
+                self.set_deferred_eligible(next);
             }
             return;
         }
-        let Some(next) = self.deferred_eligible.as_ref() else {
+        let Some(next) = self.deferred_eligible() else {
             return;
         };
         let revision = next.revision();
         let context = next.diagnostic_context();
         let streaming_enabled = next.streaming_enabled();
         let incompatible_active = self
+            .custody
             .active
             .as_ref()
             .is_some_and(|active| !matches!(active, ActivePublication::Eligible(_)));
-        let preflight_refusal = next.preflight_refusal(&self.candidate_root);
+        let preflight_refusal = next.preflight_refusal(&self.custody.candidate_root);
         self.trace_audio(
             AudioDiagnosticKind::PublicationAttempt,
             revision,
@@ -731,9 +732,9 @@ impl Callback {
             self.reject_pending_eligible_successor(reason);
             return;
         }
-        if insert && let Some(mut next) = self.deferred_eligible.take() {
+        if insert && let Some(mut next) = self.take_deferred_eligible() {
             let ready = self.verified_device_insert_ready(&mut next);
-            self.deferred_eligible = Some(next);
+            self.set_deferred_eligible(next);
             match ready {
                 Ok(true) => {}
                 Ok(false) => return,
@@ -752,15 +753,15 @@ impl Callback {
                 reservation,
                 Err(crate::candidate_custody::QuantumFailure::Capacity)
             ) {
-                if let Some(next) = self.deferred_eligible.as_mut() {
-                    next.cancel_stream_readiness(&mut self.domain_pages);
+                if let Some(DeferredPublication::Eligible(next)) = self.custody.deferred.as_mut() {
+                    next.cancel_stream_readiness(&mut self.custody.domain_pages);
                 }
                 reservation = self.reserve_current_stream_window(frames);
             }
             match reservation {
                 Ok(Some(pins)) => {
                     let complete = pins.complete();
-                    self.current_quantum_pins = Some(pins);
+                    self.custody.current_quantum_pins = Some(pins);
                     if !complete {
                         if tempo {
                             self.reject_pending_eligible_successor(
@@ -770,8 +771,10 @@ impl Callback {
                             self.reject_pending_eligible_successor(
                                 PlaybackHandoffRejection::StreamedPagesNotReady,
                             );
-                        } else if let Some(next) = self.deferred_eligible.as_mut() {
-                            next.cancel_stream_readiness(&mut self.domain_pages);
+                        } else if let Some(DeferredPublication::Eligible(next)) =
+                            self.custody.deferred.as_mut()
+                        {
+                            next.cancel_stream_readiness(&mut self.custody.domain_pages);
                         }
                         return;
                     }
@@ -806,7 +809,8 @@ impl Callback {
             }
         }
         let frontier = if insert || tempo {
-            self.active
+            self.custody
+                .active
                 .as_ref()
                 .and_then(ActivePublication::current)
                 .map(|active| {
@@ -818,23 +822,23 @@ impl Callback {
         } else {
             None
         };
-        let status = &self.status;
+        let status = &self.transport.status;
         let mut decision = if incompatible_active {
             InstallDecision::Refused(PlaybackHandoffRejection::ConstructorClaimsUnavailable)
-        } else if let Some(next) = self.deferred_eligible.as_mut() {
+        } else if let Some(DeferredPublication::Eligible(next)) = self.custody.deferred.as_mut() {
             #[cfg(all(test, feature = "allocation-probe"))]
-            if let Some(bytes) = self.test_eligible_transfer_allowance.take() {
+            if let Some(bytes) = self.test_hooks.test_eligible_transfer_allowance.take() {
                 let _ = next.test_set_transfer_allowance(bytes);
             }
-            let previous = match self.active.as_mut() {
+            let previous = match self.custody.active.as_mut() {
                 Some(ActivePublication::Eligible(active)) => Some(active),
                 _ => None,
             };
             let mut request = frames.or(confirmed_insert.then_some(256)).map(|frames| {
                 crate::candidate_custody::StreamInstall {
-                    domains: &mut self.domain_pages,
-                    pending_play: self.stream_pending_play.is_some(),
-                    command_prefix: self.stream_prefix,
+                    domains: &mut self.custody.domain_pages,
+                    pending_play: self.custody.stream_pending_play.is_some(),
+                    command_prefix: self.custody.stream_prefix,
                     frames: if tempo {
                         TEMPO_STREAM_WINDOW_FRAMES
                     } else {
@@ -848,7 +852,7 @@ impl Callback {
             });
             next.prepare_install(
                 previous,
-                &self.candidate_root,
+                &self.custody.candidate_root,
                 request.as_mut(),
                 |receipt| {
                     frontier.is_some_and(|(revision, routes)| {
@@ -897,8 +901,7 @@ impl Callback {
             });
         }
         if let Some(handoff) = self
-            .deferred_eligible
-            .as_mut()
+            .deferred_eligible_mut()
             .and_then(|next| next.take_handoff_diagnostic())
         {
             if matches!(
@@ -925,26 +928,30 @@ impl Callback {
                     context,
                     frames.unwrap_or(0),
                 );
-                if self.active.is_some()
-                    && let Some(next) = self.deferred_eligible.as_mut()
+                if self.custody.active.is_some()
+                    && let Some(DeferredPublication::Eligible(next)) =
+                        self.custody.deferred.as_mut()
                 {
-                    next.cancel_stream_readiness(&mut self.domain_pages);
+                    next.cancel_stream_readiness(&mut self.custody.domain_pages);
                 }
             }
             InstallDecision::Refused(reason) => {
-                if let Some(mut value) = self.deferred_eligible.take() {
-                    value.cancel_stream_readiness(&mut self.domain_pages);
+                if let Some(mut value) = self.take_deferred_eligible() {
+                    value.cancel_stream_readiness(&mut self.custody.domain_pages);
                     self.reject_publication(value.revision(), reason);
-                    self.status.publication_pending.store(false, Release);
+                    self.transport
+                        .status
+                        .publication_pending
+                        .store(false, Release);
                     self.return_verified_receipt(&mut value, Some(reason));
                     self.return_publication(ReturnedPublication::Eligible(
                         value.reject_before_install(),
                     ));
                     if !insert
                         && !tempo
-                        && let Some(ticket) = self.stream_pending_play.take()
+                        && let Some(ticket) = self.custody.stream_pending_play.take()
                     {
-                        self.status.publish_rejected_action(
+                        self.transport.status.publish_rejected_action(
                             ticket,
                             PlaybackActionRejection::SessionNotPrepared,
                         );
@@ -954,9 +961,10 @@ impl Callback {
                                 PlaybackActionRejection::SessionNotPrepared,
                             ),
                         );
-                        self.status
+                        self.transport
+                            .status
                             .stream_applied_command_prefix
-                            .store(self.stream_prefix, Release);
+                            .store(self.custody.stream_prefix, Release);
                     }
                 }
             }
@@ -969,57 +977,73 @@ impl Callback {
                 );
                 // Every fallible operation happened while both State Boxes
                 // remained in their persistent callback slots. Fixed moves only.
-                if let Some(next) = self.deferred_eligible.take() {
+                if let Some(next) = self.take_deferred_eligible() {
                     let revision = next.revision();
                     if confirmed_insert {
                         self.release_device_insert_fade_pins();
                     }
                     let previous = self
+                        .custody
                         .active
                         .replace(ActivePublication::Eligible(next.into_active()));
                     self.release_current_quantum_pins();
                     if let Some(ActivePublication::Eligible(mut previous)) = previous {
-                        if let Some(ActivePublication::Eligible(active)) = self.active.as_mut()
+                        if let Some(ActivePublication::Eligible(active)) =
+                            self.custody.active.as_mut()
                             && let Some(ticket) = active.inherit_schedule_observation(&mut previous)
                         {
-                            self.status
+                            self.transport
+                                .status
                                 .stream_invalidated_schedule
                                 .store(ticket, Release);
                         }
-                        previous.clear_stream_roles(&mut self.domain_pages);
+                        previous.clear_stream_roles(&mut self.custody.domain_pages);
                         self.return_publication(ReturnedPublication::Eligible(
                             previous.return_replaced(),
                         ));
                     }
                     self.finish_pending_stream_play();
-                    self.status.stream_buffering.store(false, Release);
+                    self.transport.status.stream_buffering.store(false, Release);
                     self.publish_active_routes(true);
-                    self.recovery_seek_pending = None;
-                    if !self.status.device_fault.load(Acquire) {
-                        self.recovery_position_frozen = false;
+                    self.transport.recovery_seek_pending = None;
+                    if !self.transport.status.device_fault.load(Acquire) {
+                        self.transport.recovery_position_frozen = false;
                     }
                     self.publish_transport();
-                    self.status.render_fault_record.clear();
-                    self.status.render_fault.store(false, Release);
-                    self.status.stream_source_changed.store(false, Release);
-                    self.status.stream_read_failed.store(false, Release);
-                    self.status
-                        .applied_source
-                        .publish(match self.active.as_ref() {
+                    self.transport.status.render_fault_record.clear();
+                    self.transport.status.render_fault.store(false, Release);
+                    self.transport
+                        .status
+                        .stream_source_changed
+                        .store(false, Release);
+                    self.transport
+                        .status
+                        .stream_read_failed
+                        .store(false, Release);
+                    self.transport.status.applied_source.publish(
+                        match self.custody.active.as_ref() {
                             Some(ActivePublication::Eligible(active)) => {
                                 active.applied_audio_source()
                             }
                             _ => None,
-                        });
-                    self.status.applied_revision.store(revision, Release);
+                        },
+                    );
+                    self.transport
+                        .status
+                        .applied_revision
+                        .store(revision, Release);
                     self.trace_audio(
                         AudioDiagnosticKind::PublicationApplied,
                         revision,
                         context,
                         frames.unwrap_or(0),
                     );
-                    self.status.publication_pending.store(false, Release);
-                    if let Some(ActivePublication::Eligible(active)) = self.active.as_ref() {
+                    self.transport
+                        .status
+                        .publication_pending
+                        .store(false, Release);
+                    if let Some(ActivePublication::Eligible(active)) = self.custody.active.as_ref()
+                    {
                         active.acknowledge_receipt();
                     }
                 }

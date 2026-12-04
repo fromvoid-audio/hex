@@ -233,7 +233,7 @@ fn full_retirement_queue_backpressures_replacement_without_losing_graphs() {
     assert_eq!(control.reclaim(), 2);
     callback.begin_block();
     assert_eq!(control.status.applied_revision.load(Acquire), 4);
-    assert_eq!(publish(&mut control, rejected.playback), 5);
+    assert_eq!(publish(&mut control, *rejected.playback), 5);
     callback.begin_block();
     assert_eq!(control.status.applied_revision.load(Acquire), 5);
     assert_eq!(control.reclaim(), 2);

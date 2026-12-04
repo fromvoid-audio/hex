@@ -31,7 +31,7 @@ fn reservation_for(owner: &mut AudioCandidateOwner) -> AudioCandidatePublication
 }
 fn root(reservation: AudioCandidatePublicationReservation) -> CandidateRoot {
     let root = CandidateRoot::new(2).unwrap();
-    let bytes = std::mem::size_of::<Inner>() + 2 * std::mem::size_of::<Slot>();
+    let bytes = std::mem::size_of::<Inner>();
     root.0
         .eligible
         .configure_publications(root.root_id(), reservation, bytes)

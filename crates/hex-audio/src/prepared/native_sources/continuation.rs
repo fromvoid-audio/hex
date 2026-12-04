@@ -194,7 +194,6 @@ impl PublicationControl {
     /// worker for a guarded editor capture or a stopped idle-flushed point
     /// capture. Running instrument point captures continue to use the separate
     /// live override protocol.
-    #[allow(clippy::result_large_err)] // Refusal returns the actual unpublished graph to control.
     pub fn publish_native_parameter_continuation_on_control<E>(
         &mut self,
         mut playback: Playback,
@@ -207,7 +206,7 @@ impl PublicationControl {
             AdmittedPublishError::Publication(PublishError {
                 kind: PublishErrorKind::Other,
                 reason,
-                playback,
+                playback: Box::new(playback),
             })
         };
         if self.status.device_fault.load(Acquire)

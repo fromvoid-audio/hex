@@ -289,7 +289,7 @@ fn split_client_stream_case(case: StreamCase) {
         let pause = client.command_with_ticket(PlaybackCommand::Pause).unwrap();
         let barrier = Arc::new(std::sync::Barrier::new(2));
         data.owner_mut().unwrap().run(|callback, _| {
-            callback.test_before_action_outcome_status = Some(Arc::clone(&barrier))
+            callback.test_hooks.test_before_action_outcome_status = Some(Arc::clone(&barrier))
         });
         std::thread::scope(|scope| {
             let audio = scope.spawn(|| data.owner_mut().unwrap().run(|c, _| c.begin_block()));
@@ -1326,7 +1326,8 @@ fn real_immediate_scene(
     );
     data.owner_mut().unwrap().run(|c, _| {
         assert_eq!(
-            c.active
+            c.custody
+                .active
                 .as_ref()
                 .unwrap()
                 .current()
@@ -1359,7 +1360,8 @@ fn real_immediate_scene(
     );
     data.owner_mut().unwrap().run(|c, _| {
         assert_eq!(
-            c.active
+            c.custody
+                .active
                 .as_ref()
                 .unwrap()
                 .current()
@@ -1577,6 +1579,7 @@ fn prewarm_pool_pressure(abandon: bool) {
     let mut due = 0;
     data.owner_mut().unwrap().run(|c, _| {
         due = c
+            .custody
             .active
             .as_ref()
             .unwrap()
@@ -1601,7 +1604,8 @@ fn prewarm_pool_pressure(abandon: bool) {
     assert_eq!(control.status.performance_frame.load(Acquire), 4016);
     data.owner_mut().unwrap().run(|c, _| {
         assert_eq!(
-            c.active
+            c.custody
+                .active
                 .as_ref()
                 .unwrap()
                 .current()
@@ -1625,7 +1629,8 @@ fn prewarm_pool_pressure(abandon: bool) {
     }));
     data.owner_mut().unwrap().run(|c, _| {
         assert!(
-            c.active
+            c.custody
+                .active
                 .as_ref()
                 .unwrap()
                 .current()
@@ -1665,9 +1670,11 @@ fn prewarm_pool_pressure(abandon: bool) {
         zero(allocation_counter::measure(|| {
             data.owner_mut().unwrap().run(|c, _| {
                 c.begin_block();
-                if let Some(ActivePublication::Eligible(active)) = c.active.as_mut() {
-                    pinned =
-                        active.test_launch_prewarm_protected(&mut c.domain_pages, c.stream_prefix);
+                if let Some(ActivePublication::Eligible(active)) = c.custody.active.as_mut() {
+                    pinned = active.test_launch_prewarm_protected(
+                        &mut c.custody.domain_pages,
+                        c.custody.stream_prefix,
+                    );
                 }
             })
         }));
@@ -1680,8 +1687,8 @@ fn prewarm_pool_pressure(abandon: bool) {
     if abandon {
         zero(allocation_counter::measure(|| {
             data.owner_mut().unwrap().run(|c, _| {
-                if let Some(ActivePublication::Eligible(active)) = c.active.as_mut() {
-                    active.publication_replaces_prewarm(&mut c.domain_pages);
+                if let Some(ActivePublication::Eligible(active)) = c.custody.active.as_mut() {
+                    active.publication_replaces_prewarm(&mut c.custody.domain_pages);
                     active.publication_abandoned();
                 }
             })
@@ -1692,9 +1699,11 @@ fn prewarm_pool_pressure(abandon: bool) {
             zero(allocation_counter::measure(|| {
                 data.owner_mut().unwrap().run(|c, _| {
                     c.begin_block();
-                    if let Some(ActivePublication::Eligible(active)) = c.active.as_mut() {
-                        pinned = active
-                            .test_launch_prewarm_protected(&mut c.domain_pages, c.stream_prefix);
+                    if let Some(ActivePublication::Eligible(active)) = c.custody.active.as_mut() {
+                        pinned = active.test_launch_prewarm_protected(
+                            &mut c.custody.domain_pages,
+                            c.custody.stream_prefix,
+                        );
                     }
                 })
             }));
@@ -1730,11 +1739,11 @@ fn prewarm_pool_pressure(abandon: bool) {
             // before a real old-runtime chunk has committed.
             zero(allocation_counter::measure(|| {
                 data.owner_mut().unwrap().run(|c, _| {
-                    if let Some(ActivePublication::Eligible(active)) = c.active.as_mut() {
-                        assert!(
-                            !active
-                                .test_service_launch_prewarm(&mut c.domain_pages, c.stream_prefix)
-                        );
+                    if let Some(ActivePublication::Eligible(active)) = c.custody.active.as_mut() {
+                        assert!(!active.test_service_launch_prewarm(
+                            &mut c.custody.domain_pages,
+                            c.custody.stream_prefix
+                        ));
                     }
                 })
             }));
@@ -1782,7 +1791,8 @@ fn prewarm_pool_pressure(abandon: bool) {
     assert_eq!(control.status.applied_revision.load(Acquire), 1);
     data.owner_mut().unwrap().run(|c, _| {
         assert_eq!(
-            c.active
+            c.custody
+                .active
                 .as_ref()
                 .unwrap()
                 .current()
@@ -1806,9 +1816,11 @@ fn prewarm_pool_pressure(abandon: bool) {
         let mut pinned = false;
         zero(allocation_counter::measure(|| {
             data.owner_mut().unwrap().run(|c, _| {
-                if let Some(ActivePublication::Eligible(active)) = c.active.as_mut() {
-                    pinned =
-                        active.test_launch_prewarm_protected(&mut c.domain_pages, c.stream_prefix);
+                if let Some(ActivePublication::Eligible(active)) = c.custody.active.as_mut() {
+                    pinned = active.test_launch_prewarm_protected(
+                        &mut c.custody.domain_pages,
+                        c.custody.stream_prefix,
+                    );
                 }
             })
         }));
@@ -1886,6 +1898,7 @@ fn prewarm_pool_pressure(abandon: bool) {
     let mut successor_due = 0;
     data.owner_mut().unwrap().run(|c, _| {
         successor_due = c
+            .custody
             .active
             .as_ref()
             .unwrap()
@@ -1927,7 +1940,8 @@ fn prewarm_pool_pressure(abandon: bool) {
     );
     data.owner_mut().unwrap().run(|c, _| {
         assert_eq!(
-            c.active
+            c.custody
+                .active
                 .as_ref()
                 .unwrap()
                 .current()

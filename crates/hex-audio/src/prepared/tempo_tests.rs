@@ -479,7 +479,7 @@ fn missed_cancelled_or_stopped_tempo_cut_keeps_the_exact_predecessor() {
         let mut actual = [[0.0; 2]; 257];
         if matches!(interruption, Interruption::StopAtCut) {
             let cut_barrier = Arc::new(std::sync::Barrier::new(2));
-            callback.test_before_fresh_runtime_apply = Some(Arc::clone(&cut_barrier));
+            callback.test_hooks.test_before_fresh_runtime_apply = Some(Arc::clone(&cut_barrier));
             std::thread::scope(|scope| {
                 scope.spawn(|| render_tempo_probe(&mut callback, &mut actual));
                 cut_barrier.wait();

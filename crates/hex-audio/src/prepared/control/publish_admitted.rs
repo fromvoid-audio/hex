@@ -7,7 +7,6 @@ impl PublicationControl {
     /// Admit the actual current/prospective resource union, then enqueue as the final fallible
     /// prepared-transition step. The caller must reserve canonical commit storage beforehand and
     /// must not report cancellation/rollback after success. Submitted is not callback-applied.
-    #[allow(clippy::result_large_err)] // Refusals return the actual graph inline without allocating on failure.
     pub fn publish_with_admission_on_control<E>(
         &mut self,
         playback: Playback,
@@ -31,7 +30,6 @@ impl PublicationControl {
 
     /// Tag the actual admitted ordinary graph with its captured canonical source.
     /// Existing generation-only methods remain unknown to MIDI recording.
-    #[allow(clippy::result_large_err)] // Refusals return the actual graph inline without allocating on failure.
     pub fn publish_with_admission_and_source_on_control<E>(
         &mut self,
         playback: Playback,
@@ -70,7 +68,6 @@ impl PublicationControl {
     /// when the callback installs this exact graph. After callback install,
     /// verified staging refuses and subsequent ordinary worker publications
     /// reuse this exact output, source root, and resource book.
-    #[allow(clippy::result_large_err)] // Refusals return the actual graph inline without allocating on failure.
     pub fn publish_ordinary_handoff_from_verified_on_control<E>(
         &mut self,
         playback: Playback,
@@ -110,7 +107,7 @@ impl PublicationControl {
             return Err(AdmittedPublishError::Publication(PublishError {
                 kind: PublishErrorKind::Other,
                 reason,
-                playback,
+                playback: Box::new(playback),
             }));
         }
         self.publish_admitted_with_source(
@@ -130,7 +127,6 @@ impl PublicationControl {
     /// Bind a device insert's exact receipt after preparation and before the
     /// graph becomes visible to the callback. The attempt deadline also bounds
     /// the callback's apply decision.
-    #[allow(clippy::result_large_err)] // Refusals return the actual graph inline without allocating on failure.
     pub fn publish_device_insert_with_receipt_on_control<E>(
         &mut self,
         playback: Playback,
@@ -146,7 +142,7 @@ impl PublicationControl {
             return Err(AdmittedPublishError::Publication(PublishError {
                 kind: PublishErrorKind::Other,
                 reason: "receipt binding requires a device insert",
-                playback,
+                playback: Box::new(playback),
             }));
         }
         self.publish_admitted_with_source(
@@ -165,7 +161,7 @@ impl PublicationControl {
         )
     }
 
-    #[allow(clippy::too_many_arguments, clippy::result_large_err)] // One accounted publication with optional native/receipt inputs; refusals return the graph inline.
+    #[allow(clippy::too_many_arguments)] // One accounted publication with optional native/receipt inputs; refusals return the graph inline.
     pub(in crate::prepared) fn publish_admitted_with_source<E>(
         &mut self,
         playback: Playback,
@@ -184,7 +180,7 @@ impl PublicationControl {
             return Err(AdmittedPublishError::Publication(PublishError {
                 kind: PublishErrorKind::Other,
                 reason: "ordinary worker publication is not configured",
-                playback,
+                playback: Box::new(playback),
             }));
         };
         let legacy_pcm = playback
@@ -193,7 +189,7 @@ impl PublicationControl {
         let result = if legacy_pcm.is_some() {
             resources.publish_admitted_on_control(playback, |playback, view| {
                 if let Err(reason) = admit(view) {
-                    return Err(AdmittedPublishError::Admission { reason, playback });
+                    return Err(AdmittedPublishError::Admission { reason, playback: Box::new(playback)});
                 }
                 self.publish_unaccounted_with_native_continuation(
                     playback,
@@ -209,14 +205,14 @@ impl PublicationControl {
                 .map_err(AdmittedPublishError::Publication)
             }).map_err(|error| match error {
                 hex_engine::native_device_resources::DeviceResourcePublishError::Resources { playback, .. } =>
-                    AdmittedPublishError::Publication(PublishError { kind: PublishErrorKind::Other, reason: "device resource publication storage reservation exceeded", playback }),
+                    AdmittedPublishError::Publication(PublishError { kind: PublishErrorKind::Other, reason: "device resource publication storage reservation exceeded", playback: Box::new(playback)}),
                 hex_engine::native_device_resources::DeviceResourcePublishError::Publication(error) => error,
             })
         } else {
             Err(AdmittedPublishError::Publication(PublishError {
                 kind: PublishErrorKind::Other,
                 reason: "resident pcm obligation unavailable or overflowing",
-                playback,
+                playback: Box::new(playback),
             }))
         };
         self.device_resources = Some(resources);

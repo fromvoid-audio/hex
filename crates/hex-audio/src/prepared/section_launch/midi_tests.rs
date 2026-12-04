@@ -207,7 +207,7 @@ fn section_jump_releases_original_note_and_stages_destination_at_physical_offset
         let (mut control, mut callback) = channel(48_000).unwrap();
         let (_plugin_control, transport, mut worker) =
             plugin_channel(binding, QUANTUM as u16).unwrap();
-        callback.native_sources.install_for_test(
+        callback.plugins.native_sources.install_for_test(
             crate::plugin_effects::NativeEffectCallback::for_test(
                 identity,
                 binding,

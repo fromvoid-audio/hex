@@ -89,7 +89,7 @@ fn held_worker_misses_pipeline(location: usize) {
                     Instant::now()
                 ));
                 assert_eq!(
-                    callback.native_sources.test_committed_frames(binding),
+                    callback.plugins.native_sources.test_committed_frames(binding),
                     Some((block + 1) * QUANTUM as u64)
                 );
             })
@@ -106,7 +106,7 @@ fn held_worker_misses_pipeline(location: usize) {
             loop {
                 let mut pending = None;
                 data.owner_mut().unwrap().run(|callback, _| {
-                    pending = callback.native_sources.test_pending_requests(binding);
+                    pending = callback.plugins.native_sources.test_pending_requests(binding);
                 });
                 assert!(pending.is_some());
                 if pending == Some(0) {
@@ -142,10 +142,10 @@ fn held_worker_misses_pipeline(location: usize) {
                 Instant::now()
             ));
             assert_eq!(
-                callback.native_sources.test_committed_frames(binding),
+                callback.plugins.native_sources.test_committed_frames(binding),
                 Some(TERMINAL_FRAME)
             );
-            assert!(!callback.native_sources.rendering_revoked());
+            assert!(!callback.plugins.native_sources.rendering_revoked());
         })
     });
     for frame in host.chunks_exact(2) {

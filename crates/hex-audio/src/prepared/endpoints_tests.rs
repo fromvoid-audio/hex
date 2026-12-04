@@ -134,7 +134,7 @@ fn resident_outcomes_cross_concurrent_admission_and_callback_handoff() {
         )
         .unwrap();
     let barrier = Arc::new(Barrier::new(2));
-    callback.test_after_fresh_fence_validation = Some(Arc::clone(&barrier));
+    callback.test_hooks.test_after_fresh_fence_validation = Some(Arc::clone(&barrier));
     std::thread::scope(|scope| {
         let audio = scope.spawn(|| callback.begin_block());
         barrier.wait();
@@ -181,7 +181,7 @@ fn action_receipt_waits_for_transport_and_consumed_status() {
     callback.begin_block();
     let ticket = control.command_with_ticket(PlaybackCommand::Play).unwrap();
     let barrier = Arc::new(Barrier::new(2));
-    callback.test_before_action_outcome_status = Some(Arc::clone(&barrier));
+    callback.test_hooks.test_before_action_outcome_status = Some(Arc::clone(&barrier));
     std::thread::scope(|scope| {
         let audio = scope.spawn(|| callback.begin_block());
         barrier.wait();

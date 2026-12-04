@@ -885,7 +885,7 @@ mod tests {
                     max_retained_data_bytes: 64 * 1024 * 1024,
                     max_construction_peak_data_bytes: 64 * 1024 * 1024,
                 },
-                std::mem::size_of::<Inner>() + 2 * std::mem::size_of::<Slot>(),
+                std::mem::size_of::<Inner>(),
             )
             .unwrap();
         root

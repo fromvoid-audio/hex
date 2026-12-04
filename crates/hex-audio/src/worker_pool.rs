@@ -87,7 +87,7 @@ use sync::{
     ExitFlagGuard, WaveClockSpec, WorkerDeadline, WorkerEndpoint, WorkerQueue, WorkerReply,
     WorkerRequest, WorkerShared, WorkerWakeup,
 };
-use worker::worker_loop;
+use worker::{WorkerLoopArgs, worker_loop};
 
 /// Bounded lock-free real-time worker pool for topological wave DSP execution.
 ///
@@ -166,17 +166,17 @@ impl AudioWorkerPool {
             let builder = thread::Builder::new().name(format!("hex-dsp-wave-{index}"));
             let handle = builder
                 .spawn(move || {
-                    worker_loop(
-                        worker_shared,
-                        index,
-                        worker_parked,
-                        worker_wakeup,
-                        worker_exit_flag,
-                        req_rx,
-                        rep_tx,
+                    worker_loop(WorkerLoopArgs {
+                        shared: worker_shared,
+                        worker_index: index,
+                        parked: worker_parked,
+                        wakeup: worker_wakeup,
+                        worker_exited: worker_exit_flag,
+                        rx: req_rx,
+                        tx: rep_tx,
                         done_tx,
                         sample_rate,
-                    )
+                    })
                 })
                 .map_err(|_| {
                     shared.shutdown.store(true, SeqCst);

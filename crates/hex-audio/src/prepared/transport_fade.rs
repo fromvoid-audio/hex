@@ -35,16 +35,17 @@ impl Callback {
         action: PlaybackAction,
         stream: bool,
     ) {
-        self.transport_fade = Some(PendingFade {
+        self.custody.transport_fade = Some(PendingFade {
             ticket,
-            revision: self.status.applied_revision.load(Relaxed),
+            revision: self.transport.status.applied_revision.load(Relaxed),
             action,
             stream,
         });
     }
 
     pub(super) fn transport_fade_pending(&mut self) -> bool {
-        self.active
+        self.custody
+            .active
             .as_mut()
             .and_then(ActivePublication::current_mut)
             .is_some_and(|active| active.playback.pending_transport_fade().is_some())
@@ -52,7 +53,8 @@ impl Callback {
 
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     pub(super) fn transport_fade_is_pause(&self) -> bool {
-        self.transport_fade
+        self.custody
+            .transport_fade
             .as_ref()
             .is_some_and(|fade| is_pause_action(fade.action))
     }
@@ -60,14 +62,15 @@ impl Callback {
     /// Complete a pending fade now, then apply its deferred effects. A refusal
     /// at the fade end is published under the command's ticket.
     pub(super) fn settle_transport_fade(&mut self) {
-        let Some(fade) = self.transport_fade.take() else {
+        let Some(fade) = self.custody.transport_fade.take() else {
             return;
         };
-        if fade.revision != self.status.applied_revision.load(Relaxed) {
+        if fade.revision != self.transport.status.applied_revision.load(Relaxed) {
             // A replacement graph owns its own transport transitions.
             return;
         }
         let failure = self
+            .custody
             .active
             .as_mut()
             .and_then(ActivePublication::current_mut)
@@ -76,7 +79,9 @@ impl Callback {
                 active.playback.take_transport_fade_failure()
             });
         if let Some(reason) = failure {
-            self.status.publish_rejected_action(fade.ticket, reason);
+            self.transport
+                .status
+                .publish_rejected_action(fade.ticket, reason);
         }
         if matches!(
             fade.action,

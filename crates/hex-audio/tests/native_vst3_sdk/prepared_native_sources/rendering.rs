@@ -383,7 +383,7 @@ fn actual_root_endpoint_bank_renders_closed_track_return_main_at_final_host_acce
                         let split = chunk.len().min(2);
                         let rendered = {
                             let mut window = crate::prepared::NativeEffectWindow::new(
-                                &mut callback.native_sources,
+                                &mut callback.plugins.native_sources,
                                 0,
                             );
                             f.runtime.render_with_foreign_processors(
@@ -396,7 +396,7 @@ fn actual_root_endpoint_bank_renders_closed_track_return_main_at_final_host_acce
                         }
                         .and_then(|()| {
                             let mut window = crate::prepared::NativeEffectWindow::new(
-                                &mut callback.native_sources,
+                                &mut callback.plugins.native_sources,
                                 split,
                             );
                             f.runtime.render_with_foreign_processors(
@@ -409,7 +409,7 @@ fn actual_root_endpoint_bank_renders_closed_track_return_main_at_final_host_acce
                         });
                         assert!(rendered.is_ok());
                         assert_eq!(
-                            callback.native_sources.test_committed_frames(f.binding),
+                            callback.plugins.native_sources.test_committed_frames(f.binding),
                             Some(committed)
                         );
                         assert!(crate::device::finish_host_chunk(
@@ -422,12 +422,12 @@ fn actual_root_endpoint_bank_renders_closed_track_return_main_at_final_host_acce
                             Instant::now()
                         ));
                         assert_eq!(
-                            callback.native_sources.test_committed_frames(f.binding),
+                            callback.plugins.native_sources.test_committed_frames(f.binding),
                             Some(committed + chunk.len() as u64)
                         );
                         if let Some(unused) = f.unused {
                             assert_eq!(
-                                callback.native_sources.test_committed_frames(unused),
+                                callback.plugins.native_sources.test_committed_frames(unused),
                                 Some(0)
                             );
                         }
@@ -476,11 +476,11 @@ fn actual_root_endpoint_bank_refuses_final_conversion_and_late_stop_without_disp
             None,
             None,
             None,
-            &mut callback.native_sources,
+            &mut callback.plugins.native_sources,
         );
         assert!(rendered.is_ok());
         assert_eq!(
-            callback.native_sources.test_committed_frames(f.binding),
+            callback.plugins.native_sources.test_committed_frames(f.binding),
             Some(0)
         );
         if stop {
@@ -502,7 +502,7 @@ fn actual_root_endpoint_bank_refuses_final_conversion_and_late_stop_without_disp
             assert_eq!(valid, stop);
             assert_eq!(host, [0.0; 16]);
             assert_eq!(
-                callback.native_sources.test_committed_frames(f.binding),
+                callback.plugins.native_sources.test_committed_frames(f.binding),
                 Some(0)
             );
             assert!(callback.native_effects_revoked());
@@ -517,12 +517,12 @@ fn actual_root_endpoint_bank_refuses_final_conversion_and_late_stop_without_disp
                     None,
                     None,
                     None,
-                    &mut callback.native_sources
+                    &mut callback.plugins.native_sources
                 )
                 .is_err()
         );
         assert_eq!(
-            callback.native_sources.test_committed_frames(f.binding),
+            callback.plugins.native_sources.test_committed_frames(f.binding),
             Some(0)
         );
         dispose(f, 0);

@@ -96,6 +96,7 @@ fn return_removal_with_native_latency_retains_pass_floor_until_stop() {
     assert_eq!(receipt.state(), PublicationReceiptState::Installed);
     assert_eq!(
         callback
+            .custody
             .active
             .as_ref()
             .and_then(ActivePublication::current)
@@ -106,6 +107,7 @@ fn return_removal_with_native_latency_retains_pass_floor_until_stop() {
     render(&mut callback, &mut block[..1]);
     assert_eq!(
         callback
+            .custody
             .active
             .as_ref()
             .and_then(ActivePublication::current)

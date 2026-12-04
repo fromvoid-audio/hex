@@ -1185,7 +1185,7 @@ fn source_bound_start_fences(note_chase: hex_engine::NoteChase) {
     // Inspect the actual borrowed consumer slot without removing it: a
     // cursor-only oracle would miss an endpoint that discarded the choice.
     data.owner_mut().unwrap().run(|callback, _| {
-        let queued = callback.commands.peek().unwrap();
+        let queued = callback.transport.commands.peek().unwrap();
         assert_eq!(queued.ticket, ticket);
         assert_eq!(
             queued.action,
@@ -1237,7 +1237,7 @@ fn source_bound_start_fences(note_chase: hex_engine::NoteChase) {
     let barrier = Arc::new(Barrier::new(2));
     data.owner_mut()
         .unwrap()
-        .run(|c, _| c.test_after_fresh_fence_validation = Some(Arc::clone(&barrier)));
+        .run(|c, _| c.test_hooks.test_after_fresh_fence_validation = Some(Arc::clone(&barrier)));
     let ticket = std::thread::scope(|scope| {
         let callback = scope.spawn(|| {
             allocation_counter::measure(|| data.owner_mut().unwrap().run(|c, _| c.begin_block()))

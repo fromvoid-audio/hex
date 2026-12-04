@@ -4,8 +4,7 @@ use super::*;
 impl Callback {
     pub(super) fn advance_legacy_publication(&mut self, frames: Option<usize>) {
         let confirmed_insert = self
-            .deferred
-            .as_ref()
+            .deferred_legacy()
             .is_some_and(|next| next.approved_device_insert().is_some());
         if confirmed_insert && frames.is_some() {
             return;
@@ -13,27 +12,26 @@ impl Callback {
         if frames.is_none()
             && !confirmed_insert
             && self
-                .deferred
-                .as_ref()
+                .deferred_legacy()
                 .is_some_and(|next| next.streams.is_some())
         {
             // An already-prepared candidate must release its page role before
             // an admitted command can schedule work on the predecessor.
             #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-            if self.status.admitted_ticket.load(Acquire)
-                != self.status.consumed_command.load(Acquire)
-                && let Some(mut next) = self.deferred.take()
+            if self.transport.status.admitted_ticket.load(Acquire)
+                != self.transport.status.consumed_command.load(Acquire)
+                && let Some(mut next) = self.take_deferred_legacy()
             {
                 if matches!(
                     next.policy,
                     PublicationPolicy::InheritUnderNativeParameter { .. }
                 ) {
                     if let Some(streams) = next.streams.as_mut() {
-                        streams.cancel_install(&mut self.domain_pages);
+                        streams.cancel_install(&mut self.custody.domain_pages);
                     }
                     self.restore_parameter_predecessor_prewarm(&next);
                 }
-                self.deferred = Some(next);
+                self.set_deferred_legacy(next);
             }
             return;
         }
@@ -43,9 +41,9 @@ impl Callback {
             }
             return;
         }
-        if self.retired.is_full()
+        if self.custody.retired.is_full()
             && (confirmed_insert
-                || self.deferred.as_ref().is_some_and(|next| {
+                || self.deferred_legacy().is_some_and(|next| {
                     next.streams.is_some() && next.playback.native_removal_started()
                 }))
         {
@@ -55,8 +53,8 @@ impl Callback {
         // A candidate with a transient release-capacity refusal remains owned
         // here while the previous runtime continues to render and drain tails.
         // The queue gate prevents a second graph from being admitted meanwhile.
-        if (self.active.is_none() || !self.retired.is_full())
-            && let Some(mut next) = self.deferred.take()
+        if (self.custody.active.is_none() || !self.custody.retired.is_full())
+            && let Some(mut next) = self.take_deferred_legacy()
         {
             self.trace_audio(
                 AudioDiagnosticKind::PublicationAttempt,
@@ -70,7 +68,7 @@ impl Callback {
                 .is_some_and(PublicationReceiptOwner::fenced_before_admission)
             {
                 if let Some(streams) = next.streams.as_mut() {
-                    streams.cancel_install(&mut self.domain_pages);
+                    streams.cancel_install(&mut self.custody.domain_pages);
                 }
                 self.reject_publication(
                     next.revision,
@@ -87,12 +85,12 @@ impl Callback {
             match ready {
                 Ok(true) => {}
                 Ok(false) => {
-                    self.deferred = Some(next);
+                    self.set_deferred_legacy(next);
                     return;
                 }
                 Err(reason) => {
                     if let Some(streams) = next.streams.as_mut() {
-                        streams.cancel_install(&mut self.domain_pages);
+                        streams.cancel_install(&mut self.custody.domain_pages);
                     }
                     self.reject_publication(next.revision, reason);
                     self.return_rejected_graph(next);
@@ -105,24 +103,24 @@ impl Callback {
             if matches!(
                 next.policy,
                 PublicationPolicy::InheritUnderNativeParameter { .. }
-            ) && (self.status.admitted_ticket.load(Acquire)
-                != self.status.consumed_command.load(Acquire)
-                || self.stream_pending_play.is_some()
+            ) && (self.transport.status.admitted_ticket.load(Acquire)
+                != self.transport.status.consumed_command.load(Acquire)
+                || self.custody.stream_pending_play.is_some()
                 || self.stream_action_pending()
-                || self.transport_fade.is_some())
+                || self.custody.transport_fade.is_some())
             {
                 if let Some(streams) = next.streams.as_mut() {
-                    streams.cancel_install(&mut self.domain_pages);
+                    streams.cancel_install(&mut self.custody.domain_pages);
                 }
                 self.restore_parameter_predecessor_prewarm(&next);
-                self.deferred = Some(next);
+                self.set_deferred_legacy(next);
                 return;
             }
             #[cfg(test)]
-            let forced_refusal = self.test_transient_handoff_refusals > 0;
+            let forced_refusal = self.test_hooks.test_transient_handoff_refusals > 0;
             #[cfg(test)]
             if forced_refusal {
-                self.test_transient_handoff_refusals -= 1;
+                self.test_hooks.test_transient_handoff_refusals -= 1;
             }
             #[cfg(not(test))]
             let forced_refusal = false;
@@ -131,7 +129,11 @@ impl Callback {
                 | PublicationPolicy::InstallQuantizedSeekWhenReady { fence, .. }
                 | PublicationPolicy::InheritAtTempoCut(fence)
                 | PublicationPolicy::DeviceInsert { fence, .. } => {
-                    let active = self.active.as_ref().and_then(ActivePublication::legacy);
+                    let active = self
+                        .custody
+                        .active
+                        .as_ref()
+                        .and_then(ActivePublication::legacy);
                     let fence = if matches!(next.policy, PublicationPolicy::DeviceInsert { .. }) {
                         next.retained_insert_fence(fence)
                     } else {
@@ -148,31 +150,38 @@ impl Callback {
                         } else {
                             false
                         };
-                    (source_changed || Self::runtime_fence_changed(&self.status, active, fence))
-                        .then_some(hex_engine::PlaybackHandoffError::RuntimeFenceChanged)
+                    (source_changed
+                        || Self::runtime_fence_changed(&self.transport.status, active, fence))
+                    .then_some(hex_engine::PlaybackHandoffError::RuntimeFenceChanged)
                 }
                 PublicationPolicy::InstallUnderStoppedArrangement(token)
                 | PublicationPolicy::InheritUnderArrangement(token) => {
-                    (self.status.sampler_edit.state(token) != StoppedEditFenceState::Ready)
+                    (self.transport.status.sampler_edit.state(token)
+                        != StoppedEditFenceState::Ready)
                         .then_some(hex_engine::PlaybackHandoffError::RuntimeFenceChanged)
                 }
                 PublicationPolicy::InstallUnderNativeEpoch(token) => {
                     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
                     let live = self
+                        .plugins
                         .native_sources
                         .runtime_transports_are_live(&next.playback);
                     #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
                     let live = false;
                     (!native_epoch_accepts_successor(
-                        self.status.sampler_edit.native_epoch_context(token),
+                        self.transport
+                            .status
+                            .sampler_edit
+                            .native_epoch_context(token),
                         next.source_context,
-                    ) || self.active.is_some()
+                    ) || self.custody.active.is_some()
                         || !live)
                         .then_some(hex_engine::PlaybackHandoffError::RuntimeFenceChanged)
                 }
                 PublicationPolicy::InheritUnderStoppedNative { source, fence } => {
                     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
                     let live = self
+                        .plugins
                         .native_sources
                         .runtime_transports_are_live(&next.playback)
                         && self.current_native_epoch_source() == Some(source);
@@ -180,9 +189,11 @@ impl Callback {
                     let live = false;
                     (!live
                         || !self
+                            .transport
                             .status
                             .stopped_native_source_fence_matches(source, fence)
                         || self
+                            .custody
                             .active
                             .as_ref()
                             .and_then(ActivePublication::legacy)
@@ -200,6 +211,7 @@ impl Callback {
                 } => {
                     let predecessor_matches = !next.playback.has_foreign_continuation_states()
                         || self
+                            .custody
                             .active
                             .as_ref()
                             .and_then(ActivePublication::legacy)
@@ -220,16 +232,17 @@ impl Callback {
                     .then_some(hex_engine::PlaybackHandoffError::RuntimeFenceChanged)
                 }
                 PublicationPolicy::HandoffFromVerified { predecessor } => {
-                    let matches_predecessor = match (predecessor, self.active.as_ref()) {
+                    let matches_predecessor = match (predecessor, self.custody.active.as_ref()) {
                         (Some(expected), Some(ActivePublication::Eligible(active))) => {
-                            expected.output_identity == self.candidate_root.root_id()
+                            expected.output_identity == self.custody.candidate_root.root_id()
                                 && active.applied_audio_source() == Some(expected)
                         }
                         (None, None) => true,
                         _ => false,
                     };
-                    (!matches_predecessor || self.status.ordinary_owner_active.load(Acquire))
-                        .then_some(hex_engine::PlaybackHandoffError::RuntimeFenceChanged)
+                    (!matches_predecessor
+                        || self.transport.status.ordinary_owner_active.load(Acquire))
+                    .then_some(hex_engine::PlaybackHandoffError::RuntimeFenceChanged)
                 }
                 PublicationPolicy::InheritRuntime | PublicationPolicy::InstallFreshRuntime => None,
             };
@@ -238,9 +251,11 @@ impl Callback {
                 .then(|| self.paused_input_graph_handoff(&next))
                 .flatten();
             if let Some((previous, _, epoch)) = monitor_handoff
-                && self
-                    .input_monitor
-                    .blocks_graph_replacement(previous, epoch, &next.playback)
+                && self.capture.input_monitor.blocks_graph_replacement(
+                    previous,
+                    epoch,
+                    &next.playback,
+                )
             {
                 if confirmed_insert {
                     self.reject_publication(
@@ -253,7 +268,7 @@ impl Callback {
                 // The live branch must render its committed transition
                 // before publication can try again. The pending candidate
                 // stays in the existing publication slot.
-                self.deferred = Some(next);
+                self.set_deferred_legacy(next);
                 return;
             }
             #[cfg(test)]
@@ -263,7 +278,7 @@ impl Callback {
                     PublicationPolicy::InstallFreshRuntimeIfUnchanged(_)
                         | PublicationPolicy::InstallQuantizedSeekWhenReady { .. }
                 )
-                && let Some(barrier) = self.test_after_fresh_fence_validation.take()
+                && let Some(barrier) = self.test_hooks.test_after_fresh_fence_validation.take()
             {
                 barrier.wait();
                 barrier.wait();
@@ -278,7 +293,7 @@ impl Callback {
                     match self.advance_native_device_removal(&mut next) {
                         Ok(true) => {}
                         Ok(false) => {
-                            self.deferred = Some(next);
+                            self.set_deferred_legacy(next);
                             return;
                         }
                         Err(reason) => {
@@ -294,12 +309,16 @@ impl Callback {
                 && next.streams.is_none()
                 && stale_fence.is_none()
                 && !forced_refusal
-                && !self.status.stream_buffering.load(Acquire)
-                && let Some(active) = self.active.as_mut().and_then(ActivePublication::legacy_mut)
+                && !self.transport.status.stream_buffering.load(Acquire)
+                && let Some(active) = self
+                    .custody
+                    .active
+                    .as_mut()
+                    .and_then(ActivePublication::legacy_mut)
             {
                 match next.playback.advance_mute_fade_from(&mut active.playback) {
                     Ok(hex_engine::session_playback::NativeRemovalProgress::Fading) => {
-                        self.deferred = Some(next);
+                        self.set_deferred_legacy(next);
                         return;
                     }
                     Ok(_) => {}
@@ -318,7 +337,7 @@ impl Callback {
                 let prepared = next
                     .streams
                     .as_mut()
-                    .map(|streams| streams.prepare_commit(&mut self.domain_pages));
+                    .map(|streams| streams.prepare_commit(&mut self.custody.domain_pages));
                 match prepared {
                     Some(Ok(prepared)) => promotions = Some(prepared),
                     _ => {
@@ -336,6 +355,7 @@ impl Callback {
                 && next.streams.is_some()
             {
                 let pending_window = self
+                    .custody
                     .active
                     .as_mut()
                     .and_then(ActivePublication::stream_view)
@@ -352,12 +372,12 @@ impl Callback {
                                 Err(crate::candidate_custody::QuantumFailure::Capacity)
                             ) {
                                 if let Some(streams) = next.streams.as_mut() {
-                                    streams.cancel_install(&mut self.domain_pages);
+                                    streams.cancel_install(&mut self.custody.domain_pages);
                                 }
                                 reservation = self.reserve_current_stream_window(frames);
                             }
                             match reservation {
-                                Ok(Some(pins)) => self.current_quantum_pins = Some(pins),
+                                Ok(Some(pins)) => self.custody.current_quantum_pins = Some(pins),
                                 Ok(None)
                                 | Err(crate::candidate_custody::QuantumFailure::PendingAction) => {}
                                 Err(crate::candidate_custody::QuantumFailure::Capacity) => {
@@ -367,7 +387,7 @@ impl Callback {
                                         .is_some_and(|streams| streams.retry_capacity_conflict())
                                     {
                                         if let Some(streams) = next.streams.as_mut() {
-                                            streams.cancel_install(&mut self.domain_pages);
+                                            streams.cancel_install(&mut self.custody.domain_pages);
                                         }
                                         self.reject_publication(
                                             next.revision,
@@ -379,7 +399,7 @@ impl Callback {
                                 }
                                 Err(crate::candidate_custody::QuantumFailure::Invalid) => {
                                     if let Some(streams) = next.streams.as_mut() {
-                                        streams.cancel_install(&mut self.domain_pages);
+                                        streams.cancel_install(&mut self.custody.domain_pages);
                                     }
                                     self.reject_publication(
                                         next.revision,
@@ -404,23 +424,26 @@ impl Callback {
                     // A fresh replacement is a recovery path when the current
                     // source cannot complete; it must not wait on that source.
                     if let Some(mut active) = self
+                        .custody
                         .active
                         .as_mut()
                         .and_then(ActivePublication::stream_view)
                     {
-                        active.cancel_pending_render_window(&mut self.domain_pages);
+                        active.cancel_pending_render_window(&mut self.custody.domain_pages);
                     }
                 }
                 self.cancel_active_stream_action();
                 if let Some(mut active) = self
+                    .custody
                     .active
                     .as_mut()
                     .and_then(ActivePublication::stream_view)
                 {
-                    active.publication_replaces_prewarm(&mut self.domain_pages);
+                    active.publication_replaces_prewarm(&mut self.custody.domain_pages);
                 }
                 if next.policy.inherits_runtime()
                     && self
+                        .custody
                         .active
                         .as_ref()
                         .and_then(ActivePublication::legacy)
@@ -444,17 +467,17 @@ impl Callback {
                         Err(crate::candidate_custody::QuantumFailure::Capacity)
                     ) {
                         if let Some(streams) = next.streams.as_mut() {
-                            streams.cancel_install(&mut self.domain_pages);
+                            streams.cancel_install(&mut self.custody.domain_pages);
                         }
                         reservation = self.reserve_current_stream_window(frames);
                     }
                     let refusal = match reservation {
                         Ok(Some(pins)) => {
                             let complete = pins.complete();
-                            self.current_quantum_pins = Some(pins);
+                            self.custody.current_quantum_pins = Some(pins);
                             if !complete && next.policy.inherits_runtime() {
                                 if let Some(streams) = next.streams.as_mut() {
-                                    streams.cancel_install(&mut self.domain_pages);
+                                    streams.cancel_install(&mut self.custody.domain_pages);
                                 }
                                 self.defer_for_stream_pages(next);
                                 return;
@@ -483,7 +506,7 @@ impl Callback {
                     };
                     if let Some(reason) = refusal {
                         if let Some(streams) = next.streams.as_mut() {
-                            streams.cancel_install(&mut self.domain_pages);
+                            streams.cancel_install(&mut self.custody.domain_pages);
                         }
                         self.reject_publication(next.revision, reason);
                         self.return_rejected_graph(next);
@@ -504,8 +527,8 @@ impl Callback {
                             .foreign_continuation_binding()
                             .and_then(|binding| {
                                 native_sources::reserve_parameter_observation(
-                                    &self.native_sources,
-                                    &self.status,
+                                    &self.plugins.native_sources,
+                                    &self.transport.status,
                                     binding,
                                     source,
                                 )
@@ -520,7 +543,8 @@ impl Callback {
                         (None, true)
                     } else {
                         let previous = if next.policy.inherits_runtime() {
-                            self.active
+                            self.custody
+                                .active
                                 .as_mut()
                                 .and_then(ActivePublication::legacy_mut)
                                 .and_then(|old| {
@@ -545,9 +569,9 @@ impl Callback {
                             streams.prepare_install(
                                 &mut next.playback,
                                 previous,
-                                &mut self.domain_pages,
-                                self.stream_pending_play.is_some(),
-                                self.stream_prefix,
+                                &mut self.custody.domain_pages,
+                                self.custody.stream_pending_play.is_some(),
+                                self.custody.stream_prefix,
                                 stream_frames,
                                 fenced_restart,
                                 foreign_continuation,
@@ -567,7 +591,7 @@ impl Callback {
                 };
                 if preview_refused {
                     if let Some(streams) = next.streams.as_mut() {
-                        streams.cancel_install(&mut self.domain_pages);
+                        streams.cancel_install(&mut self.custody.domain_pages);
                     }
                     self.reject_publication(
                         next.revision,
@@ -589,12 +613,12 @@ impl Callback {
                                     next.source_context,
                                     frames.unwrap_or(0),
                                 );
-                                self.deferred = Some(next);
+                                self.set_deferred_legacy(next);
                                 return;
                             }
                             Err(reason) => {
                                 if let Some(streams) = next.streams.as_mut() {
-                                    streams.cancel_install(&mut self.domain_pages);
+                                    streams.cancel_install(&mut self.custody.domain_pages);
                                 }
                                 self.reject_publication(next.revision, reason);
                                 self.return_rejected_graph(next);
@@ -605,9 +629,12 @@ impl Callback {
                             && !tempo_cut
                             && !confirmed_insert
                             && next.policy.inherits_runtime()
-                            && !self.status.stream_buffering.load(Acquire)
-                            && let Some(active) =
-                                self.active.as_mut().and_then(ActivePublication::legacy_mut)
+                            && !self.transport.status.stream_buffering.load(Acquire)
+                            && let Some(active) = self
+                                .custody
+                                .active
+                                .as_mut()
+                                .and_then(ActivePublication::legacy_mut)
                         {
                             match next.playback.advance_mute_fade_from(&mut active.playback) {
                                 Ok(hex_engine::session_playback::NativeRemovalProgress::Fading) => {
@@ -619,13 +646,13 @@ impl Callback {
                                         next.source_context,
                                         frames.unwrap_or(0),
                                     );
-                                    self.deferred = Some(next);
+                                    self.set_deferred_legacy(next);
                                     return;
                                 }
                                 Ok(_) => {}
                                 Err(error) => {
                                     if let Some(streams) = next.streams.as_mut() {
-                                        streams.cancel_install(&mut self.domain_pages);
+                                        streams.cancel_install(&mut self.custody.domain_pages);
                                     }
                                     self.reject_publication(
                                         next.revision,
@@ -639,10 +666,11 @@ impl Callback {
                         // Page planning may span callbacks. Revalidate the
                         // actual fence before promoting its protected pages.
                         if let PublicationPolicy::InheritUnderArrangement(token) = next.policy
-                            && self.status.sampler_edit.state(token) != StoppedEditFenceState::Ready
+                            && self.transport.status.sampler_edit.state(token)
+                                != StoppedEditFenceState::Ready
                         {
                             if let Some(streams) = next.streams.as_mut() {
-                                streams.cancel_install(&mut self.domain_pages);
+                                streams.cancel_install(&mut self.custody.domain_pages);
                             }
                             self.reject_publication(
                                 next.revision,
@@ -664,11 +692,12 @@ impl Callback {
                                 playing,
                                 next.source_context,
                             );
-                            let commands_pending = self.status.admitted_ticket.load(Acquire)
-                                != self.status.consumed_command.load(Acquire);
+                            let commands_pending =
+                                self.transport.status.admitted_ticket.load(Acquire)
+                                    != self.transport.status.consumed_command.load(Acquire);
                             if changed || commands_pending {
                                 if let Some(streams) = next.streams.as_mut() {
-                                    streams.cancel_install(&mut self.domain_pages);
+                                    streams.cancel_install(&mut self.custody.domain_pages);
                                 }
                                 if changed {
                                     self.reject_publication(
@@ -692,12 +721,12 @@ impl Callback {
                         let committed = next
                             .streams
                             .as_mut()
-                            .map(|streams| streams.prepare_commit(&mut self.domain_pages));
+                            .map(|streams| streams.prepare_commit(&mut self.custody.domain_pages));
                         match committed {
                             Some(Ok(value)) => promotions = Some(value),
                             _ => {
                                 if let Some(streams) = next.streams.as_mut() {
-                                    streams.cancel_install(&mut self.domain_pages);
+                                    streams.cancel_install(&mut self.custody.domain_pages);
                                 }
                                 self.defer_for_stream_pages(next);
                                 return;
@@ -734,7 +763,7 @@ impl Callback {
                                 .is_some_and(|streams| streams.retry_candidate_capacity_conflict())
                         {
                             if let Some(streams) = next.streams.as_mut() {
-                                streams.cancel_install(&mut self.domain_pages);
+                                streams.cancel_install(&mut self.custody.domain_pages);
                             }
                             self.defer_for_stream_pages(next);
                             return;
@@ -758,7 +787,7 @@ impl Callback {
                             frames.unwrap_or(0),
                         );
                         if let Some(streams) = next.streams.as_mut() {
-                            streams.cancel_install(&mut self.domain_pages);
+                            streams.cancel_install(&mut self.custody.domain_pages);
                         }
                         self.reject_publication(
                             next.revision,
@@ -781,14 +810,18 @@ impl Callback {
                 }
             }
             next.playback.bind_browser_audition_transport(
-                self.candidate_root.root_id(),
-                self.status.transport_epoch.load(Acquire),
+                self.custody.candidate_root.root_id(),
+                self.transport.status.transport_epoch.load(Acquire),
             );
             let fenced_refusal = if confirmed_insert && stale_fence.is_none() {
-                let active = self.active.as_ref().and_then(ActivePublication::legacy);
+                let active = self
+                    .custody
+                    .active
+                    .as_ref()
+                    .and_then(ActivePublication::legacy);
                 let cut_is_current = || {
                     next.approved_device_insert()
-                        .is_some_and(|basis| basis.cut_is_current(&self.status, active))
+                        .is_some_and(|basis| basis.cut_is_current(&self.transport.status, active))
                 };
                 if !cut_is_current() {
                     Some(hex_engine::PlaybackHandoffError::RuntimeFenceChanged)
@@ -809,7 +842,7 @@ impl Callback {
                 && !forced_refusal
             {
                 #[cfg(test)]
-                if let Some(barrier) = self.test_before_fresh_runtime_apply.take() {
+                if let Some(barrier) = self.test_hooks.test_before_fresh_runtime_apply.take() {
                     barrier.wait();
                     barrier.wait();
                 }
@@ -821,22 +854,30 @@ impl Callback {
                     Some(hex_engine::PlaybackHandoffError::FreshRuntimeCancelled)
                 } else {
                     #[cfg(test)]
-                    if let Some(barrier) = self.test_after_fresh_runtime_apply_decision.take() {
+                    if let Some(barrier) = self
+                        .test_hooks
+                        .test_after_fresh_runtime_apply_decision
+                        .take()
+                    {
                         barrier.wait();
                         barrier.wait();
                     }
-                    let active = self.active.as_ref().and_then(ActivePublication::legacy);
+                    let active = self
+                        .custody
+                        .active
+                        .as_ref()
+                        .and_then(ActivePublication::legacy);
                     let fence = if inserting {
                         next.retained_insert_fence(fence)
                     } else {
                         fence
                     };
-                    (Self::runtime_fence_changed(&self.status, active, fence)
-                        || self.status.consumed_command.load(Acquire)
+                    (Self::runtime_fence_changed(&self.transport.status, active, fence)
+                        || self.transport.status.consumed_command.load(Acquire)
                             != fence.admitted_command_ticket
-                        || self.status.closing.load(Acquire)
-                        || self.transport_fade.is_some()
-                        || self.stream_pending_play.is_some())
+                        || self.transport.status.closing.load(Acquire)
+                        || self.custody.transport_fade.is_some()
+                        || self.custody.stream_pending_play.is_some())
                     .then_some(hex_engine::PlaybackHandoffError::RuntimeFenceChanged)
                 }
             } else {
@@ -874,8 +915,8 @@ impl Callback {
                         .foreign_continuation_binding()
                         .and_then(|binding| {
                             native_sources::reserve_parameter_observation(
-                                &self.native_sources,
-                                &self.status,
+                                &self.plugins.native_sources,
+                                &self.transport.status,
                                 binding,
                                 source,
                             )
@@ -892,12 +933,12 @@ impl Callback {
                         } => {
                             // The graph pair was already compared. Recheck
                             // the concurrently changing source and transport.
-                            self.status.native_parameter_source(playing)
+                            self.transport.status.native_parameter_source(playing)
                                 != Some((source, transport_epoch))
-                                || self.status.device_fault.load(Acquire)
-                                || self.status.render_fault.load(Acquire)
-                                || self.status.admitted_ticket.load(Acquire)
-                                    != self.status.consumed_command.load(Acquire)
+                                || self.transport.status.device_fault.load(Acquire)
+                                || self.transport.status.render_fault.load(Acquire)
+                                || self.transport.status.admitted_ticket.load(Acquire)
+                                    != self.transport.status.consumed_command.load(Acquire)
                         }
                         _ => true,
                     };
@@ -907,23 +948,28 @@ impl Callback {
                         && guard.as_mut().is_none_or(|guard| {
                             !guard.try_order_before_revocation()
                                 || self
+                                    .transport
                                     .status
                                     .device_fault
                                     .compare_exchange(false, false, AcqRel, Acquire)
                                     .is_err()
                                 || self
+                                    .transport
                                     .status
                                     .render_fault
                                     .compare_exchange(false, false, AcqRel, Acquire)
                                     .is_err()
                                 || self
+                                    .transport
                                     .status
                                     .pending_stop_marker
                                     .compare_exchange(0, 0, AcqRel, Acquire)
                                     .is_err()
                                 || {
-                                    let consumed = self.status.consumed_command.load(Acquire);
-                                    self.status
+                                    let consumed =
+                                        self.transport.status.consumed_command.load(Acquire);
+                                    self.transport
+                                        .status
                                         .admitted_ticket
                                         .compare_exchange(consumed, consumed, AcqRel, Acquire)
                                         .is_err()
@@ -934,7 +980,8 @@ impl Callback {
                 if refused {
                     Some(Err(hex_engine::PlaybackHandoffError::RuntimeFenceChanged))
                 } else {
-                    self.active
+                    self.custody
+                        .active
                         .as_mut()
                         .and_then(ActivePublication::legacy_mut)
                         .map(|previous| {
@@ -994,14 +1041,14 @@ impl Callback {
                         frames.unwrap_or(0),
                     );
                     if let Some(streams) = next.streams.as_mut() {
-                        streams.cancel_install(&mut self.domain_pages);
+                        streams.cancel_install(&mut self.custody.domain_pages);
                     }
-                    self.deferred = Some(next);
+                    self.set_deferred_legacy(next);
                 }
                 Some(Err(error)) => {
                     let _promotions = promotions;
                     if let Some(streams) = next.streams.as_mut() {
-                        streams.cancel_install(&mut self.domain_pages);
+                        streams.cancel_install(&mut self.custody.domain_pages);
                     }
                     if let Some(reason) = error.rejection().or_else(|| {
                         (inserting || tempo_cut)
@@ -1017,7 +1064,8 @@ impl Callback {
                         next.policy,
                         PublicationPolicy::InstallFreshRuntimeIfUnchanged(_)
                             | PublicationPolicy::InstallQuantizedSeekWhenReady { .. }
-                    ) && let Some(barrier) = self.test_before_fresh_runtime_apply.take()
+                    ) && let Some(barrier) =
+                        self.test_hooks.test_before_fresh_runtime_apply.take()
                     {
                         barrier.wait();
                         barrier.wait();
@@ -1033,7 +1081,7 @@ impl Callback {
                     if !applying {
                         let _promotions = promotions;
                         if let Some(streams) = next.streams.as_mut() {
-                            streams.cancel_install(&mut self.domain_pages);
+                            streams.cancel_install(&mut self.custody.domain_pages);
                         }
                         self.reject_publication(
                             next.revision,
@@ -1047,7 +1095,10 @@ impl Callback {
                         next.policy,
                         PublicationPolicy::InstallFreshRuntimeIfUnchanged(_)
                             | PublicationPolicy::InstallQuantizedSeekWhenReady { .. }
-                    ) && let Some(barrier) = self.test_after_fresh_runtime_apply_decision.take()
+                    ) && let Some(barrier) = self
+                        .test_hooks
+                        .test_after_fresh_runtime_apply_decision
+                        .take()
                     {
                         barrier.wait();
                         barrier.wait();
@@ -1059,6 +1110,7 @@ impl Callback {
                         streams.record_install();
                     }
                     if let Some(mut previous) = self
+                        .custody
                         .active
                         .as_mut()
                         .and_then(ActivePublication::stream_view)
@@ -1067,11 +1119,12 @@ impl Callback {
                             && let Some(ticket) =
                                 successor.inherit_schedule_observation(&mut previous)
                         {
-                            self.status
+                            self.transport
+                                .status
                                 .stream_invalidated_schedule
                                 .store(ticket, Release);
                         }
-                        previous.clear_stream_roles(&mut self.domain_pages);
+                        previous.clear_stream_roles(&mut self.custody.domain_pages);
                     }
                     // A fresh seek keeps its reconstructed transport and
                     // internal DSP. Retained workers still need their gate
@@ -1080,8 +1133,11 @@ impl Callback {
                         next.policy,
                         PublicationPolicy::InstallFreshRuntimeIfUnchanged(_)
                             | PublicationPolicy::InstallQuantizedSeekWhenReady { .. }
-                    ) && let Some(previous) =
-                        self.active.as_mut().and_then(ActivePublication::legacy_mut)
+                    ) && let Some(previous) = self
+                        .custody
+                        .active
+                        .as_mut()
+                        .and_then(ActivePublication::legacy_mut)
                         && next.control_context_generation == previous.control_context_generation
                     {
                         next.playback
@@ -1089,8 +1145,11 @@ impl Callback {
                         next.playback
                             .cut_retained_foreign_gates_for_fresh_seek(&mut previous.playback);
                     }
-                    if let Some(previous) =
-                        self.active.as_mut().and_then(ActivePublication::legacy_mut)
+                    if let Some(previous) = self
+                        .custody
+                        .active
+                        .as_mut()
+                        .and_then(ActivePublication::legacy_mut)
                     {
                         next.playback.detach_rebound_inputs_from(
                             &mut previous.playback,
@@ -1106,8 +1165,13 @@ impl Callback {
                     if matches!(
                         next.policy,
                         PublicationPolicy::InstallUnderStoppedArrangement(_)
-                    ) && self.status.transport_epoch.load(Acquire)
-                        != self.status.sampler_edit.ready_transport_epoch.load(Acquire)
+                    ) && self.transport.status.transport_epoch.load(Acquire)
+                        != self
+                            .transport
+                            .status
+                            .sampler_edit
+                            .ready_transport_epoch
+                            .load(Acquire)
                     {
                         // Priority Stop after the ready witness wins over the
                         // prepared stopped cursor, even during graph construction.
@@ -1121,10 +1185,12 @@ impl Callback {
                     // the matching candidate pair at this no-more-refusals
                     // point. The tail retains its ordinary filter history.
                     if let Some(target) = self
+                        .capture
                         .processor_audition_lease
-                        .filter(|target| self.processor_audition.current() == Some(*target))
+                        .filter(|target| self.capture.processor_audition.current() == Some(*target))
                     {
                         let previous_matches_target = self
+                            .custody
                             .active
                             .as_ref()
                             .and_then(ActivePublication::legacy)
@@ -1132,13 +1198,13 @@ impl Callback {
                                 active.control_context_generation == target.project_generation
                                     && active.revision >= target.activation_floor
                                     && active.playback.sample_rate() == target.sample_rate_hz
-                                    && active.playback.sample_rate() == self.rate
+                                    && active.playback.sample_rate() == self.transport.rate
                             });
                         let candidate_matches_target = next.control_context_generation
                             == target.project_generation
                             && next.revision >= target.activation_floor
                             && next.playback.sample_rate() == target.sample_rate_hz
-                            && next.playback.sample_rate() == self.rate;
+                            && next.playback.sample_rate() == self.transport.rate;
                         if previous_matches_target && candidate_matches_target {
                             let _ = next.playback.transfer_processor_audition_from_release_tail(
                                 target.identity,
@@ -1151,18 +1217,17 @@ impl Callback {
                     // command target, so remove transient auditions before
                     // the candidate's first callback render.
                     next.playback.cancel_retired_processor_auditions();
-                    self.status.sampler_console.store(false, Release);
-                    self.status
+                    self.transport.status.sampler_console.store(false, Release);
+                    self.transport
+                        .status
                         .session_capability
                         .store(next.playback.session_capability_status() as u32, Relaxed);
-                    // Candidate ownership cannot enter this legacy replacement
-                    // path; Eligible ownership enters only through an explicit
+                    // Eligible ownership enters only through an explicit
                     // verified-to-ordinary handoff validated above.
                     let verified_handoff =
                         matches!(next.policy, PublicationPolicy::HandoffFromVerified { .. });
-                    if matches!(self.active, Some(ActivePublication::Candidate(_)))
-                        || (!verified_handoff
-                            && matches!(self.active, Some(ActivePublication::Eligible(_))))
+                    if !verified_handoff
+                        && matches!(self.custody.active, Some(ActivePublication::Eligible(_)))
                     {
                         self.return_rejected_graph(next);
                         return;
@@ -1177,16 +1242,17 @@ impl Callback {
                             PublicationPolicy::InstallQuantizedSeekWhenReady { .. }
                         );
                     if let Some((previous, successor, epoch)) = monitor_handoff {
-                        self.input_monitor
+                        self.capture
+                            .input_monitor
                             .preserve_graph_release(previous, successor, epoch);
                     }
                     if confirmed_insert {
                         next.playback.release_device_insert_cut();
                         self.release_device_insert_fade_pins();
                     }
-                    let previous = self.active.replace(ActivePublication::Legacy(next));
+                    let previous = self.custody.active.replace(ActivePublication::Legacy(next));
                     if reset_audible {
-                        self.audible_clock.clear();
+                        self.transport.audible_clock.clear();
                     }
                     self.release_current_quantum_pins();
                     // Publish actual inherited-tail requirements before the
@@ -1195,10 +1261,11 @@ impl Callback {
                     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
                     {
                         if clear_empty_native_epoch {
-                            self.native_sources.clear_returned_empty_epoch();
+                            self.plugins.native_sources.clear_returned_empty_epoch();
                         }
-                        self.native_sources.refresh_runtime_requirements(
-                            self.active
+                        self.plugins.native_sources.refresh_runtime_requirements(
+                            self.custody
+                                .active
                                 .as_ref()
                                 .and_then(ActivePublication::legacy)
                                 .map(|active| active.playback.as_ref()),
@@ -1213,31 +1280,47 @@ impl Callback {
                                 previous.return_handed_off_to_ordinary(),
                             ));
                         }
-                        Some(ActivePublication::Candidate(_)) | None => {}
+                        None => {}
                     }
                     self.finish_pending_stream_play();
                     if verified_handoff {
-                        self.status.stream_buffering.store(false, Release);
+                        self.transport.status.stream_buffering.store(false, Release);
                     }
                     self.publish_active_routes(true);
-                    self.recovery_seek_pending = None;
-                    if (verified_handoff || self.recovery_position_frozen)
-                        && !self.status.device_fault.load(Acquire)
+                    self.transport.recovery_seek_pending = None;
+                    if (verified_handoff || self.transport.recovery_position_frozen)
+                        && !self.transport.status.device_fault.load(Acquire)
                     {
-                        self.recovery_position_frozen = false;
+                        self.transport.recovery_position_frozen = false;
                         self.publish_transport();
                     }
-                    self.status.render_fault_record.clear();
-                    self.status.render_fault.store(false, Release);
-                    self.status.stream_source_changed.store(false, Release);
-                    self.status.stream_read_failed.store(false, Release);
-                    self.status.applied_source.publish(None);
+                    self.transport.status.render_fault_record.clear();
+                    self.transport.status.render_fault.store(false, Release);
+                    self.transport
+                        .status
+                        .stream_source_changed
+                        .store(false, Release);
+                    self.transport
+                        .status
+                        .stream_read_failed
+                        .store(false, Release);
+                    self.transport.status.applied_source.publish(None);
                     if verified_handoff {
-                        self.status.ordinary_owner_active.store(true, Release);
+                        self.transport
+                            .status
+                            .ordinary_owner_active
+                            .store(true, Release);
                     }
-                    self.status.applied_revision.store(revision, Release);
-                    self.status.publication_pending.store(false, Release);
+                    self.transport
+                        .status
+                        .applied_revision
+                        .store(revision, Release);
+                    self.transport
+                        .status
+                        .publication_pending
+                        .store(false, Release);
                     if let Some(receipt) = self
+                        .custody
                         .active
                         .as_ref()
                         .and_then(ActivePublication::legacy)
@@ -1286,22 +1369,24 @@ mod tests {
         let playback = hex_engine::playback::Playback::from_prepared(Arc::new(prepared));
         // Before any epoch return, a revoked cycle with no epoch_returned flag
         // still refuses installation.
-        callback.native_sources.reject_rendering();
+        callback.plugins.native_sources.reject_rendering();
         assert!(
             !callback
+                .plugins
                 .native_sources
                 .runtime_transports_are_live(&playback)
         );
         // Once request_epoch_return empties the bank, a 0-foreign-binding
         // fallback graph is admitted and clears the returned empty epoch.
-        callback.native_sources.request_epoch_return();
+        callback.plugins.native_sources.request_epoch_return();
         assert!(
             callback
+                .plugins
                 .native_sources
                 .runtime_transports_are_live(&playback)
         );
-        callback.native_sources.clear_returned_empty_epoch();
-        assert!(callback.native_sources.transports_are_live());
+        callback.plugins.native_sources.clear_returned_empty_epoch();
+        assert!(callback.plugins.native_sources.transports_are_live());
         assert_eq!(control.status.applied_revision.load(Acquire), 0);
     }
 }

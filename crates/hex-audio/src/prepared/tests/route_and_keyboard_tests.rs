@@ -6,11 +6,11 @@ fn unchanged_blocks_do_not_rescan_or_rewrite_route_slots() {
     assert!(control.publish(session_playback(101)).is_ok());
     callback.begin_block();
     let sequence = control.status.route_sequence.load(SeqCst);
-    let slot_visits = callback.route_slot_visits;
+    let slot_visits = callback.test_hooks.route_slot_visits;
     let mut output = [[0.0; 2]; 128];
     callback.render(&mut output).unwrap();
     assert_eq!(control.status.route_sequence.load(SeqCst), sequence);
-    assert_eq!(callback.route_slot_visits, slot_visits);
+    assert_eq!(callback.test_hooks.route_slot_visits, slot_visits);
     assert_eq!(slot_visits, MAX_TRACKS);
     control.request_shutdown();
     callback.begin_block();
@@ -28,7 +28,7 @@ fn deferred_route_candidate_keeps_active_snapshot_until_acceptance() {
     assert_eq!(routes[0].track_id, 101);
 
     assert!(control.publish(session_playback(202)).is_ok());
-    callback.test_transient_handoff_refusals = 1;
+    callback.test_hooks.test_transient_handoff_refusals = 1;
     callback.begin_block();
     let deferred = control.status.session_routes(&mut routes).unwrap();
     assert_eq!(deferred.audio_revision, 1);

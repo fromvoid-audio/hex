@@ -4,12 +4,10 @@ use super::super::*;
 use super::{PublicationControl, PublishError, PublishErrorKind};
 
 impl PublicationControl {
-    #[allow(clippy::result_large_err)] // Refusals return the actual graph inline without allocating on failure.
     pub fn publish(&mut self, playback: Playback) -> Result<u64, PublishError> {
         self.publish_with_policy(playback, PublicationPolicy::InheritRuntime)
     }
 
-    #[allow(clippy::result_large_err)] // Refusals return the actual graph inline without allocating on failure.
     pub fn publish_with_policy(
         &mut self,
         playback: Playback,
@@ -21,7 +19,6 @@ impl PublicationControl {
     /// Publish a prepared graph tagged with the control-side project context
     /// that produced it. Legacy `publish`/`publish_with_policy` retain unknown context,
     /// even though their scalar generation remains zero for existing telemetry.
-    #[allow(clippy::result_large_err)] // Refusals return the actual graph inline without allocating on failure.
     pub fn publish_with_policy_and_context_generation(
         &mut self,
         playback: Playback,
@@ -31,7 +28,6 @@ impl PublicationControl {
         self.publish_with_pcm_obligation(playback, policy, control_context_generation, true, false)
     }
 
-    #[allow(clippy::result_large_err)] // Refusals return the actual graph inline without allocating on failure.
     pub(in crate::prepared) fn publish_with_pcm_obligation(
         &mut self,
         playback: Playback,
@@ -47,7 +43,7 @@ impl PublicationControl {
                 return Err(PublishError {
                     kind: PublishErrorKind::Other,
                     reason: "device resource publication was not reserved for this output",
-                    playback,
+                    playback: Box::new(playback),
                 });
             }
             return self.publish_unaccounted_pcm_obligation(
@@ -64,7 +60,7 @@ impl PublicationControl {
             return Err(PublishError {
                 kind: PublishErrorKind::Other,
                 reason: "graph publication belongs to the audio worker for this output",
-                playback,
+                playback: Box::new(playback),
             });
         }
         let legacy_pcm = playback
@@ -75,7 +71,7 @@ impl PublicationControl {
                 self.publish_unaccounted_pcm_obligation(playback, policy, control_context_generation, explicit_control_context, forwarded_pcm, None)
             }).map_err(|error| match error {
                 hex_engine::native_device_resources::DeviceResourcePublishError::Resources { playback, .. } => PublishError { kind: PublishErrorKind::Other,
-                    reason: "device resource publication storage reservation exceeded", playback,
+                    reason: "device resource publication storage reservation exceeded", playback: Box::new(playback),
                 },
                 hex_engine::native_device_resources::DeviceResourcePublishError::Publication(error) => error,
             })
@@ -83,14 +79,13 @@ impl PublicationControl {
             Err(PublishError {
                 kind: PublishErrorKind::Other,
                 reason: "resident pcm obligation unavailable or overflowing",
-                playback,
+                playback: Box::new(playback),
             })
         };
         self.device_resources = Some(resources);
         result
     }
 
-    #[allow(clippy::result_large_err)] // Refusals return the actual graph inline without allocating on failure.
     pub(in crate::prepared) fn publish_unaccounted_pcm_obligation(
         &mut self,
         playback: Playback,
@@ -113,7 +108,7 @@ impl PublicationControl {
         )
     }
 
-    #[allow(clippy::too_many_arguments, clippy::result_large_err)] // Existing ownership plus exact move-only source observation; refusals return the graph inline.
+    #[allow(clippy::too_many_arguments)] // Existing ownership plus exact move-only source observation; refusals return the graph inline.
     pub(in crate::prepared) fn publish_unaccounted_with_native_continuation(
         &mut self,
         mut playback: Playback,
@@ -144,7 +139,7 @@ impl PublicationControl {
             return Err(PublishError {
                 kind: PublishErrorKind::Other,
                 reason: "tempo cut requires its original output and ordinary source",
-                playback,
+                playback: Box::new(playback),
             });
         }
         let approved = insert.as_ref().and_then(|insert| insert.approved);
@@ -156,7 +151,7 @@ impl PublicationControl {
             return Err(PublishError {
                 kind: PublishErrorKind::Other,
                 reason: timed_out,
-                playback,
+                playback: Box::new(playback),
             });
         }
         if approved
@@ -166,7 +161,7 @@ impl PublicationControl {
             return Err(PublishError {
                 kind: PublishErrorKind::Other,
                 reason: "device insert confirmation is no longer current",
-                playback,
+                playback: Box::new(playback),
             });
         }
         let native_epoch = match policy {
@@ -240,7 +235,7 @@ impl PublicationControl {
             return Err(PublishError {
                 kind: PublishErrorKind::Other,
                 reason,
-                playback,
+                playback: Box::new(playback),
             });
         }
         if let PublicationPolicy::DeviceInsert { predecessor, fence } = policy
@@ -256,14 +251,14 @@ impl PublicationControl {
             return Err(PublishError {
                 kind: PublishErrorKind::Other,
                 reason: "device insert requires the exact installed project source",
-                playback,
+                playback: Box::new(playback),
             });
         }
         let Some(pcm_frames) = playback.resident_pcm_capacity_frames() else {
             return Err(PublishError {
                 kind: PublishErrorKind::Other,
                 reason: "resident pcm capacity overflow",
-                playback,
+                playback: Box::new(playback),
             });
         };
         let Some(next_pcm) =
@@ -273,7 +268,7 @@ impl PublicationControl {
             return Err(PublishError {
                 kind: PublishErrorKind::Other,
                 reason: "resident pcm obligation overflow",
-                playback,
+                playback: Box::new(playback),
             });
         };
         let reserved = if native_epoch.is_some() {
@@ -287,7 +282,7 @@ impl PublicationControl {
             return Err(PublishError {
                 kind: PublishErrorKind::Other,
                 reason: "playback publication already pending",
-                playback,
+                playback: Box::new(playback),
             });
         }
         let revision = self.revision + 1;
@@ -302,7 +297,7 @@ impl PublicationControl {
                 return Err(PublishError {
                     kind: PublishErrorKind::Other,
                     reason: "native graph publication requires a canonical source context",
-                    playback,
+                    playback: Box::new(playback),
                 });
             }
             Ok(references) => references,
@@ -315,7 +310,7 @@ impl PublicationControl {
                         PublishErrorKind::Other
                     },
                     reason: failure.message(),
-                    playback,
+                    playback: Box::new(playback),
                 });
             }
         };
@@ -325,7 +320,7 @@ impl PublicationControl {
             return Err(PublishError {
                 kind: PublishErrorKind::NativeSourceUnavailable,
                 reason: "native continuation requires its original graph source",
-                playback,
+                playback: Box::new(playback),
             });
         }
         let streams = if self.candidate_root.ordinary_streams_configured() {
@@ -334,7 +329,7 @@ impl PublicationControl {
                 return Err(PublishError {
                     kind: PublishErrorKind::Other,
                     reason: "ordinary stream context unavailable",
-                    playback,
+                    playback: Box::new(playback),
                 });
             };
             match self
@@ -347,7 +342,7 @@ impl PublicationControl {
                     return Err(PublishError {
                         kind: PublishErrorKind::Other,
                         reason,
-                        playback,
+                        playback: Box::new(playback),
                     });
                 }
             }
@@ -401,7 +396,7 @@ impl PublicationControl {
             return Err(PublishError {
                 kind: PublishErrorKind::Other,
                 reason: timed_out,
-                playback: *publication.playback,
+                playback: publication.playback,
             });
         }
         if let (Some(insert), Some(receipt)) = (insert, cancellation.as_ref()) {
@@ -413,7 +408,7 @@ impl PublicationControl {
             return Err(PublishError {
                 kind: PublishErrorKind::Other,
                 reason: "playback publication queue full",
-                playback: *publication.playback,
+                playback: publication.playback,
             });
         }
         self.legacy_pcm_frames = next_pcm;

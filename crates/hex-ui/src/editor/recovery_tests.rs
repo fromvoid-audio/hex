@@ -1667,7 +1667,7 @@ impl WorkerAudioSink for Sink {
         .map_err(|error| match error {
             AdmittedPublishError::Admission { reason, playback } => ResidentPublicationRefusal {
                 kind: hex_session::service::ResidentPublicationFailure::Other,
-                playback,
+                playback: *playback,
                 error: reason,
             },
             AdmittedPublishError::Publication(error) => {
@@ -1681,7 +1681,7 @@ impl WorkerAudioSink for Sink {
                 };
                 ResidentPublicationRefusal {
                     kind,
-                    playback: error.playback,
+                    playback: *error.playback,
                     error: error.reason.into(),
                 }
             }

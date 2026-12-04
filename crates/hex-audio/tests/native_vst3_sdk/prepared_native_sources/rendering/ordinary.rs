@@ -878,7 +878,7 @@ fn silent_group_child_edits_keep_the_original_instrument_worker_and_gate() {
         let output = block(f);
         let mut frames = None;
         f.data.owner_mut().unwrap().run(|callback, _| {
-            frames = callback.native_sources.test_committed_frames(f.binding);
+            frames = callback.plugins.native_sources.test_committed_frames(f.binding);
         });
         replacement::wait_for_blocks(
             &f.control.native_candidate_root(),
@@ -1248,7 +1248,7 @@ fn actual_paused_vst3_instrument_auditions_on_its_original_worker() {
         let output = physical_block::<QUANTUM>(f);
         let mut committed = None;
         f.data.owner_mut().unwrap().run(|callback, _| {
-            committed = callback.native_sources.test_committed_frames(f.binding);
+            committed = callback.plugins.native_sources.test_committed_frames(f.binding);
         });
         replacement::wait_for_blocks(&root, f.binding, committed.unwrap() / QUANTUM as u64);
         output
@@ -1316,7 +1316,7 @@ fn actual_ordinary_pause_keeps_the_vst3_source_available_for_play_from() {
         let output = physical_block::<QUANTUM>(f);
         let mut committed = None;
         f.data.owner_mut().unwrap().run(|callback, _| {
-            committed = callback.native_sources.test_committed_frames(f.binding);
+            committed = callback.plugins.native_sources.test_committed_frames(f.binding);
         });
         replacement::wait_for_blocks(&root, f.binding, committed.unwrap() / QUANTUM as u64);
         output
@@ -1680,7 +1680,7 @@ fn actual_ordinary_native_graph_retains_endpoint_until_its_original_graph_return
         f.data.owner_mut().unwrap().run(|callback, _| {
             callback.begin_block();
             assert!(matches!(
-                callback.active,
+                callback.custody.active,
                 Some(ActivePublication::Legacy(_))
             ));
             kept_endpoint = callback.has_native_source_endpoints();

@@ -269,16 +269,16 @@ pub(super) fn transport_runner_with_setup(
                     let sidechain_slice = sidechain
                         .as_ref()
                         .map(|buf| &buf[..usize::from(block.frames)]);
-                    let processed = state.process(
+                    let processed = state.process_request(super::state::ProcessRequest {
                         block,
-                        sidechain_slice,
+                        sidechain: sidechain_slice,
                         authored,
                         dense,
                         manual_parameter,
-                        editor_scope.is_some(),
+                        observe_editor: editor_scope.is_some(),
                         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
                         editor_touch,
-                    );
+                    });
                     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
                     if let (Some((binding, sequence, quantum_ns, started)), Ok(reply)) =
                         (exchange, &processed)

@@ -170,7 +170,7 @@ fn cancellation_and_final_apply_cas_have_one_winner() {
         .unwrap();
     let cancelled = control.fresh_runtime_receipt(cancelled_revision).unwrap();
     let before_apply = Arc::new(Barrier::new(2));
-    callback.test_before_fresh_runtime_apply = Some(Arc::clone(&before_apply));
+    callback.test_hooks.test_before_fresh_runtime_apply = Some(Arc::clone(&before_apply));
     std::thread::scope(|scope| {
         let callback_thread = scope.spawn(|| callback.begin_block());
         before_apply.wait();
@@ -209,7 +209,8 @@ fn cancellation_and_final_apply_cas_have_one_winner() {
         .unwrap();
     let installing = control.fresh_runtime_receipt(applying_revision).unwrap();
     let after_apply_decision = Arc::new(Barrier::new(2));
-    callback.test_after_fresh_runtime_apply_decision = Some(Arc::clone(&after_apply_decision));
+    callback.test_hooks.test_after_fresh_runtime_apply_decision =
+        Some(Arc::clone(&after_apply_decision));
     std::thread::scope(|scope| {
         let callback_thread = scope.spawn(|| callback.begin_block());
         after_apply_decision.wait();
@@ -380,9 +381,9 @@ fn failed_enqueue_does_not_leave_a_cancellable_revision_or_block_next_publish() 
         control.cancel_fresh_runtime_publication(1),
         FreshRuntimeCancellationResult::UnknownRevision
     );
-    let queued = callback.publications.pop().unwrap();
+    let queued = callback.custody.publications.pop().unwrap();
     drop(queued);
-    assert_eq!(control.publish(rejected.playback).unwrap(), 1);
+    assert_eq!(control.publish(*rejected.playback).unwrap(), 1);
     callback.begin_block();
     assert_eq!(control.status.applied_revision.load(Acquire), 1);
     control.request_shutdown();
@@ -522,6 +523,7 @@ fn fresh_runtime_fence_rejects_stale_route_generation_independently() {
     let stale = control.capture_fresh_runtime_fence().unwrap();
     let ticket_before = control.status.admitted_ticket.load(Acquire);
     callback
+        .custody
         .active
         .as_mut()
         .and_then(ActivePublication::legacy_mut)
@@ -540,6 +542,7 @@ fn fresh_runtime_fence_rejects_stale_route_generation_independently() {
     assert_eq!(control.status.admitted_ticket.load(Acquire), ticket_before);
     assert_ne!(
         callback
+            .custody
             .active
             .as_ref()
             .and_then(ActivePublication::legacy)
@@ -660,7 +663,7 @@ fn fresh_fence_refuses_stop_between_marker_clear_and_transport_ack() {
     assert!(control.status.playing.load(Acquire));
     control.stop();
     let barrier = Arc::new(Barrier::new(2));
-    callback.test_before_action_outcome_status = Some(Arc::clone(&barrier));
+    callback.test_hooks.test_before_action_outcome_status = Some(Arc::clone(&barrier));
     std::thread::scope(|scope| {
         let worker = scope.spawn(|| callback.begin_block());
         barrier.wait();
@@ -725,7 +728,7 @@ fn command_admitted_after_fresh_fence_validation_applies_to_new_runtime() {
         )
         .unwrap();
     let barrier = std::sync::Arc::new(Barrier::new(2));
-    callback.test_after_fresh_fence_validation = Some(Arc::clone(&barrier));
+    callback.test_hooks.test_after_fresh_fence_validation = Some(Arc::clone(&barrier));
     std::thread::scope(|scope| {
         let callback_thread = scope.spawn(|| callback.begin_block());
         barrier.wait();
