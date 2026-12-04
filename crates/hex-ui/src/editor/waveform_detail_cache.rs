@@ -10,11 +10,10 @@ use super::{EditorMode, EditorView, waveform_source};
 use gpui::Context;
 use hex_session::{
     AudioSourceBinding, CachedWaveform, MAX_WAVEFORM_DETAIL_WINDOW_FRAMES, VerifiedAudioFile,
-    WaveformDetailIdentity,
+    WaveformDetailBinding, WaveformDetailIdentity,
 };
 use std::{
     collections::VecDeque,
-    ffi::OsString,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -43,9 +42,9 @@ impl DetailWindowKey {
         self,
         file: &VerifiedAudioFile,
         cancelled: &AtomicBool,
-    ) -> Result<Arc<CachedWaveform>, OsString> {
+    ) -> Result<Arc<CachedWaveform>, WaveformDetailBinding> {
         file.read_waveform_detail_window(self.start, self.end, || cancelled.load(Ordering::Acquire))
-            .map_err(|_| file.path().as_os_str().to_owned())
+            .map_err(|_| file.waveform_detail_binding())
     }
 }
 
@@ -57,7 +56,7 @@ struct CachedDetailEntry {
 
 struct FailedRead {
     key: DetailWindowKey,
-    path: OsString,
+    binding: WaveformDetailBinding,
     visible: bool,
 }
 
@@ -81,7 +80,7 @@ pub(in crate::editor) struct WaveformDetailCache {
     cached_frames: usize,
     in_flight: Vec<InFlightDetailRequest>,
     waiting_for_slot: bool,
-    // PCM is shared by content, but a failed reopen belongs to the exact path.
+    // PCM is shared by content, but a failed read belongs to the exact verified binding.
     failed: VecDeque<FailedRead>,
 }
 
@@ -143,7 +142,7 @@ impl WaveformDetailCache {
         if let Some(failed) = self
             .failed
             .iter_mut()
-            .find(|f| f.key == key && f.path == file.path().as_os_str())
+            .find(|f| f.key == key && f.binding.matches(file))
         {
             failed.visible = true;
             return true;
@@ -249,7 +248,7 @@ impl WaveformDetailCache {
         generation: u64,
         key: DetailWindowKey,
         cancelled: &Arc<AtomicBool>,
-        result: Result<Arc<CachedWaveform>, OsString>,
+        result: Result<Arc<CachedWaveform>, WaveformDetailBinding>,
     ) -> bool {
         let Some(pos) = self.in_flight.iter().position(|req| {
             req.generation == generation && req.key == key && Arc::ptr_eq(&req.cancelled, cancelled)
@@ -265,7 +264,7 @@ impl WaveformDetailCache {
                 self.insert(key, waveform);
                 true
             }
-            Err(path) => {
+            Err(binding) => {
                 let mut replan = true;
                 if self.failed.len() == MAX_FAILED_KEYS {
                     if let Some(index) = self.failed.iter().position(|failed| !failed.visible) {
@@ -279,7 +278,7 @@ impl WaveformDetailCache {
                 }
                 self.failed.push_back(FailedRead {
                     key,
-                    path,
+                    binding,
                     visible: true,
                 });
                 replan
@@ -855,6 +854,46 @@ mod tests {
                 .plan_requests([(100, 228, &missing), (100, 228, &intact)])
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn reverified_sample_at_the_same_path_retries_a_failed_window() {
+        let dir = crate::test_temp::TestTempDir::new("reverified-waveform-detail");
+        let original = verified_detail_file(&dir, 40_000);
+        std::fs::remove_file(original.path()).unwrap();
+        let mut cache = WaveformDetailCache::default();
+        let [(g, k, f, t)] = cache
+            .plan_requests([(100, 228, &original)])
+            .try_into()
+            .unwrap();
+        assert!(cache.complete(g, k, &t, Err(k.read(&f, &t).unwrap_err())));
+        assert!(
+            cache
+                .plan_requests([(100, 228, &original.clone())])
+                .is_empty()
+        );
+
+        let restored = verified_detail_file(&dir, 40_000);
+        assert_eq!(
+            original.waveform_detail_identity(),
+            restored.waveform_detail_identity()
+        );
+        let [(g, k, f, t)] = cache
+            .plan_requests([(100, 228, &restored)])
+            .try_into()
+            .unwrap();
+        let waveform = k.read(&f, &t).unwrap();
+        assert_eq!(
+            waveform.bounded_samples(100..228, 128).unwrap(),
+            &[[0.; 2]; 128]
+        );
+        assert!(cache.complete(g, k, &t, Ok(waveform)));
+        assert!(
+            cache
+                .lookup_covering(restored.waveform_detail_identity(), 100, 228)
+                .is_some()
+        );
+        assert!(cache.plan_requests([(100, 228, &restored)]).is_empty());
     }
 
     #[test]
