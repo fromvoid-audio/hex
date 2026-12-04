@@ -38,6 +38,8 @@ pub(super) struct Request {
 #[derive(Default)]
 pub(super) struct Node {
     pub(super) listing: Option<DirectoryListing>,
+    /// Sum of native path lengths admitted to this listing.
+    path_bytes: usize,
     pub(super) error: Option<String>,
     pub(super) queued: bool,
     serial: u64,
@@ -299,21 +301,17 @@ impl Tree {
         match result {
             Ok(mut listing) => {
                 self.retire_missing_branches(&request.path, &listing.entries);
-                let used = self
-                    .nodes
-                    .values()
-                    .filter_map(|node| node.listing.as_ref())
-                    .map(|listing| listing.entries.len())
-                    .sum::<usize>();
-                let used_bytes = self
-                    .nodes
-                    .values()
-                    .filter_map(|node| node.listing.as_ref())
-                    .flat_map(|listing| &listing.entries)
-                    .map(|entry| entry.path.as_os_str().as_encoded_bytes().len())
-                    .sum::<usize>();
-                let mut remaining_bytes = MAX_PATH_BYTES.saturating_sub(used_bytes);
-                let mut remaining_rows = MAX_ENTRIES.saturating_sub(used);
+                let (used_rows, used_bytes) =
+                    self.nodes.values().fold((0, 0), |(rows, bytes), node| {
+                        let count = node
+                            .listing
+                            .as_ref()
+                            .map_or(0, |listing| listing.entries.len());
+                        (rows + count, bytes + node.path_bytes)
+                    });
+                let available_bytes = MAX_PATH_BYTES.saturating_sub(used_bytes);
+                let mut remaining_bytes = available_bytes;
+                let mut remaining_rows = MAX_ENTRIES.saturating_sub(used_rows);
                 let before = listing.entries.len();
                 listing.entries.retain(|entry| {
                     let length = entry.path.as_os_str().as_encoded_bytes().len();
@@ -342,6 +340,7 @@ impl Tree {
                     })
                     .map(|entry| entry.path.clone())
                     .collect();
+                node.path_bytes = available_bytes - remaining_bytes;
                 node.listing = Some(listing);
                 self.nodes.insert(request.path, node);
                 for child in reload {
@@ -355,6 +354,7 @@ impl Tree {
                     .retain(|path, _| !path.starts_with(&request.path));
                 self.expanded
                     .retain(|path| *path == request.path || !path.starts_with(&request.path));
+                node.path_bytes = 0;
                 node.listing = None;
                 node.error = Some(error.user_message().into());
                 self.nodes.insert(request.path, node);
@@ -616,6 +616,40 @@ mod tests {
             [folder.as_path(), short.as_path(), exact.as_path()]
         );
         assert!(tree.nodes[&folder].listing.as_ref().unwrap().truncated);
+
+        // A refresh replaces the previous charge; an error releases it entirely.
+        tree.queue(folder.clone());
+        let request = tree.next().unwrap();
+        tree.complete(
+            request,
+            Ok(listing(&folder, vec![entry(&exact, EntryKind::WaveAudio)])),
+        );
+        assert_eq!(
+            tree.nodes[&folder].listing.as_ref().unwrap().entries.len(),
+            1
+        );
+        tree.queue(folder.clone());
+        let request = tree.next().unwrap();
+        tree.complete(
+            request,
+            Err(ScanError::ReadDirectory {
+                path: folder.clone(),
+                source: std::io::ErrorKind::NotFound.into(),
+            }),
+        );
+        let peer = PathBuf::from("/peer");
+        let sample = peer.join("s".repeat(26));
+        assert_eq!(sample.as_os_str().as_encoded_bytes().len(), 32);
+        tree.open(peer.clone(), true);
+        let request = tree.next().unwrap();
+        tree.complete(
+            request,
+            Ok(listing(&peer, vec![entry(&sample, EntryKind::WaveAudio)])),
+        );
+        assert_eq!(
+            tree.nodes[&peer].listing.as_ref().unwrap().entries[0].path,
+            sample
+        );
     }
 
     #[test]
