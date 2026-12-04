@@ -677,9 +677,11 @@ impl SampleCatalog {
                 }
                 extra.remove(entry.path.as_path());
             }
-            entries.extend(extra.into_values().cloned());
+            if !extra.is_empty() {
+                entries.extend(extra.into_values().cloned());
+                sort_entries(&mut entries, true);
+            }
         }
-        sort_entries(&mut entries, true);
         entries
     }
 
