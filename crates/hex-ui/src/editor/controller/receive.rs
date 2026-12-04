@@ -686,6 +686,7 @@ impl EditorView {
             self.device_panel.gesture.reset();
             self.refuse_device_gesture_barriers("device load canceled · project replaced");
             self.interaction.edit_cursor = None;
+            self.interaction.timeline_cursor_hover = None;
             self.interaction.clip_drop_cursor_epoch = None;
             self.interaction.locked_play_start = None;
             self.interaction.locked_play_start_drag = None;

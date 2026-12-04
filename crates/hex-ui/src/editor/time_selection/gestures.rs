@@ -213,6 +213,7 @@ impl EditorView {
             revision,
             moved: anchor.is_some(),
             tail_press: None,
+            locator_strip_press: false,
             main_lane_click_beat,
             pointer_x: x,
             pointer_y: y,
@@ -220,6 +221,142 @@ impl EditorView {
             last_tick: Instant::now(),
         });
         self.selected_clip = None;
+        true
+    }
+
+    pub(in super::super) fn begin_locator_strip_time_selection_gesture(
+        &mut self,
+        x: f32,
+        y: f32,
+        bounds: gpui::Bounds<gpui::Pixels>,
+        free: bool,
+        extend: bool,
+    ) -> bool {
+        self.interaction.suppress_cursor_click = false;
+        if self.mode != EditorMode::Arrangement
+            || self.has_blocking_overlay()
+            || self.clip_name_edit.is_some()
+            || self.sections.naming()
+            || self.track_name.is_editing()
+            || self.locators.naming()
+            || self.locators.is_dragging()
+            || self.persistence.opening_project
+            || self.persistence.close_prompt_open
+            || self.persistence.save_dialog_open
+            || self.persistence.export_dialog_open
+            || self.device_panel.preset_dialog_open
+            || self.interaction.active_clip_drag.is_some()
+            || self.browser.active_audio_drag.is_some()
+            || self.device_panel.active_native_drag.is_some()
+            || self.interaction.active_trim_drag.is_some()
+            || self.interaction.active_fade_drag.is_some()
+            || self.midi_editor.active_trim_drag.is_some()
+            || self.interaction.clip_paint_gesture.is_some()
+            || self.interaction.loop_rail_gesture.is_some()
+            || self.locked_play_start_drag_active()
+            || self.scrub_active()
+            || self.interaction.arrangement_pan.is_some()
+            || self.sections.held()
+            || self.track_resize_active()
+            || self.track_reorder_active()
+            || !x.is_finite()
+            || !y.is_finite()
+        {
+            return false;
+        }
+        let Some(state) = self.state.as_ref() else {
+            return false;
+        };
+        let viewport = self.visible_viewport(state.timeline_frames);
+        let Some(frame) = self.snapped_timeline_frame(x, bounds, viewport, free) else {
+            return false;
+        };
+        let first_track = state.project.tracks().first().map(|track| track.id());
+        let last_track = state.project.tracks().last().map(|track| track.id());
+        let generation = self.project_generation;
+        let revision = state.revision;
+        self.clear_timeline_cursor_hover(None);
+        self.locators.clear_selected();
+        self.duplicate_intent.cancel_chain();
+        if self.automation_view.enabled && !self.interaction.time_selection_key_held {
+            self.place_automation_edit_cursor(frame);
+            return true;
+        }
+        let (Some(first_track), Some(last_track)) = (first_track, last_track) else {
+            self.clear_automation_range();
+            self.retire_section_pointer_context_for_range();
+            self.advance_selection_intent();
+            self.interaction.edit_cursor = Some(EditCursor {
+                track: None,
+                frame,
+                generation,
+                pulse_color: theme::color(theme::PaletteRole::Text),
+                pulse_started: Instant::now(),
+            });
+            self.interaction.edit_cursor_in_selected_clip = None;
+            self.interaction.loop_start_over_clip = None;
+            self.interaction.time_selection = None;
+            self.interaction.time_selection_project_scope = false;
+            self.selected_clip = None;
+            self.selected_track = None;
+            self.arrangement_focus.observe_active_track(None);
+            self.session_grid.focused_return = None;
+            self.device_panel.main_selected = None;
+            self.audio_detail.detail_context = None;
+            self.track_selection = Default::default();
+            self.cancel_midi_note_gesture();
+            return true;
+        };
+        let anchor = self
+            .time_selection_cursor_anchor(extend)
+            .or_else(|| extend.then(|| self.project_point_cursor()).flatten());
+        self.clear_automation_range();
+        self.retire_section_pointer_context_for_range();
+        let selection = TimeSelection {
+            anchor_track: Some(first_track),
+            end_track: Some(last_track),
+            anchor_frame: anchor.map_or(frame, |cursor| cursor.frame),
+            end_frame: frame,
+        };
+        self.advance_selection_intent();
+        self.interaction.time_selection_project_scope = true;
+        self.interaction.edit_cursor = Some(match anchor {
+            Some(mut cursor) => {
+                cursor.track = Some(first_track);
+                cursor
+            }
+            None => EditCursor {
+                track: Some(first_track),
+                frame,
+                generation,
+                pulse_color: theme::color(theme::PaletteRole::Text),
+                pulse_started: Instant::now(),
+            },
+        });
+        self.interaction.edit_cursor_in_selected_clip = None;
+        self.interaction.loop_start_over_clip = None;
+        self.interaction.time_selection = Some(selection);
+        self.interaction.time_selection_gesture = Some(TimeSelectionGesture {
+            selection,
+            generation,
+            revision,
+            moved: anchor.is_some(),
+            tail_press: None,
+            locator_strip_press: true,
+            main_lane_click_beat: None,
+            pointer_x: x,
+            pointer_y: y,
+            free_modifier: free,
+            last_tick: Instant::now(),
+        });
+        self.selected_clip = None;
+        self.selected_track = None;
+        self.arrangement_focus.observe_active_track(None);
+        self.session_grid.focused_return = None;
+        self.device_panel.main_selected = None;
+        self.audio_detail.detail_context = None;
+        self.track_selection = Default::default();
+        self.cancel_midi_note_gesture();
         true
     }
 
@@ -267,6 +404,7 @@ impl EditorView {
             revision: state.revision,
             moved: false,
             tail_press: Some((x, y)),
+            locator_strip_press: false,
             main_lane_click_beat: None,
             pointer_x: x,
             pointer_y: y,
@@ -359,6 +497,7 @@ impl EditorView {
             revision,
             moved: anchor.is_some(),
             tail_press: None,
+            locator_strip_press: false,
             main_lane_click_beat: None,
             pointer_x: x,
             pointer_y: y,

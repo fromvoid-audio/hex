@@ -8,11 +8,13 @@ use crate::theme;
 use hex_project::TrackId;
 use std::time::{Duration, Instant};
 
+mod hover;
 mod locked_play_start;
 mod markers;
 mod placement;
 mod split;
 
+pub(super) use hover::{TimelineCursorHover, TimelineHoverSurface};
 pub(super) use locked_play_start::LockedPlayStartDrag;
 
 const PULSE_PERIOD: Duration = Duration::from_millis(1_200);

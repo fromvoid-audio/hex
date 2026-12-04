@@ -140,6 +140,27 @@ impl EditorView {
                 self.painted_arrangement_timeline()?,
             ));
         }
+        if let Some(gesture) = self
+            .interaction
+            .time_selection_gesture
+            .filter(|g| g.locator_strip_press)
+        {
+            if !y.is_finite()
+                || self.timeline_caches.locator_strip_epoch
+                    != self.timeline_caches.drag_layout_generation
+            {
+                return None;
+            }
+            let lane = self.timeline_caches.locator_strip_bounds.filter(|lane| {
+                lane.left.is_finite()
+                    && lane.width.is_finite()
+                    && lane.width > 0.0
+                    && lane.top.is_finite()
+                    && lane.height.is_finite()
+                    && lane.height > 0.0
+            })?;
+            return Some((gesture.selection.end_track, lane));
+        }
         if !self.interaction.time_selection_project_scope {
             return self
                 .visible_lane_near_y(y)

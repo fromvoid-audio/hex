@@ -24,6 +24,7 @@ fn context() -> ScrubContext {
 fn latest_target_replaces_moves_and_release_survives_an_in_flight_destination() {
     let mut gesture = ScrubGesture {
         context: context(),
+        last_x: 10.0,
         latest: Some(100),
         last_issued: None,
         released: false,
@@ -112,13 +113,14 @@ mod ui {
         editor.update(cx, |view, _| {
             let gesture = view.interaction.scrub.gesture.unwrap();
             assert!(gesture.released);
-            let expected = crate::editor::seek::pointer_to_frame(
-                f32::from(pointer(bounds, 0.8).x),
-                f32::from(bounds.origin.x),
-                f32::from(bounds.size.width),
-                gesture.context.viewport,
-            )
-            .unwrap();
+            let expected = view
+                .snapped_timeline_frame(
+                    f32::from(pointer(bounds, 0.8).x),
+                    bounds,
+                    gesture.context.viewport,
+                    false,
+                )
+                .unwrap();
             assert_eq!(gesture.latest, Some(expected));
             assert!(
                 !view.tick_scrub(),
@@ -186,7 +188,12 @@ mod ui {
             editor.update(cx, |view, _| {
                 let viewport = view.visible_viewport(view.state.as_ref().unwrap().timeline_frames);
                 view.update_scrub_geometry(bounds);
-                assert!(view.begin_scrub(f32::from(pointer(bounds, 0.2).x), viewport, bounds));
+                assert!(view.begin_scrub(
+                    f32::from(pointer(bounds, 0.2).x),
+                    viewport,
+                    bounds,
+                    false,
+                ));
                 match change {
                     0 => {
                         view.viewport = Some(Viewport {
@@ -207,7 +214,7 @@ mod ui {
         editor.update(cx, |view, _| {
             view.update_scrub_geometry(bounds);
             let viewport = view.visible_viewport(view.state.as_ref().unwrap().timeline_frames);
-            assert!(view.begin_scrub(f32::from(pointer(bounds, 0.3).x), viewport, bounds));
+            assert!(view.begin_scrub(f32::from(pointer(bounds, 0.3).x), viewport, bounds, false,));
             let state = view.state.as_ref().unwrap();
             view.state = Some(Arc::new(hex_session::service::ViewState {
                 canonical_audio_source: None,
@@ -275,7 +282,7 @@ mod ui {
         });
         editor.update(cx, |view, _| {
             let viewport = view.visible_viewport(view.state.as_ref().unwrap().timeline_frames);
-            assert!(view.begin_scrub(f32::from(pointer(bounds, 0.5).x), viewport, bounds));
+            assert!(view.begin_scrub(f32::from(pointer(bounds, 0.5).x), viewport, bounds, false,));
             view.stop();
             assert!(view.interaction.scrub.gesture.is_none());
             assert_eq!(
@@ -283,5 +290,84 @@ mod ui {
                 "Stop owns the existing cancellation lifecycle"
             );
         });
+    }
+
+    #[gpui::test]
+    fn ruler_scrub_respects_snapping_and_cmd_inversion_mid_drag(cx: &mut TestAppContext) {
+        use crate::editor::musical_time::SnapGrid;
+        use gpui::ModifiersChangedEvent;
+
+        let (handle, editor) = editor(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        let bounds = ruler(&mut visual);
+        let target = pointer(bounds, 0.313);
+        let (expected_snapped, expected_free) = editor.read_with(&visual, |view, _| {
+            let state = view.state.as_ref().unwrap();
+            let viewport = view.visible_viewport(state.timeline_frames);
+            let snapped = view
+                .snapped_timeline_frame(f32::from(target.x), bounds, viewport, false)
+                .unwrap();
+            let free = view
+                .snapped_timeline_frame(f32::from(target.x), bounds, viewport, true)
+                .unwrap();
+            assert_ne!(snapped, free, "test point must lie off the active grid");
+            (snapped, free)
+        });
+
+        visual.simulate_mouse_down(target, MouseButton::Left, Modifiers::default());
+        editor.read_with(&visual, |view, _| {
+            assert_eq!(
+                view.interaction.scrub.gesture.unwrap().latest,
+                Some(expected_snapped),
+                "plain ruler scrub must snap to grid"
+            );
+        });
+
+        let cmd = Modifiers {
+            platform: true,
+            ..Modifiers::default()
+        };
+        visual.simulate_event(ModifiersChangedEvent {
+            modifiers: cmd,
+            ..Default::default()
+        });
+        editor.read_with(&visual, |view, _| {
+            assert_eq!(
+                view.interaction.scrub.gesture.unwrap().latest,
+                Some(expected_free),
+                "holding Cmd mid-scrub must invert snap immediately"
+            );
+        });
+        visual.simulate_mouse_up(target, MouseButton::Left, cmd);
+        editor.update(&mut visual, |view, _| {
+            assert_eq!(
+                view.interaction.scrub.gesture.unwrap().latest,
+                Some(expected_free)
+            );
+            view.cancel_scrub();
+            view.snap_grid = SnapGrid::Off;
+        });
+
+        // With SnapGrid::Off, plain scrub is free and Cmd-scrub snaps.
+        visual.simulate_mouse_down(target, MouseButton::Left, Modifiers::default());
+        editor.read_with(&visual, |view, _| {
+            assert_eq!(
+                view.interaction.scrub.gesture.unwrap().latest,
+                Some(expected_free)
+            );
+        });
+        visual.simulate_mouse_up(target, MouseButton::Left, Modifiers::default());
+        editor.update(&mut visual, |view, _| {
+            view.cancel_scrub();
+        });
+        visual.simulate_mouse_down(target, MouseButton::Left, cmd);
+        editor.read_with(&visual, |view, _| {
+            let actual = view.interaction.scrub.gesture.unwrap().latest.unwrap();
+            assert_ne!(
+                actual, expected_free,
+                "SnapGrid::Off with Cmd must invert to snapped scrub"
+            );
+        });
+        visual.simulate_mouse_up(target, MouseButton::Left, cmd);
     }
 }

@@ -14,6 +14,7 @@ struct ScrubContext {
 #[derive(Clone, Copy, Debug)]
 struct ScrubGesture {
     context: ScrubContext,
+    last_x: f32,
     latest: Option<u64>,
     last_issued: Option<u64>,
     released: bool,
@@ -107,21 +108,19 @@ impl EditorView {
         x: f32,
         viewport: Viewport,
         bounds: Bounds<Pixels>,
+        free: bool,
     ) -> bool {
         let Some(context) = self.scrub_context(viewport, bounds) else {
             return false;
         };
-        let Some(frame) = super::seek::pointer_to_frame(
-            x,
-            f32::from(bounds.origin.x),
-            f32::from(bounds.size.width),
-            viewport,
-        ) else {
+        let Some(frame) = self.snapped_timeline_frame(x, bounds, viewport, free) else {
             return false;
         };
+        self.clear_timeline_cursor_hover(None);
         self.audio_pub.latency_rebuild = None;
         self.interaction.scrub.gesture = Some(ScrubGesture {
             context,
+            last_x: x,
             latest: Some(frame),
             last_issued: None,
             released: false,
@@ -129,7 +128,7 @@ impl EditorView {
         true
     }
 
-    pub(super) fn update_scrub(&mut self, x: f32, released: bool) -> bool {
+    pub(super) fn update_scrub(&mut self, x: f32, free: bool, released: bool) -> bool {
         if self
             .interaction
             .scrub
@@ -146,19 +145,29 @@ impl EditorView {
         {
             return true;
         }
-        let Some(frame) = super::seek::pointer_to_frame(
-            x,
-            f32::from(gesture.context.bounds.origin.x),
-            f32::from(gesture.context.bounds.size.width),
-            gesture.context.viewport,
-        ) else {
+        let Some(frame) =
+            self.snapped_timeline_frame(x, gesture.context.bounds, gesture.context.viewport, free)
+        else {
             return true;
         };
+        gesture.last_x = x;
         gesture.target(frame, released);
         if !gesture.released || gesture.latest.is_some() {
             self.interaction.scrub.gesture = Some(gesture);
         }
         true
+    }
+
+    pub(super) fn refresh_scrub_modifiers(&mut self, free: bool) -> bool {
+        let Some(gesture) = self.interaction.scrub.gesture else {
+            return false;
+        };
+        if gesture.released {
+            return false;
+        }
+        let previous = gesture.latest;
+        let _ = self.update_scrub(gesture.last_x, free, false);
+        self.interaction.scrub.gesture.map(|updated| updated.latest) != Some(previous)
     }
 
     pub(super) fn lose_scrub_pointer(&mut self) -> bool {

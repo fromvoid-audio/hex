@@ -245,6 +245,7 @@ impl EditorView {
         ) else {
             return false;
         };
+        self.clear_timeline_cursor_hover(None);
         self.interaction.locked_play_start_drag = Some(LockedPlayStartDrag {
             generation: self.project_generation,
             viewport,
@@ -295,6 +296,7 @@ impl EditorView {
             return false;
         }
         let viewport = self.visible_viewport(state.timeline_frames);
+        self.clear_timeline_cursor_hover(None);
         self.interaction.locked_play_start_drag = Some(LockedPlayStartDrag {
             generation: self.project_generation,
             viewport,

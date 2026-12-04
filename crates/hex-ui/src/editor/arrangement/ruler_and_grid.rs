@@ -133,6 +133,7 @@ impl EditorView {
                                 f32::from(event.position.x),
                                 seek_viewport,
                                 bounds,
+                                event.modifiers.platform,
                             ) {
                                 view.focus.focus(window);
                                 cx.notify();
@@ -165,15 +166,36 @@ impl EditorView {
                                 }
                                 return true;
                             }
-                            let changed = if event.pressed_button == Some(MouseButton::Left) {
-                                view.update_scrub(f32::from(event.position.x), false)
-                            } else {
-                                view.lose_scrub_pointer()
-                            };
-                            if changed {
+                            let (handled, notify) =
+                                if event.pressed_button == Some(MouseButton::Left) {
+                                    let changed = view.update_scrub(
+                                        f32::from(event.position.x),
+                                        event.modifiers.platform,
+                                        false,
+                                    );
+                                    (changed, changed)
+                                } else {
+                                    let scrub_lost = view.lose_scrub_pointer();
+                                    let hover_changed = if event.pressed_button.is_none()
+                                        && bounds_or_leading_buffer_contains(bounds, event.position)
+                                    {
+                                        view.update_timeline_cursor_hover(
+                                            crate::editor::edit_cursor::TimelineHoverSurface::Ruler,
+                                            event.position,
+                                            bounds,
+                                            event.modifiers.platform,
+                                        )
+                                    } else {
+                                        view.clear_timeline_cursor_hover(Some(
+                                            crate::editor::edit_cursor::TimelineHoverSurface::Ruler,
+                                        ))
+                                    };
+                                    (scrub_lost, scrub_lost || hover_changed)
+                                };
+                            if notify {
                                 cx.notify();
                             }
-                            changed
+                            handled
                         });
                         if changed {
                             cx.stop_propagation();
@@ -193,7 +215,11 @@ impl EditorView {
                                 }
                                 return true;
                             }
-                            let changed = view.update_scrub(f32::from(event.position.x), true);
+                            let changed = view.update_scrub(
+                                f32::from(event.position.x),
+                                event.modifiers.platform,
+                                true,
+                            );
                             if changed {
                                 cx.notify();
                             }
@@ -246,6 +272,10 @@ impl EditorView {
             .bottom_0()
             .left_0()
             .right_0()])
+            .children(self.timeline_cursor_hover_overlay(
+                crate::editor::edit_cursor::TimelineHoverSurface::Ruler,
+                viewport,
+            ))
             .children(self.edit_cursor_markers(
                 viewport,
                 hex_widgets::TimeMarkerEdge::Top,

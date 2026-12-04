@@ -1170,7 +1170,7 @@ fn loop_review_ruler_scrub_keeps_held_and_released_targets_until_refusal(cx: &mu
         visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
         visual.simulate_mouse_move(end, MouseButton::Left, Modifiers::default());
         editor.update(&mut visual, |view, _| {
-            assert!(view.update_scrub(f32::from(end.x), false));
+            assert!(view.update_scrub(f32::from(end.x), false, false));
             assert!(view.scrub_active(), "actual held ruler owner");
             assert!(!view.tick_scrub(), "seek-ack gate holds the target");
         });

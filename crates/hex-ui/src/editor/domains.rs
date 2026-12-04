@@ -408,6 +408,8 @@ pub(in crate::editor) struct TimelineCacheState {
     pub(in crate::editor) arrangement_bounds_epoch: u64,
     pub(in crate::editor) main_track_lane_bounds: Option<super::drag::LaneBounds>,
     pub(in crate::editor) main_track_lane_epoch: u64,
+    pub(in crate::editor) locator_strip_bounds: Option<super::drag::LaneBounds>,
+    pub(in crate::editor) locator_strip_epoch: u64,
     pub(in crate::editor) drag_layout_generation: u64,
     pub(in crate::editor) arrangement_map_cache:
         RefCell<Option<Rc<super::arrangement_map::MapCache>>>,
@@ -440,6 +442,8 @@ impl TimelineCacheState {
             arrangement_bounds_epoch: 0,
             main_track_lane_bounds: None,
             main_track_lane_epoch: 0,
+            locator_strip_bounds: None,
+            locator_strip_epoch: 0,
             drag_layout_generation: 0,
             arrangement_map_cache: RefCell::new(None),
             focused_arrangement_map_cache: RefCell::new(None),
@@ -487,6 +491,7 @@ pub(in crate::editor) struct ArrangementInteractionState {
     pub(in crate::editor) hovered_fade_handle: Option<super::fade_handles::Hover>,
     pub(in crate::editor) pointer_down: Option<super::drag::PointerDown>,
     pub(in crate::editor) edit_cursor: Option<super::edit_cursor::EditCursor>,
+    pub(in crate::editor) timeline_cursor_hover: Option<super::edit_cursor::TimelineCursorHover>,
     /// Transient Arrangement play-start lock; never seeks the active transport.
     pub(in crate::editor) locked_play_start: Option<super::edit_cursor::EditCursor>,
     pub(in crate::editor) locked_play_start_drag: Option<super::edit_cursor::LockedPlayStartDrag>,
@@ -551,6 +556,7 @@ impl Default for ArrangementInteractionState {
             hovered_fade_handle: None,
             pointer_down: None,
             edit_cursor: None,
+            timeline_cursor_hover: None,
             locked_play_start: None,
             locked_play_start_drag: None,
             bottom_play_start_marker_bounds: Default::default(),

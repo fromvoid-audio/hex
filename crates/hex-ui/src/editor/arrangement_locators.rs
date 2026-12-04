@@ -107,6 +107,14 @@ impl Locators {
         self.drag.take().is_some()
     }
 
+    pub(super) fn is_dragging(&self) -> bool {
+        self.drag.is_some()
+    }
+
+    pub(super) fn clear_selected(&mut self) {
+        self.selected = None;
+    }
+
     pub(super) fn naming(&self) -> bool {
         self.name.is_some()
     }
