@@ -16,13 +16,63 @@ fn push_reply_until_shutdown(
     true
 }
 
+#[inline]
+fn pop_local_or_steal(
+    shared: &WorkerShared,
+    worker_index: usize,
+    worker_count: usize,
+    wave_epoch: u64,
+) -> Option<(usize, Box<WaveTaskSlot>)> {
+    if shared.abort_wave_epoch.load(Acquire) >= wave_epoch || shared.shutdown.load(Acquire) {
+        return None;
+    }
+    // Prefer core-local LPT-pinned queue first to keep DSP state warm in L1/L2 cache.
+    if let Some(local) = shared.worker_queues.get(worker_index)
+        && let Some(task) = local.ready.pop()
+    {
+        return Some(task);
+    }
+    let total_queues = worker_count.min(shared.worker_queues.len());
+    for offset in 1..total_queues {
+        if shared.abort_wave_epoch.load(Acquire) >= wave_epoch || shared.shutdown.load(Acquire) {
+            return None;
+        }
+        let victim = (worker_index + offset) % total_queues;
+        if let Some(task) = shared.worker_queues[victim].ready.pop() {
+            return Some(task);
+        }
+    }
+    None
+}
+
+#[inline]
+fn run_slot(task: &mut WaveTaskSlot, clock: &WaveClockSpec, sample_timing: bool) -> u32 {
+    if sample_timing {
+        let t0 = Instant::now();
+        match clock {
+            WaveClockSpec::Uniform(uniform) => task.run_uniform(uniform),
+            WaveClockSpec::General(window) => task.run(window),
+        }
+        t0.elapsed().as_nanos().min(u128::from(u32::MAX)) as u32
+    } else {
+        match clock {
+            WaveClockSpec::Uniform(uniform) => task.run_uniform(uniform),
+            WaveClockSpec::General(window) => task.run(window),
+        }
+        0
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(super) fn worker_loop(
     shared: Arc<WorkerShared>,
+    worker_index: usize,
     parked: Arc<AtomicBool>,
     wakeup: Arc<WorkerWakeup>,
     worker_exited: Arc<AtomicBool>,
     mut rx: Consumer<WorkerRequest>,
     mut tx: Producer<WorkerReply>,
+    mut done_tx: Producer<(usize, Box<WaveTaskSlot>, u32)>,
     sample_rate: u32,
 ) {
     let mut exit_guard = ExitFlagGuard {
@@ -30,23 +80,33 @@ pub(super) fn worker_loop(
         worker_flag: &worker_exited,
         clean: false,
     };
+    wakeup.register_current_thread();
     let mut deadline = WorkerDeadline::for_current_thread(sample_rate);
     deadline.enter();
     let mut last_active = Instant::now();
+    let mut idle_spins = 0_u32;
     let mut observed_epoch = shared.wave_epoch.load(Acquire);
 
     'outer: loop {
         let mut progressed = false;
-        while let Ok(WorkerRequest::BeginWave(clock)) = rx.pop() {
+        while let Ok(WorkerRequest::BeginWave {
+            wave_epoch,
+            clock,
+            sample_timing,
+            worker_count,
+        }) = rx.pop()
+        {
             progressed = true;
-            // Steal tasks lock-free until the wave's ready queue drains,
-            // without running `thread_policy_set` on the synchronous BeginWave path.
-            while let Some((slot_index, mut task)) = shared.ready_queue.pop() {
-                task.run(&clock);
+            // Process LPT-pinned core-local tasks first, then steal any remaining
+            // sibling tasks until the wave drains or an abort is signaled.
+            while let Some((slot_index, mut task)) =
+                pop_local_or_steal(&shared, worker_index, worker_count, wave_epoch)
+            {
+                let ns = run_slot(&mut task, &clock, sample_timing);
                 #[cfg(test)]
                 shared.worker_tasks_executed.fetch_add(1, Relaxed);
-                let mut pending = (slot_index, task);
-                while let Err(returned) = shared.done_queue.push(pending) {
+                let mut pending = (slot_index, task, ns);
+                while let Err(rtrb::PushError::Full(returned)) = done_tx.push(pending) {
                     if shared.shutdown.load(Acquire) {
                         break 'outer;
                     }
@@ -54,10 +114,17 @@ pub(super) fn worker_loop(
                     std::hint::spin_loop();
                 }
             }
-            if !push_reply_until_shutdown(&mut tx, &shared, WorkerReply::WaveDone(clock)) {
+            let reply_clock = match clock {
+                WaveClockSpec::Uniform(_) => None,
+                WaveClockSpec::General(window) => Some(window),
+            };
+            if !push_reply_until_shutdown(
+                &mut tx,
+                &shared,
+                WorkerReply::WaveDone { clock: reply_clock },
+            ) {
                 break 'outer;
             }
-            last_active = Instant::now();
             // Re-enter Mach RT scheduling off the callback critical path (after
             // releasing the callback via `WaveDone`) so the next wave starts hot.
             if !deadline.is_active() && !shared.shutdown.load(Acquire) {
@@ -66,7 +133,7 @@ pub(super) fn worker_loop(
         }
 
         if progressed {
-            last_active = Instant::now();
+            idle_spins = 0;
             observed_epoch = shared.wave_epoch.load(Acquire);
             continue;
         }
@@ -78,9 +145,26 @@ pub(super) fn worker_loop(
         let current_epoch = shared.wave_epoch.load(Acquire);
         if current_epoch != observed_epoch {
             observed_epoch = current_epoch;
+            idle_spins = 0;
             continue;
         }
 
+        // Batch monotonic clock reads so hot back-to-back waves avoid per-spin
+        // `clock_gettime` overhead while still parking promptly after `HOT_SPIN_WINDOW`.
+        idle_spins = idle_spins.saturating_add(1);
+        if idle_spins < SPIN_BEFORE_CLOCK_CHECK {
+            std::hint::spin_loop();
+            continue;
+        }
+        if idle_spins == SPIN_BEFORE_CLOCK_CHECK {
+            last_active = Instant::now();
+            std::hint::spin_loop();
+            continue;
+        }
+        if (idle_spins & SPIN_CLOCK_CHECK_MASK) != 0 {
+            std::hint::spin_loop();
+            continue;
+        }
         let idle_for = last_active.elapsed();
         if idle_for < HOT_SPIN_WINDOW {
             std::hint::spin_loop();
@@ -94,6 +178,7 @@ pub(super) fn worker_loop(
         if recheck_epoch != observed_epoch || shared.shutdown.load(SeqCst) {
             parked.store(false, Release);
             observed_epoch = recheck_epoch;
+            idle_spins = 0;
             continue;
         }
 
@@ -115,6 +200,7 @@ pub(super) fn worker_loop(
             wakeup.wait();
             parked.store(false, Release);
         }
+        idle_spins = 0;
     }
 
     parked.store(false, Release);

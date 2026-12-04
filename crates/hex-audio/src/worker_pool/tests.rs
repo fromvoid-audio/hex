@@ -257,9 +257,12 @@ fn saturated_queue_runs_tasks_inline_without_skipping_or_wedging_clock() {
     // while worker 1 remains live and healthy.
     let (mut saturated_tx, _parked_rx) = RingBuffer::new(1);
     saturated_tx
-        .push(WorkerRequest::BeginWave(Arc::new(
-            WaveClockWindow::default(),
-        )))
+        .push(WorkerRequest::BeginWave {
+            wave_epoch: 0,
+            clock: WaveClockSpec::General(Arc::new(WaveClockWindow::default())),
+            sample_timing: false,
+            worker_count: 2,
+        })
         .unwrap();
     let (_unused_rep_tx, empty_rep_rx) = RingBuffer::new(4);
     let original_handle = pool.workers[0].handle.take();
@@ -358,9 +361,9 @@ fn worker_exited_reclaim_preserves_owner_index_without_overwriting_track_zero() 
 #[test]
 fn worker_shutdown_breaks_out_of_full_reply_queue_cleanly() {
     let shared = Arc::new(WorkerShared {
-        ready_queue: ArrayQueue::new(MAX_WAVE_TASKS),
-        done_queue: ArrayQueue::new(MAX_WAVE_TASKS),
+        worker_queues: vec![WorkerQueue::new()].into_boxed_slice(),
         wave_epoch: AtomicU64::new(0),
+        abort_wave_epoch: AtomicU64::new(0),
         shutdown: AtomicBool::new(false),
         worker_exited: AtomicBool::new(false),
         worker_tasks_executed: AtomicU64::new(0),
@@ -369,10 +372,13 @@ fn worker_shutdown_breaks_out_of_full_reply_queue_cleanly() {
     let wakeup = Arc::new(WorkerWakeup::new().unwrap());
     let exited = Arc::new(AtomicBool::new(false));
     let (mut req_tx, req_rx) = RingBuffer::new(4);
+    let (done_tx, _done_rx) = RingBuffer::new(MAX_WAVE_TASKS);
     // Capacity 1 reply queue, pre-filled and never drained so WaveDone spins in push_reply_until_shutdown.
     let (mut rep_tx, _rep_rx) = RingBuffer::new(1);
     rep_tx
-        .push(WorkerReply::WaveDone(Arc::new(WaveClockWindow::default())))
+        .push(WorkerReply::WaveDone {
+            clock: Some(Arc::new(WaveClockWindow::default())),
+        })
         .unwrap();
 
     let worker_shared = Arc::clone(&shared);
@@ -384,24 +390,33 @@ fn worker_shutdown_breaks_out_of_full_reply_queue_cleanly() {
         .spawn(move || {
             worker_loop(
                 worker_shared,
+                0,
                 worker_parked,
                 worker_wakeup,
                 worker_exited,
                 req_rx,
                 rep_tx,
+                done_tx,
                 48_000,
             )
         })
         .unwrap();
 
     let clock = Arc::new(WaveClockWindow::default());
-    shared
-        .ready_queue
+    shared.worker_queues[0]
+        .ready
         .push((0, Box::new(WaveTaskSlot::new_idle())))
         .ok()
         .unwrap();
-    req_tx.push(WorkerRequest::BeginWave(clock)).unwrap();
-    shared.wave_epoch.fetch_add(1, SeqCst);
+    req_tx
+        .push(WorkerRequest::BeginWave {
+            wave_epoch: 1,
+            clock: WaveClockSpec::General(clock),
+            sample_timing: false,
+            worker_count: 1,
+        })
+        .unwrap();
+    shared.wave_epoch.store(1, SeqCst);
     wakeup.signal();
 
     // Give worker a moment to finish the task and enter WaveDone spin-push.
@@ -615,6 +630,206 @@ fn stalled_worker_recovers_within_bounded_budget_and_falls_back_inline() {
     // Restore handle before drop so the background thread joins cleanly.
     pool.workers[0].handle = original_handle;
     drop(pool);
+}
+
+#[test]
+fn transient_stall_budget_expiration_preserves_live_chain_and_unwedged_clock() {
+    let mut pool = AudioWorkerPool::new(2, 48_000).unwrap();
+    // Force a tiny stall budget so a heavy live worker task reliably exceeds it
+    // while holding a live `Box<WaveTaskSlot>` and a shared `Arc<WaveClockWindow>`.
+    pool.stall_budget = Duration::from_nanos(1);
+
+    let build_heavy_chain = |owner_id: u64| -> NativeRuntimeChain {
+        use hex_lattice::{
+            DeviceMeter, NativeDeviceDefinition, PreparedProcessorInstance, ProcessorChainOwner,
+            StereoMatrix,
+        };
+        use hex_lattice_contract::DeviceTypeId;
+        let mut instances = Vec::new();
+        let ctx = hex_lattice::DevicePreparationContext {
+            sample_rate: 48_000,
+            tuning: &hex_lattice::TuningTable::default(),
+            resources: &hex_lattice::EMPTY_DEVICE_RESOURCES,
+        };
+        for stage in 0..8u64 {
+            let state = hex_devices::saturator::SATURATOR_DEFINITION
+                .default_state()
+                .unwrap();
+            let prepared = hex_devices::saturator::SATURATOR_DEFINITION
+                .prepare_processor(&state, &ctx)
+                .unwrap()
+                .unwrap();
+            instances.push(PreparedProcessorInstance {
+                meter: Arc::new(DeviceMeter::default()),
+                owner: ProcessorChainOwner::Track(owner_id),
+                device_id: owner_id * 100 + stage,
+                device_type: DeviceTypeId::from_static("hex.saturator"),
+                matrix: StereoMatrix::identity(),
+                bypassed: false,
+                sample_rate: 48_000,
+                configuration: Some(Arc::new(state)),
+                definition: Some(Arc::from(prepared)),
+            });
+        }
+        NativeRuntimeChain::new(instances).unwrap()
+    };
+
+    let input = [[0.25_f32, -0.35_f32]; 256];
+    let mut serial = SerialWaveExecutor::default();
+
+    // Run two consecutive waves with a non-uniform clock (triggers `WaveClockSpec::General`)
+    // so both live chain retention and `prepare_clock()` availability on subsequent
+    // blocks are exercised end-to-end.
+    for wave in 0..2usize {
+        let clock_s = serial.prepare_clock().expect("serial clock available");
+        clock_s.history_len = 0;
+        clock_s.incoming_len = 256;
+        // Tempo change across frames disables `uniform_clock()`, forcing `Arc<WaveClockWindow>` sharing.
+        clock_s.incoming[0].present = true;
+        clock_s.incoming[0].tempo_micro_bpm = Some(120_000_000);
+        clock_s.incoming[1].present = true;
+        clock_s.incoming[1].tempo_micro_bpm = Some(130_000_000);
+
+        let clock_p = pool
+            .prepare_clock()
+            .expect("prepare_clock must never wedge after transient stall");
+        clock_p.history_len = 0;
+        clock_p.incoming_len = 256;
+        clock_p.incoming[0].present = true;
+        clock_p.incoming[0].tempo_micro_bpm = Some(120_000_000);
+        clock_p.incoming[1].present = true;
+        clock_p.incoming[1].tempo_micro_bpm = Some(130_000_000);
+        assert!(
+            clock_p.uniform_clock().is_none(),
+            "test fixture must force General Arc<WaveClockWindow> sharing"
+        );
+
+        let mut serial_slots = Vec::new();
+        let mut pool_slots = Vec::new();
+        for owner_index in 0..6usize {
+            let chain_s = build_heavy_chain(owner_index as u64 + 1);
+            let chain_p = build_heavy_chain(owner_index as u64 + 1);
+            let stages = chain_s.len();
+            serial_slots.push(
+                serial
+                    .push_task(owner_index, chain_s, &input, 0, 0, stages, false, &[])
+                    .ok()
+                    .unwrap(),
+            );
+            pool_slots.push(
+                pool.push_task(owner_index, chain_p, &input, 0, 0, stages, false, &[])
+                    .ok()
+                    .unwrap(),
+            );
+        }
+
+        serial.execute_staged();
+        pool.execute_staged();
+
+        for (expected_owner, (s_slot, p_slot)) in
+            serial_slots.into_iter().zip(pool_slots).enumerate()
+        {
+            let mut out_s = [[0.0_f32; 2]; 256];
+            let mut out_p = [[0.0_f32; 2]; 256];
+            let (owner_s, chain_s, err_s) = serial.reclaim_task(s_slot, &mut out_s);
+            let (owner_p, chain_p, err_p) = pool.reclaim_task(p_slot, &mut out_p);
+            assert_eq!(owner_s, expected_owner);
+            assert_eq!(owner_p, expected_owner);
+            assert!(err_s.is_none());
+            assert!(
+                err_p.is_none(),
+                "wave {wave} track {expected_owner} must not fail on transient stall"
+            );
+            assert_eq!(
+                chain_p.len(),
+                chain_s.len(),
+                "wave {wave} track {expected_owner} must retain live NativeRuntimeChain"
+            );
+            for (e, a) in out_s.iter().zip(out_p.iter()) {
+                assert_eq!(
+                    [e[0].to_bits(), e[1].to_bits()],
+                    [a[0].to_bits(), a[1].to_bits()],
+                    "wave {wave} track {expected_owner} output must match serial bit-for-bit"
+                );
+            }
+        }
+        serial.finish_wave();
+        pool.finish_wave();
+    }
+}
+
+#[test]
+fn portable_lock_free_wakeup_signals_and_times_out_without_mutex() {
+    let wakeup = Arc::new(sync::PortableWakeup::new());
+    wakeup.register_current_thread();
+
+    // Timeout with zero tokens returns false promptly.
+    let t0 = Instant::now();
+    assert!(!wakeup.wait_timeout(Duration::from_millis(2)));
+    assert!(t0.elapsed() < Duration::from_millis(100));
+
+    // Pre-signaled token is consumed immediately without blocking.
+    wakeup.signal();
+    assert!(wakeup.wait_timeout(Duration::from_millis(2)));
+
+    // Cross-thread signal unparks a waiting worker cleanly.
+    let worker_wakeup = Arc::new(sync::PortableWakeup::new());
+    let ready = Arc::new(AtomicBool::new(false));
+    let w_copy = Arc::clone(&worker_wakeup);
+    let r_copy = Arc::clone(&ready);
+    let handle = thread::spawn(move || {
+        w_copy.register_current_thread();
+        r_copy.store(true, Release);
+        w_copy.wait();
+        42_u32
+    });
+    while !ready.load(Acquire) {
+        thread::yield_now();
+    }
+    thread::sleep(Duration::from_millis(2));
+    worker_wakeup.signal();
+    assert_eq!(handle.join().unwrap(), 42);
+}
+
+#[test]
+fn lpt_affinity_caches_steady_state_plan_and_matches_serial() {
+    let revision = dense_revision(16, true);
+    let mut serial_runtime = SessionPlayback::new(Arc::clone(&revision)).unwrap();
+    let mut parallel_runtime = SessionPlayback::new(revision).unwrap();
+    serial_runtime.apply(SessionPlaybackCommand::Play).unwrap();
+    parallel_runtime
+        .apply(SessionPlaybackCommand::Play)
+        .unwrap();
+
+    let mut serial_exec = SerialWaveExecutor::default();
+    let mut pool = AudioWorkerPool::new(3, 48_000).unwrap();
+
+    // Run past the 40-wave fast EWMA warmup so the steady-state LPT plan stabilizes and caches.
+    for block in 0..46 {
+        let mut expected = [[0.0_f32; 2]; 256];
+        let mut actual = [[0.0_f32; 2]; 256];
+        serial_runtime
+            .render_with_wave_executor(&mut expected, &mut serial_exec)
+            .unwrap();
+        parallel_runtime
+            .render_with_wave_executor(&mut actual, &mut pool)
+            .unwrap();
+        for (frame_idx, (e, a)) in expected.iter().zip(actual.iter()).enumerate() {
+            assert_eq!(
+                [e[0].to_bits(), e[1].to_bits()],
+                [a[0].to_bits(), a[1].to_bits()],
+                "LPT mismatch at block {block} frame {frame_idx}"
+            );
+        }
+    }
+    assert!(
+        pool.owner_ewma_ns.iter().any(|&ns| ns > 0),
+        "EWMA sampling must populate per-track durations"
+    );
+    assert!(
+        !pool.lpt_plan_dirty && pool.lpt_cached_total >= 16,
+        "steady-state LPT partition must be cached after warmup"
+    );
 }
 
 struct TempStreamWav {
@@ -942,4 +1157,194 @@ fn streamed_multi_track_worker_pool_allocates_zero_bytes() {
         "streamed parallel wave callback rendering must perform zero heap allocations/deallocations"
     );
     control.reclaim();
+}
+
+#[test]
+#[ignore = "manual --release benchmark for 48-track worker pool before/after comparison"]
+fn benchmark_48_track_wave_pool_release() {
+    const RATE: u32 = 48_000;
+    const BLOCK_FRAMES: usize = 256;
+    const WARMUP_BLOCKS: usize = 60;
+    const MEASURED_BLOCKS: usize = 300;
+    const TOTAL_FRAMES: usize = (WARMUP_BLOCKS + MEASURED_BLOCKS + 16) * BLOCK_FRAMES;
+
+    let build_bench_revision = |heterogeneous: bool| -> Arc<PreparedRevision> {
+        let mut editor = Editor::new(Project::new(RATE).unwrap(), 128).unwrap();
+        let mut media = BTreeMap::new();
+        let mut tracks = Vec::with_capacity(48);
+        for i in 0..48usize {
+            let Created::Imported { track, asset, .. } = editor
+                .execute(Command::ImportPreparedAudioTrack {
+                    name: format!("bench-track-{i}"),
+                    path: format!("memory/bench-track-{i}.wav").into(),
+                    source_sample_rate: RATE,
+                    source_frames: TOTAL_FRAMES as u64,
+                    playback_frames: TOTAL_FRAMES as u64,
+                    conversion_version: hex_project::IDENTITY_CONVERSION,
+                })
+                .unwrap()
+            else {
+                panic!("expected imported track");
+            };
+            let frames: Vec<Frame> = (0..TOTAL_FRAMES)
+                .map(|n| {
+                    let phase = n as f32 * (0.011 + i as f32 * 0.0017);
+                    [phase.sin() * 0.06, (phase * 1.07).cos() * 0.06]
+                })
+                .collect();
+            media.insert(asset, Audio::new(RATE, frames).unwrap());
+            let mut states = vec![
+                hex_devices::eq8::EQ8_DEFINITION.default_state().unwrap(),
+                hex_devices::filter::DEFINITION.default_state().unwrap(),
+                hex_devices::compressor::COMPRESSOR_DEFINITION
+                    .default_state()
+                    .unwrap(),
+            ];
+            if heterogeneous && i < 6 {
+                for _ in 0..3 {
+                    states.push(
+                        hex_devices::saturator::SATURATOR_DEFINITION
+                            .default_state()
+                            .unwrap(),
+                    );
+                }
+            }
+            for state in states {
+                editor
+                    .execute(Command::InsertDevice {
+                        track,
+                        before: None,
+                        state,
+                    })
+                    .unwrap();
+            }
+            tracks.push(track);
+        }
+        let Created::Track(group_a) = editor
+            .execute(Command::GroupTracks {
+                tracks: TrackSelectionIds::new(&tracks[0..8]).unwrap(),
+                name: "group-a".into(),
+            })
+            .unwrap()
+        else {
+            panic!("expected group a");
+        };
+        let Created::Track(group_b) = editor
+            .execute(Command::GroupTracks {
+                tracks: TrackSelectionIds::new(&tracks[8..16]).unwrap(),
+                name: "group-b".into(),
+            })
+            .unwrap()
+        else {
+            panic!("expected group b");
+        };
+        for group in [group_a, group_b] {
+            editor
+                .execute(Command::InsertDevice {
+                    track: group,
+                    before: None,
+                    state: hex_devices::compressor::COMPRESSOR_DEFINITION
+                        .default_state()
+                        .unwrap(),
+                })
+                .unwrap();
+        }
+        for r in 0..2 {
+            let Created::ReturnTrack(ret) = editor
+                .execute(Command::AddReturnTrack {
+                    name: format!("ret-{r}"),
+                })
+                .unwrap()
+            else {
+                panic!("expected return");
+            };
+            editor
+                .execute(Command::InsertReturnDevice {
+                    return_track: ret,
+                    before: None,
+                    state: hex_devices::reverb::REVERB_DEFINITION
+                        .default_state()
+                        .unwrap(),
+                })
+                .unwrap();
+            for group in [group_a, group_b] {
+                editor
+                    .execute(Command::SetReturnSend {
+                        track: group,
+                        return_track: ret,
+                        gain: 0.25,
+                    })
+                    .unwrap();
+            }
+        }
+        Arc::new(
+            PreparedRevision::prepare(editor.project(), &media, Arc::new(SineTable::new()), None)
+                .unwrap(),
+        )
+    };
+
+    for (label, heterogeneous) in [
+        ("homogeneous_48_tracks_2_groups_2_returns", false),
+        ("heterogeneous_48_tracks_6_heavy_2_groups_2_returns", true),
+    ] {
+        let revision = build_bench_revision(heterogeneous);
+
+        let mut serial_rt = SessionPlayback::new(Arc::clone(&revision)).unwrap();
+        serial_rt.apply(SessionPlaybackCommand::Play).unwrap();
+        let mut serial_exec = SerialWaveExecutor::default();
+        let mut out = [[0.0_f32; 2]; BLOCK_FRAMES];
+        for _ in 0..WARMUP_BLOCKS {
+            serial_rt
+                .render_with_wave_executor(&mut out, &mut serial_exec)
+                .unwrap();
+        }
+        let mut serial_ns = Vec::with_capacity(MEASURED_BLOCKS);
+        for _ in 0..MEASURED_BLOCKS {
+            let t0 = Instant::now();
+            serial_rt
+                .render_with_wave_executor(&mut out, &mut serial_exec)
+                .unwrap();
+            serial_ns.push(t0.elapsed().as_nanos() as u64);
+        }
+        assert!(out.iter().flatten().any(|s| s.abs() > 1e-6));
+
+        serial_ns.sort_unstable();
+        let serial_med = serial_ns[MEASURED_BLOCKS / 2] as f64 / 1000.0;
+        let serial_mean = serial_ns.iter().sum::<u64>() as f64 / (MEASURED_BLOCKS as f64 * 1000.0);
+        let serial_p99 = serial_ns[(MEASURED_BLOCKS * 99) / 100] as f64 / 1000.0;
+        println!(
+            "[{label}] rate={RATE}Hz frames={BLOCK_FRAMES} warmup={WARMUP_BLOCKS} measured={MEASURED_BLOCKS}\n  \
+             serial      : median={serial_med:.1}us mean={serial_mean:.1}us p99={serial_p99:.1}us"
+        );
+
+        for worker_count in [3usize, 4, 7] {
+            let mut parallel_rt = SessionPlayback::new(Arc::clone(&revision)).unwrap();
+            parallel_rt.apply(SessionPlaybackCommand::Play).unwrap();
+            let mut pool = AudioWorkerPool::new(worker_count, RATE).unwrap();
+            for _ in 0..WARMUP_BLOCKS {
+                parallel_rt
+                    .render_with_wave_executor(&mut out, &mut pool)
+                    .unwrap();
+            }
+            let mut parallel_ns = Vec::with_capacity(MEASURED_BLOCKS);
+            for _ in 0..MEASURED_BLOCKS {
+                let t0 = Instant::now();
+                parallel_rt
+                    .render_with_wave_executor(&mut out, &mut pool)
+                    .unwrap();
+                parallel_ns.push(t0.elapsed().as_nanos() as u64);
+            }
+            assert!(out.iter().flatten().any(|s| s.abs() > 1e-6));
+
+            parallel_ns.sort_unstable();
+            let par_med = parallel_ns[MEASURED_BLOCKS / 2] as f64 / 1000.0;
+            let par_mean =
+                parallel_ns.iter().sum::<u64>() as f64 / (MEASURED_BLOCKS as f64 * 1000.0);
+            let par_p99 = parallel_ns[(MEASURED_BLOCKS * 99) / 100] as f64 / 1000.0;
+            println!(
+                "  parallel({worker_count}w): median={par_med:.1}us mean={par_mean:.1}us p99={par_p99:.1}us speedup={:.2}x",
+                serial_med / par_med
+            );
+        }
+    }
 }

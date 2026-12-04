@@ -1,12 +1,102 @@
-//! Per-worker SPSC wave-framing channels, OS semaphore wakeups, and Mach RT deadline guards.
+//! Per-worker SPSC wave-framing channels, lock-free wakeups, cache-line-aligned
+//! queues, and Mach RT deadline guards.
 use super::*;
+use std::sync::OnceLock;
+
+/// Clock specification passed from callback to worker in `WorkerRequest`.
+///
+/// `Uniform` carries `WaveUniformClock` inline rather than boxing it so
+/// audio-callback wave dispatch performs zero heap allocations.
+#[allow(clippy::large_enum_variant)]
+pub(super) enum WaveClockSpec {
+    /// Constant-tempo contiguous frame window — zero `Arc::clone`/`Arc::drop` traffic.
+    Uniform(WaveUniformClock),
+    /// General per-frame clock snapshot (tempo ramps or discontinuities).
+    General(Arc<WaveClockWindow>),
+}
 
 pub(super) enum WorkerRequest {
-    BeginWave(Arc<WaveClockWindow>),
+    BeginWave {
+        wave_epoch: u64,
+        clock: WaveClockSpec,
+        sample_timing: bool,
+        worker_count: usize,
+    },
 }
 
 pub(super) enum WorkerReply {
-    WaveDone(Arc<WaveClockWindow>),
+    WaveDone {
+        /// Returns the borrowed `Arc<WaveClockWindow>` when the wave used
+        /// `WaveClockSpec::General`, or `None` on uniform waves (8 bytes total).
+        clock: Option<Arc<WaveClockWindow>>,
+    },
+}
+
+/// Lock-free portable counting wakeup backed by `AtomicU64` + `thread::Thread::unpark`.
+///
+/// Acquires zero `Mutex` locks and performs zero heap allocations on `signal()`.
+/// Compiled on all platforms so unit tests exercise it even on macOS.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+pub(super) struct PortableWakeup {
+    tokens: AtomicU64,
+    waiter: OnceLock<thread::Thread>,
+}
+
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+impl PortableWakeup {
+    pub(super) fn new() -> Self {
+        Self {
+            tokens: AtomicU64::new(0),
+            waiter: OnceLock::new(),
+        }
+    }
+
+    pub(super) fn register_current_thread(&self) {
+        let _ = self.waiter.set(thread::current());
+    }
+
+    #[inline]
+    fn try_acquire(&self) -> bool {
+        self.tokens
+            .fetch_update(Acquire, Relaxed, |v| v.checked_sub(1))
+            .is_ok()
+    }
+
+    #[inline]
+    pub(super) fn signal(&self) {
+        self.tokens.fetch_add(1, Release);
+        if let Some(thread) = self.waiter.get() {
+            thread.unpark();
+        }
+    }
+
+    pub(super) fn wait(&self) {
+        let _ = self.waiter.get_or_init(thread::current);
+        loop {
+            if self.try_acquire() {
+                return;
+            }
+            thread::park();
+        }
+    }
+
+    pub(super) fn wait_timeout(&self, timeout: Duration) -> bool {
+        let _ = self.waiter.get_or_init(thread::current);
+        if self.try_acquire() {
+            return true;
+        }
+        let deadline = Instant::now() + timeout;
+        loop {
+            let now = Instant::now();
+            if now >= deadline {
+                return self.try_acquire();
+            }
+            thread::park_timeout(deadline.saturating_duration_since(now));
+            if self.try_acquire() {
+                return true;
+            }
+        }
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -21,6 +111,9 @@ impl WorkerWakeup {
             .map_err(|_| Invalid("could not create CoreAudio worker semaphore"))?;
         Ok(Self { sem })
     }
+
+    #[inline]
+    pub(super) fn register_current_thread(&self) {}
 
     #[inline]
     pub(super) fn signal(&self) {
@@ -40,69 +133,68 @@ impl WorkerWakeup {
 
 #[cfg(not(target_os = "macos"))]
 pub(super) struct WorkerWakeup {
-    state: std::sync::Mutex<u64>,
-    cvar: std::sync::Condvar,
+    inner: PortableWakeup,
 }
 
 #[cfg(not(target_os = "macos"))]
 impl WorkerWakeup {
     pub(super) fn new() -> Result<Self, Invalid> {
         Ok(Self {
-            state: std::sync::Mutex::new(0),
-            cvar: std::sync::Condvar::new(),
+            inner: PortableWakeup::new(),
         })
     }
 
     #[inline]
+    pub(super) fn register_current_thread(&self) {
+        self.inner.register_current_thread();
+    }
+
+    #[inline]
     pub(super) fn signal(&self) {
-        if let Ok(mut tokens) = self.state.lock() {
-            *tokens = tokens.saturating_add(1);
-            self.cvar.notify_one();
-        }
+        self.inner.signal();
     }
 
+    #[inline]
     pub(super) fn wait(&self) {
-        if let Ok(mut tokens) = self.state.lock() {
-            while *tokens == 0 {
-                match self.cvar.wait(tokens) {
-                    Ok(guard) => tokens = guard,
-                    Err(_) => return,
-                }
-            }
-            *tokens -= 1;
-        }
+        self.inner.wait();
     }
 
+    #[inline]
     pub(super) fn wait_timeout(&self, timeout: Duration) -> bool {
-        if let Ok(mut tokens) = self.state.lock() {
-            if *tokens > 0 {
-                *tokens -= 1;
-                return true;
-            }
-            if let Ok((mut guard, _)) = self.cvar.wait_timeout(tokens, timeout) {
-                if *guard > 0 {
-                    *guard -= 1;
-                    return true;
-                }
-            }
+        self.inner.wait_timeout(timeout)
+    }
+}
+
+/// Cache-line-aligned per-worker lock-free ready queue so LPT-pinned track tasks
+/// stay core-local without cross-worker contention while remaining stealable.
+#[repr(align(128))]
+pub(super) struct WorkerQueue {
+    pub(super) ready: ArrayQueue<(usize, Box<WaveTaskSlot>)>,
+}
+
+impl WorkerQueue {
+    pub(super) fn new() -> Self {
+        Self {
+            ready: ArrayQueue::new(MAX_WAVE_TASKS),
         }
-        false
     }
 }
 
 pub(super) struct WorkerEndpoint {
     pub(super) tx: Producer<WorkerRequest>,
     pub(super) rx: Consumer<WorkerReply>,
+    pub(super) done_rx: Consumer<(usize, Box<WaveTaskSlot>, u32)>,
     pub(super) parked: Arc<AtomicBool>,
     pub(super) wakeup: Arc<WorkerWakeup>,
     pub(super) exited: Arc<AtomicBool>,
+    pub(super) outstanding_waves: usize,
     pub(super) handle: Option<JoinHandle<()>>,
 }
 
 pub(super) struct WorkerShared {
-    pub(super) ready_queue: ArrayQueue<(usize, Box<WaveTaskSlot>)>,
-    pub(super) done_queue: ArrayQueue<(usize, Box<WaveTaskSlot>)>,
+    pub(super) worker_queues: Box<[WorkerQueue]>,
     pub(super) wave_epoch: AtomicU64,
+    pub(super) abort_wave_epoch: AtomicU64,
     pub(super) shutdown: AtomicBool,
     pub(super) worker_exited: AtomicBool,
     #[cfg(test)]

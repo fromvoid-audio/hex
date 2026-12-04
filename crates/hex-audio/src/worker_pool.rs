@@ -1,25 +1,29 @@
 //! Bounded lock-free real-time worker pool implementing `hex_engine::WaveExecutor`.
 //!
 //! Spawns a bounded set of persistent worker threads on the control thread with
-//! preallocated lock-free `ArrayQueue` work-stealing queues, per-worker SPSC
-//! wave-framing channels, preallocated `WaveTaskSlot` buffers, and a single
-//! shared read-only `Arc<WaveClockWindow>` whose strong count returns to 1 after
-//! every wave (zero callback allocations, zero callback drops, zero mutexes).
+//! per-worker cache-line-aligned lock-free `ArrayQueue`s, LPT core-affinity
+//! partitioning (keeping each track's DSP state warm in the same core's L1/L2
+//! cache while permitting idle sibling work-stealing), per-worker SPSC
+//! wave-framing channels, preallocated `WaveTaskSlot` buffers, and a preallocated
+//! ring of `Arc<WaveClockWindow>` snapshots plus zero-`Arc` `WaveUniformClock`
+//! fast paths (zero callback allocations, zero callback drops, zero mutexes).
 //!
-//! Workers spin for at most `HOT_SPIN_WINDOW` (`<= 150 us`) after completing a
-//! wave and then park on an OS semaphore (`CoreAudioWorkerSemaphore` on macOS)
-//! so cold-idle wakeups complete in microseconds without violating Mach RT
-//! computation budgets. On macOS, active workers non-fatally borrow CoreAudio
-//! Mach time-constraint scheduling via `cpal::platform::CoreAudioWorkerTimeConstraint`,
-//! releasing it during sustained idle and re-entering off the synchronous
-//! `BeginWave` critical path after completing a wave.
+//! Workers spin for at most `HOT_SPIN_WINDOW` (`<= 150 us`) with batched
+//! monotonic-clock checks after completing a wave and then park on a lock-free
+//! wakeup (`CoreAudioWorkerSemaphore` on macOS, `AtomicU64` + `Thread::unpark`
+//! elsewhere) so cold-idle wakeups complete in microseconds without violating
+//! Mach RT computation budgets. On macOS, active workers non-fatally borrow
+//! CoreAudio Mach time-constraint scheduling via
+//! `cpal::platform::CoreAudioWorkerTimeConstraint`, releasing it during
+//! sustained idle and re-entering off the synchronous `BeginWave` critical path
+//! after completing a wave.
 
 use crossbeam_queue::ArrayQueue;
 use hex_engine::{
     Frame, Invalid,
     wave_executor::{
         MAX_WAVE_TASKS, PARALLEL_WAVE_MIN_TASKS, WaveClockWindow, WaveExecutor, WaveStageArrival,
-        WaveTaskSlot,
+        WaveTaskSlot, WaveUniformClock,
     },
 };
 use hex_lattice::NativeRuntimeChain;
@@ -41,21 +45,37 @@ use std::{
 /// giving up to 8 concurrent DSP threads).
 pub const MAX_WORKERS: usize = 7;
 
+/// Total participating threads (`coordinator + MAX_WORKERS`).
+const MAX_THREADS: usize = MAX_WORKERS + 1;
+
 /// Bounded micro-spin duration (`<= 150 us`) workers stay hot after completing a
-/// wave before parking on the OS semaphore, keeping CPU use well within the 2 ms
+/// wave before parking on the OS wakeup, keeping CPU use well within the 2 ms
 /// Mach RT computation quantum.
 const HOT_SPIN_WINDOW: Duration = Duration::from_micros(100);
+
+/// Spin iterations before reading the monotonic clock inside worker idle and
+/// coordinator wait loops, avoiding `clock_gettime` calls on normal hot waves.
+const SPIN_BEFORE_CLOCK_CHECK: u32 = 1024;
+
+/// Bitmask controlling how often the monotonic clock is sampled once the
+/// initial spin window elapses (`every 256 spins`).
+const SPIN_CLOCK_CHECK_MASK: u32 = 0xff;
 
 /// Sustained idle duration before releasing Mach real-time time-constraint
 /// scheduling, avoiding per-wave `thread_policy_set` syscalls on hot wakeups.
 const DEADLINE_HOLD_WINDOW: Duration = Duration::from_millis(500);
 
 /// Upper bound the audio callback will spin waiting on a dispatched worker before
-/// declaring the pool degraded and recovering without deadlocking the device thread.
+/// entering stall recovery (aborting unstarted work, safely reclaiming any
+/// live in-flight chains, or degrading an unresponsive worker to inline fallback).
 const DEFAULT_STALL_BUDGET: Duration = Duration::from_millis(50);
 
 /// Per-worker SPSC wave-framing capacity (1 `BeginWave` / `WaveDone` per wave).
 const WORKER_CONTROL_CAPACITY: usize = 4;
+
+/// Preallocated clock snapshot slots so a late worker still returning an older
+/// `WaveClockWindow` `Arc` can never wedge `prepare_clock()` on subsequent waves.
+const CLOCK_POOL_SIZE: usize = WORKER_CONTROL_CAPACITY + 2;
 
 mod executor;
 mod sync;
@@ -64,8 +84,8 @@ mod tests;
 mod worker;
 
 use sync::{
-    ExitFlagGuard, WorkerDeadline, WorkerEndpoint, WorkerReply, WorkerRequest, WorkerShared,
-    WorkerWakeup,
+    ExitFlagGuard, WaveClockSpec, WorkerDeadline, WorkerEndpoint, WorkerQueue, WorkerReply,
+    WorkerRequest, WorkerShared, WorkerWakeup,
 };
 use worker::worker_loop;
 
@@ -76,12 +96,30 @@ use worker::worker_loop;
 pub struct AudioWorkerPool {
     shared: Arc<WorkerShared>,
     workers: Vec<WorkerEndpoint>,
-    clock: Arc<WaveClockWindow>,
+    clocks: [Arc<WaveClockWindow>; CLOCK_POOL_SIZE],
+    active_clock: usize,
     slots: Vec<Option<Box<WaveTaskSlot>>>,
     slot_owners: [usize; MAX_WAVE_TASKS],
     staged: usize,
     sample_rate: u32,
     stall_budget: Duration,
+    last_wave_epoch: u64,
+    // LPT core-affinity planner state (fixed inline storage, zero callback allocation).
+    lpt_wave_count: u64,
+    owner_ewma_ns: [u32; MAX_WAVE_TASKS],
+    coord_plan_len: usize,
+    coord_plan_slots: [u8; MAX_WAVE_TASKS],
+    worker_plan_lens: [usize; MAX_WORKERS],
+    worker_plan_slots: [[u8; MAX_WAVE_TASKS]; MAX_WORKERS],
+    lpt_plan_dirty: bool,
+    lpt_cached_total: usize,
+    lpt_cached_threads: usize,
+    lpt_cached_owners: [usize; MAX_WAVE_TASKS],
+    lpt_cached_coord_len: usize,
+    lpt_cached_coord_slots: [u8; MAX_WAVE_TASKS],
+    lpt_cached_worker_lens: [usize; MAX_WORKERS],
+    lpt_cached_worker_slots: [[u8; MAX_WAVE_TASKS]; MAX_WORKERS],
+    last_dispatched_lpt: bool,
     #[cfg(test)]
     waves_executed: usize,
 }
@@ -91,10 +129,14 @@ impl AudioWorkerPool {
     /// (clamped to `0..=MAX_WORKERS`). `worker_count == 0` runs serially inline.
     pub fn new(worker_count: usize, sample_rate: u32) -> Result<Self, Invalid> {
         let clamped_workers = worker_count.min(MAX_WORKERS);
+        let worker_queues = std::iter::repeat_with(WorkerQueue::new)
+            .take(clamped_workers)
+            .collect::<Vec<_>>()
+            .into_boxed_slice();
         let shared = Arc::new(WorkerShared {
-            ready_queue: ArrayQueue::new(MAX_WAVE_TASKS),
-            done_queue: ArrayQueue::new(MAX_WAVE_TASKS),
+            worker_queues,
             wave_epoch: AtomicU64::new(0),
+            abort_wave_epoch: AtomicU64::new(0),
             shutdown: AtomicBool::new(false),
             worker_exited: AtomicBool::new(false),
             #[cfg(test)]
@@ -104,6 +146,7 @@ impl AudioWorkerPool {
         for index in 0..clamped_workers {
             let (req_tx, req_rx) = RingBuffer::new(WORKER_CONTROL_CAPACITY);
             let (rep_tx, rep_rx) = RingBuffer::new(WORKER_CONTROL_CAPACITY);
+            let (done_tx, done_rx) = RingBuffer::new(MAX_WAVE_TASKS);
             let worker_shared = Arc::clone(&shared);
             let parked = Arc::new(AtomicBool::new(false));
             let worker_parked = Arc::clone(&parked);
@@ -125,11 +168,13 @@ impl AudioWorkerPool {
                 .spawn(move || {
                     worker_loop(
                         worker_shared,
+                        index,
                         worker_parked,
                         worker_wakeup,
                         worker_exit_flag,
                         req_rx,
                         rep_tx,
+                        done_tx,
                         sample_rate,
                     )
                 })
@@ -147,9 +192,11 @@ impl AudioWorkerPool {
             workers.push(WorkerEndpoint {
                 tx: req_tx,
                 rx: rep_rx,
+                done_rx,
                 parked,
                 wakeup,
                 exited,
+                outstanding_waves: 0,
                 handle: Some(handle),
             });
         }
@@ -160,12 +207,29 @@ impl AudioWorkerPool {
         Ok(Self {
             shared,
             workers,
-            clock: Arc::new(WaveClockWindow::default()),
+            clocks: std::array::from_fn(|_| Arc::new(WaveClockWindow::default())),
+            active_clock: 0,
             slots,
             slot_owners: [0; MAX_WAVE_TASKS],
             staged: 0,
             sample_rate,
             stall_budget: DEFAULT_STALL_BUDGET,
+            last_wave_epoch: 0,
+            lpt_wave_count: 0,
+            owner_ewma_ns: [0; MAX_WAVE_TASKS],
+            coord_plan_len: 0,
+            coord_plan_slots: [0; MAX_WAVE_TASKS],
+            worker_plan_lens: [0; MAX_WORKERS],
+            worker_plan_slots: [[0; MAX_WAVE_TASKS]; MAX_WORKERS],
+            lpt_plan_dirty: true,
+            lpt_cached_total: 0,
+            lpt_cached_threads: 0,
+            lpt_cached_owners: [0; MAX_WAVE_TASKS],
+            lpt_cached_coord_len: 0,
+            lpt_cached_coord_slots: [0; MAX_WAVE_TASKS],
+            lpt_cached_worker_lens: [0; MAX_WORKERS],
+            lpt_cached_worker_slots: [[0; MAX_WAVE_TASKS]; MAX_WORKERS],
+            last_dispatched_lpt: false,
             #[cfg(test)]
             waves_executed: 0,
         })
@@ -196,9 +260,15 @@ impl AudioWorkerPool {
     }
 
     fn execute_inline(&mut self) {
-        let clock = &*self.clock;
-        for slot in self.slots[..self.staged].iter_mut().flatten() {
-            slot.run(clock);
+        let clock = &self.clocks[self.active_clock];
+        if let Some(uniform) = clock.uniform_clock() {
+            for slot in self.slots[..self.staged].iter_mut().flatten() {
+                slot.run_uniform(&uniform);
+            }
+        } else {
+            for slot in self.slots[..self.staged].iter_mut().flatten() {
+                slot.run(clock);
+            }
         }
     }
 }

@@ -1,5 +1,234 @@
-//! Allocation-free `WaveExecutor` implementation for `AudioWorkerPool`.
+//! Allocation-free `WaveExecutor` implementation for `AudioWorkerPool` with LPT
+//! core-affinity scheduling, batched spin-loop clock checks, and chain-preserving
+//! stall recovery.
 use super::*;
+
+impl AudioWorkerPool {
+    pub(super) fn drain_late_replies(&mut self) {
+        for worker in &mut self.workers {
+            while let Ok(WorkerReply::WaveDone { clock }) = worker.rx.pop() {
+                // `self.clocks` owns the base `Arc` (strong count >= 1), so dropping
+                // a `General` clone only decrements the refcount with zero deallocation.
+                drop(clock);
+                worker.outstanding_waves = worker.outstanding_waves.saturating_sub(1);
+            }
+        }
+    }
+
+    fn apply_plan_for_wave(&mut self, total: usize, threads: usize) {
+        let cache_hit = !self.lpt_plan_dirty
+            && self.lpt_cached_total == total
+            && self.lpt_cached_threads == threads
+            && self.lpt_cached_owners[..total] == self.slot_owners[..total];
+        if !cache_hit {
+            self.build_lpt_plans(total, threads);
+            if total >= self.lpt_cached_total || self.lpt_plan_dirty {
+                self.lpt_plan_dirty = false;
+                self.lpt_cached_total = total;
+                self.lpt_cached_threads = threads;
+                self.lpt_cached_owners[..total].copy_from_slice(&self.slot_owners[..total]);
+                self.lpt_cached_coord_len = self.coord_plan_len;
+                self.lpt_cached_coord_slots[..self.coord_plan_len]
+                    .copy_from_slice(&self.coord_plan_slots[..self.coord_plan_len]);
+                for p in 0..(threads - 1) {
+                    let len = self.worker_plan_lens[p];
+                    self.lpt_cached_worker_lens[p] = len;
+                    self.lpt_cached_worker_slots[p][..len]
+                        .copy_from_slice(&self.worker_plan_slots[p][..len]);
+                }
+                self.last_dispatched_lpt = true;
+            } else {
+                // Smaller secondary waves (e.g., return/group waves) do not evict
+                // the steady-state cached main track-wave LPT partition.
+                self.last_dispatched_lpt = false;
+            }
+            return;
+        }
+
+        if !self.last_dispatched_lpt {
+            self.coord_plan_len = self.lpt_cached_coord_len;
+            self.coord_plan_slots[..self.coord_plan_len]
+                .copy_from_slice(&self.lpt_cached_coord_slots[..self.coord_plan_len]);
+            for p in 0..(threads - 1) {
+                let len = self.lpt_cached_worker_lens[p];
+                self.worker_plan_lens[p] = len;
+                self.worker_plan_slots[p][..len]
+                    .copy_from_slice(&self.lpt_cached_worker_slots[p][..len]);
+            }
+            self.last_dispatched_lpt = true;
+        }
+    }
+
+    fn build_lpt_plans(&mut self, total: usize, threads: usize) {
+        let mut order = [0u8; MAX_WAVE_TASKS];
+        for (i, slot) in order.iter_mut().enumerate().take(total) {
+            *slot = i as u8;
+        }
+        // Insertion-sort descending by estimated owner EWMA duration (LPT),
+        // preserving canonical order on ties for stable core affinity.
+        for i in 1..total {
+            let key = order[i];
+            let key_owner = self.slot_owners[usize::from(key)];
+            let key_cost = if key_owner < MAX_WAVE_TASKS {
+                self.owner_ewma_ns[key_owner]
+            } else {
+                0
+            };
+            let mut j = i;
+            while j > 0 {
+                let prev_owner = self.slot_owners[usize::from(order[j - 1])];
+                let prev_cost = if prev_owner < MAX_WAVE_TASKS {
+                    self.owner_ewma_ns[prev_owner]
+                } else {
+                    0
+                };
+                if prev_cost >= key_cost {
+                    break;
+                }
+                order[j] = order[j - 1];
+                j -= 1;
+            }
+            order[j] = key;
+        }
+
+        let mut counts = [0usize; MAX_THREADS];
+        let mut loads = [0u64; MAX_THREADS];
+        for &slot_idx in order.iter().take(total) {
+            let mut best_t = 0usize;
+            let mut best_load = loads[0];
+            for (t, &load) in loads.iter().enumerate().take(threads).skip(1) {
+                if load < best_load {
+                    best_load = load;
+                    best_t = t;
+                }
+            }
+            let pos = counts[best_t];
+            if best_t == 0 {
+                self.coord_plan_slots[pos] = slot_idx;
+            } else {
+                self.worker_plan_slots[best_t - 1][pos] = slot_idx;
+            }
+            counts[best_t] = pos + 1;
+            let owner = self.slot_owners[usize::from(slot_idx)];
+            let cost = if owner < MAX_WAVE_TASKS && self.owner_ewma_ns[owner] > 0 {
+                u64::from(self.owner_ewma_ns[owner])
+            } else {
+                1
+            };
+            loads[best_t] = loads[best_t].saturating_add(cost);
+        }
+        self.coord_plan_len = counts[0];
+        for (p, &len) in counts.iter().enumerate().skip(1).take(threads - 1) {
+            self.worker_plan_lens[p - 1] = len;
+        }
+    }
+
+    #[inline]
+    fn run_local_slot(&self, task: &mut WaveTaskSlot, uniform: Option<WaveUniformClock>) {
+        if let Some(ref u) = uniform {
+            task.run_uniform(u);
+        } else {
+            task.run(&self.clocks[self.active_clock]);
+        }
+    }
+
+    fn drain_one_worker_done(
+        &mut self,
+        w: usize,
+        completed_tasks: &mut usize,
+        sampled_ns: &mut [u32; MAX_WAVE_TASKS],
+    ) -> bool {
+        let mut any = false;
+        while let Ok((slot_index, task, ns)) = self.workers[w].done_rx.pop() {
+            self.slots[slot_index] = Some(task);
+            if ns > 0 && slot_index < MAX_WAVE_TASKS {
+                sampled_ns[slot_index] = ns;
+            }
+            *completed_tasks += 1;
+            any = true;
+        }
+        any
+    }
+
+    fn drain_worker_done_queues(
+        &mut self,
+        completed_tasks: &mut usize,
+        sampled_ns: &mut [u32; MAX_WAVE_TASKS],
+    ) -> bool {
+        let mut any = false;
+        for w in 0..self.workers.len() {
+            if self.drain_one_worker_done(w, completed_tasks, sampled_ns) {
+                any = true;
+            }
+        }
+        any
+    }
+
+    fn drain_unstarted_ready_inline(
+        &mut self,
+        uniform: Option<WaveUniformClock>,
+        completed_tasks: &mut usize,
+    ) -> bool {
+        let mut any = false;
+        for w in 0..self.shared.worker_queues.len() {
+            while let Some((slot_index, mut task)) = self.shared.worker_queues[w].ready.pop() {
+                self.run_local_slot(&mut task, uniform);
+                self.slots[slot_index] = Some(task);
+                *completed_tasks += 1;
+                any = true;
+            }
+        }
+        any
+    }
+
+    fn poll_dispatched_replies(
+        &mut self,
+        worker_dispatched: &[bool; MAX_WORKERS],
+        worker_done: &mut [bool; MAX_WORKERS],
+        remaining_workers: &mut usize,
+        completed_tasks: &mut usize,
+        sampled_ns: &mut [u32; MAX_WAVE_TASKS],
+    ) -> bool {
+        let mut any = false;
+        let count = self.workers.len();
+        for w in 0..count {
+            if !worker_dispatched[w] || worker_done[w] {
+                continue;
+            }
+            if let Ok(WorkerReply::WaveDone { clock }) = self.workers[w].rx.pop() {
+                drop(clock);
+                self.workers[w].outstanding_waves =
+                    self.workers[w].outstanding_waves.saturating_sub(1);
+                worker_done[w] = true;
+                *remaining_workers -= 1;
+                // Drain worker `w`'s SPSC done ring in one burst after WaveDone so
+                // worker pushes never ping-pong cache lines with coordinator polls.
+                self.drain_one_worker_done(w, completed_tasks, sampled_ns);
+                any = true;
+            } else if self.workers[w].exited.load(Acquire) && self.workers[w].rx.is_empty() {
+                self.drain_one_worker_done(w, completed_tasks, sampled_ns);
+                self.workers[w].outstanding_waves = 0;
+                worker_done[w] = true;
+                *remaining_workers -= 1;
+                any = true;
+            }
+        }
+        any
+    }
+
+    fn any_pending_worker_alive(
+        &self,
+        worker_dispatched: &[bool; MAX_WORKERS],
+        worker_done: &[bool; MAX_WORKERS],
+    ) -> bool {
+        for w in 0..self.workers.len() {
+            if worker_dispatched[w] && !worker_done[w] && !self.workers[w].exited.load(Acquire) {
+                return true;
+            }
+        }
+        false
+    }
+}
 
 impl WaveExecutor for AudioWorkerPool {
     fn worker_count(&self) -> usize {
@@ -14,7 +243,20 @@ impl WaveExecutor for AudioWorkerPool {
         if self.staged != 0 {
             return None;
         }
-        Arc::get_mut(&mut self.clock)
+        // Reclaim any late WaveDone replies from a transiently stalled worker so
+        // its borrowed clock Arc returns to strong count 1 before selecting a slot.
+        self.drain_late_replies();
+
+        if Arc::strong_count(&self.clocks[self.active_clock]) == 1 {
+            return Arc::get_mut(&mut self.clocks[self.active_clock]);
+        }
+        for idx in 0..CLOCK_POOL_SIZE {
+            if Arc::strong_count(&self.clocks[idx]) == 1 {
+                self.active_clock = idx;
+                return Arc::get_mut(&mut self.clocks[idx]);
+            }
+        }
+        None
     }
 
     fn push_task(
@@ -54,8 +296,53 @@ impl WaveExecutor for AudioWorkerPool {
         Ok(slot_index)
     }
 
+    fn stage_task_in_place(
+        &mut self,
+        owner_index: usize,
+        chain: NativeRuntimeChain,
+        fallback: &mut [Frame],
+        frame_offset: usize,
+        stage_start: usize,
+        stage_end: usize,
+        compensated: bool,
+        stage_arrivals: &[WaveStageArrival],
+        fill: &mut dyn FnMut(&mut [Frame]) -> bool,
+    ) -> Result<usize, NativeRuntimeChain> {
+        let frames = fallback.len();
+        if self.staged >= self.slots.len()
+            || frames > hex_engine::wave_executor::WAVE_MAX_FRAMES
+            || stage_end.saturating_sub(stage_start) > hex_engine::wave_executor::MAX_WAVE_STAGES
+            || (compensated && stage_arrivals.len() < stage_end.saturating_sub(stage_start))
+        {
+            return Err(chain);
+        }
+        let slot_index = self.staged;
+        let Some(slot) = self.slots[slot_index].as_mut() else {
+            return Err(chain);
+        };
+        if !fill(&mut slot.buffer[..frames]) {
+            return Err(chain);
+        }
+        slot.load_in_place(
+            owner_index,
+            chain,
+            frames,
+            frame_offset,
+            stage_start,
+            stage_end,
+            compensated,
+            stage_arrivals,
+        );
+        self.slot_owners[slot_index] = owner_index;
+        self.staged += 1;
+        Ok(slot_index)
+    }
+
     fn execute_staged(&mut self) {
-        if self.staged < PARALLEL_WAVE_MIN_TASKS
+        self.drain_late_replies();
+
+        let total = self.staged;
+        if total < PARALLEL_WAVE_MIN_TASKS
             || self.workers.is_empty()
             || self.shared.worker_exited.load(Acquire)
         {
@@ -63,134 +350,264 @@ impl WaveExecutor for AudioWorkerPool {
             return;
         }
 
-        let total = self.staged;
+        // Select workers that are alive, have no unacknowledged prior wave, and
+        // have capacity in their SPSC request channel.
+        let mut eligible = [0usize; MAX_WORKERS];
+        let mut eligible_count = 0usize;
+        for (w, worker) in self.workers.iter().enumerate() {
+            if !worker.exited.load(Acquire)
+                && worker.outstanding_waves == 0
+                && worker.tx.slots() > 0
+            {
+                eligible[eligible_count] = w;
+                eligible_count += 1;
+            }
+        }
+        if eligible_count == 0 {
+            self.execute_inline();
+            return;
+        }
+
         #[cfg(test)]
         {
             self.waves_executed = self.waves_executed.saturating_add(1);
         }
-        let active_workers = self.workers.len().min(total.saturating_sub(1));
+
+        let active_workers = eligible_count.min(total.saturating_sub(1));
+        let threads = active_workers + 1;
+        self.apply_plan_for_wave(total, threads);
+
+        let sample = self.lpt_wave_count < 40 || self.lpt_wave_count.is_multiple_of(127);
+        self.lpt_wave_count = self.lpt_wave_count.wrapping_add(1);
+
+        let current_uniform = self.clocks[self.active_clock].uniform_clock();
+        self.last_wave_epoch = self.last_wave_epoch.wrapping_add(1);
+        let wave_epoch = self.last_wave_epoch;
+
+        // Publish each worker's LPT-pinned partition into its core-local ready queue
+        // before sending BeginWave so woken workers immediately run cached tracks.
+        let mut pushed_tasks = 0usize;
+        let mut unpushed_local = false;
         let mut worker_dispatched = [false; MAX_WORKERS];
         let mut dispatched_workers = 0usize;
 
-        // Publish every staged task into the lock-free work-stealing queue before
-        // signaling workers so woken workers immediately steal work on arrival.
-        let mut pushed_tasks = 0usize;
-        for slot_index in 0..total {
-            if let Some(task) = self.slots[slot_index].take() {
-                match self.shared.ready_queue.push((slot_index, task)) {
-                    Ok(()) => pushed_tasks += 1,
-                    Err((slot_index, task)) => {
-                        self.slots[slot_index] = Some(task);
+        for (p, &w) in eligible.iter().enumerate().take(active_workers) {
+            let plan_len = self.worker_plan_lens[p];
+            let mut pushed_for_worker = 0usize;
+            for k in 0..plan_len {
+                let slot_index = usize::from(self.worker_plan_slots[p][k]);
+                if let Some(task) = self.slots[slot_index].take() {
+                    match self.shared.worker_queues[w].ready.push((slot_index, task)) {
+                        Ok(()) => {
+                            pushed_tasks += 1;
+                            pushed_for_worker += 1;
+                        }
+                        Err((slot_index, task)) => {
+                            self.slots[slot_index] = Some(task);
+                            unpushed_local = true;
+                        }
                     }
                 }
             }
-        }
-
-        if pushed_tasks > 0 {
-            for (w, dispatched) in worker_dispatched
-                .iter_mut()
-                .enumerate()
-                .take(active_workers)
+            if pushed_for_worker == 0 {
+                continue;
+            }
+            let clock_spec = match current_uniform {
+                Some(uniform) => WaveClockSpec::Uniform(uniform),
+                None => WaveClockSpec::General(Arc::clone(&self.clocks[self.active_clock])),
+            };
+            let total_workers = self.workers.len();
+            if self.workers[w]
+                .tx
+                .push(WorkerRequest::BeginWave {
+                    wave_epoch,
+                    clock: clock_spec,
+                    sample_timing: sample,
+                    worker_count: total_workers,
+                })
+                .is_ok()
             {
-                let worker = &mut self.workers[w];
-                if worker.exited.load(Acquire) || worker.tx.slots() == 0 {
-                    continue;
-                }
-                if worker
-                    .tx
-                    .push(WorkerRequest::BeginWave(Arc::clone(&self.clock)))
-                    .is_ok()
-                {
-                    *dispatched = true;
-                    dispatched_workers += 1;
-                }
+                worker_dispatched[w] = true;
+                self.workers[w].outstanding_waves += 1;
+                dispatched_workers += 1;
             }
         }
 
         if dispatched_workers > 0 {
-            // SeqCst epoch bump + per-worker parked check pairs with worker's
-            // SeqCst parked store + epoch recheck for lost-wakeup-free signaling.
-            self.shared.wave_epoch.fetch_add(1, SeqCst);
-            for (w, &dispatched) in worker_dispatched.iter().enumerate().take(active_workers) {
-                if dispatched && self.workers[w].parked.load(SeqCst) {
+            // Release epoch store + single SeqCst fence pairs with each worker's
+            // SeqCst parked store + SeqCst epoch recheck for lost-wakeup-free signaling.
+            self.shared.wave_epoch.store(wave_epoch, Release);
+            std::sync::atomic::fence(SeqCst);
+            for (w, &dispatched) in worker_dispatched
+                .iter()
+                .enumerate()
+                .take(self.workers.len())
+            {
+                if dispatched && self.workers[w].parked.load(Relaxed) {
                     self.workers[w].wakeup.signal();
                 }
             }
         }
 
-        // Caller participates in the same lock-free work-stealing queue over 0..total
-        // and also executes any unpushed slot that remained resident locally.
-        let mut completed_tasks = 0usize;
-        for slot in self.slots[..total].iter_mut().flatten() {
-            slot.run(&self.clock);
-        }
-        while let Some((slot_index, mut task)) = self.shared.ready_queue.pop() {
-            task.run(&self.clock);
-            self.slots[slot_index] = Some(task);
-            completed_tasks += 1;
+        let mut sampled_ns = [0_u32; MAX_WAVE_TASKS];
+        // Coordinator executes its LPT-pinned partition in place with zero queue traffic.
+        for k in 0..self.coord_plan_len {
+            let idx = usize::from(self.coord_plan_slots[k]);
+            if let Some(mut task) = self.slots[idx].take() {
+                if sample {
+                    let t0 = Instant::now();
+                    self.run_local_slot(&mut task, current_uniform);
+                    sampled_ns[idx] = t0.elapsed().as_nanos().min(u128::from(u32::MAX)) as u32;
+                } else {
+                    self.run_local_slot(&mut task, current_uniform);
+                }
+                self.slots[idx] = Some(task);
+            }
         }
 
-        // Drain completed worker tasks and WaveDone framing under a bounded wait budget
-        // so a wedged or exited worker can never spin the audio callback unboundedly.
+        let mut completed_tasks = 0usize;
+        if unpushed_local {
+            for idx in 0..total {
+                if let Some(mut task) = self.slots[idx].take() {
+                    let was_coord = self.coord_plan_slots[..self.coord_plan_len]
+                        .iter()
+                        .any(|&c| usize::from(c) == idx);
+                    if !was_coord {
+                        self.run_local_slot(&mut task, current_uniform);
+                    }
+                    self.slots[idx] = Some(task);
+                }
+            }
+        }
+        // Help drain any unstarted tasks if a worker is still backed up.
+        self.drain_unstarted_ready_inline(current_uniform, &mut completed_tasks);
+
+        // Wait for WaveDone framing with batched clock checks (zero `Instant::now()`
+        // calls on the normal hot path) and burst-drain each worker's SPSC done ring
+        // upon WaveDone to avoid cross-core cache-line ping-pong.
         let mut worker_done = [false; MAX_WORKERS];
         let mut remaining_workers = dispatched_workers;
-        let wait_start = Instant::now();
+        let mut wait_spins = 0_u32;
+        let mut wait_start: Option<Instant> = None;
+        let mut stalled_wave = false;
+
         while remaining_workers > 0 || completed_tasks < pushed_tasks {
-            let mut any = false;
-            while let Some((slot_index, task)) = self.shared.done_queue.pop() {
-                self.slots[slot_index] = Some(task);
-                completed_tasks += 1;
+            let mut any = self.poll_dispatched_replies(
+                &worker_dispatched,
+                &mut worker_done,
+                &mut remaining_workers,
+                &mut completed_tasks,
+                &mut sampled_ns,
+            );
+            if remaining_workers == 0
+                && completed_tasks < pushed_tasks
+                && self.drain_worker_done_queues(&mut completed_tasks, &mut sampled_ns)
+            {
                 any = true;
             }
-            for (w, (dispatched, done)) in worker_dispatched
-                .iter()
-                .zip(worker_done.iter_mut())
-                .enumerate()
-                .take(active_workers)
-            {
-                if !*dispatched || *done {
-                    continue;
-                }
-                if let Ok(WorkerReply::WaveDone(clock_clone)) = self.workers[w].rx.pop() {
-                    any = true;
-                    // `self.clock` remains alive (strong count >= 1), so this drop
-                    // only decrements the atomic refcount with zero deallocation.
-                    drop(clock_clone);
-                    *done = true;
-                    remaining_workers -= 1;
-                }
-                if !*done && self.workers[w].exited.load(Acquire) && self.workers[w].rx.is_empty() {
-                    *done = true;
-                    remaining_workers -= 1;
-                    any = true;
-                }
+            if any {
+                wait_spins = 0;
+                continue;
             }
-            if !any && (remaining_workers > 0 || completed_tasks < pushed_tasks) {
-                if wait_start.elapsed() >= self.stall_budget {
-                    // Mark degraded so subsequent waves execute inline without waiting.
-                    self.shared.worker_exited.store(true, Release);
-                    for (w, (&dispatched, &done)) in worker_dispatched
-                        .iter()
-                        .zip(worker_done.iter())
-                        .enumerate()
-                        .take(active_workers)
-                    {
-                        if dispatched && !done {
-                            self.workers[w].exited.store(true, Release);
-                        }
-                    }
-                    // Recover any remaining unstarted or finished tasks without blocking.
-                    while let Some((slot_index, mut task)) = self.shared.ready_queue.pop() {
-                        task.run(&self.clock);
-                        self.slots[slot_index] = Some(task);
-                    }
-                    while let Some((slot_index, task)) = self.shared.done_queue.pop() {
-                        self.slots[slot_index] = Some(task);
-                    }
-                    break;
-                }
+
+            wait_spins = wait_spins.saturating_add(1);
+            if wait_spins < SPIN_BEFORE_CLOCK_CHECK {
                 std::hint::spin_loop();
+                continue;
             }
+            if wait_spins == SPIN_BEFORE_CLOCK_CHECK {
+                wait_start = Some(Instant::now());
+                std::hint::spin_loop();
+                continue;
+            }
+            if (wait_spins & SPIN_CLOCK_CHECK_MASK) != 0 {
+                std::hint::spin_loop();
+                continue;
+            }
+            let elapsed = wait_start.map_or(Duration::ZERO, |t| t.elapsed());
+            if elapsed < self.stall_budget {
+                std::hint::spin_loop();
+                continue;
+            }
+
+            // Stall budget expired: ask live workers to stop popping further tasks
+            // for this wave, execute any unstarted tasks inline, and drain done rings.
+            stalled_wave = true;
+            self.shared.abort_wave_epoch.store(wave_epoch, Release);
+            self.drain_unstarted_ready_inline(current_uniform, &mut completed_tasks);
+            self.drain_worker_done_queues(&mut completed_tasks, &mut sampled_ns);
+            self.poll_dispatched_replies(
+                &worker_dispatched,
+                &mut worker_done,
+                &mut remaining_workers,
+                &mut completed_tasks,
+                &mut sampled_ns,
+            );
+
+            if completed_tasks < pushed_tasks {
+                // At least one live worker is currently mid-DSP holding a track's
+                // `Box<WaveTaskSlot>`. Yield so the preempted live worker completes
+                // its single in-flight slot and returns its live `NativeRuntimeChain`
+                // rather than replacing it with `NativeRuntimeChain::empty()`.
+                while completed_tasks < pushed_tasks
+                    && self.any_pending_worker_alive(&worker_dispatched, &worker_done)
+                {
+                    thread::yield_now();
+                    self.drain_unstarted_ready_inline(current_uniform, &mut completed_tasks);
+                    self.drain_worker_done_queues(&mut completed_tasks, &mut sampled_ns);
+                    self.poll_dispatched_replies(
+                        &worker_dispatched,
+                        &mut worker_done,
+                        &mut remaining_workers,
+                        &mut completed_tasks,
+                        &mut sampled_ns,
+                    );
+                }
+                self.drain_worker_done_queues(&mut completed_tasks, &mut sampled_ns);
+                self.poll_dispatched_replies(
+                    &worker_dispatched,
+                    &mut worker_done,
+                    &mut remaining_workers,
+                    &mut completed_tasks,
+                    &mut sampled_ns,
+                );
+                break;
+            }
+
+            // All task slots are safely reclaimed (no live worker holds a chain),
+            // yet one or more dispatched workers failed to acknowledge WaveDone
+            // within `stall_budget`. Degrade the pool cleanly to inline fallback.
+            if remaining_workers > 0 {
+                self.shared.worker_exited.store(true, Release);
+                for w in 0..self.workers.len() {
+                    if worker_dispatched[w] && !worker_done[w] {
+                        self.workers[w].exited.store(true, Release);
+                    }
+                }
+            }
+            break;
+        }
+
+        if sample && !stalled_wave && !self.shared.worker_exited.load(Acquire) {
+            let fast_warmup = self.lpt_wave_count <= 40;
+            for (idx, &measured) in sampled_ns.iter().enumerate().take(total) {
+                let owner = self.slot_owners[idx];
+                if measured > 0 && owner < MAX_WAVE_TASKS {
+                    let prev = self.owner_ewma_ns[owner];
+                    self.owner_ewma_ns[owner] = if prev == 0 {
+                        measured
+                    } else {
+                        // Clamp single-wave OS preemption spikes before updating EWMA.
+                        let clamped = measured.min(prev.saturating_mul(3));
+                        if fast_warmup {
+                            ((u64::from(prev) + u64::from(clamped)) / 2) as u32
+                        } else {
+                            ((u64::from(prev) * 3 + u64::from(clamped)) / 4) as u32
+                        }
+                    };
+                }
+            }
+            self.lpt_plan_dirty = true;
         }
     }
 
@@ -201,6 +618,24 @@ impl WaveExecutor for AudioWorkerPool {
     ) -> (usize, NativeRuntimeChain, Option<DeviceContractError>) {
         if let Some(task) = self.slots.get_mut(slot).and_then(Option::as_mut) {
             task.take_result(audio_out)
+        } else {
+            let owner_index = self.slot_owners.get(slot).copied().unwrap_or(0);
+            (
+                owner_index,
+                NativeRuntimeChain::empty(),
+                Some(DeviceContractError::InvalidDescriptor),
+            )
+        }
+    }
+
+    fn reclaim_task_in_place(
+        &mut self,
+        slot: usize,
+        _fallback: &mut [Frame],
+        consume: &mut dyn FnMut(&mut [Frame]),
+    ) -> (usize, NativeRuntimeChain, Option<DeviceContractError>) {
+        if let Some(task) = self.slots.get_mut(slot).and_then(Option::as_mut) {
+            task.take_result_in_place(consume)
         } else {
             let owner_index = self.slot_owners.get(slot).copied().unwrap_or(0);
             (
