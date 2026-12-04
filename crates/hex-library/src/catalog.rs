@@ -4,7 +4,7 @@ use crate::{
     is_wav, sort_entries,
 };
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque},
     fs,
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, AtomicUsize, Ordering as AtomicOrdering},
@@ -1235,9 +1235,24 @@ pub fn scan_samples(roots: &[PathBuf]) -> CatalogScan {
 /// files are opened read-only; nothing under a root is created, moved or changed.
 pub fn scan_samples_with(roots: &[PathBuf], control: ScanControl<'_>) -> CatalogScan {
     let canonical_home = control.home.and_then(|home| fs::canonicalize(home).ok());
+    let roots_to_scan = &roots[..roots.len().min(MAX_ROOTS)];
+    let selected_roots = (roots_to_scan.len() > 1).then(|| {
+        roots_to_scan
+            .iter()
+            .take_while(|_| {
+                !control
+                    .cancel
+                    .is_some_and(|flag| flag.load(AtomicOrdering::Relaxed))
+            })
+            .filter(|root| root.is_absolute())
+            .filter_map(|root| fs::canonicalize(root).ok())
+            .collect()
+    });
     let mut walk = Walk {
         control,
         canonical_home,
+        selected_roots,
+        deferred_roots: VecDeque::new(),
         visited: BTreeSet::new(),
         inspected: 0,
         path_bytes: 0,
@@ -1246,7 +1261,7 @@ pub fn scan_samples_with(roots: &[PathBuf], control: ScanControl<'_>) -> Catalog
             ..CatalogScan::default()
         },
     };
-    for root in roots.iter().take(MAX_ROOTS) {
+    for root in roots_to_scan {
         if walk.cancelled() {
             break;
         }
@@ -1266,6 +1281,12 @@ pub fn scan_samples_with(roots: &[PathBuf], control: ScanControl<'_>) -> Catalog
             walk.result.missing_roots.push(root.clone());
         }
         walk.visit(root, 0);
+        while let Some(nested) = walk.deferred_roots.pop_front() {
+            if walk.cancelled() {
+                break;
+            }
+            walk.visit(&nested, 0);
+        }
     }
     let mut result = walk.result;
     if let Some(previous) = control.previous {
@@ -1281,6 +1302,8 @@ pub fn scan_samples_with(roots: &[PathBuf], control: ScanControl<'_>) -> Catalog
 struct Walk<'a> {
     control: ScanControl<'a>,
     canonical_home: Option<PathBuf>,
+    selected_roots: Option<BTreeSet<PathBuf>>,
+    deferred_roots: VecDeque<PathBuf>,
     visited: BTreeSet<PathBuf>,
     inspected: usize,
     path_bytes: usize,
@@ -1383,13 +1406,37 @@ impl Walk<'_> {
         if self.full() {
             return;
         }
+        let beyond_limit = depth > MAX_SCAN_DEPTH;
+        if beyond_limit && self.selected_roots.is_none() {
+            self.result.truncated = true;
+            return;
+        }
         let identity = match fs::canonicalize(directory) {
             Ok(path) => path,
+            Err(_) if beyond_limit => {
+                self.result.truncated = true;
+                return;
+            }
             Err(error) => {
                 self.report(directory, error, depth);
                 return;
             }
         };
+        // Start an explicitly chosen nested folder at its own depth zero. Deferring
+        // preserves the first discovered path spelling and bounds the call stack.
+        if self
+            .selected_roots
+            .as_mut()
+            .is_some_and(|roots| roots.remove(&identity))
+            && depth > 0
+        {
+            self.deferred_roots.push_back(directory.to_path_buf());
+            return;
+        }
+        if beyond_limit {
+            self.result.truncated |= !self.visited.contains(&identity);
+            return;
+        }
         let identity_bytes = identity.as_os_str().as_encoded_bytes().len();
         if self.visited.len() >= MAX_DIRECTORIES
             || identity_bytes > MAX_PATH_BYTES
@@ -1440,11 +1487,7 @@ impl Walk<'_> {
                 if self.is_protected_subdir(directory, &identity, &path, &file_name) {
                     continue;
                 }
-                if depth < MAX_SCAN_DEPTH {
-                    self.visit(&path, depth + 1);
-                } else {
-                    self.result.truncated = true;
-                }
+                self.visit(&path, depth + 1);
             } else if kind.is_file() && is_wav(path.extension()) {
                 let size = path.as_os_str().as_encoded_bytes().len();
                 if size > MAX_PATH_BYTES || self.path_bytes + size > MAX_CATALOG_BYTES / 2 {
