@@ -35,6 +35,7 @@ pub(super) struct PendingKinds {
     modulation_depth: bool,
     clip_move: bool,
     clip_paint: bool,
+    focal_brush: bool,
     section: bool,
     track_reorder: bool,
     duplicate: bool,
@@ -111,6 +112,7 @@ impl EditorView {
                 modulation_depth: self.pending_modulation_depth_matches(request),
                 clip_move: self.pending_clip_move_matches(request),
                 clip_paint: self.pending_clip_paint_matches(request),
+                focal_brush: self.pending_focal_brush_matches(request),
                 section: self.pending_section_matches(request),
                 track_reorder: self.pending_track_reorder_matches(request),
                 duplicate: self.pending_duplicate_matches(request),
@@ -232,6 +234,9 @@ impl EditorView {
         }
         if kinds.clip_paint {
             self.clip_paint_submitted();
+        }
+        if kinds.focal_brush {
+            self.focal_brush_submitted();
         }
         if kinds.section {
             self.section_submitted();
@@ -422,6 +427,9 @@ impl EditorView {
         }
         if kinds.clip_paint {
             visible |= self.retire_pending_clip_paint();
+        }
+        if kinds.focal_brush {
+            visible |= self.retire_pending_focal_brush();
         }
         if kinds.section {
             visible |= self.refuse_section(request);

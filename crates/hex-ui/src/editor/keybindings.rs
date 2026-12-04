@@ -123,9 +123,9 @@ pub(super) fn bind_editor_keys(cx: &mut App) {
             InsertArrangementTime,
             Some("hex_editor && !hex_text_editing && !hex_text_input"),
         ),
-        // `'` (track marks hold-dropdown / tap-to-mark) is handled directly in
-        // `capture_key_down`/`capture_key_up` (`focal_points`) so holding `'`
-        // opens the mark-type picker modal and releasing applies the choice.
+        // `'` (track marks brush mode toggle / hold-`'` brush selector) is
+        // handled directly in `capture_key_down`/`capture_key_up` (`focal_points`)
+        // so tapping `'` toggles brush mode on/off and holding `'` picks the active brush.
         KeyBinding::new("cmd-d", DuplicateAliasClip, Some("hex_editor")),
         KeyBinding::new("cmd-d", DuplicateClip, Some("hex_audio_events")),
         KeyBinding::new("d", DuplicateAudioEvent, Some("hex_audio_events && !hex_text_editing")),

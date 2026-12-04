@@ -66,6 +66,12 @@ impl EditorView {
                         if view.clip_paint_held() && view.focus.is_focused(window) {
                             window.renew_pointer_capture(cx.entity_id(), gpui::CursorStyle::Arrow);
                         }
+                        if view.focal_brush_held() && view.focus.is_focused(window) {
+                            window.renew_pointer_capture(
+                                cx.entity_id(),
+                                gpui::CursorStyle::Crosshair,
+                            );
+                        }
                         view.timeline_caches.arrangement_bounds =
                             Some(crate::editor::drag::LaneBounds {
                                 left: f32::from(bounds.origin.x),
@@ -101,6 +107,7 @@ impl EditorView {
                         let view = zoom_entity.read(cx);
                         if view.settings.theme.open
                             || view.settings.tuning.open
+                            || view.is_focal_mark_editor_open()
                             || crate::editor::device_panel::picker_is_open(view)
                         {
                             return;
@@ -110,6 +117,7 @@ impl EditorView {
                             if view.context_menu.is_some()
                                 || view.settings.theme.open
                                 || view.settings.tuning.open
+                                || view.is_focal_mark_editor_open()
                                 || crate::editor::device_panel::picker_is_open(view)
                             {
                                 return;
@@ -205,6 +213,7 @@ impl EditorView {
                             if view.context_menu.is_some()
                                 || view.settings.theme.open
                                 || view.settings.tuning.open
+                                || view.is_focal_mark_editor_open()
                                 || crate::editor::device_panel::picker_is_open(view)
                                 || view.pointer_hits_review_handle(event.position)
                                 || view.pointer_hits_bottom_play_start_marker(
@@ -214,13 +223,16 @@ impl EditorView {
                             {
                                 return false;
                             }
-                            if view.is_focal_delete_mode() {
-                                let deleted = view.delete_focal_range_at(x, y);
-                                if deleted {
+                            if view.is_mark_brush_mode() {
+                                if view.begin_focal_brush(x, y, event.modifiers) {
                                     view.focus.focus(window);
+                                    if !view.capture_focal_brush(window, cx) {
+                                        view.cancel_focal_brush();
+                                    }
                                     cx.notify();
+                                    return true;
                                 }
-                                return deleted;
+                                return false;
                             }
                             // The body still handles a click. Only a drag takes
                             // over the selection, using the full painted tail.
@@ -340,8 +352,19 @@ impl EditorView {
                         let x = f32::from(event.position.x);
                         let y = f32::from(event.position.y);
                         let changed = cursor_move_entity.update(cx, |view, cx| {
-                            if view.is_focal_delete_mode() {
-                                if view.update_focal_delete_hover(x, y) {
+                            if view.focal_brush_held() {
+                                let changed = if event.pressed_button == Some(MouseButton::Left) {
+                                    view.update_focal_brush(x, y, event.modifiers)
+                                } else {
+                                    view.cancel_focal_brush()
+                                };
+                                if changed {
+                                    cx.notify();
+                                }
+                                return changed;
+                            }
+                            if view.is_mark_brush_mode() {
+                                if view.update_focal_brush_hover(x, y) {
                                     cx.notify();
                                 }
                                 return false;
@@ -390,12 +413,17 @@ impl EditorView {
                             return;
                         }
                         cursor_up_entity.update(cx, |view, cx| {
+                            let x = f32::from(event.position.x);
+                            let y = f32::from(event.position.y);
+                            if view.finish_focal_brush(x, y, event.modifiers) {
+                                cx.stop_propagation();
+                                cx.notify();
+                                return;
+                            }
                             if view.finish_focal_delete_mouse_up() {
                                 cx.stop_propagation();
                                 return;
                             }
-                            let x = f32::from(event.position.x);
-                            let y = f32::from(event.position.y);
                             if view.finish_section_pointer(x, y, event.modifiers) {
                                 cx.stop_propagation();
                                 cx.notify();

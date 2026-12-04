@@ -250,7 +250,7 @@ impl EditorView {
             cx.notify();
         }))
         .on_action(cx.trace(|view, _: &CancelDragOrStop, window, cx| {
-            if view.cancel_focal_delete() {
+            if view.cancel_focal_for_escape(window, cx) {
                 cx.stop_propagation();
                 cx.notify();
                 return;

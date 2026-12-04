@@ -177,6 +177,7 @@ impl EditorView {
             || self.session_grid.mixer_resize.is_active()
             || self.device_panel.navigation.is_active()
             || self.clip_paint_held()
+            || self.focal_brush_held()
             || self.interaction.active_clip_drag.is_some()
             || self.browser.active_audio_drag.is_some()
             || self.device_panel.active_native_drag.is_some()

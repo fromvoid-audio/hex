@@ -415,7 +415,7 @@ impl EditorView {
                 self.cancel_pending_loop_focus();
             }
             self.section_loop_key = Default::default();
-            self.cancel_focal_delete();
+            self.cancel_focal_on_mode_change();
             self.cancel_arrangement_pan();
             self.cancel_active_browser_audio_drag();
             if self.interaction.time_selection_gesture.is_some()

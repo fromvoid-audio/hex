@@ -74,6 +74,7 @@ impl EditorView {
             return false;
         }
         self.context_menu.is_none()
+            && !self.is_mark_brush_mode()
             && !self.persistence.opening_project
             && !self.persistence.close_prompt_open
             && self.mode == EditorMode::Arrangement
