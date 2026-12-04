@@ -48,6 +48,7 @@ impl Render for EditorView {
         }
         self.reconcile_clip_name(window, cx);
         self.reconcile_sections(window, cx);
+        self.reconcile_focal_marks(window, cx);
         self.reconcile_arrangement_focus();
         if let Some(state) = &self.state {
             self.track_hierarchy_indent.reconcile(
@@ -143,8 +144,8 @@ impl Render for EditorView {
         if self.has_arrangement_sections() {
             key_context.add("hex_arrangement_sections");
         }
-        if self.has_any_focal_ranges() || self.focal_delete.is_active() {
-            key_context.add("hex_focal_ranges");
+        if self.focal_delete.is_menu_open() {
+            key_context.add("hex_mark_menu");
         }
         let root = div()
             // Pointer presses leave the idle poll cadence before any handler runs.
@@ -209,6 +210,7 @@ impl Render for EditorView {
             .children(self.floating_browser_audio_drag_ghost(window.scale_factor()))
             .children(self.floating_clip_drag_ghost(window.scale_factor()))
             .children(self.context_menu_overlay(window, cx))
+            .children(self.focal_mark_menu_overlay(window, cx))
             .children(self.controller_input_overlay(cx))
             .children(super::theme_settings::overlay(self, cx))
             .children(self.tuning_overlay(cx))

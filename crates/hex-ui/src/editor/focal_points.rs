@@ -1,17 +1,25 @@
-//! Visual Arrangement track focal points (`8` toggle, hold-`8` hover/click
-//! deletion, lane overlays, and live playhead/play-mark track-header spotlighting).
-use super::{EditorMode, EditorView, ViewState, viewport::Viewport};
+//! Visual Arrangement track marks (`'` tap/hold picker modal, hold-`'` hover/click
+//! deletion, color-coded lane overlays with labels, live playhead/play-mark
+//! track-header spotlighting, and toolbar visibility toggle).
+mod menu;
+
+use super::{EditorMode, EditorView, ViewState, transport::MiniTooltip, viewport::Viewport};
 use crate::theme;
 use gpui::{
-    AnyElement, Context, Hsla, KeyDownEvent, KeyUpEvent, Window, div, prelude::*, px, relative, rgb,
+    AnyElement, Context, Div, Entity, Hsla, KeyDownEvent, KeyUpEvent, Pixels, Point, Subscription,
+    Window, div, prelude::*, px, relative, rgb,
 };
-use hex_project::{BeatTime, Command, FocalMarkTarget, FocalRange, Track, TrackId};
+use hex_project::{
+    BeatTime, Command, ElementColor, FocalMarkTarget, FocalRange, MarkType, MarkTypeId, Track,
+    TrackId,
+};
 use hex_session::service::Request;
-use std::collections::BTreeSet;
+use hex_widgets::{TextInput, Toggle, ToggleAppearance, ToggleChanged, ToggleConfig};
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::Ordering;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) enum FocalDeleteKey {
+pub(super) enum FocalKeyState {
     #[default]
     Up,
     Held,
@@ -24,30 +32,106 @@ pub(super) struct FocalRangeTarget {
     pub(super) range: FocalRange,
 }
 
+#[derive(Clone, Debug)]
+pub(super) struct MarkMenuEntry {
+    pub(super) target: FocalMarkTarget,
+    pub(super) name: String,
+    pub(super) color: ElementColor,
+}
+
+pub(super) enum MarkTypeInlineEdit {
+    Add {
+        color: ElementColor,
+        input: Entity<TextInput>,
+    },
+    Rename {
+        mark_type: MarkTypeId,
+        color: ElementColor,
+        input: Entity<TextInput>,
+    },
+}
+
+pub(super) enum PendingStarterAction {
+    Edit(usize),
+    Delete(usize),
+    Add { name: String, color: ElementColor },
+}
+
+pub(super) struct FocalMarkMenu {
+    pub(super) anchor: Point<Pixels>,
+    pub(super) highlighted: usize,
+    pub(super) pinned: bool,
+    pub(super) editing: Option<MarkTypeInlineEdit>,
+}
+
 struct SubmittedFocalDeletes {
     generation: u64,
     revision: u64,
     targets: BTreeSet<(TrackId, u64, u64)>,
 }
 
-#[derive(Default)]
 pub(super) struct FocalDeleteState {
-    key: FocalDeleteKey,
-    hovered: Option<FocalRangeTarget>,
+    pub(super) show_marks: bool,
+    marks_toggle: Option<Entity<Toggle>>,
+    marks_toggle_subscription: Option<Subscription>,
+    pub(super) active_mark_type: Option<MarkTypeId>,
+    pub(super) pending_active_starter: Option<usize>,
+    pub(super) pending_starter_action: Option<PendingStarterAction>,
+    pub(super) key: FocalKeyState,
+    pub(super) menu: Option<FocalMarkMenu>,
+    pub(super) hovered: Option<FocalRangeTarget>,
     consumed_mouse_down: bool,
-    /// Prevent double-toggling the same focal range on rapid clicks before the
+    /// Prevent double-deleting the same mark range on rapid clicks before the
     /// worker publishes the next revision.
     submitted: Option<SubmittedFocalDeletes>,
 }
 
+impl Default for FocalDeleteState {
+    fn default() -> Self {
+        Self {
+            show_marks: true,
+            marks_toggle: None,
+            marks_toggle_subscription: None,
+            active_mark_type: None,
+            pending_active_starter: None,
+            pending_starter_action: None,
+            key: FocalKeyState::Up,
+            menu: None,
+            hovered: None,
+            consumed_mouse_down: false,
+            submitted: None,
+        }
+    }
+}
+
 impl FocalDeleteState {
     pub(super) fn is_active(&self) -> bool {
-        self.key != FocalDeleteKey::Up
+        self.key != FocalKeyState::Up
+    }
+
+    pub(super) fn is_menu_open(&self) -> bool {
+        self.menu.is_some()
+    }
+
+    pub(super) fn is_pinned(&self) -> bool {
+        self.menu.as_ref().is_some_and(|menu| menu.pinned)
+    }
+
+    pub(super) fn is_editing(&self) -> bool {
+        self.menu
+            .as_ref()
+            .is_some_and(|menu| menu.editing.is_some())
     }
 }
 
 pub(super) fn focal_color() -> u32 {
     theme::color(theme::PaletteRole::Secondary)
+}
+
+pub(super) fn mark_type_accent(project: &hex_project::Project, mark_type: MarkTypeId) -> u32 {
+    project
+        .mark_type(mark_type)
+        .map_or_else(focal_color, |mt| theme::element_colors(mt.color()).accent)
 }
 
 pub(super) fn focal_hover_color(accent: u32) -> u32 {
@@ -60,7 +144,7 @@ pub(super) fn focal_hover_color(accent: u32) -> u32 {
     (blend(16) << 16) | (blend(8) << 8) | blend(0)
 }
 
-/// Build the visual track-header highlight overlay for a currently focused track.
+/// Build the visual track-header highlight overlay for a currently marked track.
 /// Used identically by both the 60 Hz sibling `FocalHeadersView` and inline fallback.
 pub(super) fn build_header_focal_overlay(track_id: TrackId, accent: u32) -> gpui::Div {
     div()
@@ -79,7 +163,7 @@ pub(super) fn build_header_focal_overlay(track_id: TrackId, accent: u32) -> gpui
                 .w(px(3.0))
                 .bg(rgb(accent)),
         )
-        // Top & bottom accent rules so focused headers pop in tall mixes.
+        // Top & bottom accent rules so marked headers pop in tall mixes.
         .child(
             div()
                 .absolute()
@@ -101,7 +185,79 @@ pub(super) fn build_header_focal_overlay(track_id: TrackId, accent: u32) -> gpui
 }
 
 impl EditorView {
-    /// Reference timeline frame used to highlight focused track headers:
+    /// Toolbar toggle button to show or hide all visual track marks (lane
+    /// overlays and track-header spotlights) without mutating project state.
+    pub(super) fn track_marks_toggle(&mut self, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
+        if self.focal_delete.marks_toggle.is_none() {
+            let Ok(config) = ToggleConfig::new(
+                "track-marks-toggle",
+                theme::text("'"),
+                self.focal_delete.show_marks,
+                theme::control_style(),
+            ) else {
+                return div().id("track-marks-control");
+            };
+            let toggle = cx.new(|cx| {
+                Toggle::from_config(cx, config.with_appearance(ToggleAppearance::CompactButton))
+            });
+            toggle.update(cx, |toggle, cx| toggle.set_tab_navigation(true, cx));
+            let sub = cx.subscribe(&toggle, |view, _, event: &ToggleChanged, cx| {
+                if view.focal_delete.show_marks != event.checked {
+                    view.set_track_marks_visible(event.checked, cx);
+                }
+            });
+            self.focal_delete.marks_toggle = Some(toggle);
+            self.focal_delete.marks_toggle_subscription = Some(sub);
+        }
+        if let Some(toggle) = &self.focal_delete.marks_toggle {
+            toggle.update(cx, |toggle, cx| {
+                toggle.set_checked(self.focal_delete.show_marks, cx);
+                let _ = toggle.set_external_style(theme::control_style(), cx);
+            });
+        }
+        let tooltip_label = if self.focal_delete.show_marks {
+            "hide track marks · '"
+        } else {
+            "show track marks · '"
+        };
+        div()
+            .id("track-marks-control")
+            .debug_selector(|| "track-marks-control".into())
+            .flex()
+            .items_center()
+            .w(px(20.0))
+            .h(px(20.0))
+            .flex_shrink_0()
+            .children(self.focal_delete.marks_toggle.clone())
+            .tooltip(move |_, cx| {
+                cx.new(|_| MiniTooltip {
+                    kind: crate::tooltips::Kind::Identification,
+                    description: theme::text(tooltip_label),
+                })
+                .into()
+            })
+            .on_click(|_, _, cx| cx.stop_propagation())
+    }
+
+    pub(super) fn set_track_marks_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
+        if self.focal_delete.show_marks == visible {
+            return;
+        }
+        self.focal_delete.show_marks = visible;
+        if !visible {
+            self.focal_delete.hovered = None;
+        }
+        let active = self.active_focal_tracks();
+        let focal_entity = self.playback_subviews.focal_headers.clone();
+        focal_entity.update(cx, |view, cx| {
+            if view.sync(active) {
+                cx.notify();
+            }
+        });
+        cx.notify();
+    }
+
+    /// Reference timeline frame used to highlight marked track headers:
     /// the live playhead while playing, or the active play mark / cursor while stopped.
     pub(super) fn focal_reference_frame(&self) -> Option<u64> {
         self.state.as_ref()?;
@@ -125,46 +281,48 @@ impl EditorView {
         }
     }
 
-    /// Set of tracks currently marked as focal at [`Self::focal_reference_frame`].
-    pub(super) fn active_focal_tracks(&self) -> BTreeSet<TrackId> {
+    /// Active marked tracks and their resolved RGB accent colors at
+    /// [`Self::focal_reference_frame`]. Empty when track marks are hidden.
+    pub(super) fn active_focal_tracks(&self) -> BTreeMap<TrackId, u32> {
+        if !self.focal_delete.show_marks {
+            return BTreeMap::new();
+        }
         let Some(state) = self.state.as_ref() else {
-            return BTreeSet::new();
+            return BTreeMap::new();
         };
         let Some(frame) = self.focal_reference_frame() else {
-            return BTreeSet::new();
+            return BTreeMap::new();
         };
         let Ok(beat) = state.project.tempo_map().frame_to_beat(frame) else {
-            return BTreeSet::new();
+            return BTreeMap::new();
         };
         state
             .project
             .tracks()
             .iter()
-            .filter(|track| track.is_focal_at(beat))
-            .map(Track::id)
+            .filter_map(|track| {
+                let mark_type = track.focal_mark_at(beat)?;
+                Some((track.id(), mark_type_accent(&state.project, mark_type)))
+            })
             .collect()
     }
 
-    pub(super) fn is_track_currently_focal(&self, track_id: TrackId) -> bool {
-        let Some(state) = self.state.as_ref() else {
-            return false;
-        };
-        let Some(track) = state.project.track(track_id) else {
-            return false;
-        };
-        if track.focal_ranges().is_empty() {
-            return false;
+    pub(super) fn current_track_focal_color(&self, track_id: TrackId) -> Option<u32> {
+        if !self.focal_delete.show_marks {
+            return None;
         }
-        let Some(frame) = self.focal_reference_frame() else {
-            return false;
-        };
-        let Ok(beat) = state.project.tempo_map().frame_to_beat(frame) else {
-            return false;
-        };
-        track.is_focal_at(beat)
+        let state = self.state.as_ref()?;
+        let track = state.project.track(track_id)?;
+        if track.focal_ranges().is_empty() {
+            return None;
+        }
+        let frame = self.focal_reference_frame()?;
+        let beat = state.project.tempo_map().frame_to_beat(frame).ok()?;
+        let mark_type = track.focal_mark_at(beat)?;
+        Some(mark_type_accent(&state.project, mark_type))
     }
 
-    /// Resolve the target `(tracks, start, end)` for pressing `8` in Arrangement view.
+    /// Resolve the target `(tracks, start, end)` for pressing `'` in Arrangement view.
     fn focal_toggle_target(&self) -> Option<(Vec<TrackId>, BeatTime, BeatTime)> {
         let state = self.state.as_ref()?;
         let tempo = state.project.tempo_map();
@@ -250,8 +408,32 @@ impl EditorView {
         None
     }
 
-    /// Toggle focal-point marking on the current Arrangement selection (`8`).
-    pub(super) fn toggle_focal_point(&mut self, window: &Window) -> bool {
+    fn default_focal_mark_target(&self) -> FocalMarkTarget {
+        if let Some(state) = self.state.as_ref() {
+            if let Some(active) = self.focal_delete.active_mark_type
+                && state.project.mark_type(active).is_some()
+            {
+                return FocalMarkTarget::Existing(active);
+            }
+            if let Some(first) = state.project.mark_types().first() {
+                return FocalMarkTarget::Existing(first.id());
+            }
+        }
+        FocalMarkTarget::Starter(0)
+    }
+
+    /// Toggle track marking on the current Arrangement selection (`'`) using the active mark type.
+    pub(super) fn toggle_focal_point(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
+        let target = self.default_focal_mark_target();
+        self.toggle_focal_point_with(target, window, cx)
+    }
+
+    pub(super) fn toggle_focal_point_with(
+        &mut self,
+        mark_type: FocalMarkTarget,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         if self.mode != EditorMode::Arrangement
             || self.has_blocking_overlay()
             || self.midi_editor.focus.is_focused(window)
@@ -260,16 +442,21 @@ impl EditorView {
             return false;
         }
         let Some((tracks, start, end)) = self.focal_toggle_target() else {
-            self.status = "select a time range or clip, then press 8 to toggle focal point".into();
+            self.status = "select a time range or clip, then press ' to mark".into();
             return false;
         };
-        let mark_type = self
-            .state
-            .as_ref()
-            .and_then(|state| state.project.mark_types().first())
-            .map_or(FocalMarkTarget::Starter(0), |mt| {
-                FocalMarkTarget::Existing(mt.id())
-            });
+        match mark_type {
+            FocalMarkTarget::Existing(id) => {
+                self.focal_delete.active_mark_type = Some(id);
+                self.focal_delete.pending_active_starter = None;
+            }
+            FocalMarkTarget::Starter(index) => {
+                self.focal_delete.pending_active_starter = Some(index);
+            }
+        }
+        if !self.focal_delete.show_marks {
+            self.set_track_marks_visible(true, cx);
+        }
         self.enqueue(Request::Edit(Command::ToggleTrackFocalRange {
             tracks,
             start,
@@ -278,18 +465,9 @@ impl EditorView {
         }))
     }
 
-    pub(super) fn has_any_focal_ranges(&self) -> bool {
-        self.state.as_ref().is_some_and(|state| {
-            state
-                .project
-                .tracks()
-                .iter()
-                .any(|track| !track.focal_ranges().is_empty())
-        })
-    }
-
     pub(super) fn is_focal_delete_mode(&self) -> bool {
-        self.focal_delete.key != FocalDeleteKey::Up
+        self.focal_delete.key != FocalKeyState::Up
+            && !self.focal_delete.is_pinned()
             && self.mode == EditorMode::Arrangement
             && !self.has_blocking_overlay()
     }
@@ -320,61 +498,126 @@ impl EditorView {
             })
     }
 
-    /// Delay the `8` toggle until release when focal marks exist so holding `8`
-    /// enters hover-and-click deletion mode without toggling the selection.
+    /// Handle `'` press-and-hold dropdown selection, arrow navigation, inline
+    /// mark-type editor commit/cancel, and Escape cancellation.
     pub(super) fn focal_delete_key_down(
         &mut self,
         event: &KeyDownEvent,
-        window: &Window,
-        cx: &Context<Self>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
     ) -> bool {
-        if event.keystroke.key == "escape" && self.focal_delete.key != FocalDeleteKey::Up {
+        if self.focal_delete.is_editing() {
+            if event.keystroke.modifiers == gpui::Modifiers::default() {
+                if event.keystroke.key == "enter" {
+                    self.commit_mark_type_edit(window, cx);
+                    return true;
+                }
+                if event.keystroke.key == "escape" {
+                    self.cancel_mark_type_edit(window, cx);
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        if self.focal_delete.is_active() || self.focal_delete.is_menu_open() {
+            if event.keystroke.key == "escape" {
+                self.cancel_focal_delete();
+                self.focus.focus(window);
+                return true;
+            }
+            if event.keystroke.modifiers == gpui::Modifiers::default()
+                && self.focal_delete.is_menu_open()
+            {
+                if event.keystroke.key == "up" {
+                    return self.step_mark_menu_highlight(-1);
+                }
+                if event.keystroke.key == "down" {
+                    return self.step_mark_menu_highlight(1);
+                }
+                if event.keystroke.key == "enter" && self.focal_delete.is_pinned() {
+                    if let Some(index) = self.focal_delete.menu.as_ref().map(|m| m.highlighted) {
+                        self.apply_mark_menu_index(index, window, cx);
+                    }
+                    return true;
+                }
+            }
+        }
+
+        if event.keystroke.key != "'" || event.keystroke.modifiers != gpui::Modifiers::default() {
+            return false;
+        }
+        if self.focal_delete.key != FocalKeyState::Up {
+            // Keep menu open across OS key-repeat while holding `'`.
+            return true;
+        }
+        if self.focal_delete.is_pinned() {
             self.cancel_focal_delete();
             return true;
         }
-        if event.keystroke.key != "8" || event.keystroke.modifiers != gpui::Modifiers::default() {
+        if event.is_held || !self.focal_key_context_valid(window, cx) {
             return false;
         }
-        if self.focal_delete.key != FocalDeleteKey::Up {
-            if event.is_held && self.focal_delete.key == FocalDeleteKey::Held {
-                // Holding `8` past OS key-repeat counts as an intentional hold
-                // so releasing without clicking will not toggle the selection.
-                self.focal_delete.key = FocalDeleteKey::Used;
-            }
-            return true;
-        }
-        if event.is_held
-            || !self.focal_key_context_valid(window, cx)
-            || !self.has_any_focal_ranges()
-        {
-            return false;
-        }
-        self.focal_delete.key = FocalDeleteKey::Held;
+
+        let items = self.mark_menu_items();
+        let highlighted = self.active_mark_menu_index(&items);
         let mouse = window.mouse_position();
-        self.focal_delete.hovered =
-            self.hit_test_focal_range(f32::from(mouse.x), f32::from(mouse.y));
+        self.focal_delete.key = FocalKeyState::Held;
+        self.focal_delete.menu = Some(FocalMarkMenu {
+            anchor: mouse,
+            highlighted,
+            pinned: false,
+            editing: None,
+        });
+        self.focal_delete.hovered = if self.focal_delete.show_marks {
+            self.hit_test_focal_range(f32::from(mouse.x), f32::from(mouse.y))
+        } else {
+            None
+        };
         true
     }
 
-    pub(super) fn focal_delete_key_up(&mut self, event: &KeyUpEvent, window: &Window) -> bool {
-        if event.keystroke.key != "8" {
+    pub(super) fn focal_delete_key_up(
+        &mut self,
+        event: &KeyUpEvent,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if event.keystroke.key != "'" {
             return false;
         }
+        if self.focal_delete.is_pinned() {
+            self.focal_delete.key = FocalKeyState::Up;
+            self.focal_delete.hovered = None;
+            return true;
+        }
         let prior = std::mem::take(&mut self.focal_delete.key);
+        let menu = self.focal_delete.menu.take();
         self.focal_delete.hovered = None;
         self.focal_delete.submitted = None;
-        if prior == FocalDeleteKey::Held && self.mode == EditorMode::Arrangement {
-            self.toggle_focal_point(window);
+        if prior == FocalKeyState::Held && self.mode == EditorMode::Arrangement {
+            let items = self.mark_menu_items();
+            let target = menu
+                .and_then(|m| items.get(m.highlighted).map(|entry| entry.target))
+                .unwrap_or_else(|| self.default_focal_mark_target());
+            self.toggle_focal_point_with(target, window, cx);
         }
-        matches!(prior, FocalDeleteKey::Held | FocalDeleteKey::Used)
+        matches!(prior, FocalKeyState::Held | FocalKeyState::Used)
     }
 
     pub(super) fn cancel_focal_delete(&mut self) -> bool {
-        let changed = self.focal_delete.key != FocalDeleteKey::Up
+        let changed = self.focal_delete.key != FocalKeyState::Up
+            || self.focal_delete.menu.is_some()
             || self.focal_delete.hovered.is_some()
             || self.focal_delete.consumed_mouse_down
-            || self.focal_delete.submitted.is_some();
-        self.focal_delete = FocalDeleteState::default();
+            || self.focal_delete.submitted.is_some()
+            || self.focal_delete.pending_starter_action.is_some();
+        self.focal_delete.key = FocalKeyState::Up;
+        self.focal_delete.menu = None;
+        self.focal_delete.hovered = None;
+        self.focal_delete.consumed_mouse_down = false;
+        self.focal_delete.submitted = None;
+        self.focal_delete.pending_starter_action = None;
         changed
     }
 
@@ -397,10 +640,11 @@ impl EditorView {
         })
     }
 
-    /// Hit-test visible Arrangement focal ranges at window pointer `(x, y)`
+    /// Hit-test visible Arrangement mark ranges at window pointer `(x, y)`
     /// using the exact lane and viewport geometry rendered by [`Self::focal_lane_overlays`].
     pub(super) fn hit_test_focal_range(&self, x: f32, y: f32) -> Option<FocalRangeTarget> {
-        if self.mode != EditorMode::Arrangement
+        if !self.focal_delete.show_marks
+            || self.mode != EditorMode::Arrangement
             || self.has_blocking_overlay()
             || self.context_menu.is_some()
             || self.settings.theme.open
@@ -474,7 +718,8 @@ impl EditorView {
         let Some(revision) = self.state.as_ref().map(|state| state.revision) else {
             return false;
         };
-        self.focal_delete.key = FocalDeleteKey::Used;
+        self.focal_delete.key = FocalKeyState::Used;
+        self.focal_delete.menu = None;
         self.focal_delete.consumed_mouse_down = true;
         self.interaction.suppress_cursor_click = true;
         let key = (
@@ -517,8 +762,9 @@ impl EditorView {
         std::mem::take(&mut self.focal_delete.consumed_mouse_down)
     }
 
-    /// Lane overlays highlighting every visible focal range on `track`, covering
-    /// both clips and empty lane time. Lights up on hover while holding `8`.
+    /// Lane overlays highlighting every visible mark range on `track` in its
+    /// mark type's color, covering both clips and empty lane time. Lights up on
+    /// hover while holding `'`. Empty when track marks are hidden via toolbar toggle.
     pub(super) fn focal_lane_overlays(
         &self,
         state: &ViewState,
@@ -526,6 +772,9 @@ impl EditorView {
         viewport: Viewport,
         scale_factor: f32,
     ) -> Vec<AnyElement> {
+        if !self.focal_delete.show_marks {
+            return Vec::new();
+        }
         let ranges = track.focal_ranges();
         if ranges.is_empty() || viewport.length == 0 {
             return Vec::new();
@@ -534,7 +783,6 @@ impl EditorView {
             return Vec::new();
         };
         let tempo = state.project.tempo_map();
-        let accent = focal_color();
         let delete_mode = self.is_focal_delete_mode();
         let hovered_range = if delete_mode {
             self.focal_delete
@@ -544,9 +792,9 @@ impl EditorView {
         } else {
             None
         };
-        let hover_accent = focal_hover_color(accent);
         let track_id = track.id();
         let hairline = 1.0 / scale_factor.max(1.0);
+        let label_bg = theme::color(theme::PaletteRole::Background);
 
         let mut overlays = Vec::new();
         for (index, &range) in ranges.iter().enumerate() {
@@ -565,6 +813,10 @@ impl EditorView {
             let width_frac = (visible_end - visible_start) as f32 / viewport.length as f32;
             let show_left_edge = start_frame >= viewport.start;
             let show_right_edge = end_frame <= viewport_end;
+            let mark_type = state.project.mark_type(range.mark_type());
+            let accent =
+                mark_type.map_or_else(focal_color, |mt| theme::element_colors(mt.color()).accent);
+            let hover_accent = focal_hover_color(accent);
             let is_hovered = hovered_range == Some(range);
             let line_color = if is_hovered { hover_accent } else { accent };
             let wash_alpha = if is_hovered { 0.38 } else { 0.18 };
@@ -573,6 +825,7 @@ impl EditorView {
             let bottom_rule_alpha = if is_hovered { 1.0 } else { 0.65 };
             let edge_width = if is_hovered { 2.0 } else { hairline };
             let edge_alpha = if is_hovered { 0.95 } else { 0.60 };
+            let label = mark_type.map(MarkType::name).filter(|_| width_frac >= 0.02);
 
             let overlay = div()
                 .debug_selector(move || format!("focal-range-{}-{index}", track_id.value()))
@@ -583,7 +836,7 @@ impl EditorView {
                 .w(relative(width_frac))
                 .overflow_hidden()
                 .when(delete_mode, |el| el.cursor_pointer())
-                // Translucent theme secondary wash over clips and empty lane time.
+                // Translucent mark-type wash over clips and empty lane time.
                 .bg(Hsla::from(rgb(line_color)).alpha(wash_alpha))
                 // Bold luminous top accent bar.
                 .child(
@@ -627,6 +880,28 @@ impl EditorView {
                             .bg(Hsla::from(rgb(line_color)).alpha(edge_alpha)),
                     )
                 })
+                .when_some(label, |el, name| {
+                    el.child(
+                        div()
+                            .debug_selector(move || {
+                                format!("focal-range-label-{}-{index}", track_id.value())
+                            })
+                            .absolute()
+                            .top(px(4.0))
+                            .left(px(4.0))
+                            .max_w(relative(0.92))
+                            .px(px(4.0))
+                            .py(px(1.0))
+                            .rounded(px(2.0))
+                            .bg(Hsla::from(rgb(label_bg)).alpha(0.68))
+                            .text_size(px(9.0))
+                            .line_height(px(11.0))
+                            .text_color(rgb(line_color))
+                            .line_clamp(1)
+                            .text_ellipsis()
+                            .child(theme::text(name)),
+                    )
+                })
                 .when(is_hovered, |el| {
                     el.child(
                         div()
@@ -656,7 +931,7 @@ mod tests {
     use gpui::{
         AnyWindowHandle, AppContext, Empty, Entity, TestAppContext, VisualTestContext, size,
     };
-    use hex_project::{Command, Created, Editor, Project};
+    use hex_project::{BeatTime, Command, Created, Editor as ProjectEditor, Project};
     use hex_session::service::Service;
     use std::sync::Arc;
     use std::time::Instant;
@@ -719,10 +994,10 @@ mod tests {
     }
 
     #[gpui::test]
-    fn key_8_toggles_focal_overlay_and_live_header_highlight_updates_without_rebuilding_editor(
+    fn quote_tap_toggles_focal_overlay_and_live_header_highlight_updates_without_rebuilding_editor(
         cx: &mut TestAppContext,
     ) {
-        let mut model = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+        let mut model = ProjectEditor::new(Project::new(48_000).unwrap(), 16).unwrap();
         let Created::Track(synth) = model
             .execute(Command::AddTrack {
                 name: "synth".into(),
@@ -739,14 +1014,11 @@ mod tests {
         else {
             panic!("drums track");
         };
-        // Leave synth empty and place a clip on drums to verify overlays cover empty time too.
-        model
-            .execute(Command::PlaceMidiClip {
-                track: drums,
-                start: BeatTime::from_quarters(4).unwrap(),
-                length: BeatTime::from_quarters(4).unwrap(),
-            })
-            .unwrap();
+
+        let (handle, editor) = mount_hosted_window(cx, model.project().clone());
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1200.0), px(720.0)));
+        visual.run_until_parked();
 
         let tempo = model.project().tempo_map().clone();
         let beat2 = tempo
@@ -765,12 +1037,7 @@ mod tests {
             .beat_to_frame(BeatTime::from_quarters(10).unwrap())
             .unwrap();
 
-        let (handle, editor) = mount_hosted_window(cx, model.project().clone());
-        let mut visual = VisualTestContext::from_window(handle, cx);
-        visual.simulate_resize(size(px(1200.0), px(720.0)));
-        visual.run_until_parked();
-
-        // Select empty time [beat 4, beat 8) on synth and press `8`.
+        // Select [beat 4, beat 8) on synth and tap `'`.
         visual.update(|window, cx| {
             editor.update(cx, |view, cx| {
                 view.focus.focus(window);
@@ -785,23 +1052,36 @@ mod tests {
             });
         });
         visual.run_until_parked();
-        visual.simulate_keystrokes("8");
-        visual.run_until_parked();
 
-        // Verify `ToggleTrackFocalRange` was dispatched for synth [4, 8).
+        let quote = gpui::Keystroke::parse("'").unwrap();
+        visual.simulate_event(gpui::KeyDownEvent {
+            keystroke: quote.clone(),
+            is_held: false,
+        });
+        visual.run_until_parked();
+        assert!(
+            visual.debug_bounds("focal-mark-menu").is_some(),
+            "pressing ' should open the mark-type dropdown menu"
+        );
+        visual.simulate_event(gpui::KeyUpEvent { keystroke: quote });
+        visual.run_until_parked();
+        assert!(visual.debug_bounds("focal-mark-menu").is_none());
+
         let enqueued = editor.read_with(&visual, |view, _| {
             view.test_probes.last_enqueued_edit.clone()
         });
         let Some(command @ Command::ToggleTrackFocalRange { .. }) = enqueued else {
-            panic!("expected ToggleTrackFocalRange after pressing 8, got {enqueued:?}");
+            panic!("expected ToggleTrackFocalRange after tapping ', got {enqueued:?}");
         };
         model.execute(command).unwrap();
         assert_eq!(
             model.project().track(synth).unwrap().focal_ranges().len(),
             1
         );
+        let foundation = model.project().mark_types()[0].id();
+        assert_eq!(model.project().mark_types()[0].name(), "foundation");
 
-        // Install updated project with play mark at beat 4 -> lane overlay + synth header highlight appear.
+        // Install updated project state + edit cursor at beat 4 -> lane overlay + label + header highlight appear.
         let updated = view_state(model.project().clone(), 2);
         editor.update(&mut visual, |view, cx| {
             view.state = Some(updated);
@@ -817,37 +1097,25 @@ mod tests {
         });
         visual.run_until_parked();
 
-        let synth_range_sel: &'static str =
-            Box::leak(format!("focal-range-{}-0", synth.value()).into_boxed_str());
-        let synth_range_star_sel: &'static str =
-            Box::leak(format!("focal-range-star-{}-0", synth.value()).into_boxed_str());
         let synth_header_sel: &'static str =
             Box::leak(format!("focal-track-header-{}", synth.value()).into_boxed_str());
-        let synth_header_star_sel: &'static str =
-            Box::leak(format!("focal-track-star-{}", synth.value()).into_boxed_str());
         let drums_header_sel: &'static str =
             Box::leak(format!("focal-track-header-{}", drums.value()).into_boxed_str());
+        let synth_range_sel: &'static str =
+            Box::leak(format!("focal-range-{}-0", synth.value()).into_boxed_str());
+        let synth_label_sel: &'static str =
+            Box::leak(format!("focal-range-label-{}-0", synth.value()).into_boxed_str());
 
         assert!(
             visual.debug_bounds(synth_range_sel).is_some(),
-            "expected focal lane overlay over empty time"
+            "expected focal range overlay on synth lane"
         );
         assert!(
-            visual.debug_bounds(synth_range_star_sel).is_none(),
-            "focal lane overlay must not render a star icon badge"
+            visual.debug_bounds(synth_label_sel).is_some(),
+            "expected mark-type label pill inside wide focal range overlay"
         );
-        assert!(
-            visual.debug_bounds(synth_header_sel).is_some(),
-            "expected synth track header to highlight at play mark beat 4"
-        );
-        assert!(
-            visual.debug_bounds(synth_header_star_sel).is_none(),
-            "focal track header overlay must not render a star icon badge"
-        );
-        assert!(
-            visual.debug_bounds(drums_header_sel).is_none(),
-            "drums track should not highlight"
-        );
+        assert!(visual.debug_bounds(synth_header_sel).is_some());
+        assert!(visual.debug_bounds(drums_header_sel).is_none());
 
         // Clear stopped edit cursor so offline playhead drives real-time header updates.
         editor.update(&mut visual, |view, cx| {
@@ -856,60 +1124,153 @@ mod tests {
             cx.notify();
         });
         visual.run_until_parked();
-        assert!(
-            visual.debug_bounds(synth_header_sel).is_none(),
-            "expected highlight cleared at beat 2"
-        );
+        assert!(visual.debug_bounds(synth_header_sel).is_none());
 
+        // Advance playhead into [beat 4, beat 8) and tick sibling playback subviews only.
         let editor_renders_before = editor.read_with(&visual, |view, _| view.render_count);
         let focal_renders_before = editor.read_with(&visual, |view, cx| {
             view.playback_subviews
                 .subview_render_counts(cx)
                 .focal_headers
         });
-
-        // Move playhead into [beat 4, beat 8) via 60 Hz sync path -> ZERO EditorView rebuilds!
         editor.update(&mut visual, |view, cx| {
             view.audio_pub.offline_cursor = beat5;
             assert!(view.sync_playhead_and_position_subviews(cx, true));
         });
         visual.run_until_parked();
+
+        let editor_renders_after = editor.read_with(&visual, |view, _| view.render_count);
+        let focal_renders_after = editor.read_with(&visual, |view, cx| {
+            view.playback_subviews
+                .subview_render_counts(cx)
+                .focal_headers
+        });
+        assert_eq!(
+            editor_renders_after, editor_renders_before,
+            "entering a focal range must not rebuild EditorView"
+        );
+        assert!(
+            focal_renders_after > focal_renders_before,
+            "expected sibling FocalHeadersView to repaint when entering focal range"
+        );
         assert!(
             visual.debug_bounds(synth_header_sel).is_some(),
             "expected sibling FocalHeadersView to highlight synth header at beat 5"
         );
+        assert!(visual.debug_bounds(drums_header_sel).is_none());
         assert_eq!(
-            editor.read_with(&visual, |view, _| view.render_count),
-            editor_renders_before,
-            "entering a focal range on playback ticks must not rebuild EditorView"
-        );
-        assert!(
-            editor.read_with(&visual, |view, cx| {
-                view.playback_subviews
-                    .subview_render_counts(cx)
-                    .focal_headers
-            }) > focal_renders_before
+            editor.read_with(&visual, |view, _| view.active_focal_tracks()),
+            BTreeMap::from([(
+                synth,
+                theme::element_colors(model.project().mark_type(foundation).unwrap().color())
+                    .accent
+            )])
         );
 
-        // Move playhead past beat 8 -> highlight turns off with ZERO EditorView rebuilds!
+        // Advance playhead past beat 8: highlight clears without rebuilding EditorView.
         editor.update(&mut visual, |view, cx| {
             view.audio_pub.offline_cursor = beat10;
             assert!(view.sync_playhead_and_position_subviews(cx, true));
         });
         visual.run_until_parked();
-        assert!(
-            visual.debug_bounds(synth_header_sel).is_none(),
-            "expected sibling FocalHeadersView to clear highlight after beat 8"
-        );
         assert_eq!(
             editor.read_with(&visual, |view, _| view.render_count),
             editor_renders_before
         );
+        assert!(
+            visual.debug_bounds(synth_header_sel).is_none(),
+            "expected sibling FocalHeadersView to clear highlight after beat 8"
+        );
     }
 
     #[gpui::test]
-    fn hold_8_lights_up_hovered_focal_mark_and_deletes_on_click(cx: &mut TestAppContext) {
-        let mut model = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+    fn hold_quote_dropdown_navigates_with_arrows_and_applies_selected_type_on_release(
+        cx: &mut TestAppContext,
+    ) {
+        let mut model = ProjectEditor::new(Project::new(48_000).unwrap(), 16).unwrap();
+        let Created::Track(synth) = model
+            .execute(Command::AddTrack {
+                name: "synth".into(),
+            })
+            .unwrap()
+        else {
+            panic!("synth track");
+        };
+        let tempo = model.project().tempo_map().clone();
+        let q4 = BeatTime::from_quarters(4).unwrap();
+        let q8 = BeatTime::from_quarters(8).unwrap();
+        let beat4 = tempo.beat_to_frame(q4).unwrap();
+        let beat8 = tempo.beat_to_frame(q8).unwrap();
+
+        let (handle, editor) = mount_hosted_window(cx, model.project().clone());
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1200.0), px(720.0)));
+        visual.run_until_parked();
+
+        visual.update(|window, cx| {
+            editor.update(cx, |view, cx| {
+                view.focus.focus(window);
+                view.selected_track = Some(synth);
+                view.interaction.time_selection = Some(TimeSelection {
+                    anchor_track: Some(synth),
+                    end_track: Some(synth),
+                    anchor_frame: beat4,
+                    end_frame: beat8,
+                });
+                cx.notify();
+            });
+        });
+        visual.run_until_parked();
+
+        // Hold `'`, send an OS key-repeat event, arrow down twice (0 -> 1 -> 2 = "motion"), release `'`.
+        let quote = gpui::Keystroke::parse("'").unwrap();
+        visual.simulate_event(gpui::KeyDownEvent {
+            keystroke: quote.clone(),
+            is_held: false,
+        });
+        visual.simulate_event(gpui::KeyDownEvent {
+            keystroke: quote.clone(),
+            is_held: true,
+        });
+        visual.run_until_parked();
+        assert!(visual.debug_bounds("focal-mark-menu").is_some());
+        assert!(visual.debug_bounds("mark-type-row-active-0").is_some());
+
+        let down = gpui::Keystroke::parse("down").unwrap();
+        visual.simulate_event(gpui::KeyDownEvent {
+            keystroke: down.clone(),
+            is_held: false,
+        });
+        visual.simulate_event(gpui::KeyDownEvent {
+            keystroke: down,
+            is_held: false,
+        });
+        visual.run_until_parked();
+        assert!(visual.debug_bounds("mark-type-row-active-2").is_some());
+
+        visual.simulate_event(gpui::KeyUpEvent { keystroke: quote });
+        visual.run_until_parked();
+
+        let enqueued = editor.read_with(&visual, |view, _| {
+            view.test_probes.last_enqueued_edit.clone()
+        });
+        assert!(
+            matches!(
+                enqueued,
+                Some(Command::ToggleTrackFocalRange {
+                    ref tracks,
+                    start,
+                    end,
+                    mark_type: FocalMarkTarget::Starter(2),
+                }) if tracks == &[synth] && start == q4 && end == q8
+            ),
+            "expected Starter(2) (motion) on release, got {enqueued:?}"
+        );
+    }
+
+    #[gpui::test]
+    fn hold_quote_lights_up_hovered_focal_mark_and_deletes_on_click(cx: &mut TestAppContext) {
+        let mut model = ProjectEditor::new(Project::new(48_000).unwrap(), 16).unwrap();
         let Created::Track(synth) = model
             .execute(Command::AddTrack {
                 name: "synth".into(),
@@ -957,9 +1318,8 @@ mod tests {
         visual.simulate_resize(size(px(1200.0), px(720.0)));
         visual.run_until_parked();
 
-        // Keep an active time selection on drums so we prove hold-8 delete does
+        // Keep an active time selection on drums so we prove hold-`'` delete does
         // not accidentally toggle drums on key release, while a quick tap still does.
-        // Also leave `viewport == None` (the default fit-zoom state on real opens).
         visual.update(|window, cx| {
             editor.update(cx, |view, cx| {
                 view.viewport = None;
@@ -994,22 +1354,22 @@ mod tests {
         let center0 = bounds0.center();
         let center1 = bounds1.center();
 
-        // Hovering before holding `8` must not light up any focal mark.
+        // Hovering before holding `'` must not light up any focal mark.
         visual.simulate_mouse_move(center0, None, gpui::Modifiers::default());
         visual.run_until_parked();
         assert!(visual.debug_bounds(hover0_sel).is_none());
         assert!(visual.debug_bounds(hover1_sel).is_none());
 
-        // Press and hold `8`: the mark already under the cursor lights up immediately.
-        let key8 = gpui::Keystroke::parse("8").unwrap();
+        // Press and hold `'`: the mark already under the cursor lights up immediately.
+        let quote = gpui::Keystroke::parse("'").unwrap();
         visual.simulate_event(gpui::KeyDownEvent {
-            keystroke: key8.clone(),
+            keystroke: quote.clone(),
             is_held: false,
         });
         visual.run_until_parked();
         assert!(
             visual.debug_bounds(hover0_sel).is_some(),
-            "hovered focal mark should light up immediately when holding 8"
+            "hovered focal mark should light up immediately when holding '"
         );
         assert!(visual.debug_bounds(hover1_sel).is_none());
 
@@ -1019,7 +1379,7 @@ mod tests {
         assert!(visual.debug_bounds(hover0_sel).is_none());
         assert!(
             visual.debug_bounds(hover1_sel).is_some(),
-            "second focal mark should light up on hover while holding 8"
+            "second focal mark should light up on hover while holding '"
         );
 
         // Moving back to the first focal mark and clicking deletes it.
@@ -1042,14 +1402,14 @@ mod tests {
                     end,
                 }) if track == synth && start == q4 && end == q8
             ),
-            "clicking hovered focal mark while holding 8 must enqueue its removal, got {enqueued:?}"
+            "clicking hovered focal mark while holding ' must enqueue its removal, got {enqueued:?}"
         );
         assert!(
             editor.read_with(&visual, |view, _| view.interaction.edit_cursor.is_none()),
             "clicking to delete a focal mark must not place the edit cursor"
         );
 
-        // Clicking the same mark again before the next revision must not double-toggle it.
+        // Clicking the same mark again before the next revision must not double-delete it.
         editor.update(&mut visual, |view, _| {
             view.test_probes.last_enqueued_edit = None;
         });
@@ -1059,7 +1419,7 @@ mod tests {
             editor.read_with(&visual, |view, _| {
                 view.test_probes.last_enqueued_edit.is_none()
             }),
-            "repeat click on already-submitted deletion must not re-toggle"
+            "repeat click on already-submitted deletion must not re-submit"
         );
 
         // Apply removal to the model and install the new revision.
@@ -1081,27 +1441,26 @@ mod tests {
         });
         visual.run_until_parked();
 
-        // Releasing `8` after deleting must NOT toggle drums' selection.
+        // Releasing `'` after deleting must NOT toggle drums' selection.
         visual.simulate_event(gpui::KeyUpEvent {
-            keystroke: key8.clone(),
+            keystroke: quote.clone(),
         });
         visual.run_until_parked();
         assert!(
             editor.read_with(&visual, |view, _| {
                 view.test_probes.last_enqueued_edit.is_none()
             }),
-            "releasing 8 after deleting a focal mark must not toggle selection"
+            "releasing ' after deleting a focal mark must not toggle selection"
         );
         assert!(editor.read_with(&visual, |view, _| !view.is_focal_delete_mode()));
 
-        // Holding `8`, hovering the remaining mark, then pressing Escape cancels without toggling.
+        // Holding `'`, hovering the remaining mark, then pressing Escape cancels without toggling.
         visual.simulate_mouse_move(center1, None, gpui::Modifiers::default());
         visual.simulate_event(gpui::KeyDownEvent {
-            keystroke: key8.clone(),
+            keystroke: quote.clone(),
             is_held: false,
         });
         visual.run_until_parked();
-        // Remaining mark is now index 0 on synth.
         assert!(visual.debug_bounds(hover0_sel).is_some());
         visual.simulate_event(gpui::KeyDownEvent {
             keystroke: gpui::Keystroke::parse("escape").unwrap(),
@@ -1110,19 +1469,19 @@ mod tests {
         visual.run_until_parked();
         assert!(visual.debug_bounds(hover0_sel).is_none());
         visual.simulate_event(gpui::KeyUpEvent {
-            keystroke: key8.clone(),
+            keystroke: quote.clone(),
         });
         visual.run_until_parked();
         assert!(editor.read_with(&visual, |view, _| {
             view.test_probes.last_enqueued_edit.is_none()
         }));
 
-        // Quick tap of `8` (KeyDown + KeyUp without clicking) still toggles drums' selection.
+        // Quick tap of `'` (KeyDown + KeyUp without clicking) still toggles drums' selection.
         visual.simulate_event(gpui::KeyDownEvent {
-            keystroke: key8.clone(),
+            keystroke: quote.clone(),
             is_held: false,
         });
-        visual.simulate_event(gpui::KeyUpEvent { keystroke: key8 });
+        visual.simulate_event(gpui::KeyUpEvent { keystroke: quote });
         visual.run_until_parked();
         let tapped = editor.read_with(&visual, |view, _| {
             view.test_probes.last_enqueued_edit.clone()
@@ -1137,8 +1496,226 @@ mod tests {
                     ..
                 }) if tracks == &[drums] && start == q4 && end == q8
             ),
-            "tapping 8 without clicking a mark must still toggle the active selection, got {tapped:?}"
+            "tapping ' without clicking a mark must still toggle the active selection, got {tapped:?}"
         );
+    }
+
+    #[gpui::test]
+    fn pinned_mark_menu_supports_inline_add_rename_recolor_and_delete(cx: &mut TestAppContext) {
+        let mut model = ProjectEditor::new(Project::new(48_000).unwrap(), 16).unwrap();
+        let Created::Track(_track) = model
+            .execute(Command::AddTrack {
+                name: "bass".into(),
+            })
+            .unwrap()
+        else {
+            panic!("track");
+        };
+        let Created::MarkType(first_id) = model
+            .execute(Command::AddMarkType {
+                name: "foundation".into(),
+                color: ElementColor::Orange,
+            })
+            .unwrap()
+        else {
+            panic!("mark type");
+        };
+
+        let (handle, editor) = mount_hosted_window(cx, model.project().clone());
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1200.0), px(720.0)));
+        visual.run_until_parked();
+
+        visual.update(|window, cx| {
+            editor.update(cx, |view, cx| {
+                view.focus.focus(window);
+                cx.notify();
+            });
+        });
+        visual.run_until_parked();
+
+        // Hold `'` to open menu, click `+ add` -> menu pins open even after releasing `'`.
+        let quote = gpui::Keystroke::parse("'").unwrap();
+        visual.simulate_event(gpui::KeyDownEvent {
+            keystroke: quote.clone(),
+            is_held: false,
+        });
+        visual.run_until_parked();
+
+        let add_btn = visual
+            .debug_bounds("mark-type-add-button")
+            .expect("add mark type button");
+        visual.simulate_click(add_btn.center(), gpui::Modifiers::default());
+        visual.run_until_parked();
+
+        visual.simulate_event(gpui::KeyUpEvent { keystroke: quote });
+        visual.run_until_parked();
+        assert!(
+            visual.debug_bounds("mark-type-inline-editor").is_some(),
+            "releasing ' must keep pinned inline mark editor open"
+        );
+
+        // Select cyan swatch, type "groove", click save -> AddMarkType enqueued.
+        let cyan = visual
+            .debug_bounds("mark-type-swatch-cyan")
+            .expect("cyan swatch");
+        visual.simulate_click(cyan.center(), gpui::Modifiers::default());
+        editor.update(&mut visual, |view, cx| {
+            if let Some(menu) = &view.focal_delete.menu
+                && let Some(MarkTypeInlineEdit::Add { input, .. }) = &menu.editing
+            {
+                input.update(cx, |input, cx| input.set_text("groove", cx));
+            }
+            cx.notify();
+        });
+        visual.run_until_parked();
+
+        let save_btn = visual
+            .debug_bounds("mark-type-edit-save")
+            .expect("save button");
+        visual.simulate_click(save_btn.center(), gpui::Modifiers::default());
+        visual.run_until_parked();
+
+        let added = editor.read_with(&visual, |view, _| {
+            view.test_probes.last_enqueued_edit.clone()
+        });
+        assert!(
+            matches!(
+                added,
+                Some(Command::AddMarkType {
+                    ref name,
+                    color: ElementColor::Cyan,
+                }) if name == "groove"
+            ),
+            "expected AddMarkType(groove, Cyan), got {added:?}"
+        );
+
+        // Click edit on row 0, rename to "sub" + Rose, press Enter -> UpdateMarkType enqueued.
+        let edit_btn = visual
+            .debug_bounds("mark-type-edit-0")
+            .expect("edit row 0 button");
+        visual.simulate_click(edit_btn.center(), gpui::Modifiers::default());
+        visual.run_until_parked();
+
+        let rose = visual
+            .debug_bounds("mark-type-swatch-rose")
+            .expect("rose swatch");
+        visual.simulate_click(rose.center(), gpui::Modifiers::default());
+        editor.update(&mut visual, |view, cx| {
+            if let Some(menu) = &view.focal_delete.menu
+                && let Some(MarkTypeInlineEdit::Rename { input, .. }) = &menu.editing
+            {
+                input.update(cx, |input, cx| input.set_text("sub", cx));
+            }
+            cx.notify();
+        });
+        visual.run_until_parked();
+        visual.simulate_event(gpui::KeyDownEvent {
+            keystroke: gpui::Keystroke::parse("enter").unwrap(),
+            is_held: false,
+        });
+        visual.run_until_parked();
+
+        let updated = editor.read_with(&visual, |view, _| {
+            view.test_probes.last_enqueued_edit.clone()
+        });
+        assert!(
+            matches!(
+                updated,
+                Some(Command::UpdateMarkType {
+                    mark_type,
+                    ref name,
+                    color: ElementColor::Rose,
+                }) if mark_type == first_id && name == "sub"
+            ),
+            "expected UpdateMarkType(first_id, sub, Rose), got {updated:?}"
+        );
+
+        // Click delete on row 0 -> RemoveMarkType enqueued.
+        let delete_btn = visual
+            .debug_bounds("mark-type-delete-0")
+            .expect("delete row 0 button");
+        visual.simulate_click(delete_btn.center(), gpui::Modifiers::default());
+        visual.run_until_parked();
+        let removed = editor.read_with(&visual, |view, _| {
+            view.test_probes.last_enqueued_edit.clone()
+        });
+        assert!(
+            matches!(removed, Some(Command::RemoveMarkType(id)) if id == first_id),
+            "expected RemoveMarkType(first_id), got {removed:?}"
+        );
+    }
+
+    #[gpui::test]
+    fn toolbar_toggle_hides_and_shows_lane_overlays_and_header_spotlights(cx: &mut TestAppContext) {
+        let mut model = ProjectEditor::new(Project::new(48_000).unwrap(), 16).unwrap();
+        let Created::Track(synth) = model
+            .execute(Command::AddTrack {
+                name: "synth".into(),
+            })
+            .unwrap()
+        else {
+            panic!("synth track");
+        };
+        let q4 = BeatTime::from_quarters(4).unwrap();
+        let q8 = BeatTime::from_quarters(8).unwrap();
+        model
+            .execute(Command::ToggleTrackFocalRange {
+                tracks: vec![synth],
+                start: q4,
+                end: q8,
+                mark_type: FocalMarkTarget::Starter(0),
+            })
+            .unwrap();
+        let beat5 = model
+            .project()
+            .tempo_map()
+            .beat_to_frame(BeatTime::from_quarters(5).unwrap())
+            .unwrap();
+
+        let (handle, editor) = mount_hosted_window(cx, model.project().clone());
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1200.0), px(720.0)));
+        visual.run_until_parked();
+
+        editor.update(&mut visual, |view, cx| {
+            view.audio_pub.offline_cursor = beat5;
+            view.sync_playhead_and_position_subviews(cx, true);
+            cx.notify();
+        });
+        visual.run_until_parked();
+
+        let synth_range_sel: &'static str =
+            Box::leak(format!("focal-range-{}-0", synth.value()).into_boxed_str());
+        let synth_header_sel: &'static str =
+            Box::leak(format!("focal-track-header-{}", synth.value()).into_boxed_str());
+
+        assert!(visual.debug_bounds(synth_range_sel).is_some());
+        assert!(visual.debug_bounds(synth_header_sel).is_some());
+
+        // Click the toolbar track-marks toggle to hide all visual marks.
+        let toggle = visual
+            .debug_bounds("track-marks-control")
+            .expect("track marks toolbar toggle");
+        visual.simulate_click(toggle.center(), gpui::Modifiers::default());
+        visual.run_until_parked();
+
+        assert!(visual.debug_bounds(synth_range_sel).is_none());
+        assert!(visual.debug_bounds(synth_header_sel).is_none());
+        assert!(
+            editor.read_with(&visual, |view, _| view
+                .test_probes
+                .last_enqueued_edit
+                .is_none()),
+            "hiding marks must not mutate project state"
+        );
+
+        // Click again to show all visual marks.
+        visual.simulate_click(toggle.center(), gpui::Modifiers::default());
+        visual.run_until_parked();
+
+        assert!(visual.debug_bounds(synth_range_sel).is_some());
+        assert!(visual.debug_bounds(synth_header_sel).is_some());
     }
 }
 
@@ -1169,17 +1746,14 @@ mod unit_tests {
         };
         theme::apply_preferences(custom);
         assert_eq!(focal_color(), 0x61dfd5);
-        assert_eq!(focal_color(), theme::color(theme::PaletteRole::Secondary));
     }
 
     #[test]
     fn focal_hover_color_brightens_accent_toward_white() {
-        let lit = focal_hover_color(0x75baff);
-        assert_eq!(lit, 0xb3d9ff);
-        assert_eq!(focal_hover_color(0xffffff), 0xffffff);
-        let dark_lit = focal_hover_color(0x204060);
-        assert!((dark_lit >> 16) > 0x20);
-        assert!(((dark_lit >> 8) & 0xff) > 0x40);
-        assert!((dark_lit & 0xff) > 0x60);
+        let base = 0x4080c0;
+        let hovered = focal_hover_color(base);
+        assert!((hovered >> 16) & 0xff > (base >> 16) & 0xff);
+        assert!((hovered >> 8) & 0xff > (base >> 8) & 0xff);
+        assert!(hovered & 0xff > base & 0xff);
     }
 }

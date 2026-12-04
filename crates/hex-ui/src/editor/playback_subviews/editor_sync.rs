@@ -184,10 +184,9 @@ impl EditorView {
         });
 
         let active_focal = self.active_focal_tracks();
-        let focal_accent = crate::editor::focal_points::focal_color();
         let focal_entity = self.playback_subviews.focal_headers.clone();
         let focal_changed = focal_entity.update(cx, |view, cx| {
-            let changed = view.sync(active_focal, focal_accent);
+            let changed = view.sync(active_focal);
             if changed && notify {
                 cx.notify();
             }
@@ -449,10 +448,9 @@ impl EditorView {
             .inset_0()
             .into_any_element();
         }
-        if !self.is_track_currently_focal(track_id) {
+        let Some(accent) = self.current_track_focal_color(track_id) else {
             return div().into_any_element();
-        }
-        let accent = crate::editor::focal_points::focal_color();
+        };
         div()
             .absolute()
             .inset_0()
