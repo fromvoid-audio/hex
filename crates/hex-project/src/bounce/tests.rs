@@ -579,13 +579,14 @@ fn whole_track_refuses_incomplete_content_without_mutating_history() {
             active: false,
         })
         .unwrap();
+    // A track with only deactivated Arrangement clips plans zero rendered files
+    // so bounce-in-place clears those clips and devices without rendering audio.
     assert!(
         editor
             .project()
             .plan_arrangement_bounce(&target, true)
-            .unwrap_err()
-            .to_string()
-            .contains("activate all")
+            .unwrap()
+            .is_empty()
     );
     editor
         .execute(Command::SetClipActive { clip, active: true })
@@ -1079,4 +1080,452 @@ fn multi_track_in_place_bounce_handles_long_spans_empty_tracks_and_groups_atomic
             .devices()
             .is_empty()
     );
+}
+
+#[test]
+fn whole_track_bounce_excludes_and_clears_deactivated_clips_atomically() {
+    let mut editor = crate::Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+    let fx = hex_lattice_contract::NativeDeviceState::new(
+        hex_lattice_contract::DeviceTypeId::new("hex.test.fx").unwrap(),
+        1,
+        vec![1],
+    )
+    .unwrap();
+    // Track 1: active clip [500..600) with deactivated clips before [0..100) and after [700..800).
+    let Created::Imported {
+        track: mixed_track,
+        clip: early_muted,
+        ..
+    } = editor
+        .execute(Command::ImportAudioTrack {
+            name: "mixed".into(),
+            path: "a.wav".into(),
+            sample_rate: 48_000,
+            frames: 100,
+        })
+        .unwrap()
+    else {
+        panic!("import")
+    };
+    let Created::Imported {
+        clip: active_clip, ..
+    } = editor
+        .execute(Command::ImportPreparedAudioClip {
+            track: mixed_track,
+            start: 500,
+            path: "b.wav".into(),
+            source_sample_rate: 48_000,
+            source_frames: 100,
+            playback_frames: 100,
+            conversion_version: crate::IDENTITY_CONVERSION,
+        })
+        .unwrap()
+    else {
+        panic!("import")
+    };
+    let Created::Imported {
+        clip: late_muted, ..
+    } = editor
+        .execute(Command::ImportPreparedAudioClip {
+            track: mixed_track,
+            start: 700,
+            path: "c.wav".into(),
+            source_sample_rate: 48_000,
+            source_frames: 100,
+            playback_frames: 100,
+            conversion_version: crate::IDENTITY_CONVERSION,
+        })
+        .unwrap()
+    else {
+        panic!("import")
+    };
+    for clip in [early_muted, late_muted] {
+        editor
+            .execute(Command::SetClipActive {
+                clip,
+                active: false,
+            })
+            .unwrap();
+    }
+    editor
+        .execute(Command::InsertDevice {
+            track: mixed_track,
+            before: None,
+            state: fx.clone(),
+        })
+        .unwrap();
+
+    // Track 2: only deactivated Arrangement clips (audio + MIDI) and a device.
+    let Created::Imported {
+        track: muted_only,
+        clip: muted_audio,
+        ..
+    } = editor
+        .execute(Command::ImportAudioTrack {
+            name: "muted only".into(),
+            path: "d.wav".into(),
+            sample_rate: 48_000,
+            frames: 100,
+        })
+        .unwrap()
+    else {
+        panic!("import")
+    };
+    let Created::Clip(muted_midi) = editor
+        .execute(Command::PlaceMidiClip {
+            track: muted_only,
+            start: crate::BeatTime::ONE,
+            length: crate::BeatTime::ONE,
+        })
+        .unwrap()
+    else {
+        panic!("midi")
+    };
+    for clip in [muted_audio, muted_midi] {
+        editor
+            .execute(Command::SetClipActive {
+                clip,
+                active: false,
+            })
+            .unwrap();
+    }
+    editor
+        .execute(Command::InsertDevice {
+            track: muted_only,
+            before: None,
+            state: fx.clone(),
+        })
+        .unwrap();
+
+    // Track 3: deactivated Arrangement clip + Console cell + device.
+    let Created::Imported {
+        track: console_track,
+        clip: console_arr,
+        ..
+    } = editor
+        .execute(Command::ImportAudioTrack {
+            name: "console".into(),
+            path: "e.wav".into(),
+            sample_rate: 48_000,
+            frames: 100,
+        })
+        .unwrap()
+    else {
+        panic!("import")
+    };
+    let Created::Scene(scene) = editor
+        .execute(Command::AddScene {
+            name: "scene".into(),
+        })
+        .unwrap()
+    else {
+        panic!("scene")
+    };
+    editor
+        .execute(Command::CopyArrangementAudioClipToSession {
+            source: console_arr,
+            scene,
+        })
+        .unwrap();
+    editor
+        .execute(Command::SetClipActive {
+            clip: console_arr,
+            active: false,
+        })
+        .unwrap();
+    editor
+        .execute(Command::InsertDevice {
+            track: console_track,
+            before: None,
+            state: fx.clone(),
+        })
+        .unwrap();
+
+    // Track 4: truly empty track with a device (must stay skipped/untouched).
+    let Created::Track(empty_track) = editor
+        .execute(Command::AddTrack {
+            name: "empty".into(),
+        })
+        .unwrap()
+    else {
+        panic!("empty")
+    };
+    editor
+        .execute(Command::InsertDevice {
+            track: empty_track,
+            before: None,
+            state: fx.clone(),
+        })
+        .unwrap();
+
+    // Track 5: muted track with an active clip (stays muted after pre-mixer bounce).
+    let Created::Imported {
+        track: muted_track, ..
+    } = editor
+        .execute(Command::ImportAudioTrack {
+            name: "muted track".into(),
+            path: "f.wav".into(),
+            sample_rate: 48_000,
+            frames: 100,
+        })
+        .unwrap()
+    else {
+        panic!("import")
+    };
+    editor
+        .execute(Command::Mute {
+            track: muted_track,
+            muted: true,
+        })
+        .unwrap();
+    editor
+        .execute(Command::InsertDevice {
+            track: muted_track,
+            before: None,
+            state: fx,
+        })
+        .unwrap();
+
+    // Single-track bounce of muted-only track clears its clips and devices with 0 rendered files.
+    let before_single = editor.project().snapshot();
+    assert!(
+        editor
+            .project()
+            .plan_arrangement_bounce(&BounceTarget::Track(muted_only), true)
+            .unwrap()
+            .is_empty()
+    );
+    let created = editor
+        .execute(Command::CommitArrangementBounce {
+            target: BounceTarget::Track(muted_only),
+            in_place: true,
+            adoption: BounceAdoption::NewTracks,
+            files: Vec::new(),
+        })
+        .unwrap();
+    assert_eq!(created, Created::None);
+    let cleared = editor.project().track(muted_only).unwrap();
+    assert!(cleared.clips().is_empty() && cleared.midi_clips().is_empty());
+    assert!(cleared.devices().is_empty());
+    assert!(editor.undo());
+    assert_eq!(editor.project().snapshot().tracks, before_single.tracks);
+
+    // Multi-track bounce across all five tracks.
+    let before_multi = editor.project().snapshot();
+    let target = BounceTarget::Tracks(vec![
+        mixed_track,
+        muted_only,
+        console_track,
+        empty_track,
+        muted_track,
+    ]);
+    let plan = editor
+        .project()
+        .plan_arrangement_bounce(&target, true)
+        .unwrap();
+    // Mixed track spans ONLY its active clip [500..600), while removing all 3 clips.
+    assert_eq!(plan.len(), 3);
+    assert_eq!(
+        (plan[0].track, plan[0].start, plan[0].end),
+        (mixed_track, 500, 600)
+    );
+    assert_eq!(plan[0].clips, vec![early_muted, active_clip, late_muted]);
+    assert!(matches!(
+        plan[1].source,
+        crate::BounceSource::Console { .. }
+    ));
+    assert_eq!(plan[1].track, console_track);
+    assert_eq!(
+        (plan[2].track, plan[2].start, plan[2].end),
+        (muted_track, 0, 100)
+    );
+    // Include a release tail on mixed_track overlapping late_muted's old [700..800) span.
+    let files = vec![
+        BounceFile {
+            source: plan[0].source,
+            track: plan[0].track,
+            start: plan[0].start,
+            frames: 250,
+            path: "mixed-bounce.wav".into(),
+        },
+        BounceFile {
+            source: plan[1].source,
+            track: plan[1].track,
+            start: plan[1].start,
+            frames: plan[1].end - plan[1].start,
+            path: "console-bounce.wav".into(),
+        },
+        BounceFile {
+            source: plan[2].source,
+            track: plan[2].track,
+            start: plan[2].start,
+            frames: plan[2].end - plan[2].start,
+            path: "muted-track-bounce.wav".into(),
+        },
+    ];
+    editor
+        .execute(Command::CommitArrangementBounce {
+            target,
+            in_place: true,
+            adoption: BounceAdoption::NewTracks,
+            files,
+        })
+        .unwrap();
+
+    let mixed = editor.project().track(mixed_track).unwrap();
+    assert_eq!(mixed.clips().len(), 1);
+    assert_eq!(
+        (mixed.clips()[0].start(), mixed.clips()[0].duration()),
+        (500, 250)
+    );
+    assert!(mixed.devices().is_empty());
+
+    let cleared = editor.project().track(muted_only).unwrap();
+    assert!(cleared.clips().is_empty() && cleared.midi_clips().is_empty());
+    assert!(cleared.devices().is_empty());
+
+    let console_after = editor.project().track(console_track).unwrap();
+    assert!(console_after.clips().is_empty());
+    assert!(console_after.devices().is_empty());
+
+    assert_eq!(
+        editor.project().track(empty_track).unwrap().devices().len(),
+        1
+    );
+
+    let muted_after = editor.project().track(muted_track).unwrap();
+    assert!(muted_after.muted());
+    assert_eq!(muted_after.clips().len(), 1);
+    assert!(muted_after.devices().is_empty());
+
+    assert!(editor.undo());
+    assert_eq!(editor.project().snapshot().tracks, before_multi.tracks);
+    assert!(editor.redo());
+    assert!(
+        editor
+            .project()
+            .track(muted_only)
+            .unwrap()
+            .clips()
+            .is_empty()
+    );
+    assert!(
+        editor
+            .project()
+            .track(console_track)
+            .unwrap()
+            .clips()
+            .is_empty()
+    );
+}
+
+#[test]
+fn shared_source_multi_track_bounce_clears_receiver_when_peer_only_has_deactivated_midi() {
+    let mut editor = crate::Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+    let Created::Track(receiver) = editor
+        .execute(Command::InsertTrackWithDevice {
+            name: "receiver".into(),
+            before_track: None,
+            slot: TrackDeviceSlot::Instrument,
+            state: default_instrument_state().unwrap(),
+        })
+        .unwrap()
+    else {
+        panic!("receiver")
+    };
+    let source = editor
+        .project()
+        .track(receiver)
+        .unwrap()
+        .source_id()
+        .unwrap();
+    let Created::Track(peer) = editor
+        .execute(Command::AddMidiTrack {
+            name: "linked".into(),
+        })
+        .unwrap()
+    else {
+        panic!("peer")
+    };
+    editor
+        .execute(Command::BindTrackSource {
+            track: peer,
+            source: Some(source),
+        })
+        .unwrap();
+    let Created::Clip(receiver_midi) = editor
+        .execute(Command::PlaceMidiClip {
+            track: receiver,
+            start: crate::BeatTime::ZERO,
+            length: crate::BeatTime::ONE,
+        })
+        .unwrap()
+    else {
+        panic!("receiver midi")
+    };
+    let Created::Clip(peer_midi) = editor
+        .execute(Command::PlaceMidiClip {
+            track: peer,
+            start: crate::BeatTime::ZERO,
+            length: crate::BeatTime::ONE,
+        })
+        .unwrap()
+    else {
+        panic!("peer midi")
+    };
+    editor
+        .execute(Command::SetClipActive {
+            clip: peer_midi,
+            active: false,
+        })
+        .unwrap();
+    let before = editor.project().snapshot();
+    let target = BounceTarget::Tracks(vec![receiver, peer]);
+    let plan = editor
+        .project()
+        .plan_arrangement_bounce(&target, true)
+        .unwrap();
+    assert_eq!(plan.len(), 1);
+    assert_eq!(plan[0].track, receiver);
+    assert_eq!(plan[0].clips, vec![receiver_midi]);
+    editor
+        .execute(Command::CommitArrangementBounce {
+            target,
+            in_place: true,
+            adoption: BounceAdoption::NewTracks,
+            files: vec![BounceFile {
+                source: plan[0].source,
+                track: receiver,
+                start: plan[0].start,
+                frames: plan[0].end - plan[0].start,
+                path: "receiver-bounce.wav".into(),
+            }],
+        })
+        .unwrap();
+    assert!(
+        editor
+            .project()
+            .track(peer)
+            .unwrap()
+            .midi_clips()
+            .is_empty()
+    );
+    assert!(editor.project().track(peer).unwrap().instrument().is_none());
+    assert!(
+        editor
+            .project()
+            .track(receiver)
+            .unwrap()
+            .instrument()
+            .is_none()
+    );
+    assert!(
+        !editor
+            .project()
+            .track(receiver)
+            .unwrap()
+            .retained_source_path()
+    );
+    assert!(editor.undo());
+    assert_eq!(editor.project().snapshot().tracks, before.tracks);
 }

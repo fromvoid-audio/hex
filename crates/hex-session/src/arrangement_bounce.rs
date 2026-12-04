@@ -151,6 +151,7 @@ pub(crate) fn isolated(
             .map(|track| match &track.content {
                 TrackContentSnapshot::Hybrid { midi_clips, .. } => midi_clips
                     .iter()
+                    .filter(|clip| !target.is_whole_track() || clip.active)
                     .map(|clip| clip.id)
                     .collect::<std::collections::BTreeSet<_>>(),
                 _ => std::collections::BTreeSet::new(),
@@ -442,6 +443,12 @@ impl Session {
             .project()
             .plan_arrangement_bounce(&target, in_place)
             .map_err(|e| e.to_string())?;
+        if plan.is_empty() {
+            if control.is_cancelled() || self.shutdown.load(Ordering::Acquire) {
+                return Err("bounce cancelled".into());
+            }
+            return commit(self, Vec::new(), Vec::new());
+        }
         if self
             .media
             .len()
@@ -591,6 +598,12 @@ impl Session {
             .project()
             .plan_arrangement_bounce(&target, in_place)
             .map_err(|e| e.to_string())?;
+        if plan.is_empty() {
+            if control.is_cancelled() || self.shutdown.load(Ordering::Acquire) {
+                return Err("bounce cancelled".into());
+            }
+            return commit(self, Vec::new(), Vec::new());
+        }
         if self
             .media
             .len()
@@ -664,7 +677,9 @@ impl Session {
             Resident(ResidentAsset),
             Verified(VerifiedAudioFile),
         }
-        if prepared.len() != files.len() || prepared.is_empty() {
+        if prepared.len() != files.len()
+            || (prepared.is_empty() && !(in_place && target.is_whole_track()))
+        {
             return Err(SessionError::Invalid("bounce media count differs"));
         }
         let resident_count = prepared
@@ -987,6 +1002,14 @@ impl Session {
         }
         if owner.is_frozen() {
             return Err("track is already frozen".into());
+        }
+        if self
+            .project()
+            .plan_arrangement_bounce(&BounceTarget::Track(track), true)
+            .map_err(|e| e.to_string())?
+            .is_empty()
+        {
+            return Err("track has no active arrangement material to freeze".into());
         }
         self.bounce_arrangement_using(
             BounceTarget::Track(track),

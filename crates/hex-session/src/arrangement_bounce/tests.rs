@@ -2746,6 +2746,265 @@ fn track_freeze_renders_equivalent_audio_survives_save_reopen_and_unfreezes_with
     assert!(!session.project().track(track).unwrap().is_frozen());
 }
 
+#[test]
+fn whole_track_bounce_renders_only_active_clips_and_clears_deactivated_only_tracks() {
+    let folder = Folder::new();
+    let a_path = folder.0.join("a.wav");
+    let b_path = folder.0.join("b.wav");
+    let c_path = folder.0.join("c.wav");
+    let d_path = folder.0.join("d.wav");
+    grouping::write_fixture(&a_path, 8_000, &[[0.25, -0.25]; 64]);
+    grouping::write_fixture(&b_path, 8_000, &[[0.9, 0.9]; 64]);
+    grouping::write_fixture(&c_path, 8_000, &[[0.5, -0.5]; 64]);
+    grouping::write_fixture(&d_path, 8_000, &[[0.75, 0.75]; 64]);
+    let decode = |path: &Path| {
+        PreparedImport::new(
+            hex_media::decode_wav_file(path, hex_media::Limits::new(65_536, 4_096)).unwrap(),
+        )
+        .unwrap()
+    };
+
+    let mut session = Session::new(8_000, 16, 16_384).unwrap();
+    let Created::Track(mixed) = session
+        .command(Command::AddTrack {
+            name: "mixed".into(),
+        })
+        .unwrap()
+    else {
+        panic!("track")
+    };
+    let (
+        Created::Imported {
+            clip: early_muted, ..
+        },
+        _,
+    ) = session
+        .import_prepared_audio_clip_revision(decode(&d_path), mixed, 0, None)
+        .unwrap()
+    else {
+        panic!("import")
+    };
+    let (
+        Created::Imported {
+            clip: first_active, ..
+        },
+        _,
+    ) = session
+        .import_prepared_audio_clip_revision(decode(&a_path), mixed, 128, None)
+        .unwrap()
+    else {
+        panic!("import")
+    };
+    let (
+        Created::Imported {
+            clip: middle_muted, ..
+        },
+        _,
+    ) = session
+        .import_prepared_audio_clip_revision(decode(&b_path), mixed, 192, None)
+        .unwrap()
+    else {
+        panic!("import")
+    };
+    let (
+        Created::Imported {
+            clip: second_active,
+            ..
+        },
+        _,
+    ) = session
+        .import_prepared_audio_clip_revision(decode(&c_path), mixed, 256, None)
+        .unwrap()
+    else {
+        panic!("import")
+    };
+    let _ = (first_active, second_active);
+    for clip in [early_muted, middle_muted] {
+        session
+            .command(Command::SetClipActive {
+                clip,
+                active: false,
+            })
+            .unwrap();
+    }
+
+    let Created::Track(muted_only) = session
+        .command(Command::AddTrack {
+            name: "muted only".into(),
+        })
+        .unwrap()
+    else {
+        panic!("track")
+    };
+    let (
+        Created::Imported {
+            clip: only_clip, ..
+        },
+        _,
+    ) = session
+        .import_prepared_audio_clip_revision(decode(&b_path), muted_only, 0, None)
+        .unwrap()
+    else {
+        panic!("import")
+    };
+    session
+        .command(Command::SetClipActive {
+            clip: only_clip,
+            active: false,
+        })
+        .unwrap();
+    let fx = hex_engine::default_native_device_state_for_class(
+        hex_engine::NativeDeviceClass::Effect,
+        hex_lattice_contract::DeviceTypeId::from_static("hex.limiter"),
+    )
+    .unwrap();
+    session
+        .command(Command::InsertDevice {
+            track: muted_only,
+            before: None,
+            state: fx.clone(),
+        })
+        .unwrap();
+
+    // Muted track with an active clip still bounces pre-mixer and stays muted.
+    let Created::Track(muted_track) = session
+        .command(Command::AddTrack {
+            name: "muted track".into(),
+        })
+        .unwrap()
+    else {
+        panic!("track")
+    };
+    session
+        .import_prepared_audio_clip_revision(decode(&a_path), muted_track, 0, None)
+        .unwrap();
+    session
+        .command(Command::Mute {
+            track: muted_track,
+            muted: true,
+        })
+        .unwrap();
+    session
+        .command(Command::InsertDevice {
+            track: muted_track,
+            before: None,
+            state: fx,
+        })
+        .unwrap();
+
+    // Freezing a track with only deactivated clips refuses without modifying the project.
+    let freeze_err = session
+        .freeze_track(
+            muted_only,
+            &folder.0,
+            &hex_export::ExportControl::default(),
+            None,
+        )
+        .unwrap_err();
+    assert!(freeze_err.contains("no active"), "unexpected: {freeze_err}");
+
+    // Single-track bounce of deactivated-only track clears clips & devices with no WAV rendered.
+    let empty_dir = folder.0.join("zero-files");
+    let before_clear = session.project().clone();
+    let (created, _) = session
+        .bounce_arrangement(
+            BounceTarget::Track(muted_only),
+            true,
+            &empty_dir,
+            &hex_export::ExportControl::default(),
+            None,
+        )
+        .unwrap();
+    assert_eq!(created, Created::None);
+    assert!(
+        !empty_dir.exists(),
+        "zero-file bounce should not create bounce dir"
+    );
+    assert!(
+        session
+            .project()
+            .track(muted_only)
+            .unwrap()
+            .clips()
+            .is_empty()
+    );
+    assert!(
+        session
+            .project()
+            .track(muted_only)
+            .unwrap()
+            .devices()
+            .is_empty()
+    );
+    assert!(session.undo());
+    assert_eq!(session.project(), &before_clear);
+
+    // Multi-track bounce prints only active clips on `mixed` (silence in middle gap),
+    // clears `muted_only`, and preserves muted pre-mixer audio on `muted_track` in one Undo step.
+    let mut before = session.project().snapshot();
+    let before_rev = session.compile_prepared_revision(None).unwrap();
+    let before_latency = before_rev.arrangement().main_latency_frames() as usize;
+    let expected = pcm(before_rev, 320 + before_latency).split_off(before_latency);
+    let (created, rev) = session
+        .bounce_arrangement(
+            BounceTarget::Tracks(vec![mixed, muted_only, muted_track]),
+            true,
+            &folder.0,
+            &hex_export::ExportControl::default(),
+            None,
+        )
+        .unwrap();
+    assert!(matches!(created, Created::Clips { first, last } if first != last));
+    assert_eq!(rev.arrangement().main_latency_frames(), 0);
+    let mixed_after = session.project().track(mixed).unwrap();
+    assert_eq!(mixed_after.clips().len(), 1);
+    assert_eq!(mixed_after.clips()[0].start(), 128);
+    let rendered = session
+        .audio(mixed_after.clips()[0].asset())
+        .unwrap()
+        .frames();
+    assert!(rendered.len() >= 192);
+    // Middle gap [64..128) (frames 192..256 on timeline) where `middle_muted` sat must be silent.
+    assert!(rendered[64..128].iter().all(|frame| *frame == [0.0; 2]));
+    // Full timeline playback after bounce matches what was heard before bounce.
+    assert_eq!(pcm(rev, 320), expected);
+    assert!(
+        session
+            .project()
+            .track(muted_only)
+            .unwrap()
+            .clips()
+            .is_empty()
+    );
+    assert!(
+        session
+            .project()
+            .track(muted_only)
+            .unwrap()
+            .devices()
+            .is_empty()
+    );
+    let muted_track_after = session.project().track(muted_track).unwrap();
+    assert!(muted_track_after.muted());
+    assert!(muted_track_after.devices().is_empty());
+    assert_eq!(muted_track_after.clips().len(), 1);
+    assert!(
+        session
+            .audio(muted_track_after.clips()[0].asset())
+            .unwrap()
+            .frames()
+            .iter()
+            .flatten()
+            .any(|s| s.abs() > 0.1),
+        "muted track bounce prints pre-mixer audio while keeping track muted"
+    );
+    assert!(session.undo());
+    let undone = session.project().snapshot();
+    assert!(undone.next_id > before.next_id);
+    before.next_id = undone.next_id;
+    assert_eq!(undone, before);
+}
+
 #[path = "tests/group_bounces.rs"]
 mod group_bounces;
 #[path = "tests/parallel.rs"]
