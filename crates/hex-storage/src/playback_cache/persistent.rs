@@ -137,9 +137,9 @@ impl PlaybackCache {
                 target
                     .write_all_at(&bytes[..take], writer.cache.offset + cursor)
                     .ok()?;
+                writer.unwritten.release(take as u64);
                 cursor += take as u64;
             }
-            writer.written = key.frames;
             return writer.finish();
         };
         reserve_bytes(size)?;
