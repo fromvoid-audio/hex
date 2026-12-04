@@ -55,31 +55,33 @@ impl VerifiedAudioFile {
             return Err(SessionError::Invalid("waveform detail window cancelled"));
         }
 
+        let mut original = if self.playback_cache.is_none() {
+            Some(self.open_waveform_reader(&mut cancelled)?)
+        } else {
+            None
+        };
         let mut frames = Vec::new();
         frames
             .try_reserve_exact(len)
             .map_err(|_| SessionError::Allocation)?;
         frames.resize(len, [0.0; 2]);
 
-        let mut filled_from_cache = false;
         if let Some((_, cache)) = &self.playback_cache {
-            let mut ok = true;
             let mut offset = 0usize;
             for chunk in frames.chunks_mut(DETAIL_READ_CHUNK_FRAMES) {
                 if cancelled() {
                     return Err(SessionError::Invalid("waveform detail window cancelled"));
                 }
                 if cache.read(start + offset as u64, chunk).is_err() {
-                    ok = false;
+                    original = Some(self.open_waveform_reader(&mut cancelled)?);
                     break;
                 }
                 offset += chunk.len();
             }
-            filled_from_cache = ok;
         }
 
-        if !filled_from_cache {
-            self.read_original_detail_frames(start, &mut frames, &mut cancelled)?;
+        if let Some(reader) = original {
+            self.read_original_detail_frames(reader, start, &mut frames, &mut cancelled)?;
         }
 
         if cancelled() {
@@ -94,11 +96,11 @@ impl VerifiedAudioFile {
 
     fn read_original_detail_frames(
         &self,
+        mut reader: VerifiedWavReader,
         start: u64,
         frames: &mut [[f32; 2]],
         cancelled: &mut impl FnMut() -> bool,
     ) -> Result<(), SessionError> {
-        let mut reader = self.open_waveform_reader(cancelled)?;
         if self.source_rate() == self.project_rate() {
             let chunk_size = reader.max_window_frames().min(DETAIL_READ_CHUNK_FRAMES);
             if chunk_size == 0 {
@@ -252,6 +254,7 @@ mod tests {
         file.prepare_waveform_with_progress(true, || false, |_, _| {})
             .unwrap();
         assert!(file.playback_cache().is_some());
+        std::fs::remove_file(path).unwrap();
         let cached = file
             .read_waveform_detail_window(10_000, 14_500, || false)
             .expect("cached detail window");
