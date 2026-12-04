@@ -295,25 +295,91 @@ impl EditorView {
         let entity = cx.entity();
         let pointer = canvas(
             |_, _, _| (),
-            move |_, _, window, _cx| {
+            move |bounds, _, window, cx| {
+                entity.update(cx, |view, _| {
+                    view.timeline_caches.locator_strip_bounds =
+                        Some(crate::editor::drag::LaneBounds {
+                            left: f32::from(bounds.origin.x),
+                            width: f32::from(bounds.size.width),
+                            top: f32::from(bounds.origin.y),
+                            height: f32::from(bounds.size.height),
+                        });
+                    view.timeline_caches.locator_strip_epoch =
+                        view.timeline_caches.drag_layout_generation;
+                });
+                let down = entity.clone();
+                window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
+                    if !phase.bubble()
+                        || event.button != MouseButton::Left
+                        || event.modifiers.alt
+                        || event.modifiers.control
+                        || !crate::editor::arrangement::bounds_or_leading_buffer_contains(
+                            bounds,
+                            event.position,
+                        )
+                    {
+                        return;
+                    }
+                    let started = down.update(cx, |view, cx| {
+                        if view.pointer_hits_review_handle(event.position) {
+                            return false;
+                        }
+                        if view.begin_locator_strip_time_selection_gesture(
+                            f32::from(event.position.x),
+                            f32::from(event.position.y),
+                            bounds,
+                            event.modifiers.platform,
+                            event.modifiers.shift,
+                        ) {
+                            view.focus.focus(window);
+                            view.focus_detail_context(window, cx);
+                            cx.notify();
+                            true
+                        } else {
+                            false
+                        }
+                    });
+                    if started {
+                        cx.stop_propagation();
+                    }
+                });
                 let moving = entity.clone();
                 window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
                     if !phase.capture() {
                         return;
                     }
                     let handled = moving.update(cx, |view, cx| {
-                        if view.locators.drag.is_none() {
-                            return false;
+                        if view.locators.drag.is_some() {
+                            if event.pressed_button == Some(MouseButton::Left)
+                                && view.locators.focus.is_focused(window)
+                            {
+                                view.update_locator_drag(event.position, event.modifiers.platform);
+                            } else {
+                                view.locators.drag = None;
+                            }
+                            cx.notify();
+                            return true;
                         }
-                        if event.pressed_button == Some(MouseButton::Left)
-                            && view.locators.focus.is_focused(window)
-                        {
-                            view.update_locator_drag(event.position, event.modifiers.platform);
+                        let hover_changed = if event.pressed_button.is_none()
+                            && crate::editor::arrangement::bounds_or_leading_buffer_contains(
+                                bounds,
+                                event.position,
+                            ) {
+                            view.update_timeline_cursor_hover(
+                                crate::editor::edit_cursor::TimelineHoverSurface::LocatorStrip,
+                                event.position,
+                                bounds,
+                                event.modifiers.platform,
+                            )
                         } else {
-                            view.locators.drag = None;
+                            view.clear_timeline_cursor_hover(Some(
+                                crate::editor::edit_cursor::TimelineHoverSurface::LocatorStrip,
+                            ))
+                        };
+                        if hover_changed {
+                            cx.notify();
                         }
-                        cx.notify();
-                        true
+                        false
                     });
                     if handled {
                         cx.stop_propagation();
@@ -347,12 +413,27 @@ impl EditorView {
         .inset_0();
         let markers = self.locators.visible(viewport);
         let lane = div()
+            .id("arrangement-locator-strip")
             .relative()
             .h_full()
             .overflow_hidden()
+            .cursor(self.time_selection_pointer_cursor(gpui::CursorStyle::IBeam))
             .debug_selector(|| "arrangement-locator-strip".into())
             .track_focus(&self.locators.focus)
+            .tooltip(|_, cx| {
+                cx.new(|_| crate::editor::transport::MiniTooltip {
+                    kind: crate::tooltips::Kind::Help,
+                    description:
+                        "click to place cursor · drag to select time across all tracks · hold cmd to invert snap"
+                            .into(),
+                })
+                .into()
+            })
             .children([pointer])
+            .children(self.timeline_cursor_hover_overlay(
+                crate::editor::edit_cursor::TimelineHoverSurface::LocatorStrip,
+                viewport,
+            ))
             .children(self.locators.visible_adds(viewport).map(|frame| {
                 div()
                     .id(("pending-locator-play", frame))
@@ -403,12 +484,16 @@ impl EditorView {
                     div()
                         .id(("locator-name", id))
                         .debug_selector(move || format!("locator-name-{id}"))
-                        .w(px(available))
+                        .max_w(px(available))
                         .truncate()
+                        .cursor(self.time_selection_pointer_cursor(gpui::CursorStyle::Arrow))
                         .child(theme::text(&row.name))
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(move |view, event: &MouseDownEvent, window, cx| {
+                                if view.interaction.time_selection_key_held {
+                                    return;
+                                }
                                 if source.current(view) {
                                     view.locators.selected = Some((source.generation, source.id));
                                     view.locators.focus.focus(window);
@@ -440,7 +525,9 @@ impl EditorView {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .cursor_pointer()
+                            .cursor(
+                                self.time_selection_pointer_cursor(gpui::CursorStyle::PointingHand),
+                            )
                             .when(selected, |el| {
                                 el.bg(rgb(theme::color(theme::PaletteRole::Hover)))
                             })
@@ -448,6 +535,9 @@ impl EditorView {
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(move |view, event: &MouseDownEvent, window, cx| {
+                                    if view.interaction.time_selection_key_held {
+                                        return;
+                                    }
                                     if source.current(view)
                                         && width.is_finite()
                                         && width > 0.0
@@ -456,6 +546,7 @@ impl EditorView {
                                         && view.locators.pending.is_none()
                                         && view.locators.name.is_none()
                                     {
+                                        view.clear_timeline_cursor_hover(None);
                                         view.locators.selected =
                                             Some((source.generation, source.id));
                                         view.locators.focus.focus(window);

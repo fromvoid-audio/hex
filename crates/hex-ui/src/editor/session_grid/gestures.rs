@@ -424,6 +424,7 @@ impl EditorView {
                 self.cancel_time_selection_gesture();
             }
             self.cancel_locked_play_start_drag();
+            self.clear_timeline_cursor_hover(None);
             self.cancel_scene_duplicate_selection();
         }
         if mode == EditorMode::Session {

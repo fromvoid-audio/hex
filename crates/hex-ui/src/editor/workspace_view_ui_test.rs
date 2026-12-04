@@ -662,13 +662,13 @@ fn workspace_review_tab_preserves_held_ruler_until_release_or_cancel(cx: &mut Te
         visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
         visual.simulate_mouse_move(end, MouseButton::Left, Modifiers::default());
         editor.update(&mut visual, |v, _| {
-            assert!(v.update_scrub(f32::from(end.x), false))
+            assert!(v.update_scrub(f32::from(end.x), false, false))
         });
         visual.simulate_keystrokes("tab");
         editor.update(&mut visual, |v, _| {
             assert_eq!(v.mode, EditorMode::Arrangement);
             assert!(
-                v.update_scrub(f32::from(end.x), false),
+                v.update_scrub(f32::from(end.x), false, false),
                 "held target still belongs to ruler capture"
             );
             assert_eq!(v.worker_requests_pending, 0);

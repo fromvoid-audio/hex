@@ -62,6 +62,8 @@ pub(super) struct TimeSelectionGesture {
     // The tail keeps its own timeline projection. An unmoved press leaves
     // the existing point-click path and selection in charge.
     pub(super) tail_press: Option<(f32, f32)>,
+    // Top locator-strip presses keep the locator strip's painted timeline projection.
+    pub(super) locator_strip_press: bool,
     // Plain lower-body Main clicks place the section cursor on release without
     // interfering with all-track range drags started on the same press.
     pub(super) main_lane_click_beat: Option<hex_project::BeatTime>,

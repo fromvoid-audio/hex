@@ -227,6 +227,12 @@ impl EditorView {
                 if view.refresh_locked_play_start_drag_modifiers(event.modifiers) {
                     cx.notify();
                 }
+                if view.refresh_scrub_modifiers(event.modifiers.platform) {
+                    cx.notify();
+                }
+                if view.refresh_timeline_cursor_hover_modifiers(event.modifiers.platform) {
+                    cx.notify();
+                }
                 view.refresh_drag_modifiers(
                     event.modifiers.platform,
                     event.modifiers.alt,
