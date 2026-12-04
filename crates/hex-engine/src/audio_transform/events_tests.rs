@@ -438,3 +438,70 @@ fn canonical_musical_moves_preserve_the_gate_and_original_source_across_tempo_ed
         }
     }
 }
+
+#[test]
+fn unwarped_event_gain_borrows_source_without_scratch_allocation() {
+    use crate::audio_transform::budget::Budget;
+    use crate::audio_transform::tests::{fixture_at, prepare, render};
+    use hex_project::AudioEventEdit;
+
+    let (mut editor, clip, media) = fixture_at(16_000, 8_000, 0, 0, false);
+    let baseline = render(
+        &prepare(&editor, &media, &AudioTransformPreparation::default()),
+        0,
+        24_000,
+        256,
+    );
+    let gain = ClipGain::new(-6_000).unwrap();
+    editor
+        .execute(Command::EditAudioEvents {
+            clip,
+            operation: AudioEventEdit::SetGain { event: 1, gain },
+        })
+        .unwrap();
+    let clip_ref = editor.project().clip(clip).unwrap();
+    let output_bytes = clip_ref.duration() as usize * std::mem::size_of::<Frame>();
+    // Budget fits only the final composed output buffer; allocating a redundant
+    // scratch copy of the unwarped source would fail the retained-buffer limit.
+    let transforms = AudioTransformPreparation {
+        budget: Arc::new(Budget::new(output_bytes)),
+        ..Default::default()
+    };
+    let compiled = prepare(&editor, &media, &transforms);
+    let scaled = render(&compiled, 0, 24_000, 256);
+    let factor = gain.linear();
+    for (index, (&actual, &orig)) in scaled.iter().zip(&baseline).enumerate() {
+        for ch in 0..2 {
+            assert!(
+                (actual[ch] - orig[ch] * factor).abs() <= 1e-6,
+                "sample mismatch at frame {index} ch {ch}: actual={} expected={}",
+                actual[ch],
+                orig[ch] * factor
+            );
+        }
+    }
+    // Verify the composed buffer itself is bit-identical to scaling source PCM.
+    let asset = editor.project().asset(clip_ref.asset()).unwrap();
+    let source = media.get(&clip_ref.asset()).unwrap();
+    let prepared = transforms
+        .prepare_audio_at_tempo(
+            editor.project().tempo_map(),
+            clip_ref.audio_edit().unwrap(),
+            asset,
+            source,
+        )
+        .unwrap();
+    let start = clip_ref.source_offset() as usize;
+    for (index, (&actual, &orig)) in prepared
+        .frames()
+        .iter()
+        .zip(&source.frames()[start..start + prepared.frames().len()])
+        .enumerate()
+    {
+        assert_eq!(
+            actual.map(f32::to_bits),
+            [orig[0] * factor, orig[1] * factor].map(f32::to_bits),
+            "prepared sample mismatch at frame {index}"
+        );
+    }
+}

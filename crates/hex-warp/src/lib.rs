@@ -574,10 +574,10 @@ pub fn render_with_resampler(
     let mut work = Work {
         cancel,
         used: 0,
-        limit: if matches!(request.mode, Mode::Beats { .. }) {
-            beats::MAX_RENDER_WORK_UNITS
-        } else {
-            MAX_WORK_UNITS
+        limit: match request.mode {
+            Mode::Beats { .. } => beats::MAX_RENDER_WORK_UNITS,
+            Mode::Resample | Mode::RePitch => resample::MAX_RENDER_WORK_UNITS,
+            _ => MAX_WORK_UNITS,
         },
         scratch: base_scratch,
         base_scratch,

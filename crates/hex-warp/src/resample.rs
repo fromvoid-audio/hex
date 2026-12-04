@@ -28,6 +28,9 @@ const V2_BASE_TAPS: usize = 128;
 /// Largest v2 filter length; reached at rate 4.
 pub const V2_MAX_TAPS: usize = 512;
 const V2_STOPBAND_DB: f64 = 90.0;
+// V2 resampling scales filter length up to V2_MAX_TAPS (512) at high rates,
+// so full-extent pitched or Re-Pitch clips exceed the 1B shared ceiling.
+pub(super) const MAX_RENDER_WORK_UNITS: u64 = 10 * MAX_WORK_UNITS;
 const BANK_BYTES_V1: usize = TAPS * PHASES * 8;
 const BANK_BYTES_V2: usize = V2_MAX_TAPS * (PHASES + 1) * 8;
 const INV_Q32: f64 = 1.0 / Q32 as f64;
@@ -119,11 +122,86 @@ impl<'a> FrameCache<'a> {
     }
 }
 
+fn is_unity_integer_map(request: &Request<'_>) -> bool {
+    (request.mode == Mode::RePitch || request.pitch_cents == 0)
+        && request.map.segments().iter().all(|segment| {
+            segment.source_start_q32 & (Q32 - 1) == 0
+                && segment.source_end_q32.checked_sub(segment.source_start_q32)
+                    == i128::from(segment.output_end - segment.output_start).checked_mul(Q32)
+        })
+}
+
+fn copy_unity(request: &Request<'_>, work: &mut Work<'_>) -> Result<Vec<Frame>, Error> {
+    let mut output = buffer(request.output_frames, [0.0; 2])?;
+    let total = output.len();
+    let direct_region = if !request.input.looping && request.input.envelope.is_empty() {
+        request.input.frames.get(
+            request.input.region_start as usize
+                ..(request.input.region_start + request.input.region_length) as usize,
+        )
+    } else {
+        None
+    };
+    let region_len = direct_region.map_or(0, |region| region.len() as i128);
+    for segment in request.map.segments() {
+        let out_start = usize::try_from(segment.output_start)
+            .map_err(|_| Error::Invalid("audio map position overflow"))?;
+        let out_end = usize::try_from(segment.output_end)
+            .map_err(|_| Error::Invalid("audio map position overflow"))?
+            .min(total);
+        let src_base = segment.source_start_q32 >> 32;
+        let mut index = out_start;
+        while index < out_end {
+            let chunk_end = (index + 1_024).min(out_end);
+            work.check((chunk_end - index) as u64)?;
+            let src_start = src_base + (index - out_start) as i128;
+            let chunk_len = chunk_end - index;
+            if let Some(region) = direct_region {
+                let src_end = src_start + chunk_len as i128;
+                if src_start >= 0 && src_end <= region_len {
+                    let src = &region[src_start as usize..src_end as usize];
+                    for (dst, &frame) in output[index..chunk_end].iter_mut().zip(src) {
+                        if !frame[0].is_finite() || !frame[1].is_finite() {
+                            return Err(Error::Invalid(
+                                "audio transform produced a nonfinite sample",
+                            ));
+                        }
+                        *dst = frame;
+                    }
+                } else {
+                    for offset in 0..chunk_len {
+                        let integer = src_start + offset as i128;
+                        if integer >= 0 && integer < region_len {
+                            let frame = region[integer as usize];
+                            if !frame[0].is_finite() || !frame[1].is_finite() {
+                                return Err(Error::Invalid(
+                                    "audio transform produced a nonfinite sample",
+                                ));
+                            }
+                            output[index + offset] = frame;
+                        }
+                    }
+                }
+            } else {
+                for offset in 0..chunk_len {
+                    output[index + offset] =
+                        finite(request.input.frame(src_start + offset as i128))?;
+                }
+            }
+            index = chunk_end;
+        }
+    }
+    Ok(output)
+}
+
 pub(super) fn render(
     request: &Request<'_>,
     pitch: f64,
     work: &mut Work<'_>,
 ) -> Result<Vec<Frame>, Error> {
+    if is_unity_integer_map(request) {
+        return copy_unity(request, work);
+    }
     let mut output = buffer(request.output_frames, [0.0; 2])?;
     let pitch_q32 = (pitch * Q32 as f64).round() as i128;
     let first_rate = if request.mode == Mode::Resample {
@@ -138,7 +216,7 @@ pub(super) fn render(
     let mut index = 0_usize;
     while index < total {
         if index.is_multiple_of(1_024) {
-            work.check(1_024 * bank.taps as u64)?;
+            work.check((total - index).min(1_024) as u64 * bank.active_taps() as u64)?;
         }
         let segment = request.map.advance_segment(&mut seg_cursor, index as u64);
         if request.mode != Mode::Resample && seg_cursor != active_seg {
