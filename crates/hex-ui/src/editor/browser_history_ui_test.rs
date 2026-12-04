@@ -1210,6 +1210,7 @@ fn deleted_history_collections_fall_back_while_surviving_collections_follow_thei
     editor.update(visual, |view, cx| {
         assert!(view.delete_browser_collection(0, cx))
     });
+    visual.run_until_parked();
     click(visual, "browser-history-back");
     editor.read_with(visual, |view, _| {
         assert_eq!(view.browser.section, BrowserSection::Collection(0));
@@ -1222,7 +1223,9 @@ fn deleted_history_collections_fall_back_while_surviving_collections_follow_thei
                 view.browser
                     .places_status
                     .as_deref()
-                    .is_some_and(|notice| notice.contains("history source unavailable"))
+                    .is_some_and(|notice| notice.contains("history source unavailable")),
+                "unexpected notice: {:?}",
+                view.browser.places_status
             );
         })
     };
@@ -1234,8 +1237,10 @@ fn deleted_history_collections_fall_back_while_surviving_collections_follow_thei
     });
     // Deleting the active source must not checkpoint its replacement at index zero.
     editor.update(visual, |view, cx| {
-        assert!(view.delete_browser_collection(0, cx))
+        assert!(view.delete_browser_collection(0, cx));
+        // Navigate before the preference-save completion is delivered.
+        view.move_browser_history(false, cx);
     });
-    click(visual, "browser-history-back");
+    visual.run_until_parked();
     assert_fallback(visual);
 }

@@ -1,6 +1,8 @@
 //! Browser places persistence, reconciliation, source selection, and directory scan requests.
 use super::*;
 
+const SAVING_PLACES: &str = "saving browser places…";
+
 impl EditorView {
     pub(in crate::editor) fn browser_scan_initial(&mut self, cx: &mut Context<Self>) {
         self.start_browser_places_load(cx);
@@ -111,7 +113,7 @@ impl EditorView {
     pub(in crate::editor) fn queue_browser_places_save(&mut self, cx: &mut Context<Self>) {
         if self.browser.preferences_loading {
             self.browser.preferences_dirty = true;
-            self.browser.places_status = Some("saving browser places…".into());
+            self.browser.places_status = Some(SAVING_PLACES.into());
             return;
         }
         if !self.browser.preferences_writable {
@@ -155,7 +157,7 @@ impl EditorView {
             Ok(places) => {
                 self.browser.source_preferences = places.clone();
                 self.browser.pending_places_save = Some(places);
-                self.browser.places_status = Some("saving browser places…".into());
+                self.browser.places_status = Some(SAVING_PLACES.into());
                 self.start_browser_places_save(cx);
             }
             Err(error) => {
@@ -232,7 +234,11 @@ impl EditorView {
         self.browser.places_status = Some(match (error, earlier) {
             (Some(error), _) => error,
             (None, Some(earlier)) => format!("{earlier} · a later save succeeded"),
-            (None, None) => "browser places saved".into(),
+            (None, None) if self.browser.places_status.as_deref() == Some(SAVING_PLACES) => {
+                "browser places saved".into()
+            }
+            // An ordinary success must not overwrite a newer navigation or error notice.
+            (None, None) => return,
         });
     }
 
