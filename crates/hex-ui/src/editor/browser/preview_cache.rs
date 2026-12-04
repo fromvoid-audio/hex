@@ -80,38 +80,37 @@ impl EditorView {
         if slot.metadata.borrow().is_some() {
             return;
         }
-        *slot.error.borrow_mut() = None;
-        let request = PreviewRequest {
-            key,
-            slot: slot.clone(),
-            cancel: Arc::new(AtomicBool::new(false)),
-        };
-        if let Some(in_flight) = self
-            .browser
-            .preview_in_flight
-            .as_ref()
-            .filter(|in_flight| in_flight.key == request.key)
+        // A held drag owns the result cells captured by its painted row. Repaint
+        // or hover can retry after completion, but the drag has no second request.
+        if let (Some(pending), Some(drag)) = (
+            &self.browser.preview_pending,
+            &self.browser.active_audio_drag,
+        ) && Rc::ptr_eq(&pending.slot.metadata, &drag.metadata)
+            && !Rc::ptr_eq(&slot.metadata, &drag.metadata)
         {
-            // A cancelled read can still own the right cells but finish without a result.
-            if !in_flight.cancel.load(Ordering::Relaxed)
-                && Rc::ptr_eq(&in_flight.slot.metadata, &request.slot.metadata)
-            {
-                self.browser.preview_pending = None;
-            } else {
-                self.browser.preview_pending = Some(request);
-            }
             return;
         }
-        if let Some(pending) = self
-            .browser
-            .preview_pending
-            .as_mut()
-            .filter(|pending| pending.key == request.key)
+        *slot.error.borrow_mut() = None;
+        if let Some(in_flight) = self.browser.preview_in_flight.as_ref()
+            && in_flight.key == key
+            && !in_flight.cancel.load(Ordering::Relaxed)
+            && Rc::ptr_eq(&in_flight.slot.metadata, &slot.metadata)
+        {
+            self.browser.preview_pending = None;
+            return;
+        }
+        if let Some(pending) = self.browser.preview_pending.as_mut()
+            && pending.key == key
         {
             // A drag started from a painted row can own newer result cells than hover.
-            pending.slot = request.slot;
+            pending.slot = slot;
             return;
         }
+        let request = PreviewRequest {
+            key,
+            slot,
+            cancel: Arc::new(AtomicBool::new(false)),
+        };
         if self.browser.preview_in_flight.is_some() {
             self.browser.preview_pending = Some(request);
             self.cancel_superseded_browser_audio_preview();

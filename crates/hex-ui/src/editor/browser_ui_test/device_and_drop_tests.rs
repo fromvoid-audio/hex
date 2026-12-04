@@ -734,6 +734,7 @@ fn queued_hover_waveform_reaches_the_drag_started_from_the_painted_row(cx: &mut 
     let target = directory.0.join("target.wav");
     std::fs::write(&earlier, mono_pcm_wav(16)).unwrap();
     std::fs::write(&target, mono_pcm_wav(48)).unwrap();
+    let listing = hex_library::scan_directory(&directory.0).unwrap();
     let (drag, started) = editor.update(&mut visual, |view, cx| {
         // A painted row captures its drag cells before hover requests reach the cache.
         let drag = view
@@ -746,10 +747,25 @@ fn queued_hover_waveform_reaches_the_drag_started_from_the_painted_row(cx: &mut 
             )
             .unwrap();
         let started = view.browser.preview_preparations;
-        view.request_browser_audio_preview(earlier, drag.sample_rate, cx);
+        view.browser.listing = Some(listing);
+        view.browser.samples.invalidate_listing();
+        view.browser.selected_index = view
+            .browser_visible_entries(cx)
+            .iter()
+            .position(|row| row.path == earlier)
+            .unwrap();
+        let _strip = view.browser_audition_row(cx);
+        assert!(
+            view.browser
+                .preview_in_flight
+                .as_ref()
+                .is_some_and(|job| job.key.path == earlier)
+        );
         view.request_browser_audio_preview(target, drag.sample_rate, cx);
         view.begin_browser_audio_drag(&drag);
         view.request_browser_audio_preview_for_drag(&drag, cx);
+        // An ordinary repaint re-requests the selected waveform before either worker finishes.
+        let _strip = view.browser_audition_row(cx);
         (drag, started)
     });
     visual.run_until_parked();
