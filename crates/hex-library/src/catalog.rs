@@ -1234,7 +1234,13 @@ pub fn scan_samples(roots: &[PathBuf]) -> CatalogScan {
 /// [`scan_samples`] with incremental reuse, cancellation and progress. Sample
 /// files are opened read-only; nothing under a root is created, moved or changed.
 pub fn scan_samples_with(roots: &[PathBuf], control: ScanControl<'_>) -> CatalogScan {
-    let canonical_home = control.home.and_then(|home| fs::canonicalize(home).ok());
+    let home_media = control.home.map(|home| {
+        let home = fs::canonicalize(home).unwrap_or_else(|_| home.to_owned());
+        ["Music", "Movies"].map(|name| {
+            let path = home.join(name);
+            fs::canonicalize(&path).unwrap_or(path)
+        })
+    });
     let roots_to_scan = &roots[..roots.len().min(MAX_ROOTS)];
     let selected_roots = (roots_to_scan.len() > 1).then(|| {
         roots_to_scan
@@ -1250,7 +1256,7 @@ pub fn scan_samples_with(roots: &[PathBuf], control: ScanControl<'_>) -> Catalog
     });
     let mut walk = Walk {
         control,
-        canonical_home,
+        home_media,
         selected_roots,
         deferred_roots: VecDeque::new(),
         visited: BTreeSet::new(),
@@ -1301,7 +1307,7 @@ pub fn scan_samples_with(roots: &[PathBuf], control: ScanControl<'_>) -> Catalog
 
 struct Walk<'a> {
     control: ScanControl<'a>,
-    canonical_home: Option<PathBuf>,
+    home_media: Option<[PathBuf; 2]>,
     selected_roots: Option<BTreeSet<PathBuf>>,
     deferred_roots: VecDeque<PathBuf>,
     visited: BTreeSet<PathBuf>,
@@ -1350,13 +1356,25 @@ impl Walk<'_> {
         }
     }
 
-    fn is_protected_subdir(
-        &self,
-        parent: &Path,
-        canonical_parent: &Path,
-        path: &Path,
-        name: &std::ffi::OsStr,
-    ) -> bool {
+    fn protected_media_children(&self, parent: &Path, identity: &Path) -> &'static [&'static str] {
+        let Some([music, movies]) = &self.home_media else {
+            return &[];
+        };
+        let matches = |name: &str, resolved: &Path| {
+            identity == resolved
+                || (parent.file_name() == Some(std::ffi::OsStr::new(name))
+                    && parent.parent() == self.control.home)
+        };
+        if matches("Music", music) {
+            &["Music", "Podcasts", "TV"]
+        } else if matches("Movies", movies) {
+            &["TV"]
+        } else {
+            &[]
+        }
+    }
+
+    fn is_protected_subdir(path: &Path, name: &std::ffi::OsStr, media_children: &[&str]) -> bool {
         const BUNDLE_EXTENSIONS: &[&str] = &[
             "musiclibrary",
             "photoslibrary",
@@ -1372,34 +1390,13 @@ impl Walk<'_> {
             "dsym",
             "xcarchive",
         ];
-        if path.extension().is_some_and(|ext| {
+        path.extension().is_some_and(|ext| {
             BUNDLE_EXTENSIONS
                 .iter()
                 .any(|kind| ext.eq_ignore_ascii_case(kind))
-        }) {
-            return true;
-        }
-        let Some(name) = name.to_str() else {
-            return false;
-        };
-        let under_subdir = |home: &Path, container: &str| {
-            let expected = home.join(container);
-            parent == expected || canonical_parent == expected
-        };
-        let is_home_container = |container: &str| {
-            self.control
-                .home
-                .is_some_and(|home| under_subdir(home, container))
-                || self
-                    .canonical_home
-                    .as_deref()
-                    .is_some_and(|home| under_subdir(home, container))
-        };
-        if name.eq_ignore_ascii_case("TV") {
-            return is_home_container("Music") || is_home_container("Movies");
-        }
-        (name.eq_ignore_ascii_case("Music") || name.eq_ignore_ascii_case("Podcasts"))
-            && is_home_container("Music")
+        }) || media_children
+            .iter()
+            .any(|child| name.eq_ignore_ascii_case(child))
     }
 
     fn visit(&mut self, directory: &Path, depth: usize) {
@@ -1445,7 +1442,8 @@ impl Walk<'_> {
             self.result.truncated = true;
             return;
         }
-        if !self.visited.insert(identity.clone()) {
+        let media_children = self.protected_media_children(directory, &identity);
+        if !self.visited.insert(identity) {
             return;
         }
         self.path_bytes += identity_bytes;
@@ -1484,7 +1482,7 @@ impl Walk<'_> {
                 }
             };
             if kind.is_dir() {
-                if self.is_protected_subdir(directory, &identity, &path, &file_name) {
+                if Self::is_protected_subdir(&path, &file_name, media_children) {
                     continue;
                 }
                 self.visit(&path, depth + 1);
