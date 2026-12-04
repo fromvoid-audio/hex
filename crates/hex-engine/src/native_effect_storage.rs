@@ -115,6 +115,7 @@ pub(crate) fn pair_bytes(
         hex_devices::channel_eq::ChannelEqRuntime,
         hex_devices::redux::ReduxRuntime,
         hex_devices::erosion::ErosionRuntime,
+        hex_devices::multiband_dynamics::MultibandDynamicsRuntime,
         hex_devices::phaser_flanger::PhaserFlangerRuntime,
     );
     match (entry.primary_payload_bytes(), entry.scratch_payload_bytes()) {
@@ -132,6 +133,9 @@ pub(crate) fn pair_bytes(
                 || entry.runtime_types_are::<hex_devices::channel_eq::ChannelEqRuntime>()
                 || entry.runtime_types_are::<hex_devices::redux::ReduxRuntime>()
                 || entry.runtime_types_are::<hex_devices::erosion::ErosionRuntime>()
+                || entry
+                    .runtime_types_are::<hex_devices::multiband_dynamics::MultibandDynamicsRuntime>(
+                    )
                 || entry
                     .runtime_types_are::<hex_devices::phaser_flanger::PhaserFlangerRuntime>() =>
         {
@@ -158,6 +162,7 @@ pub(crate) fn is_closed_type(id: hex_lattice_contract::DeviceTypeId) -> bool {
         || id == hex_devices::channel_eq::CHANNEL_EQ_TYPE_ID
         || id == hex_devices::redux::REDUX_TYPE_ID
         || id == hex_devices::erosion::EROSION_TYPE_ID
+        || id == hex_devices::multiband_dynamics::MULTIBAND_DYNAMICS_TYPE_ID
         || id == hex_devices::phaser_flanger::PHASER_FLANGER_TYPE_ID
         || id == hex_devices::rattle::RATTLE_TYPE_ID
         || id == hex_devices::delay::TYPE_ID
