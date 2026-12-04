@@ -338,6 +338,7 @@ impl Project {
             arrangement_sections: _,
             auto_first_section: _,
             arrangement_locators,
+            mark_types,
             tuning,
             routing,
             audio_feeds,
@@ -367,6 +368,7 @@ impl Project {
             && *meter_map == other.meter_map
             && *tuning == other.tuning
             && *arrangement_locators == other.arrangement_locators
+            && *mark_types == other.mark_types
             && *aliases == other.aliases
             && *native_sources == other.native_sources
             && *routing == other.routing

@@ -171,8 +171,36 @@ impl Project {
                 self.track_mut(track)?.color = color;
                 Ok(Created::None)
             }
-            Command::ToggleTrackFocalRange { tracks, start, end } => {
-                self.toggle_track_focal_range(&tracks, start, end)?;
+            Command::ToggleTrackFocalRange {
+                tracks,
+                start,
+                end,
+                mark_type,
+            } => {
+                self.toggle_track_focal_range(&tracks, start, end, mark_type)?;
+                Ok(Created::None)
+            }
+            Command::RemoveTrackFocalRange { track, start, end } => {
+                self.remove_track_focal_range(track, start, end)?;
+                Ok(Created::None)
+            }
+            Command::SeedDefaultMarkTypes => {
+                self.seed_default_mark_types()?;
+                Ok(Created::None)
+            }
+            Command::AddMarkType { name, color } => {
+                Ok(Created::MarkType(self.add_mark_type(name, color)?))
+            }
+            Command::UpdateMarkType {
+                mark_type,
+                name,
+                color,
+            } => {
+                self.update_mark_type(mark_type, name, color)?;
+                Ok(Created::None)
+            }
+            Command::RemoveMarkType(mark_type) => {
+                self.remove_mark_type(mark_type)?;
                 Ok(Created::None)
             }
             Command::GainBy { track, amount } => {

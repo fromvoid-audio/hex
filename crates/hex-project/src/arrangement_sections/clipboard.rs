@@ -909,6 +909,11 @@ pub(super) fn paste(
         .try_reserve_exact(project.tracks.len())
         .map_err(|_| Invalid("could not reserve pasted section track plan"))?;
 
+    let valid_mark_types: std::collections::BTreeSet<_> = project
+        .mark_types()
+        .iter()
+        .map(crate::MarkType::id)
+        .collect();
     for source in &project.tracks {
         let captured = clipboard
             .tracks
@@ -920,6 +925,7 @@ pub(super) fn paste(
             at,
             length,
             captured.map_or(&[], |item| item.focal_ranges.as_slice()),
+            &valid_mark_types,
         )?;
         track.gain_lane = splice_gain_lane(
             &source.gain_lane,

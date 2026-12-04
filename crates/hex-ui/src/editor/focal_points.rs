@@ -5,7 +5,7 @@ use crate::theme;
 use gpui::{
     AnyElement, Context, Hsla, KeyDownEvent, KeyUpEvent, Window, div, prelude::*, px, relative, rgb,
 };
-use hex_project::{BeatTime, Command, FocalRange, Track, TrackId};
+use hex_project::{BeatTime, Command, FocalMarkTarget, FocalRange, Track, TrackId};
 use hex_session::service::Request;
 use std::collections::BTreeSet;
 use std::sync::atomic::Ordering;
@@ -263,10 +263,18 @@ impl EditorView {
             self.status = "select a time range or clip, then press 8 to toggle focal point".into();
             return false;
         };
+        let mark_type = self
+            .state
+            .as_ref()
+            .and_then(|state| state.project.mark_types().first())
+            .map_or(FocalMarkTarget::Starter(0), |mt| {
+                FocalMarkTarget::Existing(mt.id())
+            });
         self.enqueue(Request::Edit(Command::ToggleTrackFocalRange {
             tracks,
             start,
             end,
+            mark_type,
         }))
     }
 
@@ -477,8 +485,8 @@ impl EditorView {
         let already_submitted =
             self.focal_range_already_submitted(revision, target.track, target.range);
         if !already_submitted
-            && self.enqueue(Request::Edit(Command::ToggleTrackFocalRange {
-                tracks: vec![target.track],
+            && self.enqueue(Request::Edit(Command::RemoveTrackFocalRange {
+                track: target.track,
                 start: target.range.start(),
                 end: target.range.end(),
             }))
@@ -927,13 +935,16 @@ mod tests {
                 tracks: vec![synth],
                 start: q4,
                 end: q8,
+                mark_type: FocalMarkTarget::Starter(0),
             })
             .unwrap();
+        let default_mark = model.project().mark_types()[0].id();
         model
             .execute(Command::ToggleTrackFocalRange {
                 tracks: vec![synth],
                 start: q12,
                 end: q16,
+                mark_type: FocalMarkTarget::Existing(default_mark),
             })
             .unwrap();
 
@@ -1025,11 +1036,11 @@ mod tests {
         assert!(
             matches!(
                 enqueued,
-                Some(Command::ToggleTrackFocalRange {
-                    ref tracks,
+                Some(Command::RemoveTrackFocalRange {
+                    track,
                     start,
                     end,
-                }) if tracks == &[synth] && start == q4 && end == q8
+                }) if track == synth && start == q4 && end == q8
             ),
             "clicking hovered focal mark while holding 8 must enqueue its removal, got {enqueued:?}"
         );
@@ -1053,15 +1064,15 @@ mod tests {
 
         // Apply removal to the model and install the new revision.
         model
-            .execute(Command::ToggleTrackFocalRange {
-                tracks: vec![synth],
+            .execute(Command::RemoveTrackFocalRange {
+                track: synth,
                 start: q4,
                 end: q8,
             })
             .unwrap();
         assert_eq!(
             model.project().track(synth).unwrap().focal_ranges(),
-            &[FocalRange::new(q12, q16).unwrap()]
+            &[FocalRange::new(q12, q16, default_mark).unwrap()]
         );
         let updated = view_state(model.project().clone(), 2);
         editor.update(&mut visual, |view, cx| {
@@ -1123,6 +1134,7 @@ mod tests {
                     ref tracks,
                     start,
                     end,
+                    ..
                 }) if tracks == &[drums] && start == q4 && end == q8
             ),
             "tapping 8 without clicking a mark must still toggle the active selection, got {tapped:?}"

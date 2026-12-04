@@ -46,6 +46,9 @@ impl Project {
         for locator in &snapshot.arrangement_locators {
             note_id(locator.id);
         }
+        for mark_type in &snapshot.mark_types {
+            note_id(mark_type.id);
+        }
         for section in &snapshot.arrangement_sections {
             note_id(section.id);
         }

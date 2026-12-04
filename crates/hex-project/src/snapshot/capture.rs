@@ -258,13 +258,30 @@ impl Project {
                 entries.sort_by_key(|entry| entry.track);
                 entries
             },
+            mark_types: self
+                .mark_types()
+                .iter()
+                .map(|mt| crate::MarkTypeSnapshot {
+                    id: mt.id().value(),
+                    name: mt.name().to_owned(),
+                    color: mt.color(),
+                })
+                .collect(),
             track_focal_ranges: {
                 let mut entries: Vec<_> = tracks
                     .iter()
                     .filter(|track| !track.focal_ranges().is_empty())
                     .map(|track| crate::TrackFocalRangesSnapshot {
                         track: track.id.0,
-                        ranges: track.focal_ranges().to_vec(),
+                        ranges: track
+                            .focal_ranges()
+                            .iter()
+                            .map(|range| crate::FocalRangeSnapshot {
+                                start: range.start(),
+                                end: range.end(),
+                                mark_type: range.mark_type().value(),
+                            })
+                            .collect(),
                     })
                     .collect();
                 entries.sort_by_key(|entry| entry.track);

@@ -71,6 +71,12 @@ pub(crate) fn contains_auto_first_section(project: &Project) -> bool {
     project.auto_first_section() != hex_project::AutoFirstSection::Manual
 }
 
+/// True when `project` carries any project-defined visual mark types,
+/// requiring schema 137 (`track_mark_types`).
+pub(crate) fn contains_track_mark_types(project: &Project) -> bool {
+    !project.mark_types().is_empty()
+}
+
 /// True when any track in `project` carries visual Arrangement focal ranges,
 /// requiring schema 135 (`track_focal_ranges`).
 pub(crate) fn contains_track_focal_ranges(project: &Project) -> bool {
@@ -116,7 +122,8 @@ pub(crate) fn contains_fade_endpoint_floors(project: &Project) -> bool {
 /// Projects with zero post-112 features retain their oldest compatible format;
 /// historical schemas `1..=125` remain readable via explicit versioned decoders.
 pub(crate) fn requires_manifest_schema(project: &Project) -> bool {
-    contains_fade_endpoint_floors(project)
+    contains_track_mark_types(project)
+        || contains_fade_endpoint_floors(project)
         || contains_track_focal_ranges(project)
         || contains_auto_first_section(project)
         || contains_device_output_routes(project)

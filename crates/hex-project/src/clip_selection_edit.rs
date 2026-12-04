@@ -652,6 +652,11 @@ impl Command {
             | Self::SetTuning(..)
             | Self::SetTrackColor { .. }
             | Self::ToggleTrackFocalRange { .. }
+            | Self::RemoveTrackFocalRange { .. }
+            | Self::SeedDefaultMarkTypes
+            | Self::AddMarkType { .. }
+            | Self::UpdateMarkType { .. }
+            | Self::RemoveMarkType(..)
             | Self::InsertTrackWithDevice { .. }
             | Self::InsertDefaultTrackWithDevice { .. }
             | Self::InsertDefaultTrackWithDeviceAndGain { .. }
