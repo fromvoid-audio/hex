@@ -7,7 +7,8 @@ impl EditorView {
             Some(key @ BrowserItemKey::ProjectSample(..)) => self
                 .browser_history_index(&key, cx)
                 .and_then(|index| {
-                    self.browser_project_samples(cx)
+                    self.browser_project_samples(cx)?
+                        .rows
                         .get(index)
                         .map(|row| hex_session::service::text::verbatim(&row.name))
                 })

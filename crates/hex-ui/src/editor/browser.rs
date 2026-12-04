@@ -188,7 +188,6 @@ enum BrowserItemKey {
     ProjectSample(u64, u64, hex_project::AssetId),
 }
 
-#[derive(Clone)]
 struct ProjectSample {
     asset: hex_project::AssetId,
     name: String,
@@ -198,7 +197,16 @@ struct ProjectSampleCache {
     generation: u64,
     revision: u64,
     query: String,
-    rows: Arc<Vec<ProjectSample>>,
+    project: std::sync::Weak<hex_project::Project>,
+    rows: Vec<ProjectSample>,
+}
+
+impl ProjectSampleCache {
+    fn is_current(&self, generation: u64, state: &hex_session::service::ViewState) -> bool {
+        self.generation == generation
+            && self.revision == state.revision
+            && self.project.as_ptr() == Arc::as_ptr(&state.project)
+    }
 }
 
 /// Global row ranges; existing projections retain their local order/identity.
@@ -250,7 +258,7 @@ pub(super) struct BrowserState {
     unreported_places_save_error: Option<String>,
     pub(super) places_status: Option<String>,
     samples: samples::SampleBrowser,
-    project_samples: RefCell<Option<ProjectSampleCache>>,
+    project_samples: RefCell<Option<Rc<ProjectSampleCache>>>,
     plugins: plugins::Plugins,
     tree: tree::Tree,
     listing: Option<DirectoryListing>,
