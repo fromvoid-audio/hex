@@ -3,12 +3,12 @@
 
 use crate::{editor::EditorView, theme};
 use gpui::{
-    Context, Div, FocusHandle, KeyDownEvent, PathBuilder, canvas, div, point, prelude::*, px,
-    relative, rgb,
+    Context, Div, Entity, FocusHandle, KeyDownEvent, PathBuilder, canvas, div, point, prelude::*,
+    px, relative, rgb,
 };
 use hex_engine::CompressorTransferCurve;
 use hex_project::DeviceId;
-use hex_widgets::{LevelMeterStyle, MeterLevel};
+use hex_widgets::{ControlStyle, LevelMeterStyle, MeterColors, MeterLevel};
 use std::{
     collections::VecDeque,
     time::{Duration, Instant},
@@ -64,7 +64,7 @@ impl History {
         };
         if self
             .last_update
-            .is_some_and(|last| now - last > MAX_SAMPLE_GAP)
+            .is_some_and(|last| now.saturating_duration_since(last) > MAX_SAMPLE_GAP)
             || self
                 .points
                 .back()
@@ -76,14 +76,14 @@ impl History {
         while self
             .points
             .front()
-            .is_some_and(|(at, _)| now - *at > HISTORY_DURATION)
+            .is_some_and(|(at, _)| now.saturating_duration_since(*at) > HISTORY_DURATION)
         {
             self.points.pop_front();
         }
         // Merge extra repaints into the current time bin, keeping its peaks.
         // The window and minimum spacing bound the buffer to 91 points.
         if let Some((at, last)) = self.points.back_mut()
-            && now - *at < SAMPLE_INTERVAL
+            && now.saturating_duration_since(*at) < SAMPLE_INTERVAL
         {
             last.input = last.input.max(reading.input);
             last.output = last.output.max(reading.output);
@@ -94,9 +94,281 @@ impl History {
     }
 }
 
-pub(in crate::editor::device_panel) struct DisplayState {
+fn reading_bits_eq(a: Option<Reading>, b: Option<Reading>) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some(a), Some(b)) => {
+            a.source == b.source
+                && a.input.to_bits() == b.input.to_bits()
+                && a.output.to_bits() == b.output.to_bits()
+                && a.reduction.to_bits() == b.reduction.to_bits()
+                && a.detector.to_bits() == b.detector.to_bits()
+        }
+        _ => false,
+    }
+}
+
+fn option_f32_bits_eq(a: Option<f32>, b: Option<f32>) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some(a), Some(b)) => a.to_bits() == b.to_bits(),
+        _ => false,
+    }
+}
+
+/// Isolated GPUI entity for one Compressor's live display (`Meters`, `Curve`, or
+/// `Activity`). Hosted in the sibling `PlaybackOverlayView` via
+/// `EditorView::device_overlay_slot_or_inline` so 60–120 Hz meter, detector-dot,
+/// and scrolling activity updates repaint only this display without re-executing
+/// `EditorView::render`.
+pub(in crate::editor::device_panel) struct CompressorDisplayView {
+    device: DeviceId,
+    mode: Mode,
+    reading: Option<Reading>,
     history: History,
+    now: Instant,
+    threshold_db: Option<f32>,
+    curve: Option<Result<CompressorTransferCurve, String>>,
+    meter_colors: MeterColors,
+    display_style: ControlStyle,
+    text_color: u32,
+    #[cfg(all(test, feature = "ui-test-support"))]
+    render_count: usize,
+}
+
+impl CompressorDisplayView {
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        device: DeviceId,
+        mode: Mode,
+        reading: Option<Reading>,
+        now: Instant,
+        threshold_db: Option<f32>,
+        curve: Option<Result<CompressorTransferCurve, String>>,
+        meter_colors: MeterColors,
+        display_style: ControlStyle,
+        text_color: u32,
+    ) -> Self {
+        let mut history = History::default();
+        history.update(now, reading);
+        Self {
+            device,
+            mode,
+            reading,
+            history,
+            now,
+            threshold_db,
+            curve,
+            meter_colors,
+            display_style,
+            text_color,
+            #[cfg(all(test, feature = "ui-test-support"))]
+            render_count: 0,
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn sync_render(
+        &mut self,
+        mode: Mode,
+        reading: Option<Reading>,
+        now: Instant,
+        threshold_db: Option<f32>,
+        curve: Option<Result<CompressorTransferCurve, String>>,
+        meter_colors: MeterColors,
+        display_style: ControlStyle,
+        text_color: u32,
+    ) -> bool {
+        let had_history = !self.history.points.is_empty();
+        self.history.update(now, reading);
+        let activity_scrolling = mode == Mode::Activity
+            && (reading.is_some() || had_history || !self.history.points.is_empty());
+        let changed = self.mode != mode
+            || !reading_bits_eq(self.reading, reading)
+            || !option_f32_bits_eq(self.threshold_db, threshold_db)
+            || self.curve != curve
+            || self.meter_colors != meter_colors
+            || self.display_style != display_style
+            || self.text_color != text_color
+            || activity_scrolling;
+        self.mode = mode;
+        self.reading = reading;
+        self.now = now;
+        self.threshold_db = threshold_db;
+        self.curve = curve;
+        self.meter_colors = meter_colors;
+        self.display_style = display_style;
+        self.text_color = text_color;
+        changed
+    }
+
+    fn sync_live(
+        &mut self,
+        now: Instant,
+        reading: Option<Reading>,
+        meter_colors: MeterColors,
+        display_style: ControlStyle,
+        text_color: u32,
+    ) -> bool {
+        let had_history = !self.history.points.is_empty();
+        self.history.update(now, reading);
+        let activity_scrolling = self.mode == Mode::Activity
+            && (reading.is_some() || had_history || !self.history.points.is_empty());
+        let changed = !reading_bits_eq(self.reading, reading)
+            || self.meter_colors != meter_colors
+            || self.display_style != display_style
+            || self.text_color != text_color
+            || activity_scrolling;
+        self.reading = reading;
+        self.now = now;
+        self.meter_colors = meter_colors;
+        self.display_style = display_style;
+        self.text_color = text_color;
+        changed
+    }
+
+    #[cfg(all(test, feature = "ui-test-support"))]
+    pub(in crate::editor) fn render_count(&self) -> usize {
+        self.render_count
+    }
+
+    #[cfg(all(test, feature = "ui-test-support"))]
+    pub(in crate::editor) fn reading(&self) -> Option<Reading> {
+        self.reading
+    }
+
+    #[cfg(all(test, feature = "ui-test-support"))]
+    pub(in crate::editor) fn history_len(&self) -> usize {
+        self.history.points.len()
+    }
+}
+
+impl gpui::Render for CompressorDisplayView {
+    fn render(&mut self, _: &mut gpui::Window, _: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(all(test, feature = "ui-test-support"))]
+        {
+            self.render_count = self.render_count.saturating_add(1);
+        }
+        let reading = self.reading.unwrap_or_default();
+        let content = match self.mode {
+            Mode::Meters => {
+                let selector = format!("compressor-meters-{}", self.device.value());
+                div()
+                    .debug_selector(move || selector.clone())
+                    .flex()
+                    .justify_center()
+                    .size_full()
+                    .gap(px(14.0))
+                    .children(meters(
+                        self.device,
+                        reading,
+                        self.threshold_db,
+                        self.meter_colors,
+                        self.display_style,
+                    ))
+            }
+            Mode::Curve => {
+                let [input, reduction, output] = meters(
+                    self.device,
+                    reading,
+                    self.threshold_db,
+                    self.meter_colors,
+                    self.display_style,
+                );
+                div().flex().size_full().gap(px(4.0)).children([
+                    input,
+                    transfer(
+                        self.device,
+                        self.curve.as_ref(),
+                        reading.detector,
+                        self.meter_colors,
+                        self.display_style,
+                    ),
+                    reduction,
+                    output,
+                ])
+            }
+            Mode::Activity => activity(
+                self.device,
+                &self.history,
+                self.now,
+                self.threshold_db,
+                self.meter_colors,
+                self.display_style,
+            ),
+        };
+        content
+            .font_family(theme::FONT_FAMILY)
+            .text_size(px(8.0))
+            .text_color(rgb(self.text_color))
+    }
+}
+
+pub(in crate::editor::device_panel) struct DisplayState {
+    view: Entity<CompressorDisplayView>,
     focus: [FocusHandle; 3],
+}
+
+#[cfg(all(test, feature = "ui-test-support"))]
+pub(in crate::editor::device_panel) fn view_for_test(
+    view: &EditorView,
+    device: DeviceId,
+) -> Option<Entity<CompressorDisplayView>> {
+    view.device_panel
+        .compressor_displays
+        .get(&device)
+        .map(|state| state.view.clone())
+}
+
+/// Refresh all mounted Compressor display entities directly on tick/vsync
+/// without forcing a full-window `EditorView::render`.
+pub(in crate::editor::device_panel) fn tick_isolated(
+    view: &mut EditorView,
+    cx: &mut Context<EditorView>,
+) {
+    if !view.audio_detail.clip_view_open
+        || !view.device_panel.active
+        || view.device_panel.compressor_displays.is_empty()
+    {
+        return;
+    }
+    let mounted: Vec<_> = view
+        .device_panel
+        .compressor_displays
+        .iter()
+        .filter(|(id, _)| !view.device_panel.collapsed.contains(id))
+        .map(|(&id, state)| (id, state.view.clone()))
+        .collect();
+    if mounted.is_empty() {
+        return;
+    }
+    let now = Instant::now();
+    let colors = theme::meter_colors();
+    let style = theme::device_style(theme::DeviceStyleRole::Display);
+    let text_color = theme::color(theme::PaletteRole::Text);
+    let mut any_changed = false;
+    for (id, entity) in mounted {
+        let Some(device) = view
+            .state
+            .as_ref()
+            .and_then(|state| state.project.device(id).cloned())
+            .filter(|device| device.state().type_id().as_str() == Ok("hex.compressor"))
+        else {
+            continue;
+        };
+        let reading = super::super::device_meter::compressor_reading(view, &device);
+        let changed = entity.update(cx, |display, cx| {
+            let changed = display.sync_live(now, reading, colors, style, text_color);
+            if changed {
+                cx.notify();
+            }
+            changed
+        });
+        any_changed |= changed;
+    }
+    if any_changed {
+        view.playback_subviews.mark_tick_activity();
+    }
 }
 
 pub(super) fn mode_buttons(
@@ -168,44 +440,68 @@ pub(super) fn render(
     threshold_db: Option<f32>,
     curve: Option<Result<CompressorTransferCurve, String>>,
 ) -> Div {
-    let display = view
-        .device_panel
-        .compressor_displays
-        .entry(device)
-        .or_insert_with(|| DisplayState {
-            history: History::default(),
-            focus: std::array::from_fn(|_| cx.focus_handle().tab_index(0).tab_stop(true)),
-        });
     let now = Instant::now();
-    display.history.update(now, reading);
-    let reading = reading.unwrap_or_default();
-    match mode {
-        Mode::Meters => {
-            let selector = format!("compressor-meters-{}", device.value());
-            div()
-                .debug_selector(move || selector.clone())
-                .flex()
-                .justify_center()
-                .size_full()
-                .gap(px(14.0))
-                .children(meters(device, reading, threshold_db))
-        }
-        Mode::Curve => {
-            let [input, reduction, output] = meters(device, reading, threshold_db);
-            div().flex().size_full().gap(px(4.0)).children([
-                input,
-                transfer(device, curve, reading.detector),
-                reduction,
-                output,
-            ])
-        }
-        Mode::Activity => activity(device, &display.history, now, threshold_db),
-    }
-}
-
-fn meters(device: DeviceId, reading: Reading, threshold_db: Option<f32>) -> [Div; 3] {
     let colors = theme::meter_colors();
     let style = theme::device_style(theme::DeviceStyleRole::Display);
+    let text_color = theme::color(theme::PaletteRole::Text);
+    let display_entity = if let Some(existing) = view.device_panel.compressor_displays.get(&device)
+    {
+        let entity = existing.view.clone();
+        entity.update(cx, |display, cx| {
+            if display.sync_render(
+                mode,
+                reading,
+                now,
+                threshold_db,
+                curve,
+                colors,
+                style,
+                text_color,
+            ) {
+                cx.notify();
+            }
+        });
+        entity
+    } else {
+        let entity = cx.new(|_| {
+            CompressorDisplayView::new(
+                device,
+                mode,
+                reading,
+                now,
+                threshold_db,
+                curve,
+                colors,
+                style,
+                text_color,
+            )
+        });
+        view.device_panel.compressor_displays.insert(
+            device,
+            DisplayState {
+                view: entity.clone(),
+                focus: std::array::from_fn(|_| cx.focus_handle().tab_index(0).tab_stop(true)),
+            },
+        );
+        entity
+    };
+    div()
+        .flex()
+        .flex_1()
+        .w_full()
+        .h_full()
+        .min_h_0()
+        .overflow_hidden()
+        .child(view.device_overlay_slot_or_inline(display_entity))
+}
+
+fn meters(
+    device: DeviceId,
+    reading: Reading,
+    threshold_db: Option<f32>,
+    colors: MeterColors,
+    style: ControlStyle,
+) -> [Div; 3] {
     let level_style = LevelMeterStyle {
         background: style.rail,
         fill: colors.signal,
@@ -277,8 +573,10 @@ fn meter_column(label: &str, reading: String, level: Div) -> Div {
 
 fn transfer(
     device: DeviceId,
-    curve: Option<Result<CompressorTransferCurve, String>>,
+    curve: Option<&Result<CompressorTransferCurve, String>>,
     detector: f32,
+    colors: MeterColors,
+    style: ControlStyle,
 ) -> Div {
     let graph = div()
         .debug_selector(move || format!("compressor-transfer-{}", device.value()))
@@ -292,7 +590,6 @@ fn transfer(
         Ok(curve) => curve,
         Err(error) => return graph.child(theme::text(format!("preview unavailable · {error}"))),
     };
-    let style = theme::device_style(theme::DeviceStyleRole::Display);
     let Some(plot) =
         hex_widgets::curve_plot(curve.points, style, hex_widgets::CurvePlotGrid::Horizontal)
     else {
@@ -300,7 +597,7 @@ fn transfer(
     };
     let plot =
         plot.overflow_hidden()
-            .when_some(detector_marker(&curve, detector), |plot, [x, y]| {
+            .when_some(detector_marker(curve, detector), |plot, [x, y]| {
                 plot.child(
                     div()
                         .debug_selector(move || {
@@ -313,7 +610,7 @@ fn transfer(
                         .mt(px(-2.5))
                         .size(px(5.0))
                         .rounded_full()
-                        .bg(rgb(theme::meter_colors().near_peak)),
+                        .bg(rgb(colors.near_peak)),
                 )
             });
     graph.child(plot)
@@ -331,9 +628,14 @@ fn detector_marker(curve: &CompressorTransferCurve, detector: f32) -> Option<[f3
     Some([x, y + (curve.points[upper][1] - y) * index.fract()])
 }
 
-fn activity(device: DeviceId, history: &History, now: Instant, threshold_db: Option<f32>) -> Div {
-    let colors = theme::meter_colors();
-    let style = theme::device_style(theme::DeviceStyleRole::Display);
+fn activity(
+    device: DeviceId,
+    history: &History,
+    now: Instant,
+    threshold_db: Option<f32>,
+    colors: MeterColors,
+    style: ControlStyle,
+) -> Div {
     let traces = [
         ("in", style.muted),
         ("out", colors.signal),
@@ -343,7 +645,8 @@ fn activity(device: DeviceId, history: &History, now: Instant, threshold_db: Opt
         .points
         .iter()
         .map(|(at, reading)| {
-            let x = 1.0 - (now - *at).as_secs_f32() / HISTORY_DURATION.as_secs_f32();
+            let x = 1.0
+                - now.saturating_duration_since(*at).as_secs_f32() / HISTORY_DURATION.as_secs_f32();
             let y = [
                 1.0 - MeterLevel::fraction_from_amplitude(reading.input),
                 1.0 - MeterLevel::fraction_from_amplitude(reading.output),
@@ -477,5 +780,97 @@ mod tests {
         assert!((x - 31.0 / 60.0).abs() < 1e-6);
         assert!((y - 31.0 / 120.0).abs() < 1e-6);
         assert_eq!(detector_marker(&curve, 0.0), None);
+    }
+
+    #[test]
+    fn sync_live_notifies_on_reading_and_activity_scroll_and_idles_when_stopped() {
+        let start = Instant::now();
+        let colors = theme::meter_colors();
+        let style = theme::device_style(theme::DeviceStyleRole::Display);
+        let text_color = theme::color(theme::PaletteRole::Text);
+        let device = hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 8)
+            .and_then(|mut editor| {
+                let hex_project::Created::Track(track) =
+                    editor.execute(hex_project::Command::AddTrack { name: "c".into() })?
+                else {
+                    unreachable!();
+                };
+                let hex_project::Created::Device(id) =
+                    editor.execute(hex_project::Command::InsertDevice {
+                        track,
+                        before: None,
+                        state: hex_engine::default_native_device_state(
+                            hex_lattice_contract::DeviceTypeId::from_static("hex.compressor"),
+                        )
+                        .unwrap(),
+                    })?
+                else {
+                    unreachable!();
+                };
+                Ok(id)
+            })
+            .unwrap();
+
+        let mut view = CompressorDisplayView::new(
+            device,
+            Mode::Curve,
+            None,
+            start,
+            Some(-18.0),
+            None,
+            colors,
+            style,
+            text_color,
+        );
+        // Idle when stopped with no reading.
+        assert!(!view.sync_live(start + SAMPLE_INTERVAL, None, colors, style, text_color));
+
+        // New reading notifies; identical reading in Curve mode stays quiet.
+        let reading = Reading {
+            source: 7,
+            input: 0.6,
+            output: 0.3,
+            reduction: 6.0,
+            detector: 0.5,
+        };
+        assert!(view.sync_live(
+            start + SAMPLE_INTERVAL * 2,
+            Some(reading),
+            colors,
+            style,
+            text_color,
+        ));
+        assert!(!view.sync_live(
+            start + SAMPLE_INTERVAL * 3,
+            Some(reading),
+            colors,
+            style,
+            text_color,
+        ));
+
+        // In Activity mode, steady readings still notify every frame so the 3 s trace scrolls.
+        assert!(view.sync_render(
+            Mode::Activity,
+            Some(reading),
+            start + SAMPLE_INTERVAL * 4,
+            Some(-18.0),
+            None,
+            colors,
+            style,
+            text_color,
+        ));
+        assert!(view.sync_live(
+            start + SAMPLE_INTERVAL * 5,
+            Some(reading),
+            colors,
+            style,
+            text_color,
+        ));
+        assert!(view.history_len() >= 2);
+
+        // Stop clears history and notifies once, then idles cleanly.
+        assert!(view.sync_live(start + SAMPLE_INTERVAL * 6, None, colors, style, text_color));
+        assert_eq!(view.history_len(), 0);
+        assert!(!view.sync_live(start + SAMPLE_INTERVAL * 7, None, colors, style, text_color));
     }
 }

@@ -392,8 +392,9 @@ impl Render for ArrangementEditCursorView {
     }
 }
 
-/// Sibling host for live device-panel entities (`ResponseGraph` spectrum views
-/// and `DeviceMeterView` hover-decay meters) so 60 Hz entity notifications
+/// Sibling host for live device-panel entities (`ResponseGraph` spectrum views,
+/// `CompressorDisplayView` live meters/curve/activity displays, and
+/// `DeviceMeterView` hover-decay meters) so 60–120 Hz entity notifications
 /// never mark ancestor `EditorView` dirty in GPUI's view tree.
 pub(in crate::editor) struct DeviceOverlaysView {
     editor: WeakEntity<EditorView>,

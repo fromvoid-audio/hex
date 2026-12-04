@@ -10,10 +10,13 @@ const TOOLTIP_PEAK_HOLD_SECONDS: f32 = 0.5;
 const TOOLTIP_DECAY_DB_PER_SEC: f32 = 6.0;
 /// -70 dBFS floor below which a decaying tooltip peak snaps to silence.
 const TOOLTIP_FLOOR_AMPLITUDE: f32 = 0.000_316_227_76;
+/// -100 dBFS floor below which decaying live levels snap to exact zero so
+/// sustained silence settles cleanly without subnormal decay.
+const LIVE_FLOOR_AMPLITUDE: f32 = 1.0e-5;
 
 pub(crate) struct MeterState {
     device_type: Option<hex_lattice_contract::DeviceTypeId>,
-    pub(super) sampled_peaks: hex_engine::DevicePeaks,
+    pub(super) input_level: f32,
     pub(super) levels: [f32; 2],
     pub(super) held: [f32; 2],
     pub(super) tooltip_peaks: [f32; 2],
@@ -22,12 +25,13 @@ pub(crate) struct MeterState {
     dynamics: hex_engine::DynamicsMeter,
     dynamics_routing: Option<u32>,
     pub(super) dynamics_updated: Instant,
+    pub(super) last_source: Option<usize>,
 }
 impl Default for MeterState {
     fn default() -> Self {
         Self {
             device_type: None,
-            sampled_peaks: Default::default(),
+            input_level: 0.0,
             levels: [0.0; 2],
             held: [0.0; 2],
             tooltip_peaks: [0.0; 2],
@@ -36,6 +40,7 @@ impl Default for MeterState {
             dynamics: Default::default(),
             dynamics_routing: None,
             dynamics_updated: Instant::now(),
+            last_source: None,
         }
     }
 }
@@ -47,14 +52,42 @@ impl MeterState {
         has_source: bool,
     ) {
         if self.device_type != Some(device_type) || !has_source {
+            self.input_level = 0.0;
             self.levels = [0.0; 2];
             self.held = [0.0; 2];
             self.tooltip_peaks = [0.0; 2];
             self.tooltip_hold_remaining = [0.0; 2];
             self.dynamics = Default::default();
             self.dynamics_routing = None;
+            self.last_source = None;
         }
         self.device_type = Some(device_type);
+    }
+
+    /// Fold one drained callback input peak into the live input meter using
+    /// the same -12 dB/s falloff as the stereo output bars.
+    pub(super) fn record_input(&mut self, peak: f32, playing: bool, elapsed: f32) {
+        let elapsed = if elapsed.is_finite() && elapsed > 0.0 {
+            elapsed
+        } else {
+            0.0
+        };
+        let peak = if peak.is_finite() && peak > 0.0 {
+            peak
+        } else {
+            0.0
+        };
+        let live_decay = 10.0_f32.powf(-LIVE_DECAY_DB_PER_SEC * elapsed / 20.0);
+        self.input_level = if playing {
+            let next = peak.max(self.input_level * live_decay);
+            if peak == 0.0 && next < LIVE_FLOOR_AMPLITUDE {
+                0.0
+            } else {
+                next
+            }
+        } else {
+            0.0
+        };
     }
 
     /// Fold one drained callback reading into the display. Live bar levels
@@ -69,8 +102,18 @@ impl MeterState {
         };
         let live_decay = 10.0_f32.powf(-LIVE_DECAY_DB_PER_SEC * elapsed / 20.0);
         for (index, peak) in peaks.into_iter().enumerate() {
+            let valid_peak = if peak.is_finite() && peak > 0.0 {
+                peak
+            } else {
+                0.0
+            };
             self.levels[index] = if playing {
-                peak.max(self.levels[index] * live_decay)
+                let next = valid_peak.max(self.levels[index] * live_decay);
+                if valid_peak == 0.0 && next < LIVE_FLOOR_AMPLITUDE {
+                    0.0
+                } else {
+                    next
+                }
             } else {
                 0.0
             };
@@ -121,13 +164,26 @@ impl MeterState {
             self.dynamics.post_input_peak = 0.0;
             self.dynamics_routing = routing;
         }
-        let decay = 24.0 * elapsed_seconds.max(0.0);
+        let elapsed_seconds = if elapsed_seconds.is_finite() && elapsed_seconds > 0.0 {
+            elapsed_seconds
+        } else {
+            0.0
+        };
+        let decay = 24.0 * elapsed_seconds;
         let peak = reading.unwrap_or_default().post_input_peak;
+        let peak = if peak.is_finite() && peak > 0.0 {
+            peak
+        } else {
+            0.0
+        };
         self.dynamics.post_input_peak = if playing {
-            peak.max(
-                self.dynamics.post_input_peak
-                    * 10.0_f32.powf(-12.0 * elapsed_seconds.max(0.0) / 20.0),
-            )
+            let next = peak
+                .max(self.dynamics.post_input_peak * 10.0_f32.powf(-12.0 * elapsed_seconds / 20.0));
+            if peak == 0.0 && next < LIVE_FLOOR_AMPLITUDE {
+                0.0
+            } else {
+                next
+            }
         } else {
             0.0
         };
@@ -137,6 +193,11 @@ impl MeterState {
             .iter_mut()
             .zip(reading.unwrap_or_default().reduction_db)
         {
+            let peak = if peak.is_finite() && peak > 0.0 {
+                peak
+            } else {
+                0.0
+            };
             *held = if playing {
                 peak.max((*held - decay).max(0.0))
             } else {
@@ -378,5 +439,37 @@ mod tests {
             state.update_dynamics(Some(0), None, true, 0.0),
             Some(Default::default())
         );
+    }
+
+    #[test]
+    fn input_level_decays_smoothly_while_playing_and_resets_on_stop_or_disconnect() {
+        let mut state = MeterState::default();
+        let kind = hex_lattice_contract::DeviceTypeId::from_static("hex.compressor");
+        state.attach(kind, true);
+        state.last_source = Some(42);
+        state.record_input(0.8, true, 0.0);
+        assert_eq!(state.input_level, 0.8);
+
+        // An empty 120 Hz frame decays smoothly rather than flashing to zero.
+        state.record_input(0.0, true, 1.0 / 120.0);
+        assert!(state.input_level > 0.78 && state.input_level < 0.8);
+
+        // Invalid readings never poison the level, and sustained silence settles to zero.
+        state.record_input(f32::NAN, true, 0.0);
+        assert!(state.input_level > 0.78);
+        state.record_input(0.0, true, 20.0);
+        assert_eq!(state.input_level, 0.0);
+
+        // Stop snaps immediately to zero.
+        state.record_input(0.5, true, 0.0);
+        assert_eq!(state.input_level, 0.5);
+        state.record_input(0.0, false, 0.001);
+        assert_eq!(state.input_level, 0.0);
+
+        // Losing source or replacing device type clears input_level and last_source.
+        state.record_input(0.5, true, 0.0);
+        state.attach(kind, false);
+        assert_eq!(state.input_level, 0.0);
+        assert_eq!(state.last_source, None);
     }
 }

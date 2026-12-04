@@ -112,31 +112,47 @@ pub(super) fn dynamics(
 /// Use the same input/output drain as the inter-device meter strip. Dynamics
 /// has its own drain and comes only from the committed, audible endpoint.
 pub(super) fn compressor_reading(
-    view: &EditorView,
+    view: &mut EditorView,
     device: &hex_project::Device,
 ) -> Option<super::compressor_panel::display::Reading> {
-    use std::sync::atomic::Ordering::Relaxed;
+    use std::sync::atomic::Ordering::{Acquire, Relaxed};
 
-    let source = audible_meter(view, device)?;
+    let source = audible_meter(view, device);
+    let source_addr = source.map(|meter| std::ptr::from_ref(meter).addr());
+    let has_source = source.is_some() || preserves_handoff_source(view, device);
     // Drain even on Stop so the next play does not inherit an old transient.
-    let dynamics = source.take_dynamics();
-    let status = view.audio_status()?;
-    if !status.playing.load(Relaxed)
-        || status.render_fault.load(Relaxed)
-        || status.device_fault.load(Relaxed)
-        || status.shutdown_complete.load(Relaxed)
-    {
-        return None;
-    }
-    let peaks = view
+    let drained = source.map(hex_engine::DeviceMeter::take_dynamics);
+    let playing = view.audio_status().is_some_and(|status| {
+        status.playing.load(Relaxed)
+            && !status.render_fault.load(Relaxed)
+            && !status.device_fault.load(Relaxed)
+            && !status.shutdown_complete.load(Acquire)
+    });
+    let state = view
         .device_panel
         .meter_states
-        .get(&device.id())?
-        .sampled_peaks;
+        .entry(device.id())
+        .or_default();
+    state.attach(device.state().type_id(), has_source);
+    if let Some(addr) = source_addr {
+        state.last_source = Some(addr);
+    }
+    let now = Instant::now();
+    let elapsed = now
+        .saturating_duration_since(state.dynamics_updated)
+        .as_secs_f32();
+    state.dynamics_updated = now;
+    let routing = has_source.then_some(0);
+    let dynamics = state.update_dynamics(routing, drained, playing, elapsed);
+    if !playing {
+        return None;
+    }
+    let source = source_addr.or(if has_source { state.last_source } else { None })?;
+    let dynamics = dynamics?;
     Some(super::compressor_panel::display::Reading {
-        source: std::ptr::from_ref(source).addr(),
-        input: peaks.input,
-        output: peaks.output[0].max(peaks.output[1]),
+        source,
+        input: state.input_level,
+        output: state.levels[0].max(state.levels[1]),
         reduction: dynamics.reduction_db[0],
         detector: dynamics.post_input_peak,
     })
@@ -291,7 +307,10 @@ pub(in crate::editor) fn tick_hovered_isolated(
     let any_active_or_decaying = playing
         || view.device_panel.meter_views.keys().any(|id| {
             view.device_panel.meter_states.get(id).is_some_and(|state| {
-                state.levels[0] > 0.0 || state.levels[1] > 0.0 || state.is_decaying()
+                state.input_level > 0.0
+                    || state.levels[0] > 0.0
+                    || state.levels[1] > 0.0
+                    || state.is_decaying()
             })
         });
     if !any_active_or_decaying {
@@ -363,15 +382,7 @@ fn sample_levels(
     let now = Instant::now();
     let elapsed = now.saturating_duration_since(state.updated).as_secs_f32();
     state.updated = now;
-    if playing && elapsed < 0.008 {
-        // Keep the same-frame peak envelope for dynamics panels when tick and
-        // `EditorView::render` both sample within one 60 Hz frame.
-        state.sampled_peaks.input = state.sampled_peaks.input.max(peaks.input);
-        state.sampled_peaks.output[0] = state.sampled_peaks.output[0].max(peaks.output[0]);
-        state.sampled_peaks.output[1] = state.sampled_peaks.output[1].max(peaks.output[1]);
-    } else {
-        state.sampled_peaks = peaks;
-    }
+    state.record_input(peaks.input, playing, elapsed);
     state.record(peaks.output, playing, healthy, elapsed);
     (state.levels, state.held, state.tooltip_peaks)
 }

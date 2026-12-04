@@ -77,7 +77,18 @@ pub(in crate::editor) use state::finalize_or_cancel_controls;
 mod device_meter;
 #[cfg(all(test, feature = "ui-test-support"))]
 pub(super) use device_meter::tick_hovered as tick_hovered_meter;
-pub(in crate::editor) use device_meter::tick_hovered_isolated as tick_hovered_meter_isolated;
+
+/// Refresh all mounted isolated device meters and live Compressor displays on
+/// tick/vsync without forcing a root `EditorView::render`. Returns `true` only
+/// if a hovered decaying meter has no isolated entity mounted yet.
+pub(in crate::editor) fn tick_hovered_meter_isolated(
+    view: &mut EditorView,
+    cx: &mut Context<EditorView>,
+) -> bool {
+    let needs_root = device_meter::tick_hovered_isolated(view, cx);
+    compressor_panel::display::tick_isolated(view, cx);
+    needs_root
+}
 
 /// Push live EQ / EQ8 analyzer traces directly into mounted `ResponseGraph`
 /// entities without forcing a root `EditorView::render`. Returns
@@ -326,6 +337,35 @@ pub(in crate::editor) fn set_hovered_meter_for_test(
     device: Option<DeviceId>,
 ) {
     view.device_panel.hovered_meter = device;
+}
+
+#[cfg(all(test, feature = "ui-test-support"))]
+pub(in crate::editor) struct CompressorDisplaySnapshotForTest {
+    pub(in crate::editor) render_count: usize,
+    pub(in crate::editor) history_len: usize,
+    pub(in crate::editor) reading: Option<[f32; 4]>,
+}
+
+#[cfg(all(test, feature = "ui-test-support"))]
+pub(in crate::editor) fn compressor_display_snapshot_for_test(
+    view: &EditorView,
+    device: DeviceId,
+    cx: &App,
+) -> Option<CompressorDisplaySnapshotForTest> {
+    let entity = compressor_panel::display::view_for_test(view, device)?;
+    let display = entity.read(cx);
+    Some(CompressorDisplaySnapshotForTest {
+        render_count: display.render_count(),
+        history_len: display.history_len(),
+        reading: display.reading().map(|reading| {
+            [
+                reading.input,
+                reading.output,
+                reading.reduction,
+                reading.detector,
+            ]
+        }),
+    })
 }
 
 #[cfg(all(test, feature = "ui-test-support"))]
