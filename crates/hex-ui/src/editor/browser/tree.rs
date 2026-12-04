@@ -55,7 +55,7 @@ impl EditorView {
                     if entries[index].kind != EntryKind::WaveAudio {
                         self.browser_selection_audition(None, cx);
                     }
-                    Some(self.browser_rows(cx).files.start + index)
+                    Some(self.browser_file_row_start(cx) + index)
                 } else {
                     self.browser_selection_audition(None, cx);
                     entries
@@ -65,7 +65,7 @@ impl EditorView {
                             entry.kind == EntryKind::Directory && path.starts_with(&entry.path)
                         })
                         .max_by_key(|(_, entry)| entry.path.components().count())
-                        .map(|(index, _)| self.browser_rows(cx).files.start + index)
+                        .map(|(index, _)| self.browser_file_row_start(cx) + index)
                 }
             }
             BrowserItemKey::Device(class, id) => {
@@ -151,7 +151,7 @@ impl EditorView {
             candidate.kind == EntryKind::Directory
                 && entry.path.parent() == Some(candidate.path.as_path())
         }) {
-            let index = self.browser_rows(cx).files.start + index;
+            let index = self.browser_file_row_start(cx) + index;
             self.browser.selected_index = index;
             self.browser.results_focused = true;
             self.browser_selection_audition(None, cx);
@@ -172,7 +172,7 @@ impl EditorView {
                 .position(|entry| entry.path.parent() == Some(path.as_path()))
             {
                 let entry = &entries[index];
-                let index = self.browser_rows(cx).files.start + index;
+                let index = self.browser_file_row_start(cx) + index;
                 self.browser.selected_index = index;
                 self.browser.results_focused = true;
                 self.browser_selection_audition(
