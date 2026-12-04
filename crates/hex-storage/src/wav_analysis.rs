@@ -128,7 +128,9 @@ pub fn publish(dir: &Path, source: &Path, stamp: &[u8], bytes: &[u8]) -> io::Res
     h.update(bytes);
     let mut seal = tempfile::NamedTempFile::new_in(dir)?;
     let id: [u8; 32] = Sha256::digest(stamp).into();
-    let mut empty = None;
+    seal.write_all(&id)?;
+    seal.write_all(&h.finalize())?;
+    let mut vacancies = Vec::new();
     let mut matched = None;
     for slot in receipts(dir, &id) {
         match stored_receipt(&slot) {
@@ -136,16 +138,29 @@ pub fn publish(dir: &Path, source: &Path, stamp: &[u8], bytes: &[u8]) -> io::Res
                 matched = Some(slot);
                 break;
             }
-            None if empty.is_none() => empty = Some(slot),
+            None => vacancies.push(slot),
             _ => {}
         }
     }
+    if matched.is_none() {
+        for slot in vacancies {
+            // Another publisher can claim the same empty slot after our scan.
+            match seal.persist_noclobber(&slot) {
+                Ok(_) => return Ok(()),
+                Err(e) if e.error.kind() == io::ErrorKind::AlreadyExists => seal = e.file,
+                Err(e) => return Err(e.error),
+            }
+            // Refresh our own receipt or repair an unreadable slot. Leave
+            // another valid stamp in place and try the next vacancy.
+            if stored_receipt(&slot).is_none_or(|r| r[..32] == id) {
+                matched = Some(slot);
+                break;
+            }
+        }
+    }
     let slot = matched
-        .or(empty)
         .or_else(|| receipts(dir, &id).nth(usize::from(id[2]) % 4))
         .ok_or(io::ErrorKind::InvalidData)?;
-    seal.write_all(&id)?;
-    seal.write_all(&h.finalize())?;
     seal.persist(slot).map_err(|e| e.error)?;
     Ok(())
 }
@@ -250,10 +265,17 @@ mod tests {
                 (hits.len() == 4).then(|| hits.clone())
             })
             .unwrap();
-        for stamp in &stamps {
-            let wav = d.path().join(format!("{stamp}.wav"));
-            publish(&private, &wav, &stamp.to_le_bytes(), &stamp.to_le_bytes()).unwrap();
-        }
+        let start = std::sync::Barrier::new(stamps.len());
+        std::thread::scope(|threads| {
+            for stamp in &stamps {
+                let wav = d.path().join(format!("{stamp}.wav"));
+                let (start, private) = (&start, &private);
+                threads.spawn(move || {
+                    start.wait();
+                    publish(private, &wav, &stamp.to_le_bytes(), &stamp.to_le_bytes()).unwrap();
+                });
+            }
+        });
         for stamp in stamps {
             let wav = d.path().join(format!("{stamp}.wav"));
             assert_eq!(
@@ -261,6 +283,42 @@ mod tests {
                 stamp.to_le_bytes()
             );
         }
+    }
+
+    #[test]
+    fn full_bucket_replaces_one_lane_and_reuses_it_after_receipt_damage() {
+        let d = tempfile::tempdir().unwrap();
+        let private = d.path().join("receipts");
+        fs::create_dir(&private).unwrap();
+        let stamp = b"new source";
+        let id: [u8; 32] = Sha256::digest(stamp).into();
+        let selected = usize::from(id[2]) % 4;
+        for (i, slot) in receipts(&private, &id).enumerate() {
+            fs::write(slot, [i as u8; 64]).unwrap();
+        }
+        let wav = d.path().join("source.wav");
+        publish(&private, &wav, stamp, b"peaks").unwrap();
+        assert_eq!(
+            load(&private, &wav, stamp, 5).as_deref(),
+            Some(&b"peaks"[..])
+        );
+        for (i, slot) in receipts(&private, &id).enumerate() {
+            let record = stored_receipt(&slot).unwrap();
+            if i == selected {
+                assert_eq!(record[..32], id);
+                fs::write(slot, b"partial").unwrap();
+            } else {
+                assert_eq!(record, [i as u8; 64]);
+            }
+        }
+        assert!(load(&private, &wav, stamp, 5).is_none());
+        let again = d.path().join("again.wav");
+        publish(&private, &again, stamp, b"fresh").unwrap();
+        assert_eq!(
+            load(&private, &again, stamp, 5).as_deref(),
+            Some(&b"fresh"[..])
+        );
+        assert_eq!(fs::read_dir(private).unwrap().count(), 4);
     }
 
     #[test]
