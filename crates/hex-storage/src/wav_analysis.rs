@@ -11,6 +11,7 @@ use std::{
 };
 
 const MAGIC: &[u8; 8] = b"HEXWAV01";
+const READ_BLOCK_BYTES: usize = 256 * 1024;
 const MAX_BYTES: usize = 32 * 1024 * 1024 + 2 * 1024 * 1024;
 
 pub fn cache_directory() -> Option<PathBuf> {
@@ -85,7 +86,17 @@ fn regular(path: &Path, max: usize) -> io::Result<(File, usize)> {
     Ok((file, meta.len() as usize))
 }
 
-pub fn load(dir: &Path, source: &Path, stamp: &[u8], limit: usize) -> Option<Vec<u8>> {
+/// Read and authenticate a bounded packet, checking cancellation between disk reads.
+pub fn load(
+    dir: &Path,
+    source: &Path,
+    stamp: &[u8],
+    limit: usize,
+    mut cancel: impl FnMut() -> bool,
+) -> Option<Vec<u8>> {
+    if cancel() {
+        return None;
+    }
     let id: [u8; 32] = Sha256::digest(stamp).into();
     let record = receipts(dir, &id).find_map(|p| stored_receipt(&p).filter(|r| r[..32] == id))?;
     let limit = limit.min(MAX_BYTES).checked_add(MAGIC.len())?;
@@ -100,15 +111,23 @@ pub fn load(dir: &Path, source: &Path, stamp: &[u8], limit: usize) -> Option<Vec
     // length during the read, reject the cache without growing the buffer.
     let mut bytes = Vec::new();
     bytes.try_reserve_exact(payload_len).ok()?;
-    bytes.resize(payload_len, 0);
-    file.read_exact(&mut bytes).ok()?;
-    if file.read(&mut [0]).ok()? != 0 {
-        return None;
-    }
     let mut h = Sha256::new();
     h.update(stamp);
     h.update(MAGIC);
-    h.update(&bytes);
+    while bytes.len() < payload_len {
+        if cancel() {
+            return None;
+        }
+        let start = bytes.len();
+        let end = (start + READ_BLOCK_BYTES).min(payload_len);
+        bytes.resize(end, 0);
+        let chunk = &mut bytes[start..];
+        file.read_exact(chunk).ok()?;
+        h.update(chunk);
+    }
+    if file.read(&mut [0]).ok()? != 0 || cancel() {
+        return None;
+    }
     if h.finalize()[..] != record[32..] {
         return None;
     }
@@ -224,6 +243,29 @@ fn replace_known_analysis(_path: &Path, _bytes: &[u8]) -> io::Result<()> {
 mod tests {
     use super::*;
     #[test]
+    fn cancelled_multiblock_analysis_can_be_reopened_with_its_exact_bytes() {
+        let d = tempfile::tempdir().unwrap();
+        let private = d.path().join("receipts");
+        let source = d.path().join("source.wav");
+        let mut bytes = vec![3; 2 * READ_BLOCK_BYTES + 1];
+        *bytes.last_mut().unwrap() = 7;
+        publish(&private, &source, b"source", &bytes).unwrap();
+        let mut polls = 0;
+        let interrupted = load(&private, &source, b"source", bytes.len(), || {
+            polls += 1;
+            polls == 3
+        });
+        assert!(
+            interrupted.is_none(),
+            "read the entire obsolete analysis packet"
+        );
+        assert_eq!(
+            load(&private, &source, b"source", bytes.len(), || false).as_deref(),
+            Some(bytes.as_slice())
+        );
+    }
+
+    #[test]
     fn exact_payload_limit_excludes_the_signature_and_rejects_trailing_or_missing_bytes() {
         let temp = tempfile::tempdir().unwrap();
         let private = temp.path().join("receipts");
@@ -233,20 +275,20 @@ mod tests {
             let stamp = payload;
             publish(&private, &source, stamp, payload).unwrap();
             assert_eq!(
-                load(&private, &source, stamp, payload.len()).as_deref(),
+                load(&private, &source, stamp, payload.len(), || false).as_deref(),
                 Some(payload)
             );
             if !payload.is_empty() {
-                assert!(load(&private, &source, stamp, payload.len() - 1).is_none());
+                assert!(load(&private, &source, stamp, payload.len() - 1, || false).is_none());
             }
             let side = adjacent(&source);
             let mut packet = fs::read(&side).unwrap();
             packet.push(0);
             fs::write(&side, &packet).unwrap();
-            assert!(load(&private, &source, stamp, payload.len() + 1).is_none());
+            assert!(load(&private, &source, stamp, payload.len() + 1, || false).is_none());
             packet.truncate(MAGIC.len() - 1);
             fs::write(&side, &packet).unwrap();
-            assert!(load(&private, &source, stamp, payload.len()).is_none());
+            assert!(load(&private, &source, stamp, payload.len(), || false).is_none());
             fs::remove_file(side).unwrap();
         }
     }
@@ -279,7 +321,7 @@ mod tests {
         for stamp in stamps {
             let wav = d.path().join(format!("{stamp}.wav"));
             assert_eq!(
-                load(&private, &wav, &stamp.to_le_bytes(), 4).unwrap(),
+                load(&private, &wav, &stamp.to_le_bytes(), 4, || false).unwrap(),
                 stamp.to_le_bytes()
             );
         }
@@ -299,7 +341,7 @@ mod tests {
         let wav = d.path().join("source.wav");
         publish(&private, &wav, stamp, b"peaks").unwrap();
         assert_eq!(
-            load(&private, &wav, stamp, 5).as_deref(),
+            load(&private, &wav, stamp, 5, || false).as_deref(),
             Some(&b"peaks"[..])
         );
         for (i, slot) in receipts(&private, &id).enumerate() {
@@ -311,11 +353,11 @@ mod tests {
                 assert_eq!(record, [i as u8; 64]);
             }
         }
-        assert!(load(&private, &wav, stamp, 5).is_none());
+        assert!(load(&private, &wav, stamp, 5, || false).is_none());
         let again = d.path().join("again.wav");
         publish(&private, &again, stamp, b"fresh").unwrap();
         assert_eq!(
-            load(&private, &again, stamp, 5).as_deref(),
+            load(&private, &again, stamp, 5, || false).as_deref(),
             Some(&b"fresh"[..])
         );
         assert_eq!(fs::read_dir(private).unwrap().count(), 4);
@@ -329,15 +371,15 @@ mod tests {
         fs::write(&wav, b"original").unwrap();
         publish(&private, &wav, b"inode-and-time", b"peaks").unwrap();
         assert_eq!(
-            load(&private, &wav, b"inode-and-time", 10).unwrap(),
+            load(&private, &wav, b"inode-and-time", 10, || false).unwrap(),
             b"peaks"
         );
-        assert!(load(&private, &wav, b"other", 10).is_none());
-        assert!(load(&private, &wav, b"inode-and-time", 3).is_none());
+        assert!(load(&private, &wav, b"other", 10, || false).is_none());
+        assert!(load(&private, &wav, b"inode-and-time", 3, || false).is_none());
         #[cfg(unix)]
         {
             publish(&private, &wav, b"other", b"x").unwrap();
-            assert_eq!(load(&private, &wav, b"other", 1).unwrap(), b"x");
+            assert_eq!(load(&private, &wav, b"other", 1, || false).unwrap(), b"x");
             let alias = d.path().join("unrelated");
             fs::hard_link(adjacent(&wav), &alias).unwrap();
             assert!(publish(&private, &wav, b"other", b"cannot mutate aliases").is_err());
@@ -345,7 +387,7 @@ mod tests {
             fs::remove_file(alias).unwrap();
         }
         fs::write(adjacent(&wav), b"somebody else's file").unwrap();
-        assert!(load(&private, &wav, b"inode-and-time", 100).is_none());
+        assert!(load(&private, &wav, b"inode-and-time", 100, || false).is_none());
         assert!(publish(&private, &wav, b"other", b"new").is_err());
         assert_eq!(fs::read(adjacent(&wav)).unwrap(), b"somebody else's file");
         assert_eq!(fs::read(wav).unwrap(), b"original");
