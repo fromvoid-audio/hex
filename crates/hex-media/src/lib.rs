@@ -26,6 +26,8 @@ pub use file_identity::SourceFileIdentity;
 pub use media::{MediaFormat, detect_format};
 mod native_source;
 pub use native_source::{NativeDecodedAudio, NativeSourceRefusal};
+mod preview;
+pub use preview::{PreviewPcm, decode_audio_file_for_preview};
 mod resample;
 mod resample_kernel;
 mod stream;
@@ -243,24 +245,36 @@ pub fn decode_audio_file_with_pcm_allowance(
     pcm_frames: usize,
     cancel: &AtomicBool,
 ) -> Result<DecodedAudio, ImportError> {
-    cancelled(cancel)?;
-    let path = path.as_ref().to_path_buf();
-    let (mut file, metadata) = file_identity::open_source(&path)?;
-    let before = file_identity::Observation::of(&metadata);
-    let bytes = read_bounded(&mut file, metadata.len(), limits.max_file_bytes, cancel)?;
-    let after = file_identity::Observation::of(&file.metadata()?);
-    let file_identity = file_identity::stable_identity(before, after, bytes.len())?;
-    let (audio, sample_rate, frames) =
-        media::decode(&bytes, limits.max_frames, pcm_frames, cancel)?;
-    cancelled(cancel)?;
-    before.confirm_path(&path)?;
+    let path = path.as_ref();
+    let ((audio, sample_rate, frames), file_identity) =
+        with_source_bytes(path, limits, cancel, |bytes| {
+            media::decode(bytes, limits.max_frames, pcm_frames, cancel)
+        })?;
     Ok(DecodedAudio {
-        path,
+        path: path.to_path_buf(),
         audio,
         sample_rate,
         frames,
         file_identity,
     })
+}
+
+fn with_source_bytes<T>(
+    path: &Path,
+    limits: Limits,
+    cancel: &AtomicBool,
+    decode: impl FnOnce(&[u8]) -> Result<T, ImportError>,
+) -> Result<(T, Option<SourceFileIdentity>), ImportError> {
+    cancelled(cancel)?;
+    let (mut file, metadata) = file_identity::open_source(path)?;
+    let before = file_identity::Observation::of(&metadata);
+    let bytes = read_bounded(&mut file, metadata.len(), limits.max_file_bytes, cancel)?;
+    let after = file_identity::Observation::of(&file.metadata()?);
+    let identity = file_identity::stable_identity(before, after, bytes.len())?;
+    let result = decode(&bytes)?;
+    cancelled(cancel)?;
+    before.confirm_path(path)?;
+    Ok((result, identity))
 }
 
 /// Format-neutral alias for [`decode_wav_file`], supporting WAV, RF64/BW64, AIFF/AIFC, and FLAC.
