@@ -122,8 +122,17 @@ impl EditorView {
                     .child(theme::text(format!("{tag} ×"))),
             );
         }
-        if let Some(input) = self.browser.layout.mini_tag_input.clone() {
-            let path_for_commit = target_path.clone();
+        if self
+            .browser
+            .layout
+            .mini_tag_input
+            .as_ref()
+            .is_some_and(|(path, _)| Some(path) != target_path.as_ref())
+        {
+            self.browser.layout.mini_tag_input = None;
+            self.browser.layout.mini_tag_error = None;
+        }
+        if let Some((path_for_commit, input)) = self.browser.layout.mini_tag_input.clone() {
             let input_for_keys = input.clone();
             chips = chips.child(
                 div()
@@ -138,8 +147,10 @@ impl EditorView {
                             match event.keystroke.key.as_str() {
                                 "enter" => {
                                     let raw = input_for_keys.read(cx).text().to_owned();
-                                    if let Some(ref path) = path_for_commit {
-                                        match view.add_sample_tag(path, &raw, cx) {
+                                    if view.browser_tag_target_sample(cx).as_ref()
+                                        == Some(&path_for_commit)
+                                    {
+                                        match view.add_sample_tag(&path_for_commit, &raw, cx) {
                                             Ok(_) => {
                                                 view.browser.layout.mini_tag_error = None;
                                                 view.browser.layout.mini_tag_input = None;
@@ -195,12 +206,14 @@ impl EditorView {
                         cx.listener(move |view, _, window, cx| {
                             window.prevent_default();
                             cx.stop_propagation();
-                            if !can_add {
+                            let Some(path) = target_path.as_ref().filter(|path| {
+                                view.browser_tag_target_sample(cx).as_ref() == Some(*path)
+                            }) else {
                                 return;
-                            }
+                            };
                             let input = cx.new(browser_input::tag_input);
                             let focus = input.read(cx).focus_handle().clone();
-                            view.browser.layout.mini_tag_input = Some(input);
+                            view.browser.layout.mini_tag_input = Some((path.clone(), input));
                             view.browser.layout.mini_tag_error = None;
                             focus.focus(window);
                             cx.notify();
