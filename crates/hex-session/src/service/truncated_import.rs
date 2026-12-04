@@ -12,7 +12,10 @@
 //! document is refused, and a recovery of an intact file imports it normally.
 //! No saved format changes: the recovered audio is ordinary resident media.
 use super::Request;
-use crate::{DocumentAudioMode, Session, SessionError, audio_sources::VerifiedAudioFile};
+use crate::resident_import::{IMPORT_FILE_LIMIT, IMPORT_FRAME_LIMIT, explain_decode_limit};
+use crate::{
+    DocumentAudioMode, PreparedImport, Session, SessionError, audio_sources::VerifiedAudioFile,
+};
 use hex_media::{DecodedAudio, ImportError, Limits, WavTruncation};
 use std::{
     path::{Path, PathBuf},
@@ -140,62 +143,96 @@ impl ImportDecode {
         planned
     }
 
+    /// Prepare one resident member after verified streaming and asset reuse have
+    /// been considered. Only a rate change needs a separate playback allocation.
+    pub(super) fn prepare_resident(
+        &mut self,
+        session: &Session,
+        path: PathBuf,
+        remaining: u64,
+    ) -> Result<PreparedImport, SessionError> {
+        if remaining == 0 {
+            return Err(SessionError::Invalid("resident audio frame limit reached"));
+        }
+        let capacity = usize::try_from(remaining)
+            .map_err(|_| SessionError::Invalid("resident frame limit exceeds addressable range"))?;
+        let decoded = self.decode(path, capacity, &session.shutdown)?;
+        let rate = session.project().sample_rate();
+        let version = hex_project::import_conversion_version(decoded.sample_rate(), rate);
+        let max_output_frames =
+            PreparedImport::playback_frame_allowance(decoded.audio(), version, capacity);
+        let member = PreparedImport::convert(
+            decoded,
+            rate,
+            hex_media::ResampleLimits {
+                max_source_frames: IMPORT_FRAME_LIMIT,
+                max_output_frames,
+            },
+            version,
+            &session.shutdown,
+            |_, _| {},
+        )?;
+        if member.retained_pcm_frames()? > remaining {
+            return Err(SessionError::Invalid("resident audio frame limit reached"));
+        }
+        Ok(member)
+    }
+
     /// Decode `path` for resident import, recovering readable frames only when
     /// this request asked for it.
-    pub(super) fn decode(
+    fn decode(
         &mut self,
         path: PathBuf,
-        limits: Limits,
+        capacity: usize,
+        cancel: &std::sync::atomic::AtomicBool,
     ) -> Result<DecodedAudio, SessionError> {
         #[cfg(test)]
         super::import_reuse_tests::record_decode(&path);
-        if self.recover {
-            match crate::resident_import::decode_resident_import(&path) {
-                Ok(decoded) => return Ok(decoded),
-                Err(ImportError::Truncated(_)) => {}
-                Err(error) => return Err(error.into()),
+        let limits = Limits::new(IMPORT_FILE_LIMIT, IMPORT_FRAME_LIMIT);
+        let strict =
+            hex_media::decode_audio_file_with_pcm_allowance(&path, limits, capacity, cancel)
+                .map_err(explain_decode_limit);
+        match strict {
+            Err(ImportError::Truncated(truncation)) if !self.recover => {
+                self.refused = Some(ImportTruncation::new(&path, truncation));
+                return Err(ImportError::Truncated(truncation).into());
             }
-            let parent = path
-                .parent()
-                .ok_or(SessionError::Invalid("source has no parent directory"))?;
-            let max_output = limits
-                .max_frames
-                .checked_mul(8)
-                .and_then(|n| n.checked_add(hex_export::FLOAT32_WAV_HEADER_BYTES as usize))
-                .ok_or(SessionError::Invalid("recovery output limit overflows"))?;
-            for _ in 0..16 {
-                let serial = NEXT_RECOVERED_SOURCE.fetch_add(1, Ordering::Relaxed);
-                let destination =
-                    parent.join(format!("hex-recovered-{}-{serial}.wav", std::process::id()));
-                match crate::recover_wav_to_new_source(&path, &destination, limits, max_output) {
-                    Ok(result) => {
-                        self.recovered_path = Some(destination);
-                        let Some(truncation) = result.truncation else {
-                            return Err(SessionError::Invalid(
-                                "source changed before recovery; retry import",
-                            ));
-                        };
-                        self.recovered = Some(ImportTruncation::new(&path, truncation));
-                        return Ok(result.decoded);
-                    }
-                    Err(crate::RecoverySourceError::Publish(hex_export::ExportError::Io {
-                        source,
-                        ..
-                    })) if source.kind() == std::io::ErrorKind::AlreadyExists => continue,
-                    Err(error) => return Err(SessionError::NativeAudio(error.to_string())),
-                }
-            }
-            return Err(SessionError::Invalid(
-                "could not reserve a new recovered source name",
-            ));
+            Err(ImportError::Truncated(_)) => {}
+            result => return result.map_err(Into::into),
         }
-        crate::resident_import::decode_resident_import(&path)
-            .inspect_err(|error| {
-                if let ImportError::Truncated(truncation) = error {
-                    self.refused = Some(ImportTruncation::new(&path, *truncation));
+        let parent = path
+            .parent()
+            .ok_or(SessionError::Invalid("source has no parent directory"))?;
+        let max_output = limits
+            .max_frames
+            .checked_mul(8)
+            .and_then(|n| n.checked_add(hex_export::FLOAT32_WAV_HEADER_BYTES as usize))
+            .ok_or(SessionError::Invalid("recovery output limit overflows"))?;
+        for _ in 0..16 {
+            let serial = NEXT_RECOVERED_SOURCE.fetch_add(1, Ordering::Relaxed);
+            let destination =
+                parent.join(format!("hex-recovered-{}-{serial}.wav", std::process::id()));
+            match crate::recover_wav_to_new_source(&path, &destination, limits, max_output) {
+                Ok(result) => {
+                    self.recovered_path = Some(destination);
+                    let Some(truncation) = result.truncation else {
+                        return Err(SessionError::Invalid(
+                            "source changed before recovery; retry import",
+                        ));
+                    };
+                    self.recovered = Some(ImportTruncation::new(&path, truncation));
+                    return Ok(result.decoded);
                 }
-            })
-            .map_err(Into::into)
+                Err(crate::RecoverySourceError::Publish(hex_export::ExportError::Io {
+                    source,
+                    ..
+                })) if source.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(error) => return Err(SessionError::NativeAudio(error.to_string())),
+            }
+        }
+        Err(SessionError::Invalid(
+            "could not reserve a new recovered source name",
+        ))
     }
 
     /// The refusal to report on the event, if this import was refused as truncated.

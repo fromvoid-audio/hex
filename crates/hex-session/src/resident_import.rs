@@ -41,11 +41,20 @@ pub(crate) fn decode_resident_import_with_frame_limit(
         {
             hex_media::ImportError::LimitExceeded("remaining resident audio frames")
         }
+        other => explain_decode_limit(other),
+    })
+}
+
+pub(crate) fn explain_decode_limit(error: hex_media::ImportError) -> hex_media::ImportError {
+    match error {
+        hex_media::ImportError::LimitExceeded("pcm buffer frames") => {
+            hex_media::ImportError::LimitExceeded("remaining resident audio frames")
+        }
         hex_media::ImportError::LimitExceeded("input bytes" | "decoded frames") => {
             hex_media::ImportError::LimitExceeded(RESIDENT_ONLY_LIMIT)
         }
         other => other,
-    })
+    }
 }
 
 #[cfg(test)]

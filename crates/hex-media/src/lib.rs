@@ -231,6 +231,18 @@ pub fn decode_wav_file_cancellable(
     limits: Limits,
     cancel: &AtomicBool,
 ) -> Result<DecodedAudio, ImportError> {
+    decode_audio_file_with_pcm_allowance(path, limits, limits.max_frames, cancel)
+}
+
+/// Decode a complete source only if its stereo PCM fits `pcm_frames`.
+/// A truncated WAV or AIFF is still validated under the hard per-file limits
+/// so a caller can offer explicit recovery without allocating a PCM buffer.
+pub fn decode_audio_file_with_pcm_allowance(
+    path: impl AsRef<Path>,
+    limits: Limits,
+    pcm_frames: usize,
+    cancel: &AtomicBool,
+) -> Result<DecodedAudio, ImportError> {
     cancelled(cancel)?;
     let path = path.as_ref().to_path_buf();
     let (mut file, metadata) = file_identity::open_source(&path)?;
@@ -238,7 +250,8 @@ pub fn decode_wav_file_cancellable(
     let bytes = read_bounded(&mut file, metadata.len(), limits.max_file_bytes, cancel)?;
     let after = file_identity::Observation::of(&file.metadata()?);
     let file_identity = file_identity::stable_identity(before, after, bytes.len())?;
-    let (audio, sample_rate, frames) = media::decode(&bytes, limits.max_frames, cancel)?;
+    let (audio, sample_rate, frames) =
+        media::decode(&bytes, limits.max_frames, pcm_frames, cancel)?;
     cancelled(cancel)?;
     before.confirm_path(&path)?;
     Ok(DecodedAudio {
@@ -307,7 +320,8 @@ pub fn decode_wav(bytes: &[u8], limits: Limits) -> Result<Audio, ImportError> {
     if bytes.len() > limits.max_file_bytes {
         return Err(ImportError::LimitExceeded("input bytes"));
     }
-    media::decode(bytes, limits.max_frames, &NOT_CANCELLED).map(|(audio, _, _)| audio)
+    media::decode(bytes, limits.max_frames, limits.max_frames, &NOT_CANCELLED)
+        .map(|(audio, _, _)| audio)
 }
 
 /// Format-neutral alias for [`decode_wav`].

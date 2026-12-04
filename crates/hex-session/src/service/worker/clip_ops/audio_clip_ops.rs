@@ -13,27 +13,13 @@ pub(crate) fn decode_resident_member(
     let remaining_frames = session
         .max_resident_frames()
         .saturating_sub(session.resident_frames());
-    let output_limit = usize::try_from(remaining_frames)
-        .map_err(|_| "resident frame limit exceeds addressable range".to_owned())?;
-    if output_limit == 0 {
-        return Err("resident audio frame limit reached".into());
-    }
-    let decoded = decode
-        .decode(path, Limits::new(IMPORT_FILE_LIMIT, IMPORT_FRAME_LIMIT))
+    decode
+        .prepare_resident(session, path, remaining_frames)
         .map_err(|error| {
             hex_storage::text::lowercase_outside_verbatim(&truncated_import::decode_error_text(
                 error,
             ))
-        })?;
-    PreparedImport::at_rate(
-        decoded,
-        session.project().sample_rate(),
-        ResampleLimits {
-            max_source_frames: IMPORT_FRAME_LIMIT,
-            max_output_frames: output_limit,
-        },
-    )
-    .map_err(|error| hex_storage::text::lowercase_outside_verbatim(&error.to_string()))
+        })
 }
 
 /// Import `path` onto a new track. An unchanged file already resident reuses
@@ -1168,6 +1154,35 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resident_single_file_respects_the_combined_source_and_output_allowance() {
+        use crate::service::service_tests::{TestDir, wav_mono};
+        let files = TestDir::new();
+        let path = files.0.join("kick.wav");
+        std::fs::write(&path, wav_mono(&[1024; 32])).unwrap();
+        let prepare = |rate, frames| {
+            let session = Session::new(rate, 8, frames).unwrap();
+            decode_resident_member(
+                &session,
+                path.clone(),
+                &mut truncated_import::ImportDecode::default(),
+            )
+        };
+        let mixed = prepare(24_000, 48).unwrap();
+        assert_eq!(mixed.retained_pcm_frames().unwrap(), 48);
+        assert!(
+            prepare(24_000, 47).is_err(),
+            "32 decoded and 16 playback frames exceed 47"
+        );
+        assert_eq!(
+            prepare(48_000, 32).unwrap().retained_pcm_frames().unwrap(),
+            32
+        );
+        assert!(
+            matches!(prepare(48_000, 31), Err(reason) if reason.contains("remaining resident audio frames"))
+        );
+    }
 
     #[test]
     fn decode_resident_member_refuses_when_resident_budget_exhausted() {

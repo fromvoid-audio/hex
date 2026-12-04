@@ -1058,7 +1058,7 @@ fn reordered_checksummed_frames_fail_import_and_random_access() {
     let frames = &mut bytes[layout.first_frame_offset as usize..];
     frames.rotate_left(frames.len() / 2);
     assert!(matches!(
-        super::decode(&bytes, 32, &crate::NOT_CANCELLED),
+        super::decode(&bytes, 32, 32, &crate::NOT_CANCELLED),
         Err(ImportError::Invalid("FLAC frame stream has sample gap"))
     ));
     // Starting at sample 16 used to mask the initial gap.
@@ -1214,7 +1214,7 @@ fn restored_samples_must_fit_before_playback_or_import() {
             false,
             true,
         );
-        super::decode(&bytes, 2, &cancel).unwrap();
+        super::decode(&bytes, 2, 2, &cancel).unwrap();
     }
     for samples in [
         vec![vec![32767, 32768]],
@@ -1223,7 +1223,7 @@ fn restored_samples_must_fit_before_playback_or_import() {
     ] {
         let bytes = encode_test_flac(48_000, samples.len() as u16, 16, 16, &samples, false, true);
         assert!(matches!(
-            super::decode(&bytes, 2, &cancel),
+            super::decode(&bytes, 2, 2, &cancel),
             Err(ImportError::Invalid(
                 "FLAC sample exceeds declared bit depth"
             ))

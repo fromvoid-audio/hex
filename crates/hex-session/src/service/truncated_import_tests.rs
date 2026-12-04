@@ -97,6 +97,12 @@ fn failed_admission_reports_and_retains_the_complete_recovered_file() {
     fs::write(&original_path, &original).unwrap();
     let service = Service::new(48_000, 8, 1).unwrap();
     next_event(&service);
+    service
+        .submit(Request::Import(original_path.clone()))
+        .unwrap();
+    let refusal = next_event(&service);
+    assert_eq!(refusal.import_truncation.unwrap().readable_frames, 96);
+    assert_eq!(fs::read_dir(&directory.0).unwrap().count(), 1);
     let recovery = TruncatedImportRecovery::new(Request::Import(original_path.clone())).unwrap();
     service
         .submit(Request::RecoverTruncatedImport(recovery))

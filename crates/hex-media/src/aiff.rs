@@ -375,6 +375,7 @@ pub(super) fn parse_ieee_extended_rate(bytes: &[u8]) -> Result<u32, ImportError>
 pub(super) fn decode(
     bytes: &[u8],
     max_frames: usize,
+    pcm_frames: usize,
     cancel: &AtomicBool,
 ) -> Result<(Audio, u32, usize), ImportError> {
     let mut cursor = Cursor::new(bytes);
@@ -393,6 +394,9 @@ pub(super) fn decode(
     if let Some(truncation) = truncation {
         validate_samples(data, layout.format, cancel)?;
         return Err(ImportError::Truncated(truncation));
+    }
+    if frame_count > pcm_frames {
+        return Err(ImportError::LimitExceeded("pcm buffer frames"));
     }
     decode_samples(data, layout.format, frame_count, cancel)
 }
