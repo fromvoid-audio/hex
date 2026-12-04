@@ -1,7 +1,10 @@
 //! Audio event body, waveform preview, trim edge, gain strip and fade rendering.
 
 use super::super::*;
-use super::{EVENT_RULER_HEIGHT, EVENT_TOP, RenderFrame, prepared_waveform_position};
+use super::{
+    EVENT_GAIN_INNER_INSET, EVENT_GAIN_MIN_WIDTH, EVENT_GAIN_STRIP_HEIGHT, EVENT_RULER_HEIGHT,
+    EVENT_TOP, RenderFrame, prepared_waveform_position,
+};
 use crate::editor::{
     waveform, waveform_frame,
     waveform_geometry::{WaveformMapping, WaveformWindow},
@@ -68,6 +71,9 @@ pub(super) fn add_event_elements(
         let event_id = event.id;
         let event_active = event.active;
         let selected = view.audio_detail.event.selected == Some(event.id);
+        let width_fraction =
+            (visible_end - visible_start) as f32 / frame.local.length.max(1) as f32;
+        let event_pixel_width = width_fraction * frame.width;
         let mut element = div()
             .id(("audio-event", event.id))
             .debug_selector(move || format!("audio-event-{}", event_id))
@@ -75,9 +81,7 @@ pub(super) fn add_event_elements(
             .top(px(EVENT_TOP))
             .bottom(px(3.0))
             .left(relative(frame.frame_to_x(visible_start)))
-            .w(relative(
-                (visible_end - visible_start) as f32 / frame.local.length.max(1) as f32,
-            ))
+            .w(relative(width_fraction))
             .overflow_hidden()
             .border_1()
             .border_color(rgb(theme::color(if selected {
@@ -127,7 +131,11 @@ pub(super) fn add_event_elements(
                 .left_0()
                 .right_0()
                 .h(px(handle_height))
-                .cursor(gpui::CursorStyle::OpenHand),
+                .cursor(if view.interaction.option_held {
+                    gpui::CursorStyle::DragCopy
+                } else {
+                    gpui::CursorStyle::OpenHand
+                }),
         );
         if let Some(pasted) = view
             .audio_detail
@@ -333,13 +341,13 @@ pub(super) fn add_event_elements(
             })
             .map(|inner| inner.gain);
         let display_gain = retained_gain.unwrap_or(event.gain);
-        if matches!(frame.operation, Some(AudioEventEdit::SetGain { event: id, .. }) if *id == event_id)
+        let showing_gain_value = matches!(frame.operation, Some(AudioEventEdit::SetGain { event: id, .. }) if *id == event_id)
             || (retained_gain.is_some()
                 && matches!(
                     frame.operation,
                     Some(AudioEventEdit::SetRetainedGain { .. })
-                ))
-        {
+                ));
+        if showing_gain_value {
             element = element.child(
                 div()
                     .debug_selector(move || format!("audio-event-gain-value-{event_id}"))
@@ -354,7 +362,10 @@ pub(super) fn add_event_elements(
                     ))),
             );
         }
-        if !view.audio_detail.event.fade_key_held && !view.interaction.time_selection_key_held {
+        if event_pixel_width >= EVENT_GAIN_MIN_WIDTH
+            && !view.audio_detail.event.fade_key_held
+            && !view.interaction.time_selection_key_held
+        {
             let gain = display_gain.millidb();
             element = element.child(
                 div()
@@ -362,9 +373,9 @@ pub(super) fn add_event_elements(
                     .debug_selector(move || format!("audio-event-gain-{event_id}"))
                     .absolute()
                     .top_0()
-                    .left(px(7.0))
-                    .right(px(7.0))
-                    .h(px(4.0))
+                    .left(px(EVENT_GAIN_INNER_INSET))
+                    .right(px(EVENT_GAIN_INNER_INSET))
+                    .h(px(EVENT_GAIN_STRIP_HEIGHT))
                     .when(view.interaction.option_held, |style| {
                         style
                             .cursor(gpui::CursorStyle::ResizeUpDown)
@@ -372,15 +383,17 @@ pub(super) fn add_event_elements(
                                 style.bg(rgb(theme::color(theme::PaletteRole::Secondary)))
                             })
                     })
-                    .tooltip(move |_, cx| {
-                        cx.new(|_| waveform::ClipTooltip {
-                            kind: crate::tooltips::Kind::control("event gain"),
-                            name: format!(
-                                "gain {:+.1} db · option-drag · shift for fine",
-                                f64::from(gain) / 1000.0
-                            ),
+                    .when(!showing_gain_value, |style| {
+                        style.tooltip(move |_, cx| {
+                            cx.new(|_| waveform::ClipTooltip {
+                                kind: crate::tooltips::Kind::control("event gain"),
+                                name: format!(
+                                    "gain {:+.1} db · option-drag vertically · shift for fine",
+                                    f64::from(gain) / 1000.0
+                                ),
+                            })
+                            .into()
                         })
-                        .into()
                     }),
             );
         }

@@ -705,6 +705,7 @@ fn event_pointer_matches_arrangement_and_retains_move_and_trim_targets(cx: &mut 
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.run_until_parked();
     let b = visual.debug_bounds("audio-events-waveform").unwrap();
+    let gain = visual.debug_bounds("audio-event-gain-1").unwrap();
     let option = Modifiers {
         alt: true,
         ..Modifiers::default()
@@ -724,6 +725,21 @@ fn event_pointer_matches_arrangement_and_retains_move_and_trim_targets(cx: &mut 
             point(b.center().x, b.top() + px(26.0)),
             option,
             gpui::CursorStyle::ResizeUpDown,
+        ),
+        (
+            point(gain.center().x, gain.bottom() - px(0.5)),
+            option,
+            gpui::CursorStyle::ResizeUpDown,
+        ),
+        (
+            point(b.center().x, gain.bottom() + px(8.0)),
+            Modifiers::default(),
+            gpui::CursorStyle::OpenHand,
+        ),
+        (
+            point(b.center().x, gain.bottom() + px(8.0)),
+            option,
+            gpui::CursorStyle::DragCopy,
         ),
         (
             point(b.left() + px(2.0), b.center().y),
@@ -2197,6 +2213,155 @@ fn plain_event_top_edge_drag_moves_the_event_without_changing_gain(cx: &mut Test
             )
         );
         assert_eq!(pending.preview.events[0].gain, hex_project::ClipGain::UNITY);
+    });
+}
+
+#[gpui::test]
+fn option_drag_horizontally_from_event_top_edge_duplicates_without_changing_gain(
+    cx: &mut TestAppContext,
+) {
+    let (handle, editor, _, clip) = super::super::clip_view_ui_test::audio_detail_fixture(cx);
+    editor.update(cx, |view, cx| {
+        let state = view.state.as_ref().unwrap();
+        let mut canonical = hex_project::Editor::new((*state.project).clone(), 8).unwrap();
+        canonical
+            .execute(Command::EditAudioEvents {
+                clip,
+                operation: AudioEventEdit::Split { at: 24_000 },
+            })
+            .unwrap();
+        let next = hex_session::service::ViewState {
+            canonical_audio_source: None,
+            comparison_audio: None,
+            project: std::sync::Arc::new(canonical.project().clone()),
+            waveforms: state.waveforms.clone(),
+            source_overviews: state.source_overviews.clone(),
+            audio_clip_waveforms: Default::default(),
+            midi_preview: state.midi_preview.clone(),
+            gain_preview: state.gain_preview.clone(),
+            timeline_frames: state.timeline_frames,
+            can_undo: true,
+            can_redo: false,
+            revision: 2,
+            unsaved: true,
+            document_path: None,
+        };
+        view.state = Some(std::sync::Arc::new(next));
+        view.audio_detail.event.grid = SnapGrid::Off;
+        cx.notify();
+    });
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+    let option = Modifiers {
+        alt: true,
+        ..Modifiers::default()
+    };
+    let lane = visual.debug_bounds("audio-events-waveform").unwrap();
+    let gain_strip = visual
+        .debug_bounds("audio-event-gain-1")
+        .expect("event gain handle");
+    let down = gain_strip.center();
+    // Small initial horizontal travel with slight vertical wobble must promote
+    // cleanly to duplicate-drag rather than locking into event gain.
+    let wobble = point(down.x + px(4.0), down.y + px(1.5));
+    let up = point(lane.left() + lane.size.width * 0.625, down.y + px(2.0));
+    visual.simulate_mouse_down(down, MouseButton::Left, option);
+    visual.simulate_mouse_move(wobble, MouseButton::Left, option);
+    visual.simulate_mouse_move(up, MouseButton::Left, option);
+    visual.run_until_parked();
+    assert_eq!(
+        visual.rendered_cursor_style(),
+        Some(gpui::CursorStyle::DragCopy)
+    );
+    assert!(visual.debug_bounds("audio-event-gain-value-1").is_none());
+    editor.read_with(&visual, |view, _| {
+        assert!(matches!(
+            view.audio_detail
+                .event
+                .gesture
+                .as_ref()
+                .map(|gesture| gesture.kind),
+            Some(Kind::Move {
+                duplicate: true,
+                ..
+            })
+        ));
+    });
+    visual.simulate_mouse_up(up, MouseButton::Left, option);
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        let pending = view
+            .audio_detail
+            .event
+            .pending
+            .as_ref()
+            .expect("pending horizontal duplicate from top edge");
+        assert!(matches!(
+            pending.operation,
+            AudioEventEdit::Duplicate { event: 1, start } if start >= 24_000
+        ));
+        assert!(
+            pending
+                .preview
+                .events
+                .iter()
+                .all(|event| event.gain == hex_project::ClipGain::UNITY)
+        );
+    });
+}
+
+#[gpui::test]
+fn option_drag_vertically_from_gain_strip_bottom_edge_stays_locked_under_horizontal_drift(
+    cx: &mut TestAppContext,
+) {
+    let (handle, editor, _, _) = super::super::clip_view_ui_test::audio_detail_fixture(cx);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+    let option = Modifiers {
+        alt: true,
+        ..Modifiers::default()
+    };
+    let gain_strip = visual
+        .debug_bounds("audio-event-gain-1")
+        .expect("event gain handle");
+    // The bottom pixel of the painted gain bar must hit event gain, not fall
+    // through to duplicate-drag.
+    let down = point(gain_strip.center().x, gain_strip.bottom() - px(0.5));
+    let engaged = point(down.x + px(1.0), down.y + px(20.0));
+    let drifted = point(down.x + px(80.0), down.y + px(25.0));
+    visual.simulate_mouse_down(down, MouseButton::Left, option);
+    visual.simulate_mouse_move(engaged, MouseButton::Left, option);
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("audio-event-gain-value-1").is_some());
+    assert_eq!(
+        visual.rendered_cursor_style(),
+        Some(gpui::CursorStyle::ResizeUpDown)
+    );
+    // Subsequent horizontal pointer drift must not switch an active gain drag
+    // into a duplicate-drag.
+    visual.simulate_mouse_move(drifted, MouseButton::Left, option);
+    visual.run_until_parked();
+    assert_eq!(
+        visual.rendered_cursor_style(),
+        Some(gpui::CursorStyle::ResizeUpDown)
+    );
+    assert!(visual.debug_bounds("audio-event-2").is_none());
+    visual.simulate_mouse_up(drifted, MouseButton::Left, option);
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        let pending = view
+            .audio_detail
+            .event
+            .pending
+            .as_ref()
+            .expect("pending event gain");
+        assert!(matches!(
+            pending.operation,
+            AudioEventEdit::SetGain { event: 1, gain } if gain.millidb() == -2500
+        ));
+        assert_eq!(pending.preview.events.len(), 1);
+        assert_eq!(pending.preview.events[0].start, 0);
+        assert_eq!(pending.preview.events[0].gain.millidb(), -2500);
     });
 }
 

@@ -216,6 +216,33 @@ pub(super) struct Gesture {
     operation: Option<AudioEventEdit>,
     placement: Option<std::sync::Arc<placement::Preview>>,
 }
+const TOP_EDGE_OPTION_DRAG_THRESHOLD: f32 = 3.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TopEdgeOptionAxis {
+    Pending,
+    Gain,
+    Move,
+}
+
+/// Disambiguates an Option-drag started on an audio event's top edge once
+/// pointer travel reaches the drag threshold: horizontal motion promotes to an
+/// event duplicate/move drag, while vertical motion commits to event gain.
+fn resolve_top_edge_option_axis(dx: f32, dy: f32, can_move: bool) -> TopEdgeOptionAxis {
+    if !dx.is_finite() || !dy.is_finite() {
+        return TopEdgeOptionAxis::Pending;
+    }
+    let abs_x = dx.abs();
+    let abs_y = dy.abs();
+    if can_move && abs_x >= TOP_EDGE_OPTION_DRAG_THRESHOLD && abs_x > abs_y {
+        TopEdgeOptionAxis::Move
+    } else if abs_y >= TOP_EDGE_OPTION_DRAG_THRESHOLD && (!can_move || abs_y >= abs_x) {
+        TopEdgeOptionAxis::Gain
+    } else {
+        TopEdgeOptionAxis::Pending
+    }
+}
+
 #[derive(Clone, Copy)]
 enum Kind {
     Select,
@@ -247,6 +274,8 @@ enum Kind {
     Fade(fades::FadeGesture),
     Gain {
         event: AudioEvent,
+        move_event: Option<AudioEvent>,
+        move_limits: Option<(i64, i64)>,
         origin_y: f32,
         last_y: f32,
         value: f64,
@@ -781,8 +810,46 @@ impl EditorView {
             }
         }
     }
-    fn event_update_gain(&mut self, y: f32, fine: bool) {
-        if !y.is_finite() || !self.event_context_current() || self.edit_pending() {
+    fn maybe_promote_gain_to_move(&mut self, x: f32, y: f32, modifiers: gpui::Modifiers) -> bool {
+        if !x.is_finite() || !y.is_finite() || !self.event_context_current() || self.edit_pending()
+        {
+            return false;
+        }
+        let Some(gesture) = self.audio_detail.event.gesture.as_mut() else {
+            return false;
+        };
+        if gesture.moved {
+            return false;
+        }
+        let Kind::Gain {
+            move_event: Some(event),
+            move_limits,
+            origin_y,
+            ..
+        } = gesture.kind
+        else {
+            return false;
+        };
+        if resolve_top_edge_option_axis(x - gesture.origin_x, y - origin_y, true)
+            != TopEdgeOptionAxis::Move
+        {
+            return false;
+        }
+        gesture.kind = Kind::Move {
+            event,
+            limits: move_limits,
+            duplicate: modifiers.alt,
+        };
+        gesture.operation = None;
+        gesture.placement = None;
+        self.audio_detail.event.retained_selection = None;
+        self.set_held_gain_audition(None);
+        self.event_update_pointer(x, modifiers);
+        true
+    }
+    fn event_update_gain(&mut self, x: f32, y: f32, fine: bool) {
+        if !x.is_finite() || !y.is_finite() || !self.event_context_current() || self.edit_pending()
+        {
             self.audio_detail.event.gesture = None;
             self.set_held_gain_audition(None);
             return;
@@ -792,9 +859,11 @@ impl EditorView {
         };
         let Kind::Gain {
             event,
+            move_event,
             origin_y,
             last_y,
             value,
+            ..
         } = &mut gesture.kind
         else {
             return;
@@ -805,7 +874,15 @@ impl EditorView {
                 f64::from(hex_project::ClipGain::MAX_MILLIDB),
             );
         *last_y = y;
-        gesture.moved |= (y - *origin_y).abs() >= 1.0;
+        if !gesture.moved
+            && resolve_top_edge_option_axis(
+                x - gesture.origin_x,
+                y - *origin_y,
+                move_event.is_some(),
+            ) == TopEdgeOptionAxis::Gain
+        {
+            gesture.moved = true;
+        }
         let millidb = if gesture.moved {
             value.round() as i32
         } else {
@@ -1235,6 +1312,9 @@ impl EditorView {
         else {
             return false;
         };
+        if matches!(kind, Kind::Gain { .. }) {
+            return false;
+        }
         if let Kind::Fade(fade) = kind {
             return self.event_update_fade_pointer(
                 pointer,
@@ -1383,4 +1463,84 @@ fn event_paste_fits_view(root: &AudioClipEdit, at: u64, length: u64) -> bool {
         && at
             .checked_add(length)
             .is_some_and(|end| end <= editor_bounds(root).1)
+}
+
+#[cfg(test)]
+mod top_edge_option_unit_tests {
+    use super::*;
+
+    #[test]
+    fn gain_strip_geometry_matches_visual_strip_and_excludes_margins() {
+        // Event sits at EVENT_TOP (25.0) with a 1 px border and 4 px inner gain
+        // strip (26.0..30.0), inset 8 px from each outer edge, min width 20 px.
+        assert!(view::gain_strip_contains(25.0, 50.0, 0.0, 100.0));
+        assert!(view::gain_strip_contains(26.0, 50.0, 0.0, 100.0));
+        assert!(view::gain_strip_contains(29.5, 50.0, 0.0, 100.0));
+        assert!(!view::gain_strip_contains(24.5, 50.0, 0.0, 100.0));
+        assert!(!view::gain_strip_contains(30.0, 50.0, 0.0, 100.0));
+        // Horizontal insets match the rendered left/right 7 px inside the 1 px border.
+        assert!(!view::gain_strip_contains(28.0, 7.5, 0.0, 100.0));
+        assert!(view::gain_strip_contains(28.0, 8.0, 0.0, 100.0));
+        assert!(view::gain_strip_contains(28.0, 92.0, 0.0, 100.0));
+        assert!(!view::gain_strip_contains(28.0, 92.5, 0.0, 100.0));
+        // Narrow events omit the gain strip so Option-drag duplicates cleanly.
+        assert!(!view::gain_strip_contains(28.0, 10.0, 0.0, 19.0));
+        assert!(view::gain_strip_contains(28.0, 10.0, 0.0, 20.0));
+        // Non-finite coordinates are rejected.
+        assert!(!view::gain_strip_contains(f32::NAN, 50.0, 0.0, 100.0));
+        assert!(!view::gain_strip_contains(28.0, f32::INFINITY, 0.0, 100.0));
+    }
+
+    #[test]
+    fn top_edge_option_axis_disambiguates_horizontal_duplicate_from_vertical_gain() {
+        // Sub-threshold jitter stays pending so neither gesture locks prematurely.
+        assert_eq!(
+            resolve_top_edge_option_axis(2.0, 1.0, true),
+            TopEdgeOptionAxis::Pending
+        );
+        assert_eq!(
+            resolve_top_edge_option_axis(1.0, 2.0, true),
+            TopEdgeOptionAxis::Pending
+        );
+        // Dominant horizontal travel promotes to duplicate/move even with small vertical wobble.
+        assert_eq!(
+            resolve_top_edge_option_axis(3.0, 0.0, true),
+            TopEdgeOptionAxis::Move
+        );
+        assert_eq!(
+            resolve_top_edge_option_axis(-5.0, 1.5, true),
+            TopEdgeOptionAxis::Move
+        );
+        // Dominant vertical (or 45-degree diagonal) travel locks into gain.
+        assert_eq!(
+            resolve_top_edge_option_axis(0.0, 3.0, true),
+            TopEdgeOptionAxis::Gain
+        );
+        assert_eq!(
+            resolve_top_edge_option_axis(1.5, -4.0, true),
+            TopEdgeOptionAxis::Gain
+        );
+        assert_eq!(
+            resolve_top_edge_option_axis(3.0, 3.0, true),
+            TopEdgeOptionAxis::Gain
+        );
+        // When move is unavailable, horizontal travel never promotes to move.
+        assert_eq!(
+            resolve_top_edge_option_axis(10.0, 0.0, false),
+            TopEdgeOptionAxis::Pending
+        );
+        assert_eq!(
+            resolve_top_edge_option_axis(10.0, 4.0, false),
+            TopEdgeOptionAxis::Gain
+        );
+        // Non-finite deltas stay pending.
+        assert_eq!(
+            resolve_top_edge_option_axis(f32::NAN, 10.0, true),
+            TopEdgeOptionAxis::Pending
+        );
+        assert_eq!(
+            resolve_top_edge_option_axis(10.0, f32::NEG_INFINITY, true),
+            TopEdgeOptionAxis::Pending
+        );
+    }
 }

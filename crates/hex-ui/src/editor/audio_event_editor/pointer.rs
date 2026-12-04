@@ -102,10 +102,11 @@ impl EditorView {
                                 cx,
                             );
                         } else if gain {
-                            view.event_update_gain(
-                                f32::from(event.position.y),
-                                event.modifiers.shift,
-                            );
+                            let x = f32::from(event.position.x);
+                            let y = f32::from(event.position.y);
+                            if !view.maybe_promote_gain_to_move(x, y, event.modifiers) {
+                                view.event_update_gain(x, y, event.modifiers.shift);
+                            }
                             cx.notify();
                         } else {
                             view.event_update_pointer(f32::from(event.position.x), event.modifiers);
@@ -122,20 +123,23 @@ impl EditorView {
                                 cx,
                             );
                         } else if gain {
-                            view.event_update_gain(
-                                f32::from(event.position.y),
-                                event.modifiers.shift,
-                            );
-                            if let Some(gesture) = view.audio_detail.event.gesture.take()
-                                && let Some(operation) = gesture.operation
-                            {
-                                view.finish_gain_audition();
-                                view.event_commit(operation);
-                                if view.audio_detail.event.pending.is_none() {
-                                    view.service.retire_arrangement_gain_audition();
-                                }
+                            let x = f32::from(event.position.x);
+                            let y = f32::from(event.position.y);
+                            if view.maybe_promote_gain_to_move(x, y, event.modifiers) {
+                                view.event_release_pointer(x, event.modifiers);
                             } else {
-                                view.set_held_gain_audition(None);
+                                view.event_update_gain(x, y, event.modifiers.shift);
+                                if let Some(gesture) = view.audio_detail.event.gesture.take()
+                                    && let Some(operation) = gesture.operation
+                                {
+                                    view.finish_gain_audition();
+                                    view.event_commit(operation);
+                                    if view.audio_detail.event.pending.is_none() {
+                                        view.service.retire_arrangement_gain_audition();
+                                    }
+                                } else {
+                                    view.set_held_gain_audition(None);
+                                }
                             }
                             cx.notify();
                         } else {

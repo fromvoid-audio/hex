@@ -1,7 +1,7 @@
 //! Pointer hit-testing for audio event gestures and keyboard action bindings.
 
 use super::super::*;
-use super::{EVENT_RULER_HEIGHT, EVENT_TOP};
+use super::{EVENT_RULER_HEIGHT, EVENT_TOP, gain_strip_contains};
 use crate::diagnostics::ActionTraceContext as _;
 use gpui::{Context, Div, MouseButton, Stateful, prelude::*};
 use hex_widgets::{RangeSelectionTarget, RangeSelectionZones};
@@ -107,14 +107,17 @@ pub(super) fn attach_pointer_handlers(
                         .unwrap_or(0.0) as f32
                         * width
                 };
-                if hit.start >= content_bounds(&root).0
+                let bounds_content = content_bounds(&root);
+                let visible_x_start = x(hit.start.max(bounds_content.0)).clamp(0.0, width);
+                let visible_x_end = x(hit.end.min(bounds_content.1)).clamp(0.0, width);
+                if hit.start >= bounds_content.0
                     && root
                         .root_frame_at(hit.start, state.project.tempo_map())
                         .is_ok_and(|frame| i128::from(frame) >= local.start)
                     && (offset - x(hit.start)).abs() <= 6.0
                 {
                     Kind::Leading(hit)
-                } else if hit.end <= content_bounds(&root).1
+                } else if hit.end <= bounds_content.1
                     && root
                         .root_frame_at(hit.end, state.project.tempo_map())
                         .is_ok_and(|frame| local.end().is_some_and(|end| i128::from(frame) <= end))
@@ -123,9 +126,9 @@ pub(super) fn attach_pointer_handlers(
                     Kind::Trailing(hit)
                 } else if event.modifiers.alt
                     && !view.audio_detail.event.fade_key_held
-                    && (EVENT_RULER_HEIGHT..EVENT_RULER_HEIGHT + 5.0).contains(&local_y)
+                    && gain_strip_contains(local_y, offset, visible_x_start, visible_x_end)
                 {
-                    let target = if let Some((path, id)) = view
+                    let gain_target = if let Some((path, id)) = view
                         .audio_detail
                         .event
                         .retained_selection
@@ -143,11 +146,24 @@ pub(super) fn attach_pointer_handlers(
                     } else {
                         hit
                     };
+                    let (move_event, move_limits) = if target == RangeSelectionTarget::Move {
+                        (
+                            Some(hit),
+                            state
+                                .project
+                                .audio_event_drag_bounds(clip_id, hit.start, hit.end)
+                                .ok(),
+                        )
+                    } else {
+                        (None, None)
+                    };
                     Kind::Gain {
-                        event: target,
+                        event: gain_target,
+                        move_event,
+                        move_limits,
                         origin_y: f32::from(event.position.y),
                         last_y: f32::from(event.position.y),
-                        value: f64::from(target.gain.millidb()),
+                        value: f64::from(gain_target.gain.millidb()),
                     }
                 } else if target == RangeSelectionTarget::Move {
                     Kind::Move {
@@ -335,6 +351,7 @@ pub(super) fn attach_actions(root: Stateful<Div>, cx: &mut Context<EditorView>) 
                 view.audio_detail.event.gesture = None;
                 view.audio_detail.event.range = None;
                 view.sync_held_play_start_audition();
+                view.reconcile_gain_audition();
             }
             cx.stop_propagation();
             cx.notify();
