@@ -730,7 +730,7 @@ impl EditorView {
                         .text_xs()
                         .text_color(muted)
                         .truncate()
-                        .child(usage_label(media)),
+                        .child(theme::text(usage_label(media))),
                 );
             if let Some(detail) = detail {
                 entry = entry.child(
@@ -918,7 +918,7 @@ impl EditorView {
     }
 }
 
-fn usage_label(media: &MissingMedia) -> gpui::SharedString {
+fn usage_label(media: &MissingMedia) -> String {
     let mut uses = media
         .usages
         .iter()
@@ -934,10 +934,7 @@ fn usage_label(media: &MissingMedia) -> gpui::SharedString {
     if media.device_original {
         uses.push_str(" · device original");
     }
-    theme::text(format!(
-        "used in {}",
-        hex_session::service::text::verbatim(uses)
-    ))
+    format!("used in {}", hex_session::service::text::verbatim(uses))
 }
 
 fn open_request(

@@ -193,7 +193,7 @@ fn usage_label_preserves_authored_names_and_literal_marks() {
     use missing_media::MediaUsage;
     let mut row = rows(&assets(1)).pop().unwrap();
     let media = &mut row.media;
-    assert_eq!(usage_label(media).as_ref(), "used in unused");
+    assert_eq!(theme::text(usage_label(media)).as_ref(), "used in unused");
     let marked = "Cut\u{2068}B\u{2069}";
     media.usages = vec![
         MediaUsage::ArrangementClip {
@@ -216,7 +216,7 @@ fn usage_label_preserves_authored_names_and_literal_marks() {
     media.usage_count = 6;
     media.device_original = true;
     assert_eq!(
-        usage_label(media).as_ref(),
+        theme::text(usage_label(media)).as_ref(),
         format!(
             "used in DRUMS · {marked}, Kit · Part A · HÄT, BassDI · frozen, FX · sampler +2 · device original"
         )
