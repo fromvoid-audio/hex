@@ -326,8 +326,15 @@ fn read_candidate_header(path: &Path) -> Result<(u32, u64), CandidateFit> {
         Ok(_) => return Err(CandidateFit::Unusable("not a regular file".into())),
         Err(error) => return Err(CandidateFit::Unusable(error.to_string())),
     }
-    let reader = hex_media::WavFrameReader::open(path, CANDIDATE_LIMITS)
-        .map_err(|error| CandidateFit::Unverified(error.to_string()))?;
+    let reader = hex_media::WavFrameReader::open(path, CANDIDATE_LIMITS).map_err(|error| {
+        // A regular directory entry can still deny reads or disappear before open.
+        if let hex_media::ImportError::Io(cause) = &error
+            && (path_is_absent(cause) || cause.kind() == std::io::ErrorKind::PermissionDenied)
+        {
+            return CandidateFit::Unusable(error.to_string());
+        }
+        CandidateFit::Unverified(error.to_string())
+    })?;
     Ok((reader.sample_rate(), reader.source_frames()))
 }
 
