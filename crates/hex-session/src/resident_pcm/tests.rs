@@ -144,6 +144,27 @@ fn identity_aliases_share_one_buffer_across_batch_and_loaded_assets() {
     )
     .unwrap();
     assert_eq!(reopened.resident_frames(), 12);
+
+    // Undo retains both alias handles. Replacing just one cannot free their shared PCM.
+    let offline = session
+        .project()
+        .clone()
+        .with_offline_assets(ids.iter().copied())
+        .unwrap();
+    let mut missing = Session::from_loaded(offline.clone(), 16, 12, vec![]).unwrap();
+    let members = ids
+        .iter()
+        .map(|id| (*id, prepared(decoded.clone())))
+        .collect();
+    missing
+        .relink_offline_media_revision(members, &offline, None)
+        .unwrap();
+    assert!(missing.undo());
+    let mut paths = std::collections::BTreeMap::new();
+    paths.insert(ids[0], decoded.path().to_path_buf());
+    assert_eq!(missing.relink_frame_allowance(&paths).unwrap(), 0);
+    paths.insert(ids[1], decoded.path().to_path_buf());
+    assert_eq!(missing.relink_frame_allowance(&paths).unwrap(), 12);
 }
 
 #[test]

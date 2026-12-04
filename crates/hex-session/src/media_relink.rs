@@ -11,9 +11,63 @@ use crate::{
     import_batch::{Preparation, prepare_asset_free},
 };
 use hex_project::{AssetId, Command, Project};
-use std::sync::Arc;
+use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
+
+fn retained_pcm_frames<'a>(
+    members: impl Iterator<Item = &'a ResidentAsset>,
+) -> Result<u64, SessionError> {
+    let mut frames = 0_u64;
+    let mut seen: Vec<&hex_engine::Audio> = Vec::new();
+    for audio in members.flat_map(|m| [&m.source_audio, &m.audio]) {
+        if seen.iter().any(|known| audio.shares_pcm_with(known)) {
+            continue;
+        }
+        seen.push(audio);
+        frames =
+            frames
+                .checked_add(u64::try_from(audio.pcm_capacity_frames()).map_err(|_| {
+                    SessionError::Invalid("resident pcm capacity exceeds frame range")
+                })?)
+                .ok_or(SessionError::Invalid("resident pcm capacity overflow"))?;
+    }
+    Ok(frames)
+}
 
 impl Session {
+    /// Legacy session admission limits the resulting resident set. Undo keeps
+    /// media for Redo, so a replacement frees only buffers no other asset owns.
+    pub(crate) fn relink_frame_allowance(
+        &self,
+        replacements: &BTreeMap<AssetId, PathBuf>,
+    ) -> Result<u64, SessionError> {
+        for id in replacements.keys() {
+            if self.project().asset(*id).is_none() {
+                return Err(SessionError::Invalid("relinked media no longer exists"));
+            }
+            if !self.project().asset_offline(*id) {
+                return Err(SessionError::Invalid("only missing media can be relinked"));
+            }
+        }
+        let kept = if replacements.keys().any(|id| self.media.contains_key(id)) {
+            retained_pcm_frames(
+                self.media
+                    .iter()
+                    .filter(|(id, _)| !replacements.contains_key(id))
+                    .map(|(_, asset)| asset),
+            )?
+        } else {
+            self.resident_frames
+        };
+        let native = self
+            .native_assets
+            .capacity_frames()
+            .map_err(|_| SessionError::Invalid("native asset capacity exceeds frame range"))?;
+        Ok(self
+            .max_resident_frames
+            .saturating_sub(native)
+            .saturating_sub(kept))
+    }
+
     /// Relink offline assets to prepared media as one Undo step, preparing the
     /// playback revision with the fallback compiler.
     pub fn relink_offline_media_revision(
@@ -98,19 +152,7 @@ impl Session {
                 self.resident_waveform_bytes,
             )
         } else {
-            let mut frames = 0_u64;
-            let mut seen: Vec<&hex_engine::Audio> = Vec::new();
-            for audio in kept.iter().flat_map(|m| [&m.source_audio, &m.audio]) {
-                if seen.iter().any(|known| audio.shares_pcm_with(known)) {
-                    continue;
-                }
-                seen.push(audio);
-                frames = frames
-                    .checked_add(u64::try_from(audio.pcm_capacity_frames()).map_err(|_| {
-                        SessionError::Invalid("resident pcm capacity exceeds frame range")
-                    })?)
-                    .ok_or(SessionError::Invalid("resident pcm capacity overflow"))?;
-            }
+            let frames = retained_pcm_frames(kept.iter().copied())?;
             let bins = kept
                 .iter()
                 .try_fold(0_usize, |n, m| n.checked_add(m.waveform.cached_bin_count()))

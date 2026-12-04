@@ -638,7 +638,12 @@ pub(in crate::service) fn relink_files(
     admission: sampler_export::Admission<'_>,
     current: &mut Option<Snapshot>,
 ) -> Result<Arc<PreparedRevision>, SessionError> {
-    let allowance = import_frame_allowance(session, sink, admission, current.as_ref())?;
+    let allowance = if session.source_plan_reservation().is_some() {
+        // Registered native owners may still retain the original graph and PCM.
+        import_frame_allowance(session, sink, admission, current.as_ref())?
+    } else {
+        session.relink_frame_allowance(&relinks)?
+    };
     let prepared = decode_relinks(session, relinks, allowance)?;
     let expected = session.project().clone();
     let mut accepted = None;

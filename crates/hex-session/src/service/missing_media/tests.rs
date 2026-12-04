@@ -776,7 +776,7 @@ fn missing_media_opens_offline_keeps_clips_and_saves_original_paths() {
 fn offline_media_relinks_in_place_as_one_undo_step_and_saves_new_paths() {
     let files = Files::new();
     let kick = files.wav("old/kick.wav", 48_000, 256);
-    let service = Service::new(48_000, 16, 1 << 20).unwrap();
+    let service = Service::new(48_000, 16, 256).unwrap();
     let _ = next(&service);
     let imported = run(&service, Request::Import(kick.clone()));
     let asset = imported.state.project.assets().next().unwrap().id();
@@ -821,6 +821,19 @@ fn offline_media_relinks_in_place_as_one_undo_step_and_saves_new_paths() {
     assert!(!redone.state.project.asset_offline(asset));
     assert_eq!(redone.state.project.asset(asset).unwrap().path(), moved);
 
+    // Undo keeps the old resident PCM for Redo. A subsequent relink replaces
+    // this allocation and must still fit a one-asset session.
+    run(&service, Request::Undo);
+    let alternative = files.wav("another/kick.wav", 48_000, 256);
+    let replaced = run(
+        &service,
+        Request::RelinkMedia(BTreeMap::from([(asset, alternative.clone())])),
+    );
+    assert_eq!(
+        replaced.state.project.asset(asset).unwrap().path(),
+        alternative
+    );
+
     run(&service, Request::SaveCurrent);
     assert!(
         missing_media_report(&ProjectSource::Saved(saved.clone()))
@@ -829,7 +842,10 @@ fn offline_media_relinks_in_place_as_one_undo_step_and_saves_new_paths() {
     );
     let reopened = run(&service, Request::Open(saved));
     assert!(!reopened.state.project.asset_offline(asset));
-    assert_eq!(reopened.state.project.asset(asset).unwrap().path(), moved);
+    assert_eq!(
+        reopened.state.project.asset(asset).unwrap().path(),
+        alternative
+    );
 }
 
 #[test]

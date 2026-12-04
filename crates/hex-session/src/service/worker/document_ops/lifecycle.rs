@@ -140,13 +140,13 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) {
                         )
                     })
             } else {
-                let allowance = ctx
-                    .worker
+                ctx.worker
                     .session
-                    .max_resident_frames()
-                    .saturating_sub(ctx.worker.session.resident_frames());
-                resident_audio::decode_relinks(&ctx.worker.session, relinks, allowance).and_then(
-                    |prepared| {
+                    .relink_frame_allowance(&relinks)
+                    .and_then(|allowance| {
+                        resident_audio::decode_relinks(&ctx.worker.session, relinks, allowance)
+                    })
+                    .and_then(|prepared| {
                         let expected = ctx.worker.session.project().clone();
                         ctx.worker.session.relink_offline_media_revision(
                             prepared,
@@ -156,8 +156,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) {
                                 .as_ref()
                                 .map(|(_, artifact)| artifact.as_ref()),
                         )
-                    },
-                )
+                    })
             };
             match result {
                 Ok(prepared) => {
