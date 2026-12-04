@@ -666,24 +666,28 @@ fn arrangement_stopped_gate_refuses_an_earlier_play_without_changing_runtime() {
 }
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-#[test]
-fn priority_stop_marker_revokes_native_effects_as_stop_not_fault() {
-    let (mut control, mut callback) = channel(48_000).unwrap();
-    control.publish(graph().0).unwrap();
-    callback.begin_block();
-    let root = control.output_identity().unwrap();
+fn test_native_endpoint(
+    root: u64,
+    instance: u64,
+) -> (
+    crate::plugin_effects::NativeEffectCallback,
+    hex_plugin_host::transport::Control,
+    hex_plugin_host::transport::Worker,
+) {
     let binding = hex_lattice_contract::ForeignProcessorBinding {
         root,
-        instance: 2,
+        instance,
         graph: 1,
         epoch: 1,
     };
-    let identity =
-        hex_lattice::ProcessorInstanceIdentity::new(hex_lattice::ProcessorChainOwner::Main, 2)
-            .unwrap();
+    let identity = hex_lattice::ProcessorInstanceIdentity::new(
+        hex_lattice::ProcessorChainOwner::Main,
+        instance,
+    )
+    .unwrap();
     let state =
         hex_engine::default_native_device_state(hex_devices::utility::UTILITY_TYPE_ID).unwrap();
-    let (transport_control, transport_cb, _worker) =
+    let (transport_control, transport_cb, worker) =
         hex_plugin_host::transport::native_pcm_channel_from_completed_prefix(binding, 4, 0)
             .unwrap();
     let endpoint = crate::plugin_effects::NativeEffectCallback::for_test(
@@ -692,6 +696,58 @@ fn priority_stop_marker_revokes_native_effects_as_stop_not_fault() {
         state,
         transport_cb,
     );
+    (endpoint, transport_control, worker)
+}
+
+#[cfg(all(
+    target_os = "macos",
+    target_arch = "aarch64",
+    feature = "allocation-probe"
+))]
+#[test]
+fn active_paused_and_held_endpoints_return_in_order_without_callback_allocations() {
+    let (mut control, mut callback) = channel(44_100).unwrap();
+    let root = control.output_identity().unwrap();
+    let (active, _active_control, _active_worker) = test_native_endpoint(root, 2);
+    let (paused, _paused_control, _paused_worker) = test_native_endpoint(root, 3);
+    callback.native_sources.install_for_test(active);
+    callback.paused_native_sources.install_for_test(paused);
+
+    let poll = |callback: &mut Callback| {
+        let measured = allocation_counter::measure(|| callback.return_requested_native_sources());
+        assert_eq!((measured.count_total, measured.bytes_total), (0, 0));
+        assert_eq!((measured.count_current, measured.bytes_current), (0, 0));
+    };
+    let returned = control.native_endpoint_returns.as_mut().unwrap();
+    poll(&mut callback);
+    assert!(returned.is_empty());
+    callback.native_sources.request_epoch_return();
+    callback.paused_native_sources.request_epoch_return();
+    poll(&mut callback);
+    assert!(!callback.native_sources.has_endpoints());
+    assert!(callback.paused_native_sources.has_endpoints());
+    let first = returned.pop().unwrap();
+    poll(&mut callback);
+    assert!(!callback.has_native_source_endpoints());
+    let second = returned.pop().unwrap();
+    assert!(returned.is_empty());
+
+    callback.held_native_return = Some(second);
+    poll(&mut callback);
+    assert!(callback.held_native_return.is_none());
+    let retried = returned.pop().unwrap();
+    assert!(returned.is_empty());
+    drop((first, retried));
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[test]
+fn priority_stop_marker_revokes_native_effects_as_stop_not_fault() {
+    let (mut control, mut callback) = channel(48_000).unwrap();
+    control.publish(graph().0).unwrap();
+    callback.begin_block();
+    let (endpoint, transport_control, _worker) =
+        test_native_endpoint(control.output_identity().unwrap(), 2);
     callback.native_sources.install_for_test(endpoint);
 
     control.command(PlaybackCommand::Play).unwrap();
@@ -722,27 +778,8 @@ fn mid_block_stop_marker_at_finish_native_effect_callback_marks_stop_revoked() {
     let (mut control, mut callback) = channel(48_000).unwrap();
     control.publish(graph().0).unwrap();
     callback.begin_block();
-    let root = control.output_identity().unwrap();
-    let binding = hex_lattice_contract::ForeignProcessorBinding {
-        root,
-        instance: 3,
-        graph: 1,
-        epoch: 1,
-    };
-    let identity =
-        hex_lattice::ProcessorInstanceIdentity::new(hex_lattice::ProcessorChainOwner::Main, 3)
-            .unwrap();
-    let state =
-        hex_engine::default_native_device_state(hex_devices::utility::UTILITY_TYPE_ID).unwrap();
-    let (transport_control, transport_cb, _worker) =
-        hex_plugin_host::transport::native_pcm_channel_from_completed_prefix(binding, 4, 0)
-            .unwrap();
-    let endpoint = crate::plugin_effects::NativeEffectCallback::for_test(
-        identity,
-        binding,
-        state,
-        transport_cb,
-    );
+    let (endpoint, transport_control, _worker) =
+        test_native_endpoint(control.output_identity().unwrap(), 3);
     callback.native_sources.install_for_test(endpoint);
 
     // Stop arrives mid-callback after begin_block and before finish_native_effect_callback.
@@ -784,27 +821,8 @@ fn faded_and_immediate_transport_stop_mark_healthy_native_effects_stop_revoked()
             )))
             .unwrap();
         callback.begin_block();
-        let root = control.output_identity().unwrap();
-        let binding = hex_lattice_contract::ForeignProcessorBinding {
-            root,
-            instance: 4,
-            graph: 1,
-            epoch: 1,
-        };
-        let identity =
-            hex_lattice::ProcessorInstanceIdentity::new(hex_lattice::ProcessorChainOwner::Main, 4)
-                .unwrap();
-        let state =
-            hex_engine::default_native_device_state(hex_devices::utility::UTILITY_TYPE_ID).unwrap();
-        let (transport_control, transport_cb, _worker) =
-            hex_plugin_host::transport::native_pcm_channel_from_completed_prefix(binding, 4, 0)
-                .unwrap();
-        let endpoint = crate::plugin_effects::NativeEffectCallback::for_test(
-            identity,
-            binding,
-            state,
-            transport_cb,
-        );
+        let (endpoint, transport_control, _worker) =
+            test_native_endpoint(control.output_identity().unwrap(), 4);
         callback.native_sources.install_for_test(endpoint);
 
         if playing_before_stop {
