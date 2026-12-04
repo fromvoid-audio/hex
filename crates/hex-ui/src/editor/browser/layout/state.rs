@@ -171,7 +171,7 @@ pub(in crate::editor::browser) struct BrowserLayout {
     pub(super) mini_tag_error: Option<String>,
     pub(in crate::editor::browser) collection_add_input: Option<gpui::Entity<TextInput>>,
     pub(in crate::editor::browser) collection_rename_input:
-        Option<(usize, gpui::Entity<TextInput>)>,
+        Option<(Arc<str>, gpui::Entity<TextInput>)>,
     pub(in crate::editor::browser) collections_editing: bool,
     pub(super) visible: [bool; 5],
     pub(super) icons: [usize; 5],
@@ -323,6 +323,15 @@ impl BrowserLayout {
         }
         BrowserSection::All
     }
+    pub(in crate::editor::browser) fn collection_name_index(
+        &self,
+        name: &Arc<str>,
+    ) -> Option<usize> {
+        self.collections
+            .iter()
+            .position(|item| Arc::ptr_eq(&item.name, name))
+    }
+
     pub(in crate::editor::browser) fn collection_at_target(
         &self,
         target: &CollectionTarget,

@@ -800,3 +800,65 @@ fn queued_collection_delete_cannot_remove_the_new_occupant_of_a_sidebar_row(
         assert_eq!(view.browser.layout.collections.len(), 2);
     });
 }
+
+#[gpui::test]
+fn collection_rename_enter_follows_its_original_collection_and_refuses_replacement(
+    cx: &mut TestAppContext,
+) {
+    cx.update(crate::editor::bind_editor_keys);
+    for editing in [false, true] {
+        let dir = PreferencesTestDirectory::new();
+        let (handle, editor) = place_icon_preferences_window(
+            cx,
+            &dir,
+            &dir.0.join("browser.json"),
+            &dir.0.join("recent.json"),
+        );
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        settle_browser_window(&editor, &mut visual);
+        let begin = |visual: &mut VisualTestContext, index: usize, draft: &str| {
+            visual.update(|window, cx| {
+                editor.update(cx, |view, cx| {
+                    view.browser.layout.collections_editing = editing;
+                    view.perform_browser_collection_action(
+                        &view.browser.layout.collections[index].target(index),
+                        crate::editor::browser::CollectionMenuAction::BeginRename,
+                        window,
+                        cx,
+                    );
+                });
+            });
+            visual.run_until_parked();
+            visual.simulate_input(draft);
+        };
+        begin(&mut visual, 0, "drums");
+        visual.update(|window, cx| {
+            editor.update(cx, |view, cx| {
+                assert!(view.reorder_browser_collection(0, 1, cx))
+            });
+            window.dispatch_keystroke(gpui::Keystroke::parse("enter").unwrap(), cx);
+        });
+        visual.run_until_parked();
+        editor.read_with(&visual, |view, _| {
+            assert_eq!(view.browser.layout.collection_name(0), Some("inspiration"));
+            assert_eq!(view.browser.layout.collection_name(1), Some("drums"));
+        });
+
+        begin(&mut visual, 0, "retired");
+        visual.update(|window, cx| {
+            editor.update(cx, |view, cx| {
+                assert!(view.delete_browser_collection(0, cx));
+                let fresh = view
+                    .create_browser_collection("inspiration", hex_project::ElementColor::Blue, cx)
+                    .unwrap();
+                assert!(view.reorder_browser_collection(fresh, 0, cx));
+            });
+            window.dispatch_keystroke(gpui::Keystroke::parse("enter").unwrap(), cx);
+        });
+        visual.run_until_parked();
+        editor.read_with(&visual, |view, _| {
+            assert_eq!(view.browser.layout.collection_name(0), Some("inspiration"));
+            assert!(view.browser.layout.collection_rename_input.is_none());
+        });
+    }
+}
