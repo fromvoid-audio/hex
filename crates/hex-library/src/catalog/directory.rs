@@ -44,6 +44,15 @@ impl Directory {
         Ok((identity, Self { handle: Some(fd) }))
     }
 
+    pub(super) fn resume(self, _identity: PathBuf, path: &Path) -> io::Result<(PathBuf, Self)> {
+        #[cfg(target_os = "macos")]
+        if self.handle.is_some() {
+            return Ok((_identity, self));
+        }
+        // A path-only enumeration must refresh its identity before it reopens.
+        Self::identify(path)
+    }
+
     pub(super) fn entries(self, path: &Path) -> io::Result<Entries> {
         #[cfg(target_os = "macos")]
         {

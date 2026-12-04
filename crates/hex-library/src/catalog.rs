@@ -1314,7 +1314,7 @@ struct Walk<'a> {
 enum VisitSource<'a> {
     Root,
     Child(&'a directory::Entry, &'a directory::Entries),
-    Identified(PathBuf, directory::Directory),
+    Deferred(PathBuf, directory::Directory),
 }
 
 struct DeferredRoot {
@@ -1414,7 +1414,7 @@ impl Walk<'_> {
             self.visit(
                 &root.display,
                 0,
-                VisitSource::Identified(root.identity, root.opened),
+                VisitSource::Deferred(root.identity, root.opened),
             );
         }
     }
@@ -1431,7 +1431,7 @@ impl Walk<'_> {
         let identified = match source {
             VisitSource::Root => directory::Directory::identify(directory).map(Some),
             VisitSource::Child(entry, parent) => entry.open_child(parent, directory),
-            VisitSource::Identified(identity, opened) => Ok(Some((identity, opened))),
+            VisitSource::Deferred(identity, opened) => opened.resume(identity, directory).map(Some),
         };
         let (identity, opened) = match identified {
             Ok(Some(directory)) => directory,
