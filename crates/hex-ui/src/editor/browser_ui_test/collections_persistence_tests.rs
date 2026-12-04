@@ -128,6 +128,51 @@ fn collections_membership_filtering_crud_and_missing_media_round_trip(cx: &mut T
     visual.simulate_click(toggle_btn.center(), Modifiers::default());
     visual.run_until_parked();
 
+    for disable in [false, true] {
+        let checkbox = visual
+            .debug_bounds("browser-collection-assign-0")
+            .unwrap()
+            .center();
+        visual.update(|window, cx| {
+            editor.update(cx, |view, cx| {
+                if disable {
+                    assert!(view.set_browser_collection_enabled(0, false, cx));
+                } else {
+                    view.rename_browser_collection(0, "renamed", cx).unwrap();
+                }
+            });
+            // Deliver the press to the still-painted checkbox.
+            window.dispatch_input(
+                gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                    position: checkbox,
+                    button: MouseButton::Left,
+                    modifiers: Modifiers::default(),
+                    click_count: 1,
+                    first_mouse: false,
+                }),
+                cx,
+            );
+        });
+        visual.simulate_mouse_up(checkbox, MouseButton::Left, Modifiers::default());
+        editor.update(&mut visual, |view, cx| {
+            assert!(
+                view.browser
+                    .samples
+                    .catalog
+                    .collection_members("favorites")
+                    .is_none(),
+                "a retired checkbox created a collection in the catalog"
+            );
+            assert_eq!(view.collection_item_counts(0), (0, 0));
+            if disable {
+                assert!(view.set_browser_collection_enabled(0, true, cx));
+            } else {
+                view.rename_browser_collection(0, "favorites", cx).unwrap();
+            }
+            cx.notify();
+        });
+        visual.run_until_parked();
+    }
     let assign_fav = visual
         .debug_bounds("browser-collection-assign-0")
         .expect("favorites assignment checkbox in tag editor");

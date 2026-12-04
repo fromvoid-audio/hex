@@ -229,13 +229,14 @@ impl EditorView {
                 .filter(|(_, item)| item.enabled)
                 .take(MAX_EDITABLE_COLLECTIONS)
             {
-                let col_name = item.name.clone();
+                let destination = item.target(idx);
+                let col_name = &destination.name;
                 let col_color = item.color;
                 let assigned = if let Some(path) = target_path.as_deref() {
                     self.browser
                         .samples
                         .catalog
-                        .collection_members(&col_name)
+                        .collection_members(col_name)
                         .is_some_and(|members| members.contains(path))
                 } else if let Some((class, type_id)) = target_device {
                     collection_device_key(class, type_id)
@@ -279,8 +280,16 @@ impl EditorView {
                             cx.listener(move |view, _, window, cx| {
                                 window.prevent_default();
                                 cx.stop_propagation();
+                                if view
+                                    .browser
+                                    .layout
+                                    .collection_at_target(&destination)
+                                    .is_none_or(|item| !item.enabled)
+                                {
+                                    return;
+                                }
                                 let outcome = if let Some(ref path) = path_for_click {
-                                    view.toggle_sample_collection(path, &col_name, cx)
+                                    view.toggle_sample_collection(path, &destination.name, cx)
                                 } else if let Some((class, type_id)) = target_device {
                                     view.toggle_device_collection(class, type_id, idx, cx)
                                 } else if let Some((ref module, cid)) = plugin_for_click {
