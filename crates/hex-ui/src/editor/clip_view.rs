@@ -266,6 +266,7 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) -> super::surface_views::DetailSurfacePlan {
         self.device_panel.compressor_sidechains.clear_visible();
+        self.device_panel.device_output_routes.clear_visible();
         self.reconcile_clip_detail_resize(window, cx);
         self.reconcile_velocity_size(window, cx);
         self.reconcile_piano_pan();

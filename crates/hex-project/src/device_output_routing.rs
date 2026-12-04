@@ -52,6 +52,51 @@ impl Project {
         &self.device_output_routes
     }
 
+    /// Destinations that can receive `(device, bus_index)` without introducing an
+    /// audio cycle. Uses the same authored audio graph as canonical validation and
+    /// replaces the current `(device, bus_index)` route rather than adding to it.
+    pub fn eligible_device_output_destinations(
+        &self,
+        device: DeviceId,
+        bus_index: u16,
+    ) -> Result<Vec<DeviceOutputDestination>, Invalid> {
+        use std::collections::{BTreeMap, BTreeSet};
+
+        if bus_index >= MAX_DEVICE_OUTPUT_BUSES {
+            return Err(Invalid("device output bus index exceeds capacity"));
+        }
+        let source_owner = self.device_output_source_owner(device)?;
+        let mut incoming = BTreeMap::<RoutingOwner, Vec<RoutingOwner>>::new();
+        for (from, to) in self.playable_audio_edges_skipping(None, Some((device, bus_index)))? {
+            incoming.entry(to).or_default().push(from);
+        }
+        let mut ancestors = BTreeSet::new();
+        let mut pending = vec![source_owner];
+        while let Some(owner) = pending.pop() {
+            if !ancestors.insert(owner) {
+                continue;
+            }
+            if let Some(parents) = incoming.get(&owner) {
+                pending.extend(parents.iter().copied());
+            }
+        }
+        let mut eligible = Vec::with_capacity(1 + self.tracks.len() + self.returns.len());
+        if !ancestors.contains(&RoutingOwner::Main) {
+            eligible.push(DeviceOutputDestination::Main);
+        }
+        for track in &self.tracks {
+            if !ancestors.contains(&RoutingOwner::Track(track.id())) {
+                eligible.push(DeviceOutputDestination::Track(track.id()));
+            }
+        }
+        for bus in &self.returns {
+            if !ancestors.contains(&RoutingOwner::Return(bus.id())) {
+                eligible.push(DeviceOutputDestination::Return(bus.id()));
+            }
+        }
+        Ok(eligible)
+    }
+
     /// Resolve the owning track of a multi-output route source device.
     pub fn device_output_source_owner(&self, device: DeviceId) -> Result<RoutingOwner, Invalid> {
         self.tracks()
@@ -369,5 +414,75 @@ mod tests {
             })
             .unwrap();
         assert!(editor.project().device_output_routes().is_empty());
+    }
+
+    #[test]
+    fn eligible_device_output_destinations_exclude_self_and_upstream_cycles() {
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+        let Created::Track(source_track) = editor
+            .execute(Command::InsertTrackWithDevice {
+                name: "drums".into(),
+                before_track: None,
+                slot: TrackDeviceSlot::Instrument,
+                state: crate::default_instrument_state().unwrap(),
+            })
+            .unwrap()
+        else {
+            panic!("source track");
+        };
+        let Created::Track(upstream_track) = editor
+            .execute(Command::AddTrack {
+                name: "upstream".into(),
+            })
+            .unwrap()
+        else {
+            panic!("upstream track");
+        };
+        let Created::Track(aux_track) = editor
+            .execute(Command::AddTrack {
+                name: "kick out".into(),
+            })
+            .unwrap()
+        else {
+            panic!("aux track");
+        };
+        let Created::ReturnTrack(room) = editor
+            .execute(Command::AddReturnTrack {
+                name: "room".into(),
+            })
+            .unwrap()
+        else {
+            panic!("return");
+        };
+        let instrument = editor
+            .project()
+            .track(source_track)
+            .unwrap()
+            .instrument()
+            .unwrap()
+            .id();
+        // Route upstream_track -> source_track so routing source_track -> upstream_track would cycle.
+        editor
+            .execute(Command::SetTrackOutput {
+                track: upstream_track,
+                destination: crate::TrackOutputDestination::Track(source_track),
+            })
+            .unwrap();
+
+        let eligible = editor
+            .project()
+            .eligible_device_output_destinations(instrument, 1)
+            .unwrap();
+        assert!(eligible.contains(&DeviceOutputDestination::Main));
+        assert!(eligible.contains(&DeviceOutputDestination::Track(aux_track)));
+        assert!(eligible.contains(&DeviceOutputDestination::Return(room)));
+        assert!(!eligible.contains(&DeviceOutputDestination::Track(source_track)));
+        assert!(!eligible.contains(&DeviceOutputDestination::Track(upstream_track)));
+        assert!(
+            editor
+                .project()
+                .eligible_device_output_destinations(instrument, MAX_DEVICE_OUTPUT_BUSES)
+                .is_err()
+        );
     }
 }

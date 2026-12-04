@@ -100,6 +100,7 @@ pub(in crate::editor) fn render_body(
         super::super::modulators::vst3_target_overlay(view, cx, device, row, "follow")
     });
     let sidechain = super::super::compressor_panel::sidechain::control(view, cx, device);
+    let aux_output = super::super::output_routing::control(view, cx, device, 1);
     let Some(panel) = view.device_panel.vst3_parameters.panels.get_mut(&device) else {
         return body.h(px(56.0)).child(div().h(px(56.0)).flex_shrink_0());
     };
@@ -245,16 +246,28 @@ pub(in crate::editor) fn render_body(
                 .child(panel.search.clone()),
         )
         .child(controls);
-    let body = body.child(toolbar).when_some(sidechain, |body, control| {
-        body.child(
-            div()
-                .debug_selector(|| "vst3-sidechain-row".to_string())
-                .w_full()
-                .flex_shrink_0()
-                .text_size(px(9.0))
-                .child(control),
-        )
-    });
+    let body = body
+        .child(toolbar)
+        .when_some(sidechain, |body, control| {
+            body.child(
+                div()
+                    .debug_selector(|| "vst3-sidechain-row".to_string())
+                    .w_full()
+                    .flex_shrink_0()
+                    .text_size(px(9.0))
+                    .child(control),
+            )
+        })
+        .when_some(aux_output, |body, control| {
+            body.child(
+                div()
+                    .debug_selector(|| "vst3-aux-output-row".to_string())
+                    .w_full()
+                    .flex_shrink_0()
+                    .text_size(px(9.0))
+                    .child(control),
+            )
+        });
     match &panel.result {
         None => body.child(
             div()

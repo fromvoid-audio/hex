@@ -1683,6 +1683,80 @@ fn vst3_sidechain_control_exposes_eligible_sources_and_excludes_self(
     });
 }
 
+#[gpui::test]
+fn vst3_instrument_aux_output_control_exposes_eligible_destinations_and_excludes_self(
+    cx: &mut gpui::TestAppContext,
+) {
+    use hex_lattice_contract::{DeviceTypeId, NativeDeviceState};
+    use hex_project::{
+        Command, Created, DeviceOutputDestination, Editor, Project, TrackDeviceSlot,
+    };
+
+    let mut model = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+    let mut payload = vec![0; 96];
+    payload[..4].copy_from_slice(b"HXVS");
+    payload[4] = 1;
+    payload[8..24].fill(2);
+    payload[24..88].fill(3);
+    let state = NativeDeviceState::new(DeviceTypeId::from_static("hex.vst3"), 1, payload).unwrap();
+    let Created::Track(inst_track) = model
+        .execute(Command::InsertTrackWithDevice {
+            name: "drums".into(),
+            before_track: None,
+            slot: TrackDeviceSlot::Instrument,
+            state,
+        })
+        .unwrap()
+    else {
+        panic!("inst track");
+    };
+    let Created::Track(kick_track) = model
+        .execute(Command::AddTrack {
+            name: "kick".into(),
+        })
+        .unwrap()
+    else {
+        panic!("kick track");
+    };
+    let Created::ReturnTrack(room) = model
+        .execute(Command::AddReturnTrack {
+            name: "room".into(),
+        })
+        .unwrap()
+    else {
+        panic!("return");
+    };
+    let instrument = model
+        .project()
+        .track(inst_track)
+        .unwrap()
+        .instrument()
+        .unwrap()
+        .id();
+
+    let eligible = model
+        .project()
+        .eligible_device_output_destinations(instrument, 1)
+        .unwrap();
+    assert!(eligible.contains(&DeviceOutputDestination::Main));
+    assert!(eligible.contains(&DeviceOutputDestination::Track(kick_track)));
+    assert!(eligible.contains(&DeviceOutputDestination::Return(room)));
+    assert!(!eligible.contains(&DeviceOutputDestination::Track(inst_track)));
+
+    let (_, editor) = crate::editor::clip_drag_ui_test::editor_window(
+        cx,
+        model.project().clone(),
+        Arc::default(),
+    );
+    editor.update(cx, |view, cx| {
+        let row = super::super::output_routing::control(view, cx, instrument, 1);
+        assert!(
+            row.is_some(),
+            "vst3 instrument must expose auxiliary output destination selector"
+        );
+    });
+}
+
 #[cfg(feature = "ui-test-support")]
 #[gpui::test]
 fn last_touched_vst3_device_refreshes_ahead_of_earlier_chain_devices(
