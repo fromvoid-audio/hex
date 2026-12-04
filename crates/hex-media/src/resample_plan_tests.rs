@@ -135,6 +135,20 @@ fn converted_silence_includes_both_channels_and_the_entire_filter_halo() {
             );
         }
         assert_eq!(whole[750].map(f32::to_bits), [0; 2]);
+
+        // A non-finite tail must still be rejected after a silent prefix, or
+        // after a valid non-silent block. Errors clear the entire output.
+        source.fill([-0.0, 0.0]);
+        for first_value in [0.0, 0.25] {
+            source[129][0] = first_value;
+            source[511][1] = f32::NAN;
+            whole.fill([1.0; 2]);
+            assert!(matches!(
+                plan.render_window(0, &source, 0, &mut whole),
+                Err(ImportError::Invalid("source samples must be finite"))
+            ));
+            assert!(whole.iter().all(|frame| frame.map(f32::to_bits) == [0; 2]));
+        }
     }
 }
 

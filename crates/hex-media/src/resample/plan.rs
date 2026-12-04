@@ -106,7 +106,13 @@ impl ResamplePlan {
         global_output_start: u64,
         output_count: usize,
     ) -> Result<(u64, u64), ImportError> {
-        self.check_output_range(global_output_start, output_count)?;
+        let end = self.check_output_range(global_output_start, output_count)?;
+        if output_count == 0 {
+            return Ok((0, 0));
+        }
+        if self.source_rate() == self.target_rate() {
+            return Ok((global_output_start, end));
+        }
         source_halo(
             self.source_rate(),
             self.target_rate(),
