@@ -322,7 +322,14 @@ impl Tree {
                     remaining_rows -= 1;
                     true
                 });
-                listing.truncated |= listing.entries.len() != before;
+                if listing.entries.len() != before {
+                    listing.truncated = true;
+                    // Rows discarded at the shared tree limit can otherwise keep
+                    // a full scan buffer alive, including for an empty folder.
+                    if listing.entries.len() <= listing.entries.capacity() / 2 {
+                        listing.entries.shrink_to_fit();
+                    }
+                }
                 if listing.truncated {
                     self.status =
                         Some("folder tree capped · use a smaller folder or indexed search".into());
@@ -864,7 +871,7 @@ mod tests {
     fn child_cache_budget_and_nonchild_refusal_are_explicit() {
         let mut tree = Tree::default();
         let mut roots = Vec::new();
-        for i in 0..5 {
+        for i in 0..6 {
             let root = PathBuf::from(format!("/root{i}"));
             roots.push(root.clone());
             tree.open(root.clone(), true);
@@ -883,6 +890,15 @@ mod tests {
                 .sum::<usize>()
                 <= MAX_ENTRIES
         );
+        for (root, expected) in [(0, 2047), (4, 4), (5, 0)] {
+            let folder = tree.nodes[&roots[root]].listing.as_ref().unwrap();
+            assert_eq!(folder.entries.len(), expected);
+            assert!(
+                folder.entries.capacity() <= expected * 2,
+                "{expected} visible entries retained {} slots",
+                folder.entries.capacity()
+            );
+        }
         let base = tree.roots(roots);
         let rows = tree.visible(base, "", Files::All);
         assert!(rows.iter().all(|row| row.path != Path::new("/escape.wav")));
@@ -890,6 +906,20 @@ mod tests {
         let before = tree.nodes.len();
         tree.close(Path::new("/root0"));
         assert!(tree.nodes.len() < before);
+        let empty = PathBuf::from("/root5");
+        tree.queue(empty.clone());
+        let next = tree.next().unwrap();
+        tree.complete(
+            next,
+            Ok(listing(
+                &empty,
+                vec![entry(empty.join("restored.wav"), EntryKind::WaveAudio)],
+            )),
+        );
+        assert_eq!(
+            tree.nodes[&empty].listing.as_ref().unwrap().entries[0].name,
+            "restored.wav"
+        );
     }
 
     #[test]
