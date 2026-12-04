@@ -53,6 +53,54 @@ fn bounds(visual: &mut VisualTestContext, prefix: &str, track: TrackId) -> Bound
 }
 
 #[gpui::test]
+fn waveform_detail_starts_at_the_partially_scrolled_track(cx: &mut TestAppContext) {
+    let mut model = Editor::new(Project::new(48_000).unwrap(), 1).unwrap();
+    let mut clips = Vec::new();
+    for index in 0..48 {
+        let Created::Imported { clip, .. } = model
+            .execute(Command::ImportAudioTrack {
+                name: format!("track {index}"),
+                path: format!("sample-{index}.wav").into(),
+                sample_rate: 48_000,
+                frames: 4_096,
+            })
+            .unwrap()
+        else {
+            panic!("expected imported clip")
+        };
+        clips.push(clip);
+    }
+    let (mut visual, editor) = project_window(cx, model.project().clone());
+    for first in [24, 0] {
+        editor.update(&mut visual, |view, cx| {
+            view.track_scroll.list.scroll_to(gpui::ListOffset {
+                item_ix: first,
+                offset_in_item: px(7.0),
+            });
+            cx.notify();
+        });
+        visual.run_until_parked();
+        editor.read_with(&visual, |view, _| {
+            let state = view.state.as_ref().unwrap();
+            let top = view.track_scroll.list.logical_scroll_top();
+            assert_eq!(top.item_ix, first);
+            let first_height = view.arrangement_list_row_height(first).unwrap();
+            let second_height = view.arrangement_list_row_height(first + 1).unwrap();
+            let height = first_height - f32::from(top.offset_in_item) + second_height * 0.5;
+            let selected: Vec<_> = view
+                .arrangement_detail_clip_spans(&state.project, 32..64, height)
+                .map(|(clip, span)| (clip.id(), span))
+                .collect();
+            assert_eq!(
+                selected,
+                [(clips[first], 32..64), (clips[first + 1], 32..64)],
+                "waveform work must follow the partial top and bottom rows"
+            );
+        });
+    }
+}
+
+#[gpui::test]
 fn track_meter_uses_own_peak_and_stays_inside_compact_header(cx: &mut TestAppContext) {
     let (mut visual, editor, tracks) = fixture(cx, 2);
     visual.update(|_, cx| {
