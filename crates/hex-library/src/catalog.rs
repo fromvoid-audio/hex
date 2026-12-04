@@ -349,14 +349,9 @@ impl SampleCatalog {
         if self.tag_descendants(&src).contains(&dst) {
             return Err("cannot merge a tag into its own descendant");
         }
-        if !self.tag_taxonomy.contains_key(&dst)
-            && self.tag_taxonomy.len() >= crate::boundary::MAX_TAXONOMY_TAGS
-        {
-            return Err("taxonomy tag limit reached");
-        }
         let mut taxonomy = self.tag_taxonomy.clone();
-        taxonomy.entry(dst.clone()).or_insert(None);
         taxonomy.remove(&src);
+        taxonomy.entry(dst.clone()).or_insert(None);
         for parent in taxonomy.values_mut() {
             if parent.as_deref() == Some(src.as_str()) {
                 *parent = Some(dst.clone());
