@@ -46,8 +46,15 @@ struct CachedDetailEntry {
 }
 
 struct InFlightDetailRequest {
+    generation: u64,
     key: DetailWindowKey,
     cancelled: Arc<AtomicBool>,
+}
+
+impl InFlightDetailRequest {
+    fn active_key(&self) -> Option<DetailWindowKey> {
+        (!self.cancelled.load(Ordering::Acquire)).then_some(self.key)
+    }
 }
 
 /// Bounded LRU and in-flight coordinator for file-backed waveform detail windows.
@@ -57,6 +64,7 @@ pub(in crate::editor) struct WaveformDetailCache {
     entries: VecDeque<CachedDetailEntry>,
     cached_frames: usize,
     in_flight: Vec<InFlightDetailRequest>,
+    waiting_for_slot: bool,
     failed: VecDeque<DetailWindowKey>,
 }
 
@@ -68,7 +76,7 @@ impl Drop for WaveformDetailCache {
 
 impl WaveformDetailCache {
     fn cancel_all_in_flight(&mut self) {
-        for req in self.in_flight.drain(..) {
+        for req in &self.in_flight {
             req.cancelled.store(true, Ordering::Release);
         }
     }
@@ -76,6 +84,7 @@ impl WaveformDetailCache {
     pub(in crate::editor) fn reconcile_generation(&mut self, generation: u64) {
         if self.generation != generation {
             self.cancel_all_in_flight();
+            self.waiting_for_slot = false;
             self.entries.clear();
             self.cached_frames = 0;
             self.failed.clear();
@@ -134,7 +143,11 @@ impl WaveformDetailCache {
                 .iter()
                 .rev()
                 .map(|entry| entry.key)
-                .chain(self.in_flight.iter().map(|request| request.key))
+                .chain(
+                    self.in_flight
+                        .iter()
+                        .filter_map(InFlightDetailRequest::active_key),
+                )
                 .find(|key| key.covers(identity, start, end));
             let key = if let Some(key) = covering {
                 key
@@ -160,23 +173,31 @@ impl WaveformDetailCache {
                 break;
             }
         }
-        self.in_flight.retain(|req| {
-            let needed = visible.iter().any(|(key, _)| *key == req.key);
-            if !needed {
+        // A cancelled read can still own a worker, descriptor and decode scratch.
+        // Its exact terminal returns the slot, even across a document change.
+        for req in &self.in_flight {
+            if req.active_key().is_some() && !visible.iter().any(|(key, _)| *key == req.key) {
                 req.cancelled.store(true, Ordering::Release);
             }
-            needed
-        });
+        }
         let mut to_spawn = Vec::new();
+        self.waiting_for_slot = false;
         for (key, file) in visible {
             if self.touch_cached(key)
-                || self.in_flight.len() >= MAX_IN_FLIGHT_DETAIL_REQUESTS
-                || self.in_flight.iter().any(|req| req.key == key)
+                || self
+                    .in_flight
+                    .iter()
+                    .any(|req| req.active_key() == Some(key))
             {
+                continue;
+            }
+            if self.in_flight.len() >= MAX_IN_FLIGHT_DETAIL_REQUESTS {
+                self.waiting_for_slot = true;
                 continue;
             }
             let cancelled = Arc::new(AtomicBool::new(false));
             self.in_flight.push(InFlightDetailRequest {
+                generation: self.generation,
                 key,
                 cancelled: Arc::clone(&cancelled),
             });
@@ -185,8 +206,7 @@ impl WaveformDetailCache {
         to_spawn
     }
 
-    /// Record a completed background read. Returns `true` when new detail data
-    /// entered the cache and the caller should request a repaint.
+    /// Repaint for newly cached detail or to refill capacity needed by the last plan.
     pub(in crate::editor) fn complete(
         &mut self,
         generation: u64,
@@ -194,18 +214,14 @@ impl WaveformDetailCache {
         cancelled: &Arc<AtomicBool>,
         result: Result<Arc<CachedWaveform>, hex_session::SessionError>,
     ) -> bool {
-        if generation != self.generation {
+        let Some(pos) = self.in_flight.iter().position(|req| {
+            req.generation == generation && req.key == key && Arc::ptr_eq(&req.cancelled, cancelled)
+        }) else {
             return false;
-        }
-        if let Some(pos) = self
-            .in_flight
-            .iter()
-            .position(|req| Arc::ptr_eq(&req.cancelled, cancelled))
-        {
-            self.in_flight.swap_remove(pos);
-        }
-        if cancelled.load(Ordering::Acquire) {
-            return false;
+        };
+        self.in_flight.swap_remove(pos);
+        if generation != self.generation || cancelled.load(Ordering::Acquire) {
+            return std::mem::take(&mut self.waiting_for_slot);
         }
         match result {
             Ok(waveform) => {
@@ -546,17 +562,23 @@ mod tests {
         assert!(!needs_detail_window(&resident, 0, 128, 128, 1000.0, 2.0));
     }
 
+    fn verified_detail_file(
+        temp: &crate::test_temp::TestTempDir,
+        frames: u32,
+    ) -> VerifiedAudioFile {
+        let path = temp.join("sample.wav");
+        crate::test_temp::write_silent_pcm16_wav(&path, frames);
+        let limits = hex_media::VerifiedWavReaderLimits::new(
+            hex_media::WavReaderLimits::new(8_000_000, u64::from(frames), 64, 4096),
+            64 * 1024,
+        );
+        VerifiedAudioFile::inspect(path, 48_000, limits, || false).unwrap()
+    }
+
     #[test]
     fn visible_detail_windows_settle_when_the_view_exceeds_the_cache() {
         let temp = crate::test_temp::TestTempDir::new("detail-working-set");
-        let path = temp.join("sample.wav");
-        let frames = 2_500_000;
-        crate::test_temp::write_silent_pcm16_wav(&path, frames);
-        let limits = hex_media::VerifiedWavReaderLimits::new(
-            hex_media::WavReaderLimits::new(8_000_000, 2_500_000, 64, 4096),
-            64 * 1024,
-        );
-        let file = VerifiedAudioFile::inspect(path, 48_000, limits, || false).unwrap();
+        let file = verified_detail_file(&temp, 2_500_000);
         let identity = file.waveform_detail_identity();
         let mut cache = WaveformDetailCache::default();
         // Small windows fill the entry limit; large windows fill the frame limit.
@@ -614,6 +636,68 @@ mod tests {
             if cache.lookup_covering(identity, last.0, last.1).is_none() {
                 assert_eq!(requests.len(), 1);
             }
+        }
+    }
+
+    #[test]
+    fn cancelled_detail_workers_keep_their_slots_until_their_own_terminal() {
+        let temp = crate::test_temp::TestTempDir::new("retiring-detail-workers");
+        let file = verified_detail_file(&temp, 200_000);
+        let demand = |start: u64| {
+            (0..4)
+                .map(move |i| start + i * 25_000)
+                .map(|first| (first, first + 128, &file))
+        };
+        for replace_document in [false, true] {
+            let mut cache = WaveformDetailCache::default();
+            cache.reconcile_generation(1);
+            let mut old = cache.plan_requests(demand(0));
+            assert_eq!(old.len(), 4);
+            let keys: Vec<_> = old.iter().map(|(_, key, _, _)| *key).collect();
+            if replace_document {
+                cache.reconcile_generation(2);
+            }
+            assert!(
+                cache.plan_requests(demand(100_000)).is_empty(),
+                "cancelled jobs still running must count against the worker limit"
+            );
+            assert!(cache.plan_requests(demand(0)).is_empty());
+            assert!(
+                old.iter()
+                    .all(|(_, _, _, token)| token.load(Ordering::Acquire))
+            );
+
+            let (generation, key, _, token) = old.pop().unwrap();
+            let late_result = || Ok(dummy_detail_waveform(1));
+            assert!(cache.complete(generation, key, &token, late_result()));
+            let mut current = cache.plan_requests(demand(0));
+            assert_eq!(current.len(), 1);
+            assert!(!cache.complete(generation, key, &token, late_result()));
+            for (generation, key, _, token) in old {
+                cache.complete(generation, key, &token, late_result());
+            }
+            assert!(
+                cache.entries.is_empty(),
+                "retired reads published stale detail"
+            );
+            current.extend(cache.plan_requests(demand(0)));
+            assert_eq!(
+                current
+                    .iter()
+                    .map(|(_, key, _, _)| *key)
+                    .collect::<Vec<_>>(),
+                keys
+            );
+            for (generation, key, _, token) in current {
+                assert!(cache.complete(
+                    generation,
+                    key,
+                    &token,
+                    Ok(dummy_detail_waveform((key.end - key.start) as usize))
+                ));
+            }
+            assert!(cache.plan_requests(demand(0)).is_empty());
+            assert_eq!(cache.entries.len(), 4);
         }
     }
 
