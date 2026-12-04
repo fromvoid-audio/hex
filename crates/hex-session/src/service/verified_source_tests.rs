@@ -2712,3 +2712,60 @@ fn file_backed_clip_pitch_warp_and_device_resource_prepare_succeed_in_resident_m
         .expect("drum rack drop must scope bounded source windows and derived pitch metadata");
     assert!(receipt.imported_asset.is_some());
 }
+
+#[test]
+fn file_backed_uniform_event_gain_edits_stay_streamed_under_tight_resident_frame_limit() {
+    let files = Files::new();
+    let media = files.wav("long-stem.wav", 48_000, 8_000, 4_096);
+    // Tiny resident frame limit forces the 8000-frame stem to stay file-backed
+    // and would immediately refuse any derived PCM materialization.
+    let service = Service::new(48_000, 16, 16).unwrap();
+    next(&service);
+    run(
+        &service,
+        Request::NewWithAudioMode {
+            mode: DocumentAudioMode::Resident,
+            reservation: Some(reservation(4)),
+        },
+    );
+    let imported = run(&service, Request::Import(media));
+    assert!(imported.error.is_none(), "{:?}", imported.error);
+    let clip = imported.state.project.tracks()[0].clips()[0].id();
+
+    for millidb in [-3_000, -6_000, -9_000, 3_000] {
+        let gain = hex_project::ClipGain::new(millidb).unwrap();
+        let edited = run(
+            &service,
+            Request::Edit(Command::EditAudioEvents {
+                clip,
+                operation: hex_project::AudioEventEdit::SetGain { event: 1, gain },
+            }),
+        );
+        assert!(
+            edited.error.is_none(),
+            "uniform event gain {millidb} must not hit resident frame limit: {:?}",
+            edited.error
+        );
+        let clip_ref = edited.state.project.clip(clip).unwrap();
+        assert_eq!(clip_ref.audio_events().events[0].gain, gain);
+        assert!(
+            !hex_engine::audio_transform::AudioTransformPreparation::clip_requires_resident_source(
+                clip_ref
+            )
+        );
+    }
+    let undone = run(&service, Request::Undo);
+    assert!(undone.error.is_none(), "{:?}", undone.error);
+    assert_eq!(
+        undone
+            .state
+            .project
+            .clip(clip)
+            .unwrap()
+            .audio_events()
+            .events[0]
+            .gain
+            .millidb(),
+        -9_000
+    );
+}

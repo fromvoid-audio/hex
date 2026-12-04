@@ -24,10 +24,12 @@ impl VerifiedArrangementGainSource {
                 .project()
                 .clip(clip)
                 .ok_or(SessionError::Invalid("gain audition clip unavailable"))?;
-            // The current candidate constructor materializes event PCM only
-            // from resident bindings. Never decode or substitute a verified file
-            // behind the active catalog to make an unsupported edit audible.
-            if clip.referenced_assets().any(|asset| {
+            // The current candidate constructor materializes non-uniform event
+            // PCM only from resident bindings. Uniform single-event gain or
+            // silence compiles directly onto the streamed clip without PCM.
+            if hex_engine::audio_transform::AudioTransformPreparation::clip_requires_resident_source(
+                clip,
+            ) && clip.referenced_assets().any(|asset| {
                 !matches!(
                     canonical.sources().get(&asset),
                     Some(crate::AudioSourceBinding::Resident(_))
@@ -206,7 +208,7 @@ mod tests {
                 },
             };
             match mode {
-                DocumentAudioMode::Resident => {
+                DocumentAudioMode::Resident | DocumentAudioMode::VerifiedStreaming => {
                     let preview =
                         VerifiedArrangementGainSource::capture(source, project, &target, 1)
                             .unwrap();
@@ -226,14 +228,34 @@ mod tests {
                         hex_project::ClipGain::UNITY
                     );
                 }
-                DocumentAudioMode::VerifiedStreaming => {
-                    assert!(matches!(
-                        VerifiedArrangementGainSource::capture(source, project, &target, 1),
-                        Err(SessionError::Invalid(
-                            "gain audition event source is unavailable for streaming"
-                        ))
-                    ));
-                }
+            }
+            if mode == DocumentAudioMode::VerifiedStreaming {
+                // Non-uniform (split) event edits still require resident bindings.
+                let mut split_editor = hex_project::Editor::new(project.clone(), 1).unwrap();
+                split_editor
+                    .execute(Command::EditAudioEvents {
+                        clip: clip.id(),
+                        operation: hex_project::AudioEventEdit::Split { at: 256 },
+                    })
+                    .unwrap();
+                let split_project = split_editor.project();
+                let split_event =
+                    split_project.clip(clip.id()).unwrap().audio_events().events[0].id;
+                let split_target = ArrangementGainAudition {
+                    context: source.context(),
+                    edit: GainEdit::Event {
+                        clip: clip.id(),
+                        sources: Arc::from([]),
+                        event: split_event,
+                        gain,
+                    },
+                };
+                assert!(matches!(
+                    VerifiedArrangementGainSource::capture(source, split_project, &split_target, 2),
+                    Err(SessionError::Invalid(
+                        "gain audition event source is unavailable for streaming"
+                    ))
+                ));
             }
         }
     }

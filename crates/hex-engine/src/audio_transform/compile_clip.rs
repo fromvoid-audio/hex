@@ -148,6 +148,12 @@ impl AudioTransformPreparation {
             && edit.placement.is_none()
             && !edit_requires_resident_source(clip, edit)
         {
+            let event_gain = match uniform_events(edit) {
+                Some(UniformEvents::Silent) => return Ok(None),
+                Some(UniformEvents::Gain(gain)) => gain.linear(),
+                None => 1.0,
+            };
+            let combined_gain = clip.gain().linear() * event_gain;
             let (_, _, view_start, _) = edit.projected_domain(tempo_map)?;
             if !edit.domain.looping {
                 if view_start >= edit.domain.source_length {
@@ -178,7 +184,7 @@ impl AudioTransformPreparation {
                 )?
                 .with_source_phase(0)?;
                 return self
-                    .finish_outer_fade(compiled.with_gain(clip.gain()), fade)
+                    .finish_outer_fade(compiled.with_linear_gain(combined_gain)?, fade)
                     .map(Some);
             }
             let req_start = edit.domain.source_offset;
@@ -201,7 +207,7 @@ impl AudioTransformPreparation {
             )?
             .with_source_phase(phase)?;
             return self
-                .finish_outer_fade(compiled.with_gain(clip.gain()), fade)
+                .finish_outer_fade(compiled.with_linear_gain(combined_gain)?, fade)
                 .map(Some);
         }
         self.compile_captured_clip_at_tempo_with_window(
@@ -355,11 +361,19 @@ impl AudioTransformPreparation {
         if edit.content_view.is_none()
             && edit.placement.is_none()
             && !edit_requires_resident_source(clip, edit)
-            && matches!(source, PreparedAudioSourceRef::Streamed(_))
+            && (matches!(source, PreparedAudioSourceRef::Streamed(_))
+                || (matches!(source, PreparedAudioSourceRef::Resident(_))
+                    && !previews_event_source_peaks(edit)))
         {
             if let Some(fade) = fade {
-                fade.admit(clip.duration(), false)?;
+                fade.admit(clip.duration(), is_resident)?;
             }
+            let event_gain = match uniform_events(edit) {
+                Some(UniformEvents::Silent) => return Ok(None),
+                Some(UniformEvents::Gain(gain)) => gain.linear(),
+                None => 1.0,
+            };
+            let combined_gain = clip.gain().linear() * event_gain;
             let (_, _, view_start, _) = edit.projected_domain(tempo_map)?;
             let domain = &edit.domain;
             if !domain.looping && view_start >= domain.source_length {
@@ -382,19 +396,51 @@ impl AudioTransformPreparation {
                     0,
                 )
             };
-            let PreparedAudioSourceRef::Streamed(stream) = source else {
-                return Err(Invalid("streamed source unavailable"));
+            let compiled = match source {
+                PreparedAudioSourceRef::Streamed(stream) => Clip::streamed_region(
+                    Arc::clone(stream),
+                    clip.start(),
+                    clip.duration(),
+                    offset,
+                    length,
+                    domain.looping,
+                )?
+                .with_source_phase(phase)?,
+                PreparedAudioSourceRef::Resident(audio) => {
+                    let local_offset = offset
+                        .checked_sub(window_offset)
+                        .ok_or(Invalid("grouped audio source window does not cover clip"))?;
+                    let req_len = if domain.looping {
+                        length
+                    } else {
+                        length.min(clip.duration())
+                    };
+                    if req_len == 0 {
+                        return Ok(None);
+                    }
+                    if local_offset
+                        .checked_add(req_len)
+                        .is_none_or(|end| end > audio.frames().len() as u64)
+                    {
+                        return Err(Invalid("grouped audio source window does not cover clip"));
+                    }
+                    Clip::region(
+                        audio.clone(),
+                        clip.start(),
+                        clip.duration(),
+                        local_offset,
+                        req_len,
+                        domain.looping,
+                    )?
+                    .with_source_phase(phase)?
+                }
+                PreparedAudioSourceRef::StreamedWithPitch(_, _) => {
+                    return Err(Invalid("streamed source unavailable"));
+                }
             };
-            let compiled = Clip::streamed_region(
-                Arc::clone(stream),
-                clip.start(),
-                clip.duration(),
-                offset,
-                length,
-                domain.looping,
-            )?
-            .with_source_phase(phase)?;
-            return finish(compiled);
+            return self
+                .finish_outer_fade(compiled.with_linear_gain(combined_gain)?, fade)
+                .map(Some);
         }
         // A non-grouped file-backed clip that needs resident transform preparation
         // can compile against a caller-scoped bounded playback-rate window.
@@ -461,13 +507,42 @@ pub(crate) fn checked_frame_outer_fade(
     Ok(Some(projected.frame_playback_envelope()?))
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum UniformEvents {
+    Silent,
+    Gain(hex_project::ClipGain),
+}
+
+/// Event sequence that either silences the whole domain or applies one uniform
+/// gain across the exact unmodified source span (no splits, trims, fades,
+/// grouped sources, warp forks, or separate musical source clock).
+fn uniform_events(edit: &AudioClipEdit) -> Option<UniformEvents> {
+    let events = edit.domain.events.as_deref()?;
+    if edit.domain.musical_event_source.is_some() || !events.sources.is_empty() {
+        return None;
+    }
+    let mut active = events.events.iter().filter(|event| event.active);
+    let Some(first) = active.next() else {
+        return Some(UniformEvents::Silent);
+    };
+    if active.next().is_some() {
+        return None;
+    }
+    (first.start == 0
+        && first.end == edit.domain.clock.length()
+        && first.source_start == 0
+        && first.fade.is_none()
+        && first.source == 0)
+        .then_some(UniformEvents::Gain(first.gain))
+}
+
 pub(super) fn edit_requires_resident_source(
     clip: &hex_project::Clip,
     edit: &AudioClipEdit,
 ) -> bool {
     (edit.content_view.is_some() && edit.plain_reversed_source(clip).is_none())
         || edit.placement.is_some()
-        || edit.domain.events.is_some()
+        || (edit.domain.events.is_some() && uniform_events(edit).is_none())
         || edit.domain.pitch_cents != 0
         || edit.domain.warp_enabled
         || !edit.domain.source_gain.is_empty()

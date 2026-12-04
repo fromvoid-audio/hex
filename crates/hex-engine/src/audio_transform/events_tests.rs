@@ -452,6 +452,13 @@ fn unwarped_event_gain_borrows_source_without_scratch_allocation() {
         24_000,
         256,
     );
+    // Split into two events so compilation materializes via events::compose.
+    editor
+        .execute(Command::EditAudioEvents {
+            clip,
+            operation: AudioEventEdit::Split { at: 4_000 },
+        })
+        .unwrap();
     let gain = ClipGain::new(-6_000).unwrap();
     editor
         .execute(Command::EditAudioEvents {
@@ -471,12 +478,13 @@ fn unwarped_event_gain_borrows_source_without_scratch_allocation() {
     let scaled = render(&compiled, 0, 24_000, 256);
     let factor = gain.linear();
     for (index, (&actual, &orig)) in scaled.iter().zip(&baseline).enumerate() {
+        let expected_gain = if index < 4_000 { factor } else { 1.0 };
         for ch in 0..2 {
             assert!(
-                (actual[ch] - orig[ch] * factor).abs() <= 1e-6,
+                (actual[ch] - orig[ch] * expected_gain).abs() <= 1e-6,
                 "sample mismatch at frame {index} ch {ch}: actual={} expected={}",
                 actual[ch],
-                orig[ch] * factor
+                orig[ch] * expected_gain
             );
         }
     }
@@ -498,10 +506,144 @@ fn unwarped_event_gain_borrows_source_without_scratch_allocation() {
         .zip(&source.frames()[start..start + prepared.frames().len()])
         .enumerate()
     {
+        let expected_gain = if index < 4_000 { factor } else { 1.0 };
         assert_eq!(
             actual.map(f32::to_bits),
-            [orig[0] * factor, orig[1] * factor].map(f32::to_bits),
+            [orig[0] * expected_gain, orig[1] * expected_gain].map(f32::to_bits),
             "prepared sample mismatch at frame {index}"
         );
     }
+}
+
+#[test]
+fn uniform_event_gain_and_mute_compile_without_derived_pcm_or_resident_requirement() {
+    use crate::audio_transform::budget::Budget;
+    use crate::audio_transform::tests::{fixture_at, prepare, render};
+    use crate::compile::PreparedAudioSourceRef;
+    use crate::{StreamSourceKey, StreamedSourceMetadata};
+    use hex_project::AudioEventEdit;
+
+    let (mut editor, clip, media) = fixture_at(16_000, 8_000, 0, 0, false);
+    editor
+        .execute(Command::SetAudioClipGain {
+            clip,
+            millidb: 4_126,
+        })
+        .unwrap();
+    let baseline = render(
+        &prepare(&editor, &media, &AudioTransformPreparation::default()),
+        0,
+        8_000,
+        256,
+    );
+    let event_gain = ClipGain::new(-6_000).unwrap();
+    editor
+        .execute(Command::EditAudioEvents {
+            clip,
+            operation: AudioEventEdit::SetGain {
+                event: 1,
+                gain: event_gain,
+            },
+        })
+        .unwrap();
+    let clip_ref = editor.project().clip(clip).unwrap();
+    assert!(
+        !AudioTransformPreparation::clip_requires_resident_source(clip_ref),
+        "uniform single-event gain must not force resident materialization"
+    );
+
+    // Zero derived PCM budget proves neither resident nor streamed compilation
+    // allocates any derived audio buffer.
+    let transforms = AudioTransformPreparation {
+        budget: Arc::new(Budget::new(0)),
+        ..Default::default()
+    };
+    let compiled = prepare(&editor, &media, &transforms);
+    assert_eq!(transforms.retained_pcm_bytes(), 0);
+    let scaled = render(&compiled, 0, 8_000, 256);
+    let factor = event_gain.linear();
+    for (index, (&actual, &orig)) in scaled.iter().zip(&baseline).enumerate() {
+        for ch in 0..2 {
+            assert!(
+                (actual[ch] - orig[ch] * factor).abs() <= 1e-6,
+                "resident uniform event gain mismatch at frame {index} ch {ch}"
+            );
+        }
+    }
+
+    // Streamed compilation stays streamed with combined clip * event linear gain.
+    let asset = editor.project().asset(clip_ref.asset()).unwrap();
+    let stream = Arc::new(
+        StreamedSourceMetadata::new(
+            StreamSourceKey::new(1, asset.id()),
+            16_000,
+            16_000,
+            asset.source_frames(),
+            asset.playback_frames(),
+            asset.conversion_version(),
+            [7u8; 32],
+        )
+        .unwrap(),
+    );
+    let streamed_clip = transforms
+        .compile_clip(
+            editor.project(),
+            clip_ref,
+            asset,
+            PreparedAudioSourceRef::Streamed(&stream),
+        )
+        .unwrap()
+        .expect("active uniform event must compile a streamed clip");
+    assert!(streamed_clip.is_streamed());
+    assert_eq!(transforms.retained_pcm_bytes(), 0);
+    let expected_linear = clip_ref.gain().linear() * event_gain.linear();
+    assert_eq!(
+        streamed_clip.metadata.as_deref().map(|m| m.gain.to_bits()),
+        Some(expected_linear.to_bits())
+    );
+
+    // Muting the only event compiles directly to None (silence) with zero PCM.
+    editor
+        .execute(Command::EditAudioEvents {
+            clip,
+            operation: AudioEventEdit::SetActive {
+                events: vec![1],
+                active: false,
+            },
+        })
+        .unwrap();
+    let muted_ref = editor.project().clip(clip).unwrap();
+    let muted_asset = editor.project().asset(muted_ref.asset()).unwrap();
+    assert!(!AudioTransformPreparation::clip_requires_resident_source(
+        muted_ref
+    ));
+    assert!(
+        transforms
+            .compile_clip(
+                editor.project(),
+                muted_ref,
+                muted_asset,
+                PreparedAudioSourceRef::Streamed(&stream),
+            )
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        render(&prepare(&editor, &media, &transforms), 0, 8_000, 128)
+            .iter()
+            .all(|sample| *sample == [0.0; 2])
+    );
+
+    // Restore active state, then split into two active events: non-uniform
+    // split events still require resident source preparation.
+    assert!(editor.undo());
+    editor
+        .execute(Command::EditAudioEvents {
+            clip,
+            operation: AudioEventEdit::Split { at: 4_000 },
+        })
+        .unwrap();
+    assert!(AudioTransformPreparation::clip_requires_resident_source(
+        editor.project().clip(clip).unwrap()
+    ));
 }

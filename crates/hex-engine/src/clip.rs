@@ -452,8 +452,19 @@ impl Clip {
     }
 
     /// Control-side clip gain preparation, preserving the compact unity path.
-    pub fn with_gain(mut self, gain: hex_project::ClipGain) -> Self {
-        let linear = gain.linear();
+    pub fn with_gain(self, gain: hex_project::ClipGain) -> Self {
+        self.apply_linear_gain(gain.linear())
+    }
+
+    /// Control-side linear gain preparation for combined clip and uniform event gain.
+    pub(crate) fn with_linear_gain(self, linear: f32) -> Result<Self, Invalid> {
+        if !linear.is_finite() || linear < 0.0 {
+            return Err(Invalid("clip gain must be finite and nonnegative"));
+        }
+        Ok(self.apply_linear_gain(linear))
+    }
+
+    fn apply_linear_gain(mut self, linear: f32) -> Self {
         if let Some(metadata) = self.metadata.as_mut() {
             metadata.gain = linear;
             if linear == 1.0
