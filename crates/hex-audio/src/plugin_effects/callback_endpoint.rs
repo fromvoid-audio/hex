@@ -70,7 +70,7 @@ impl NativeEffectCallback {
     pub fn begin_host_callback(&mut self, frames: usize) -> Result<(), Fault> {
         self.transport.begin_physical_callback(frames)?;
         self.concealed_output = false;
-        self.output_events.clear();
+        self.output_events.begin_callback();
         self.tail.begin();
         Ok(())
     }
@@ -201,7 +201,7 @@ impl NativeEffectCallback {
             tail: tail::TailDrain::new(0, latency),
             bypass: bypass::BypassMix::default(),
             return_bypass_frame: None,
-            output_events: hex_lattice::ForeignOutputEvents::new(),
+            output_events: super::segment::OutputMidiQueue::new(),
         }
     }
 
