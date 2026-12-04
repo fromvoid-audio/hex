@@ -2,6 +2,131 @@
 //! output MIDI translation for [`NativeEffectCallback`].
 use super::*;
 
+/// Bounded, allocation-free plugin MIDI output buffer that preserves Note-Off
+/// and release events under overflow.
+///
+/// Ordinary events fill `ordinary`. When `ordinary` overflows, release events
+/// (`Off`, All-Notes-Off CC 123, All-Sound-Off CC 120, and Sustain Pedal
+/// release CC 64 < 64) spill into `priority_releases`. If even
+/// `priority_releases` overflows, the channel bit is latched in
+/// `cleanup_channels` so an explicit All-Notes-Off (CC 123, value 0) is
+/// synthesized on drain rather than leaving stuck notes.
+pub(super) struct OutputMidiQueue {
+    ordinary: hex_lattice::ForeignOutputEvents,
+    priority_releases: hex_lattice::ForeignOutputEvents,
+    cleanup_channels: u16,
+    dropped_ordinary: u32,
+}
+
+impl OutputMidiQueue {
+    pub(super) const fn new() -> Self {
+        Self {
+            ordinary: hex_lattice::ForeignOutputEvents::new(),
+            priority_releases: hex_lattice::ForeignOutputEvents::new(),
+            cleanup_channels: 0,
+            dropped_ordinary: 0,
+        }
+    }
+
+    /// Starts a new host callback, clearing prior per-callback ordinary events
+    /// while retaining any undrained priority releases or channel cleanup latches.
+    pub(super) fn begin_callback(&mut self) {
+        self.ordinary.clear();
+        self.dropped_ordinary = 0;
+    }
+
+    pub(super) fn clear(&mut self) {
+        self.ordinary.clear();
+        self.priority_releases.clear();
+        self.cleanup_channels = 0;
+        self.dropped_ordinary = 0;
+    }
+
+    #[inline]
+    fn is_release_event(note: ForeignNote) -> bool {
+        matches!(note.kind, ForeignNoteKind::Off)
+            || (note.kind == ForeignNoteKind::ControlChange
+                && (matches!(note.pitch, 120 | 123) || (note.pitch == 64 && note.value < 64)))
+    }
+
+    pub(super) fn push(&mut self, note: ForeignNote) {
+        if self.ordinary.push(note) {
+            return;
+        }
+        if Self::is_release_event(note) {
+            if !self.priority_releases.push(note) {
+                self.cleanup_channels |= 1u16 << (note.channel & 0x0f);
+            }
+        } else {
+            self.dropped_ordinary = self.dropped_ordinary.saturating_add(1);
+        }
+    }
+
+    pub(super) fn drain_into(&mut self, out: &mut hex_lattice::ForeignOutputEvents) -> usize {
+        let mut drained = 0usize;
+        let free = hex_lattice::MAX_FOREIGN_OUTPUT_NOTES.saturating_sub(out.len());
+        let ordinary_releases = self
+            .ordinary
+            .as_slice()
+            .iter()
+            .filter(|&&note| Self::is_release_event(note))
+            .count();
+        let reserved_for_priority = self
+            .priority_releases
+            .len()
+            .saturating_add(self.cleanup_channels.count_ones() as usize);
+        let mut non_release_budget =
+            free.saturating_sub(reserved_for_priority.saturating_add(ordinary_releases));
+
+        for &note in self.ordinary.as_slice() {
+            if Self::is_release_event(note) {
+                if out.push(note) {
+                    drained += 1;
+                } else if !self.priority_releases.push(note) {
+                    self.cleanup_channels |= 1u16 << (note.channel & 0x0f);
+                }
+            } else if non_release_budget > 0 && out.push(note) {
+                drained += 1;
+                non_release_budget -= 1;
+            } else {
+                self.dropped_ordinary = self.dropped_ordinary.saturating_add(1);
+            }
+        }
+        self.ordinary.clear();
+
+        let mut retained = hex_lattice::ForeignOutputEvents::new();
+        for &note in self.priority_releases.as_slice() {
+            if out.push(note) {
+                drained += 1;
+            } else if !retained.push(note) {
+                self.cleanup_channels |= 1u16 << (note.channel & 0x0f);
+            }
+        }
+        self.priority_releases = retained;
+
+        for channel in 0u8..16 {
+            let bit = 1u16 << channel;
+            if (self.cleanup_channels & bit) == 0 {
+                continue;
+            }
+            let all_notes_off = ForeignNote {
+                frame: 0,
+                channel,
+                pitch: 123,
+                kind: ForeignNoteKind::ControlChange,
+                value: 0,
+                note_id: None,
+                is_live: false,
+            };
+            if out.push(all_notes_off) {
+                self.cleanup_channels &= !bit;
+                drained += 1;
+            }
+        }
+        drained
+    }
+}
+
 impl ForeignProcessors for NativeEffectCallback {
     fn returns_post_trim(&self, _node: ForeignProcessorNode<'_>) -> bool {
         true
@@ -80,13 +205,7 @@ impl ForeignProcessors for NativeEffectCallback {
         if !self.matches(node) || self.transport.is_revoked() {
             return Err(DeviceContractError::ForeignProcessingUnavailable);
         }
-        let mut drained = 0;
-        for &note in self.output_events.as_slice() {
-            if out.push(note) {
-                drained += 1;
-            }
-        }
-        self.output_events.clear();
+        let drained = self.output_events.drain_into(out);
         Ok(drained)
     }
 
@@ -323,7 +442,7 @@ impl NativeEffectCallback {
         } else if !node.bypassed {
             for &event in raw_output_events.as_slice() {
                 if let Some(translated) = translate_output_midi_event(event, offset) {
-                    let _ = self.output_events.push(translated);
+                    self.output_events.push(translated);
                 }
             }
         }
@@ -588,5 +707,108 @@ mod tests {
         for (event, offset, expected) in cases {
             assert_eq!(translate_output_midi_event(event, offset), expected);
         }
+    }
+
+    fn test_note(
+        frame: u16,
+        channel: u8,
+        pitch: u8,
+        kind: ForeignNoteKind,
+        value: u8,
+    ) -> ForeignNote {
+        ForeignNote {
+            frame,
+            channel,
+            pitch,
+            kind,
+            value,
+            note_id: None,
+            is_live: false,
+        }
+    }
+
+    #[test]
+    fn output_midi_queue_preserves_note_offs_under_ordinary_overflow() {
+        let mut queue = OutputMidiQueue::new();
+        // Saturate the ordinary buffer with Note-On events.
+        for i in 0..hex_lattice::MAX_FOREIGN_OUTPUT_NOTES {
+            queue.push(test_note(
+                i as u16,
+                0,
+                (i % 128) as u8,
+                ForeignNoteKind::On,
+                100,
+            ));
+        }
+        // Push overflowed Note-Off and Sustain-Release events after saturation.
+        let expected_releases = [
+            test_note(64, 0, 60, ForeignNoteKind::Off, 0),
+            test_note(65, 0, 64, ForeignNoteKind::Off, 0),
+            test_note(66, 2, 64, ForeignNoteKind::ControlChange, 0),
+            test_note(67, 3, 123, ForeignNoteKind::ControlChange, 0),
+        ];
+        for note in expected_releases {
+            queue.push(note);
+        }
+
+        let mut out = hex_lattice::ForeignOutputEvents::new();
+        let drained = queue.drain_into(&mut out);
+        assert_eq!(drained, hex_lattice::MAX_FOREIGN_OUTPUT_NOTES);
+        for release in expected_releases {
+            assert!(
+                out.as_slice().contains(&release),
+                "release event must never be silently discarded under overflow: {release:?}"
+            );
+        }
+        assert!(queue.dropped_ordinary > 0);
+    }
+
+    #[test]
+    fn output_midi_queue_synthesizes_all_notes_off_when_priority_buffer_overflows() {
+        let mut queue = OutputMidiQueue::new();
+        for i in 0..hex_lattice::MAX_FOREIGN_OUTPUT_NOTES {
+            queue.push(test_note(i as u16, 1, 60, ForeignNoteKind::On, 90));
+        }
+        // Exceed even the dedicated priority release buffer on channel 4.
+        for i in 0..=hex_lattice::MAX_FOREIGN_OUTPUT_NOTES {
+            queue.push(test_note(
+                i as u16,
+                4,
+                (i % 128) as u8,
+                ForeignNoteKind::Off,
+                0,
+            ));
+        }
+        assert_ne!(queue.cleanup_channels & (1u16 << 4), 0);
+
+        let mut out_first = hex_lattice::ForeignOutputEvents::new();
+        let _ = queue.drain_into(&mut out_first);
+        let mut out_second = hex_lattice::ForeignOutputEvents::new();
+        let _ = queue.drain_into(&mut out_second);
+        let all_drained = [out_first.as_slice(), out_second.as_slice()].concat();
+        assert!(
+            all_drained.contains(&test_note(0, 4, 123, ForeignNoteKind::ControlChange, 0)),
+            "priority release overflow must latch and emit All-Notes-Off (CC 123) on channel 4"
+        );
+        assert_eq!(queue.cleanup_channels, 0);
+    }
+
+    #[test]
+    fn output_midi_queue_retains_releases_across_callbacks_when_destination_is_full() {
+        let mut queue = OutputMidiQueue::new();
+        let release = test_note(12, 1, 62, ForeignNoteKind::Off, 0);
+        queue.push(release);
+
+        let mut full_out = hex_lattice::ForeignOutputEvents::new();
+        for i in 0..hex_lattice::MAX_FOREIGN_OUTPUT_NOTES {
+            assert!(full_out.push(test_note(i as u16, 0, 48, ForeignNoteKind::On, 80)));
+        }
+        assert_eq!(queue.drain_into(&mut full_out), 0);
+
+        // Next callback clears ordinary events but retains the undrained release.
+        queue.begin_callback();
+        let mut next_out = hex_lattice::ForeignOutputEvents::new();
+        assert_eq!(queue.drain_into(&mut next_out), 1);
+        assert_eq!(next_out.as_slice(), &[release]);
     }
 }

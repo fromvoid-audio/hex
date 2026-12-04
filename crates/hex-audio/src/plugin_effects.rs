@@ -166,8 +166,8 @@ pub struct NativeEffectCallback {
     // The endpoint entry exposes it only after the physical callback accepts.
     return_bypass_frame: Option<std::num::NonZeroU64>,
     // Validated segment-relative MIDI output events emitted during the current
-    // callback. Cleared on begin/revocation/concealment; zero callback allocations.
-    output_events: hex_lattice::ForeignOutputEvents,
+    // callback, preserving Note-Off / release events under ring overflow.
+    output_events: segment::OutputMidiQueue,
 }
 
 #[cfg(test)]

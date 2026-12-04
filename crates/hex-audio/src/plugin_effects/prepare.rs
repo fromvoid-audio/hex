@@ -366,7 +366,7 @@ impl NativeEffect {
                 tail,
                 bypass: bypass::BypassMix::default(),
                 return_bypass_frame: None,
-                output_events: hex_lattice::ForeignOutputEvents::new(),
+                output_events: super::segment::OutputMidiQueue::new(),
             },
         })
     }

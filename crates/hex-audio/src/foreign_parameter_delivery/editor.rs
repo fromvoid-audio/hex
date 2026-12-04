@@ -12,8 +12,8 @@ use std::{
     sync::{
         Arc,
         atomic::{
-            AtomicU64,
-            Ordering::{Acquire, Release},
+            AtomicU8, AtomicU64,
+            Ordering::{Acquire, Relaxed, Release},
         },
     },
 };
@@ -38,6 +38,37 @@ pub enum AbortReason {
     Saturated,
 }
 
+impl AbortReason {
+    const fn to_u8(self) -> u8 {
+        match self {
+            Self::Cancelled => 1,
+            Self::SourceChanged => 2,
+            Self::TransportChanged => 3,
+            Self::OutputFailed => 4,
+            Self::UnsupportedOutput => 5,
+            Self::MissingOrigin => 6,
+            Self::ClockExhausted => 7,
+            Self::MissedOperation => 8,
+            Self::Saturated => 9,
+        }
+    }
+
+    const fn from_u8(code: u8) -> Option<Self> {
+        match code {
+            1 => Some(Self::Cancelled),
+            2 => Some(Self::SourceChanged),
+            3 => Some(Self::TransportChanged),
+            4 => Some(Self::OutputFailed),
+            5 => Some(Self::UnsupportedOutput),
+            6 => Some(Self::MissingOrigin),
+            7 => Some(Self::ClockExhausted),
+            8 => Some(Self::MissedOperation),
+            9 => Some(Self::Saturated),
+            _ => None,
+        }
+    }
+}
+
 #[allow(clippy::large_enum_variant)] // Fixed inline callback receipts; boxing would allocate.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Receipt {
@@ -51,6 +82,25 @@ struct Signals {
     frontier_scope: AtomicU64,
     // Sequence + 1, since sequence zero is a legitimate native PCM quantum.
     frontier: AtomicU64,
+    // Exact-once overflow latch when `receipts.push(Receipt::Aborted)` finds a
+    // full ring: stores the aborting scope and reason so neither callback nor
+    // control ever silently drops or double-delivers a terminal abort receipt.
+    overflow_abort_reason: AtomicU8,
+    overflow_abort_scope: AtomicU64,
+}
+
+impl Signals {
+    fn latch_overflow_abort(&self, scope: NonZeroU64, reason: AbortReason) {
+        self.overflow_abort_reason.store(reason.to_u8(), Relaxed);
+        self.overflow_abort_scope.store(scope.get(), Release);
+    }
+
+    fn claim_overflow_abort(&self, scope: NonZeroU64) -> Option<AbortReason> {
+        self.overflow_abort_scope
+            .compare_exchange(scope.get(), 0, Acquire, Relaxed)
+            .ok()?;
+        AbortReason::from_u8(self.overflow_abort_reason.load(Relaxed))
+    }
 }
 
 /// The exact selected parameter and its original fallback, established by
@@ -127,6 +177,7 @@ pub(crate) struct Callback {
     receipts: Producer<Receipt>,
     signals: Arc<Signals>,
     target: Option<Target>,
+    pending_abort: Option<(Target, AbortReason)>,
     frontier: Frontier,
 }
 
@@ -147,6 +198,7 @@ pub(crate) fn channel() -> (Control, Callback) {
             receipts: returning,
             signals,
             target: None,
+            pending_abort: None,
             frontier: Frontier::new(),
         },
     )
@@ -239,19 +291,29 @@ impl Control {
     pub(crate) fn try_receipt(&mut self) -> Option<Receipt> {
         let receipt = match self.receipts.pop() {
             Ok(receipt) => receipt,
-            Err(_) if self.receipts.is_abandoned() => {
-                // Preserve anything enqueued before callback return. An
-                // absent terminal never confirms a pending physical reply.
-                std::sync::atomic::fence(Acquire);
-                self.receipts.pop().ok().or_else(|| {
-                    let target = self.target.as_ref()?.target;
-                    Some(Receipt::Aborted {
-                        target,
-                        reason: AbortReason::OutputFailed,
-                    })
-                })?
+            Err(_) => {
+                // If callback overflow-latched an abort receipt on a full ring,
+                // claim it exact-once once all preceding receipts have drained.
+                if let Some(target) = self.target.as_ref().map(|armed| armed.target)
+                    && let Some(reason) = self.signals.claim_overflow_abort(target.scope)
+                {
+                    Receipt::Aborted { target, reason }
+                } else if self.receipts.is_abandoned() {
+                    // Preserve anything enqueued before callback return. An
+                    // absent terminal never confirms a pending physical reply.
+                    std::sync::atomic::fence(Acquire);
+                    self.receipts.pop().ok().or_else(|| {
+                        let target = self.target.as_ref()?.target;
+                        let reason = self
+                            .signals
+                            .claim_overflow_abort(target.scope)
+                            .unwrap_or(AbortReason::OutputFailed);
+                        Some(Receipt::Aborted { target, reason })
+                    })?
+                } else {
+                    return None;
+                }
             }
-            Err(_) => return None,
         };
         if let Receipt::Aborted { target, .. } = receipt
             && self.target.as_ref().map(|armed| armed.target) == Some(target)
@@ -278,7 +340,36 @@ impl Control {
 }
 
 impl Callback {
+    fn flush_pending_abort(&mut self) -> bool {
+        let Some((target, reason)) = self.pending_abort else {
+            return true;
+        };
+        if self.receipts.slots() == 0 {
+            return false;
+        }
+        // Claim the overflow latch before pushing so control and callback
+        // never emit duplicate `Receipt::Aborted` terminals.
+        if self.signals.claim_overflow_abort(target.scope).is_none() {
+            self.pending_abort = None;
+            return true;
+        }
+        if self
+            .receipts
+            .push(Receipt::Aborted { target, reason })
+            .is_ok()
+        {
+            self.pending_abort = None;
+            true
+        } else {
+            self.signals.latch_overflow_abort(target.scope, reason);
+            false
+        }
+    }
+
     pub(crate) fn prepare_target(&mut self) -> Option<Target> {
+        if !self.flush_pending_abort() {
+            return None;
+        }
         if self.target.is_none()
             && let Ok(target) = self.commands.pop()
         {
@@ -301,6 +392,7 @@ impl Callback {
         valid: bool,
         direct: bool,
     ) {
+        let _ = self.flush_pending_abort();
         let Some(target) = self.target else { return };
         let refused = if self.signals.cancelled.load(Acquire) >= target.scope.get() {
             Some(AbortReason::Cancelled)
@@ -346,9 +438,17 @@ impl Callback {
     fn abort(&mut self, target: Target, reason: AbortReason) {
         self.target = None;
         self.frontier.clear();
-        // Exactly one terminal per command. Confirmed batches never use
-        // the last slot, and a new command requires the terminal's receipt.
-        let _ = self.receipts.push(Receipt::Aborted { target, reason });
+        // Exactly one terminal per command. Confirmed batches reserve the last
+        // slot, and if the ring is still full on a defensive fault we retain the
+        // terminal for bounded callback retry plus an exact-once control latch.
+        if self
+            .receipts
+            .push(Receipt::Aborted { target, reason })
+            .is_err()
+        {
+            self.pending_abort = Some((target, reason));
+            self.signals.latch_overflow_abort(target.scope, reason);
+        }
     }
 
     pub(crate) fn constructor_channel_storage(&self) -> Option<ChannelStorage> {
@@ -447,5 +547,77 @@ mod tests {
             assert_eq!(control.signals.frontier.load(Acquire), 0);
             assert!(control.try_receipt().is_none());
         }
+    }
+
+    #[test]
+    fn abort_receipt_is_delivered_exact_once_when_receipt_ring_is_full() {
+        let target = target();
+
+        // Path 1: Callback retries pushing the pending abort once control frees a slot.
+        let (mut control, mut callback) = channel();
+        for _ in 0..MAX_EDITOR_MAIN_RECEIPTS {
+            callback
+                .receipts
+                .push(Receipt::Aborted {
+                    target,
+                    reason: AbortReason::Cancelled,
+                })
+                .unwrap();
+        }
+        assert_eq!(callback.receipts.slots(), 0);
+        callback.abort(target, AbortReason::Saturated);
+        assert_eq!(
+            callback.pending_abort,
+            Some((target, AbortReason::Saturated))
+        );
+
+        // Pop one item to free a slot; next callback tick flushes the pending abort.
+        assert!(control.try_receipt().is_some());
+        assert_eq!(callback.prepare_target(), None);
+        assert!(callback.pending_abort.is_none());
+
+        let mut drained = Vec::new();
+        while let Some(receipt) = control.try_receipt() {
+            drained.push(receipt);
+        }
+        assert_eq!(drained.len(), MAX_EDITOR_MAIN_RECEIPTS);
+        assert_eq!(
+            drained.last(),
+            Some(&Receipt::Aborted {
+                target,
+                reason: AbortReason::Saturated,
+            })
+        );
+
+        // Path 2: Control drains all queued receipts and claims the atomic latch
+        // directly even if the callback never ticks again (and a subsequent
+        // callback flush must not emit a duplicate abort).
+        let (mut control, mut callback) = channel();
+        control.commands.push(target).unwrap();
+        // Simulate an armed target on control matching callback's target.
+        callback.prepare_target();
+        for _ in 0..MAX_EDITOR_MAIN_RECEIPTS {
+            callback
+                .receipts
+                .push(Receipt::Aborted {
+                    target,
+                    reason: AbortReason::Cancelled,
+                })
+                .unwrap();
+        }
+        callback.abort(target, AbortReason::OutputFailed);
+        assert_eq!(
+            callback.signals.claim_overflow_abort(target.scope),
+            Some(AbortReason::OutputFailed)
+        );
+        // Once claimed, callback flush clears pending_abort without pushing a duplicate.
+        assert!(control.try_receipt().is_some());
+        assert_eq!(callback.prepare_target(), None);
+        assert!(callback.pending_abort.is_none());
+        let mut remaining = 0usize;
+        while control.try_receipt().is_some() {
+            remaining += 1;
+        }
+        assert_eq!(remaining, MAX_EDITOR_MAIN_RECEIPTS - 1);
     }
 }

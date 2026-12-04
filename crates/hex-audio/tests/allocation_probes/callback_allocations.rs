@@ -12,15 +12,11 @@ mod cursor_loop;
 mod device_track;
 #[path = "callback_allocations/drum_rack.rs"]
 mod drum_rack;
-#[path = "callback_allocations/external_audio_effect.rs"]
-mod external_audio_effect;
 mod filter;
 #[path = "callback_allocations/finite_bounce.rs"]
 mod finite_bounce;
 #[path = "callback_allocations/gate.rs"]
 mod gate;
-#[path = "callback_allocations/hardware_send_return.rs"]
-mod hardware_send_return;
 #[path = "callback_allocations/instrument_rack.rs"]
 mod instrument_rack;
 #[path = "callback_allocations/midi_processor.rs"]
