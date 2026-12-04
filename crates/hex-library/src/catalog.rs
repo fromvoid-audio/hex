@@ -632,6 +632,11 @@ impl SampleCatalog {
                 },
                 None => None,
             };
+            let need_tags =
+                !inline_tag_sets.is_empty() || (source.is_some() && !parsed.text_terms.is_empty());
+            let need_audio = parsed.inline_rate.is_some()
+                || parsed.inline_codec.is_some()
+                || parsed.inline_channels.is_some();
             let folder_matches = listing
                 .entries
                 .iter()
@@ -643,27 +648,15 @@ impl SampleCatalog {
                     {
                         return false;
                     }
-                    let entry_tags = self.tags.get(&entry.path);
+                    let entry_tags = if need_tags {
+                        self.tags.get(&entry.path)
+                    } else {
+                        None
+                    };
                     if !matches_tag_groups(entry_tags, &inline_tag_sets) {
                         return false;
                     }
-                    let audio = self.records.get(&entry.path).and_then(|r| r.audio);
-                    if let Some(codec) = parsed.inline_codec
-                        && audio.is_none_or(|m| m.codec != codec)
-                    {
-                        return false;
-                    }
-                    if let Some(rate) = parsed.inline_rate
-                        && audio.is_none_or(|m| m.sample_rate != rate)
-                    {
-                        return false;
-                    }
-                    if let Some(ch) = parsed.inline_channels
-                        && audio.is_none_or(|m| m.channels != ch)
-                    {
-                        return false;
-                    }
-                    if source.is_some() {
+                    let matched = if source.is_some() {
                         matches_path_or_tags(
                             &entry.path,
                             entry_tags,
@@ -672,7 +665,17 @@ impl SampleCatalog {
                         )
                     } else {
                         matches_name_terms(&entry.name, &parsed.text_terms, &mut folded)
-                    }
+                    };
+                    matched
+                        && (!need_audio
+                            || matches_audio_filters(
+                                self.audio_metadata(&entry.path),
+                                parsed.inline_codec,
+                                parsed.inline_rate,
+                                parsed.inline_channels,
+                                None,
+                                None,
+                            ))
                 });
             let mut extra = HashMap::new();
             for entry in folder_matches {
