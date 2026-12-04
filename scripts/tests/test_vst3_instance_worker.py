@@ -1121,6 +1121,55 @@ class NativeInstanceTests(unittest.TestCase):
         self.assertEqual(struct.unpack("<HB4QI", err), (1, 1, *BINDING, 14))
         self.assertEqual(refusing.process.wait(timeout=10), 14)
 
+    def test_stopped_flush_latency_change_allows_capture_and_requires_reactivation_before_resume(self):
+        # 1. A stopped flush that changes algorithmic latency immediately (e.g. limiter style)
+        #    succeeds and allows state capture, while direct resume without reactivation still refuses.
+        session = self.session(variant=181)
+        self.ready(session, controller=True)
+        session.socket.sendall(struct.pack("<4sHHH6x6Q", b"HXVQ", 1, 0, 0, *BINDING, 0, 0))
+        magic, facts = session.message()
+        self.assertEqual(magic, b"HXVIQF04")
+        self.assertEqual(struct.unpack_from("<II", facts, 126), (0, 0))
+
+        session.socket.sendall(struct.pack("<4sHHHH4x7QHHId", b"HXVF", 2, 0, 0, 1, *BINDING, 0, 0, 1, 0, 0, 7, 0.75))
+        magic, flushed = session.message()
+        self.assertEqual(magic, b"HXVIFL01")
+        self.assertEqual(struct.unpack("<H7QBHId", flushed), (1, *BINDING, 0, 0, 1, 1, 1, 7, 0.75))
+
+        session.socket.sendall(struct.pack("<4sHHH6x7Q", b"HXVC", 1, 0, 0, *BINDING, 0, 0, 1))
+        magic, captured = session.message()
+        self.assertEqual(magic, b"HXVICS02")
+        self.assertEqual(struct.unpack_from("<If", captured, 62 + 100), (7, 3.0))
+
+        # Resuming directly without reactivation must still refuse stale epoch latency (Presentation=5).
+        next_binding = (*BINDING[:3], BINDING[3] + 1)
+        session.socket.sendall(struct.pack("<4sHHHB5x6QII", b"HXVR", 1, 0, 0, 1, *BINDING, *next_binding[2:], 77, 91))
+        self.error(session, 5)
+        self.assertEqual(session.process.wait(timeout=10), 5)
+
+        # 2. Reactivating after the latency-changing stopped flush refreshes facts and allows resume.
+        resumed = self.session(variant=181)
+        self.ready(resumed, controller=True)
+        resumed.socket.sendall(struct.pack("<4sHHH6x6Q", b"HXVQ", 1, 0, 0, *BINDING, 0, 0))
+        self.assertEqual(resumed.message()[0], b"HXVIQF04")
+        resumed.socket.sendall(struct.pack("<4sHHHH4x7QHHId", b"HXVF", 2, 0, 0, 1, *BINDING, 0, 0, 1, 0, 0, 7, 0.75))
+        self.assertEqual(resumed.message()[0], b"HXVIFL01")
+        resumed.socket.sendall(struct.pack("<4sHHH6x7Q", b"HXVC", 1, 0, 0, *BINDING, 0, 0, 1))
+        self.assertEqual(resumed.message()[0], b"HXVICS02")
+        resumed.socket.sendall(struct.pack("<4sHHH6x7Q", b"HXVA", 1, 0, 0, *BINDING, 0, 0, 1))
+        magic, reactivated = resumed.message()
+        self.assertEqual(magic, b"HXVIAR03")
+        self.assertEqual(struct.unpack_from("<II", reactivated, 126), (7, 0))
+        resumed.socket.sendall(struct.pack("<4sHHHB5x6QII", b"HXVR", 1, 0, 0, 1, *BINDING, *next_binding[2:], 77, 91))
+        magic, rr = resumed.message()
+        self.assertEqual(magic, b"HXVIRR04")
+        self.assertEqual(struct.unpack_from("<II", rr, 126), (7, 0))
+        resumed.socket.sendall(struct.pack("<4sHHH6x6Q", b"HXVE", 1, 0, 0, *next_binding, 0, 0))
+        magic, terminal = resumed.message()
+        self.assertEqual(magic, b"HXVITR01")
+        self.assertEqual(struct.unpack("<H6QIBB", terminal), (1, *next_binding, 0, 0, 0, 1, 1))
+        self.assertEqual(resumed.process.wait(timeout=10), 0)
+
     def test_stopped_flush_rejects_stale_malformed_and_unknown_before_sdk_entry(self):
         for mode in ("operation", "prefix", "binding", "offset", "unknown", "duplicate"):
             with self.subTest(mode=mode):

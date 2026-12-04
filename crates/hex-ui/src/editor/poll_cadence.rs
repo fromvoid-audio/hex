@@ -333,6 +333,7 @@ impl EditorView {
             || self.capture_midi.needs_poll()
             || self.capture_automation.needs_poll()
             || self.audio_pub.stopped_playback_restore.is_some()
+            || self.audio_pub.latency_rebuild.is_some()
             || (self.audio_pub.vst3_dsp_dirty
                 && !self.audio_pub.vst3_pause_reset_attempted
                 && self.has_live_vst3_for_restore())

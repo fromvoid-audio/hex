@@ -738,9 +738,14 @@ impl EditorView {
                     self.audio_pub.latency_rebuild = None;
                     return false;
                 }
-                // The project event may arrive after the matching audio ACK.
-                // Keep the resume intent until its edit/command queues drain.
-                if self.edit_pending() || !self.audio_pub.pending_audio_commands.is_empty() {
+                // The project event may arrive after the matching audio ACK, and
+                // stopped VST3 restoration releases its stopped-edit fence on the
+                // Session worker after the callback installs the rebuilt graph.
+                // Keep the resume intent until edits, commands, and that fence drain.
+                if self.edit_pending()
+                    || !self.audio_pub.pending_audio_commands.is_empty()
+                    || self.section_install_pending()
+                {
                     return false;
                 }
                 self.audio_pub.latency_rebuild = None;

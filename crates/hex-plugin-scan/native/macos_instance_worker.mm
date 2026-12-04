@@ -517,6 +517,8 @@ int main(int argc,char** argv) {
             if(instance.host_refusals()) throw Refusal{};
             auto latency=instance.reported_latency_on_control();
             auto tail=instance.reported_tail_on_control();
+            auto observed_latency=latency;
+            auto observed_tail=tail;
             auto available=instance.presentation_latency_available_on_control();
             auto expression=instance.note_expression_capabilities_on_control();
             if(!latency || !tail || !available || !expression) throw Refusal{};
@@ -1839,6 +1841,8 @@ int main(int argc,char** argv) {
                         available=instance.presentation_latency_available_on_control();
                         expression=instance.note_expression_capabilities_on_control();
                         if(!latency || !tail || !available || !expression) { error(channel,&*config,Quiescence);std::_Exit(Quiescence); }
+                        observed_latency=latency;
+                        observed_tail=tail;
                         auto body=facts_body(*config,*latency,*tail,*available,*expression,restoration);
                         wire::number(body,blocks,8);wire::number(body,frames,8);
                         if(!wire::send(channel,"HXVIQF04",body)) std::_Exit(Cancelled);
@@ -1855,6 +1859,8 @@ int main(int argc,char** argv) {
                             if(!latency || !tail || !available || !expression || instance.host_refusals()) {
                                 error(channel,&*config,Quiescence);std::_Exit(Quiescence);
                             }
+                            observed_latency=latency;
+                            observed_tail=tail;
                             instance.cover_latency_restart(covered);
                             auto body=facts_body(*config,*latency,*tail,*available,*expression,restoration);
                             wire::number(body,blocks,8);wire::number(body,frames,8);wire::number(body,reactivate_operation,8);
@@ -1887,6 +1893,8 @@ int main(int argc,char** argv) {
                             if(!latency || !tail || !available || !expression || instance.host_refusals()) {
                                 error(channel,&*config,Restore);std::_Exit(Restore);
                             }
+                            observed_latency=latency;
+                            observed_tail=tail;
                             restoration=std::move(next_restoration);
                             auto body=facts_body(*config,*latency,*tail,*available,*expression,restoration);
                             wire::number(body,blocks,8);wire::number(body,frames,8);wire::number(body,restore_operation,8);
@@ -1907,9 +1915,16 @@ int main(int argc,char** argv) {
                         if(instance.host_refusals()) { error(channel,&*config,HostControl);std::_Exit(HostControl); }
                         if(!flush_while_idle) {
                             const auto current_latency=instance.reported_latency_on_control(),current_tail=instance.reported_tail_on_control();
-                            if(!current_latency || !current_tail || *current_latency!=*latency || *current_tail!=*tail) {
+                            if(!current_latency || !current_tail) {
                                 error(channel,&*config,HostControl);std::_Exit(HostControl);
                             }
+                            // Parameters such as limiter style can change algorithmic
+                            // latency/tail immediately during a stopped flush. Keep the
+                            // quiescent epoch's acknowledged latency/tail intact so Resume
+                            // still refuses stale facts until explicit reactivation, while
+                            // Capture can read the flushed state cleanly.
+                            observed_latency=current_latency;
+                            observed_tail=current_tail;
                         }
                         const auto* snapshot=instance.parameter_snapshot();
                         wire::Bytes body;config->stamp(body);wire::number(body,blocks,8);wire::number(body,frames,8);
@@ -1938,7 +1953,7 @@ int main(int argc,char** argv) {
                         instance.dispatch_host_callbacks();
                         const auto current_latency=instance.reported_latency_on_control();
                         const auto current_tail=instance.reported_tail_on_control();
-                        if(instance.host_refusals() || !current_latency || !current_tail || *current_latency!=*latency || *current_tail!=*tail) {
+                        if(instance.host_refusals() || !current_latency || !current_tail || !observed_latency || !observed_tail || *current_latency!=*observed_latency || *current_tail!=*observed_tail) {
                             error(channel,&*config,Capture);std::_Exit(Capture);
                         }
                         changing=changing || instance.pending_parameter_edits() || instance.host_callback_revision_on_control()!=admission_revision;

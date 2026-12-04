@@ -4378,3 +4378,90 @@ fn stream_action_cancelled_receipt_clears_seek_without_error_while_real_rejectio
     });
     drop(guard);
 }
+
+#[gpui::test]
+fn native_latency_rebuild_waits_for_stopped_edit_fence_before_resuming_or_seeking(
+    cx: &mut gpui::TestAppContext,
+) {
+    use super::super::audio_admission::{LatencyRebuild, ProjectRevision};
+    for resume in [true, false] {
+        let (mut guard, audio) = FixtureOutputGuard::open();
+        let project = hex_project::Project::new(48_000).unwrap();
+        let (_, editor) =
+            super::super::clip_drag_ui_test::editor_window(cx, project, std::sync::Arc::default());
+        editor.update(cx, |v, _| {
+            let output_id = audio.control.output_identity().unwrap();
+            v.audio = Some(audio);
+            let revision = v.state.as_ref().unwrap().revision;
+            v.audio_pub.applied_project_revision = Some(revision);
+            v.audio_pub.stopped_playback_restore = None;
+            v.audio_pub.latency_rebuild = Some(LatencyRebuild::Restoring {
+                project: ProjectRevision {
+                    generation: v.project_generation,
+                    revision,
+                },
+                output: output_id,
+                frame: 256,
+                resume,
+                runtime_audio: Some(1),
+                installed: true,
+            });
+            let fence = guard
+                .output
+                .as_mut()
+                .unwrap()
+                .publication
+                .control()
+                .unwrap()
+                .request_arrangement_edit_fence(0, 1)
+                .unwrap();
+            guard
+                .backend
+                .as_mut()
+                .unwrap()
+                .render(&mut [[0.0; 2]; 64])
+                .unwrap();
+            assert!(v.section_install_pending());
+
+            // While the stopped-edit fence is still held after graph install,
+            // latency rebuild keeps waiting without setting an error or dropping resume.
+            assert!(!v.tick_latency_rebuild());
+            assert!(v.audio_pub.latency_rebuild.is_some());
+            assert!(v.error.is_none(), "unexpected error: {:?}", v.error);
+
+            guard
+                .output
+                .as_mut()
+                .unwrap()
+                .publication
+                .control()
+                .unwrap()
+                .release_stopped_edit_fence(fence);
+            guard
+                .backend
+                .as_mut()
+                .unwrap()
+                .render(&mut [[0.0; 2]; 64])
+                .unwrap();
+            assert!(!v.section_install_pending());
+
+            assert!(v.tick_latency_rebuild());
+            assert!(v.audio_pub.latency_rebuild.is_none());
+            assert!(v.error.is_none(), "unexpected error: {:?}", v.error);
+            guard
+                .backend
+                .as_mut()
+                .unwrap()
+                .render(&mut [[0.0; 2]; 64])
+                .unwrap();
+            let status = v.audio_status().unwrap();
+            assert_eq!(
+                status.playing.load(Acquire),
+                resume,
+                "resume={resume} must match playing state after fence release"
+            );
+            v.audio = None;
+        });
+        drop(guard);
+    }
+}
