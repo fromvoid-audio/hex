@@ -228,11 +228,23 @@ fn refused_compressed_preview_preserves_warm_waveforms() {
             .unwrap_err(),
         PreviewFailure::OutputFrameLimit
     );
+    let decoded = sources.decode_count();
     assert_eq!(
         sources
             .prepare_playback(&path, 192_000, &cancel)
             .unwrap_err(),
         PreviewFailure::OutputFrameLimit
+    );
+    assert_eq!(
+        sources.decode_count(),
+        decoded,
+        "audition decoded the refused source again"
+    );
+    assert_eq!(
+        sources
+            .prepare_waveform(&path, 192_000, &AtomicBool::new(true))
+            .unwrap_err(),
+        PreviewFailure::Cancelled
     );
     for (path, waveform) in warm {
         let again = sources.prepare_waveform(path, 48_000, &cancel).unwrap();
@@ -241,8 +253,22 @@ fn refused_compressed_preview_preserves_warm_waveforms() {
             "refusal evicted warm PCM"
         );
     }
-    let retry = sources.prepare_waveform(path, 8_000, &cancel).unwrap();
+    let retry = sources.prepare_waveform(&path, 8_000, &cancel).unwrap();
     assert_eq!(retry.playback_frames, 1_414_000);
+
+    let other = PreviewSources::default();
+    assert_eq!(
+        other.prepare_waveform(&path, 192_000, &cancel).unwrap_err(),
+        PreviewFailure::OutputFrameLimit
+    );
+    fs::rename(files.pcm_wav("replacement.wav", 8), &path).unwrap();
+    assert_eq!(
+        other
+            .prepare_waveform(&path, 192_000, &cancel)
+            .unwrap()
+            .playback_frames,
+        32
+    );
 }
 
 #[test]
