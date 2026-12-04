@@ -11,7 +11,7 @@ use super::{
     MAX_PATH_BYTES, MAX_SAMPLES, MAX_TAG_BYTES, MAX_TAGS_PER_SAMPLE, SampleCatalog, SampleRecord,
     normalize_label,
 };
-use crate::{EntryKind, LibraryEntry, is_wav};
+use crate::{EntryKind, LibraryEntry, is_wav, sort_entries};
 use std::{
     borrow::Cow,
     collections::{BTreeMap, BTreeSet, HashMap},
@@ -184,6 +184,8 @@ impl SampleCatalog {
         if !reader.is_empty() {
             return Err(invalid());
         }
+        // Name queries traverse entries in either direction without sorting.
+        sort_entries(&mut entries, true);
         let mut catalog = Self {
             entries,
             folded_paths: Vec::new(),
@@ -752,6 +754,47 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::env::set_current_dir(&self.0);
         }
+    }
+
+    #[test]
+    fn unordered_legacy_cache_restores_name_and_path_order_before_search() {
+        use crate::catalog::{CatalogQuery, CatalogSort};
+
+        let dir = TempDir::new("legacy-order");
+        let ordered = [
+            "beta.wav",
+            "a/Kick.wav",
+            "b/Kick.wav",
+            "c/kick.wav",
+            "écho.wav",
+        ]
+        .map(|name| dir.0.join(name));
+        let mut bytes = magic(MAGIC_V1).to_vec();
+        bytes.extend_from_slice(&(ordered.len() as u32).to_le_bytes());
+        for i in [3, 0, 4, 2, 1] {
+            let path = encode_path(&ordered[i]);
+            bytes.extend_from_slice(&(path.len() as u32).to_le_bytes());
+            bytes.extend_from_slice(&path);
+        }
+        let source = dir.0.join("legacy.db");
+        fs::write(&source, &bytes).unwrap();
+        let catalog = SampleCatalog::load(&source).unwrap();
+        let paths = |sort| {
+            catalog
+                .query(&CatalogQuery {
+                    sort,
+                    ..Default::default()
+                })
+                .into_iter()
+                .map(|entry| entry.path)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(paths(CatalogSort::NameAsc), ordered);
+        assert!(paths(CatalogSort::NameDesc).iter().eq(ordered.iter().rev()));
+        let current = dir.0.join("current.db");
+        catalog.save(&current).unwrap();
+        assert_eq!(SampleCatalog::load(&current).unwrap(), catalog);
+        assert_eq!(fs::read(source).unwrap(), bytes);
     }
 
     #[test]

@@ -33,27 +33,10 @@ fn hexsmp4_persists_hierarchy_migrates_v3_and_evaluates_group_and_descendant_fil
     let kick = dir.join("kick.wav");
     let snare = dir.join("snare.wav");
     let pad = dir.join("pad.wav");
-    let mut catalog = SampleCatalog {
-        entries: vec![
-            LibraryEntry {
-                name: "kick.wav".into(),
-                path: kick.clone(),
-                kind: EntryKind::WaveAudio,
-            },
-            LibraryEntry {
-                name: "snare.wav".into(),
-                path: snare.clone(),
-                kind: EntryKind::WaveAudio,
-            },
-            LibraryEntry {
-                name: "pad.wav".into(),
-                path: pad.clone(),
-                kind: EntryKind::WaveAudio,
-            },
-        ],
-        ..SampleCatalog::default()
-    };
-    catalog.rebuild_search_index();
+    for path in [&kick, &snare, &pad] {
+        std::fs::write(path, []).unwrap();
+    }
+    let mut catalog = scan_samples(std::slice::from_ref(dir.path_buf())).catalog;
 
     // Save v3 without taxonomy, verify v3 magic and lossless reopen.
     catalog.add_tag(&kick, "808").unwrap();
