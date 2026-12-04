@@ -653,11 +653,25 @@ fn stale_browser_audition_cannot_cancel_a_replacement_output_or_request(cx: &mut
         frame, [[0.75; 2]; 1],
         "old generation canceled a newer preview"
     );
-    editor.update(&mut visual, |view, cx| {
-        view.audio_pub.document_audio_mode = hex_session::DocumentAudioMode::Resident;
-        view.browser.section = BrowserSection::Samples;
-        view.play_browser_sample_from(path, 0.0, cx);
-    });
+    // Dispatch the old Play, then the old Stop, as each replacement starts.
+    for painted_action in ["play", "stop"] {
+        press_audition_transport_before_repaint(&mut visual, &editor, |view, cx| {
+            assert_eq!(
+                view.browser.playback_output.is_some(),
+                painted_action == "stop"
+            );
+            view.audio_pub.document_audio_mode = hex_session::DocumentAudioMode::Resident;
+            view.browser.section = BrowserSection::Samples;
+            view.play_browser_sample_from(path.clone(), 0.0, cx);
+            assert_eq!(view.browser.playback_phase, Phase::Preparing);
+        });
+        editor.read_with(&visual, |view, _| {
+            assert!(
+                view.browser.playback_output.is_some(),
+                "old {painted_action} canceled the replacement"
+            );
+        });
+    }
     let deadline = std::time::Instant::now() + std::time::Duration::from_millis(500);
     loop {
         visual.run_until_parked();
