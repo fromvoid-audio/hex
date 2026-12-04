@@ -182,7 +182,7 @@ pub(super) enum CollectionMenuAction {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum BrowserItemKey {
-    File(PathBuf),
+    Entry(PathBuf, EntryKind),
     Plugin(PathBuf, hex_plugin_catalog::RowClass),
     Device(hex_engine::NativeDeviceClass, hex_engine::DeviceTypeId),
     ProjectSample(u64, u64, hex_project::AssetId),

@@ -141,6 +141,48 @@ fn select_sample(
 }
 
 #[gpui::test]
+fn enter_after_place_refresh_does_not_activate_a_different_kind_at_the_selected_path(
+    cx: &mut TestAppContext,
+) {
+    use crate::editor::browser::tree::Disclosure;
+
+    let (handle, editor, _directory, path) = fixture(cx);
+    let visual = &mut VisualTestContext::from_window(handle, cx);
+    select_sample(&editor, visual);
+    let revision = editor.read_with(visual, |view, _| view.state.as_ref().unwrap().revision);
+
+    for replacement in [EntryKind::Directory, EntryKind::WaveAudio] {
+        assert!(editor.read_with(visual, |view, cx| {
+            view.browser_selected_item(cx).is_some()
+                && view
+                    .browser_selected_entry(cx)
+                    .is_some_and(|entry| entry.path == path && entry.kind != replacement)
+        }));
+        if replacement == EntryKind::Directory {
+            std::fs::remove_file(&path).unwrap();
+            std::fs::create_dir(&path).unwrap();
+        } else {
+            std::fs::remove_dir(&path).unwrap();
+            std::fs::write(&path, mono_pcm_wav(24)).unwrap();
+        }
+        editor.update(visual, |view, cx| {
+            view.request_browser_scan(view.browser.directory.clone(), cx);
+        });
+        visual.run_until_parked();
+        visual.simulate_keystrokes("enter");
+        visual.run_until_parked();
+        receive_worker(&editor, visual, false);
+        editor.read_with(visual, |view, cx| {
+            assert_eq!(view.browser_visible_entries(cx)[0].kind, replacement);
+            assert_eq!(view.browser.tree.disclosure(&path), Disclosure::Collapsed);
+            assert_eq!(view.state.as_ref().unwrap().revision, revision);
+            assert!(view.browser_selected_item(cx).is_none());
+        });
+        visual.simulate_keystrokes("down");
+    }
+}
+
+#[gpui::test]
 fn project_sample_drag_places_resident_asset_on_arrangement(cx: &mut TestAppContext) {
     let (handle, editor, _directory, path) = fixture(cx);
     let visual = &mut VisualTestContext::from_window(handle, cx);
@@ -766,7 +808,7 @@ fn check_filesystem_activation_after_escape(cx: &mut TestAppContext, kind: hex_l
     editor.read_with(visual, |view, cx| {
         assert_eq!(
             view.browser_selected_item(cx),
-            Some(BrowserItemKey::File(path.clone()))
+            Some(BrowserItemKey::Entry(path.clone(), kind))
         )
     });
     visual.simulate_keystrokes("enter");

@@ -1394,8 +1394,8 @@ fn all_search_devices_precede_samples_and_refresh_keeps_activation_identity(
         assert_eq!(files.iter().map(|f| &f.path).collect::<Vec<_>>(), [&first, &last]);
         assert!(matches!(view.browser_item_at(0, cx), Some(BrowserItemKey::Device(..))));
         assert!(matches!(view.browser_item_at(1, cx), Some(BrowserItemKey::Plugin(ref p, _)) if p == &module));
-        assert!(matches!(view.browser_item_at(2, cx), Some(BrowserItemKey::File(ref p)) if p == &first));
-        assert!(matches!(view.browser_item_at(3, cx), Some(BrowserItemKey::File(ref p)) if p == &last));
+        assert!(matches!(view.browser_item_at(2, cx), Some(BrowserItemKey::Entry(ref p, EntryKind::WaveAudio)) if p == &first));
+        assert!(matches!(view.browser_item_at(3, cx), Some(BrowserItemKey::Entry(ref p, EntryKind::WaveAudio)) if p == &last));
         assert!(view.browser_item_at(4, cx).is_none());
         // The global hint can still point before the files or to a different file.
         for hint in [1, 2, 3, usize::MAX] {
@@ -1491,8 +1491,11 @@ fn all_search_devices_precede_samples_and_refresh_keeps_activation_identity(
         assert_eq!(view.browser.selected_index, 4);
         assert_eq!(view.browser_selected_sample(cx), Some(first.clone()));
         assert!(
-            view.browser_history_index(&BrowserItemKey::File(last.clone()), cx)
-                .is_some()
+            view.browser_history_index(
+                &BrowserItemKey::Entry(last.clone(), EntryKind::WaveAudio),
+                cx
+            )
+            .is_some()
         );
     });
     visual.run_until_parked();
@@ -1533,7 +1536,7 @@ fn all_search_keeps_within_kind_order_and_single_kind_queries(cx: &mut TestAppCo
             let files: Vec<_> = view
                 .browser_visible_entries(cx)
                 .iter()
-                .map(|row| BrowserItemKey::File(row.path.clone()))
+                .map(|row| BrowserItemKey::Entry(row.path.clone(), row.kind))
                 .collect();
             let devices: Vec<_> = view
                 .browser_visible_devices(cx)
