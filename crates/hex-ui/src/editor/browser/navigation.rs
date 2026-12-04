@@ -30,7 +30,7 @@ impl EditorView {
                 .layout
                 .mini_tag_input
                 .as_ref()
-                .is_some_and(|input| input.read(cx).focus_handle().is_focused(window))
+                .is_some_and(|(_, input)| input.read(cx).focus_handle().is_focused(window))
     }
 
     pub(in crate::editor) fn browser_key_context(&self, window: &Window, cx: &App) -> &'static str {
