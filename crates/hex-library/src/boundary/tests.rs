@@ -28,6 +28,42 @@ fn minimal_wav_bytes() -> Vec<u8> {
 }
 
 #[test]
+fn catalog_availability_follows_the_sample_file_at_its_saved_path() {
+    let dir = temp_dir("availability");
+    let path = dir.join("kick.wav");
+    std::fs::write(&path, minimal_wav_bytes()).unwrap();
+    let roots = [dir.path_buf().clone()];
+    let catalog = scan_samples(&roots).catalog;
+    let adapter = CatalogLibraryAdapter::from_catalog(catalog, &roots, None);
+    let query = || {
+        adapter
+            .page_items(None, PageRequest::new(0, 1))
+            .items
+            .remove(0)
+    };
+    let original = query();
+    assert!(!original.missing);
+    let moved = dir.join("original.wav");
+    std::fs::rename(&path, &moved).unwrap();
+    std::fs::create_dir(&path).unwrap();
+    let offline = query();
+    assert!(
+        offline.missing,
+        "a directory cannot supply the saved audio file"
+    );
+    assert_eq!(offline.id, original.id);
+    std::fs::remove_dir(&path).unwrap();
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&moved, &path).unwrap();
+        assert_eq!(query(), original);
+        std::fs::remove_file(&path).unwrap();
+    }
+    std::fs::rename(moved, path).unwrap();
+    assert_eq!(query(), original);
+}
+
+#[test]
 fn removing_the_last_legacy_assignment_retires_only_the_unpersisted_tag_id() {
     let dir = temp_dir("last-tag");
     let path = dir.join("kick.wav");
