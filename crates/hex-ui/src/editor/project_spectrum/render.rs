@@ -59,6 +59,7 @@ impl EditorView {
     pub(in crate::editor) fn project_spectrum_panel(
         &mut self,
         window: &Window,
+        chrome: f32,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         if self
@@ -75,12 +76,12 @@ impl EditorView {
             self.cancel_project_spectrum_resize(cx);
         }
         let expanded = self.device_panel.project_spectrum.expanded;
-        let height = self.project_spectrum_height(window);
+        let height = self.project_spectrum_height(window, chrome);
         if self.device_panel.sample_recorder.visible {
             return self.sample_recorder_panel(height, cx);
         }
         let style = theme::device_style(theme::DeviceStyleRole::Display);
-        let full_plot = self.project_spectrum_full_plot_visible(window);
+        let full_plot = self.project_spectrum_full_plot_visible(window, chrome);
         let options = self.device_panel.project_spectrum.options;
         let show_analyzer_pills = full_plot && self.workspace_body_width(window) >= 480.0;
 

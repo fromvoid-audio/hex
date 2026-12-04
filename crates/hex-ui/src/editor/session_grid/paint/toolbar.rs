@@ -20,7 +20,7 @@ impl EditorView {
             .map(|cell| cell.0)
             .or(self.selected_track);
         let mut row = div()
-            .h(px(26.0))
+            .h(px(SESSION_TOOLBAR_HEIGHT))
             .flex_shrink_0()
             .flex()
             .items_center()

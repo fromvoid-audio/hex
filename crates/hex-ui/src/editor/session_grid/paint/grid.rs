@@ -406,10 +406,15 @@ impl EditorView {
             .flex_col()
             .child(
                 gpui::canvas(
-                    move |bounds, _, _| {
+                    move |bounds, window, cx| {
                         let height = f32::from(bounds.size.height);
-                        if height.is_finite() && height > 0.0 {
-                            body_height_cell.set(height);
+                        if height.is_finite()
+                            && height > 0.0
+                            && body_height_cell.replace(height) != height
+                        {
+                            // Fader bounds were calculated before layout, using the previous height.
+                            let view = window.current_view();
+                            cx.defer(move |cx| cx.notify(view));
                         }
                     },
                     |_, _, _, _| (),
