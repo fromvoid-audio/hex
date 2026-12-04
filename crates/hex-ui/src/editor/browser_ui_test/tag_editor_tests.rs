@@ -191,6 +191,47 @@ fn inline_and_full_tag_editors_share_canonical_state_support_bulk_and_resize_wit
     visual.run_until_parked();
     assert!(visual.debug_bounds(custom_tag).is_none());
 
+    // A draft started on kick must never assign its text to a later selection.
+    let click = |visual: &mut VisualTestContext, selector: &'static str| {
+        let bounds = visual.debug_bounds(selector).unwrap();
+        visual.simulate_click(bounds.center(), Modifiers::default());
+        visual.run_until_parked();
+    };
+    click(&mut visual, "browser-entry-0");
+    click(&mut visual, "browser-mini-tag-add");
+    visual.simulate_input("kickonly");
+    click(&mut visual, "browser-entry-1");
+    if visual.debug_bounds("browser-mini-tag-input").is_some() {
+        click(&mut visual, "browser-mini-tag-input");
+        visual.simulate_keystrokes("enter");
+        visual.run_until_parked();
+    }
+    editor.read_with(&visual, |view, _| {
+        assert!(
+            !view
+                .browser
+                .samples
+                .catalog
+                .tags_for(&snare)
+                .is_some_and(|tags| tags.contains("kickonly")),
+            "kick draft was saved to snare"
+        );
+    });
+    click(&mut visual, "browser-mini-tag-add");
+    visual.simulate_input("snareonly");
+    visual.simulate_keystrokes("enter");
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert!(
+            view.browser
+                .samples
+                .catalog
+                .tags_for(&snare)
+                .is_some_and(|tags| tags.contains("snareonly"))
+        );
+        assert!(view.browser.samples.catalog.tags_for(&kick).is_none());
+    });
+
     // 4. Dragging the mini tag resize divider upward expands ONLY the tag area;
     //    the bottom waveform/audition row stays pinned at identical height and bounds!
     let audition_before = visual
