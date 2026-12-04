@@ -507,6 +507,15 @@ impl EditorView {
         )
     }
 
+    pub(super) fn browser_file_row_start(&self, cx: &App) -> usize {
+        if self.browser_devices_first(cx) {
+            // The number of files does not affect the start of their range.
+            self.browser_rows_for_file_count(0, cx).files.start
+        } else {
+            0
+        }
+    }
+
     pub(super) fn painted_browser_file_index(
         &self,
         path: &std::path::Path,
@@ -517,8 +526,7 @@ impl EditorView {
         let local = files
             .iter()
             .position(|entry| entry.path == path && entry.kind == kind)?;
-        let rows = self.browser_rows_for_file_count(files.len(), cx);
-        Some(rows.files.start + local)
+        Some(self.browser_file_row_start(cx) + local)
     }
 
     pub(super) fn browser_result_count(&self, cx: &App) -> usize {
@@ -530,7 +538,7 @@ impl EditorView {
         let local = self
             .browser
             .selected_index
-            .checked_sub(self.browser_rows(cx).files.start)?;
+            .checked_sub(self.browser_file_row_start(cx))?;
         self.browser_visible_entries(cx).get(local).cloned()
     }
 
