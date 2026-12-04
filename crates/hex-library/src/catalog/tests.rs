@@ -581,7 +581,7 @@ fn native_catalog_paths_do_not_lose_the_only_relink_match() {
     let query = MissingSample::named(Path::new(OsStr::from_bytes(b"TAKE\xff.WAV"))).unwrap();
     assert_eq!(
         catalog.relink_paths_by_name(query.file_name),
-        [target.clone()]
+        std::slice::from_ref(&target)
     );
     let found = catalog.find_candidates(&query);
     assert_eq!(
