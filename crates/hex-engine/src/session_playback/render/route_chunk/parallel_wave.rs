@@ -18,7 +18,7 @@ pub(super) struct ParallelWaveContext<'a, T> {
     pub(super) timing: &'a T,
     pub(super) effect_clock: &'a crate::effect_clock::ArrangementEffectClock<'a>,
     pub(super) table: &'a hex_devices::SineTable,
-    pub(super) external_active: bool,
+    pub(super) external: Option<&'a dyn hex_lattice::NativeExternalAutomationSet>,
 }
 
 impl SessionPlayback {
@@ -27,6 +27,7 @@ impl SessionPlayback {
         T: crate::prepared_tempo::MidiTempoBreaks + MidiTiming,
     >(
         &mut self,
+        track_range: std::ops::Range<usize>,
         ctx: &ParallelWaveContext<'_, T>,
         pages: &mut Option<&mut P>,
         observer: Option<&crate::NodeSignalObserver<'_>>,
@@ -35,42 +36,54 @@ impl SessionPlayback {
     {
         let mut staged_slots = [None; crate::wave_executor::MAX_WAVE_TASKS];
         let tracks = ctx.revision.arrangement().tracks();
-        let can_parallel_tracks = !ctx.external_active
-            && !native_parameter_input::has_active_processing(
-                &self.native_parameter_state,
-                &self.live_native_input,
-            )
-            && !self.mixer_recording_scratch.is_active()
-            && ctx.frame_count <= crate::wave_executor::WAVE_MAX_FRAMES
-            && (crate::wave_executor::PARALLEL_WAVE_MIN_TASKS
-                ..=crate::wave_executor::MAX_WAVE_TASKS)
-                .contains(&tracks.len())
+        let range_len = track_range.len();
+        let min_tasks = wave
+            .as_deref()
+            .map_or(crate::wave_executor::PARALLEL_WAVE_MIN_TASKS, |exec| {
+                exec.min_parallel_tasks().max(2)
+            });
+        let can_parallel_tracks = ctx.frame_count <= crate::wave_executor::WAVE_MAX_FRAMES
+            && (min_tasks..=crate::wave_executor::MAX_WAVE_TASKS).contains(&range_len)
             && wave.as_deref().is_some_and(|exec| exec.worker_count() > 0);
         if !can_parallel_tracks {
             return Ok((false, staged_slots));
         }
 
+        let active_drag_owner = native_parameter_input::active_processing_owner(
+            &self.native_parameter_state,
+            &self.live_native_input,
+        );
+        let precompute = ctx.revision.wave_precompute;
         let mut eligible = [false; crate::wave_executor::MAX_WAVE_TASKS];
         let mut eligible_count = 0usize;
-        let mut scan_release_cursor = 0usize;
-        for (index, track) in tracks.iter().enumerate() {
+        let mut wave_uses_external = false;
+        let mut scan_release_cursor = self
+            .release_scratch
+            .partition_point(|entry| entry.location.track_index() < track_range.start);
+        for (local, index) in track_range.clone().enumerate() {
             let release_range =
                 advance_release_range(&self.release_scratch, &mut scan_release_cursor, index);
-            if observer.is_some_and(|obs| {
-                obs.observes_owner(crate::ProcessorChainOwner::Track(
-                    self.route_scratch[index].id.value(),
-                ))
-            }) {
+            if !precompute.track_static_eligible(index) {
+                continue;
+            }
+            let chain_owner =
+                crate::ProcessorChainOwner::Track(self.route_scratch[index].id.value());
+            let dragged = match active_drag_owner {
+                Some(drag_owner) if drag_owner == chain_owner => true,
+                Some(crate::ProcessorChainOwner::Source(_)) => self
+                    .mutable_instruments
+                    .get(index)
+                    .and_then(Option::as_ref)
+                    .is_some(),
+                _ => false,
+            };
+            if dragged {
+                continue;
+            }
+            if observer.is_some_and(|obs| obs.observes_owner(chain_owner)) {
                 continue;
             }
             let chain = &self.device_chains[index];
-            if chain.is_empty()
-                || chain.len() > crate::wave_executor::MAX_WAVE_STAGES
-                || chain.foreign_bindings().next().is_some()
-                || track.instrument_position() != 0
-            {
-                continue;
-            }
             let audition = self
                 .browser_audition
                 .voices
@@ -114,15 +127,15 @@ impl SessionPlayback {
             let has_current_effect_work =
                 !has_current_route && !has_current_release && chain.needs_zero_input_render();
             if has_current_route || has_current_release || has_current_effect_work {
-                eligible[index] = true;
+                eligible[local] = true;
                 eligible_count += 1;
+                if ctx.external.is_some() && precompute.track_has_scalar_automation(index) {
+                    wave_uses_external = true;
+                }
             }
         }
 
-        let (Some(exec), true) = (
-            wave.as_deref_mut(),
-            eligible_count >= crate::wave_executor::PARALLEL_WAVE_MIN_TASKS,
-        ) else {
+        let (Some(exec), true) = (wave.as_deref_mut(), eligible_count >= min_tasks) else {
             return Ok((false, staged_slots));
         };
         let Some(clock_window) = exec.prepare_clock() else {
@@ -130,12 +143,21 @@ impl SessionPlayback {
         };
 
         clock_window.fill_from_clock(ctx.effect_clock, ctx.frame_count);
+        if wave_uses_external
+            && let (Some(bindings), Some(external)) =
+                (ctx.revision.scalar_automation.as_deref(), ctx.external)
+        {
+            clock_window.fill_external_automation(bindings, external, ctx.frame_count);
+        }
         let mut prep_err: Option<SessionPlaybackError> = None;
-        let mut prep_release_cursor = 0usize;
-        for (index, track) in tracks.iter().enumerate() {
+        let mut prep_release_cursor = self
+            .release_scratch
+            .partition_point(|entry| entry.location.track_index() < track_range.start);
+        for (local, index) in track_range.clone().enumerate() {
+            let track = &tracks[index];
             let release_range =
                 advance_release_range(&self.release_scratch, &mut prep_release_cursor, index);
-            if !eligible[index] {
+            if !eligible[local] {
                 continue;
             }
             let work_start = self.render_work.track(index);
@@ -170,7 +192,7 @@ impl SessionPlayback {
                     false,
                     &[],
                 ) {
-                    Ok(slot) => staged_slots[index] = Some(slot),
+                    Ok(slot) => staged_slots[local] = Some(slot),
                     Err(returned) => {
                         self.device_chains[index] = returned;
                         prep_err = Some(SessionPlaybackError::DeviceRuntime);
@@ -184,7 +206,7 @@ impl SessionPlayback {
         }
         if let Some(err) = prep_err {
             let mut discard = [[0.0; 2]; 256];
-            for slot in staged_slots[..tracks.len()].iter().flatten() {
+            for slot in staged_slots[..range_len].iter().flatten() {
                 let (owner_index, chain, _) = exec.reclaim_task(*slot, &mut discard[..1]);
                 self.device_chains[owner_index] = chain;
             }

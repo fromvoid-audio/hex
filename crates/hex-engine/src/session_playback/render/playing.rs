@@ -426,32 +426,26 @@ impl SessionPlayback {
                     &mut resident_instrument_eligible,
                     live_audio.map(|input| input.track),
                 )?;
-                projected_history = if observer.is_none() && scalar.is_none() {
-                    self.prepare_native_origin_window(
-                        performance_frame,
-                        arrangement_frame,
-                        arrangement_loop_pass,
-                        &mut render_scratch.stamps[..count],
-                    )?
-                } else {
-                    None
-                };
-                self.align_resident_tracks(
+                projected_history = self.prepare_native_origin_window(
+                    performance_frame,
                     arrangement_frame,
-                    count,
+                    arrangement_loop_pass,
+                    &mut render_scratch.stamps[..count],
+                )?;
+                self.align_resident_tracks(
+                    compensated::ResidentAlignContext {
+                        arrangement_frame,
+                        frames: count,
+                        origins: projected_history
+                            .map(|frames| (&render_scratch.stamps[..count], frames)),
+                        observer: observer.as_deref(),
+                        has_scalar: scalar.is_some(),
+                    },
                     &resident_source_eligible,
-                    projected_history.map(|frames| (&render_scratch.stamps[..count], frames)),
                     &mut aligned,
                 )?;
                 passthrough.fill(compensated::ResidentRoute::Scalar);
-                if observer.is_none()
-                    && scalar.is_none()
-                    && !native_parameter_input::has_active_processing(
-                        &self.native_parameter_state,
-                        &self.live_native_input,
-                    )
-                    && !self.mixer_recording_scratch.is_active()
-                    && !self.tail_output_scratch.iter().any(|active| *active)
+                if !self.tail_output_scratch.iter().any(|active| *active)
                     && !self
                         .return_effect_tails
                         .slots()
@@ -461,6 +455,8 @@ impl SessionPlayback {
                 {
                     self.classify_resident_passthrough_tracks(
                         &resident_source_eligible,
+                        observer.as_deref(),
+                        scalar.is_some(),
                         &mut passthrough,
                     );
                 }

@@ -37,7 +37,7 @@ fn grouped_passthrough_preserves_nested_inputs_and_delayed_stereo_pcm() {
         runtime.render(&mut [[0.; 2]; 1]).unwrap();
     }
     let mut routes = [ResidentRoute::Scalar; MAX_TRACKS];
-    block.classify_resident_passthrough_tracks(&[true; MAX_TRACKS], &mut routes);
+    block.classify_resident_passthrough_tracks(&[true; MAX_TRACKS], None, false, &mut routes);
     for (i, track) in block.revision.arrangement().tracks().iter().enumerate() {
         let id = track.canonical_track_id().unwrap();
         let eligible = id == dry || id == f.tracks[2];

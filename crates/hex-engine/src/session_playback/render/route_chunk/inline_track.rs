@@ -77,15 +77,8 @@ impl SessionPlayback {
             timing: &timing,
             effect_clock: &effect_clock,
             table,
-            external_active: external.is_some(),
+            external,
         };
-        let (used_parallel_wave, staged_slots) = self.try_execute_parallel_track_wave(
-            &parallel_ctx,
-            &mut pages,
-            observer.as_deref(),
-            wave,
-        )?;
-
         let inline_ctx = InlineTrackContext {
             revision: &revision,
             chunk_timing,
@@ -98,47 +91,60 @@ impl SessionPlayback {
             table,
         };
         let mut release_cursor = 0;
-        let mut wave_err: Option<SessionPlaybackError> = None;
-        for (index, _) in tracks.iter().enumerate() {
-            if used_parallel_wave && let Some(slot) = staged_slots[index] {
-                self.finish_parallel_track_slot(
-                    index,
-                    slot,
-                    &revision,
-                    arrangement_frame,
-                    frame_offset,
-                    output,
-                    capture,
-                    wave,
-                    &mut release_cursor,
-                    &mut wave_err,
-                );
-                continue;
-            }
-            if wave_err.is_some() {
-                continue;
-            }
-            let work_start = self.render_work.track(index);
-            let inline_res = self.render_inline_track_chunk(
-                &inline_ctx,
-                index,
-                output,
+        let mut sub_start = 0;
+        while sub_start < tracks.len() {
+            let sub_end = (sub_start + crate::wave_executor::MAX_WAVE_TASKS).min(tracks.len());
+            let (used_parallel_wave, staged_slots) = self.try_execute_parallel_track_wave(
+                sub_start..sub_end,
+                &parallel_ctx,
                 &mut pages,
-                observer,
-                capture,
-                external,
-                &mut release_cursor,
-            );
-            self.render_work.finish(work_start);
-            if let Err(err) = inline_res {
-                wave_err = Some(err);
+                observer.as_deref(),
+                wave,
+            )?;
+
+            let mut wave_err: Option<SessionPlaybackError> = None;
+            for (local, index) in (sub_start..sub_end).enumerate() {
+                if used_parallel_wave && let Some(slot) = staged_slots[local] {
+                    self.finish_parallel_track_slot(
+                        index,
+                        slot,
+                        &revision,
+                        arrangement_frame,
+                        frame_offset,
+                        output,
+                        capture,
+                        wave,
+                        &mut release_cursor,
+                        &mut wave_err,
+                    );
+                    continue;
+                }
+                if wave_err.is_some() {
+                    continue;
+                }
+                let work_start = self.render_work.track(index);
+                let inline_res = self.render_inline_track_chunk(
+                    &inline_ctx,
+                    index,
+                    output,
+                    &mut pages,
+                    observer,
+                    capture,
+                    external,
+                    &mut release_cursor,
+                );
+                self.render_work.finish(work_start);
+                if let Err(err) = inline_res {
+                    wave_err = Some(err);
+                }
             }
-        }
-        if used_parallel_wave && let Some(exec) = wave.as_deref_mut() {
-            exec.finish_wave();
-        }
-        if let Some(err) = wave_err {
-            return Err(err);
+            if used_parallel_wave && let Some(exec) = wave.as_deref_mut() {
+                exec.finish_wave();
+            }
+            if let Some(err) = wave_err {
+                return Err(err);
+            }
+            sub_start = sub_end;
         }
         self.render_detached_tails(
             performance_frame,

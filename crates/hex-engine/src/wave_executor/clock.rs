@@ -4,8 +4,149 @@ use super::{
     WAVE_CLOCK_HIGH_DELAY_WINDOWS, WAVE_CLOCK_HISTORY_FRAMES, WAVE_MAX_FRAMES, WaveUniformClock,
 };
 use crate::compensation::TransportStamp;
-use hex_lattice::NativeInstrumentClock;
+use crate::scalar_automation::{MAX_SCALAR_AUTOMATION_BINDINGS, PreparedBinding};
+use hex_lattice::{
+    ExternalParameterAutomation, NativeExternalAutomation, NativeExternalAutomationSet,
+    NativeInstrumentClock, NormalizedAutomationValue, ProcessorInstanceIdentity,
+};
+use hex_lattice_contract::DeviceAutomationTarget;
 use std::num::NonZeroU64;
+
+#[derive(Clone, Debug)]
+struct WaveExternalGroup {
+    identity: Option<ProcessorInstanceIdentity>,
+    frame_offset: usize,
+    frames: usize,
+    target_len: usize,
+    targets: [DeviceAutomationTarget; MAX_SCALAR_AUTOMATION_BINDINGS],
+    /// `f32::NAN` encodes `None` (uncovered frame); finite `0.0..=1.0` encodes `Some`.
+    values: [[f32; WAVE_MAX_FRAMES]; MAX_SCALAR_AUTOMATION_BINDINGS],
+}
+
+impl Default for WaveExternalGroup {
+    fn default() -> Self {
+        Self {
+            identity: None,
+            frame_offset: 0,
+            frames: 0,
+            target_len: 0,
+            targets: [DeviceAutomationTarget::HostInputGain; MAX_SCALAR_AUTOMATION_BINDINGS],
+            values: [[f32::NAN; WAVE_MAX_FRAMES]; MAX_SCALAR_AUTOMATION_BINDINGS],
+        }
+    }
+}
+
+impl ExternalParameterAutomation for WaveExternalGroup {
+    fn frames(&self) -> usize {
+        self.frames
+    }
+
+    fn targets(&self) -> &[DeviceAutomationTarget] {
+        &self.targets[..self.target_len]
+    }
+
+    fn value_at(
+        &self,
+        target: DeviceAutomationTarget,
+        offset: usize,
+    ) -> Option<NormalizedAutomationValue> {
+        if offset >= self.frames {
+            return None;
+        }
+        let index = self.targets[..self.target_len]
+            .binary_search(&target)
+            .ok()?;
+        let raw = self.values[index][offset];
+        if raw.is_nan() {
+            None
+        } else {
+            NormalizedAutomationValue::new(raw).ok()
+        }
+    }
+}
+
+/// Preallocated, zero-allocation snapshot of active recorded scalar automation
+/// groups copied once per wave into [`WaveClockWindow`] so automated tracks and
+/// return buses execute in parallel across worker threads.
+#[derive(Clone, Debug)]
+pub(super) struct WaveExternalAutomation {
+    group_len: usize,
+    groups: [WaveExternalGroup; MAX_SCALAR_AUTOMATION_BINDINGS],
+}
+
+impl Default for WaveExternalAutomation {
+    fn default() -> Self {
+        Self {
+            group_len: 0,
+            groups: std::array::from_fn(|_| WaveExternalGroup::default()),
+        }
+    }
+}
+
+impl WaveExternalAutomation {
+    #[inline]
+    fn clear(&mut self) {
+        self.group_len = 0;
+    }
+
+    #[inline]
+    fn is_active(&self) -> bool {
+        self.group_len > 0
+    }
+
+    fn fill(
+        &mut self,
+        bindings: &[PreparedBinding],
+        external: &dyn NativeExternalAutomationSet,
+        max_frames: usize,
+    ) {
+        self.group_len = 0;
+        let clamped = max_frames.min(WAVE_MAX_FRAMES);
+        for slice in bindings.chunk_by(|a, b| a.input.identity() == b.input.identity()) {
+            if self.group_len >= MAX_SCALAR_AUTOMATION_BINDINGS {
+                break;
+            }
+            let identity = slice[0].input.identity();
+            let Some(window) = external.window(identity) else {
+                continue;
+            };
+            let targets = window.values.targets();
+            if targets.is_empty() || targets.len() > MAX_SCALAR_AUTOMATION_BINDINGS {
+                continue;
+            }
+            let frames = window.values.frames().min(clamped);
+            let group = &mut self.groups[self.group_len];
+            group.identity = Some(window.identity);
+            group.frame_offset = window.frame_offset;
+            group.frames = frames;
+            group.target_len = targets.len();
+            group.targets[..targets.len()].copy_from_slice(targets);
+            for (t_idx, &target) in targets.iter().enumerate() {
+                let lane = &mut group.values[t_idx][..frames];
+                for (offset, dst) in lane.iter_mut().enumerate() {
+                    *dst = window
+                        .values
+                        .value_at(target, offset)
+                        .map_or(f32::NAN, NormalizedAutomationValue::get);
+                }
+            }
+            self.group_len += 1;
+        }
+    }
+}
+
+impl NativeExternalAutomationSet for WaveExternalAutomation {
+    fn window(&self, identity: ProcessorInstanceIdentity) -> Option<NativeExternalAutomation<'_>> {
+        let group = self.groups[..self.group_len]
+            .iter()
+            .find(|group| group.identity == Some(identity))?;
+        Some(NativeExternalAutomation {
+            identity,
+            frame_offset: group.frame_offset,
+            values: group,
+        })
+    }
+}
 
 /// Compact per-frame clock sample copied once per wave into a shared read-only
 /// `WaveClockWindow`. Preserves exact `OriginWindow` and `ArrangementEffectClock`
@@ -78,6 +219,7 @@ pub struct WaveClockWindow {
     pub history: [WaveStamp; WAVE_CLOCK_HISTORY_FRAMES],
     pub incoming: [WaveStamp; WAVE_MAX_FRAMES],
     pub(super) high_delays: Box<[WaveDelayWindow]>,
+    pub(super) external: Box<WaveExternalAutomation>,
 }
 
 impl Default for WaveClockWindow {
@@ -95,6 +237,7 @@ impl Default for WaveClockWindow {
             history: [WaveStamp::default(); WAVE_CLOCK_HISTORY_FRAMES],
             incoming: [WaveStamp::default(); WAVE_MAX_FRAMES],
             high_delays,
+            external: Box::new(WaveExternalAutomation::default()),
         }
     }
 }
@@ -132,6 +275,7 @@ impl WaveClockWindow {
         base_max_delay: usize,
         high_delays: &mut [u32],
     ) {
+        self.external.clear();
         let incoming_len = stamps.len().min(WAVE_MAX_FRAMES);
         self.incoming_len = incoming_len;
         if let crate::compensation::IncomingStamps::Uniform(inc_run) = stamps {
@@ -200,6 +344,7 @@ impl WaveClockWindow {
         incoming: Option<crate::compensation::UniformStampRun>,
         history: crate::compensation::UniformStampRun,
     ) {
+        self.external.clear();
         self.history_len = 0;
         self.high_delay_len = 0;
         self.uniform_history = Some(history);
@@ -219,6 +364,7 @@ impl WaveClockWindow {
     /// Populate from any `NativeInstrumentClock` (such as `ArrangementEffectClock`)
     /// for `frames` samples with zero history lookback.
     pub(crate) fn fill_from_clock(&mut self, clock: &dyn NativeInstrumentClock, frames: usize) {
+        self.external.clear();
         self.uniform_incoming = None;
         self.uniform_history = None;
         self.history_len = 0;
@@ -265,12 +411,31 @@ impl WaveClockWindow {
         }
     }
 
+    /// Copy active recorded scalar automation values for this wave into the
+    /// preallocated snapshot so automated tracks and returns execute in parallel.
+    pub(crate) fn fill_external_automation(
+        &mut self,
+        bindings: &[PreparedBinding],
+        external: &dyn NativeExternalAutomationSet,
+        frames: usize,
+    ) {
+        self.external.fill(bindings, external, frames);
+    }
+
+    #[inline]
+    pub(super) fn external_automation(&self) -> Option<&dyn NativeExternalAutomationSet> {
+        self.external
+            .is_active()
+            .then_some(self.external.as_ref() as &dyn NativeExternalAutomationSet)
+    }
+
     /// Extract a compact `Copy` uniform-tempo snapshot when this window uses
-    /// the pure uniform fast path (`history_len == 0 && high_delay_len == 0`).
+    /// the pure uniform fast path (`history_len == 0 && high_delay_len == 0`
+    /// and no external scalar automation snapshot is attached).
     #[inline]
     pub fn uniform_clock(&self) -> Option<WaveUniformClock> {
         let uniform_incoming = self.uniform_incoming?;
-        if self.history_len != 0 || self.high_delay_len != 0 {
+        if self.history_len != 0 || self.high_delay_len != 0 || self.external.is_active() {
             return None;
         }
         Some(WaveUniformClock {

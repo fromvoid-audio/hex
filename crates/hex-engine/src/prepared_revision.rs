@@ -21,6 +21,7 @@ mod incremental;
 mod powered_off;
 mod prepare;
 mod queries;
+pub(crate) mod wave_precompute;
 use hex_project::{
     AssetId, Device, DeviceId, MAX_CLIPS, MAX_DEVICES_PER_TRACK, MAX_TRACKS, MidiSourceIdentity,
     Project, TrackId,
@@ -165,6 +166,16 @@ pub struct PreparedRevision {
     native_parameter_input: Option<crate::device_automation::NativeParameterInputTarget>,
     pub(crate) scalar_automation: Option<Box<[crate::scalar_automation::PreparedBinding]>>,
     pub(crate) foreign_automation: crate::foreign_automation::Programs,
+    pub(crate) wave_precompute: wave_precompute::WaveParallelPrecompute,
+}
+
+impl PreparedRevision {
+    pub(crate) fn refresh_wave_precompute(&mut self) {
+        self.wave_precompute = wave_precompute::WaveParallelPrecompute::compute(
+            self.arrangement(),
+            self.scalar_automation.as_deref(),
+        );
+    }
 }
 
 impl std::fmt::Debug for PreparedRevision {
@@ -186,6 +197,7 @@ impl PreparedRevision {
         let mut arrangement = self.arrangement().as_ref().clone();
         arrangement.source_effects = recipes;
         self.arrangement = crate::owned_shared::OwnedShared::new_owned(arrangement);
+        self.refresh_wave_precompute();
     }
 
     #[cfg(test)]
@@ -215,6 +227,7 @@ impl PreparedRevision {
             row.source_mix = crate::PreparedTrackMix::identity();
         }
         self.arrangement = crate::owned_shared::OwnedShared::new_owned(arrangement);
+        self.refresh_wave_precompute();
         Ok(())
     }
     #[cfg(test)]
@@ -226,6 +239,7 @@ impl PreparedRevision {
             track.source_mix = crate::PreparedTrackMix::identity();
         }
         self.arrangement = crate::owned_shared::OwnedShared::new_owned(arrangement);
+        self.refresh_wave_precompute();
     }
 }
 
