@@ -150,6 +150,16 @@ fn relative_resolve_maps_siblings_under_a_moved_root() {
     let renamed = files.wav("renamed/kick-v2.wav", 48_000, 10);
     files.wav("renamed/snare.wav", 48_000, 20);
     assert!(resolve_relative(&missing, &already, &missing[0], &renamed, || false).is_empty());
+
+    // The old folder can return while the panel still shows the original report.
+    let restored = files.wav("old-library/drums/kick.wav", 48_000, 10);
+    let sibling = files.wav("old-library/drums/snare.wav", 48_000, 20);
+    files.wav("old-library/keys/pad.wav", 48_000, 30);
+    assert_eq!(
+        resolve_relative(&missing, &BTreeMap::new(), &missing[0], &restored, || false),
+        [(missing[1].asset, sibling)],
+        "locating the restored WAV must recheck its own folder"
+    );
 }
 
 #[test]
