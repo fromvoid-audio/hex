@@ -500,11 +500,29 @@ impl SampleCatalog {
         if old == new || !old.is_absolute() || !new.is_absolute() {
             return;
         }
+        self.relocate_paths(|path| remap_under_root(path, old, new));
+    }
+
+    /// Relocate exactly one file after a name-preserving filesystem move. Missing samples
+    /// with a shared path prefix retain their original tags and collections.
+    pub fn relocate_file(&mut self, source: &Path, destination: &Path) {
+        if source == destination
+            || !source.is_absolute()
+            || source.file_name().is_none()
+            || source.file_name() != destination.file_name()
+            || validate_sample_path(destination).is_err()
+        {
+            return;
+        }
+        self.relocate_paths(|path| (path == source).then(|| destination.to_owned()));
+    }
+
+    fn relocate_paths(&mut self, remap: impl Fn(&Path) -> Option<PathBuf>) {
         let mut moved = false;
         // A destination can also be another entry's original path.
         let mut moved_records = Vec::new();
         for entry in &mut self.entries {
-            let Some(path) = remap_under_root(&entry.path, old, new) else {
+            let Some(path) = remap(&entry.path) else {
                 continue;
             };
             if let Some(record) = self.records.remove(&entry.path) {
@@ -521,7 +539,7 @@ impl SampleCatalog {
             if tags.is_empty() {
                 return false;
             }
-            let Some(next) = remap_under_root(path, old, new) else {
+            let Some(next) = remap(path) else {
                 return true;
             };
             moved_tags.push((next, std::mem::take(tags)));
@@ -539,7 +557,7 @@ impl SampleCatalog {
         for members in self.collections.values_mut() {
             let remapped: BTreeSet<PathBuf> = members
                 .iter()
-                .map(|path| remap_under_root(path, old, new).unwrap_or_else(|| path.clone()))
+                .map(|path| remap(path).unwrap_or_else(|| path.clone()))
                 .collect();
             *members = remapped;
         }

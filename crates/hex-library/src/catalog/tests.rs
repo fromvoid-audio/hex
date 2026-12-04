@@ -714,6 +714,45 @@ fn relocating_to_a_tagged_sample_keeps_its_tags_and_fills_only_free_slots() {
 }
 
 #[test]
+fn relocating_one_file_preserves_offline_descendants_and_merges_destination_metadata() {
+    let fixture = Fixture::new();
+    let source = fixture.0.join("Kick_02.WAV");
+    let destination = fixture.0.join("kits/Kick_02.WAV");
+    let offline = source.join("old.wav");
+    write(&source, &minimal_wav(44_100, 1, 16, 10));
+    let mut catalog = scan_samples(std::slice::from_ref(&fixture.0)).catalog;
+    let record = *catalog.record(&source).unwrap();
+    for (path, tag) in [
+        (&source, "kick"),
+        (&destination, "kit"),
+        (&offline, "archived"),
+    ] {
+        catalog.add_tag(path, tag).unwrap();
+        catalog.add_to_collection("favorites", path).unwrap();
+    }
+
+    catalog.relocate_file(&source, &destination);
+    assert_eq!(catalog.record(&destination), Some(&record));
+    assert!(catalog.record(&source).is_none());
+    assert_eq!(catalog.filtered("kits", None)[0].name, "Kick_02.WAV");
+    assert_eq!(
+        catalog.tags_for(&destination).unwrap(),
+        &BTreeSet::from(["kick".into(), "kit".into()])
+    );
+    assert_eq!(
+        catalog.tags_for(&offline).unwrap(),
+        &BTreeSet::from(["archived".into()])
+    );
+    assert_eq!(
+        catalog.collection_members("favorites").unwrap(),
+        &BTreeSet::from([destination, offline])
+    );
+    let database = fixture.0.join("moved.db");
+    catalog.save(&database).unwrap();
+    assert_eq!(SampleCatalog::load(&database).unwrap(), catalog);
+}
+
+#[test]
 fn relocating_into_a_nested_path_preserves_both_original_sample_records() {
     let fixture = Fixture::new();
     let old = fixture.0.join("samples");
