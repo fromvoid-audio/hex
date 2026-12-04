@@ -385,10 +385,10 @@ fn decode_preview_source(
     output_rate: u32,
     cancel: &AtomicBool,
 ) -> Result<(Audio, Option<SourceFileIdentity>), PreviewFailure> {
-    // A failed fixed-frame probe takes the more restrictive resident path.
+    // This probe reads only the header. A failed probe takes the resident path.
     let probe = hex_media::WavFrameReader::open(
         path,
-        hex_media::WavReaderLimits::new(u64::MAX, u64::MAX, 32, 4096),
+        hex_media::WavReaderLimits::new(u64::MAX, u64::MAX, 32, 0),
     )
     .ok();
     decode_probed_source(path, probe, output_rate, cancel)
