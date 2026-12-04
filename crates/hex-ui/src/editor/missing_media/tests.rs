@@ -107,7 +107,7 @@ fn search_resolves_unique_lists_choices_and_flags_mismatch_without_overwriting_f
         stopped: Some(SearchStop::Cancelled),
         ..SearchOutcome::default()
     };
-    assert_eq!(apply_search(&mut rows, &outcome), 0);
+    assert_eq!(apply_search(&mut rows, &outcome, true), 0);
     assert_eq!(
         rows[0].resolution,
         Resolution::Choices(vec!["/one.wav".into()])
@@ -129,7 +129,7 @@ fn search_resolves_unique_lists_choices_and_flags_mismatch_without_overwriting_f
         "searched 9 entries · found 0 · cancelled"
     );
     outcome.stopped = None;
-    assert_eq!(apply_search(&mut rows, &outcome), 1);
+    assert_eq!(apply_search(&mut rows, &outcome, true), 1);
     assert_eq!(
         rows[0].resolution,
         Resolution::Found("/one.wav".into(), CandidateFit::Matches)
@@ -140,7 +140,7 @@ fn search_resolves_unique_lists_choices_and_flags_mismatch_without_overwriting_f
 fn capped_catalog_candidate_stays_available_for_explicit_selection() {
     let ids = assets(1);
     let mut rows = rows(&ids);
-    let offer = CatalogOffer {
+    let mut offer = CatalogOffer {
         outcome: SearchOutcome {
             candidates: BTreeMap::from([(
                 ids[0],
@@ -152,10 +152,24 @@ fn capped_catalog_candidate_stays_available_for_explicit_selection() {
         partial: false,
     };
     assert_eq!(offer.counts(&rows), (0, 1));
-    assert_eq!(apply_search(&mut rows, &offer.outcome), 0);
+    assert_eq!(apply_search(&mut rows, &offer.outcome, !offer.partial), 0);
     assert_eq!(
         rows[0].resolution,
         Resolution::Choices(vec!["/a/one.wav".into()])
+    );
+    let second = PathBuf::from("/b/one.wav");
+    offer
+        .outcome
+        .candidates
+        .get_mut(&ids[0])
+        .unwrap()
+        .push((second.clone(), CandidateFit::Matches));
+    assert_eq!(offer.counts(&rows), (0, 1));
+    rows[0].resolution = Resolution::Choices(vec![second, "/a/one.wav".into()]);
+    assert_eq!(
+        offer.counts(&rows),
+        (0, 0),
+        "reordered choices were offered again"
     );
 }
 

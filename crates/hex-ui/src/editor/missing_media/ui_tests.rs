@@ -175,6 +175,13 @@ fn sample_catalog_matches_are_offered_then_relinked_all_at_once(cx: &mut TestApp
         std::fs::create_dir(&earlier).unwrap();
         wav(&earlier.join("σkick.wav"), 64);
     }
+    // The last saved catalog knows only one of the two equivalent snares.
+    let cached_root = root.join("samples/b");
+    let cached_snare = cached_root.join("snare.wav");
+    hex_library::catalog::scan_samples(&[cached_root])
+        .catalog
+        .save(&root.join("config/browser.samples-v1.db"))
+        .unwrap();
     let gate = environment.gate_next_catalog_save();
     let handle = *cx.add_window(|_, _| gpui::Empty);
     let editor = cx
@@ -228,7 +235,14 @@ fn sample_catalog_matches_are_offered_then_relinked_all_at_once(cx: &mut TestApp
         let panel = view.settings.missing_media.as_ref().unwrap();
         let offer = panel.catalog.as_ref().unwrap();
         assert!(offer.partial);
-        assert_eq!(offer.counts(&panel.rows), (0, 0));
+        assert_eq!(
+            offer.counts(&panel.rows),
+            (0, 1),
+            "partial match offered as unique"
+        );
+    });
+    editor.update(&mut visual, |view, cx| {
+        view.missing_media_relink_catalog(cx)
     });
     gate.release();
     visual.run_until_parked();
@@ -240,13 +254,13 @@ fn sample_catalog_matches_are_offered_then_relinked_all_at_once(cx: &mut TestApp
             "settled scan left a partial relink offer"
         );
         assert_eq!(panel.rows.len(), 3);
-        // Offered, not applied.
-        assert!(
-            panel
-                .rows
-                .iter()
-                .all(|row| row.resolution == Resolution::Missing)
-        );
+        for row in &panel.rows {
+            if row.media.file_name() == "snare.wav" {
+                assert!(matches!(&row.resolution, Resolution::Choices(paths) if paths.as_slice() == std::slice::from_ref(&cached_snare)));
+            } else {
+                assert_eq!(row.resolution, Resolution::Missing);
+            }
+        }
         assert_eq!(panel.catalog.as_ref().unwrap().counts(&panel.rows), (1, 1));
     });
     assert!(visual.debug_bounds("missing-media-overlay").is_some());
