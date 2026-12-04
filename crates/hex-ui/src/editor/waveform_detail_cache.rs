@@ -324,6 +324,24 @@ pub(in crate::editor) fn needs_detail_window(
 }
 
 impl EditorView {
+    /// Raw audio clip spans on projected Arrangement rows that intersect the viewport.
+    pub(super) fn arrangement_detail_clip_spans<'a>(
+        &'a self,
+        project: &'a hex_project::Project,
+        viewport: std::ops::Range<u64>,
+    ) -> impl Iterator<Item = (&'a hex_project::Clip, std::ops::Range<u64>)> {
+        self.arrangement_track_indices()
+            .iter()
+            .filter_map(|&index| project.tracks().get(index))
+            .flat_map(|track| track.clips())
+            .filter(|clip| clip.audio_edit().is_none())
+            .filter_map(move |clip| {
+                let end = clip.start().checked_add(clip.duration())?;
+                let span = clip.start().max(viewport.start)..end.min(viewport.end);
+                (!span.is_empty()).then_some((clip, span))
+            })
+    }
+
     /// Schedule bounded background PCM detail reads for zoomed file-backed clips
     /// visible in the Arrangement or Clip Source View.
     pub(in crate::editor) fn sync_waveform_detail_windows(
@@ -379,50 +397,39 @@ impl EditorView {
                     .map(|b| b.width)
                     .filter(|w| *w > 0.0)
                     .unwrap_or(1200.0);
-                for track in state.project.tracks() {
-                    for clip in track.clips() {
-                        if clip.audio_edit().is_some() {
-                            continue;
-                        }
-                        let Some(clip_end) = clip.start().checked_add(clip.duration()) else {
-                            continue;
-                        };
-                        let vis_start = clip.start().max(viewport.start);
-                        let vis_end = clip_end.min(viewport_end);
-                        if vis_start >= vis_end {
-                            continue;
-                        }
-                        let Some(waveform) = state.waveforms.get(&clip.asset()) else {
-                            continue;
-                        };
-                        let Some(AudioSourceBinding::VerifiedFile(file)) =
-                            canonical_sources.sources().get(&clip.asset())
-                        else {
-                            continue;
-                        };
-                        let Some((src_start, src_end)) = waveform_source::visible_clip_source_span(
-                            clip,
-                            clip.start(),
-                            vis_start..vis_end,
-                            waveform.source_frames(),
-                        ) else {
-                            continue;
-                        };
-                        if needs_detail_window(
-                            waveform,
+                for (clip, span) in
+                    self.arrangement_detail_clip_spans(&state.project, viewport.start..viewport_end)
+                {
+                    let Some(waveform) = state.waveforms.get(&clip.asset()) else {
+                        continue;
+                    };
+                    let Some(AudioSourceBinding::VerifiedFile(file)) =
+                        canonical_sources.sources().get(&clip.asset())
+                    else {
+                        continue;
+                    };
+                    let Some((src_start, src_end)) = waveform_source::visible_clip_source_span(
+                        clip,
+                        clip.start(),
+                        span,
+                        waveform.source_frames(),
+                    ) else {
+                        continue;
+                    };
+                    if needs_detail_window(
+                        waveform,
+                        src_start,
+                        src_end,
+                        viewport.length,
+                        lane_width,
+                        scale,
+                    ) {
+                        desired.push((
+                            file.waveform_detail_identity(),
                             src_start,
                             src_end,
-                            viewport.length,
-                            lane_width,
-                            scale,
-                        ) {
-                            desired.push((
-                                file.waveform_detail_identity(),
-                                src_start,
-                                src_end,
-                                file.clone(),
-                            ));
-                        }
+                            file.clone(),
+                        ));
                     }
                 }
             }
