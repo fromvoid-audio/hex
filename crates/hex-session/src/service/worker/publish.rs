@@ -873,6 +873,7 @@ impl WorkerLoop {
         {
             plugin_effect_complete.push(pending.finish(events.sampler_edit_audio(), false));
         }
+        let mut stopped_playback_restore_cancelled = false;
         if pending_stopped_restore.is_some_and(|captured| {
             captured
                 != hex_engine::AudioSourceContext {
@@ -887,6 +888,7 @@ impl WorkerLoop {
                 sink.cancel_stopped_playback_restore();
             }
             stopped_playback_restore_complete = true;
+            stopped_playback_restore_cancelled = true;
         }
         if !plugin_recording.pending() {
             // Recorded SDK input retains its original writer until the actual
@@ -1020,6 +1022,7 @@ impl WorkerLoop {
             open_complete,
             project_replaced,
             stopped_playback_restore_complete,
+            stopped_playback_restore_cancelled,
             created,
             duplicate_complete,
             restore_complete,

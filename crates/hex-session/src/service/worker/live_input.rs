@@ -189,9 +189,15 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
         Request::TuningGesture(gesture) => {
             ctx.outcome.tuning_gesture_request = true;
             ctx.outcome.gesture_protocol_ack = true;
-            let outcome = if ctx.worker.device_gesture.snapshot().is_some()
-                && matches!(gesture, TuningGestureRequest::Begin { .. })
+            let outcome = if matches!(gesture, TuningGestureRequest::Begin { .. })
+                && (ctx.worker.device_gesture.snapshot().is_some()
+                    || ctx.worker.pending_stopped_restore.is_some())
             {
+                let reason = if ctx.worker.pending_stopped_restore.is_some() {
+                    "restoring stopped playback"
+                } else {
+                    "device gesture is active"
+                };
                 crate::tuning_gesture::TuningGestureOutcome {
                     ack: TuningGestureAck {
                         preview_retained: false,
@@ -199,7 +205,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                         phase: gesture.phase(),
                         sequence: gesture.sequence(),
                         accepted: false,
-                        reason: Some("device gesture is active".into()),
+                        reason: Some(reason.into()),
                     },
                     playback: None,
                     preview_project: None,
@@ -334,6 +340,9 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
             if ctx.worker.device_gesture.snapshot().is_some() {
                 ctx.outcome.error =
                     Some("finish the device gesture before restoring stopped playback".into());
+            } else if ctx.worker.tuning_gesture.snapshot().is_some() {
+                ctx.outcome.error =
+                    Some("finish the tuning gesture before restoring stopped playback".into());
             } else if ctx.worker.events.resident_publication_enabled()
                 && ctx.worker.session.audio_mode() == DocumentAudioMode::Resident
             {

@@ -1474,3 +1474,69 @@ fn vst3_pause_proactive_reset_attempts_once_and_does_not_spin_on_failure(cx: &mu
     });
     fixture.finish(cx);
 }
+
+#[gpui::test]
+fn device_and_tuning_gesture_begins_wait_for_stopped_vst3_restore_without_breaking_playback(
+    cx: &mut TestAppContext,
+) {
+    use super::super::audio_admission::StoppedPlaybackRestore;
+    let fixture = open_applied_source(
+        cx,
+        vec![hex_project::Command::AddTrack {
+            name: "track".into(),
+        }],
+    );
+    let editor = fixture.editor.clone();
+    editor.update(cx, |view, _| {
+        attach_vst3_device_to_view_state(view);
+        let track = view.state.as_ref().unwrap().project.tracks()[0].id();
+        view.audio_pub.stopped_playback_restore = Some(StoppedPlaybackRestore::Preparing);
+        assert!(view.holds_stopped_vst3_requests());
+
+        let pending_before = view.worker_requests_pending;
+        view.begin_device_gesture(
+            hex_session::device_gesture::GestureTarget::TrackGain { track },
+            hex_lattice_contract::ParameterValue::Float(0.0),
+        )
+        .unwrap();
+        view.change_device_gesture(hex_lattice_contract::ParameterValue::Float(-3.0))
+            .unwrap();
+        // Local preview tracks immediately while Begin waits for the stopped
+        // VST3 restore instead of cancelling it mid-flight on the worker.
+        assert_eq!(view.worker_requests_pending, pending_before);
+        assert_eq!(
+            view.device_panel.gesture.snapshot().map(|s| s.value),
+            Some(hex_lattice_contract::ParameterValue::Float(-3.0))
+        );
+
+        // Pressing Space during the restore defers Play cleanly.
+        view.toggle_play();
+        assert!(view.audio_pub.deferred_play.is_some());
+
+        // Once the restore settles, both the held gesture Begin and deferred
+        // playback proceed cleanly.
+        view.audio_pub.stopped_playback_restore = None;
+        assert!(view.pump_device_gesture());
+        assert_eq!(view.worker_requests_pending, pending_before + 1);
+        assert!(view.tick_deferred_play());
+        assert!(view.audio_pub.deferred_play.is_none());
+        assert!(view.desired_playing(false));
+
+        // Tuning gesture Begin is likewise held while stopped VST3 restore runs.
+        view.audio_pub.stopped_playback_restore = Some(StoppedPlaybackRestore::Preparing);
+        let tuning = view.state.as_ref().unwrap().project.tuning();
+        view.settings
+            .tuning
+            .client
+            .begin(view.project_generation, tuning)
+            .unwrap();
+        let pending_before_tuning = view.worker_requests_pending;
+        assert!(!view.pump_tuning_gesture());
+        assert_eq!(view.worker_requests_pending, pending_before_tuning);
+
+        view.audio_pub.stopped_playback_restore = None;
+        assert!(view.pump_tuning_gesture());
+        assert_eq!(view.worker_requests_pending, pending_before_tuning + 1);
+    });
+    fixture.finish(cx);
+}

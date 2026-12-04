@@ -557,6 +557,15 @@ impl EditorView {
         let Some(request) = self.settings.tuning.client.next_request() else {
             return false;
         };
+        if self.holds_stopped_vst3_requests()
+            && matches!(
+                request,
+                hex_session::tuning_gesture::TuningGestureRequest::Begin { .. }
+            )
+        {
+            self.wake_poll();
+            return false;
+        }
         match self.service.submit(Request::TuningGesture(request)) {
             Ok(()) => {
                 self.settings.tuning.client.mark_submitted();

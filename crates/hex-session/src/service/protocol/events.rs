@@ -95,6 +95,11 @@ pub struct Event {
     /// Completion of explicit Stop recovery, including refusal. A returned graph
     /// must install with fresh histories; this never replaces the project.
     pub stopped_playback_restore_complete: bool,
+    /// True when the worker cancelled a pending stopped-playback restore
+    /// without submitting a resident restore graph (for example because the
+    /// project context changed). UI consumers must retire any pending stopped
+    /// restore gate because no `stopped_restore` audio publication will follow.
+    pub stopped_playback_restore_cancelled: bool,
     pub created: Option<Created>,
     pub duplicate_complete: bool,
     /// Generation echoed for each processed restore request, including errors.

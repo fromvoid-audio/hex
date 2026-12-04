@@ -20,15 +20,23 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
             ctx.outcome.gesture_request = true;
             ctx.outcome.gesture_protocol_ack = true;
             let mut deferred = false;
-            let outcome = if ctx.worker.tuning_gesture.snapshot().is_some()
-                && matches!(
-                    gesture,
-                    GestureRequest::Begin { .. }
-                        | GestureRequest::BeginTrackGains { .. }
-                        | GestureRequest::BeginPlugin { .. }
-                        | GestureRequest::BeginSnapshot { .. }
-                        | GestureRequest::BeginEqCreation { .. }
-                ) {
+            let is_begin = matches!(
+                gesture,
+                GestureRequest::Begin { .. }
+                    | GestureRequest::BeginTrackGains { .. }
+                    | GestureRequest::BeginPlugin { .. }
+                    | GestureRequest::BeginSnapshot { .. }
+                    | GestureRequest::BeginEqCreation { .. }
+            );
+            let outcome = if is_begin
+                && (ctx.worker.tuning_gesture.snapshot().is_some()
+                    || ctx.worker.pending_stopped_restore.is_some())
+            {
+                let reason = if ctx.worker.pending_stopped_restore.is_some() {
+                    "restoring stopped playback"
+                } else {
+                    "project tuning gesture is active"
+                };
                 crate::device_gesture::GestureOutcome {
                     ack: GestureAck {
                         preview_retained: false,
@@ -37,7 +45,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                         phase: gesture.phase(),
                         sequence: gesture.sequence(),
                         accepted: false,
-                        reason: Some("project tuning gesture is active".into()),
+                        reason: Some(reason.into()),
                     },
                     playback: None,
                     preview_project: None,
