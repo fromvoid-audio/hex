@@ -63,18 +63,30 @@ fn run_slot(task: &mut WaveTaskSlot, clock: &WaveClockSpec, sample_timing: bool)
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(super) fn worker_loop(
-    shared: Arc<WorkerShared>,
-    worker_index: usize,
-    parked: Arc<AtomicBool>,
-    wakeup: Arc<WorkerWakeup>,
-    worker_exited: Arc<AtomicBool>,
-    mut rx: Consumer<WorkerRequest>,
-    mut tx: Producer<WorkerReply>,
-    mut done_tx: Producer<(usize, Box<WaveTaskSlot>, u32)>,
-    sample_rate: u32,
-) {
+pub(super) struct WorkerLoopArgs {
+    pub(super) shared: Arc<WorkerShared>,
+    pub(super) worker_index: usize,
+    pub(super) parked: Arc<AtomicBool>,
+    pub(super) wakeup: Arc<WorkerWakeup>,
+    pub(super) worker_exited: Arc<AtomicBool>,
+    pub(super) rx: Consumer<WorkerRequest>,
+    pub(super) tx: Producer<WorkerReply>,
+    pub(super) done_tx: Producer<(usize, Box<WaveTaskSlot>, u32)>,
+    pub(super) sample_rate: u32,
+}
+
+pub(super) fn worker_loop(args: WorkerLoopArgs) {
+    let WorkerLoopArgs {
+        shared,
+        worker_index,
+        parked,
+        wakeup,
+        worker_exited,
+        mut rx,
+        mut tx,
+        mut done_tx,
+        sample_rate,
+    } = args;
     let mut exit_guard = ExitFlagGuard {
         pool_flag: &shared.worker_exited,
         worker_flag: &worker_exited,

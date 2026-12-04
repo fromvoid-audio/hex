@@ -29,13 +29,13 @@ pub enum PublishErrorKind {
 pub struct PublishError {
     pub kind: PublishErrorKind,
     pub reason: &'static str,
-    pub playback: Playback,
+    pub playback: Box<Playback>,
 }
 
 /// A failed full control-union admission retains the same unpublished graph, independently of
 /// a queue/resource refusal. Neither outcome changes canonical history or acknowledges playback.
 pub enum AdmittedPublishError<E> {
-    Admission { reason: E, playback: Playback },
+    Admission { reason: E, playback: Box<Playback> },
     Publication(PublishError),
 }
 

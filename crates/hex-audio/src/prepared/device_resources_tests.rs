@@ -564,7 +564,7 @@ fn ordinary_sampler_publication_keeps_migrated_a_and_b_obligations_through_resou
         .configure_device_resource_publication_on_control(limits())
         .unwrap();
     let a_revision = control
-        .publish_with_policy_and_context_generation(a_graph, PublicationPolicy::InheritRuntime, 7)
+        .publish_with_policy_and_context_generation(*a_graph, PublicationPolicy::InheritRuntime, 7)
         .unwrap();
     // Queue pressure returns the exact candidate without issuing an untracked lease.
     let pending = compile(&editor, &sources);
@@ -727,6 +727,7 @@ fn ordinary_sampler_publication_keeps_migrated_a_and_b_obligations_through_resou
     );
     assert_eq!(control.status.applied_revision.load(Acquire), c_revision);
     let installed = callback
+        .custody
         .active
         .as_ref()
         .and_then(ActivePublication::legacy)

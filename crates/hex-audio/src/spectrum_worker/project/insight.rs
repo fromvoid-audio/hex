@@ -277,6 +277,16 @@ pub(super) struct MainInsightAnalyzer {
     generation: Option<u64>,
 }
 
+pub(super) struct InsightBlock<'a> {
+    pub(super) generation: u64,
+    pub(super) samples: &'a [Frame],
+    pub(super) layer_count: usize,
+    pub(super) frames: usize,
+    pub(super) layer_stride: usize,
+    pub(super) pre_main: Option<&'a [Frame]>,
+    pub(super) main_latency_frames: u32,
+}
+
 impl MainInsightAnalyzer {
     pub(super) fn new(rate: u32) -> Result<Self, SpectrumWorkerError> {
         if !(8_000..=192_000).contains(&rate) {
@@ -403,17 +413,16 @@ impl MainInsightAnalyzer {
     /// along with the optional pre-Main bus sum and Main's serial latency in frames.
     /// Returns `false` and resets state if any sample is non-finite or out of bounds.
     /// Zero allocations.
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn ingest(
-        &mut self,
-        generation: u64,
-        samples: &[Frame],
-        layer_count: usize,
-        frames: usize,
-        layer_stride: usize,
-        pre_main: Option<&[Frame]>,
-        main_latency_frames: u32,
-    ) -> bool {
+    pub(super) fn ingest(&mut self, block: InsightBlock<'_>) -> bool {
+        let InsightBlock {
+            generation,
+            samples,
+            layer_count,
+            frames,
+            layer_stride,
+            pre_main,
+            main_latency_frames,
+        } = block;
         let required = layer_count
             .checked_sub(1)
             .and_then(|last| last.checked_mul(layer_stride))
@@ -822,7 +831,15 @@ mod tests {
     }
 
     fn ingest_master(analyzer: &mut MainInsightAnalyzer, generation: u64, block: &[Frame]) -> bool {
-        analyzer.ingest(generation, block, 1, block.len(), block.len(), None, 0)
+        analyzer.ingest(InsightBlock {
+            generation,
+            samples: block,
+            layer_count: 1,
+            frames: block.len(),
+            layer_stride: block.len(),
+            pre_main: None,
+            main_latency_frames: 0,
+        })
     }
 
     #[test]
@@ -919,7 +936,15 @@ mod tests {
         packed.extend_from_slice(&track_b);
 
         let mut analyzer = MainInsightAnalyzer::new(rate).unwrap();
-        assert!(analyzer.ingest(1, &packed, 3, stride, stride, None, 0));
+        assert!(analyzer.ingest(InsightBlock {
+            generation: 1,
+            samples: &packed,
+            layer_count: 3,
+            frames: stride,
+            layer_stride: stride,
+            pre_main: None,
+            main_latency_frames: 0,
+        }));
         let snap = analyzer.snapshot();
         let last = snap.waveform_columns().last().copied().unwrap();
         assert!((last.peak_l - 0.8).abs() < 0.05);
@@ -946,7 +971,15 @@ mod tests {
 
         // Non-finite sample in a selected track layer resets cleanly.
         packed[stride] = [f32::NAN, 0.0];
-        assert!(!analyzer.ingest(1, &packed, 3, stride, stride, None, 0));
+        assert!(!analyzer.ingest(InsightBlock {
+            generation: 1,
+            samples: &packed,
+            layer_count: 3,
+            frames: stride,
+            layer_stride: stride,
+            pre_main: None,
+            main_latency_frames: 0,
+        }));
         assert!(analyzer.snapshot().waveform_columns().is_empty());
     }
 
@@ -975,15 +1008,15 @@ mod tests {
         packed.extend_from_slice(&pre_track);
 
         let mut solo = MainInsightAnalyzer::new(rate).unwrap();
-        assert!(solo.ingest(
-            1,
-            &packed,
-            2,
-            total,
-            total,
-            Some(&pre_track),
-            latency as u32
-        ));
+        assert!(solo.ingest(InsightBlock {
+            generation: 1,
+            samples: &packed,
+            layer_count: 2,
+            frames: total,
+            layer_stride: total,
+            pre_main: Some(&pre_track),
+            main_latency_frames: latency as u32,
+        }));
         let cols = solo.snapshot();
         for col in cols.waveform_columns() {
             assert_eq!(col.selected_peak_l, col.peak_l);
@@ -1020,15 +1053,15 @@ mod tests {
         mix_packed.extend_from_slice(&sel_track);
 
         let mut mix = MainInsightAnalyzer::new(rate).unwrap();
-        assert!(mix.ingest(
-            1,
-            &mix_packed,
-            2,
-            total,
-            total,
-            Some(&pre_mix),
-            latency as u32
-        ));
+        assert!(mix.ingest(InsightBlock {
+            generation: 1,
+            samples: &mix_packed,
+            layer_count: 2,
+            frames: total,
+            layer_stride: total,
+            pre_main: Some(&pre_mix),
+            main_latency_frames: latency as u32,
+        }));
         let last = mix.snapshot().waveform_columns().last().copied().unwrap();
         assert!((last.peak_l - 1.0).abs() < 0.05);
         assert!((last.selected_peak_l - 0.40).abs() < 0.05);

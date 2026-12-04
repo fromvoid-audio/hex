@@ -995,7 +995,7 @@ fn ready_candidate_group_retry_case(cross_page: bool) {
     let mut observed_output = [[0.0; 2]; 512];
     let measured = allocation_counter::measure(|| {
         data.owner_mut().unwrap().run(|c, _| {
-            let Some(ActivePublication::Eligible(active)) = c.active.as_mut() else {
+            let Some(ActivePublication::Eligible(active)) = c.custody.active.as_mut() else {
                 panic!("active")
             };
             let mut observe = |_identity, phase, offset: usize, frames: &[Frame]| {
@@ -1007,9 +1007,9 @@ fn ready_candidate_group_retry_case(cross_page: bool) {
                 observed[index][offset..offset + frames.len()].fill(true);
             };
             let outcome = active.stream_view().render_streamed(
-                &mut c.domain_pages,
+                &mut c.custody.domain_pages,
                 false,
-                c.stream_prefix,
+                c.custody.stream_prefix,
                 &mut observed_output,
                 Some(&mut observe),
             );
@@ -1079,6 +1079,7 @@ fn ready_candidate_group_retry_case(cross_page: bool) {
                 let mut ready = false;
                 data.owner_mut().unwrap().run(|c, _| {
                     let loan = c
+                        .custody
                         .domain_pages
                         .iter_mut()
                         .flatten()
@@ -1179,7 +1180,7 @@ fn ready_candidate_group_retry_case(cross_page: bool) {
     while control.status.position.load(Acquire) < 4352 {
         let measured = allocation_counter::measure(|| {
             data.owner_mut().unwrap().run(|c, _| {
-                c.test_eligible_transfer_allowance =
+                c.test_hooks.test_eligible_transfer_allowance =
                     Some(hex_engine::MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES);
                 c.begin_block();
                 c.render(&mut output).unwrap();
@@ -1211,7 +1212,7 @@ fn ready_candidate_group_retry_case(cross_page: bool) {
     let play = control.command_with_ticket(PlaybackCommand::Play).unwrap();
     let pause = control.command_with_ticket(PlaybackCommand::Pause).unwrap();
     data.owner_mut().unwrap().run(|c, _| {
-        c.test_eligible_transfer_allowance =
+        c.test_hooks.test_eligible_transfer_allowance =
             Some(hex_engine::MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES);
         c.begin_block();
         c.render(&mut output).unwrap();
@@ -1511,6 +1512,7 @@ fn changed_source_during_playback_reports_fault_and_preserves_committed_audio() 
         let mut failure = None;
         data.owner_mut().unwrap().run(|callback, _| {
             let loan = callback
+                .custody
                 .domain_pages
                 .iter_mut()
                 .flatten()

@@ -448,7 +448,7 @@ fn mismatched_owner_fence_rejects_opens_and_exits_on_disconnect_without_250ms_sp
     };
     let (mut control, data, errors, mut native) = crate::prepared::candidate_tests::anchored();
     let first = control.native_candidate_root();
-    let _ticket = control.stage_audio_candidate(owner, vec![]).ok().unwrap();
+    let _ticket = crate::prepared::candidate_tests::stage_eligible_for_test(&mut control, owner);
     // Dropping control marks `first` abandoned while the callback guards
     // remain live, keeping `first.job_idle() == false` so `Cleanup(other)`
     // reliably hits the mismatched-owner fence.

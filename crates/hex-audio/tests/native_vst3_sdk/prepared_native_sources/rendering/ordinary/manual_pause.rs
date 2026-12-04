@@ -42,7 +42,7 @@ fn paused_ordinary_hold_releases_before_resumed_authored_pcm() {
         let output = physical_block::<QUANTUM>(f);
         let mut committed = None;
         f.data.owner_mut().unwrap().run(|callback, _| {
-            committed = callback.native_sources.test_committed_frames(f.binding);
+            committed = callback.plugins.native_sources.test_committed_frames(f.binding);
         });
         replacement::wait_for_blocks(&root, f.binding, committed.unwrap() / QUANTUM as u64);
         output

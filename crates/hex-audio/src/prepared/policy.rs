@@ -140,26 +140,83 @@ pub(super) struct RenderOutcome {
     pub(super) audible_recorded: bool,
     pub(super) start: Option<(u64, u64, bool)>,
 }
-// Exactly one active musical runtime, including the constructor-owned path.
+// Exactly one active musical runtime, including the verified constructor path.
+#[allow(clippy::large_enum_variant)] // Stored inline on Callback so active swaps stay zero-allocation.
 pub(super) enum ActivePublication {
     Eligible(crate::candidate_custody::ActiveEligibleCandidate),
     Legacy(Publication),
-    Candidate(crate::candidate_custody::ActiveCandidate),
 }
 impl ActivePublication {
     pub(super) fn legacy(&self) -> Option<&Publication> {
         match self {
             Self::Legacy(value) => Some(value),
-            Self::Candidate(_) | Self::Eligible(_) => None,
+            Self::Eligible(_) => None,
         }
     }
     pub(super) fn legacy_mut(&mut self) -> Option<&mut Publication> {
         match self {
             Self::Legacy(value) => Some(value),
-            Self::Candidate(_) | Self::Eligible(_) => None,
+            Self::Eligible(_) => None,
         }
     }
 }
+
+/// Single deferred publication awaiting stream readiness, cut boundary, or
+/// fade completion before entering `active`. Replaces dual `deferred` /
+/// `deferred_eligible` slots so at most one successor can ever be pending.
+#[allow(clippy::large_enum_variant)] // Stored inline on Callback so deferred swaps stay zero-allocation.
+pub(super) enum DeferredPublication {
+    Eligible(crate::candidate_custody::QueuedEligibleCandidate),
+    Legacy(Publication),
+}
+
+impl DeferredPublication {
+    pub(super) fn legacy(&self) -> Option<&Publication> {
+        match self {
+            Self::Legacy(value) => Some(value),
+            Self::Eligible(_) => None,
+        }
+    }
+
+    pub(super) fn eligible(&self) -> Option<&crate::candidate_custody::QueuedEligibleCandidate> {
+        match self {
+            Self::Eligible(value) => Some(value),
+            Self::Legacy(_) => None,
+        }
+    }
+
+    pub(super) fn eligible_mut(
+        &mut self,
+    ) -> Option<&mut crate::candidate_custody::QueuedEligibleCandidate> {
+        match self {
+            Self::Eligible(value) => Some(value),
+            Self::Legacy(_) => None,
+        }
+    }
+
+    pub(super) fn take_legacy(slot: &mut Option<Self>) -> Option<Publication> {
+        if matches!(slot, Some(Self::Legacy(_)))
+            && let Some(Self::Legacy(value)) = slot.take()
+        {
+            Some(value)
+        } else {
+            None
+        }
+    }
+
+    pub(super) fn take_eligible(
+        slot: &mut Option<Self>,
+    ) -> Option<crate::candidate_custody::QueuedEligibleCandidate> {
+        if matches!(slot, Some(Self::Eligible(_)))
+            && let Some(Self::Eligible(value)) = slot.take()
+        {
+            Some(value)
+        } else {
+            None
+        }
+    }
+}
+
 pub(super) enum QueuedPublication {
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     NativeEpoch {
@@ -169,13 +226,11 @@ pub(super) enum QueuedPublication {
     Domain(crate::candidate_custody::DomainEnvelope),
     Eligible(crate::candidate_custody::QueuedEligibleCandidate),
     Legacy(Publication),
-    Candidate(crate::candidate_custody::QueuedCandidate),
 }
 pub(crate) enum ReturnedPublication {
     Domain(crate::candidate_custody::DomainEnvelope),
     Eligible(crate::candidate_custody::ReturnedEligibleCandidate),
     Legacy(Publication),
-    Candidate(crate::candidate_custody::ReturnedCandidate),
 }
 // A refused queue returns the same fixed 128-byte carrier unchanged. Boxing
 // the error would add a separate failure allocation and ownership container.

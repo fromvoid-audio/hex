@@ -245,7 +245,7 @@ fn returned_stream_play_failure_pause_pressure_and_release_orders_keep_real_queu
     };
     let (mut control, data, errors, mut native) = crate::prepared::candidate_tests::anchored();
     let root = control.native_candidate_root();
-    let _ticket = control.stage_audio_candidate(owner, vec![]).ok().unwrap();
+    let _ticket = crate::prepared::candidate_tests::stage_eligible_for_test(&mut control, owner);
     drop(control);
     let mut stream = Some(Backend {
         data: Some(data),

@@ -101,12 +101,12 @@ impl PublicationControl {
         if frames == 0
             || usize::from(frames) > hex_plugin_host::transport::MAX_FRAMES
             || self.plugin_callback_quantum.is_some()
-            || callback.plugin_callback_quantum.is_some()
+            || callback.plugins.plugin_callback_quantum.is_some()
             || self.revision != 0
             || self.native_custody
             || self.status.client_exposed.load(Acquire)
             || self.status.closing.load(Acquire)
-            || !callback.transport_setup_open
+            || !callback.plugins.transport_setup_open
             || !callback.belongs_to_candidate_root(&self.candidate_root)
             || !callback.matches_native_status(&self.status)
         {
@@ -115,7 +115,7 @@ impl PublicationControl {
             ));
         }
         self.plugin_callback_quantum = Some(frames);
-        callback.plugin_callback_quantum = Some(frames);
+        callback.plugins.plugin_callback_quantum = Some(frames);
         Ok(())
     }
 

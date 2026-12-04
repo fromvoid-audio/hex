@@ -57,7 +57,12 @@ fn one_actual_page_loan_uses_real_rings_and_retires_without_callback_allocation_
         data.owner_mut().unwrap().run(|callback, _| {
             callback.begin_block();
             assert_eq!(
-                callback.domain_pages.iter().filter(|p| p.is_some()).count(),
+                callback
+                    .custody
+                    .domain_pages
+                    .iter()
+                    .filter(|p| p.is_some())
+                    .count(),
                 1
             );
         })
@@ -78,6 +83,7 @@ fn one_actual_page_loan_uses_real_rings_and_retires_without_callback_allocation_
         let mut requested = false;
         data.owner_mut().unwrap().run(|callback, _| {
             requested = callback
+                .custody
                 .domain_pages
                 .iter()
                 .flatten()
@@ -164,6 +170,7 @@ fn recovered_page_token_cannot_retire_or_recover_a_reused_domain_slot() {
             let mut requested = 0;
             data.owner_mut().unwrap().run(|callback, _| {
                 requested = callback
+                    .custody
                     .domain_pages
                     .iter()
                     .flatten()
@@ -197,9 +204,10 @@ fn recovered_page_token_cannot_retire_or_recover_a_reused_domain_slot() {
     assert!(control.recover_audio_candidate_domain(first).is_none());
     callback(&mut data);
     data.owner_mut().unwrap().run(|callback, _| {
-        assert_eq!(callback.domain_pages.iter().flatten().count(), 2);
+        assert_eq!(callback.custody.domain_pages.iter().flatten().count(), 2);
         assert!(
             !callback
+                .custody
                 .domain_pages
                 .iter()
                 .flatten()

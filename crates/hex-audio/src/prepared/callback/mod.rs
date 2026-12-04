@@ -3,6 +3,7 @@ mod channel_init;
 mod commands;
 mod custody;
 mod render_loop;
+mod subowners;
 mod telemetry_recording;
 
 #[cfg(test)]
@@ -11,6 +12,9 @@ pub use channel_init::{Callback, channel, channel_with_spectrum, channel_with_wo
 pub(crate) use channel_init::{
     channel_with_interface_and_buffer, native_endpoint_bank_storage_quote,
 };
+#[cfg(test)]
+use subowners::CallbackTestHooks;
+use subowners::{CaptureAndPreview, NativePluginBank, PublicationCustody, TransportAndDiagnostics};
 
 #[cfg(feature = "worker-test-support")]
 use super::*;
@@ -20,15 +24,14 @@ impl Callback {
     /// Read-only headless control observation while the callback is quiescent.
     /// Empty is queue state, not graph/source application or native readiness.
     pub(crate) fn publication_queue_empty_on_control(&self) -> bool {
-        self.publications.is_empty()
+        self.custody.publications.is_empty()
     }
     /// Quiescent headless observation of the ordinary handoff, including a
     /// consumed publication still awaiting installation. This grants no ACK.
     pub(crate) fn ordinary_publication_idle_on_control(&self) -> bool {
-        self.publications.is_empty()
-            && self.deferred.is_none()
-            && self.deferred_eligible.is_none()
-            && !self.status.publication_pending.load(Acquire)
+        self.custody.publications.is_empty()
+            && self.custody.deferred.is_none()
+            && !self.transport.status.publication_pending.load(Acquire)
     }
 }
 

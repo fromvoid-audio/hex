@@ -298,10 +298,12 @@ fn host_callback_subslices_frames_above_256_into_plugin_quanta_without_fault_or_
             &control.status,
             &mut warm_512,
             &info,
-            2,
-            48_000,
-            Some(256),
-            callback_clock,
+            super::callback::HostCallbackConfig {
+                channels: 2,
+                rate: 48_000,
+                bridge_quantum: Some(256),
+                callback_clock,
+            },
             &mut previous_start,
         );
     };
@@ -349,10 +351,12 @@ fn host_callback_subslices_frames_above_256_into_plugin_quanta_without_fault_or_
             &control.status,
             &mut host_512,
             &info,
-            2,
-            48_000,
-            Some(256),
-            callback_clock,
+            super::callback::HostCallbackConfig {
+                channels: 2,
+                rate: 48_000,
+                bridge_quantum: Some(256),
+                callback_clock,
+            },
             &mut previous_start,
         );
     };
@@ -397,10 +401,12 @@ fn host_callback_subslices_frames_above_256_into_plugin_quanta_without_fault_or_
         &control.status,
         &mut misaligned,
         &info,
-        2,
-        48_000,
-        Some(256),
-        callback_clock,
+        super::callback::HostCallbackConfig {
+            channels: 2,
+            rate: 48_000,
+            bridge_quantum: Some(256),
+            callback_clock,
+        },
         &mut previous_start,
     );
     assert!(transport.is_revoked());
@@ -422,15 +428,18 @@ fn host_callback_subslices_frames_above_256_into_plugin_quanta_without_fault_or_
     let mut host_513 = vec![0.0_f32; 513 * 2];
     let mut bridge_prev = None;
     let run_large = || {
+        let host_config = super::callback::HostCallbackConfig {
+            channels: 2,
+            rate: 48_000,
+            bridge_quantum: Some(256),
+            callback_clock,
+        };
         render_host_callback(
             &mut bridge_callback,
             &bridge_control.status,
             &mut host_1024,
             &info,
-            2,
-            48_000,
-            Some(256),
-            callback_clock,
+            host_config,
             &mut bridge_prev,
         );
         render_host_callback(
@@ -438,10 +447,7 @@ fn host_callback_subslices_frames_above_256_into_plugin_quanta_without_fault_or_
             &bridge_control.status,
             &mut host_513,
             &info,
-            2,
-            48_000,
-            Some(256),
-            callback_clock,
+            host_config,
             &mut bridge_prev,
         );
     };
@@ -568,10 +574,12 @@ fn subsliced_512_frame_44100_callback_stamps_exact_output_clock_offsets_without_
                 &control.status,
                 &mut host,
                 &info,
-                2,
-                RATE,
-                Some(QUANTUM as u16),
-                callback_clock,
+                super::callback::HostCallbackConfig {
+                    channels: 2,
+                    rate: RATE,
+                    bridge_quantum: Some(QUANTUM as u16),
+                    callback_clock,
+                },
                 &mut previous_start,
             );
         };
@@ -606,10 +614,12 @@ fn subsliced_512_frame_44100_callback_stamps_exact_output_clock_offsets_without_
         &control.status,
         &mut drain_host,
         &drain_info,
-        2,
-        RATE,
-        Some(QUANTUM as u16),
-        callback_clock,
+        super::callback::HostCallbackConfig {
+            channels: 2,
+            rate: RATE,
+            bridge_quantum: Some(QUANTUM as u16),
+            callback_clock,
+        },
         &mut previous_start,
     );
     assert_eq!(clock_index.poll(&mut reader), Ok(Some(End::Stopped)));

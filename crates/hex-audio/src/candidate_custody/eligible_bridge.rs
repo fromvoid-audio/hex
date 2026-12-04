@@ -9,15 +9,11 @@ impl CandidateRoot {
         reservation: AudioCandidateDomainReservation,
     ) -> Result<(), &'static str> {
         let bank = lock(&self.0.bank);
-        if bank.closing || bank.retiring || bank.slots.iter().any(|s| s.phase != Phase::Vacant) {
+        if bank.closing || bank.retiring {
             return Err("constructor Root is not vacant");
         }
-        let bytes = bank
-            .slots
-            .capacity()
-            .checked_mul(std::mem::size_of::<Slot>())
-            .and_then(|n| n.checked_add(std::mem::size_of::<Inner>()))
-            .and_then(|n| n.checked_add(eligible::pages::signal_data_bytes()?))
+        let bytes = eligible::pages::signal_data_bytes()
+            .and_then(|s| std::mem::size_of::<Inner>().checked_add(s))
             .ok_or("constructor Root metadata overflow")?;
         self.0
             .eligible
@@ -57,15 +53,11 @@ impl CandidateRoot {
         queue_bytes: usize,
     ) -> Result<(), &'static str> {
         let bank = lock(&self.0.bank);
-        if bank.closing || bank.retiring || bank.slots.iter().any(|s| s.phase != Phase::Vacant) {
+        if bank.closing || bank.retiring {
             return Err("constructor Root is not vacant");
         }
-        let bytes = bank
-            .slots
-            .capacity()
-            .checked_mul(std::mem::size_of::<Slot>())
-            .and_then(|n| n.checked_add(std::mem::size_of::<Inner>()))
-            .and_then(|n| n.checked_add(eligible::pages::signal_data_bytes()?))
+        let bytes = eligible::pages::signal_data_bytes()
+            .and_then(|s| std::mem::size_of::<Inner>().checked_add(s))
             .and_then(|n| n.checked_add(queue_bytes))
             .ok_or("constructor Root metadata overflow")?;
         self.0

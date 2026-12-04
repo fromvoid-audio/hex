@@ -286,7 +286,7 @@ fn native_reverb_case(grouped: bool) {
         data.owner_mut().unwrap().run(|callback, _| {
             callback.begin_block();
             callback.render(&mut block).unwrap();
-            let Some(ActivePublication::Eligible(active)) = callback.active.as_ref() else {
+            let Some(ActivePublication::Eligible(active)) = callback.custody.active.as_ref() else {
                 panic!("B");
             };
             b_boxes = active.runtime().unwrap().test_track_boxes(track).unwrap();
@@ -316,7 +316,7 @@ fn native_reverb_case(grouped: bool) {
     zero_counts(allocation_counter::measure(|| {
         data.owner_mut().unwrap().run(|callback, _| {
             callback.begin_block();
-            let Some(ActivePublication::Eligible(active)) = callback.active.as_ref() else {
+            let Some(ActivePublication::Eligible(active)) = callback.custody.active.as_ref() else {
                 panic!("C");
             };
             assert_eq!(

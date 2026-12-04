@@ -388,17 +388,17 @@ fn worker_shutdown_breaks_out_of_full_reply_queue_cleanly() {
     let handle = thread::Builder::new()
         .name("hex-dsp-wave-shutdown-test".into())
         .spawn(move || {
-            worker_loop(
-                worker_shared,
-                0,
-                worker_parked,
-                worker_wakeup,
+            worker_loop(WorkerLoopArgs {
+                shared: worker_shared,
+                worker_index: 0,
+                parked: worker_parked,
+                wakeup: worker_wakeup,
                 worker_exited,
-                req_rx,
-                rep_tx,
+                rx: req_rx,
+                tx: rep_tx,
                 done_tx,
-                48_000,
-            )
+                sample_rate: 48_000,
+            })
         })
         .unwrap();
 

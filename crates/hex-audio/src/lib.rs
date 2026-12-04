@@ -154,7 +154,7 @@ pub use candidate_custody::{
     AudioCandidatePreparationProgress, AudioCandidatePreparationRefusal,
     AudioCandidatePreparationReservation, AudioCandidatePreparationToken,
     AudioCandidatePublicationReservation, AudioCandidateRecovery, AudioCandidateReturnKind,
-    AudioCandidateStageRefusal, AudioCandidateTicket,
+    AudioCandidateTicket,
 };
 pub mod processor_audition;
 pub mod spectrum;

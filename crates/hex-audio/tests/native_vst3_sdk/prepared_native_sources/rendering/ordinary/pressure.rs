@@ -83,7 +83,7 @@ fn actual_ordinary_native_graph_references_survive_full_returns_and_queued_shutd
         );
     }
     f.data.owner_mut().unwrap().run(|callback, _| {
-        assert!(callback.retired.is_full());
+        assert!(callback.custody.retired.is_full());
         assert!(callback.has_native_source_endpoints());
     });
     let playback = compile(&f, true);

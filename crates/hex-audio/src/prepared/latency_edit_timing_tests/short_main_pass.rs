@@ -283,6 +283,7 @@ fn multi_track_multi_device_main_and_return_latency_floor_retains_until_stop() {
     assert_eq!(receipt.state(), PublicationReceiptState::Installed);
     let latency = |callback: &Callback| {
         callback
+            .custody
             .active
             .as_ref()
             .and_then(ActivePublication::current)
@@ -369,6 +370,7 @@ fn terminal_inline_stage(
 
     let latency = |callback: &Callback| {
         callback
+            .custody
             .active
             .as_ref()
             .and_then(ActivePublication::current)

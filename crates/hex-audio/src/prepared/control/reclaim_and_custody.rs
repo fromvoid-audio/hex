@@ -80,12 +80,6 @@ impl PublicationControl {
                             .unwrap_or(u64::MAX);
                     }
                 }
-                ReturnedPublication::Candidate(returned) => {
-                    if let Err(returned) = self.candidate_root.ingest(returned) {
-                        self.held_control_return = Some(ReturnedPublication::Candidate(returned));
-                        break;
-                    }
-                }
             }
             count += 1;
         }
@@ -151,36 +145,6 @@ impl PublicationControl {
     /// it does not establish zero occupancy or release any reservation.
     pub fn audio_candidate_domain_usage(&self) -> Option<crate::AudioCandidateDomainUsage> {
         self.candidate_root.domain_usage()
-    }
-
-    /// Accept disposal-only custody. Queue acceptance is not installation or a
-    /// complete-cost claim; the callback currently refuses this path before use.
-    pub fn stage_audio_candidate(
-        &mut self,
-        owner: hex_engine::AudioCandidateOwner,
-        domains: Vec<crate::CandidateDomain>,
-    ) -> Result<crate::AudioCandidateTicket, crate::AudioCandidateStageRefusal> {
-        if !self.native_custody
-            || self.status.closing.load(Acquire)
-            || owner.sample_rate() != self.rate
-            || owner.phase() != hex_engine::AudioCandidateDisposalPhase::Owned
-        {
-            return Err(crate::AudioCandidateStageRefusal {
-                reason: "candidate native custody unavailable",
-                owner,
-                domains,
-            });
-        }
-        let publications = &mut self.publications;
-        self.candidate_root
-            .stage(owner, domains, |queued| {
-                let Ok(chunk) = publications.write_chunk_uninit(1) else {
-                    return Err(queued);
-                };
-                chunk.fill_from_iter(std::iter::once(QueuedPublication::Candidate(queued)));
-                Ok(())
-            })
-            .map(|(_, ticket)| ticket)
     }
 
     pub fn recover_audio_candidate(

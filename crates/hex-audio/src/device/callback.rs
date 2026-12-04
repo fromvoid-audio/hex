@@ -27,20 +27,30 @@ fn callback_quantum_frames(
         .min(max_block_frames)
 }
 
-#[allow(clippy::too_many_arguments)]
+#[derive(Clone, Copy)]
+pub(super) struct HostCallbackConfig {
+    pub(super) channels: usize,
+    pub(super) rate: u32,
+    pub(super) bridge_quantum: Option<u16>,
+    pub(super) callback_clock: crate::callback_clock::CallbackClock,
+}
+
 pub(super) fn render_host_callback<T: SizedSample + FromSample<f32>>(
     callback: &mut prepared::Callback,
     status: &prepared::Status,
     data: &mut [T],
     info: &cpal::OutputCallbackInfo,
-    channels: usize,
-    rate: u32,
-    bridge_quantum: Option<u16>,
-    callback_clock: crate::callback_clock::CallbackClock,
+    config: HostCallbackConfig,
     previous_callback_start: &mut Option<Instant>,
 ) where
     f32: FromSample<T>,
 {
+    let HostCallbackConfig {
+        channels,
+        rate,
+        bridge_quantum,
+        callback_clock,
+    } = config;
     let start_ns = callback_clock.try_now_ns();
     let start = callback_clock.now_instant().unwrap_or_else(Instant::now);
     callback.with_host_callback_entry(start, |callback| {
@@ -195,10 +205,12 @@ where
                 status,
                 data,
                 info,
-                channels,
-                rate,
-                bridge_quantum,
-                callback_clock,
+                HostCallbackConfig {
+                    channels,
+                    rate,
+                    bridge_quantum,
+                    callback_clock,
+                },
                 &mut previous_callback_start,
             );
         });

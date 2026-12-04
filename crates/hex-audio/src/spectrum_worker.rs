@@ -184,16 +184,16 @@ fn spawn_worker(
     let stop = Arc::new(AtomicBool::new(false));
     let receipt = if fixed_native {
         Some(
-            NativeSpectrumReceipt::new(
-                &producer,
-                &input_producer,
-                &stop,
-                &cores,
-                &latest_targets,
-                initial_stamp.sample_rate_hz,
-                project_capture.as_ref(),
-                project_worker.as_ref(),
-            )
+            NativeSpectrumReceipt::new(native::NativeSpectrumParts {
+                producer: &producer,
+                input_producer: &input_producer,
+                stop: &stop,
+                cores: &cores,
+                latest_targets: &latest_targets,
+                sample_rate: initial_stamp.sample_rate_hz,
+                project_capture: project_capture.as_ref(),
+                project_worker: project_worker.as_ref(),
+            })
             .ok_or(SpectrumWorkerError::StorageOverflow)?,
         )
     } else {

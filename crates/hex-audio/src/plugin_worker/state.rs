@@ -131,17 +131,34 @@ impl State {
         }
         Ok(())
     }
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn process(
+}
+
+pub(super) struct ProcessRequest<'a> {
+    pub(super) block: Block,
+    pub(super) sidechain: Option<&'a [[f32; 2]]>,
+    pub(super) authored: bool,
+    pub(super) dense: Option<hex_plugin_host::transport::DenseParameterLane<'a>>,
+    pub(super) manual_parameter: Option<ParameterPoint>,
+    pub(super) observe_editor: bool,
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    pub(super) editor_touch: Option<EditorPlan>,
+}
+
+impl State {
+    pub(super) fn process_request(
         &mut self,
-        block: Block,
-        sidechain: Option<&[[f32; 2]]>,
-        authored: bool,
-        dense: Option<hex_plugin_host::transport::DenseParameterLane<'_>>,
-        manual_parameter: Option<ParameterPoint>,
-        observe_editor: bool,
-        #[cfg(all(target_os = "macos", target_arch = "aarch64"))] editor_touch: Option<EditorPlan>,
+        request: ProcessRequest<'_>,
     ) -> Result<hex_plugin_host::protocol::EditorPcm, Fault> {
+        let ProcessRequest {
+            block,
+            sidechain,
+            authored,
+            dense,
+            manual_parameter,
+            observe_editor,
+            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+            editor_touch,
+        } = request;
         #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
         let _ = (sidechain, manual_parameter, dense);
         match self.processor.as_mut() {

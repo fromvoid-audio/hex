@@ -410,17 +410,26 @@ fn wait_writer_exit(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+struct InputWriterControl<'a> {
+    path: &'a Path,
+    ready: &'a Arc<AtomicU8>,
+    stop: &'a InputStop,
+    stop_timeout: Duration,
+}
+
 fn run_input_writer(
     mut input: InputCapture,
     output: &mut Reader,
     index: &mut OutputClockIndex,
-    path: &Path,
-    ready: &Arc<AtomicU8>,
-    stop: &InputStop,
-    stop_timeout: Duration,
+    control: InputWriterControl<'_>,
     writer: impl FnOnce(InputCapture, &Path) -> io::Result<InputTake> + Send + 'static,
 ) -> Result<InputTake, CoordinatedFailure> {
+    let InputWriterControl {
+        path,
+        ready,
+        stop,
+        stop_timeout,
+    } = control;
     input.recording_ready = Some(Arc::clone(ready));
     let (send_input, input_result) = mpsc::sync_channel(1);
     let writer_path = path.to_path_buf();
@@ -593,10 +602,12 @@ fn coordinate(
         input,
         &mut output,
         &mut index,
-        &path,
-        &ready,
-        &stop,
-        timeouts.stop,
+        InputWriterControl {
+            path: &path,
+            ready: &ready,
+            stop: &stop,
+            stop_timeout: timeouts.stop,
+        },
         writer,
     ) {
         Ok(take) => take,

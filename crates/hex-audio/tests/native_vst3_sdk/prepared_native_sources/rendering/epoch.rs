@@ -146,19 +146,19 @@ fn actual_root_stop_returns_graph_and_endpoint_before_same_instance_successor_pc
             assert!(control.status.reserve_midi_begin().is_err());
             assert!(!control.status.publication_pending.reserve_publication());
             data.owner_mut().unwrap().run(|callback, _| {
-                let Some(ActivePublication::Eligible(active)) = callback.active.as_ref() else {
+                let Some(ActivePublication::Eligible(active)) = callback.custody.active.as_ref() else {
                     panic!("original active runtime");
                 };
                 let target = ticket.native_epoch_target(root.root_id()).unwrap();
                 assert!(active.matches_native_epoch_target(&target));
                 assert!(
                     callback
-                        .status
+                        .transport.status
                         .sampler_edit
                         .matches_source(fence, active.applied_audio_source().unwrap())
                 );
                 assert!(!active.runtime().unwrap().status().unwrap().playing);
-                assert!(callback.native_sources.has_endpoints());
+                assert!(callback.plugins.native_sources.has_endpoints());
             });
             if let Some(stale) = previous_ticket.as_ref() {
                 control
@@ -209,8 +209,8 @@ fn actual_root_stop_returns_graph_and_endpoint_before_same_instance_successor_pc
             });
             if source_count == 2 {
                 data.owner_mut().unwrap().run(|callback, _| {
-                    assert!(callback.retired.is_full());
-                    assert!(callback.native_sources.has_endpoints());
+                    assert!(callback.custody.retired.is_full());
+                    assert!(callback.plugins.native_sources.has_endpoints());
                 });
                 control.stop();
                 allocation_free(|| {

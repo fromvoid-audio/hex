@@ -14,7 +14,7 @@ pub(super) enum ScheduledCutRender {
 
 impl Callback {
     pub(super) fn scheduled_publication_due(&mut self) -> bool {
-        let Some(next) = self.deferred.as_mut() else {
+        let Some(DeferredPublication::Legacy(next)) = self.custody.deferred.as_mut() else {
             return true;
         };
         if let PublicationPolicy::InheritAtTempoCut(fence) = next.policy {
@@ -27,7 +27,11 @@ impl Callback {
         else {
             return true;
         };
-        let old = self.active.as_ref().and_then(ActivePublication::legacy);
+        let old = self
+            .custody
+            .active
+            .as_ref()
+            .and_then(ActivePublication::legacy);
         let cancelled = next
             .fresh_runtime_cancellation
             .as_ref()
@@ -35,13 +39,15 @@ impl Callback {
         let stale = old.is_none_or(|old| {
             old.revision != fence.expected_active_revision
                 || old.playback.session_route_state_generation() != fence.route_state_generation
-        }) || self.status.admitted_ticket.load(Acquire)
+        }) || self.transport.status.admitted_ticket.load(Acquire)
             != fence.admitted_command_ticket
-            || self.status.last_output_fault_epoch.load(Acquire) != fence.output_fault_epoch
-            || self.status.consumed_stop_generation.load(Acquire) != fence.consumed_stop_generation
-            || self.status.render_fault.load(Acquire)
-            || self.status.device_fault.load(Acquire)
-            || self.status.pending_stop_marker.load(Acquire) != 0;
+            || self.transport.status.last_output_fault_epoch.load(Acquire)
+                != fence.output_fault_epoch
+            || self.transport.status.consumed_stop_generation.load(Acquire)
+                != fence.consumed_stop_generation
+            || self.transport.status.render_fault.load(Acquire)
+            || self.transport.status.device_fault.load(Acquire)
+            || self.transport.status.pending_stop_marker.load(Acquire) != 0;
         let result = if cancelled {
             Err(PlaybackHandoffRejection::FreshRuntimeCancelled)
         } else if stale {
@@ -72,11 +78,13 @@ impl Callback {
         &mut self,
         reason: PlaybackHandoffRejection,
     ) -> bool {
-        if let Some(mut next) = self.deferred.take() {
+        if let Some(mut next) = self.take_deferred_legacy() {
             if let Some(streams) = next.streams.as_mut() {
-                streams.cancel_install(&mut self.domain_pages);
+                streams.cancel_install(&mut self.custody.domain_pages);
             }
-            self.status.publish_rejected_revision(next.revision, reason);
+            self.transport
+                .status
+                .publish_rejected_revision(next.revision, reason);
             self.return_rejected_graph(next);
         }
         false
@@ -86,25 +94,33 @@ impl Callback {
         &mut self,
         output: &mut [Frame],
     ) -> Result<ScheduledCutRender, Invalid> {
-        let eligible_due = self
-            .deferred_eligible
-            .as_ref()
-            .and_then(|next| next.tempo_cut())
-            .map(|cut| cut.performance_frame);
-        let Some((due, tempo)) = eligible_due.map(|frame| (frame, true)).or_else(|| {
-            self.deferred.as_ref().and_then(|next| match next.policy {
-                PublicationPolicy::InheritAtTempoCut(_) => {
-                    next.tempo_cut().map(|cut| (cut.performance_frame, true))
-                }
-                PublicationPolicy::InstallQuantizedSeekWhenReady { .. } => {
-                    next.scheduled_cut_frame.map(|frame| (frame, false))
-                }
-                _ => None,
-            })
-        }) else {
+        let Some((due, tempo)) =
+            self.custody
+                .deferred
+                .as_ref()
+                .and_then(|deferred| match deferred {
+                    DeferredPublication::Eligible(next) => {
+                        next.tempo_cut().map(|cut| (cut.performance_frame, true))
+                    }
+                    DeferredPublication::Legacy(next) => match next.policy {
+                        PublicationPolicy::InheritAtTempoCut(_) => {
+                            next.tempo_cut().map(|cut| (cut.performance_frame, true))
+                        }
+                        PublicationPolicy::InstallQuantizedSeekWhenReady { .. } => {
+                            next.scheduled_cut_frame.map(|frame| (frame, false))
+                        }
+                        _ => None,
+                    },
+                })
+        else {
             return Ok(ScheduledCutRender::NotHandled);
         };
-        let Some(old) = self.active.as_ref().and_then(ActivePublication::current) else {
+        let Some(old) = self
+            .custody
+            .active
+            .as_ref()
+            .and_then(ActivePublication::current)
+        else {
             return Ok(ScheduledCutRender::NotHandled);
         };
         if !old.playback.playing() {
@@ -132,12 +148,13 @@ impl Callback {
         // Revalidate immediately before the swap, including a cancellation or
         // priority Stop racing the old prefix. Retired owners keep ordinary
         // fixed return-ring custody, including under backpressure.
-        if eligible_due.is_some() {
+        if self.deferred_eligible().is_some() {
             self.advance_eligible_publication(Some(after.len()));
         } else {
             self.advance_legacy_publication(Some(after.len()));
         }
         let switched = self
+            .custody
             .active
             .as_ref()
             .and_then(ActivePublication::current)
@@ -146,7 +163,8 @@ impl Callback {
         self.render_project(after, prefix)?;
         if switched {
             if tempo {
-                self.audible_clock
+                self.transport
+                    .audible_clock
                     .push(old_position, old_performance, prefix, old_loop);
             }
             let played = match (suffix_start, self.scheduled_transport()) {
@@ -352,6 +370,7 @@ mod tests {
                 let source = source();
                 let (mut control, mut callback) = active(&source, 3_997, true);
                 let generation = callback
+                    .custody
                     .active
                     .as_ref()
                     .and_then(ActivePublication::current)
@@ -433,6 +452,7 @@ mod tests {
                 assert_eq!(control.status.position.load(Acquire), 12_013);
                 assert!(control.status.playing.load(Acquire));
                 let active = callback
+                    .custody
                     .active
                     .as_ref()
                     .and_then(ActivePublication::legacy)

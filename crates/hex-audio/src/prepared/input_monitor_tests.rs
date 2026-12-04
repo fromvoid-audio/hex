@@ -415,6 +415,7 @@ fn check_accounted_paused_monitor(edit: bool) {
         callback.render(&mut [[0.0; 2]; 64]).unwrap();
         assert!(
             callback
+                .custody
                 .active
                 .as_ref()
                 .is_some_and(ActivePublication::streaming_enabled),

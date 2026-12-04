@@ -16,7 +16,7 @@ fn fenced_quantum_requires_its_current_uninterrupted_graph_fence() {
     physical_block::<256>(&mut f);
     let mut committed = None;
     f.data.owner_mut().unwrap().run(|callback, _| {
-        committed = callback.native_sources.test_committed_frames(f.binding);
+        committed = callback.plugins.native_sources.test_committed_frames(f.binding);
     });
     replacement::wait_for_blocks(
         &f.control.native_candidate_root(),

@@ -243,7 +243,7 @@ impl PublicationControl {
             Err(_) => {
                 // Spawn failed before exposure/dispatch; all endpoint disposal
                 // is still on this constructing control lane.
-                callback.output_transport = None;
+                callback.plugins.output_transport = None;
                 Err(Invalid("output transport worker could not start"))
             }
         }

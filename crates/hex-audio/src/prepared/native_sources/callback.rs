@@ -50,14 +50,14 @@ impl Callback {
         endpoint: crate::candidate_custody::NativeEndpointEnvelope,
     ) -> Result<(), crate::candidate_custody::NativeEndpointEnvelope> {
         let bank = if let Some(source) = endpoint.paused_source() {
-            if self.status.paused_input_source() != Some(source) {
+            if self.transport.status.paused_input_source() != Some(source) {
                 return Err(endpoint);
             }
-            &mut self.paused_native_sources
+            &mut self.plugins.paused_native_sources
         } else {
-            &mut self.native_sources
+            &mut self.plugins.native_sources
         };
-        bank.install(self.candidate_root.root_id(), endpoint)
+        bank.install(self.custody.candidate_root.root_id(), endpoint)
     }
     /// Borrow the installed original endpoint's input observation without
     /// waiting, allocation, or ownership transfer. This is not graph, source,
@@ -69,30 +69,37 @@ impl Callback {
         binding: Binding,
         source: &hex_plugin_host::transport::ParameterInputSource,
     ) -> Option<NativeParameterInputFence<'_>> {
-        reserve_parameter_observation(&self.native_sources, &self.status, binding, source)
+        reserve_parameter_observation(
+            &self.plugins.native_sources,
+            &self.transport.status,
+            binding,
+            source,
+        )
     }
 
     #[cfg(feature = "allocation-probe")]
     pub(crate) fn native_root_for_control_fixture(
         &self,
     ) -> crate::candidate_custody::CandidateRoot {
-        self.candidate_root.clone()
+        self.custody.candidate_root.clone()
     }
     /// Read-only headless control query, outside rendering/allocation probes.
     /// This grants no readiness, endpoint loan, graph admission or native ACK.
     #[cfg(feature = "allocation-probe")]
     pub(crate) fn native_workers_idle_on_control(&self) -> Option<bool> {
         Some(
-            self.native_sources
-                .workers_idle_on_control(&self.candidate_root)?
+            self.plugins
+                .native_sources
+                .workers_idle_on_control(&self.custody.candidate_root)?
                 && self
+                    .plugins
                     .paused_native_sources
-                    .workers_idle_on_control(&self.candidate_root)?,
+                    .workers_idle_on_control(&self.custody.candidate_root)?,
         )
     }
     #[cfg(feature = "allocation-probe")]
     pub(crate) fn native_worker_phase_for_test(&self) -> Option<usize> {
-        self.native_sources.single_worker_phase_for_test()
+        self.plugins.native_sources.single_worker_phase_for_test()
     }
     /// Source-specific diagnostic only, outside callback measurement. Absence
     /// means healthy or unknown; it grants no readiness or source authority.
@@ -101,29 +108,41 @@ impl Callback {
         &self,
         binding: Binding,
     ) -> Option<hex_plugin_host::transport::Fault> {
-        self.native_sources.test_transport_fault(binding)
+        self.plugins.native_sources.test_transport_fault(binding)
     }
     pub(in super::super) fn current_native_epoch_fence_source(&self) -> Option<AppliedAudioSource> {
-        if !self.status.sampler_edit.ordinary_native_epoch_active() {
+        if !self
+            .transport
+            .status
+            .sampler_edit
+            .ordinary_native_epoch_active()
+        {
             return self.current_native_epoch_source();
         }
-        let active = self.active.as_ref().and_then(ActivePublication::legacy)?;
+        let active = self
+            .custody
+            .active
+            .as_ref()
+            .and_then(ActivePublication::legacy)?;
         active.source_context.map(|context| AppliedAudioSource {
             context,
             audio_revision: active.revision,
-            output_identity: self.candidate_root.root_id(),
+            output_identity: self.custody.candidate_root.root_id(),
         })
     }
     pub(in super::super) fn current_native_epoch_source(&self) -> Option<AppliedAudioSource> {
-        match self.active.as_ref()? {
+        match self.custody.active.as_ref()? {
             ActivePublication::Eligible(active) => active.applied_audio_source(),
             ActivePublication::Legacy(active)
-                if self.native_sources.ordinary_runtime_requires_sources() =>
+                if self
+                    .plugins
+                    .native_sources
+                    .ordinary_runtime_requires_sources() =>
             {
                 active.source_context.map(|context| AppliedAudioSource {
                     context,
                     audio_revision: active.revision,
-                    output_identity: self.candidate_root.root_id(),
+                    output_identity: self.custody.candidate_root.root_id(),
                 })
             }
             _ => None,
@@ -141,38 +160,43 @@ impl Callback {
                 return;
             }
         };
-        let Some(ActivePublication::Eligible(active)) = self.active.as_ref() else {
+        let Some(ActivePublication::Eligible(active)) = self.custody.active.as_ref() else {
             return;
         };
         let Some(source) = active.applied_audio_source() else {
             return;
         };
         if self
+            .transport
             .status
             .sampler_edit
             .native_epoch_context(fence)
             .is_none()
             || !active.matches_native_epoch_target(&target)
-            || !self.status.sampler_edit.matches_source(fence, source)
+            || !self
+                .transport
+                .status
+                .sampler_edit
+                .matches_source(fence, source)
             || active
                 .runtime()
                 .and_then(|runtime| runtime.status())
                 .is_none_or(|s| s.playing)
-            || !self.native_sources.has_endpoints()
+            || !self.plugins.native_sources.has_endpoints()
         {
             return;
         }
         // begin_block reserved return capacity before popping this scalar
         // request. Only fixed moves occur; all original destruction is control.
         self.cancel_active_stream_action();
-        if let Some(ActivePublication::Eligible(mut active)) = self.active.take() {
-            active.clear_stream_roles(&mut self.domain_pages);
-            self.native_sources.request_epoch_return();
+        if let Some(ActivePublication::Eligible(mut active)) = self.custody.active.take() {
+            active.clear_stream_roles(&mut self.custody.domain_pages);
+            self.plugins.native_sources.request_epoch_return();
             self.return_requested_native_sources();
             self.return_publication(ReturnedPublication::Eligible(
                 active.return_stopped_native_epoch(),
             ));
-            self.status.applied_source.publish(None);
+            self.transport.status.applied_source.publish(None);
             self.publish_active_routes(true);
             self.publish_transport();
         }
@@ -182,28 +206,36 @@ impl Callback {
         source: AppliedAudioSource,
         fence: StoppedEditFence,
     ) {
-        if !self.status.sampler_edit.matches_source(fence, source)
+        if !self
+            .transport
+            .status
+            .sampler_edit
+            .matches_source(fence, source)
             || self
+                .transport
                 .status
                 .sampler_edit
                 .native_epoch_context(fence)
                 .is_none()
-            || !self.native_sources.has_endpoints()
+            || !self.plugins.native_sources.has_endpoints()
         {
             return;
         }
-        if self.active.is_none() {
-            if self.status.applied_revision.load(Acquire) == source.audio_revision
-                && !self.status.publication_pending.load(Acquire)
+        if self.custody.active.is_none() {
+            if self.transport.status.applied_revision.load(Acquire) == source.audio_revision
+                && !self.transport.status.publication_pending.load(Acquire)
             {
-                self.native_sources.refresh_runtime_requirements(None);
-                self.native_sources.request_epoch_return();
+                self.plugins
+                    .native_sources
+                    .refresh_runtime_requirements(None);
+                self.plugins.native_sources.request_epoch_return();
                 self.return_requested_native_sources();
             }
             return;
         }
         if self.current_native_epoch_fence_source() != Some(source)
             || self
+                .custody
                 .active
                 .as_ref()
                 .and_then(ActivePublication::legacy)
@@ -212,15 +244,17 @@ impl Callback {
             return;
         }
         self.cancel_active_stream_action();
-        if let Some(ActivePublication::Legacy(mut active)) = self.active.take() {
+        if let Some(ActivePublication::Legacy(mut active)) = self.custody.active.take() {
             if let Some(mut streams) = active.stream_view() {
-                streams.clear_stream_roles(&mut self.domain_pages);
+                streams.clear_stream_roles(&mut self.custody.domain_pages);
             }
-            self.native_sources.refresh_runtime_requirements(None);
-            self.native_sources.request_epoch_return();
+            self.plugins
+                .native_sources
+                .refresh_runtime_requirements(None);
+            self.plugins.native_sources.request_epoch_return();
             self.return_requested_native_sources();
             self.return_graph(active);
-            self.status.applied_source.publish(None);
+            self.transport.status.applied_source.publish(None);
             self.publish_active_routes(true);
             self.publish_transport();
         }
@@ -229,22 +263,26 @@ impl Callback {
         &mut self,
         endpoint: crate::candidate_custody::NativeEndpointEnvelope,
     ) {
-        if let Err(rtrb::PushError::Full(endpoint)) = self.native_endpoint_returns.push(endpoint) {
-            self.held_native_return = Some(endpoint);
+        if let Err(rtrb::PushError::Full(endpoint)) =
+            self.plugins.native_endpoint_returns.push(endpoint)
+        {
+            self.plugins.held_native_return = Some(endpoint);
         }
     }
     pub(in super::super) fn flush_held_native_return(&mut self) {
-        if let Some(endpoint) = self.held_native_return.take() {
+        if let Some(endpoint) = self.plugins.held_native_return.take() {
             self.return_native_endpoint(endpoint);
         }
     }
     pub(in super::super) fn drain_native_endpoint_loans(&mut self, closing: bool) {
         self.flush_held_native_return();
         for _ in 0..NATIVE_ENDPOINT_QUEUE_CAPACITY {
-            if self.held_native_return.is_some() || self.native_endpoint_returns.is_full() {
+            if self.plugins.held_native_return.is_some()
+                || self.plugins.native_endpoint_returns.is_full()
+            {
                 return;
             }
-            let Ok(endpoint) = self.native_endpoint_loans.pop() else {
+            let Ok(endpoint) = self.plugins.native_endpoint_loans.pop() else {
                 return;
             };
             if closing {
@@ -256,31 +294,42 @@ impl Callback {
     }
     pub(in super::super) fn return_requested_native_sources(&mut self) {
         self.flush_held_native_return();
-        let paused_endpoints = self.paused_native_sources.has_endpoints();
+        let paused_endpoints = self.plugins.paused_native_sources.has_endpoints();
         for index in 0..hex_lattice::MAX_STATEFUL_PROCESSORS {
-            if self.held_native_return.is_some() || self.native_endpoint_returns.is_full() {
+            if self.plugins.held_native_return.is_some()
+                || self.plugins.native_endpoint_returns.is_full()
+            {
                 return;
             }
-            let Some(endpoint) = self.native_sources.take_requested(index).or_else(|| {
-                paused_endpoints
-                    .then(|| self.paused_native_sources.take_requested(index))
-                    .flatten()
-            }) else {
+            let Some(endpoint) = self
+                .plugins
+                .native_sources
+                .take_requested(index)
+                .or_else(|| {
+                    paused_endpoints
+                        .then(|| self.plugins.paused_native_sources.take_requested(index))
+                        .flatten()
+                })
+            else {
                 continue;
             };
             self.return_native_endpoint(endpoint);
         }
     }
     pub(crate) fn has_native_source_endpoints(&self) -> bool {
-        self.native_sources.has_endpoints() || self.paused_native_sources.has_endpoints()
+        self.plugins.native_sources.has_endpoints()
+            || self.plugins.paused_native_sources.has_endpoints()
     }
     pub(crate) fn extract_native_source_endpoints_on_control(
         &mut self,
         destination: &mut [Option<crate::candidate_custody::NativeEndpointEnvelope>;
                  hex_lattice::MAX_STATEFUL_PROCESSORS],
     ) -> bool {
-        let root = self.candidate_root.root_id();
-        self.native_sources.extract(root, destination)
-            && self.paused_native_sources.extract(root, destination)
+        let root = self.custody.candidate_root.root_id();
+        self.plugins.native_sources.extract(root, destination)
+            && self
+                .plugins
+                .paused_native_sources
+                .extract(root, destination)
     }
 }

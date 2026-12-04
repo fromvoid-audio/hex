@@ -37,7 +37,6 @@ impl ActivePublication {
                     playback: RuntimeRef::Eligible(runtime),
                 })
             }
-            Self::Candidate(_) => None,
         }
     }
     pub(super) fn current_mut(&mut self) -> Option<ActiveMut<'_>> {
@@ -58,7 +57,6 @@ impl ActivePublication {
                     playback: RuntimeMut::Eligible(runtime),
                 })
             }
-            Self::Candidate(_) => None,
         }
     }
 }

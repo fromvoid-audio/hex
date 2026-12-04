@@ -62,7 +62,6 @@ impl PublicationControl {
 
     /// Admit an ordinary tempo edit through the ordinary resource book. A
     /// submission has a cancellable receipt and may still miss the exact cut.
-    #[allow(clippy::result_large_err)] // Refusal returns the actual graph to control.
     pub fn publish_tempo_cut_with_admission_on_control<E>(
         &mut self,
         playback: Playback,
@@ -95,48 +94,53 @@ impl Publication {
 
 impl Callback {
     pub(super) fn verified_tempo_cut_due(&mut self, frames: Option<usize>) -> bool {
-        if self.held_retirement.is_some() {
+        if self.custody.held_retirement.is_some() {
             return false;
         }
-        let Some(next) = self.deferred_eligible.as_ref() else {
+        let Some(next) = self.deferred_eligible() else {
             return false;
         };
         let Some(cut) = next.tempo_cut() else {
             return false;
         };
         let fence = cut.fence;
-        let reason = if let Some(reason) = next.preflight_refusal(&self.candidate_root) {
+        let reason = if let Some(reason) = next.preflight_refusal(&self.custody.candidate_root) {
             reason
         } else if next
             .receipt()
             .is_some_and(PublicationReceiptOwner::fenced_before_admission)
         {
             PlaybackHandoffRejection::FreshRuntimeCancelled
-        } else if let Some(old) = self.active.as_ref().and_then(ActivePublication::current)
+        } else if let Some(old) = self
+            .custody
+            .active
+            .as_ref()
+            .and_then(ActivePublication::current)
             && old.playback.playing()
             && old.control_context_generation == cut.control_generation
             && !Self::runtime_frontier_changed(
-                &self.status,
+                &self.transport.status,
                 old.revision,
                 old.playback.session_route_state_generation(),
                 fence,
             )
-            && self.status.consumed_command.load(Acquire) == fence.admitted_command_ticket
-            && self.transport_fade.is_none()
+            && self.transport.status.consumed_command.load(Acquire) == fence.admitted_command_ticket
+            && self.custody.transport_fade.is_none()
             && !self.stream_action_pending()
         {
             let current = old.playback.performance_frame();
             if current < cut.performance_frame {
                 if frames.is_some_and(|count| count != 0)
-                    && let Some(ActivePublication::Eligible(old)) = self.active.as_mut()
-                    && let Some(next) = self.deferred_eligible.as_mut()
+                    && let Some(ActivePublication::Eligible(old)) = self.custody.active.as_mut()
+                    && let Some(DeferredPublication::Eligible(next)) =
+                        self.custody.deferred.as_mut()
                 {
                     next.prewarm_tempo_cut(
                         old,
                         crate::candidate_custody::StreamInstall {
-                            domains: &mut self.domain_pages,
+                            domains: &mut self.custody.domain_pages,
                             pending_play: false,
-                            command_prefix: self.stream_prefix,
+                            command_prefix: self.custody.stream_prefix,
                             frames: TEMPO_STREAM_WINDOW_FRAMES,
                             fenced_restart: false,
                             foreign_continuation: false,
@@ -160,13 +164,12 @@ impl Callback {
 
     pub(super) fn prewarm_tempo_cut(&mut self) {
         use crate::candidate_custody::TempoStreamWindow;
-        let Some(next) = self
-            .deferred
-            .as_mut()
-            .filter(|next| next.playback.contains_streamed_sources())
-        else {
+        let Some(DeferredPublication::Legacy(next)) = self.custody.deferred.as_mut() else {
             return;
         };
+        if !next.playback.contains_streamed_sources() {
+            return;
+        }
         let Some(cut) = next
             .fresh_runtime_cancellation
             .as_ref()
@@ -174,7 +177,12 @@ impl Callback {
         else {
             return;
         };
-        let Some(old) = self.active.as_mut().and_then(ActivePublication::legacy_mut) else {
+        let Some(old) = self
+            .custody
+            .active
+            .as_mut()
+            .and_then(ActivePublication::legacy_mut)
+        else {
             return;
         };
         if old.playback.performance_frame() >= cut.performance_frame {
@@ -190,9 +198,9 @@ impl Callback {
             .prepare_install(
                 &mut next.playback,
                 Some((&mut old.playback, context, old.revision)),
-                &mut self.domain_pages,
+                &mut self.custody.domain_pages,
                 false,
-                self.stream_prefix,
+                self.custody.stream_prefix,
                 TEMPO_STREAM_WINDOW_FRAMES,
                 false,
                 false,
@@ -203,27 +211,31 @@ impl Callback {
         {
             // Speculative readiness must yield. Exact planning at the cut
             // reads the live donor and may choose a different page window.
-            streams.cancel_install(&mut self.domain_pages);
+            streams.cancel_install(&mut self.custody.domain_pages);
         }
     }
 
     pub(super) fn tempo_publication_due(&mut self, fence: FreshRuntimeFence) -> bool {
-        let Some(next) = self.deferred.as_ref() else {
+        let Some(next) = self.deferred_legacy() else {
             return true;
         };
-        if self.held_retirement.is_some() {
+        if self.custody.held_retirement.is_some() {
             return false;
         }
-        let old = self.active.as_ref().and_then(ActivePublication::legacy);
+        let old = self
+            .custody
+            .active
+            .as_ref()
+            .and_then(ActivePublication::legacy);
         let reason = if next
             .fresh_runtime_cancellation
             .as_ref()
             .is_some_and(PublicationReceiptOwner::fenced_before_admission)
         {
             PlaybackHandoffRejection::FreshRuntimeCancelled
-        } else if Self::runtime_fence_changed(&self.status, old, fence)
-            || self.status.consumed_command.load(Acquire) != fence.admitted_command_ticket
-            || self.transport_fade.is_some()
+        } else if Self::runtime_fence_changed(&self.transport.status, old, fence)
+            || self.transport.status.consumed_command.load(Acquire) != fence.admitted_command_ticket
+            || self.custody.transport_fade.is_some()
             || self.stream_action_pending()
         {
             PlaybackHandoffRejection::RuntimeFenceChanged

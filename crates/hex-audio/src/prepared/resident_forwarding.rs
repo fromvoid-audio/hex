@@ -142,7 +142,6 @@ impl endpoints::ClientEndpoints {
 impl Client {
     /// Resident-only compatibility handoff. A synchronous refusal returns the
     /// exact Playback; a queued request has one later real publication result.
-    #[allow(clippy::result_large_err)] // Return the actual graph inline without allocating on refusal.
     pub fn forward_resident_publication(
         &mut self,
         playback: Playback,
@@ -153,7 +152,7 @@ impl Client {
             return Err(PublishError {
                 kind: PublishErrorKind::Other,
                 reason: "audio client is closed",
-                playback,
+                playback: Box::new(playback),
             });
         };
         if endpoint.status.constructor_mode.load(Acquire)
@@ -164,35 +163,35 @@ impl Client {
             return Err(PublishError {
                 kind: PublishErrorKind::Other,
                 reason: "resident publication unavailable",
-                playback,
+                playback: Box::new(playback),
             });
         }
         let Ok(mut slot) = endpoint.resident_forwarding.slot.try_lock() else {
             return Err(PublishError {
                 kind: PublishErrorKind::Other,
                 reason: "resident publication busy",
-                playback,
+                playback: Box::new(playback),
             });
         };
         if slot.worker_owned {
             return Err(PublishError {
                 kind: PublishErrorKind::Other,
                 reason: "graph publication belongs to the audio worker for this output",
-                playback,
+                playback: Box::new(playback),
             });
         }
         if slot.suspended {
             return Err(PublishError {
                 kind: PublishErrorKind::Other,
                 reason: "resident publication suspended for fresh output",
-                playback,
+                playback: Box::new(playback),
             });
         }
         if slot.busy {
             return Err(PublishError {
                 kind: PublishErrorKind::Other,
                 reason: "resident publication busy",
-                playback,
+                playback: Box::new(playback),
             });
         }
         let Some(pcm) = playback
@@ -202,14 +201,14 @@ impl Client {
             return Err(PublishError {
                 kind: PublishErrorKind::Other,
                 reason: "resident pcm obligation overflow",
-                playback,
+                playback: Box::new(playback),
             });
         };
         let Some(next) = slot.next.checked_add(1) else {
             return Err(PublishError {
                 kind: PublishErrorKind::Other,
                 reason: "resident publication token exhausted",
-                playback,
+                playback: Box::new(playback),
             });
         };
         let token = ResidentPublicationToken(next);
@@ -680,7 +679,7 @@ mod tests {
         // A second request may enter the one cell after result collection, but
         // actual queue/pending pressure still returns its exact original owner.
         let refused_ticket = client
-            .forward_resident_publication(refused.playback, PublicationPolicy::InheritRuntime, 7)
+            .forward_resident_publication(*refused.playback, PublicationPolicy::InheritRuntime, 7)
             .unwrap();
         worker.control().unwrap().poll_resident_publication();
         let response = client.try_resident_publication_response().unwrap();

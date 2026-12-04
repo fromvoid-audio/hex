@@ -1129,7 +1129,7 @@ fn ordinary_case(sampler: bool, keyboard: bool, grouped: bool, stop_restart: boo
             .command_with_ticket(PlaybackCommand::PlayFrom(2))
             .unwrap();
         data.owner_mut().unwrap().run(|callback, _| {
-            assert_eq!(callback.stream_pending_play, Some(play));
+            assert_eq!(callback.custody.stream_pending_play, Some(play));
             callback.report_render_fault(Some(&Invalid("injected buffered failure")), 0);
         });
         assert_eq!(
@@ -1861,12 +1861,16 @@ fn file_tempo_cut_requests_future_page_and_missing_it_keeps_playing() {
         let mut protected = false;
         data.owner_mut().unwrap().run(|callback, _| {
             protected = callback
+                .custody
                 .deferred
                 .as_ref()
+                .and_then(DeferredPublication::legacy)
                 .and_then(|next| next.streams.as_ref())
                 .is_some_and(|streams| {
-                    streams
-                        .test_domain_protected(&mut callback.domain_pages, page_key.source.into())
+                    streams.test_domain_protected(
+                        &mut callback.custody.domain_pages,
+                        page_key.source.into(),
+                    )
                 })
         });
         if protected {
@@ -2265,14 +2269,14 @@ fn pending_replacement_case(
         };
         let mut stamp = None;
         data.owner_mut().unwrap().run(|c, _| {
-            let Some(ActivePublication::Legacy(active)) = c.active.as_ref() else {
+            let Some(ActivePublication::Legacy(active)) = c.custody.active.as_ref() else {
                 panic!("active graph")
             };
             let (loan, epoch) = active
                 .streams
                 .as_ref()
                 .unwrap()
-                .test_loan_for(&mut c.domain_pages, first.source)
+                .test_loan_for(&mut c.custody.domain_pages, first.source)
                 .unwrap();
             *epoch += 1;
             let value = hex_stream::ReadinessStamp {
@@ -2301,14 +2305,14 @@ fn pending_replacement_case(
         loop {
             let mut ready = false;
             data.owner_mut().unwrap().run(|c, _| {
-                let Some(ActivePublication::Legacy(active)) = c.active.as_ref() else {
+                let Some(ActivePublication::Legacy(active)) = c.custody.active.as_ref() else {
                     panic!("active graph")
                 };
                 let (loan, _) = active
                     .streams
                     .as_ref()
                     .unwrap()
-                    .test_loan_for(&mut c.domain_pages, first.source)
+                    .test_loan_for(&mut c.custody.domain_pages, first.source)
                     .unwrap();
                 ready = loan
                     .service(hex_stream::ProtectionRole::Candidate, stamp, 1, 1)
@@ -2322,28 +2326,28 @@ fn pending_replacement_case(
             std::thread::yield_now();
         }
         data.owner_mut().unwrap().run(|c, _| {
-            let Some(ActivePublication::Legacy(active)) = c.active.as_ref() else {
+            let Some(ActivePublication::Legacy(active)) = c.custody.active.as_ref() else {
                 panic!("active graph")
             };
             let (loan, _) = active
                 .streams
                 .as_ref()
                 .unwrap()
-                .test_loan_for(&mut c.domain_pages, first.source)
+                .test_loan_for(&mut c.custody.domain_pages, first.source)
                 .unwrap();
             loan.test_prefetch_audio_page(b_key, 2);
         });
         loop {
             let mut ready = false;
             data.owner_mut().unwrap().run(|c, _| {
-                let Some(ActivePublication::Legacy(active)) = c.active.as_ref() else {
+                let Some(ActivePublication::Legacy(active)) = c.custody.active.as_ref() else {
                     panic!("active graph")
                 };
                 let (loan, _) = active
                     .streams
                     .as_ref()
                     .unwrap()
-                    .test_loan_for(&mut c.domain_pages, first.source)
+                    .test_loan_for(&mut c.custody.domain_pages, first.source)
                     .unwrap();
                 ready = loan.test_ready_page(hex_stream::ResourcePageKey {
                     source: b_key.into(),
@@ -2360,19 +2364,19 @@ fn pending_replacement_case(
             std::thread::yield_now();
         }
         data.owner_mut().unwrap().run(|c, _| {
-            let Some(ActivePublication::Legacy(active)) = c.active.as_ref() else {
+            let Some(ActivePublication::Legacy(active)) = c.custody.active.as_ref() else {
                 panic!("active graph")
             };
             let (loan, _) = active
                 .streams
                 .as_ref()
                 .unwrap()
-                .test_loan_for(&mut c.domain_pages, first.source)
+                .test_loan_for(&mut c.custody.domain_pages, first.source)
                 .unwrap();
             assert!(loan.cancel(hex_stream::ProtectionRole::Candidate, stamp.request_epoch));
         });
         data.owner_mut().unwrap().run(|c, _| {
-            let Some(ActivePublication::Legacy(active)) = c.active.as_ref() else {
+            let Some(ActivePublication::Legacy(active)) = c.custody.active.as_ref() else {
                 panic!("active graph")
             };
             let streams = active.streams.as_ref().unwrap();
@@ -2392,7 +2396,7 @@ fn pending_replacement_case(
                 first,
             ] {
                 assert!(
-                    streams.test_has_extent(&mut c.domain_pages, extent),
+                    streams.test_has_extent(&mut c.custody.domain_pages, extent),
                     "fixture page missing: {extent:?}"
                 );
             }
@@ -2416,12 +2420,12 @@ fn pending_replacement_case(
         }
         let mut cached = [false; 2];
         data.owner_mut().unwrap().run(|c, _| {
-            if let Some(ActivePublication::Legacy(active)) = c.active.as_ref()
+            if let Some(ActivePublication::Legacy(active)) = c.custody.active.as_ref()
                 && let Some(streams) = active.streams.as_ref()
             {
                 for (page_index, result) in cached.iter_mut().enumerate() {
                     *result = streams.test_has_extent(
-                        &mut c.domain_pages,
+                        &mut c.custody.domain_pages,
                         hex_engine::StreamResourceExtent {
                             source: a_key.into(),
                             page_index: page_index as u64,
@@ -2463,11 +2467,11 @@ fn pending_replacement_case(
             loop {
                 let mut ready = false;
                 data.owner_mut().unwrap().run(|c, _| {
-                    if let Some(ActivePublication::Legacy(active)) = c.active.as_ref()
+                    if let Some(ActivePublication::Legacy(active)) = c.custody.active.as_ref()
                         && let Some(streams) = active.streams.as_ref()
                     {
                         ready = streams.test_ready_page(
-                            &mut c.domain_pages,
+                            &mut c.custody.domain_pages,
                             hex_stream::ResourcePageKey {
                                 source: a_key.into(),
                                 page_index: 2,
@@ -2550,10 +2554,10 @@ fn pending_replacement_case(
         };
         let mut cached = false;
         data.owner_mut().unwrap().run(|c, _| {
-            if let Some(ActivePublication::Legacy(active)) = c.active.as_ref()
+            if let Some(ActivePublication::Legacy(active)) = c.custody.active.as_ref()
                 && let Some(streams) = active.streams.as_ref()
             {
-                cached = streams.test_has_extent(&mut c.domain_pages, a0);
+                cached = streams.test_has_extent(&mut c.custody.domain_pages, a0);
             }
         });
         assert!(cached, "loop destination must be resident");
@@ -2595,10 +2599,10 @@ fn pending_replacement_case(
         };
         cached = false;
         data.owner_mut().unwrap().run(|c, _| {
-            if let Some(ActivePublication::Legacy(active)) = c.active.as_ref()
+            if let Some(ActivePublication::Legacy(active)) = c.custody.active.as_ref()
                 && let Some(streams) = active.streams.as_ref()
             {
-                cached = streams.test_has_extent(&mut c.domain_pages, a0);
+                cached = streams.test_has_extent(&mut c.custody.domain_pages, a0);
             }
         });
         assert!(
@@ -2647,10 +2651,10 @@ fn pending_replacement_case(
         };
         let mut cached = false;
         data.owner_mut().unwrap().run(|c, _| {
-            if let Some(ActivePublication::Legacy(active)) = c.active.as_ref()
+            if let Some(ActivePublication::Legacy(active)) = c.custody.active.as_ref()
                 && let Some(streams) = active.streams.as_ref()
             {
-                cached = streams.test_has_extent(&mut c.domain_pages, extent);
+                cached = streams.test_has_extent(&mut c.custody.domain_pages, extent);
             }
         });
         assert!(cached, "A1 must be resident before candidate publication");
@@ -2668,10 +2672,10 @@ fn pending_replacement_case(
         }
         cached = false;
         data.owner_mut().unwrap().run(|c, _| {
-            if let Some(ActivePublication::Legacy(active)) = c.active.as_ref()
+            if let Some(ActivePublication::Legacy(active)) = c.custody.active.as_ref()
                 && let Some(streams) = active.streams.as_ref()
             {
-                cached = streams.test_has_extent(&mut c.domain_pages, extent);
+                cached = streams.test_has_extent(&mut c.custody.domain_pages, extent);
             }
         });
         assert!(
@@ -2729,7 +2733,7 @@ fn pending_replacement_case(
         );
         let mut prefix = None;
         data.owner_mut().unwrap().run(|c, _| {
-            let Some(ActivePublication::Legacy(active)) = c.active.as_ref() else {
+            let Some(ActivePublication::Legacy(active)) = c.custody.active.as_ref() else {
                 panic!("active graph")
             };
             let due = active
@@ -3194,14 +3198,14 @@ fn seek_then_source_replacement_does_not_render_late_old_generation() {
         });
     let mut stamp = None;
     data.owner_mut().unwrap().run(|callback, _| {
-        let Some(ActivePublication::Legacy(active)) = callback.active.as_ref() else {
+        let Some(ActivePublication::Legacy(active)) = callback.custody.active.as_ref() else {
             panic!("active graph")
         };
         let (loan, epoch) = active
             .streams
             .as_ref()
             .unwrap()
-            .test_loan_for(&mut callback.domain_pages, old_key.into())
+            .test_loan_for(&mut callback.custody.domain_pages, old_key.into())
             .unwrap();
         *epoch += 1;
         let value = hex_stream::ReadinessStamp {
@@ -3230,14 +3234,14 @@ fn seek_then_source_replacement_does_not_render_late_old_generation() {
     loop {
         let mut ready = false;
         data.owner_mut().unwrap().run(|callback, _| {
-            let Some(ActivePublication::Legacy(active)) = callback.active.as_ref() else {
+            let Some(ActivePublication::Legacy(active)) = callback.custody.active.as_ref() else {
                 panic!("active graph")
             };
             let (loan, _) = active
                 .streams
                 .as_ref()
                 .unwrap()
-                .test_loan_for(&mut callback.domain_pages, old_key.into())
+                .test_loan_for(&mut callback.custody.domain_pages, old_key.into())
                 .unwrap();
             ready = loan
                 .service(hex_stream::ProtectionRole::Candidate, stamp, 2, 2)
@@ -3254,14 +3258,14 @@ fn seek_then_source_replacement_does_not_render_late_old_generation() {
         std::thread::yield_now();
     }
     data.owner_mut().unwrap().run(|callback, _| {
-        let Some(ActivePublication::Legacy(active)) = callback.active.as_ref() else {
+        let Some(ActivePublication::Legacy(active)) = callback.custody.active.as_ref() else {
             panic!("active graph")
         };
         let (loan, _) = active
             .streams
             .as_ref()
             .unwrap()
-            .test_loan_for(&mut callback.domain_pages, old_key.into())
+            .test_loan_for(&mut callback.custody.domain_pages, old_key.into())
             .unwrap();
         assert!(loan.cancel(hex_stream::ProtectionRole::Candidate, stamp.request_epoch));
     });
@@ -3324,14 +3328,14 @@ fn seek_then_source_replacement_does_not_render_late_old_generation() {
     loop {
         let mut ready = false;
         data.owner_mut().unwrap().run(|callback, _| {
-            let Some(ActivePublication::Legacy(active)) = callback.active.as_ref() else {
+            let Some(ActivePublication::Legacy(active)) = callback.custody.active.as_ref() else {
                 panic!("active graph")
             };
             let (loan, _) = active
                 .streams
                 .as_ref()
                 .unwrap()
-                .test_loan_for(&mut callback.domain_pages, new_key.into())
+                .test_loan_for(&mut callback.custody.domain_pages, new_key.into())
                 .unwrap();
             ready = loan.test_ready_page(hex_stream::ResourcePageKey {
                 source: old_key.into(),
@@ -3368,14 +3372,14 @@ fn seek_then_source_replacement_does_not_render_late_old_generation() {
         replacement_destination + 256
     );
     data.owner_mut().unwrap().run(|callback, _| {
-        let Some(ActivePublication::Legacy(active)) = callback.active.as_ref() else {
+        let Some(ActivePublication::Legacy(active)) = callback.custody.active.as_ref() else {
             panic!("active graph")
         };
         let (loan, _) = active
             .streams
             .as_ref()
             .unwrap()
-            .test_loan_for(&mut callback.domain_pages, new_key.into())
+            .test_loan_for(&mut callback.custody.domain_pages, new_key.into())
             .unwrap();
         assert!(
             !loan.test_ready_page(hex_stream::ResourcePageKey {
@@ -3629,7 +3633,12 @@ fn candidate_two_domain_capacity_case(action: TwoDomainAfterPressure) {
     assert!(!control.status.stream_buffering.load(Acquire));
     assert_eq!(output, [[0.5; 2]; 256], "old sources remain audible");
     data.owner_mut().unwrap().run(|c, _| {
-        let deferred = c.deferred.as_ref().expect("candidate remains owned");
+        let deferred = c
+            .custody
+            .deferred
+            .as_ref()
+            .and_then(DeferredPublication::legacy)
+            .expect("candidate remains owned");
         assert!(
             !deferred.streams.as_ref().unwrap().has_install_pending(),
             "partial candidate intents must roll back"
@@ -3639,7 +3648,7 @@ fn candidate_two_domain_capacity_case(action: TwoDomainAfterPressure) {
                 .streams
                 .as_ref()
                 .unwrap()
-                .test_candidate_role_idle(&mut c.domain_pages, first_key.into()),
+                .test_candidate_role_idle(&mut c.custody.domain_pages, first_key.into()),
             "first domain's actual candidate role must be idle"
         );
     });
@@ -3669,6 +3678,7 @@ fn candidate_two_domain_capacity_case(action: TwoDomainAfterPressure) {
                 let mut failure = None;
                 data.owner_mut().unwrap().run(|c, _| {
                     let loan = c
+                        .custody
                         .domain_pages
                         .iter_mut()
                         .flatten()
@@ -3937,15 +3947,15 @@ fn partial_domain_readiness_case(replace_while_stalled: bool) {
     >| {
         let mut result = (false, false);
         data.owner_mut().unwrap().run(|c, _| {
-            if let Some(ActivePublication::Legacy(active)) = c.active.as_ref()
+            if let Some(ActivePublication::Legacy(active)) = c.custody.active.as_ref()
                 && let Some(streams) = active.streams.as_ref()
             {
                 result.0 = streams.test_domain_cached(
-                    &mut c.domain_pages,
+                    &mut c.custody.domain_pages,
                     hex_engine::StreamResourceKey::Audio(first_key),
                 );
                 result.1 = streams.test_domain_protected(
-                    &mut c.domain_pages,
+                    &mut c.custody.domain_pages,
                     hex_engine::StreamResourceKey::Audio(first_key),
                 );
             }
@@ -3970,11 +3980,11 @@ fn partial_domain_readiness_case(replace_while_stalled: bool) {
     }
     let mut coalesced = false;
     data.owner_mut().unwrap().run(|c, _| {
-        if let Some(ActivePublication::Legacy(active)) = c.active.as_ref()
+        if let Some(ActivePublication::Legacy(active)) = c.custody.active.as_ref()
             && let Some(streams) = active.streams.as_ref()
         {
             coalesced = streams.test_coalesced_prefetch(
-                &mut c.domain_pages,
+                &mut c.custody.domain_pages,
                 hex_stream::ResourcePageKey {
                     source: second_key.into(),
                     page_index: 1,
@@ -4210,14 +4220,14 @@ fn prepared_audio_domain_gate_with_hold(action: GatedPageAction, settled: bool) 
             std::thread::yield_now();
         }
         data.owner_mut().unwrap().run(|callback, _| {
-            let Some(ActivePublication::Legacy(active)) = callback.active.as_ref() else {
+            let Some(ActivePublication::Legacy(active)) = callback.custody.active.as_ref() else {
                 panic!("active streamed graph")
             };
             let (loan, _) = active
                 .streams
                 .as_ref()
                 .unwrap()
-                .test_loan_for(&mut callback.domain_pages, source_key.into())
+                .test_loan_for(&mut callback.custody.domain_pages, source_key.into())
                 .unwrap();
             loan.test_prefetch_audio_page(source_key, 2);
         });
@@ -4225,14 +4235,15 @@ fn prepared_audio_domain_gate_with_hold(action: GatedPageAction, settled: bool) 
             measured_render(&mut data, &mut output);
             let mut destination_ready = false;
             data.owner_mut().unwrap().run(|callback, _| {
-                let Some(ActivePublication::Legacy(active)) = callback.active.as_ref() else {
+                let Some(ActivePublication::Legacy(active)) = callback.custody.active.as_ref()
+                else {
                     panic!("active streamed graph")
                 };
                 let (loan, _) = active
                     .streams
                     .as_ref()
                     .unwrap()
-                    .test_loan_for(&mut callback.domain_pages, source_key.into())
+                    .test_loan_for(&mut callback.custody.domain_pages, source_key.into())
                     .unwrap();
                 destination_ready = loan.has_resource_extent(hex_engine::StreamResourceExtent {
                     source: source_key.into(),
@@ -4396,14 +4407,15 @@ fn prepared_audio_domain_gate_with_hold(action: GatedPageAction, settled: bool) 
         >| {
             let mut ready = false;
             data.owner_mut().unwrap().run(|callback, _| {
-                let Some(ActivePublication::Legacy(active)) = callback.active.as_ref() else {
+                let Some(ActivePublication::Legacy(active)) = callback.custody.active.as_ref()
+                else {
                     panic!("active streamed graph")
                 };
                 let (loan, _) = active
                     .streams
                     .as_ref()
                     .unwrap()
-                    .test_loan_for(&mut callback.domain_pages, source_key.into())
+                    .test_loan_for(&mut callback.custody.domain_pages, source_key.into())
                     .unwrap();
                 ready = loan.test_ready_page(hex_stream::ResourcePageKey {
                     source: source_key.into(),
@@ -4428,28 +4440,30 @@ fn prepared_audio_domain_gate_with_hold(action: GatedPageAction, settled: bool) 
             assert!(!control.status.playing.load(Acquire));
             assert_eq!(output, [[0.0; 2]; 256]);
             data.owner_mut().unwrap().run(|callback, _| {
-                let Some(ActivePublication::Legacy(active)) = callback.active.as_ref() else {
+                let Some(ActivePublication::Legacy(active)) = callback.custody.active.as_ref()
+                else {
                     panic!("active streamed graph")
                 };
                 let (loan, _) = active
                     .streams
                     .as_ref()
                     .unwrap()
-                    .test_loan_for(&mut callback.domain_pages, source_key.into())
+                    .test_loan_for(&mut callback.custody.domain_pages, source_key.into())
                     .unwrap();
                 loan.test_prefetch_audio_page(source_key, 2);
             });
             loop {
                 let mut available = false;
                 data.owner_mut().unwrap().run(|callback, _| {
-                    let Some(ActivePublication::Legacy(active)) = callback.active.as_ref() else {
+                    let Some(ActivePublication::Legacy(active)) = callback.custody.active.as_ref()
+                    else {
                         panic!("active streamed graph")
                     };
                     let (loan, _) = active
                         .streams
                         .as_ref()
                         .unwrap()
-                        .test_loan_for(&mut callback.domain_pages, source_key.into())
+                        .test_loan_for(&mut callback.custody.domain_pages, source_key.into())
                         .unwrap();
                     available = loan.test_ready_page(hex_stream::ResourcePageKey {
                         source: source_key.into(),
@@ -4776,13 +4790,14 @@ fn refused_parameter_successor_reenables_predecessor_launch_prewarm() {
         let counted = allocation_counter::measure(|| {
             data.owner_mut().unwrap().run(|callback, _| {
                 if let Some(mut active) = callback
+                    .custody
                     .active
                     .as_mut()
                     .and_then(ActivePublication::stream_view)
                 {
                     pinned = active.test_launch_prewarm_protected(
-                        &mut callback.domain_pages,
-                        callback.stream_prefix,
+                        &mut callback.custody.domain_pages,
+                        callback.custody.stream_prefix,
                     );
                 }
             });
@@ -4806,12 +4821,13 @@ fn refused_parameter_successor_reenables_predecessor_launch_prewarm() {
     // rejection below must restore the retained graph's pending schedule.
     data.owner_mut().unwrap().run(|callback, _| {
         callback
+            .custody
             .active
             .as_mut()
             .unwrap()
             .stream_view()
             .unwrap()
-            .publication_replaces_prewarm(&mut callback.domain_pages);
+            .publication_replaces_prewarm(&mut callback.custody.domain_pages);
     });
     control
         .status
@@ -4875,14 +4891,15 @@ fn refused_parameter_successor_reenables_predecessor_launch_prewarm() {
     // revocation before a command is admitted on the predecessor.
     data.owner_mut().unwrap().run(|callback, _| {
         callback.begin_block();
-        assert!(callback.deferred.is_some());
+        assert!(callback.custody.deferred.is_some());
         callback
+            .custody
             .active
             .as_mut()
             .unwrap()
             .stream_view()
             .unwrap()
-            .publication_replaces_prewarm(&mut callback.domain_pages);
+            .publication_replaces_prewarm(&mut callback.custody.domain_pages);
     });
     control
         .action_with_ticket(PlaybackAction::SetMetronome(true))
@@ -5045,8 +5062,7 @@ fn rejected_quantized_stream_releases_pending_candidate_pages(stale: bool) {
         measured_render(&mut data, &mut output);
         data.owner_mut().unwrap().run(|callback, _| {
             pending = callback
-                .deferred
-                .as_ref()
+                .deferred_legacy()
                 .and_then(|p| p.streams.as_ref())
                 .is_some_and(|s| s.has_install_pending());
         });
@@ -5272,8 +5288,7 @@ fn ordinary_file_removal_rollback(cancel: bool) {
     data.owner_mut().unwrap().run(|callback, _| {
         assert!(
             callback
-                .deferred
-                .as_ref()
+                .deferred_legacy()
                 .unwrap()
                 .playback
                 .native_removal_started()

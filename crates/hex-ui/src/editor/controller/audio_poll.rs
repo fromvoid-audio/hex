@@ -1193,7 +1193,7 @@ impl EditorView {
                     project_revision: pending.project_revision,
                     project_generation: pending.project_generation,
                     state: pending.state,
-                    playback: rejected.playback,
+                    playback: *rejected.playback,
                     install_fresh_runtime: pending.install_fresh_runtime,
                     fresh_runtime_fence: pending.fresh_runtime_fence,
                     prepared_revision: pending.prepared_revision,

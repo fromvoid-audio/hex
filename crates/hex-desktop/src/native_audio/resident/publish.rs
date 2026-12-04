@@ -707,7 +707,7 @@ impl NativeAudioSink {
                     (None, None) if tempo_edit.is_some_and(|edit| edit.retry_of.is_some()) => {
                         Err(hex_audio::prepared::AdmittedPublishError::Admission {
                             reason: "tempo retry lost its original running source".into(),
-                            playback: retained_playback,
+                            playback: Box::new(retained_playback),
                         })
                     }
                     (None, Some(cut)) => control.publish_tempo_cut_with_admission_on_control(
@@ -742,12 +742,12 @@ impl NativeAudioSink {
                             }
                             Ok(_) => Err(hex_audio::prepared::AdmittedPublishError::Admission {
                                 reason: "vst3 continuation gesture changed".into(),
-                                playback: retained_playback,
+                                playback: Box::new(retained_playback),
                             }),
                             Err(error) => {
                                 Err(hex_audio::prepared::AdmittedPublishError::Admission {
                                     reason: error,
-                                    playback: retained_playback,
+                                    playback: Box::new(retained_playback),
                                 })
                             }
                         }
@@ -796,7 +796,7 @@ impl NativeAudioSink {
                         // but the caller's admission hook may already have won.
                         // Retry the exact graph and preserve that cutoff while
                         // the resource owner rolls back its unpublished proposal.
-                        retained_playback = error.playback;
+                        retained_playback = *error.playback;
                         control.reclaim();
                         control.poll_resident_publication();
                         std::thread::sleep(std::time::Duration::from_millis(5));
@@ -853,7 +853,7 @@ impl NativeAudioSink {
                 Err(hex_audio::prepared::AdmittedPublishError::Admission { reason, playback }) => {
                     Err(ResidentPublicationRefusal {
                         kind: hex_session::service::ResidentPublicationFailure::Other,
-                        playback,
+                        playback: *playback,
                         error: reason,
                     })
                 }
@@ -868,7 +868,7 @@ impl NativeAudioSink {
                     };
                     Err(ResidentPublicationRefusal {
                         kind,
-                        playback: error.playback,
+                        playback: *error.playback,
                         error: error.reason.into(),
                     })
                 }
