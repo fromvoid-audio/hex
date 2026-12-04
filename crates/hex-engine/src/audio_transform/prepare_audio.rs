@@ -136,8 +136,48 @@ impl AudioTransformPreparation {
         } else {
             (first, length)
         };
+        let domain = &edit.domain;
+        let region_start = domain
+            .source_offset
+            .checked_sub(window_offset)
+            .ok_or(Invalid("grouped audio source window does not cover clip"))?;
+        if region_start
+            .checked_add(domain.source_length)
+            .is_none_or(|end| end > source.frames().len() as u64)
+        {
+            return Err(Invalid("grouped audio source window does not cover clip"));
+        }
+        let direct_event_source = if edit.domain.events.is_some()
+            && !read_root.domain.warp_enabled
+            && read_root.domain.pitch_cents == 0
+            && read_root.domain.source_gain.is_empty()
+            && !read_root.domain.looping
+            && read_root.domain.source_phase == 0
+            && (8_000..=192_000).contains(&source.sample_rate())
+            && read_length > 0
+            && read_length <= read_root.domain.source_length
+            && read_length <= hex_warp::MAX_OUTPUT_FRAMES as u64
+        {
+            let start = usize::try_from(region_start)
+                .map_err(|_| Invalid("grouped audio source window does not cover clip"))?;
+            let len = usize::try_from(read_length)
+                .map_err(|_| Invalid("audio event source length overflow"))?;
+            let end = start
+                .checked_add(len)
+                .ok_or(Invalid("grouped audio source window does not cover clip"))?;
+            Some(
+                source
+                    .frames()
+                    .get(start..end)
+                    .ok_or(Invalid("grouped audio source window does not cover clip"))?,
+            )
+        } else {
+            None
+        };
         let reservation = self.reserve_with_eviction(bytes)?;
-        let scratch_reservation = if let Some(events) = &edit.domain.events {
+        let scratch_reservation = if direct_event_source.is_none()
+            && let Some(events) = &edit.domain.events
+        {
             let has_live_fork = read_root.domain.warp_enabled
                 && !events.warp_sources.is_empty()
                 && events
@@ -162,17 +202,6 @@ impl AudioTransformPreparation {
             source_frame: p.frame,
             gain_q16: p.gain_q16,
         }));
-        let domain = &edit.domain;
-        let region_start = domain
-            .source_offset
-            .checked_sub(window_offset)
-            .ok_or(Invalid("grouped audio source window does not cover clip"))?;
-        if region_start
-            .checked_add(domain.source_length)
-            .is_none_or(|end| end > source.frames().len() as u64)
-        {
-            return Err(Invalid("grouped audio source window does not cover clip"));
-        }
         let mode = render_mode(domain)?;
         let input = hex_warp::Input {
             frames: source.frames(),
@@ -203,11 +232,18 @@ impl AudioTransformPreparation {
             .map(|rendered| rendered.frames)
             .map_err(warp_error)
         };
-        let mut rendered = render_source(read_root)?;
+        let mut owned_source = if direct_event_source.is_none() {
+            Some(render_source(read_root)?)
+        } else {
+            None
+        };
+        let source_frames = direct_event_source
+            .or(owned_source.as_deref())
+            .ok_or(Invalid("audio event source unavailable"))?;
         let event_source_peaks = if cacheable && previews_event_source_peaks(edit) {
             let capture = |clock| {
                 PreparedEventSourcePeaks::capture(
-                    &rendered,
+                    source_frames,
                     clock,
                     preview_peaks::event_source_budget(),
                     || self.cancelled(),
@@ -261,10 +297,13 @@ impl AudioTransformPreparation {
         } else {
             None
         };
-        if edit.domain.events.is_some() {
-            rendered = events::compose(
+        let mut rendered = if edit.domain.events.is_some() {
+            if self.cancelled() {
+                return Err(Invalid("audio preparation cancelled"));
+            }
+            events::compose(
                 events::EventSource {
-                    frames: &rendered,
+                    frames: source_frames,
                     root: read_root,
                     zero_in_destination: edit
                         .domain
@@ -300,8 +339,13 @@ impl AudioTransformPreparation {
                     }
                     Ok(pcm)
                 },
-            )?;
-        }
+            )?
+        } else {
+            owned_source
+                .take()
+                .ok_or(Invalid("audio transform output unavailable"))?
+        };
+        drop(owned_source);
         drop(scratch_reservation);
         mapping::apply_fade(&mut rendered, 0, edit, tempo_map, &self.shutdown)?;
         let audio = Audio::from_derived(source.sample_rate(), rendered, reservation)?;

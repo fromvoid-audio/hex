@@ -506,3 +506,245 @@ fn sample_batch4_interval_and_unit_step_window_match_scalar_bit_for_bit() {
         }
     }
 }
+
+#[test]
+fn unity_resample_charges_one_work_unit_per_frame_and_matches_input_oracle() {
+    let frames: Vec<Frame> = (0..4_096)
+        .map(|i| {
+            let t = i as f32 * 0.017;
+            [(t.sin() * 0.7), ((t * 1.3).cos() * 0.5)]
+        })
+        .collect();
+    let envelope = [
+        GainPoint {
+            source_frame: 0,
+            gain_q16: 65_536,
+        },
+        GainPoint {
+            source_frame: 2_048,
+            gain_q16: 32_768,
+        },
+    ];
+    let cases: [(&str, Input<'_>, Mode, Vec<MapSegment>, usize); 4] = [
+        (
+            "plain-with-tail-zeros",
+            Input {
+                frames: &frames,
+                sample_rate: 44_100,
+                region_start: 128,
+                region_length: 3_000,
+                phase: 0,
+                looping: false,
+                envelope: &[],
+            },
+            Mode::Resample,
+            vec![MapSegment {
+                output_start: 0,
+                output_end: 3_500,
+                source_start_q32: 0,
+                source_end_q32: 3_500 * Q32,
+            }],
+            3_500,
+        ),
+        (
+            "looping-with-phase",
+            Input {
+                frames: &frames,
+                sample_rate: 44_100,
+                region_start: 64,
+                region_length: 1_500,
+                phase: 333,
+                looping: true,
+                envelope: &[],
+            },
+            Mode::Resample,
+            vec![MapSegment {
+                output_start: 0,
+                output_end: 3_200,
+                source_start_q32: 0,
+                source_end_q32: 3_200 * Q32,
+            }],
+            3_200,
+        ),
+        (
+            "source-gain-envelope",
+            Input {
+                frames: &frames,
+                sample_rate: 48_000,
+                region_start: 0,
+                region_length: 2_500,
+                phase: 0,
+                looping: false,
+                envelope: &envelope,
+            },
+            Mode::Resample,
+            vec![MapSegment {
+                output_start: 0,
+                output_end: 2_500,
+                source_start_q32: 0,
+                source_end_q32: 2_500 * Q32,
+            }],
+            2_500,
+        ),
+        (
+            "repitch-multi-segment-unity",
+            Input {
+                frames: &frames,
+                sample_rate: 44_100,
+                region_start: 0,
+                region_length: 4_096,
+                phase: 0,
+                looping: false,
+                envelope: &[],
+            },
+            Mode::RePitch,
+            vec![
+                MapSegment {
+                    output_start: 0,
+                    output_end: 1_024,
+                    source_start_q32: 500 * Q32,
+                    source_end_q32: 1_524 * Q32,
+                },
+                MapSegment {
+                    output_start: 1_024,
+                    output_end: 2_500,
+                    source_start_q32: 1_524 * Q32,
+                    source_end_q32: 3_000 * Q32,
+                },
+            ],
+            2_500,
+        ),
+    ];
+
+    for (label, input, mode, segments, output_frames) in cases {
+        let map = TimeMap::new(segments, output_frames).unwrap();
+        let request = Request {
+            attacks: &[],
+            input,
+            map: &map,
+            output_frames,
+            pitch_cents: 0,
+            mode,
+        };
+        let rendered = render_with_resampler(&request, Resampler::V2, &mut || false).unwrap();
+        assert_eq!(
+            rendered.work_units, output_frames as u64,
+            "{label}: unity resample must charge 1 work unit per frame"
+        );
+        assert!(
+            rendered.peak_scratch_bytes < super::bank_bytes(Resampler::V2),
+            "{label}: unity resample must skip the V2 filter bank allocation"
+        );
+        for (i, &actual) in rendered.frames.iter().enumerate() {
+            let pos = map.position_q32(i as i128).unwrap();
+            let expected = finite(input.frame(pos >> 32)).unwrap();
+            assert_eq!(
+                actual.map(f32::to_bits),
+                expected.map(f32::to_bits),
+                "{label}: sample mismatch at frame {i}"
+            );
+        }
+        // Regression proof: a tight limit matching output_frames succeeds
+        // whereas charging 128 V2 taps/frame would hit Error::WorkLimit.
+        let mut never = || false;
+        let mut tight = Work {
+            cancel: &mut never,
+            used: 0,
+            limit: output_frames as u64,
+            scratch: 0,
+            base_scratch: 0,
+            resampler: Resampler::V2,
+        };
+        let direct = super::render(&request, 1.0, &mut tight).unwrap();
+        assert_eq!(direct.len(), output_frames);
+        assert_eq!(tight.used, output_frames as u64);
+    }
+
+    // Cooperative cancellation and nonfinite rejection stay enforced.
+    let map = TimeMap::new(
+        vec![MapSegment {
+            output_start: 0,
+            output_end: 3_072,
+            source_start_q32: 0,
+            source_end_q32: 3_072 * Q32,
+        }],
+        3_072,
+    )
+    .unwrap();
+    let mut polls = 0usize;
+    let cancelled = render_with_resampler(
+        &Request {
+            attacks: &[],
+            input: Input {
+                frames: &frames,
+                sample_rate: 44_100,
+                region_start: 0,
+                region_length: 3_072,
+                phase: 0,
+                looping: false,
+                envelope: &[],
+            },
+            map: &map,
+            output_frames: 3_072,
+            pitch_cents: 0,
+            mode: Mode::Resample,
+        },
+        Resampler::V2,
+        &mut || {
+            polls += 1;
+            polls > 2
+        },
+    );
+    assert!(matches!(cancelled, Err(Error::Cancelled)));
+
+    let mut bad = frames[..256].to_vec();
+    bad[100] = [f32::NAN, 0.0];
+    let bad_map = TimeMap::new(
+        vec![MapSegment {
+            output_start: 0,
+            output_end: 256,
+            source_start_q32: 0,
+            source_end_q32: 256 * Q32,
+        }],
+        256,
+    )
+    .unwrap();
+    let nonfinite = render_with_resampler(
+        &Request {
+            attacks: &[],
+            input: Input {
+                frames: &bad,
+                sample_rate: 44_100,
+                region_start: 0,
+                region_length: 256,
+                phase: 0,
+                looping: false,
+                envelope: &[],
+            },
+            map: &bad_map,
+            output_frames: 256,
+            pitch_cents: 0,
+            mode: Mode::Resample,
+        },
+        Resampler::V2,
+        &mut || false,
+    );
+    assert!(matches!(
+        nonfinite,
+        Err(Error::Invalid(
+            "audio transform produced a nonfinite sample"
+        ))
+    ));
+}
+
+#[test]
+fn resample_work_budget_covers_full_extent_v2_resampling() {
+    let worst_case_v2 = MAX_OUTPUT_FRAMES as u64 * V2_MAX_TAPS as u64
+        + MAX_MAP_SEGMENTS as u64 * (V2_MAX_TAPS * (super::PHASES + 1)) as u64;
+    assert!(
+        super::MAX_RENDER_WORK_UNITS >= worst_case_v2,
+        "V2 resample work ceiling {} must cover worst-case full-extent render {}",
+        super::MAX_RENDER_WORK_UNITS,
+        worst_case_v2
+    );
+}
