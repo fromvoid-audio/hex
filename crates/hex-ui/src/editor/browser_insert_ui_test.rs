@@ -437,6 +437,32 @@ fn project_sample_enter_reuses_asset_and_undoes_placement(cx: &mut TestAppContex
     });
     let row = visual.debug_bounds("browser-project-sample-0").unwrap();
     visual.simulate_click(row.center(), Modifiers::default());
+    visual
+        .update(|window, cx| editor.update(cx, |view, cx| view.show_gain_lane(track, window, cx)));
+    visual.run_until_parked();
+    let plot = visual.debug_bounds("gain-lane-plot").unwrap().center();
+    visual.simulate_mouse_down(plot, MouseButton::Left, Modifiers::default());
+    assert!(editor.read_with(visual, |view, _| view.gain_lane.draft.is_some()));
+    visual.update(|window, cx| editor.read(cx).browser.results_focus.focus(window));
+    visual.simulate_keystrokes("enter");
+    editor.update(&mut *visual, |view, cx| {
+        assert_eq!(
+            view.worker_requests_pending, 0,
+            "Enter submitted an edit during the gain gesture"
+        );
+        assert!(
+            view.error
+                .as_deref()
+                .is_some_and(|e| e.contains("gain point gesture")),
+            "Enter admitted a project sample while the gain point was still local: {:?}",
+            view.error
+        );
+        assert!(view.gain_lane.draft.is_some() && view.browser.insertion_flight.is_none());
+        assert_eq!(view.state.as_ref().unwrap().revision, revision);
+        assert!(view.cancel_gain_draft(cx));
+    });
+    visual.simulate_mouse_up(plot, MouseButton::Left, Modifiers::default());
+    visual.update(|window, cx| editor.read(cx).browser.results_focus.focus(window));
     // Placement owns the retained project asset and must not reopen the source path.
     std::fs::remove_file(&path).unwrap();
     visual.simulate_keystrokes("enter");
