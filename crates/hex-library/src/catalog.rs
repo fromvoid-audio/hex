@@ -223,6 +223,10 @@ impl SampleCatalog {
         names
     }
 
+    pub(crate) fn contains_normalized_tag(&self, name: &str) -> bool {
+        self.tag_taxonomy.contains_key(name) || self.tags.values().any(|tags| tags.contains(name))
+    }
+
     /// Persistent hierarchical tag taxonomy (`tag_name -> Option<parent_tag_name>`).
     pub fn tag_taxonomy(&self) -> &BTreeMap<String, Option<String>> {
         &self.tag_taxonomy
@@ -314,9 +318,7 @@ impl SampleCatalog {
         if old_norm == new_norm {
             return Ok(false);
         }
-        let in_taxonomy = self.tag_taxonomy.contains_key(&old_norm);
-        let in_samples = self.tags.values().any(|set| set.contains(&old_norm));
-        if !in_taxonomy && !in_samples {
+        if !self.contains_normalized_tag(&old_norm) {
             return Err("tag does not exist");
         }
         if self.tag_taxonomy.contains_key(&new_norm) {

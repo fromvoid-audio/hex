@@ -28,6 +28,85 @@ fn minimal_wav_bytes() -> Vec<u8> {
 }
 
 #[test]
+fn removing_the_last_legacy_assignment_retires_only_the_unpersisted_tag_id() {
+    let dir = temp_dir("last-tag");
+    let path = dir.join("kick.wav");
+    std::fs::write(&path, minimal_wav_bytes()).unwrap();
+    let roots = [dir.path_buf().clone()];
+    let mut catalog = scan_samples(&roots).catalog;
+    for name in ["flat", "offline", "defined"] {
+        catalog.add_tag(&path, name).unwrap();
+    }
+    catalog
+        .add_tag(&dir.join("missing.wav"), "offline")
+        .unwrap();
+    catalog.define_tag("defined", None).unwrap();
+
+    for bulk in [false, true] {
+        let database = dir.join(format!("catalog-{bulk}.db"));
+        catalog.save(&database).unwrap();
+        let mut adapter =
+            CatalogLibraryAdapter::from_catalog(catalog.clone(), &roots, Some(database.clone()));
+        let item = adapter.item_id_for_path(&path).unwrap();
+        let remove = |adapter: &mut CatalogLibraryAdapter, name| {
+            let tag = adapter.tag_id_for_name(name).unwrap();
+            let command = if bulk {
+                LibraryCommand::BulkRemoveTag {
+                    items: vec![item, item],
+                    tag,
+                }
+            } else {
+                LibraryCommand::RemoveTag { item, tag }
+            };
+            adapter.execute(LibraryCommandEnvelope {
+                expected_revision: adapter.revision(),
+                command,
+            })
+        };
+        let flat = adapter.tag_id_for_name("flat").unwrap();
+        let before = adapter.revision();
+        adapter.backing_path = Some(path.join("unwritable.db"));
+        assert!(matches!(
+            remove(&mut adapter, "flat"),
+            Err(LibraryBoundaryError::Storage(_))
+        ));
+        assert_eq!(adapter.revision(), before);
+        assert_eq!(adapter.tag_id_for_name("flat"), Some(flat));
+        assert_eq!(adapter.catalog(), &catalog);
+        adapter.backing_path = Some(database.clone());
+
+        for name in ["defined", "offline", "flat"] {
+            remove(&mut adapter, name).unwrap();
+        }
+        let revision = adapter.revision();
+        let rename = adapter.execute(LibraryCommandEnvelope {
+            expected_revision: revision,
+            command: LibraryCommand::RenameTag {
+                tag: flat,
+                name: "phantom".into(),
+            },
+        });
+        assert_eq!(rename, Err(LibraryBoundaryError::UnknownTag(flat)));
+        assert_eq!(adapter.revision(), revision);
+        assert_eq!(adapter.tag_id_for_name("flat"), None);
+        let reopened = CatalogLibraryAdapter::from_catalog(
+            SampleCatalog::load(&database).unwrap(),
+            &roots,
+            None,
+        );
+        let names = |adapter: &CatalogLibraryAdapter| {
+            adapter
+                .list_tags()
+                .into_iter()
+                .map(|tag| tag.name)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names(&adapter), ["defined", "offline"]);
+        assert_eq!(names(&adapter), names(&reopened));
+    }
+}
+
+#[test]
 fn source_relocation_preserves_item_identity_and_refuses_occupied_destinations() {
     let dir = temp_dir("relocation-identity");
     let old = dir.join("source");
