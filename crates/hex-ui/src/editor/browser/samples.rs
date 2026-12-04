@@ -622,16 +622,7 @@ impl EditorView {
         let (device_avail, device_miss) = if item.devices.is_empty() {
             (0, 0)
         } else if let Some(Ok(catalog)) = self.browser.device_catalog.as_ref() {
-            let avail = item
-                .devices
-                .iter()
-                .filter(|key| {
-                    catalog.iter().any(|(class, entry)| {
-                        layout::collection_device_key(*class, entry.type_id).as_deref()
-                            == Some(key.as_str())
-                    })
-                })
-                .count();
+            let avail = layout::available_collection_devices(&item.devices, catalog);
             (avail, item.devices.len().saturating_sub(avail))
         } else {
             (0, item.devices.len())
