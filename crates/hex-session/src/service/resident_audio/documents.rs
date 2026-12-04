@@ -580,9 +580,8 @@ pub(in crate::service) fn decode_relinks(
             "relinking in place needs resident audio · reopen the project to relink",
         ));
     }
-    let output_limit = usize::try_from(allowance)
-        .map_err(|_| SessionError::Invalid("resident frame limit exceeds addressable range"))?;
-    if output_limit == 0 {
+    let mut remaining = allowance;
+    if remaining == 0 {
         return Err(SessionError::Invalid("resident audio frame limit reached"));
     }
     let mut prepared = Vec::new();
@@ -593,26 +592,39 @@ pub(in crate::service) fn decode_relinks(
         if session.shutdown.load(Ordering::Acquire) {
             return Err(SessionError::Invalid("relink cancelled"));
         }
-        let path = absolute_document_path(&path).map_err(SessionError::NativeAudio)?;
-        let decoded = super::decode_resident_import(path)?;
-        // Relinked media is reconverted with the asset's saved conversion law.
+        if remaining == 0 {
+            return Err(SessionError::Invalid("resident audio frame limit reached"));
+        }
+        let capacity = usize::try_from(remaining)
+            .map_err(|_| SessionError::Invalid("resident frame limit exceeds addressable range"))?;
         let conversion = session
             .project()
             .asset(asset)
             .ok_or(SessionError::Invalid("relinked media no longer exists"))?
             .conversion_version();
-        prepared.push((
-            asset,
-            PreparedImport::for_conversion(
-                decoded,
-                session.project().sample_rate(),
-                ResampleLimits {
-                    max_source_frames: IMPORT_FRAME_LIMIT,
-                    max_output_frames: output_limit,
-                },
-                conversion,
-            )?,
-        ));
+        let path = absolute_document_path(&path).map_err(SessionError::NativeAudio)?;
+        let decoded = crate::resident_import::decode_resident_import_with_frame_limit(
+            path,
+            capacity,
+            &session.shutdown,
+        )?;
+        let max_output_frames =
+            PreparedImport::playback_frame_allowance(decoded.audio(), conversion, capacity);
+        let member = PreparedImport::convert(
+            decoded,
+            session.project().sample_rate(),
+            ResampleLimits {
+                max_source_frames: IMPORT_FRAME_LIMIT,
+                max_output_frames,
+            },
+            conversion,
+            &session.shutdown,
+            |_, _| {},
+        )?;
+        remaining = remaining
+            .checked_sub(member.retained_pcm_frames()?)
+            .ok_or(SessionError::Invalid("resident audio frame limit reached"))?;
+        prepared.push((asset, member));
     }
     Ok(prepared)
 }

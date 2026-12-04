@@ -784,13 +784,11 @@ impl AudioBatchImport {
                 decoded.sample_rate(),
                 self.project.sample_rate(),
             );
-            // Identity conversion shares the decoded allocation. A rate change
-            // keeps the original PCM alongside a distinct playback buffer.
-            let max_output_frames = if version == hex_project::IDENTITY_CONVERSION {
-                remaining_capacity
-            } else {
-                remaining_capacity.saturating_sub(decoded.audio().pcm_capacity_frames())
-            };
+            let max_output_frames = PreparedImport::playback_frame_allowance(
+                decoded.audio(),
+                version,
+                remaining_capacity,
+            );
             let mut interruption = Ok(());
             let converted = PreparedImport::convert(
                 decoded,
