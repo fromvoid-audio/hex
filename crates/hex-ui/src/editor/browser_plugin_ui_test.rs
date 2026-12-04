@@ -1269,6 +1269,47 @@ fn collection_plugin_results_follow_membership_query_and_catalog_changes(cx: &mu
 }
 
 #[gpui::test]
+fn collection_plugin_selection_follows_rescans_and_clears_on_removal(cx: &mut TestAppContext) {
+    use crate::editor::browser::BrowserItemKey;
+    let (handle, editor, _, directory, _) = browser_drag_fixture(cx);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+    let first = directory.0.join("first.vst3");
+    let second = directory.0.join("second.vst3");
+    let initial = original_plugin_catalog(second.clone());
+    let mut both = original_plugin_catalog(first.clone());
+    both.entries.extend(initial.entries.clone());
+    editor.update(&mut visual, |view, cx| {
+        view.select_browser_source(BrowserSection::Collection(0), cx);
+        for module in [&first, &second] {
+            view.add_plugin_to_collection(module.clone(), [1; 16], 0, cx)
+                .unwrap();
+        }
+        view.apply_plugin_catalog(initial, cx);
+        cx.notify();
+    });
+    visual.run_until_parked();
+    let only = visual.debug_bounds("browser-vst3-row-0").unwrap();
+    visual.simulate_click(only.center(), Modifiers::default());
+    editor.update(&mut visual, |view, cx| {
+        let selected = Some(BrowserItemKey::Plugin(second, RowClass::Vst3([1; 16])));
+        assert_eq!(view.browser_selected_item(cx), selected);
+        view.apply_plugin_catalog(both, cx);
+        assert_eq!(
+            view.browser_selected_item(cx),
+            selected,
+            "rescan replaced selection"
+        );
+        view.apply_plugin_catalog(original_plugin_catalog(first), cx);
+        assert!(
+            !view.browser.results_focused,
+            "removed class retained a highlight"
+        );
+        assert_eq!(view.browser_selected_item(cx), None);
+    });
+}
+
+#[gpui::test]
 fn collection_plugin_counts_follow_rescans_without_discarding_the_filtered_catalog(
     cx: &mut TestAppContext,
 ) {

@@ -279,13 +279,14 @@ impl EditorView {
             .map(|path| path.with_file_name("plugin-catalog.json"))
     }
     pub(in crate::editor) fn apply_plugin_catalog(&mut self, catalog: Catalog, cx: &App) {
-        let selected = if matches!(
-            self.browser.section,
-            BrowserSection::All | BrowserSection::Plugins
-        ) {
-            self.browser_selected_item(cx)
-        } else {
-            None
+        let selected = match self.browser.section {
+            BrowserSection::All | BrowserSection::Plugins => self.browser_selected_item(cx),
+            // Collection files and devices precede plug-ins, so only a selected
+            // plug-in can move when the catalog changes.
+            BrowserSection::Collection(_) => self
+                .browser_selected_item(cx)
+                .filter(|key| matches!(key, BrowserItemKey::Plugin(..))),
+            _ => None,
         };
         self.browser.plugins.replace(catalog);
         if let Some(key) = selected {
