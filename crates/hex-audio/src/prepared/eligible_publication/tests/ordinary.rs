@@ -5517,6 +5517,182 @@ fn sixteen_aligned_streamed_tracks_cross_page_boundary_with_zero_starved_callbac
 }
 
 #[test]
+fn mid_arrangement_clip_entry_and_loop_wrap_render_with_zero_starved_callbacks() {
+    let _serial = serial();
+    use std::time::Duration;
+    const PAGE: u64 = hex_engine::STREAM_PAGE_FRAMES as u64;
+    const LOOP_END: u64 = 8 * PAGE;
+    const POOL_PAGES: usize = 20;
+    const QUANTUM: usize = 256;
+    const PCM_SAMPLE: i16 = 1024;
+    // Total distinct pages across one loop pass = 8 + 6 + 4 + 4 = 22 > 19 cached pages,
+    // guaranteeing Track 0's page 0 is evicted before the loop wraps unless prefetched.
+    let specs: [(u64, u64); 4] = [
+        (0, LOOP_END),
+        (2 * PAGE + 500, LOOP_END - (2 * PAGE + 500)),
+        (4 * PAGE + 100, LOOP_END - (4 * PAGE + 100)),
+        (4 * PAGE + 100, LOOP_END - (4 * PAGE + 100)),
+    ];
+
+    let mut editor =
+        hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 16).unwrap();
+    editor
+        .execute(hex_project::Command::SetLoopRegion {
+            start: 0,
+            end: LOOP_END,
+            enabled: true,
+        })
+        .unwrap();
+    let mut wavs = Vec::with_capacity(specs.len());
+    let mut definitions = Vec::with_capacity(specs.len());
+    let mut metadata = Vec::with_capacity(specs.len());
+    for (idx, &(start, duration)) in specs.iter().enumerate() {
+        let hex_project::Created::Track(track) = editor
+            .execute(hex_project::Command::AddTrack {
+                name: format!("entry-{idx}"),
+            })
+            .unwrap()
+        else {
+            panic!("track");
+        };
+        let wav = stream_fixture::Wav::with_samples(duration as u32, |_| PCM_SAMPLE);
+        let hex_project::Created::Asset(asset) = editor
+            .execute(hex_project::Command::AddAsset {
+                path: format!("entry-{idx}.wav").into(),
+                sample_rate: 48_000,
+                frames: duration,
+            })
+            .unwrap()
+        else {
+            panic!("asset");
+        };
+        editor
+            .execute(hex_project::Command::PlaceClip {
+                track,
+                asset,
+                start,
+                duration,
+                source_offset: 0,
+                source_length: duration,
+                looping: false,
+            })
+            .unwrap();
+        let def = wav.definition(asset, 22);
+        metadata.push(def.metadata.clone());
+        definitions.push(def);
+        wavs.push(wav);
+    }
+
+    let store = ResidentDeviceAssets::default();
+    let (mut control, mut data, errors, mut retirement) = anchored();
+    control
+        .configure_device_resource_publication_on_control(resource_limits())
+        .unwrap();
+    control
+        .configure_ordinary_streaming_on_control(
+            crate::AudioCandidateDomainReservation {
+                max_retained_data_bytes: 32 * 1024 * 1024,
+                max_construction_peak_data_bytes: 32 * 1024 * 1024,
+            },
+            POOL_PAGES - 1,
+            64 * 1024,
+        )
+        .unwrap();
+    let domain = control
+        .begin_audio_candidate_domain_preparation(
+            hex_stream::StreamConfig::with_pool_pages(POOL_PAGES),
+            definitions,
+            hex_stream::StreamReadinessReservation {
+                extents_per_role: POOL_PAGES - 1,
+            },
+        )
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        match control
+            .poll_audio_candidate_domain_preparation(domain)
+            .unwrap()
+        {
+            crate::AudioCandidateDomainPreparationProgress::Ready => break,
+            crate::AudioCandidateDomainPreparationProgress::Verifying => {}
+            other => panic!("unexpected preparation: {other:?}"),
+        }
+        assert!(Instant::now() < deadline, "catalog did not seal");
+        std::thread::yield_now();
+    }
+    data.owner_mut()
+        .unwrap()
+        .run(|callback, _| callback.begin_block());
+    let revision = control
+        .publish_with_admission_and_source_on_control(
+            compile_sources(editor.project(), metadata, &store),
+            PublicationPolicy::InheritRuntime,
+            hex_engine::AudioSourceContext {
+                project_generation: 22,
+                editor_revision: 1,
+            },
+            |_| Ok::<_, ()>(()),
+        )
+        .unwrap_or_else(|_| panic!("entry/loop source publication"));
+
+    let mut output = [[0.0; 2]; QUANTUM];
+    while control.status.applied_revision.load(Acquire) != revision {
+        measured_render(&mut data, &mut output);
+        assert!(Instant::now() < deadline, "graph did not install");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+
+    control.command(PlaybackCommand::Play).unwrap();
+    while control.status.position.load(Acquire) == 0 {
+        measured_render(&mut data, &mut output);
+        assert!(Instant::now() < deadline, "initial play did not start");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let starved_after_start = control.status.stream_starved_callbacks.load(Relaxed);
+
+    // Advance across all mid-arrangement clip entries, across the loop wrap
+    // (LOOP_END -> 0), and one full page into the second pass.
+    let target_callbacks = ((LOOP_END + PAGE) as usize) / QUANTUM;
+    let mut wrapped = false;
+    let mut prev_pos = control.status.position.load(Acquire);
+    for _ in 0..target_callbacks {
+        measured_render(&mut data, &mut output);
+        let pos = control.status.position.load(Acquire);
+        if pos < prev_pos {
+            wrapped = true;
+        }
+        prev_pos = pos;
+        assert!(Instant::now() < deadline, "loop playback timed out");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(wrapped, "playback must wrap across the arrangement loop");
+    assert_eq!(
+        control.status.stream_starved_callbacks.load(Relaxed) - starved_after_start,
+        0,
+        "mid-arrangement clip entries and arrangement loop wrap must incur zero starved callbacks"
+    );
+
+    assert!(control.retire_audio_candidate_domain(domain));
+    control.request_shutdown();
+    let shutdown_deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        measured_render(&mut data, &mut output);
+        control.reclaim();
+        if let Some(report) = control.recover_audio_candidate_domain(domain) {
+            assert!(report.worker_joined && report.accounting_complete);
+            break;
+        }
+        assert!(Instant::now() < shutdown_deadline, "reclamation");
+        std::thread::yield_now();
+    }
+    drop(wavs);
+    drop(data);
+    drop(errors);
+    drop(control);
+    finish(&mut retirement);
+}
+
+#[test]
 fn verified_to_ordinary_continuous_handoff_preserves_output_domain_and_refuses_competing_publishers()
  {
     let _serial = serial();

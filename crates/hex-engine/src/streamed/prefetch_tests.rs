@@ -113,3 +113,246 @@ fn present_pages_prefetch_the_next_page_immediately_and_never_past_eof() {
             .any(|&(pos, next)| pos == page && next == 2)
     );
 }
+
+struct HorizonPages {
+    sources: BTreeMap<StreamSourceKey, Vec<Frame>>,
+    lookahead: usize,
+    exact_prefetches: Vec<(StreamSourceKey, u64)>,
+    span_prefetches: Vec<(StreamSourceKey, u64)>,
+}
+
+impl MediaPages for HorizonPages {
+    fn page(&mut self, key: StreamSourceKey, index: u64) -> Option<BorrowedMediaPage<'_>> {
+        let samples = self.sources.get(&key)?;
+        let start = usize::try_from(index)
+            .ok()?
+            .checked_mul(STREAM_PAGE_FRAMES)?;
+        (start < samples.len()).then(|| BorrowedMediaPage {
+            page_index: index,
+            frames: &samples[start..(start + STREAM_PAGE_FRAMES).min(samples.len())],
+        })
+    }
+
+    fn request_page(&mut self, _: StreamSourceKey, _: u64) {}
+
+    fn prefetch_page(&mut self, key: StreamSourceKey, index: u64) {
+        self.span_prefetches.push((key, index));
+    }
+
+    fn prefetch_lookahead_pages(&self) -> usize {
+        self.lookahead
+    }
+
+    fn prefetch_exact_page(&mut self, key: StreamSourceKey, index: u64) {
+        self.exact_prefetches.push((key, index));
+    }
+}
+
+#[test]
+fn timeline_horizon_prefetches_upcoming_clips_loop_wrap_and_clamps_short_looping_clips() {
+    let page = STREAM_PAGE_FRAMES as u64;
+    let loop_end = 4 * page;
+    let long_source = 10 * page;
+    let late_start = 2 * page + 500;
+
+    let mut editor = Editor::new(Project::new(RATE).unwrap(), 16).unwrap();
+    editor
+        .execute(Command::SetLoopRegion {
+            start: 0,
+            end: loop_end,
+            enabled: true,
+        })
+        .unwrap();
+
+    // Track 0: continuous stem longer than the loop region (pages 0..10).
+    let Created::Track(track0) = editor
+        .execute(Command::AddTrack {
+            name: "stem".into(),
+        })
+        .unwrap()
+    else {
+        panic!("track0");
+    };
+    let Created::Asset(asset0) = editor
+        .execute(Command::AddAsset {
+            path: "stem.wav".into(),
+            sample_rate: RATE,
+            frames: long_source,
+        })
+        .unwrap()
+    else {
+        panic!("asset0");
+    };
+    editor
+        .execute(Command::PlaceClip {
+            track: track0,
+            asset: asset0,
+            start: 0,
+            duration: long_source,
+            source_offset: 0,
+            source_length: long_source,
+            looping: false,
+        })
+        .unwrap();
+
+    // Track 1: upcoming clip entering mid-arrangement at `late_start`.
+    let Created::Track(track1) = editor
+        .execute(Command::AddTrack {
+            name: "late".into(),
+        })
+        .unwrap()
+    else {
+        panic!("track1");
+    };
+    let Created::Asset(asset1) = editor
+        .execute(Command::AddAsset {
+            path: "late.wav".into(),
+            sample_rate: RATE,
+            frames: 2 * page,
+        })
+        .unwrap()
+    else {
+        panic!("asset1");
+    };
+    editor
+        .execute(Command::PlaceClip {
+            track: track1,
+            asset: asset1,
+            start: late_start,
+            duration: 2 * page,
+            source_offset: 0,
+            source_length: 2 * page,
+            looping: false,
+        })
+        .unwrap();
+
+    // Track 2: short 64-frame looping clip to verify cycle clamping.
+    let Created::Track(track2) = editor
+        .execute(Command::AddTrack {
+            name: "short-loop".into(),
+        })
+        .unwrap()
+    else {
+        panic!("track2");
+    };
+    let Created::Asset(asset2) = editor
+        .execute(Command::AddAsset {
+            path: "short.wav".into(),
+            sample_rate: RATE,
+            frames: 64,
+        })
+        .unwrap()
+    else {
+        panic!("asset2");
+    };
+    editor
+        .execute(Command::PlaceClip {
+            track: track2,
+            asset: asset2,
+            start: 0,
+            duration: loop_end,
+            source_offset: 0,
+            source_length: 64,
+            looping: true,
+        })
+        .unwrap();
+
+    let key0 = StreamSourceKey::new(32, asset0);
+    let key1 = StreamSourceKey::new(32, asset1);
+    let key2 = StreamSourceKey::new(32, asset2);
+    let make_meta = |key, frames| {
+        Arc::new(
+            StreamedSourceMetadata::new(
+                key,
+                RATE,
+                RATE,
+                frames,
+                frames,
+                hex_project::IDENTITY_CONVERSION,
+                [32; 32],
+            )
+            .unwrap(),
+        )
+    };
+    let sources = BTreeMap::from([
+        (
+            asset0,
+            PreparedAudioSource::Streamed(make_meta(key0, long_source)),
+        ),
+        (
+            asset1,
+            PreparedAudioSource::Streamed(make_meta(key1, 2 * page)),
+        ),
+        (asset2, PreparedAudioSource::Streamed(make_meta(key2, 64))),
+    ]);
+    let revision = PreparedRevision::prepare_with_prepared_audio_sources(
+        editor.project(),
+        &sources,
+        32,
+        Arc::new(SineTable::new()),
+        None,
+    )
+    .unwrap();
+    let mut playback = Playback::from_prepared(Arc::new(revision));
+    playback.apply(PlaybackCommand::Play);
+
+    let mut pages = HorizonPages {
+        sources: BTreeMap::from([
+            (key0, vec![[0.25; 2]; long_source as usize]),
+            (key1, vec![[0.5; 2]; (2 * page) as usize]),
+            (key2, vec![[0.125; 2]; 64]),
+        ]),
+        lookahead: 3,
+        exact_prefetches: Vec::new(),
+        span_prefetches: Vec::new(),
+    };
+    let mut block = [[0.0; 2]; 256];
+
+    // First block [0..256): commits arrangement_frame = 256; horizon is
+    // [256, 256 + 3*4096) which already reaches `late_start` (2*4096 + 500)!
+    playback.render_with_pages(&mut block, &mut pages).unwrap();
+    assert!(
+        pages.span_prefetches.is_empty(),
+        "per-span prefetch must yield to timeline-horizon prefetch when lookahead > 0"
+    );
+    assert!(
+        pages.exact_prefetches.contains(&(key1, 0)),
+        "upcoming clip starting at 2*page+500 must be prefetched before playhead reaches it"
+    );
+    let short_calls = pages
+        .exact_prefetches
+        .iter()
+        .filter(|&&(k, _)| k == key2)
+        .count();
+    assert!(
+        short_calls <= 2,
+        "64-frame looping clip must clamp to one cycle instead of repeating across horizon, got {short_calls}"
+    );
+
+    // Seek near loop_end (3*page + 2048): horizon wraps around loop_end (4*page)
+    // back to 0. Must prefetch page 3 BEFORE wrapped page 0, and NEVER page 4+.
+    pages.exact_prefetches.clear();
+    playback.apply(PlaybackCommand::Seek(3 * page + 2048));
+    playback.render_with_pages(&mut block, &mut pages).unwrap();
+    let stem_pages: Vec<u64> = pages
+        .exact_prefetches
+        .iter()
+        .filter_map(|&(k, p)| (k == key0).then_some(p))
+        .collect();
+    assert!(
+        stem_pages.iter().all(|&p| p < 4),
+        "loop wrap must never waste prefetch I/O past loop_end: {stem_pages:?}"
+    );
+    let pos_3 = stem_pages
+        .iter()
+        .position(|&p| p == 3)
+        .expect("pre-wrap page 3");
+    let pos_0 = stem_pages
+        .iter()
+        .position(|&p| p == 0)
+        .expect("post-wrap page 0");
+    assert!(
+        pos_3 < pos_0,
+        "pre-wrap page 3 must be prefetched before wrapped page 0: {stem_pages:?}"
+    );
+}

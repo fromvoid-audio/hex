@@ -245,11 +245,14 @@ impl Endpoint {
     /// pinned or currently reading pages.
     pub(crate) fn prefetch(&mut self, key: impl Into<ResourcePageKey>) {
         let key = key.into();
-        if !self.can_accept_prefetch()
-            || self.is_pending_prefetch(key)
-            || self.source_keys.binary_search(&key.source).is_err()
-            || self.cache_lookup(key).is_some()
-        {
+        if !self.can_accept_prefetch() {
+            return;
+        }
+        if let Some(slot) = self.cache_lookup(key) {
+            self.lru_touch(slot);
+            return;
+        }
+        if self.is_pending_prefetch(key) || self.source_keys.binary_search(&key.source).is_err() {
             return;
         }
         // At most one concurrent speculative prefetch per source (also skips

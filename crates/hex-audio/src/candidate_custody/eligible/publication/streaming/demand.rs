@@ -852,6 +852,31 @@ impl hex_engine::MediaPages for PagePair<'_> {
             pages.prefetch_page(key, index);
         }
     }
+    fn prefetch_lookahead_pages(&self) -> usize {
+        match (&self.left, &self.right) {
+            (Some(left), Some(right)) => left
+                .prefetch_lookahead_pages()
+                .min(right.prefetch_lookahead_pages()),
+            (Some(pages), None) | (None, Some(pages)) => pages.prefetch_lookahead_pages(),
+            (None, None) => 0,
+        }
+    }
+    fn prefetch_exact_page(&mut self, key: hex_engine::StreamSourceKey, index: u64) {
+        for pages in [self.left.as_mut(), self.right.as_mut()]
+            .into_iter()
+            .flatten()
+        {
+            pages.prefetch_exact_page(key, index);
+        }
+    }
+    fn prefetch_scalar_page(&mut self, key: hex_engine::ScalarSourceKey, index: u64) {
+        for pages in [self.left.as_mut(), self.right.as_mut()]
+            .into_iter()
+            .flatten()
+        {
+            pages.prefetch_scalar_page(key, index);
+        }
+    }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum StreamProgress {

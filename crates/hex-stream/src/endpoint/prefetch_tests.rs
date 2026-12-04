@@ -875,3 +875,99 @@ fn forty_seven_source_adaptive_lookahead_absorbs_burst_io_stalls_without_misses(
     assert_eq!(stats.rejected_requests, 0);
     assert!(max_in_flight >= TRACKS);
 }
+
+#[test]
+fn full_cache_with_lru_headroom_installs_ready_prefetch_during_pending_pump() {
+    let key = source();
+    // 16-page pool (max_cached_pages = 15): fill the cache completely, pin the
+    // current reading page (14), leaving 14 unpinned LRU pages of headroom.
+    let mut worker = SlowWorker::new(16, key);
+    for page_index in 0..15 {
+        assert!(
+            worker
+                .endpoint
+                .insert_ready_with_mask(full_page(key, page_index), 0)
+        );
+    }
+    let current = [crate::StreamResourceExtent {
+        source: key.into(),
+        page_index: 14,
+        start: 0,
+        end: 1,
+    }];
+    worker.endpoint.protect_present(16, &current);
+
+    // Queue a single speculative prefetch (pending_count == 1) and complete it.
+    worker.endpoint.prefetch_page(key, 15);
+    assert_eq!(worker.requests.pop().unwrap().0.page_index, 15);
+    assert!(worker.ready.push(full_page(key, 15)).is_ok());
+
+    // With ample unpinned LRU headroom and no missing demand, pumping during
+    // readiness service must install page 15 into the cache and clear its
+    // pending slot so adaptive lookahead can immediately queue page 16.
+    assert_eq!(
+        worker
+            .endpoint
+            .pump_ready_for_pending(16, &[(16, &current)]),
+        1,
+        "full cache with ample unpinned headroom must not trap ready lookahead in ready_rx"
+    );
+    assert!(worker.endpoint.has_extent(crate::StreamResourceExtent {
+        source: key.into(),
+        page_index: 15,
+        start: 0,
+        end: 1,
+    }));
+    assert!(worker.endpoint.prefetch_keys.is_empty());
+
+    // Follow-up lookahead for page 16 must now be accepted immediately.
+    worker.endpoint.prefetch_page(key, 16);
+    assert_eq!(worker.requests.pop().unwrap().0.page_index, 16);
+}
+
+#[test]
+fn prefetch_hit_refreshes_lru_position_before_eviction() {
+    let key = source();
+    let mut worker = SlowWorker::new(8, key);
+    for page_index in 0..7 {
+        assert!(
+            worker
+                .endpoint
+                .insert_ready_with_mask(full_page(key, page_index), 0)
+        );
+    }
+    let current = [crate::StreamResourceExtent {
+        source: key.into(),
+        page_index: 6,
+        start: 0,
+        end: 1,
+    }];
+    worker.endpoint.protect_present(16, &current);
+    // Page 0 is currently at the LRU head (oldest). Touching it via prefetch
+    // (as upcoming loop-wrap lookahead does) must move it to MRU so the next
+    // eviction reclaims page 1 instead of page 0.
+    worker.endpoint.prefetch_page(key, 0);
+    assert_eq!(worker.endpoint.stats().prefetched_requests, 0);
+    worker.endpoint.prefetch_page(key, 7);
+    assert_eq!(worker.requests.pop().unwrap().0.page_index, 7);
+    assert!(worker.ready.push(full_page(key, 7)).is_ok());
+    assert_eq!(
+        worker.endpoint.pump_ready_for_pending(8, &[(16, &current)]),
+        1
+    );
+    assert!(
+        worker.endpoint.has_extent(crate::StreamResourceExtent {
+            source: key.into(),
+            page_index: 0,
+            start: 0,
+            end: 1,
+        }),
+        "LRU-refreshed upcoming page 0 must survive eviction"
+    );
+    assert!(!worker.endpoint.has_extent(crate::StreamResourceExtent {
+        source: key.into(),
+        page_index: 1,
+        start: 0,
+        end: 1,
+    }));
+}
