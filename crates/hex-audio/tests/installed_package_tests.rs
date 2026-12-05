@@ -811,17 +811,11 @@ fn four_stateful_stock_effects_pass_static_oracle_odd_blocks_schema_history_and_
             };
             let mut rt = factory.create_runtime().unwrap();
 
-            // Render through odd block chunks (17, 37, 64, 62 = 180 frames) with a
-            // speculative rollback in the middle to prove stateful history integrity.
+            // Render through odd block chunks (17, 37, 64, 62 = 180 frames) on the single
+            // live C instance (per #15146, opaque C packages never run state I/O on RT).
             let mut actual = input_signal.clone();
             let mut cursor = 0usize;
             for chunk_len in [17usize, 37, 64, 62] {
-                if cursor == 17 {
-                    let mut scratch = actual[cursor..cursor + chunk_len].to_vec();
-                    rt.begin_block();
-                    rt.process_block(&mut scratch, &EMPTY_DEVICE_RESOURCES);
-                    rt.rollback_block();
-                }
                 rt.begin_block();
                 rt.process_block(
                     &mut actual[cursor..cursor + chunk_len],
@@ -830,6 +824,13 @@ fn four_stateful_stock_effects_pass_static_oracle_odd_blocks_schema_history_and_
                 rt.commit_block();
                 cursor += chunk_len;
             }
+            // Verify rollback_block() on a separate instance rolls back Rust metadata cleanly.
+            let mut rollback_rt = factory.create_runtime().unwrap();
+            let mut scratch = input_signal[..17].to_vec();
+            rollback_rt.begin_block();
+            rollback_rt.process_block(&mut scratch, &EMPTY_DEVICE_RESOURCES);
+            rollback_rt.rollback_block();
+            assert!(rollback_rt.committed_is_quiescent());
 
             let mut expected = input_signal.clone();
             match idx {
@@ -1141,12 +1142,6 @@ fn eq_and_eq8_packages_pass_biquad_oracle_curve_schema_stale_band_refusal_and_ze
             let mut actual = input_signal.clone();
             let mut cursor = 0usize;
             for chunk_len in [19usize, 37, 72] {
-                if cursor == 19 {
-                    let mut scratch = actual[cursor..cursor + chunk_len].to_vec();
-                    rt.begin_block();
-                    rt.process_block(&mut scratch, &EMPTY_DEVICE_RESOURCES);
-                    rt.rollback_block();
-                }
                 rt.begin_block();
                 rt.process_block(
                     &mut actual[cursor..cursor + chunk_len],
@@ -1155,6 +1150,13 @@ fn eq_and_eq8_packages_pass_biquad_oracle_curve_schema_stale_band_refusal_and_ze
                 rt.commit_block();
                 cursor += chunk_len;
             }
+            // Verify rollback_block() on a separate instance rolls back Rust metadata cleanly.
+            let mut rollback_rt = factory.create_runtime().unwrap();
+            let mut scratch = input_signal[..19].to_vec();
+            rollback_rt.begin_block();
+            rollback_rt.process_block(&mut scratch, &EMPTY_DEVICE_RESOURCES);
+            rollback_rt.rollback_block();
+            assert!(rollback_rt.committed_is_quiescent());
             let mut expected = input_signal.clone();
             oracle_peaking_biquad(&mut expected, sample_rate, &oracle_bands);
             for (idx, (a, e)) in actual.iter().zip(expected.iter()).enumerate() {
