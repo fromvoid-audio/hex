@@ -40,6 +40,7 @@ impl SessionPlayback {
             && !self.stopped_edit_tails()
             && !self.foreign_arrangement.has_started()
             && !self.foreign_arrangement.has_keyboard()
+            && !self.has_pending_processor_midi_releases()
     }
 
     /// Whether a paused predecessor has no live keyboard, input history, or
@@ -53,6 +54,7 @@ impl SessionPlayback {
             && self.current_sampler_keyboards.is_empty()
             && !self.stopped_edit_tails()
             && !self.foreign_arrangement.has_keyboard()
+            && !self.has_pending_processor_midi_releases()
     }
 
     pub(in crate::session_playback) fn stopped_input_has_history(&self) -> bool {
@@ -71,6 +73,7 @@ impl SessionPlayback {
             && self.computer_keyboard.is_none()
             && self.current_sampler_keyboards.is_empty()
             && self.foreign_arrangement.is_empty()
+            && !self.has_pending_processor_midi_releases()
             && !self.has_analytic_release_output()
             && !self.source_effects.has_monitor_tail()
             && self

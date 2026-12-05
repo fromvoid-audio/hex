@@ -64,6 +64,7 @@ pub enum SessionPlaybackError {
     MediaPagesUnavailable,
     CandidateAlreadyUsed,
     Midi(crate::MidiTemplateError),
+    ProcessorMidiRouting(crate::processor_midi_routing::ProcessorMidiRoutingError),
     Arrangement(&'static str),
 }
 
@@ -142,6 +143,7 @@ impl SessionPlaybackError {
             }
             Self::CandidateAlreadyUsed => "session playback candidate has already been used",
             Self::Midi(error) => error.diagnostic_message(),
+            Self::ProcessorMidiRouting(error) => error.message(),
             Self::Arrangement(message) => message,
             Self::SessionTempoUnavailable(error) => match error {
                 crate::PreparedTempoError::BeatToFrame(message)

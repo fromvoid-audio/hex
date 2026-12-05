@@ -43,6 +43,7 @@ mod instrument_removal;
 mod main_pass_delay;
 mod midi_capture;
 mod mutable_checkpoint;
+mod processor_midi;
 mod render_work;
 pub mod route_transitions;
 #[cfg(test)]
@@ -500,6 +501,7 @@ pub struct SessionPlayback {
     return_effect_tails: ReturnEffectTailBank,
     mutable_instruments: Vec<Option<MutableInstrumentTrackRuntime>>,
     foreign_arrangement: foreign_arrangement::ForeignArrangement,
+    processor_midi_router: Option<Box<processor_midi::ProcessorMidiState>>,
     mutable_onsets: MutableOnsetBuffer,
     mutable_events: Vec<hex_lattice::NativeInstrumentEvent>,
     retained_contexts: Vec<Option<Arc<crate::shared_analytic::SharedContextOwner>>>,

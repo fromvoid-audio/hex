@@ -31,8 +31,10 @@ mod live_keys;
 use live_keys::Input;
 
 const MAX_AUTHORED_EVENTS_AT_CUT: usize = 2 * MAX_FOREIGN_NOTES;
-const MAX_RENDER_EVENTS: usize =
-    MAX_AUTHORED_EVENTS_AT_CUT + 2 * COMPUTER_KEY_COUNT + hardware::NOTE_BUDGET;
+const MAX_RENDER_EVENTS: usize = MAX_AUTHORED_EVENTS_AT_CUT
+    + 2 * COMPUTER_KEY_COUNT
+    + hardware::NOTE_BUDGET
+    + hex_lattice::foreign::MAX_FOREIGN_OUTPUT_NOTES;
 
 /// Encode the signed ±48-semitone tuning range used for an identified note.
 /// Rounding preserves each integer cent through the SDK worker's inverse.
@@ -953,6 +955,7 @@ impl ForeignArrangement {
         output: &mut [Frame; 1],
         onsets: &mut MutableOnsetBuffer,
         offset: usize,
+        routed_notes: &[ForeignNote],
         foreign: &mut dyn ForeignProcessors,
         clock: &dyn NativeInstrumentClock,
     ) -> Result<(), SessionPlaybackError> {
@@ -981,6 +984,7 @@ impl ForeignArrangement {
         if !context.playing
             && ledger.loop_pass.is_none()
             && !ledger.has_any_held_notes()
+            && routed_notes.is_empty()
             && keyboard.is_none_or(|input| input.root.is_cancelled())
         {
             return Ok(());
@@ -1208,6 +1212,17 @@ impl ForeignArrangement {
                     capture,
                 )
                 .map_err(|error| error.render_error())?;
+        }
+        for &routed in routed_notes {
+            if node.bypassed && !matches!(routed.kind, hex_lattice::foreign::ForeignNoteKind::Off) {
+                continue;
+            }
+            if events.len() >= events.capacity() {
+                return Err(SessionPlaybackError::ProcessorMidiRouting(
+                    crate::processor_midi_routing::ProcessorMidiRoutingError::OutputBufferOverflow,
+                ));
+            }
+            events.push(ForeignNote { frame: 0, ..routed });
         }
         let automation = node.automation.foreign().map(|automation| {
             let mut view = automation.borrow();

@@ -202,6 +202,32 @@ impl SessionPlayback {
                 )?;
             }
 
+            let is_pm_dest = self
+                .processor_midi_router
+                .as_deref()
+                .is_some_and(|pm| pm.is_destination_track(index));
+            let is_pm_source = self
+                .processor_midi_router
+                .as_deref()
+                .is_some_and(|pm| pm.is_source_track(index));
+            if is_pm_dest && let Some(pm) = self.processor_midi_router.as_deref_mut() {
+                pm.deliver_for_track(route.id.value())?;
+                if !pm.delivered.is_empty()
+                    && let Some(runtime) = self
+                        .mutable_instruments
+                        .get_mut(index)
+                        .and_then(Option::as_mut)
+                {
+                    processor_midi::stage_delivered_to_mutable_instrument(
+                        runtime,
+                        route.id,
+                        pm.delivered.as_slice(),
+                        ctx.frame_offset,
+                        count,
+                    )?;
+                }
+            }
+
             if has_mutable_instrument {
                 render_mutable_instrument_chunk(
                     MutableInstrumentChunkContext {
@@ -273,42 +299,122 @@ impl SessionPlayback {
             if has_foreign_instrument {
                 let track = &self.revision.arrangement().tracks()[index];
                 let midi_route = effective_midi_route(&self.revision, &self.scratch.routes, index)?;
+                let mut pm = (is_pm_dest || is_pm_source)
+                    .then(|| self.processor_midi_router.take())
+                    .flatten();
+                let mut routed_cursor = 0_usize;
+                let block_frames = ctx.frame_offset.saturating_add(count);
+                let mut render_res: Result<(), SessionPlaybackError> = Ok(());
                 for (i, dst) in generator.iter_mut().enumerate().take(count) {
                     let stamp = ctx.stamps.stamp(i);
                     let clock = crate::signal_graph::OriginClock(stamp.as_ref());
                     let mut wet = [[0.0; 2]];
-                    self.foreign_arrangement.render_frame(
-                        index,
-                        track,
-                        foreign_arrangement::FrameContext {
-                            performance: ctx.performance_frame + i as u64,
-                            arrangement: ctx.arrangement_frame + i as u64,
-                            loop_pass: ctx.loop_pass,
-                            playing: true,
-                            chase: self.clocks.interactive_start_frame
-                                == Some(ctx.performance_frame + i as u64),
-                            interactive_onset_floor: (ctx.loop_pass == 0)
-                                .then_some(self.clocks.interactive_onset_floor)
-                                .flatten(),
-                        },
-                        foreign_arrangement::SessionRoute {
-                            route: midi_route,
-                            midi: crate::session_inventory::EffectiveSessionMidi::new(
-                                self.revision.session(),
-                                self.midi_admission.as_ref(),
-                            ),
-                            timing: &ctx.timing,
-                            spans: &mut self.spans,
-                        },
-                        &mut wet,
-                        &mut self.mutable_onsets,
-                        ctx.frame_offset + i,
-                        foreign,
-                        &clock,
-                    )?;
+                    let mut routing_error = None;
+                    let frame_res = if let Some(state) = pm.as_deref_mut() {
+                        let processor_midi::ProcessorMidiState {
+                            router, delivered, ..
+                        } = state;
+                        let routed = if is_pm_dest {
+                            processor_midi::routed_notes_for_frame(
+                                delivered.as_slice(),
+                                &mut routed_cursor,
+                                ctx.frame_offset,
+                                count,
+                                i,
+                            )
+                        } else {
+                            &[]
+                        };
+                        let mut collecting;
+                        let frame_foreign: &mut dyn hex_lattice::foreign::ForeignProcessors =
+                            if is_pm_source {
+                                collecting = processor_midi::CollectingForeign {
+                                    inner: foreign,
+                                    router,
+                                    block_frames,
+                                    routing_error: &mut routing_error,
+                                };
+                                &mut collecting
+                            } else {
+                                foreign
+                            };
+                        self.foreign_arrangement.render_frame(
+                            index,
+                            track,
+                            foreign_arrangement::FrameContext {
+                                performance: ctx.performance_frame + i as u64,
+                                arrangement: ctx.arrangement_frame + i as u64,
+                                loop_pass: ctx.loop_pass,
+                                playing: true,
+                                chase: self.clocks.interactive_start_frame
+                                    == Some(ctx.performance_frame + i as u64),
+                                interactive_onset_floor: (ctx.loop_pass == 0)
+                                    .then_some(self.clocks.interactive_onset_floor)
+                                    .flatten(),
+                            },
+                            foreign_arrangement::SessionRoute {
+                                route: midi_route,
+                                midi: crate::session_inventory::EffectiveSessionMidi::new(
+                                    self.revision.session(),
+                                    self.midi_admission.as_ref(),
+                                ),
+                                timing: &ctx.timing,
+                                spans: &mut self.spans,
+                            },
+                            &mut wet,
+                            &mut self.mutable_onsets,
+                            ctx.frame_offset + i,
+                            routed,
+                            frame_foreign,
+                            &clock,
+                        )
+                    } else {
+                        self.foreign_arrangement.render_frame(
+                            index,
+                            track,
+                            foreign_arrangement::FrameContext {
+                                performance: ctx.performance_frame + i as u64,
+                                arrangement: ctx.arrangement_frame + i as u64,
+                                loop_pass: ctx.loop_pass,
+                                playing: true,
+                                chase: self.clocks.interactive_start_frame
+                                    == Some(ctx.performance_frame + i as u64),
+                                interactive_onset_floor: (ctx.loop_pass == 0)
+                                    .then_some(self.clocks.interactive_onset_floor)
+                                    .flatten(),
+                            },
+                            foreign_arrangement::SessionRoute {
+                                route: midi_route,
+                                midi: crate::session_inventory::EffectiveSessionMidi::new(
+                                    self.revision.session(),
+                                    self.midi_admission.as_ref(),
+                                ),
+                                timing: &ctx.timing,
+                                spans: &mut self.spans,
+                            },
+                            &mut wet,
+                            &mut self.mutable_onsets,
+                            ctx.frame_offset + i,
+                            &[],
+                            foreign,
+                            &clock,
+                        )
+                    };
+                    if let Some(err) = routing_error {
+                        render_res = Err(SessionPlaybackError::ProcessorMidiRouting(err));
+                        break;
+                    }
+                    if let Err(err) = frame_res {
+                        render_res = Err(err);
+                        break;
+                    }
                     dst[0] += wet[0][0];
                     dst[1] += wet[0][1];
                 }
+                if let Some(state) = pm {
+                    self.processor_midi_router = Some(state);
+                }
+                render_res?;
             }
 
             let compensation = self
@@ -364,6 +470,24 @@ impl SessionPlayback {
                     .edge_block(audio_merge_edge, audio)
                     .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
             } else {
+                let mut pm = is_pm_source
+                    .then(|| self.processor_midi_router.take())
+                    .flatten();
+                let mut routing_error = None;
+                let block_frames = ctx.frame_offset.saturating_add(count);
+                let mut collecting;
+                let stage_foreign: &mut dyn hex_lattice::foreign::ForeignProcessors =
+                    if let Some(state) = pm.as_deref_mut() {
+                        collecting = processor_midi::CollectingForeign {
+                            inner: foreign,
+                            router: &mut state.router,
+                            block_frames,
+                            routing_error: &mut routing_error,
+                        };
+                        &mut collecting
+                    } else {
+                        foreign
+                    };
                 let mut stage_window = crate::signal_graph::BlockStageWindow {
                     offset: ctx.frame_offset,
                     stamps: ctx.stamps,
@@ -371,78 +495,88 @@ impl SessionPlayback {
                     key_taps,
                     key_buf: &mut scratch.key,
                 };
-                for stage in 0..slot {
-                    let node = compensation.graph.tracks[index].devices[stage];
-                    compensation
-                        .process_effect_stage_block(
-                            node,
-                            stage,
-                            &mut self.device_chains[index],
-                            audio,
-                            &mut stage_window,
-                            crate::native_parameter_input::StageIo {
-                                input: native_parameter_input::active_processing_mut(
-                                    &mut self.native_parameter_state,
-                                    &mut self.live_native_input,
-                                ),
-                                external,
-                                foreign,
-                                key: None,
-                                observer,
-                            },
-                        )
-                        .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
-                }
-                track.apply_instrument_input_gain(audio);
-                if self.device_metering {
-                    track.instrument_meter.observe_input(audio);
-                }
-                compensation
-                    .edge_block(audio_merge_edge, audio)
-                    .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
-                if let Some(edge) = generator_merge_edge {
-                    if !has_generator {
-                        generator.fill([0.0; 2]);
+                let stage_res: Result<(), SessionPlaybackError> = (|| {
+                    for stage in 0..slot {
+                        let node = compensation.graph.tracks[index].devices[stage];
+                        compensation
+                            .process_effect_stage_block(
+                                node,
+                                stage,
+                                &mut self.device_chains[index],
+                                audio,
+                                &mut stage_window,
+                                crate::native_parameter_input::StageIo {
+                                    input: native_parameter_input::active_processing_mut(
+                                        &mut self.native_parameter_state,
+                                        &mut self.live_native_input,
+                                    ),
+                                    external,
+                                    foreign: stage_foreign,
+                                    key: None,
+                                    observer,
+                                },
+                            )
+                            .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
+                    }
+                    track.apply_instrument_input_gain(audio);
+                    if self.device_metering {
+                        track.instrument_meter.observe_input(audio);
                     }
                     compensation
-                        .edge_block(edge, generator)
+                        .edge_block(audio_merge_edge, audio)
                         .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
-                    for i in 0..count {
-                        audio[i][0] += generator[i][0];
-                        audio[i][1] += generator[i][1];
+                    if let Some(edge) = generator_merge_edge {
+                        if !has_generator {
+                            generator.fill([0.0; 2]);
+                        }
+                        compensation
+                            .edge_block(edge, generator)
+                            .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
+                        for i in 0..count {
+                            audio[i][0] += generator[i][0];
+                            audio[i][1] += generator[i][1];
+                        }
+                    } else if has_generator {
+                        for i in 0..count {
+                            audio[i][0] += generator[i][0];
+                            audio[i][1] += generator[i][1];
+                        }
                     }
-                } else if has_generator {
-                    for i in 0..count {
-                        audio[i][0] += generator[i][0];
-                        audio[i][1] += generator[i][1];
+                    track.apply_instrument_output_gain(audio);
+                    if self.device_metering {
+                        track.instrument_meter.observe_output(audio);
                     }
+                    for stage in slot..device_count {
+                        let node = compensation.graph.tracks[index].devices[stage];
+                        compensation
+                            .process_effect_stage_block(
+                                node,
+                                stage,
+                                &mut self.device_chains[index],
+                                audio,
+                                &mut stage_window,
+                                crate::native_parameter_input::StageIo {
+                                    input: native_parameter_input::active_processing_mut(
+                                        &mut self.native_parameter_state,
+                                        &mut self.live_native_input,
+                                    ),
+                                    external,
+                                    foreign: stage_foreign,
+                                    key: None,
+                                    observer,
+                                },
+                            )
+                            .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
+                    }
+                    Ok(())
+                })();
+                if let Some(state) = pm {
+                    self.processor_midi_router = Some(state);
                 }
-                track.apply_instrument_output_gain(audio);
-                if self.device_metering {
-                    track.instrument_meter.observe_output(audio);
+                if let Some(err) = routing_error {
+                    return Err(SessionPlaybackError::ProcessorMidiRouting(err));
                 }
-                for stage in slot..device_count {
-                    let node = compensation.graph.tracks[index].devices[stage];
-                    compensation
-                        .process_effect_stage_block(
-                            node,
-                            stage,
-                            &mut self.device_chains[index],
-                            audio,
-                            &mut stage_window,
-                            crate::native_parameter_input::StageIo {
-                                input: native_parameter_input::active_processing_mut(
-                                    &mut self.native_parameter_state,
-                                    &mut self.live_native_input,
-                                ),
-                                external,
-                                foreign,
-                                key: None,
-                                observer,
-                            },
-                        )
-                        .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
-                }
+                stage_res?;
             }
 
             self.finish_compensated_track_block(

@@ -68,6 +68,7 @@ impl SessionPlayback {
                 && !pending_monitor_pcm
                 && !self.foreign_arrangement.has_started()
                 && !self.foreign_arrangement.has_keyboard()
+                && !self.has_pending_processor_midi_releases()
                 && self.computer_keyboard.is_none()
                 && self.current_sampler_keyboards.is_empty()
                 && !self
@@ -194,10 +195,14 @@ impl SessionPlayback {
             keyboard.begin_block();
         }
         self.foreign_arrangement.begin();
+        if let Some(router) = self.processor_midi_router.as_deref_mut() {
+            router.begin_block();
+        }
         let main_tails_only = !self.clocks.playing
             && live_audio.is_none()
             && !self.foreign_arrangement.has_started()
             && !self.foreign_arrangement.has_keyboard()
+            && !self.has_pending_processor_midi_releases()
             && stopped_edit_tails
             && !self.monitor_source_releases
             && !self.stopped_input_has_history()
@@ -245,6 +250,9 @@ impl SessionPlayback {
             )
         };
         if result.is_err() {
+            if let Some(router) = self.processor_midi_router.as_deref_mut() {
+                router.rollback_block();
+            }
             self.browser_audition.voices = audition_before;
             self.fail_midi_capture_render();
             for chain in self
@@ -286,6 +294,9 @@ impl SessionPlayback {
             if let Some(compensation) = self.compensation.as_mut()
                 && compensation.delays.commit_transaction().is_err()
             {
+                if let Some(router) = self.processor_midi_router.as_deref_mut() {
+                    router.rollback_block();
+                }
                 self.browser_audition.voices = audition_before;
                 self.fail_midi_capture_render();
                 if let Some(keyboard) = &mut self.computer_keyboard {
@@ -298,6 +309,9 @@ impl SessionPlayback {
                 return Err(SessionPlaybackError::DeviceRuntime);
             }
             self.foreign_arrangement.commit();
+            if let Some(router) = self.processor_midi_router.as_deref_mut() {
+                router.commit_block();
+            }
             if self.clocks.playing {
                 for fader in &mut self.scratch.track_faders[..track_count] {
                     if fader.mute_active() && !fader.mute_touched() {

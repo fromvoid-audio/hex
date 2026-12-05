@@ -135,6 +135,9 @@ impl SessionPlayback {
                     self.route_state.pending_shared_chase = None;
                     self.route_state.pending_shared_live = None;
                     self.foreign_arrangement.cut();
+                    if let Some(router) = self.processor_midi_router.as_deref_mut() {
+                        router.request_release_flush();
+                    }
                     // A removed receiver may already own a detached release.
                     // Only explicit discontinuities reset admitted monitoring.
                     if !self.monitor_source_releases
@@ -235,6 +238,9 @@ impl SessionPlayback {
         self.main_pass_delay = None;
         self.browser_audition.voices = Default::default();
         self.foreign_arrangement.cut();
+        if let Some(router) = self.processor_midi_router.as_deref_mut() {
+            router.request_release_flush();
+        }
         let mut changed = self.clocks.performance_frame != 0;
         self.clocks.playing = false;
         self.monitor_source_releases = false;
@@ -508,6 +514,9 @@ impl SessionPlayback {
             delay.reset();
         }
         self.foreign_arrangement.cut();
+        if let Some(router) = self.processor_midi_router.as_deref_mut() {
+            router.request_release_flush();
+        }
         for route in &mut self.route_state.routes {
             route.audio_release = None;
         }
