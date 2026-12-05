@@ -1,6 +1,7 @@
 // ORIGINAL bounded wire and partial CLAP stream adapters, controlled fixtures only.
 #pragma once
 #include <clap/clap.h>
+#include "../../hex-scan-supervisor/native/offline_wire_base.hpp"
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -13,76 +14,9 @@
 namespace Controlled   {
   constexpr const char* plugin_id="org.hex.controlled.offline-gain";
   constexpr uint32_t gain_id=0x200001;
-  inline void check(bool v,const char* why)   {
-    if(!v)throw std::runtime_error(why);
-  }
   inline bool plain(double v)  {
     return std::isfinite(v)&&v>=0&&v<=2;
   }
-  struct Writer   {
-    std::vector<uint8_t> b;
-    void u(uint64_t v,unsigned n)  {
-      check(b.size()+n<=1024*1024,"wire capacity");
-      for(unsigned i=0;i<n;i++)b.push_back(uint8_t(v>>(8*i)));
-    }
-    void raw(const void* p,size_t n)  {
-      check(b.size()+n<=1024*1024,"wire capacity");
-      auto q=static_cast<const uint8_t*>(p);
-      if(n)b.insert(b.end(),q,q+n);
-    }
-    void blob(const std::vector<uint8_t>& v)  {
-      u(v.size(),4);
-      raw(v.data(),v.size());
-    }
-    void text(const std::string& v)  {
-      check(v.size()<=512,"text capacity");
-      u(v.size(),4);
-      raw(v.data(),v.size());
-    }
-    void f64(double v)  {
-      uint64_t b;
-      std::memcpy(&b,&v,8);
-      u(b,8);
-    }
-    void f32(float v)  {
-      uint32_t b;
-      std::memcpy(&b,&v,4);
-      u(b,4);
-    }
-  };
-  struct Reader   {
-    const std::vector<uint8_t>& b;
-    size_t at=0;
-    uint64_t u(unsigned n)  {
-      check(n<=8&&at<=b.size()&&n<=b.size()-at,"wire truncation");
-      uint64_t v=0;
-      for(unsigned i=0;i<n;i++)v|=uint64_t(b[at++])<<(8*i);
-      return v;
-    }
-    std::vector<uint8_t> bytes(size_t n)  {
-      check(at<=b.size()&&n<=b.size()-at,"wire truncation");
-      auto v=std::vector<uint8_t>(b.begin()+at,b.begin()+at+n);
-      at+=n;
-      return v;
-    }
-    std::vector<uint8_t> blob(size_t cap)  {
-      auto n=u(4);
-      check(n<=cap,"blob capacity");
-      return bytes(n);
-    }
-    double f64()  {
-      auto b=u(8);
-      double v;
-      std::memcpy(&v,&b,8);
-      return v;
-    }
-    float f32()  {
-      uint32_t b=uint32_t(u(4));
-      float v;
-      std::memcpy(&v,&b,4);
-      return v;
-    }
-  };
   struct Stream   {
     std::vector<uint8_t> bytes;
     size_t at=0;

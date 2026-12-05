@@ -116,7 +116,7 @@ fn actual_input_over_native_allowance_refuses_before_cancellation_or_child_const
         1,
         NativeSourceDataReservation {
             max_retained_data_bytes: 1,
-            max_construction_peak_data_bytes: hex_plugin_scan::MAX_BINARY as usize + 1,
+            max_construction_peak_data_bytes: hex_plugin_worker::MAX_BINARY as usize + 1,
         },
     )
     .unwrap();
@@ -242,7 +242,7 @@ fn actual_revalidation_workspace_is_charged_before_cancellation_or_child() {
     // This covers the previously admitted retained/file/protocol components,
     // but deliberately leaves no allowance for either revalidation workspace.
     let peak = bound.max_retained_data_bytes()
-        + hex_plugin_scan::MAX_BINARY as usize
+        + hex_plugin_worker::MAX_BINARY as usize
         + hex_plugin_host::protocol::MAX_WORKING_DATA_BYTES;
     let root = root();
     root.configure_native_sources(

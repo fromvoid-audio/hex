@@ -586,7 +586,7 @@ def stage_update_supervisor(stage: Path, signing: dict) -> dict:
     native_destination = resources / "runtime/crates/hex-plugin-scan/native"
     native_destination.mkdir(parents=True)
     for name in native.SOURCES:
-        shutil.copy2(ROOT / "crates/hex-plugin-scan/native" / name, native_destination / name)
+        shutil.copy2(native.resolve_source(name), native_destination / name)
     write_json(resources / "policy.json", _python_runtime_identity())
     with (contents / "Info.plist").open("wb") as output:
         plistlib.dump({"CFBundleExecutable": "hex-update", "CFBundleIdentifier": UPDATE_HELPER_ID,

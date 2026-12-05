@@ -15,7 +15,7 @@
 //! graph/callback custody remain the audio owner's separate responsibility.
 //!
 //! # Dependencies
-//! Uses hex-plugin-scan's fresh source/helper provenance, hex-plugin-state's
+//! Uses hex-plugin-worker's fresh source/helper provenance, hex-plugin-state's
 //! strict provider codec and hex-lattice-contract's immutable state envelope.
 //! Owns the bounded copied transport vocabulary/rings independently of native
 //! output. On Unix, uses the narrow excluded `hex-shm-ring` adapter for bounded
@@ -49,7 +49,7 @@ pub mod midi_translation;
 pub mod native;
 pub mod protocol;
 #[cfg(test)]
-pub(crate) mod test_temp;
+pub(crate) use hex_plugin_worker::test_temp;
 /// Copied bounded exchange; native callback and joining-worker custody belong to audio.
 pub mod transport;
 

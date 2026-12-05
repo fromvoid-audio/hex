@@ -465,7 +465,7 @@ mod tests {
             controller: None,
         })
         .unwrap();
-        let build = hex_plugin_scan::macos::build_identity::InstanceBuild::inspect(&PathBuf::from(
+        let build = hex_plugin_worker::macos::build_identity::InstanceBuild::inspect(&PathBuf::from(
             std::env::var_os("HEX_VST3_INSTANCE_RECEIPT").unwrap(),
         ))
         .unwrap();

@@ -1,7 +1,12 @@
 //! Fixed packaged ordinary-instance helper; no source inspection or code loading.
-use super::*;
-use crate::macos::build_identity::InstanceBuild;
+use super::{
+    build_identity::InstanceBuild,
+    identity::{read_file, relative_file},
+};
+use crate::{MAX_BINARY, hash};
+use std::path::{Path, PathBuf};
 
+const ROOT: &str = "Contents/Helpers";
 const INSTANCE_RECEIPT: &str = "Contents/Resources/vst3-instance.json";
 
 /// A caller-selected app's checked ordinary-instance artifact. Its local
@@ -128,7 +133,7 @@ fn hosting_app<'a>(
 fn verify_launch_signature(package: &InstancePackage) -> Result<(), String> {
     // Use the same trusted signing input as the delivery script. The selected
     // cache's receipt alone cannot authorize a helper to run.
-    const CONFIG: &str = include_str!("../../../../../scripts/hex-test-build.json");
+    const CONFIG: &str = include_str!("../../../../scripts/hex-test-build.json");
     let config: serde_json::Value =
         serde_json::from_str(CONFIG).map_err(|_| "invalid vst3 launch signing configuration")?;
     let team = config["signing"]["team_identifier"]
@@ -176,7 +181,7 @@ mod tests {
     struct Fixture(PathBuf);
     impl Fixture {
         fn new() -> Self {
-            let path = crate::test_temp::unique_path("hex-instance-package", "");
+            let path = hex_scan_supervisor::test_temp::unique_path("hex-instance-package", "");
             fs::create_dir(&path).unwrap();
             Self(path.canonicalize().unwrap())
         }

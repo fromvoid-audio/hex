@@ -61,6 +61,7 @@ class EditorFrameTests(unittest.TestCase):
             subprocess.run(
                 ["xcrun", "clang++", "-std=c++17", "-arch", "arm64", "-O2",
                  "-Wno-deprecated-declarations", "-I" + str(sdk),
+                 "-I" + str(BOOT.WORKER_NATIVE), "-I" + str(NATIVE),
                  str(NATIVE / "macos_host_feedback_fixture.mm"), "-framework", "AppKit",
                  "-o", str(binary)],
                 check=True, timeout=120,
@@ -74,6 +75,7 @@ class EditorFrameTests(unittest.TestCase):
             binary = Path(directory) / "editor-resize"
             subprocess.run(
                 ["xcrun", "clang++", "-std=c++17", "-arch", "arm64", "-I" + str(sdk),
+                 "-I" + str(BOOT.WORKER_NATIVE), "-I" + str(NATIVE),
                  str(NATIVE / "macos_editor_resize_fixture.mm"), "-framework", "AppKit",
                  "-o", str(binary)],
                 check=True, timeout=120,

@@ -1,6 +1,6 @@
 //! Source validation, helper timeout limits, and cancellation tokens for native hosting.
 use super::*;
-use hex_plugin_scan::macos::identity::{
+use hex_plugin_worker::macos::identity::{
     FileStatFingerprint as FileFingerprint, canonical_bundle_dir_no_symlink, stat_relative_member,
 };
 

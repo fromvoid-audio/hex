@@ -27,7 +27,7 @@ fn original_instance_with_profile(
     quantum: u16,
 ) -> hex_plugin_host::native::Prepared {
     use hex_plugin_host::{native::*, protocol::PresentationLatency};
-    use hex_plugin_scan::macos::build_identity::InstanceBuild;
+    use hex_plugin_worker::macos::build_identity::InstanceBuild;
     use hex_plugin_state::ClassId;
     use std::path::PathBuf;
     let receipt = PathBuf::from(std::env::var_os("HEX_VST3_INSTANCE_RECEIPT").unwrap());

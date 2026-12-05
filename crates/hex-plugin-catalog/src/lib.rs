@@ -100,7 +100,7 @@ mod resolve;
 pub mod roots;
 pub mod storage;
 #[cfg(test)]
-mod test_temp;
+pub(crate) use hex_plugin_scan::test_temp;
 mod validate;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub mod worker;

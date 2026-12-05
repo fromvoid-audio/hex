@@ -36,11 +36,11 @@ use crate::{
     protocol::{self, Configuration, Facts, PresentationLatency, Ready, Terminal},
 };
 use hex_lattice_contract::{ForeignProcessorBinding as Binding, NativeDeviceState};
-use hex_plugin_scan::macos::{
+use hex_plugin_state::{BinaryIdentity, ClassId, Identity};
+use hex_plugin_worker::macos::{
     build_identity::InstanceBuild,
     identity::{Bundle, Executable},
 };
-use hex_plugin_state::{BinaryIdentity, ClassId, Identity};
 use std::{
     io::Read,
     os::{fd::OwnedFd, unix::net::UnixStream},

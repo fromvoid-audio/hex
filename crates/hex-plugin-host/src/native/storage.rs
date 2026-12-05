@@ -37,7 +37,7 @@ impl PreparationResourceBound {
             native_child_lifetime_bound: 1,
             command_context_lifetime_bound: 1,
             inventory_node_lifetime_bound:
-                hex_plugin_scan::macos::build_identity::INSTANCE_INVENTORY_NODE_BOUND,
+                hex_plugin_worker::macos::build_identity::INSTANCE_INVENTORY_NODE_BOUND,
             file_reader_lifetime_bound: 1,
             directory_iterator_lifetime_bound: 1,
             directory_entry_lifetime_bound: 1,
@@ -105,7 +105,7 @@ impl PreparationStorageBound {
     /// remain before sealing.
     pub fn base_peak_data_bytes(self) -> Option<usize> {
         self.max_retained_data_bytes()
-            .checked_add(usize::try_from(hex_plugin_scan::MAX_BINARY).ok()?)?
+            .checked_add(usize::try_from(hex_plugin_worker::MAX_BINARY).ok()?)?
             .checked_add(
                 self.helper_working_data_bytes
                     .max(self.source_working_data_bytes),

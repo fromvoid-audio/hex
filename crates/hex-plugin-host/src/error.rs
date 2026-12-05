@@ -47,7 +47,7 @@ pub enum Error {
     Protocol(&'static str),
     State(hex_plugin_state::Error),
     Source(String),
-    Validation(hex_plugin_scan::macos::validation::Error),
+    Validation(hex_plugin_worker::macos::validation::Error),
     Cancelled,
     Timeout,
     Worker(u32),

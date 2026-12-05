@@ -1096,7 +1096,7 @@ if os.environ.get("HEX_FIXTURE_CHANGE_DELIVERY") == "1":
         candidate_root = self.stage / delivery.UPDATE_HELPER / "Contents/Resources/runtime/crates/hex-plugin-scan/native"
         candidate_root.mkdir(parents=True)
         for name in native.SOURCES:
-            shutil.copy2(delivery.ROOT / "crates/hex-plugin-scan/native" / name, candidate_root / name)
+            shutil.copy2(native.resolve_source(name), candidate_root / name)
         changed = candidate_root / native.SOURCES[1]
         changed.write_bytes(changed.read_bytes() + b"\n// newer candidate\n")
         receipt = {"update_supervisor": {"native_sources": list(native.SOURCES), "native_sdk_pins": native.PINS}}

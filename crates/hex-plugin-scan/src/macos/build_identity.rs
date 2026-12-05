@@ -1,9 +1,9 @@
-//! Caller-selected local helper-build provenance, checked before every spawn.
-//! This receipt is a trust root supplied by the caller, not an attestation.
+//! Caller-selected local factory-discovery helper provenance, checked before
+//! every scanner spawn. This receipt is a trust root supplied by the caller,
+//! not an attestation.
 use super::{
-    identity::{MAX_PATH_BYTES, hash_matches, read_file, relative_file},
+    identity::{MAX_PATH_BYTES, read_file, relative_file},
     macho::{self, Image, Role},
-    validation::Error as ValidationError,
 };
 use crate::{MAX_BINARY, PUBLIC_SDK, SDK, hash};
 use sha2::{Digest, Sha256};
@@ -15,40 +15,9 @@ use std::{
 
 const APP: &str = "hex-vst3-host.app";
 const HELPER: &str = "hex-vst3-host.app/Contents/MacOS/hex-vst3-factory-scan";
-const INSTANCE_APP: &str = "hex-vst3-instance.app";
-const INSTANCE_HELPER: &str = "hex-vst3-instance.app/Contents/MacOS/hex-vst3-instance";
+
 mod inventory;
 use inventory::{MAX_MEMBERS, inventory};
-mod instance_inventory;
-pub use instance_inventory::{INSTANCE_INVENTORY_NODE_BOUND, RevalidationStorageBound};
-mod storage;
-pub use storage::BuildStorage;
-
-#[derive(Clone, Copy, Debug)]
-enum HelperRole {
-    Factory,
-    Instance,
-}
-impl HelperRole {
-    fn app(self) -> &'static str {
-        match self {
-            Self::Factory => APP,
-            Self::Instance => INSTANCE_APP,
-        }
-    }
-    fn helper(self) -> &'static str {
-        match self {
-            Self::Factory => HELPER,
-            Self::Instance => INSTANCE_HELPER,
-        }
-    }
-    fn scope(self) -> &'static str {
-        match self {
-            Self::Factory => "native-macos-factory-discovery",
-            Self::Instance => "native-macos-instance",
-        }
-    }
-}
 
 fn native_source() -> String {
     let inputs: &[(&str, &[u8])] = &[
@@ -83,7 +52,7 @@ fn native_source() -> String {
         ),
         (
             "macos_instance.hpp",
-            include_bytes!("../../native/macos_instance.hpp"),
+            include_bytes!("../../../hex-plugin-worker/native/macos_instance.hpp"),
         ),
         (
             "macos_lifecycle_fixture.cpp",
@@ -95,23 +64,23 @@ fn native_source() -> String {
         ),
         (
             "macos_host_messages.hpp",
-            include_bytes!("../../native/macos_host_messages.hpp"),
+            include_bytes!("../../../hex-plugin-worker/native/macos_host_messages.hpp"),
         ),
         (
             "macos_host.hpp",
-            include_bytes!("../../native/macos_host.hpp"),
+            include_bytes!("../../../hex-plugin-worker/native/macos_host.hpp"),
         ),
         (
             "macos_parameters.hpp",
-            include_bytes!("../../native/macos_parameters.hpp"),
+            include_bytes!("../../../hex-plugin-worker/native/macos_parameters.hpp"),
         ),
         (
             "macos_editor_touch.hpp",
-            include_bytes!("../../native/macos_editor_touch.hpp"),
+            include_bytes!("../../../hex-plugin-worker/native/macos_editor_touch.hpp"),
         ),
         (
             "macos_parameter_page.hpp",
-            include_bytes!("../../native/macos_parameter_page.hpp"),
+            include_bytes!("../../../hex-plugin-worker/native/macos_parameter_page.hpp"),
         ),
         (
             "macos_host_case.hpp",
@@ -123,7 +92,7 @@ fn native_source() -> String {
         ),
         (
             "macos_processing.hpp",
-            include_bytes!("../../native/macos_processing.hpp"),
+            include_bytes!("../../../hex-plugin-worker/native/macos_processing.hpp"),
         ),
         (
             "macos_processing_fixture.cpp",
@@ -139,35 +108,35 @@ fn native_source() -> String {
         ),
         (
             "macos_state_stream.hpp",
-            include_bytes!("../../native/macos_state_stream.hpp"),
+            include_bytes!("../../../hex-plugin-worker/native/macos_state_stream.hpp"),
         ),
         (
             "macos_instance_shm.hpp",
-            include_bytes!("../../native/macos_instance_shm.hpp"),
+            include_bytes!("../../../hex-plugin-worker/native/macos_instance_shm.hpp"),
         ),
         (
             "macos_instance_wire.hpp",
-            include_bytes!("../../native/macos_instance_wire.hpp"),
+            include_bytes!("../../../hex-plugin-worker/native/macos_instance_wire.hpp"),
         ),
         (
             "macos_input_notes.hpp",
-            include_bytes!("../../native/macos_input_notes.hpp"),
+            include_bytes!("../../../hex-plugin-worker/native/macos_input_notes.hpp"),
         ),
         (
             "macos_editor.hpp",
-            include_bytes!("../../native/macos_editor.hpp"),
+            include_bytes!("../../../hex-plugin-worker/native/macos_editor.hpp"),
         ),
         (
             "macos_editor_position.hpp",
-            include_bytes!("../../native/macos_editor_position.hpp"),
+            include_bytes!("../../../hex-plugin-worker/native/macos_editor_position.hpp"),
         ),
         (
             "macos_instance_worker.mm",
-            include_bytes!("../../native/macos_instance_worker.mm"),
+            include_bytes!("../../../hex-plugin-worker/native/macos_instance_worker.mm"),
         ),
         (
             "macos_slice_clock_observation.hpp",
-            include_bytes!("../../native/macos_slice_clock_observation.hpp"),
+            include_bytes!("../../../hex-plugin-worker/native/macos_slice_clock_observation.hpp"),
         ),
     ];
     let mut h = Sha256::new();
@@ -209,14 +178,10 @@ pub struct Build {
     path: PathBuf,
     root: PathBuf,
     files: BTreeMap<String, String>,
-    role: HelperRole,
 }
 
 impl Build {
     pub fn inspect(path: &Path) -> Result<Self, String> {
-        Self::inspect_role(path, HelperRole::Factory)
-    }
-    fn inspect_role(path: &Path, role: HelperRole) -> Result<Self, String> {
         let raw = read_file(path, MAX_BINARY)?;
         let data: serde_json::Value =
             serde_json::from_slice(&raw).map_err(|_| "invalid helper build receipt")?;
@@ -232,16 +197,10 @@ impl Build {
             ("pluginterfaces", "4f547e8e102b47de4a8b8aaf343c73b700786372"),
         ];
         validate_packaged_profile(&data)?;
-        let valid_scope = data["scope"] == role.scope()
-            || matches!(role, HelperRole::Factory) && data["scope"] == "original-macos-bootstrap";
-        let valid_helper = match role {
-            HelperRole::Factory => {
-                data["factory_scan_helper"] == HELPER && data["instance_helper"].is_null()
-            }
-            HelperRole::Instance => {
-                data["instance_helper"] == INSTANCE_HELPER && data["factory_scan_helper"].is_null()
-            }
-        };
+        let valid_scope = data["scope"] == "native-macos-factory-discovery"
+            || data["scope"] == "original-macos-bootstrap";
+        let valid_helper =
+            data["factory_scan_helper"] == HELPER && data["instance_helper"].is_null();
         if data["version"] != 1
             || !valid_scope
             || data["platform"] != "darwin-arm64"
@@ -273,12 +232,12 @@ impl Build {
             }
             files.insert(name.clone(), digest.to_owned());
         }
-        if data["scope"] == role.scope() {
+        if data["scope"] == "native-macos-factory-discovery" {
             let allowed = [
-                format!("{}/Contents/Info.plist", role.app()),
-                role.helper().to_owned(),
-                format!("{}/Contents/Resources/sdk-notices.json", role.app()),
-                format!("{}/Contents/_CodeSignature/CodeResources", role.app()),
+                format!("{APP}/Contents/Info.plist"),
+                HELPER.to_owned(),
+                format!("{APP}/Contents/Resources/sdk-notices.json"),
+                format!("{APP}/Contents/_CodeSignature/CodeResources"),
             ];
             if files.len() != allowed.len()
                 || allowed.iter().any(|key| !files.contains_key(key))
@@ -294,17 +253,9 @@ impl Build {
         let parent = path.parent().ok_or("helper root missing")?;
         let root = if data["package_layout"].is_null() {
             parent.to_path_buf()
-        } else if data["package_layout"]
-            == match role {
-                HelperRole::Factory => "hex-app-discovery-v1",
-                HelperRole::Instance => "hex-app-instance-v1",
-            }
-            && data["scope"] == role.scope()
-            && path.file_name().and_then(|v| v.to_str())
-                == Some(match role {
-                    HelperRole::Factory => "vst3-discovery.json",
-                    HelperRole::Instance => "vst3-instance.json",
-                })
+        } else if data["package_layout"] == "hex-app-discovery-v1"
+            && data["scope"] == "native-macos-factory-discovery"
+            && path.file_name().and_then(|v| v.to_str()) == Some("vst3-discovery.json")
             && parent.file_name().and_then(|v| v.to_str()) == Some("Resources")
             && parent
                 .parent()
@@ -319,12 +270,10 @@ impl Build {
         } else {
             return Err("unknown helper package layout".into());
         };
-        if matches!(role, HelperRole::Instance) {
-            instance_inventory::verify(&root, &files)?;
-        } else if inventory(&root, role.app())? != files {
+        if inventory(&root, APP)? != files {
             return Err("helper bundle content changed".into());
         }
-        let helper = relative_file(&root, role.helper())?;
+        let helper = relative_file(&root, HELPER)?;
         let bytes = read_file(&helper, MAX_BINARY)?;
         if macho::inspect(&bytes, Role::Helper)? != Image::ThinArm64 {
             return Err("pinned native thin-arm64 helper required".into());
@@ -336,29 +285,10 @@ impl Build {
             path,
             root,
             files,
-            role,
         })
     }
 
-    fn instance_unchanged(&self) -> Result<(), ValidationError> {
-        // The receipt snapshot drops before fixed member I/O. No formatting,
-        // second inventory map or traversal worklist enters native custody.
-        let same = {
-            let bytes = read_file(&self.path, MAX_BINARY)?;
-            hash_matches(&bytes, &self.receipt_sha256)
-        };
-        if !same {
-            return Err("helper or build receipt changed during operation".into());
-        }
-        instance_inventory::verify(&self.root, &self.files)
-    }
-
     pub fn unchanged(&self) -> Result<(), String> {
-        if matches!(self.role, HelperRole::Instance) {
-            return self.instance_unchanged().map_err(String::from);
-        }
-        // One file-data buffer at a time during revalidation (<= MAX_BINARY).
-        // The bounded path/hash inventory metadata is a separate retained cost.
         let receipt = {
             let bytes = read_file(&self.path, MAX_BINARY)?;
             hash(&bytes)
@@ -366,62 +296,9 @@ impl Build {
         if receipt != self.receipt_sha256 {
             return Err("helper or build receipt changed during operation".into());
         }
-        if inventory(&self.root, self.role.app())? != self.files {
+        if inventory(&self.root, APP)? != self.files {
             return Err("helper or build receipt changed during operation".into());
         }
         Ok(())
-    }
-}
-
-/// Source-bound ordinary-instance artifact, deliberately distinct from factory
-/// discovery Build. A receipt/inventory is a caller-selected trust root, not
-/// authenticity, permission to load a module or confirmation of graph admission.
-#[derive(Clone, Debug)]
-pub struct InstanceBuild(Build);
-impl InstanceBuild {
-    pub fn inspect(path: &Path) -> Result<Self, String> {
-        Build::inspect_role(path, HelperRole::Instance).map(Self)
-    }
-    pub fn helper(&self) -> &Path {
-        &self.0.helper
-    }
-    pub fn helper_sha256(&self) -> &str {
-        &self.0.helper_sha256
-    }
-    pub fn receipt_sha256(&self) -> &str {
-        &self.0.receipt_sha256
-    }
-    pub fn unchanged(&self) -> Result<(), ValidationError> {
-        self.0.instance_unchanged()
-    }
-    /// The fixed helper revalidator's known path/name scratch and opaque I/O
-    /// obligations. The one file snapshot is listed separately. This is not a
-    /// source/publication witness or a bound on initial JSON inspection.
-    pub fn revalidation_storage_bound(&self) -> Option<RevalidationStorageBound> {
-        instance_inventory::storage_bound(&self.0.root)
-    }
-}
-
-#[cfg(test)]
-mod slice_clock_tests {
-    use super::*;
-
-    #[test]
-    fn diagnostic_profile_is_refused_before_packaged_inventory_admission() {
-        let mut data = serde_json::json!({"package_layout": "hex-app-instance-v1",
-            "build_commands": [["clang++", "-O2"]]});
-        assert_eq!(validate_packaged_profile(&data), Ok(()));
-        data["build_commands"][0]
-            .as_array_mut()
-            .unwrap()
-            .push("-DHEX_ORIGINAL_SLICE_CLOCK_OBSERVATION=1".into());
-        assert_eq!(
-            validate_packaged_profile(&data).unwrap_err(),
-            "diagnostic slice clock helper cannot be packaged"
-        );
-        // The unbundled signed owner fixture still uses InstanceBuild::inspect;
-        // packaged admission explicitly refuses this closure above.
-        data["package_layout"] = serde_json::Value::Null;
-        assert_eq!(validate_packaged_profile(&data), Ok(()));
     }
 }

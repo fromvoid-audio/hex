@@ -2573,8 +2573,8 @@ dependencies = [
  "hex-lattice-contract",
  "hex-media",
  "hex-plugin-host",
- "hex-plugin-scan",
  "hex-plugin-state",
+ "hex-plugin-worker",
  "hex-project",
  "hex-storage",
  "hex-stream",
@@ -2761,8 +2761,8 @@ version = "0.1.1"
 dependencies = [
  "allocation-counter",
  "hex-lattice-contract",
- "hex-plugin-scan",
  "hex-plugin-state",
+ "hex-plugin-worker",
  "hex-shm-ring",
  "rtrb",
  "rustix 1.1.5",
@@ -2784,6 +2784,16 @@ name = "hex-plugin-state"
 version = "0.1.1"
 dependencies = [
  "hex-lattice-contract",
+]
+
+[[package]]
+name = "hex-plugin-worker"
+version = "0.1.1"
+dependencies = [
+ "hex-scan-supervisor",
+ "serde",
+ "serde_json",
+ "sha2 0.11.0",
 ]
 
 [[package]]

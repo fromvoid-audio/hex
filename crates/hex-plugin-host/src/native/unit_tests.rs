@@ -33,7 +33,8 @@ fn revalidation_paths_allocate_one_buffer_and_depth_refusal_has_no_heap_diagnost
     let relative = "Contents/MacOS/fixture";
     let mut returned = None;
     let measured = allocation_counter::measure(|| {
-        returned = Some(hex_plugin_scan::macos::identity::relative_file(&root, relative).unwrap());
+        returned =
+            Some(hex_plugin_worker::macos::identity::relative_file(&root, relative).unwrap());
     });
     let returned = returned.unwrap();
     assert_eq!((measured.count_total, measured.count_current), (1, 1));
@@ -49,12 +50,12 @@ fn revalidation_paths_allocate_one_buffer_and_depth_refusal_has_no_heap_diagnost
     let mut refusal = None;
     let measured = allocation_counter::measure(|| {
         refusal =
-            Some(hex_plugin_scan::macos::identity::relative_file(&root, &too_deep).unwrap_err());
+            Some(hex_plugin_worker::macos::identity::relative_file(&root, &too_deep).unwrap_err());
     });
     let refusal = refusal.unwrap();
     assert!(matches!(
         refusal,
-        hex_plugin_scan::macos::validation::Error::Invalid("discovery path depth refused")
+        hex_plugin_worker::macos::validation::Error::Invalid("discovery path depth refused")
     ));
     assert_eq!((measured.count_total, measured.count_current), (0, 0));
     assert_eq!((measured.bytes_total, measured.bytes_current), (0, 0));
@@ -63,7 +64,7 @@ fn revalidation_paths_allocate_one_buffer_and_depth_refusal_has_no_heap_diagnost
 #[cfg(feature = "allocation-probe")]
 #[test]
 fn revalidation_universal_macho_parser_uses_no_heap_scratch() {
-    use hex_plugin_scan::macos::macho::{self, Image, Role};
+    use hex_plugin_worker::macos::macho::{self, Image, Role};
     // Two independent thin headers in a big-endian universal container. This
     // tests the parser/data budget only; it is never loaded as executable code.
     let thin = |cpu, subtype| {
