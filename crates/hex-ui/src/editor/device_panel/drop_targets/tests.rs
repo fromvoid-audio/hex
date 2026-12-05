@@ -94,19 +94,25 @@ fn device_card_drop_target_distinguishes_vst3_instrument_replacement_and_effect_
         replace: Some(instrument),
     };
 
+    let inst_targets = DeviceCardDropCandidates {
+        left: left_inst,
+        right: right_inst,
+        front,
+        replacement: replace_inst,
+    };
+
     // Dragging a VST3 instrument onto an existing instrument card targets replacement,
     // never post-instrument insertion.
     assert_eq!(
         resolve_device_card_drop_target(
             &vst3_instrument,
             NativeDeviceClass::Instrument,
-            true,
-            false,
-            false,
-            left_inst,
-            right_inst,
-            front,
-            replace_inst,
+            DeviceCardDropHit {
+                inside: true,
+                in_vst3_replace_pad: false,
+                in_left_half: false,
+            },
+            inst_targets,
         ),
         Some(replace_inst)
     );
@@ -115,13 +121,12 @@ fn device_card_drop_target_distinguishes_vst3_instrument_replacement_and_effect_
         resolve_device_card_drop_target(
             &vst3_instrument,
             NativeDeviceClass::Effect,
-            true,
-            false,
-            false,
-            left_inst,
-            right_inst,
-            front,
-            replace_inst,
+            DeviceCardDropHit {
+                inside: true,
+                in_vst3_replace_pad: false,
+                in_left_half: false,
+            },
+            inst_targets,
         ),
         Some(front)
     );
@@ -130,13 +135,12 @@ fn device_card_drop_target_distinguishes_vst3_instrument_replacement_and_effect_
         resolve_device_card_drop_target(
             &vst3_effect,
             NativeDeviceClass::Instrument,
-            true,
-            false,
-            true,
-            left_inst,
-            right_inst,
-            front,
-            replace_inst,
+            DeviceCardDropHit {
+                inside: true,
+                in_vst3_replace_pad: false,
+                in_left_half: true,
+            },
+            inst_targets,
         ),
         Some(right_inst)
     );
@@ -160,13 +164,17 @@ fn device_card_drop_target_distinguishes_vst3_instrument_replacement_and_effect_
         resolve_device_card_drop_target(
             &vst3_effect,
             NativeDeviceClass::Effect,
-            true,
-            false,
-            false,
-            left_pre,
-            right_pre,
-            front,
-            replace_pre,
+            DeviceCardDropHit {
+                inside: true,
+                in_vst3_replace_pad: false,
+                in_left_half: false,
+            },
+            DeviceCardDropCandidates {
+                left: left_pre,
+                right: right_pre,
+                front,
+                replacement: replace_pre,
+            },
         ),
         Some(right_pre)
     );

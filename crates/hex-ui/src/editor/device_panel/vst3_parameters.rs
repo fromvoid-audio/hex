@@ -344,14 +344,14 @@ struct PendingFormat {
     steps: u32,
 }
 #[derive(Clone)]
-struct QueuedFormat {
-    device: DeviceId,
-    source: hex_lattice_contract::ForeignProcessorBinding,
-    output_identity: u64,
-    context: AudioSourceContext,
-    parameter: u32,
-    steps: u32,
-    normalized: f64,
+pub(in crate::editor) struct QueuedFormat {
+    pub(in crate::editor) device: DeviceId,
+    pub(in crate::editor) source: hex_lattice_contract::ForeignProcessorBinding,
+    pub(in crate::editor) output_identity: u64,
+    pub(in crate::editor) context: AudioSourceContext,
+    pub(in crate::editor) parameter: u32,
+    pub(in crate::editor) steps: u32,
+    pub(in crate::editor) normalized: f64,
 }
 struct PendingToggleCommit {
     device: DeviceId,
@@ -446,6 +446,16 @@ struct Knob {
     _subscription: Subscription,
     _text_observation: Option<Subscription>,
 }
+struct KnobRenewal<'a> {
+    query: PluginParameterQuery,
+    row: &'a PluginParameterRow,
+    value: f64,
+    display: Option<&'a str>,
+    enabled: bool,
+    active: Option<hex_session::device_gesture::GestureSnapshot>,
+    locked_by_terminal: bool,
+}
+
 impl Knob {
     fn matches_descriptor(&self, row: &PluginParameterRow) -> bool {
         self.name == row.name && self.default == row.default_normalized && self.steps == row.steps
@@ -479,18 +489,20 @@ impl Knob {
             .map(PluginParameterValue::normalized)
     }
 
-    #[allow(clippy::too_many_arguments)] // Exact source query, row, presentation, edit availability, active gesture and terminal lock.
     fn renew(
         &self,
-        query: PluginParameterQuery,
-        row: &PluginParameterRow,
-        presentation: (f64, Option<&str>),
-        enabled: bool,
-        active: Option<hex_session::device_gesture::GestureSnapshot>,
-        locked_by_terminal: bool,
+        renewal: KnobRenewal<'_>,
         cx: &mut Context<EditorView>,
     ) -> Option<ParameterControl> {
-        let (value, display) = presentation;
+        let KnobRenewal {
+            query,
+            row,
+            value,
+            display,
+            enabled,
+            active,
+            locked_by_terminal,
+        } = renewal;
         self.origin.set(parameter_origin(query, row)?);
         let value = self.pending_value(active).unwrap_or(value);
         let busy = active.is_some_and(|gesture| !self.owns(gesture.key) || locked_by_terminal);

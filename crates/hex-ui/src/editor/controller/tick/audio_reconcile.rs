@@ -3,16 +3,28 @@
 use super::audio_publish::install_current_applied_fallback;
 use super::*;
 
+/// Per-tick audio status inputs consumed when reconciling applied audio revisions.
+pub(super) struct TickAudioReconcileInput {
+    pub(super) applied_seek_source: Option<(u64, u64)>,
+    pub(super) applied_section_source: Option<(u64, u64)>,
+    pub(super) current_seek_source:
+        Option<(u64, Option<hex_session::service::DevicePreviewIdentity>)>,
+    pub(super) active_gesture: Option<(hex_session::device_gesture::GestureKey, u64)>,
+    pub(super) rejected_revision: Option<(u64, hex_engine::PlaybackHandoffRejection)>,
+}
+
 impl EditorView {
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn reconcile_applied_audio_for_tick(
         &mut self,
-        applied_seek_source: Option<(u64, u64)>,
-        applied_section_source: Option<(u64, u64)>,
-        current_seek_source: Option<(u64, Option<hex_session::service::DevicePreviewIdentity>)>,
-        active_gesture: Option<(hex_session::device_gesture::GestureKey, u64)>,
-        rejected_revision: Option<(u64, hex_engine::PlaybackHandoffRejection)>,
+        input: TickAudioReconcileInput,
     ) -> bool {
+        let TickAudioReconcileInput {
+            applied_seek_source,
+            applied_section_source,
+            current_seek_source,
+            active_gesture,
+            rejected_revision,
+        } = input;
         let Some(audio) = self.audio.as_mut() else {
             return false;
         };

@@ -225,7 +225,17 @@ pub(in crate::editor) fn view(
         },
         display_gain * 100.0
     );
-    let plot = plot(view, state, track_id, viewport, grid, false, cx)?;
+    let plot = plot(
+        view,
+        state,
+        PlotTarget {
+            track_id,
+            viewport,
+            grid,
+            inline: false,
+        },
+        cx,
+    )?;
     let details_tooltip = details.clone();
     let details = div()
         .id("gain-point-readout")
@@ -286,18 +296,27 @@ pub(in crate::editor) fn view(
     )
 }
 
-/// Same prepared curve and draft/command owner as the detail editor. Only visible
-/// authored points are cloned; offscreen track rows are not mounted.
-#[allow(clippy::too_many_arguments)]
-fn plot(
-    view: &mut EditorView,
-    state: &ViewState,
+struct PlotTarget {
     track_id: TrackId,
     viewport: Viewport,
     grid: Rc<[GridLine]>,
     inline: bool,
+}
+
+/// Same prepared curve and draft/command owner as the detail editor. Only visible
+/// authored points are cloned; offscreen track rows are not mounted.
+fn plot(
+    view: &mut EditorView,
+    state: &ViewState,
+    target: PlotTarget,
     cx: &mut Context<EditorView>,
 ) -> Option<gpui::Stateful<Div>> {
+    let PlotTarget {
+        track_id,
+        viewport,
+        grid,
+        inline,
+    } = target;
     let track = state.project.track(track_id)?;
     let owned = view.tracks.gain_lane.track == Some(track_id);
     let selected_beats = if owned {
@@ -751,25 +770,35 @@ pub(in crate::editor) fn inline(
         "gain".into()
     };
     Some(
-        plot(view, state, track, viewport, grid, true, cx)?
-            .absolute()
-            .inset_0()
-            .block_mouse_except_scroll()
-            .cursor(if snap_active {
-                gpui::CursorStyle::Hidden
-            } else {
-                gpui::CursorStyle::Crosshair
-            })
-            .child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .left(px(3.0))
-                    .right_0()
-                    .text_size(px(9.0))
-                    .text_color(rgb(theme::color(theme::PaletteRole::Text)))
-                    .truncate()
-                    .child(theme::text(label)),
-            ),
+        plot(
+            view,
+            state,
+            PlotTarget {
+                track_id: track,
+                viewport,
+                grid,
+                inline: true,
+            },
+            cx,
+        )?
+        .absolute()
+        .inset_0()
+        .block_mouse_except_scroll()
+        .cursor(if snap_active {
+            gpui::CursorStyle::Hidden
+        } else {
+            gpui::CursorStyle::Crosshair
+        })
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .left(px(3.0))
+                .right_0()
+                .text_size(px(9.0))
+                .text_color(rgb(theme::color(theme::PaletteRole::Text)))
+                .truncate()
+                .child(theme::text(label)),
+        ),
     )
 }

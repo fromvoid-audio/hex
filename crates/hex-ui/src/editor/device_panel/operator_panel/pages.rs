@@ -187,6 +187,11 @@ fn envelope_fields(
     let base = 33 + operator as u32 * 6;
     let companion = 357 + operator as u32 * 8;
     let labels = ["initial", "peak", "sustain", "attack", "decay", "release"];
+    let binding = OperatorBinding {
+        device,
+        identity,
+        parameters,
+    };
     let mut fields = div().w_full().flex().flex_col();
     for (indices, extra, label) in [
         ([3, 4, 5], companion + 3, "time<vel"),
@@ -203,17 +208,17 @@ fn envelope_fields(
             let control = compact_control_with_codec(
                 view,
                 cx,
-                device,
-                identity,
-                parameters,
+                binding,
                 parameter,
                 ControlPresentation::InlineValue,
-                None,
-                Some(if field < 3 {
-                    Codec::AmplitudeDb
-                } else {
-                    Codec::Seconds
-                }),
+                ControlText {
+                    label: None,
+                    codec: Some(if field < 3 {
+                        Codec::AmplitudeDb
+                    } else {
+                        Codec::Seconds
+                    }),
+                },
             );
             row = row.child(detail_field(
                 device,
@@ -226,22 +231,20 @@ fn envelope_fields(
         let control = compact_control_with_codec(
             view,
             cx,
-            device,
-            identity,
-            parameters,
+            binding,
             id(extra),
             ControlPresentation::InlineValue,
-            None,
-            Some(Codec::Percent),
+            ControlText {
+                label: None,
+                codec: Some(Codec::Percent),
+            },
         );
         fields = fields.child(row.child(detail_field(device, id(extra), label, 46.0, control)));
     }
     let loop_mode = compact_control(
         view,
         cx,
-        device,
-        identity,
-        parameters,
+        binding,
         id(companion + 5),
         ControlPresentation::CompactSelector,
         Some("loop"),
@@ -284,26 +287,23 @@ fn envelope_fields(
         let control = compact_control_with_codec(
             view,
             cx,
-            device,
-            identity,
-            parameters,
+            binding,
             id(parameter),
             presentation,
-            None,
-            codec,
+            ControlText { label: None, codec },
         );
         loop_cell = loop_cell.child(detail_field(device, id(parameter), label, 44.0, control));
     }
     let key = compact_control_with_codec(
         view,
         cx,
-        device,
-        identity,
-        parameters,
+        binding,
         id(companion + 4),
         ControlPresentation::InlineValue,
-        None,
-        Some(Codec::Percent),
+        ControlText {
+            label: None,
+            codec: Some(Codec::Percent),
+        },
     );
     let row = div()
         .w_full()
@@ -408,12 +408,15 @@ pub(in crate::editor::device_panel) fn lfo_summary(
     .debug_selector(move || format!("operator-lfo-link-{}", device.value()))
     .w(px(40.0))
     .h(px(14.0));
-    let enabled = compact_control(
-        view,
-        cx,
+    let binding = OperatorBinding {
         device,
         identity,
         parameters,
+    };
+    let enabled = compact_control(
+        view,
+        cx,
+        binding,
         id(82),
         ControlPresentation::CompactButton,
         Some(""),
@@ -439,9 +442,7 @@ pub(in crate::editor::device_panel) fn lfo_summary(
         row = row.child(compact_control(
             view,
             cx,
-            device,
-            identity,
-            parameters,
+            binding,
             id(parameter),
             if matches!(parameter, 83 | 86) {
                 ControlPresentation::CompactSelector
@@ -468,6 +469,11 @@ pub(super) fn filter_detail(
         .flex_shrink_0()
         .flex()
         .gap(px(4.0));
+    let binding = OperatorBinding {
+        device,
+        identity,
+        parameters,
+    };
     for (parameter, label, width) in [
         (20_003, "slope", 52.0),
         (20_004, "circuit", 64.0),
@@ -476,9 +482,7 @@ pub(super) fn filter_detail(
         let control = compact_control(
             view,
             cx,
-            device,
-            identity,
-            parameters,
+            binding,
             id(parameter),
             if parameter < 20_005 {
                 ControlPresentation::CompactSelector
@@ -542,6 +546,11 @@ pub(in crate::editor::device_panel) fn filter_summary(
     .flex()
     .items_center()
     .gap(px(2.0));
+    let binding = OperatorBinding {
+        device,
+        identity,
+        parameters: &device_view.parameters,
+    };
     for (parameter, label) in [
         (20_001, "filter"),
         (20_002, "type"),
@@ -551,9 +560,7 @@ pub(in crate::editor::device_panel) fn filter_summary(
         row = row.child(compact_control(
             view,
             cx,
-            device,
-            identity,
-            &device_view.parameters,
+            binding,
             id(parameter),
             if parameter == 20_001 {
                 ControlPresentation::CompactButton

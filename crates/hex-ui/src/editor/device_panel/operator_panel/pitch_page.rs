@@ -6,7 +6,7 @@
 //! controls (`642`/`643`) remain single-mounted in `global::voices` and are
 //! summarized read-only here so no `ParameterControl` entity is duplicated.
 use super::super::*;
-use super::{detail_field, id, section_title};
+use super::{OperatorBinding, detail_field, id, section_title};
 use gpui::{Entity, Subscription};
 use hex_lattice_contract::ParameterId;
 use hex_session::device_gesture::{GestureTarget, ParameterPairValue};
@@ -590,6 +590,11 @@ pub(super) fn render(
         .flex()
         .items_center()
         .gap(px(4.0));
+    let binding = OperatorBinding {
+        device,
+        identity,
+        parameters,
+    };
     for (parameter, label, width, presentation) in [
         (650_u32, "pitch", 36.0, ControlPresentation::CompactButton),
         (651, "amt", 48.0, ControlPresentation::InlineValue),
@@ -601,9 +606,7 @@ pub(super) fn render(
         let control = super::compact_control(
             view,
             cx,
-            device,
-            identity,
-            parameters,
+            binding,
             id(parameter),
             presentation,
             if presentation == ControlPresentation::CompactButton {
@@ -633,13 +636,10 @@ pub(super) fn render(
         let control = super::compact_control_with_codec(
             view,
             cx,
-            device,
-            identity,
-            parameters,
+            binding,
             id(parameter),
             ControlPresentation::InlineValue,
-            None,
-            codec,
+            ControlText { label: None, codec },
         );
         row_times = row_times.child(detail_field(device, id(parameter), label, width, control));
     }
@@ -662,9 +662,7 @@ pub(super) fn render(
         row_dest = row_dest.child(super::compact_control(
             view,
             cx,
-            device,
-            identity,
-            parameters,
+            binding,
             id(parameter),
             ControlPresentation::CompactButton,
             Some(label),

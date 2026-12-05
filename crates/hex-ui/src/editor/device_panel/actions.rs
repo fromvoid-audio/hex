@@ -313,6 +313,13 @@ pub(in crate::editor) fn parameter_control(
     )
 }
 
+/// Presentation, display text, and optional label override for one bound parameter control.
+pub(in crate::editor) struct ParameterControlStyle {
+    pub(in crate::editor) presentation: ControlPresentation,
+    pub(in crate::editor) display: ControlText,
+    pub(in crate::editor) label_override: Option<gpui::SharedString>,
+}
+
 pub(in crate::editor) fn parameter_control_with_presentation(
     view: &mut EditorView,
     cx: &mut Context<EditorView>,
@@ -328,23 +335,27 @@ pub(in crate::editor) fn parameter_control_with_presentation(
         device,
         identity,
         parameter,
-        presentation,
-        display,
-        None,
+        ParameterControlStyle {
+            presentation,
+            display,
+            label_override: None,
+        },
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(in crate::editor) fn parameter_control_with_label(
     view: &mut EditorView,
     cx: &mut Context<EditorView>,
     device: DeviceId,
     identity: DeviceControlIdentity,
     parameter: &NativeDeviceParameterView,
-    presentation: ControlPresentation,
-    display: ControlText,
-    label_override: Option<gpui::SharedString>,
+    style: ParameterControlStyle,
 ) -> Div {
+    let ParameterControlStyle {
+        presentation,
+        display,
+        label_override,
+    } = style;
     let label_for_width = label_override
         .as_ref()
         .map(|s| s.as_ref())

@@ -1,6 +1,10 @@
 //! Time-selection copy, cut, paste, insert, and delete worker commands.
 
 use super::*;
+use crate::editor::EditorMode;
+use gpui::{Context, Window};
+use hex_project::Command;
+use hex_session::service::Request;
 use std::sync::atomic::Ordering;
 
 impl EditorView {

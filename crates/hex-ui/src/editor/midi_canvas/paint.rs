@@ -413,23 +413,22 @@ impl EditorView {
             .bg(rgb(theme::color(theme::PaletteRole::Surface)))
             .border_t_1()
             .border_color(rgb(theme::color(theme::PaletteRole::Border)));
-        let source_column = self.midi_source_column(
+        let target = chrome::MidiClipTarget {
             clip_id,
             revision,
             generation,
-            source_values,
-            arrangement.is_some(),
-            cx,
-        );
+        };
+        let source_column =
+            self.midi_source_column(target, source_values, arrangement.is_some(), cx);
         let toolbar = self.midi_editor_toolbar(
-            clip_id,
-            revision,
-            generation,
-            selection_epoch,
-            grid,
-            selected,
-            group_selected,
-            status,
+            chrome::MidiToolbarState {
+                target,
+                selection_epoch,
+                grid,
+                selected,
+                group_selected,
+                status,
+            },
             cx,
         );
         let roll_area = div()

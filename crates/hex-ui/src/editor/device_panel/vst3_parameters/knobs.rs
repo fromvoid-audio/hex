@@ -175,12 +175,15 @@ pub(in crate::editor) fn knob(
         let painted = panel.painted_value(view, device, row);
         let display = panel.display_for_value(row, painted).map(str::to_owned);
         return knob.renew(
-            query,
-            row,
-            (painted, display.as_deref()),
-            enabled,
-            active,
-            locked_by_terminal,
+            KnobRenewal {
+                query,
+                row,
+                value: painted,
+                display: display.as_deref(),
+                enabled,
+                active,
+                locked_by_terminal,
+            },
             cx,
         );
     }
@@ -216,12 +219,15 @@ pub(in crate::editor) fn follow_knob(
         let painted = panel.painted_value(view, device, row);
         let display = panel.display_for_value(row, painted).map(str::to_owned);
         return knob.renew(
-            query,
-            row,
-            (painted, display.as_deref()),
-            enabled,
-            active,
-            locked_by_terminal,
+            KnobRenewal {
+                query,
+                row,
+                value: painted,
+                display: display.as_deref(),
+                enabled,
+                active,
+                locked_by_terminal,
+            },
             cx,
         );
     }
@@ -529,11 +535,13 @@ fn create_numeric_knob(
             } else {
                 update_live_drag_display(
                     view,
-                    device,
-                    source,
-                    query.output_identity,
-                    origin,
-                    steps,
+                    LiveDragTarget {
+                        device,
+                        source,
+                        output_identity: query.output_identity,
+                        origin,
+                        steps,
+                    },
                     emitter,
                     event,
                     cx,
@@ -560,18 +568,28 @@ fn create_numeric_knob(
     })
 }
 
-#[allow(clippy::too_many_arguments)]
-fn update_live_drag_display(
-    view: &mut EditorView,
+struct LiveDragTarget {
     device: DeviceId,
     source: hex_lattice_contract::ForeignProcessorBinding,
     output_identity: u64,
     origin: PluginParameterOrigin,
     steps: u32,
+}
+
+fn update_live_drag_display(
+    view: &mut EditorView,
+    target: LiveDragTarget,
     emitter: Entity<NumericControl>,
     event: &NumericControlEvent,
     cx: &mut Context<EditorView>,
 ) {
+    let LiveDragTarget {
+        device,
+        source,
+        output_identity,
+        origin,
+        steps,
+    } = target;
     let normalized = normalized_from_control_value(steps, event.value);
     match event.phase {
         NumericEventPhase::Begin => {
@@ -635,13 +653,15 @@ fn update_live_drag_display(
                 }
                 request_live_format(
                     view,
-                    device,
-                    source,
-                    output_identity,
-                    origin.context,
-                    origin.parameter,
-                    steps,
-                    normalized,
+                    QueuedFormat {
+                        device,
+                        source,
+                        output_identity,
+                        context: origin.context,
+                        parameter: origin.parameter,
+                        steps,
+                        normalized,
+                    },
                     cx,
                 );
             } else if let Some(panel) = view.device_panel.vst3_parameters.panels.get_mut(&device) {

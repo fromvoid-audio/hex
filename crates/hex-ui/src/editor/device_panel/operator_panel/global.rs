@@ -14,12 +14,15 @@ pub(super) fn voices(
         class: NativeDeviceClass::Instrument,
         type_id: device_view.type_id,
     };
+    let binding = OperatorBinding {
+        device,
+        identity,
+        parameters: &device_view.parameters,
+    };
     let voices = compact_control(
         view,
         cx,
-        device,
-        identity,
-        &device_view.parameters,
+        binding,
         id(601),
         ControlPresentation::CompactConfirmSelector,
         Some("voices"),
@@ -28,9 +31,7 @@ pub(super) fn voices(
     let glide_enabled = compact_control(
         view,
         cx,
-        device,
-        identity,
-        &device_view.parameters,
+        binding,
         id(642),
         ControlPresentation::CompactButton,
         Some("glide"),
@@ -39,13 +40,13 @@ pub(super) fn voices(
     let glide_time = compact_control_with_codec(
         view,
         cx,
-        device,
-        identity,
-        &device_view.parameters,
+        binding,
         id(643),
         ControlPresentation::InlineValue,
-        Some(""),
-        Some(super::super::numeric_display::NumericDisplayCodec::Seconds),
+        ControlText {
+            label: Some(""),
+            codec: Some(super::super::numeric_display::NumericDisplayCodec::Seconds),
+        },
     )
     .w(px(56.0));
     div()
@@ -78,6 +79,11 @@ pub(super) fn controls(
         .flex_shrink_0()
         .flex()
         .gap(px(2.0));
+    let binding = OperatorBinding {
+        device,
+        identity,
+        parameters,
+    };
     for (parameter, label, presentation) in [
         (602, "rtg", ControlPresentation::CompactButton),
         (603, "interpol.", ControlPresentation::CompactButton),
@@ -88,13 +94,13 @@ pub(super) fn controls(
         let control = compact_control_with_codec(
             view,
             cx,
-            device,
-            identity,
-            parameters,
+            binding,
             id(parameter),
             presentation,
-            Some(""),
-            None,
+            ControlText {
+                label: Some(""),
+                codec: None,
+            },
         );
         row = row.child(
             div()
@@ -119,12 +125,15 @@ pub(super) fn expression_routing(
     parameters: &[NativeDeviceParameterView],
 ) -> Div {
     const WIDTHS: [f32; 5] = [70.0, 78.0, 46.0, 78.0, 46.0];
-    let behavior = compact_control(
-        view,
-        cx,
+    let binding = OperatorBinding {
         device,
         identity,
         parameters,
+    };
+    let behavior = compact_control(
+        view,
+        cx,
+        binding,
         id(608),
         ControlPresentation::CompactSelector,
         Some(""),
@@ -193,9 +202,7 @@ pub(super) fn expression_routing(
                 compact_control(
                     view,
                     cx,
-                    device,
-                    identity,
-                    parameters,
+                    binding,
                     id(parameter),
                     if column % 2 == 0 {
                         ControlPresentation::CompactSelector

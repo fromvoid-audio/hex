@@ -132,23 +132,35 @@ pub(super) fn trailing_edge(notch: Notch, color: u32, hover: u32) -> Div {
         )
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct BoundaryShell {
+    pub left: f32,
+    pub width: f32,
+    pub stroke: f32,
+    pub color: u32,
+    pub hover: u32,
+    pub visible: bool,
+    pub native_leading: bool,
+    pub bottom_inset: f32,
+}
+
 /// Keep the time interval's layout and input bounds unchanged while painting
 /// its trailing stroke on the same physical column as the next interval.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn clip_boundary_shell<T: gpui::IntoElement + gpui::Styled>(
     body: T,
-    left: f32,
-    width: f32,
-    stroke: f32,
-    color: u32,
-    hover: u32,
-    visible: bool,
-    native_leading: bool,
-    bottom_inset: f32,
+    shell: BoundaryShell,
     selector: impl FnOnce() -> String,
 ) -> Div {
-    boundary_shell(
-        body,
+    boundary_shell(body, shell, Notch::default(), selector)
+}
+
+fn boundary_shell<T: gpui::IntoElement + gpui::Styled>(
+    mut body: T,
+    shell: BoundaryShell,
+    notch: Notch,
+    selector: impl FnOnce() -> String,
+) -> Div {
+    let BoundaryShell {
         left,
         width,
         stroke,
@@ -157,25 +169,7 @@ pub(super) fn clip_boundary_shell<T: gpui::IntoElement + gpui::Styled>(
         visible,
         native_leading,
         bottom_inset,
-        Notch::default(),
-        selector,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-fn boundary_shell<T: gpui::IntoElement + gpui::Styled>(
-    mut body: T,
-    left: f32,
-    width: f32,
-    stroke: f32,
-    color: u32,
-    hover: u32,
-    visible: bool,
-    native_leading: bool,
-    bottom_inset: f32,
-    notch: Notch,
-    selector: impl FnOnce() -> String,
-) -> Div {
+    } = shell;
     // A sub-pixel interval may round to an empty child. Keep its paint edges
     // anchored in the lane, without giving the clip a minimum hit width.
     let (outer_left, outer_width, leading, trailing) = if native_leading {
@@ -442,6 +436,17 @@ pub(super) fn paint_trailing_with_cut(
     window.with_content_mask(mask, |window| window.paint_quad(gpui::fill(edge, color)));
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct BackdropCutPaint<'a> {
+    pub body: u32,
+    pub header_color: u32,
+    pub stroke: f32,
+    pub header_height: f32,
+    pub header_gradient: Option<&'a super::clip_header_loop::HeaderGradient>,
+    pub cut: f32,
+    pub color: gpui::Hsla,
+}
+
 pub(super) fn paint_backdrop(
     bounds: gpui::Bounds<gpui::Pixels>,
     style: &Backdrop,
@@ -450,29 +455,33 @@ pub(super) fn paint_backdrop(
 ) {
     paint_backdrop_with_cut(
         bounds,
-        style.body,
-        style.header,
-        style.stroke,
-        style.header_height,
-        style.header_gradient.as_ref(),
-        style.notch.extent(),
-        color,
+        BackdropCutPaint {
+            body: style.body,
+            header_color: style.header,
+            stroke: style.stroke,
+            header_height: style.header_height,
+            header_gradient: style.header_gradient.as_ref(),
+            cut: style.notch.extent(),
+            color,
+        },
         window,
     );
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn paint_backdrop_with_cut(
     bounds: gpui::Bounds<gpui::Pixels>,
-    body: u32,
-    header_color: u32,
-    stroke: f32,
-    header_height: f32,
-    header_gradient: Option<&super::clip_header_loop::HeaderGradient>,
-    cut: f32,
-    color: gpui::Hsla,
+    paint: BackdropCutPaint<'_>,
     window: &mut gpui::Window,
 ) {
+    let BackdropCutPaint {
+        body,
+        header_color,
+        stroke,
+        header_height,
+        header_gradient,
+        cut,
+        color,
+    } = paint;
     use gpui::{Bounds, ContentMask, Corners, Edges, fill, point, quad};
     if bounds.size.width <= px(0.0) || bounds.size.height <= px(0.0) {
         return;

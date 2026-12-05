@@ -312,14 +312,16 @@ impl EditorView {
             elements.push(
                 crate::editor::clip_boundary::clip_boundary_shell(
                     element,
-                    (start - viewport.start) as f32 / viewport.length as f32,
-                    (end - start) as f32 / viewport.length as f32,
-                    stroke,
-                    border,
-                    hover.2,
-                    true,
-                    has_border && (selected || owned_hover),
-                    chamfer,
+                    crate::editor::clip_boundary::BoundaryShell {
+                        left: (start - viewport.start) as f32 / viewport.length as f32,
+                        width: (end - start) as f32 / viewport.length as f32,
+                        stroke,
+                        color: border,
+                        hover: hover.2,
+                        visible: true,
+                        native_leading: has_border && (selected || owned_hover),
+                        bottom_inset: chamfer,
+                    },
                     move || format!("arrangement-section-trailing-{index}"),
                 )
                 .into_any_element(),

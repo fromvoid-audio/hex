@@ -141,10 +141,12 @@ pub(super) fn plot(
                                         })
                                     }),
                                     entry.is_discrete(),
-                                    window.scale_factor(),
-                                    rect[0],
-                                    rect[0] + rect[2],
-                                    entry.bipolar_zero_canonical(),
+                                    super::super::plot_geometry::CurvePlotContext {
+                                        vis_left: rect[0],
+                                        vis_right: rect[0] + rect[2],
+                                        scale: window.scale_factor(),
+                                        split_canonical: entry.bipolar_zero_canonical(),
+                                    },
                                     y,
                                 )
                             };
@@ -390,15 +392,19 @@ pub(super) fn plot(
                                         let mut seg = PathBuilder::stroke(px(2.5));
                                         seg.move_to(point(px(lx), px(y(lc))));
                                         super::super::plot_geometry::sample_curved_segment_with_tension(
-                                            lx,
-                                            lc,
-                                            rx,
-                                            rc,
-                                            tension,
-                                            rect[0],
-                                            rect[0] + rect[2],
-                                            window.scale_factor(),
-                                            entry.bipolar_zero_canonical(),
+                                            super::super::plot_geometry::CurvedSegment {
+                                                x0: lx,
+                                                c0: lc,
+                                                x1: rx,
+                                                c1: rc,
+                                                tension,
+                                            },
+                                            super::super::plot_geometry::CurvePlotContext {
+                                                vis_left: rect[0],
+                                                vis_right: rect[0] + rect[2],
+                                                scale: window.scale_factor(),
+                                                split_canonical: entry.bipolar_zero_canonical(),
+                                            },
                                             y,
                                             |sx, sy| seg.line_to(point(px(sx), px(sy))),
                                         );

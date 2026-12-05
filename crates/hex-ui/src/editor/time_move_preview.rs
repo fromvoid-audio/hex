@@ -63,20 +63,41 @@ pub(super) fn clip_intersection(clip: &Clip, interval: (u64, u64)) -> Option<(u6
     (start < stop).then_some((start, stop))
 }
 
-#[allow(clippy::too_many_arguments)]
+#[derive(Clone, Copy)]
+pub(super) struct PassiveFragmentLane<'a> {
+    pub lane_width: f32,
+    pub scale: f32,
+    pub fill: u32,
+    pub viewport: Viewport,
+    pub viewport_end: u64,
+    pub grid: &'a [super::musical_time::GridLine],
+    pub header_only: bool,
+}
+
+pub(super) struct PassiveMidiClip<'a> {
+    pub clip_id: hex_project::ClipId,
+    pub name: &'a str,
+    pub active: bool,
+    pub source_interval: (u64, u64),
+    pub timeline_interval: (u64, u64),
+}
+
 pub(super) fn passive_audio_fragment(
-    lane_width: f32,
-    scale: f32,
-    fill: u32,
+    lane: PassiveFragmentLane<'_>,
     clip: &Clip,
     waveform: Option<&std::sync::Arc<hex_session::CachedWaveform>>,
-    viewport: Viewport,
-    viewport_end: u64,
-    grid: &[super::musical_time::GridLine],
     cache: std::rc::Rc<super::waveform_geometry::WaveformViewCache>,
     selector: String,
-    header_only: bool,
 ) -> Option<Div> {
+    let PassiveFragmentLane {
+        lane_width,
+        scale,
+        fill,
+        viewport,
+        viewport_end,
+        grid,
+        header_only,
+    } = lane;
     let end = clip.start().checked_add(clip.duration())?;
     let start = clip.start().max(viewport.start);
     let stop = end.min(viewport_end);
@@ -156,14 +177,16 @@ pub(super) fn passive_audio_fragment(
     } else {
         super::clip_boundary::clip_boundary_shell(
             content,
-            left as f32,
-            width as f32,
-            stroke,
-            color,
-            color,
-            true,
-            false,
-            0.0,
+            super::clip_boundary::BoundaryShell {
+                left: left as f32,
+                width: width as f32,
+                stroke,
+                color,
+                hover: color,
+                visible: true,
+                native_leading: false,
+                bottom_inset: 0.0,
+            },
             || "passive-audio-trailing".into(),
         )
     })
@@ -173,23 +196,28 @@ pub(super) fn passive_audio_fragment(
 /// `timeline_interval`. `notes(start, end, merge_frames)` returns the shapes
 /// and row fit of the canonical source frames `[start, end)` that land in the
 /// visible part of this fragment, so every visible repeat stays inside it.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn passive_midi_fragment(
-    lane_width: f32,
-    scale: f32,
-    fill: u32,
-    clip_id: hex_project::ClipId,
-    name: &str,
-    active: bool,
+    lane: PassiveFragmentLane<'_>,
+    clip: PassiveMidiClip<'_>,
     notes: impl FnOnce(u64, u64, u64) -> (Vec<(f32, f32, u8)>, super::midi_thumbnail::PitchFit),
-    source_interval: (u64, u64),
-    timeline_interval: (u64, u64),
-    viewport: Viewport,
-    viewport_end: u64,
-    grid: &[super::musical_time::GridLine],
     selector: String,
-    header_only: bool,
 ) -> Option<Div> {
+    let PassiveFragmentLane {
+        lane_width,
+        scale,
+        fill,
+        viewport,
+        viewport_end,
+        grid,
+        header_only,
+    } = lane;
+    let PassiveMidiClip {
+        clip_id,
+        name,
+        active,
+        source_interval,
+        timeline_interval,
+    } = clip;
     let visible_start = timeline_interval.0.max(viewport.start);
     let visible_end = timeline_interval.1.min(viewport_end);
     if visible_start >= visible_end || viewport.length == 0 {
@@ -270,14 +298,16 @@ pub(super) fn passive_midi_fragment(
     } else {
         super::clip_boundary::clip_boundary_shell(
             content,
-            left as f32,
-            width as f32,
-            stroke,
-            color,
-            color,
-            true,
-            false,
-            0.0,
+            super::clip_boundary::BoundaryShell {
+                left: left as f32,
+                width: width as f32,
+                stroke,
+                color,
+                hover: color,
+                visible: true,
+                native_leading: false,
+                bottom_inset: 0.0,
+            },
             || "passive-midi-trailing".into(),
         )
     })
@@ -315,17 +345,19 @@ mod visual_tests {
                         .w(px(300.0))
                         .h(px(44.0))
                         .children(passive_audio_fragment(
-                            300.0,
-                            scale,
-                            0x856050,
+                            PassiveFragmentLane {
+                                lane_width: 300.0,
+                                scale,
+                                fill: 0x856050,
+                                viewport,
+                                viewport_end: length,
+                                grid: &[],
+                                header_only: self.compact,
+                            },
                             &self.audio,
                             None,
-                            viewport,
-                            length,
-                            &[],
                             Rc::new(Default::default()),
                             "fragment-audio".into(),
-                            self.compact,
                         )),
                 )
                 .child(
@@ -334,12 +366,22 @@ mod visual_tests {
                         .w(px(300.0))
                         .h(px(44.0))
                         .children(passive_midi_fragment(
-                            300.0,
-                            scale,
-                            0x856050,
-                            self.midi,
-                            &self.name,
-                            true,
+                            PassiveFragmentLane {
+                                lane_width: 300.0,
+                                scale,
+                                fill: 0x856050,
+                                viewport,
+                                viewport_end: length,
+                                grid: &[],
+                                header_only: self.compact,
+                            },
+                            PassiveMidiClip {
+                                clip_id: self.midi,
+                                name: &self.name,
+                                active: true,
+                                source_interval: (0, 96_000),
+                                timeline_interval: (0, 96_000),
+                            },
                             move |start, end, _| {
                                 mapped.set(Some((start, end)));
                                 (
@@ -347,13 +389,7 @@ mod visual_tests {
                                     super::super::midi_thumbnail::PitchFit::from_pitches([60]),
                                 )
                             },
-                            (0, 96_000),
-                            (0, 96_000),
-                            viewport,
-                            length,
-                            &[],
                             "fragment-midi".into(),
-                            self.compact,
                         )),
                 )
         }

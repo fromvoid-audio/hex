@@ -87,14 +87,16 @@ impl EditorView {
 
             if !has_potential_overlays {
                 let canvas = crate::editor::track_lane_canvas::TrackLaneCanvas::new(
-                    cx.entity(),
-                    snapshot,
-                    track_id,
-                    track_index,
-                    viewport,
-                    std::rc::Rc::clone(grid),
-                    std::rc::Rc::from([]),
-                    is_committed_edit_view,
+                    crate::editor::track_lane_canvas::TrackLaneCanvasSpec {
+                        editor: cx.entity(),
+                        snapshot,
+                        track_id,
+                        track_index,
+                        viewport,
+                        grid: std::rc::Rc::clone(grid),
+                        excluded: std::rc::Rc::from([]),
+                        is_committed_edit_view,
+                    },
                 );
                 return self.wrap_track_lane_canvas(
                     track_id,
@@ -177,22 +179,27 @@ impl EditorView {
                                     .flatten()
                             {
                                 if let Some(fragment_view) = passive_audio_fragment(
-                                    self.timeline_caches
-                                        .drag_lanes
-                                        .get(&track_id)
-                                        .map_or(0.0, |lane| lane.width),
-                                    scale_factor,
-                                    theme::clip_activity_fill(
-                                        track.color(),
-                                        fragment.flavor(),
-                                        false,
-                                        fragment.active(),
-                                    ),
+                                    PassiveFragmentLane {
+                                        lane_width: self
+                                            .timeline_caches
+                                            .drag_lanes
+                                            .get(&track_id)
+                                            .map_or(0.0, |lane| lane.width),
+                                        scale: scale_factor,
+                                        fill: theme::clip_activity_fill(
+                                            track.color(),
+                                            fragment.flavor(),
+                                            false,
+                                            fragment.active(),
+                                        ),
+                                        viewport,
+                                        viewport_end,
+                                        grid,
+                                        header_only: self.track_body_height(track_id)
+                                            <= crate::editor::track_layout::HEADER_ONLY_HEIGHT,
+                                    },
                                     &fragment,
                                     state.waveforms.get(&fragment.asset()),
-                                    viewport,
-                                    viewport_end,
-                                    grid,
                                     std::rc::Rc::clone(
                                         &self.timeline_caches.waveform_geometry_cache,
                                     ),
@@ -201,8 +208,6 @@ impl EditorView {
                                         track_id.value(),
                                         fragment.start()
                                     ),
-                                    self.track_body_height(track_id)
-                                        <= crate::editor::track_layout::HEADER_ONLY_HEIGHT,
                                 ) {
                                     overlays.push(fragment_view.into_any_element());
                                 }
@@ -291,20 +296,32 @@ impl EditorView {
                                     continue;
                                 };
                                 if let Some(fragment) = passive_midi_fragment(
-                                    self.timeline_caches
-                                        .drag_lanes
-                                        .get(&track_id)
-                                        .map_or(0.0, |lane| lane.width),
-                                    scale_factor,
-                                    theme::clip_activity_fill(
-                                        track.color(),
-                                        clip.flavor(),
-                                        false,
+                                    PassiveFragmentLane {
+                                        lane_width: self
+                                            .timeline_caches
+                                            .drag_lanes
+                                            .get(&track_id)
+                                            .map_or(0.0, |lane| lane.width),
+                                        scale: scale_factor,
+                                        fill: theme::clip_activity_fill(
+                                            track.color(),
+                                            clip.flavor(),
+                                            false,
+                                            active,
+                                        ),
+                                        viewport,
+                                        viewport_end,
+                                        grid,
+                                        header_only: self.track_body_height(track_id)
+                                            <= crate::editor::track_layout::HEADER_ONLY_HEIGHT,
+                                    },
+                                    PassiveMidiClip {
+                                        clip_id: clip.id(),
+                                        name: clip.name(),
                                         active,
-                                    ),
-                                    clip.id(),
-                                    clip.name(),
-                                    active,
+                                        source_interval: interval,
+                                        timeline_interval: interval,
+                                    },
                                     |start, end, merge| {
                                         self.loop_note_shapes(
                                             &state.project,
@@ -314,14 +331,7 @@ impl EditorView {
                                             merge,
                                         )
                                     },
-                                    interval,
-                                    interval,
-                                    viewport,
-                                    viewport_end,
-                                    grid,
                                     format!("time-move-midi-residual-{fragment_index}"),
-                                    self.track_body_height(track_id)
-                                        <= crate::editor::track_layout::HEADER_ONLY_HEIGHT,
                                 ) {
                                     overlays.push(fragment.into_any_element());
                                 }
@@ -375,20 +385,32 @@ impl EditorView {
                                 let active = self.displayed_clip_active(clip.id(), clip.active());
                                 let selected_clip = self.clip_is_selected(clip.id());
                                 if let Some(fragment) = passive_midi_fragment(
-                                    self.timeline_caches
-                                        .drag_lanes
-                                        .get(&track_id)
-                                        .map_or(0.0, |lane| lane.width),
-                                    scale_factor,
-                                    theme::clip_activity_fill(
-                                        track.color(),
-                                        clip.flavor(),
-                                        selected_clip,
+                                    PassiveFragmentLane {
+                                        lane_width: self
+                                            .timeline_caches
+                                            .drag_lanes
+                                            .get(&track_id)
+                                            .map_or(0.0, |lane| lane.width),
+                                        scale: scale_factor,
+                                        fill: theme::clip_activity_fill(
+                                            track.color(),
+                                            clip.flavor(),
+                                            selected_clip,
+                                            active,
+                                        ),
+                                        viewport,
+                                        viewport_end,
+                                        grid,
+                                        header_only: self.track_body_height(track_id)
+                                            <= crate::editor::track_layout::HEADER_ONLY_HEIGHT,
+                                    },
+                                    PassiveMidiClip {
+                                        clip_id: clip.id(),
+                                        name: clip.name(),
                                         active,
-                                    ),
-                                    clip.id(),
-                                    clip.name(),
-                                    active,
+                                        source_interval: (start, end),
+                                        timeline_interval: (start, end),
+                                    },
                                     |start, end, merge| {
                                         self.loop_note_shapes(
                                             &state.project,
@@ -398,14 +420,7 @@ impl EditorView {
                                             merge,
                                         )
                                     },
-                                    (start, end),
-                                    (start, end),
-                                    viewport,
-                                    viewport_end,
-                                    grid,
                                     "midi-clip-visual".into(),
-                                    self.track_body_height(track_id)
-                                        <= crate::editor::track_layout::HEADER_ONLY_HEIGHT,
                                 ) {
                                     overlays.push(fragment.into_any_element());
                                 }
@@ -444,14 +459,16 @@ impl EditorView {
             overlays.extend(overlay_selected_edges);
 
             let canvas = crate::editor::track_lane_canvas::TrackLaneCanvas::new(
-                cx.entity(),
-                snapshot,
-                track_id,
-                track_index,
-                viewport,
-                std::rc::Rc::clone(grid),
-                std::rc::Rc::from(excluded),
-                is_committed_edit_view,
+                crate::editor::track_lane_canvas::TrackLaneCanvasSpec {
+                    editor: cx.entity(),
+                    snapshot,
+                    track_id,
+                    track_index,
+                    viewport,
+                    grid: std::rc::Rc::clone(grid),
+                    excluded: std::rc::Rc::from(excluded),
+                    is_committed_edit_view,
+                },
             );
             return self.wrap_track_lane_canvas(
                 track_id,
@@ -464,12 +481,14 @@ impl EditorView {
         }
         self.build_fallback_clip_contents(
             state,
-            track,
-            track_id,
-            timeline,
-            viewport_end,
-            exclusions,
-            is_committed_edit_view,
+            super::fallback_lane::FallbackClipLane {
+                track,
+                track_id,
+                timeline,
+                viewport_end,
+                exclusions,
+                is_committed_edit_view,
+            },
             hides_group_member,
             cx,
         )

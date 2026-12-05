@@ -81,13 +81,18 @@ pub(super) fn detail_field(
         )
 }
 
-#[allow(clippy::too_many_arguments)] // Keeps GPUI context, binding identity and presentation explicit.
+/// Bound Operator device context shared across compact and shell parameter builders.
+#[derive(Clone, Copy)]
+pub(super) struct OperatorBinding<'a> {
+    pub(super) device: DeviceId,
+    pub(super) identity: DeviceControlIdentity,
+    pub(super) parameters: &'a [NativeDeviceParameterView],
+}
+
 pub(super) fn compact_control(
     view: &mut EditorView,
     cx: &mut Context<EditorView>,
-    device: DeviceId,
-    identity: DeviceControlIdentity,
-    parameters: &[NativeDeviceParameterView],
+    binding: OperatorBinding<'_>,
     parameter_id: ParameterId,
     presentation: ControlPresentation,
     label: Option<&'static str>,
@@ -95,64 +100,53 @@ pub(super) fn compact_control(
     compact_control_with_codec(
         view,
         cx,
-        device,
-        identity,
-        parameters,
+        binding,
         parameter_id,
         presentation,
-        label,
-        None,
+        ControlText { label, codec: None },
     )
 }
 
-#[allow(clippy::too_many_arguments)] // Keeps row context and the shared control binding explicit.
 pub(super) fn shell_control(
     view: &mut EditorView,
     cx: &mut Context<EditorView>,
-    device: DeviceId,
-    identity: DeviceControlIdentity,
-    parameters: &[NativeDeviceParameterView],
+    binding: OperatorBinding<'_>,
     parameter_id: ParameterId,
     presentation: ControlPresentation,
     label: Option<&'static str>,
 ) -> Div {
+    let codec = match label {
+        Some("level") => {
+            Some(crate::editor::device_panel::numeric_display::NumericDisplayCodec::AmplitudeDb)
+        }
+        Some("coarse") => {
+            Some(crate::editor::device_panel::numeric_display::NumericDisplayCodec::Number)
+        }
+        Some("freq") => {
+            Some(crate::editor::device_panel::numeric_display::NumericDisplayCodec::Hertz)
+        }
+        _ => None,
+    };
     compact_control_with_codec(
         view,
         cx,
-        device,
-        identity,
-        parameters,
+        binding,
         parameter_id,
         presentation,
-        label,
-        match label {
-            Some("level") => {
-                Some(crate::editor::device_panel::numeric_display::NumericDisplayCodec::AmplitudeDb)
-            }
-            Some("coarse") => {
-                Some(crate::editor::device_panel::numeric_display::NumericDisplayCodec::Number)
-            }
-            Some("freq") => {
-                Some(crate::editor::device_panel::numeric_display::NumericDisplayCodec::Hertz)
-            }
-            _ => None,
-        },
+        ControlText { label, codec },
     )
 }
 
-#[allow(clippy::too_many_arguments)] // Codec is an optional view-only layer on the same canonical binding.
 pub(super) fn compact_control_with_codec(
     view: &mut EditorView,
     cx: &mut Context<EditorView>,
-    device: DeviceId,
-    identity: DeviceControlIdentity,
-    parameters: &[NativeDeviceParameterView],
+    binding: OperatorBinding<'_>,
     parameter_id: ParameterId,
     presentation: ControlPresentation,
-    label: Option<&'static str>,
-    codec: Option<crate::editor::device_panel::numeric_display::NumericDisplayCodec>,
+    text: ControlText,
 ) -> Div {
-    let Some(parameter) = parameters
+    let Some(parameter) = binding
+        .parameters
         .iter()
         .find(|parameter| parameter.descriptor.id == parameter_id)
     else {
@@ -166,11 +160,11 @@ pub(super) fn compact_control_with_codec(
     parameter_control_with_presentation(
         view,
         cx,
-        device,
-        identity,
+        binding.device,
+        binding.identity,
         parameter,
         presentation,
-        crate::editor::device_panel::ControlText { label, codec },
+        text,
     )
     .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
 }

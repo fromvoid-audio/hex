@@ -127,27 +127,28 @@ pub(super) struct TrackLaneCanvas {
     is_committed_edit_view: bool,
 }
 
+pub(super) struct TrackLaneCanvasSpec {
+    pub editor: Entity<EditorView>,
+    pub snapshot: Arc<ViewState>,
+    pub track_id: TrackId,
+    pub track_index: usize,
+    pub viewport: Viewport,
+    pub grid: Rc<[GridLine]>,
+    pub excluded: Rc<[ClipId]>,
+    pub is_committed_edit_view: bool,
+}
+
 impl TrackLaneCanvas {
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn new(
-        editor: Entity<EditorView>,
-        snapshot: Arc<ViewState>,
-        track_id: TrackId,
-        track_index: usize,
-        viewport: Viewport,
-        grid: Rc<[GridLine]>,
-        excluded: Rc<[ClipId]>,
-        is_committed_edit_view: bool,
-    ) -> Self {
+    pub(super) fn new(spec: TrackLaneCanvasSpec) -> Self {
         Self {
-            editor,
-            snapshot,
-            track_id,
-            track_index,
-            viewport,
-            grid,
-            excluded,
-            is_committed_edit_view,
+            editor: spec.editor,
+            snapshot: spec.snapshot,
+            track_id: spec.track_id,
+            track_index: spec.track_index,
+            viewport: spec.viewport,
+            grid: spec.grid,
+            excluded: spec.excluded,
+            is_committed_edit_view: spec.is_committed_edit_view,
         }
     }
 }

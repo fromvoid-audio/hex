@@ -24,6 +24,11 @@ pub(super) fn performance_column(
         .justify_between()
         .py(px(4.0))
         .pl(px(2.0));
+    let binding = OperatorBinding {
+        device,
+        identity,
+        parameters,
+    };
     for (parameter, label, codec) in [
         (617, "time", None),
         (618, "tone", None),
@@ -37,13 +42,13 @@ pub(super) fn performance_column(
         column = column.child(compact_control_with_codec(
             view,
             cx,
-            device,
-            identity,
-            parameters,
+            binding,
             id(parameter),
             ControlPresentation::MicroDial,
-            Some(label),
-            codec,
+            ControlText {
+                label: Some(label),
+                codec,
+            },
         ));
     }
     column
@@ -67,12 +72,15 @@ pub(super) fn operator_row(
     let fm_summary = device_state
         .as_ref()
         .and_then(|state| hex_devices::device_previews::native_operator_fm_summary(state).ok());
-    let primary = shell_control(
-        view,
-        cx,
+    let binding = OperatorBinding {
         device,
         identity,
         parameters,
+    };
+    let primary = shell_control(
+        view,
+        cx,
+        binding,
         id(base),
         ControlPresentation::FilledSlider,
         Some("coarse"),
@@ -155,20 +163,20 @@ pub(super) fn operator_row(
     let fine = compact_control_with_codec(
         view,
         cx,
-        device,
-        identity,
-        parameters,
+        binding,
         id(609 + operator as u32),
         ControlPresentation::FilledSlider,
-        Some("fine"),
-        Some(crate::editor::device_panel::numeric_display::NumericDisplayCodec::HertzOffset),
+        ControlText {
+            label: Some("fine"),
+            codec: Some(
+                crate::editor::device_panel::numeric_display::NumericDisplayCodec::HertzOffset,
+            ),
+        },
     );
     let level = shell_control(
         view,
         cx,
-        device,
-        identity,
-        parameters,
+        binding,
         id(base + 1),
         ControlPresentation::FilledSlider,
         Some("level"),
@@ -219,9 +227,7 @@ pub(super) fn operator_row(
     let control = compact_control(
         view,
         cx,
-        device,
-        identity,
-        parameters,
+        binding,
         id(613 + operator as u32),
         ControlPresentation::FilledVerticalSlider,
         Some("pitch keytrack"),
@@ -229,9 +235,7 @@ pub(super) fn operator_row(
     let waveform = compact_control(
         view,
         cx,
-        device,
-        identity,
-        parameters,
+        binding,
         id(57 + operator as u32),
         ControlPresentation::CompactSelector,
         Some("wave"),

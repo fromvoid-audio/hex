@@ -16,6 +16,17 @@ pub(super) struct ClipDragSource {
     pub(super) ghost_waveform: Option<std::sync::Arc<hex_session::CachedWaveform>>,
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct ClipDragSurfaceLayout {
+    pub(super) lane: LaneBounds,
+    pub(super) visible_start: u64,
+    pub(super) visible_end: u64,
+    pub(super) source_start_frame: u64,
+    pub(super) source_start_beat: Option<BeatTime>,
+    pub(super) viewport: Viewport,
+    pub(super) clip_id: hex_project::ClipId,
+}
+
 impl ClipDragSource {
     pub(super) fn payload(&self) -> ClipDrag {
         let kind = match self.position {
@@ -437,19 +448,22 @@ impl EditorView {
                         source.and_then(|source| {
                             self.clip_drag_content(
                                 state,
-                                source,
-                                (preview.start_frame, preview.end_frame),
-                                (visible_start, visible_end),
-                                theme::clip_activity_fill(
-                                    hex_project::ElementColor::default(),
-                                    state.project.clip_flavor(payload.clip).unwrap_or_default(),
-                                    false,
-                                    active,
-                                ),
-                                width as f32,
-                                scale,
-                                false,
-                                hex_widgets::rectangle_border_width(width as f32) > 0.0,
+                                ClipDragContentSpec {
+                                    source,
+                                    destination: (preview.start_frame, preview.end_frame),
+                                    visible: (visible_start, visible_end),
+                                    fill: theme::clip_activity_fill(
+                                        hex_project::ElementColor::default(),
+                                        state.project.clip_flavor(payload.clip).unwrap_or_default(),
+                                        false,
+                                        active,
+                                    ),
+                                    pixel_width: width as f32,
+                                    scale,
+                                    header_only: false,
+                                    on_backdrop: hex_widgets::rectangle_border_width(width as f32)
+                                        > 0.0,
+                                },
                             )
                         })
                     },
@@ -510,24 +524,26 @@ impl EditorView {
                         drag::preview_for(&state.project, payload.source_track, payload.position)?;
                     self.clip_drag_content(
                         state,
-                        source,
-                        (bounds.start_frame, bounds.end_frame),
-                        (bounds.start_frame, bounds.end_frame),
-                        theme::clip_activity_fill(
-                            state
-                                .project
-                                .track(payload.source_track)
-                                .map_or(hex_project::ElementColor::default(), |track| {
-                                    track.color()
-                                }),
-                            state.project.clip_flavor(payload.clip).unwrap_or_default(),
-                            false,
-                            active,
-                        ),
-                        164.0,
-                        scale,
-                        false,
-                        true,
+                        ClipDragContentSpec {
+                            source,
+                            destination: (bounds.start_frame, bounds.end_frame),
+                            visible: (bounds.start_frame, bounds.end_frame),
+                            fill: theme::clip_activity_fill(
+                                state
+                                    .project
+                                    .track(payload.source_track)
+                                    .map_or(hex_project::ElementColor::default(), |track| {
+                                        track.color()
+                                    }),
+                                state.project.clip_flavor(payload.clip).unwrap_or_default(),
+                                false,
+                                active,
+                            ),
+                            pixel_width: 164.0,
+                            scale,
+                            header_only: false,
+                            on_backdrop: true,
+                        },
                     )
                 }),
             },
@@ -566,19 +582,21 @@ impl EditorView {
         ))
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn clip_drag_surface(
         &self,
         source: ClipDragSource,
-        lane: LaneBounds,
-        visible_start: u64,
-        visible_end: u64,
-        source_start_frame: u64,
-        source_start_beat: Option<BeatTime>,
-        viewport: Viewport,
-        clip_id: hex_project::ClipId,
+        layout: ClipDragSurfaceLayout,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<Div> {
+        let ClipDragSurfaceLayout {
+            lane,
+            visible_start,
+            visible_end,
+            source_start_frame,
+            source_start_beat,
+            viewport,
+            clip_id,
+        } = layout;
         let visible_frames = visible_end.saturating_sub(visible_start);
         let left =
             visible_start.saturating_sub(viewport.start) as f64 / viewport.length.max(1) as f64;

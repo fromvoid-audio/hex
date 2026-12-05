@@ -1,6 +1,12 @@
 //! Time-selection state queries and pointer selection gesture lifecycle.
 
+use super::hit_test::lane_contains;
 use super::*;
+use crate::editor::{
+    EditorMode,
+    edit_cursor::{EditCursor, POINT_CLICK_SLOP_PX},
+};
+use crate::theme;
 
 impl EditorView {
     /// Actual selection choices supersede pending ACK side effects, even when

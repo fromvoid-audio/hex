@@ -1,6 +1,14 @@
 //! Keyboard time-range duplication and ahead-duplicate state machine.
 
 use super::*;
+use crate::editor::{
+    EditorMode,
+    duplicate::MAX_QUEUED_REPEATS,
+    pending_edit::{Disposition, Receipt},
+};
+use gpui::Window;
+use hex_project::Command;
+use hex_session::service::{Event, Request};
 
 impl EditorView {
     #[cfg(all(test, feature = "ui-test-support"))]

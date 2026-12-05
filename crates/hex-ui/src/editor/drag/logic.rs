@@ -1024,7 +1024,7 @@ mod tests {
                 clip: moved_clip,
                 track,
                 start
-            }) if moved_clip == clip && track == target && start == BeatTime::from_quarters(4).expect("start"))
+            }) if *moved_clip == clip && *track == target && *start == BeatTime::from_quarters(4).expect("start"))
         );
         assert!(is_current(
             &payload,

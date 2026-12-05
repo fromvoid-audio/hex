@@ -27,12 +27,11 @@ pub(super) struct PendingQueue {
 }
 
 impl PendingQueue {
-    #[allow(dead_code)]
+    #[cfg(all(test, feature = "ui-test-support"))]
     pub(super) fn is_none(&self) -> bool {
         self.entries.is_empty()
     }
 
-    #[allow(dead_code)]
     pub(super) fn is_some(&self) -> bool {
         !self.entries.is_empty()
     }

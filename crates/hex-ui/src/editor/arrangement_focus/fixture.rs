@@ -5,7 +5,7 @@ pub(super) struct Fixture {
     pub(super) model: Editor,
     pub(super) tracks: Vec<TrackId>,
     pub(super) clips: Vec<ClipId>,
-    #[allow(dead_code)]
+    #[cfg(feature = "ui-test-support")]
     pub(super) asset: hex_project::AssetId,
     pub(super) sections: Vec<SectionId>,
 }
@@ -102,10 +102,13 @@ pub(super) fn model() -> Fixture {
             enabled: false,
         }))
         .unwrap();
+    #[cfg(not(feature = "ui-test-support"))]
+    let _ = asset;
     Fixture {
         model,
         tracks,
         clips,
+        #[cfg(feature = "ui-test-support")]
         asset,
         sections,
     }

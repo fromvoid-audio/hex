@@ -345,6 +345,7 @@ impl MidiTrimDrag {
 }
 
 mod audio_actions;
+pub(super) use audio_actions::TrimHandleLayout;
 mod midi_actions;
 mod preview_math;
 

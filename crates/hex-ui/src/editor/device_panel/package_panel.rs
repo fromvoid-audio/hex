@@ -30,4 +30,4 @@ mod render;
 mod tests;
 
 pub use parse::parse_package_ui_json;
-pub(in crate::editor) use render::{frame_width, render_body};
+pub(in crate::editor) use render::{PackageRenderInput, frame_width, render_body};

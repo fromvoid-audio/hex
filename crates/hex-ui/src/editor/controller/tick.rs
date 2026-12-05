@@ -188,13 +188,14 @@ impl EditorView {
         let (cap_changed, rejected_revision) =
             self.observe_capability_and_rejections_for_tick(reliable_outcomes, active_gesture);
         visible_change |= cap_changed;
-        visible_change |= self.reconcile_applied_audio_for_tick(
-            applied_seek_source,
-            applied_section_source,
-            current_seek_source,
-            active_gesture,
-            rejected_revision,
-        );
+        visible_change |=
+            self.reconcile_applied_audio_for_tick(audio_reconcile::TickAudioReconcileInput {
+                applied_seek_source,
+                applied_section_source,
+                current_seek_source,
+                active_gesture,
+                rejected_revision,
+            });
         let (outcomes_changed, action_errors) = self.reconcile_audio_outcomes_for_tick(
             project_edit_pending,
             retired_action_message,

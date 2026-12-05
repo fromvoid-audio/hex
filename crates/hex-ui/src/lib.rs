@@ -38,10 +38,8 @@ pub use diagnostics::{install_action_diagnostics, install_audio_diagnostics, ins
 mod editor;
 mod editor_backend;
 #[cfg(any(test, feature = "ui-test-support"))]
-#[allow(dead_code)] // Used by ui-unit-tier and ui-test-support tests.
 mod test_temp;
-#[cfg(any(test, feature = "ui-test-support"))]
-#[allow(dead_code)] // Used by ui-unit-tier and ui-test-support tests.
+#[cfg(feature = "ui-test-support")]
 mod test_wait;
 pub use editor::parse_package_ui_json;
 pub use editor_backend::{

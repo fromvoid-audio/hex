@@ -957,6 +957,17 @@ impl EditorView {
     }
 }
 
+struct MixerControlSpec<'a> {
+    key: MixerKey,
+    id: String,
+    label: &'a str,
+    spec: NumericSpec,
+    canonical: f32,
+    presentation: NumericControlPresentation,
+    dial_layout: Option<hex_widgets::DialLayout>,
+    fader_width: Option<f32>,
+}
+
 impl EditorView {
     pub(super) fn track_pan(&mut self, track: &Track, cx: &mut Context<Self>) -> Div {
         let Ok(spec) = NumericSpec::new(-1.0, 1.0, 0.0, NumericScale::Bipolar, 2, None::<&str>)
@@ -964,14 +975,16 @@ impl EditorView {
             return div();
         };
         self.mixer_control_with_presentation(
-            MixerKey::Balance(track.id()),
-            format!("track-pan-{}", track.id().value()),
-            "track pan · original stereo balance",
-            device_panel::balance_spec(spec),
-            track.balance(),
-            NumericControlPresentation::FilledSlider,
-            None,
-            None,
+            MixerControlSpec {
+                key: MixerKey::Balance(track.id()),
+                id: format!("track-pan-{}", track.id().value()),
+                label: "track pan · original stereo balance",
+                spec: device_panel::balance_spec(spec),
+                canonical: track.balance(),
+                presentation: NumericControlPresentation::FilledSlider,
+                dial_layout: None,
+                fader_width: None,
+            },
             cx,
         )
     }
@@ -982,14 +995,16 @@ impl EditorView {
             return div();
         };
         self.mixer_control_with_presentation(
-            MixerKey::Balance(track.id()),
-            format!("track-pan-{}", track.id().value()),
-            "track pan · original stereo balance",
-            device_panel::balance_spec(spec),
-            track.balance(),
-            NumericControlPresentation::MixerDial,
-            Some(hex_widgets::DialLayout::Pan),
-            None,
+            MixerControlSpec {
+                key: MixerKey::Balance(track.id()),
+                id: format!("track-pan-{}", track.id().value()),
+                label: "track pan · original stereo balance",
+                spec: device_panel::balance_spec(spec),
+                canonical: track.balance(),
+                presentation: NumericControlPresentation::MixerDial,
+                dial_layout: Some(hex_widgets::DialLayout::Pan),
+                fader_width: None,
+            },
             cx,
         )
     }
@@ -1009,14 +1024,16 @@ impl EditorView {
             return div();
         };
         self.mixer_control_with_presentation(
-            MixerKey::MainGain,
-            "main-volume".into(),
-            "main volume · db",
-            spec,
-            gain,
-            NumericControlPresentation::FilledSlider,
-            None,
-            None,
+            MixerControlSpec {
+                key: MixerKey::MainGain,
+                id: "main-volume".into(),
+                label: "main volume · db",
+                spec,
+                canonical: gain,
+                presentation: NumericControlPresentation::FilledSlider,
+                dial_layout: None,
+                fader_width: None,
+            },
             cx,
         )
     }
@@ -1036,14 +1053,16 @@ impl EditorView {
             return div();
         };
         self.mixer_control_with_presentation(
-            MixerKey::MainGain,
-            "main-volume".into(),
-            "main volume · db",
-            spec,
-            gain,
-            NumericControlPresentation::MixerFader,
-            None,
-            Some(hex_widgets::MIXER_FADER_WIDTH),
+            MixerControlSpec {
+                key: MixerKey::MainGain,
+                id: "main-volume".into(),
+                label: "main volume · db",
+                spec,
+                canonical: gain,
+                presentation: NumericControlPresentation::MixerFader,
+                dial_layout: None,
+                fader_width: Some(hex_widgets::MIXER_FADER_WIDTH),
+            },
             cx,
         )
     }
@@ -1060,14 +1079,16 @@ impl EditorView {
             return div();
         };
         self.mixer_control_with_presentation(
-            MixerKey::ReturnGain(track.id()),
-            format!("return-volume-{}", track.id().value()),
-            "return volume · db",
-            spec,
-            track.gain(),
-            NumericControlPresentation::FilledSlider,
-            None,
-            None,
+            MixerControlSpec {
+                key: MixerKey::ReturnGain(track.id()),
+                id: format!("return-volume-{}", track.id().value()),
+                label: "return volume · db",
+                spec,
+                canonical: track.gain(),
+                presentation: NumericControlPresentation::FilledSlider,
+                dial_layout: None,
+                fader_width: None,
+            },
             cx,
         )
     }
@@ -1088,31 +1109,35 @@ impl EditorView {
             return div();
         };
         self.mixer_control_with_presentation(
-            MixerKey::ReturnGain(track.id()),
-            format!("return-volume-{}", track.id().value()),
-            "return volume · db",
-            spec,
-            track.gain(),
-            NumericControlPresentation::MixerFader,
-            None,
-            Some(42.0),
+            MixerControlSpec {
+                key: MixerKey::ReturnGain(track.id()),
+                id: format!("return-volume-{}", track.id().value()),
+                label: "return volume · db",
+                spec,
+                canonical: track.gain(),
+                presentation: NumericControlPresentation::MixerFader,
+                dial_layout: None,
+                fader_width: Some(42.0),
+            },
             cx,
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn mixer_control_with_presentation(
         &mut self,
-        key: MixerKey,
-        id: String,
-        label: &str,
-        spec: NumericSpec,
-        canonical: f32,
-        presentation: NumericControlPresentation,
-        dial_layout: Option<hex_widgets::DialLayout>,
-        fader_width: Option<f32>,
+        control: MixerControlSpec<'_>,
         cx: &mut Context<Self>,
     ) -> Div {
+        let MixerControlSpec {
+            key,
+            id,
+            label,
+            spec,
+            canonical,
+            presentation,
+            dial_layout,
+            fader_width,
+        } = control;
         retire_stale(self, cx);
         let target = key.target();
         let generation = self.project_generation;

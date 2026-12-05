@@ -2,17 +2,35 @@
 use super::*;
 use gpui::Stateful;
 
+#[derive(Clone, Copy)]
+pub(super) struct MidiClipTarget {
+    pub clip_id: hex_project::ClipId,
+    pub revision: u64,
+    pub generation: u64,
+}
+
+pub(super) struct MidiToolbarState {
+    pub target: MidiClipTarget,
+    pub selection_epoch: u64,
+    pub grid: crate::editor::midi_drag::MidiGrid,
+    pub selected: Option<hex_project::NoteId>,
+    pub group_selected: bool,
+    pub status: String,
+}
+
 impl EditorView {
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn midi_source_column(
         &self,
-        clip_id: hex_project::ClipId,
-        revision: u64,
-        generation: u64,
+        target: MidiClipTarget,
         source_values: crate::editor::midi_source_controls::SourceValues,
         has_arrangement_clip: bool,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
+        let MidiClipTarget {
+            clip_id,
+            revision,
+            generation,
+        } = target;
         let source_button = |field,
                              label: &'static str,
                              minus_tooltip: &'static str,
@@ -150,19 +168,24 @@ impl EditorView {
         source_column
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn midi_editor_toolbar(
         &self,
-        clip_id: hex_project::ClipId,
-        revision: u64,
-        generation: u64,
-        selection_epoch: u64,
-        grid: crate::editor::midi_drag::MidiGrid,
-        selected: Option<hex_project::NoteId>,
-        group_selected: bool,
-        status: String,
+        toolbar: MidiToolbarState,
         cx: &mut Context<Self>,
     ) -> Div {
+        let MidiToolbarState {
+            target:
+                MidiClipTarget {
+                    clip_id,
+                    revision,
+                    generation,
+                },
+            selection_epoch,
+            grid,
+            selected,
+            group_selected,
+            status,
+        } = toolbar;
         div()
             .h(px(MIDI_TOOLBAR_HEIGHT))
             .flex_shrink_0()

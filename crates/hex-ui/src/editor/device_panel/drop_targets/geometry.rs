@@ -142,23 +142,34 @@ pub(in crate::editor) fn is_track_vst3_replacement_leaf(
     })
 }
 
-#[allow(clippy::too_many_arguments)]
+/// Pointer hit classification within one device card's drop bounds.
+#[derive(Clone, Copy, Debug)]
+pub(in crate::editor) struct DeviceCardDropHit {
+    pub(in crate::editor) inside: bool,
+    pub(in crate::editor) in_vst3_replace_pad: bool,
+    pub(in crate::editor) in_left_half: bool,
+}
+
+/// Candidate drop destinations associated with one device card.
+#[derive(Clone, Copy, Debug)]
+pub(in crate::editor) struct DeviceCardDropCandidates {
+    pub(in crate::editor) left: drag::NativeDeviceDropTarget,
+    pub(in crate::editor) right: drag::NativeDeviceDropTarget,
+    pub(in crate::editor) front: drag::NativeDeviceDropTarget,
+    pub(in crate::editor) replacement: drag::NativeDeviceDropTarget,
+}
+
 pub(in crate::editor) fn resolve_device_card_drop_target(
     source: &drag::NativeDeviceDragSource,
     class: NativeDeviceClass,
-    inside: bool,
-    in_vst3_replace_pad: bool,
-    in_left_half: bool,
-    left_target: drag::NativeDeviceDropTarget,
-    right_target: drag::NativeDeviceDropTarget,
-    front_target: drag::NativeDeviceDropTarget,
-    replacement_target: drag::NativeDeviceDropTarget,
+    hit: DeviceCardDropHit,
+    targets: DeviceCardDropCandidates,
 ) -> Option<drag::NativeDeviceDropTarget> {
-    if !inside {
+    if !hit.inside {
         return None;
     }
-    if in_vst3_replace_pad && source.is_catalog_vst3_effect() {
-        return Some(replacement_target);
+    if hit.in_vst3_replace_pad && source.is_catalog_vst3_effect() {
+        return Some(targets.replacement);
     }
     if matches!(
         source,
@@ -169,18 +180,18 @@ pub(in crate::editor) fn resolve_device_card_drop_target(
     ) || source.is_catalog_vst3_instrument()
     {
         return Some(if class == NativeDeviceClass::Instrument {
-            replacement_target
+            targets.replacement
         } else {
-            front_target
+            targets.front
         });
     }
     if source.is_catalog_vst3_effect() && class == NativeDeviceClass::Instrument {
-        return Some(right_target);
+        return Some(targets.right);
     }
-    Some(if in_left_half {
-        left_target
+    Some(if hit.in_left_half {
+        targets.left
     } else {
-        right_target
+        targets.right
     })
 }
 

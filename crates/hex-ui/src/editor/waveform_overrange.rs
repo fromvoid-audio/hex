@@ -7,7 +7,7 @@
 use super::{
     waveform_frame,
     waveform_prepared_fade::{PreparedExact, PreparedFade},
-    waveform_source::{bounded_clip_detail_overrange, bounded_clip_overrange},
+    waveform_source::{ClipDetailOverrange, bounded_clip_detail_overrange, bounded_clip_overrange},
 };
 use hex_project::{Clip, ClipFade};
 use hex_session::{CachedOverrange as Overrange, CachedWaveform, bounded_worker::BoundedWorker};
@@ -262,17 +262,17 @@ fn calculate(job: Job) -> Option<Reply> {
                     fade,
                     window_start,
                     total_source_frames,
-                } => bounded_clip_detail_overrange(
-                    &request.waveform,
+                } => bounded_clip_detail_overrange(ClipDetailOverrange {
+                    waveform: &request.waveform,
                     clip,
-                    *timeline_origin,
-                    start..end,
-                    *gain,
-                    *fade,
-                    *window_start,
-                    *total_source_frames,
-                    CHUNK_FRAMES as usize,
-                ),
+                    timeline_origin: *timeline_origin,
+                    visible: start..end,
+                    gain_override: *gain,
+                    fade: *fade,
+                    window_start: *window_start,
+                    total_source_frames: *total_source_frames,
+                    max_frames: CHUNK_FRAMES as usize,
+                }),
                 Mapping::PreparedFade(fade) => {
                     fade.overrange(&request.waveform, start..end, CHUNK_FRAMES as usize)
                 }

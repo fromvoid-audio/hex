@@ -91,13 +91,18 @@ pub(in crate::editor) fn render_device_card_target(
             let target = resolve_device_card_drop_target(
                 &payload.source,
                 class,
-                inside,
-                replace_vst3 && replace_pad_bounds(target_bounds).contains(&event.event.position),
-                pointer < left + (right - left) / 2.0,
-                left_target,
-                right_target,
-                front_target,
-                replacement_target,
+                DeviceCardDropHit {
+                    inside,
+                    in_vst3_replace_pad: replace_vst3
+                        && replace_pad_bounds(target_bounds).contains(&event.event.position),
+                    in_left_half: pointer < left + (right - left) / 2.0,
+                },
+                DeviceCardDropCandidates {
+                    left: left_target,
+                    right: right_target,
+                    front: front_target,
+                    replacement: replacement_target,
+                },
             );
             let previous = payload.destination.get();
             if let Some(target) = target.filter(|_| inside)

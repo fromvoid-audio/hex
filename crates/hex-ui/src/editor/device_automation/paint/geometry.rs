@@ -133,19 +133,28 @@ pub(super) fn pointer_beat(
     )
 }
 
-/// Closest point and squared 2D Euclidean distance from `pos` to one segment
-/// `[left..right]` rendered through `entry.display_position`.
-#[allow(clippy::too_many_arguments)]
-fn closest_point_on_segment(
-    left: &AutomationPoint,
-    right: &AutomationPoint,
-    entry: &Entry,
+struct SegmentSpan<'a> {
+    left: &'a AutomationPoint,
+    right: &'a AutomationPoint,
     lx: f32,
     rx: f32,
+}
+
+/// Closest point and squared 2D Euclidean distance from `pos` to one segment
+/// `[left..right]` rendered through `entry.display_position`.
+fn closest_point_on_segment(
+    segment: SegmentSpan<'_>,
+    entry: &Entry,
     rect: [f32; 4],
     pos: [f32; 2],
     max_dist: f32,
 ) -> Option<(f32, [f32; 2])> {
+    let SegmentSpan {
+        left,
+        right,
+        lx,
+        rx,
+    } = segment;
     let dx = rx - lx;
     if dx <= 0.0 || pos[0] < lx - max_dist || pos[0] > rx + max_dist {
         return None;
@@ -238,11 +247,13 @@ pub(in super::super) fn curve_segment_hit(
             continue;
         };
         if let Some((d2, closest)) = closest_point_on_segment(
-            left,
-            right,
+            SegmentSpan {
+                left,
+                right,
+                lx: x_of(lf),
+                rx: x_of(rf),
+            },
             entry,
-            x_of(lf),
-            x_of(rf),
             rect,
             pos,
             HIT_RADIUS,
@@ -293,11 +304,13 @@ pub(in super::super) fn curve_insertion(
                 && left.outgoing != AutomationInterpolation::Step
                 && let (Some(lf), Some(rf)) = (to_frame(left.beat), to_frame(right.beat))
                 && closest_point_on_segment(
-                    left,
-                    right,
+                    SegmentSpan {
+                        left,
+                        right,
+                        lx: x_of(lf),
+                        rx: x_of(rf),
+                    },
                     entry,
-                    x_of(lf),
-                    x_of(rf),
                     rect,
                     pos,
                     INSERT_RADIUS,
@@ -449,15 +462,22 @@ mod tests {
         };
         let rect = [0.0, 0.0, 200.0, 64.0];
         let mid_y = rect[1] + (1.0 - entry.display_position(0.5)) * (rect[3] - 8.0) + 4.0;
-        let hit =
-            closest_point_on_segment(&left, &right, &entry, 0.0, 200.0, rect, [100.0, mid_y], 5.0);
+        let segment = SegmentSpan {
+            left: &left,
+            right: &right,
+            lx: 0.0,
+            rx: 200.0,
+        };
+        let hit = closest_point_on_segment(segment, &entry, rect, [100.0, mid_y], 5.0);
         assert!(hit.is_some());
         let miss = closest_point_on_segment(
-            &left,
-            &right,
+            SegmentSpan {
+                left: &left,
+                right: &right,
+                lx: 0.0,
+                rx: 200.0,
+            },
             &entry,
-            0.0,
-            200.0,
             rect,
             [100.0, mid_y + 20.0],
             5.0,

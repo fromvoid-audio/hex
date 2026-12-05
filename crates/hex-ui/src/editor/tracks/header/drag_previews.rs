@@ -103,15 +103,17 @@ impl EditorView {
             if let Some(source) = source
                 && let Some(content) = self.clip_drag_content(
                     state,
-                    source,
-                    (bounds.start_frame, bounds.end_frame),
-                    (start, end),
-                    theme::clip_activity_fill(track.color(), flavor, false, active),
-                    pixel_width,
-                    scale_factor,
-                    self.track_body_height(track_id)
-                        <= crate::editor::track_layout::HEADER_ONLY_HEIGHT,
-                    has_border,
+                    ClipDragContentSpec {
+                        source,
+                        destination: (bounds.start_frame, bounds.end_frame),
+                        visible: (start, end),
+                        fill: theme::clip_activity_fill(track.color(), flavor, false, active),
+                        pixel_width,
+                        scale: scale_factor,
+                        header_only: self.track_body_height(track_id)
+                            <= crate::editor::track_layout::HEADER_ONLY_HEIGHT,
+                        on_backdrop: has_border,
+                    },
                 )
             {
                 overlay = overlay.child(content);
@@ -140,14 +142,16 @@ impl EditorView {
             } else {
                 clip_boundary_shell(
                     overlay,
-                    left,
-                    width,
-                    1.0 / scale_factor.max(1.0),
-                    color,
-                    color,
-                    true,
-                    hex_widgets::rectangle_border_width(pixel_width) > 0.0,
-                    0.0,
+                    BoundaryShell {
+                        left,
+                        width,
+                        stroke: 1.0 / scale_factor.max(1.0),
+                        color,
+                        hover: color,
+                        visible: true,
+                        native_leading: hex_widgets::rectangle_border_width(pixel_width) > 0.0,
+                        bottom_inset: 0.0,
+                    },
                     move || format!("group-clip-preview-trailing-{}", id.value()),
                 )
             };
@@ -312,15 +316,17 @@ impl EditorView {
                         );
                         if let Some(content) = self.clip_drag_content(
                             state,
-                            source,
-                            (preview.start_frame, preview.end_frame),
-                            (visible_start, visible_end),
-                            fill,
-                            pixel_width,
-                            scale_factor,
-                            self.track_body_height(track_id)
-                                <= crate::editor::track_layout::HEADER_ONLY_HEIGHT,
-                            has_border,
+                            ClipDragContentSpec {
+                                source,
+                                destination: (preview.start_frame, preview.end_frame),
+                                visible: (visible_start, visible_end),
+                                fill,
+                                pixel_width,
+                                scale: scale_factor,
+                                header_only: self.track_body_height(track_id)
+                                    <= crate::editor::track_layout::HEADER_ONLY_HEIGHT,
+                                on_backdrop: has_border,
+                            },
                         ) {
                             drop_preview = drop_preview.child(content);
                         }
@@ -379,14 +385,16 @@ impl EditorView {
                 } else {
                     clip_boundary_shell(
                         drop_preview,
-                        left as f32,
-                        width as f32,
-                        1.0 / scale_factor.max(1.0),
-                        color,
-                        color,
-                        true,
-                        hex_widgets::rectangle_border_width(pixel_width) > 0.0,
-                        0.0,
+                        BoundaryShell {
+                            left: left as f32,
+                            width: width as f32,
+                            stroke: 1.0 / scale_factor.max(1.0),
+                            color,
+                            hover: color,
+                            visible: true,
+                            native_leading: hex_widgets::rectangle_border_width(pixel_width) > 0.0,
+                            bottom_inset: 0.0,
+                        },
                         || "clip-drop-preview-trailing".into(),
                     )
                 })
