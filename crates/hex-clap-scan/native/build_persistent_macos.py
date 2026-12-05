@@ -14,6 +14,13 @@ NATIVE = Path(__file__).resolve().parent
 REPO = NATIVE.parents[2]
 PERSISTENT_SOURCE = [
     'persistent_helper.cpp',
+    'persistent/protocol.hpp',
+    'persistent/host.hpp',
+    'persistent/audio_worker.hpp',
+    'persistent/session.hpp',
+    'persistent/lifecycle_ops.hpp',
+    'persistent/dsp_ops.hpp',
+    'persistent/gui_ops.hpp',
     'offline_wire.hpp',
     'delay_wire.hpp',
     'processing_fixture.cpp',

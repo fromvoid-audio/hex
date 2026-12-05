@@ -450,3 +450,32 @@ fn wait_child_with_eof_sentinel_wakes_immediately_on_exit_and_bounds_post_eof_ha
         "post-eof hang should terminate promptly at grace deadline (took {elapsed:?})"
     );
 }
+
+#[test]
+fn persistent_source_hash_matches_build_persistent_macos_py_inventory() {
+    let script = include_str!("../../native/build_persistent_macos.py");
+    let start = script
+        .find("PERSISTENT_SOURCE = [")
+        .expect("PERSISTENT_SOURCE definition in build_persistent_macos.py");
+    let block = &script[start..];
+    let open = block.find('[').expect("opening bracket");
+    let close = block.find(']').expect("closing bracket");
+    let py_entries: Vec<&str> = block[open + 1..close]
+        .lines()
+        .filter_map(|line| {
+            let trimmed = line.trim().trim_end_matches(',');
+            trimmed
+                .strip_prefix('\'')
+                .and_then(|s| s.strip_suffix('\''))
+                .or_else(|| trimmed.strip_prefix('"').and_then(|s| s.strip_suffix('"')))
+        })
+        .collect();
+    let rs_entries: Vec<&str> = super::receipt::PERSISTENT_SOURCE_ENTRIES
+        .iter()
+        .map(|(name, _)| *name)
+        .collect();
+    assert_eq!(
+        rs_entries, py_entries,
+        "Rust persistent_source_hash() must stay synchronized with native/build_persistent_macos.py::PERSISTENT_SOURCE"
+    );
+}
