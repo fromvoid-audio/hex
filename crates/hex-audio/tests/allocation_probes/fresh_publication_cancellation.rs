@@ -213,3 +213,96 @@ fn accepted_stale_backpressured_and_shutdown_candidates_remain_callback_bounded(
     measured_shutdown(&mut control, &mut callback, &mut output);
     assert_eq!(control.status.rejected_revision(), None);
 }
+
+#[test]
+fn sustained_fault_shutdown_reclaim_republish_cycling_is_zero_alloc_and_exact() {
+    // Sustained 32-cycle output-fault/reopen simulation across varying sample
+    // rates and block sizes: every callback render and shutdown drain stays
+    // strictly zero-allocation and zero-free, and every retired/active graph is
+    // reclaimed 1-to-1 on the control thread.
+    let rates = [44_100u32, 48_000, 96_000];
+    let block_sizes = [16usize, 64, 128, 256];
+    let mut scratch = [[0.0f32; 2]; 256];
+
+    for cycle in 0..32usize {
+        let rate = rates[cycle % rates.len()];
+        let block_len = block_sizes[cycle % block_sizes.len()];
+        let output = &mut scratch[..block_len];
+        let base_sample = 0.125 + ((cycle % 7) as f32) * 0.0625;
+
+        let audio = Audio::new(rate, vec![[base_sample, -base_sample]]).expect("audio");
+        let clip = Clip::new(audio, 0, 2_048, true).expect("clip");
+        let track = Track::new(vec![clip], 1.0, false).expect("track");
+        let initial = Playback::new(Project::new(rate, vec![track]).expect("project"));
+
+        let (mut control, mut callback) = prepared::channel(rate).expect("audio channel");
+        control.publish(initial).expect("initial graph");
+        control
+            .command_with_ticket(hex_engine::playback::PlaybackCommand::Play)
+            .expect("play");
+        measured_block(&mut callback, output);
+        assert_eq!(output[0], [base_sample, -base_sample]);
+
+        let fence = control
+            .capture_fresh_runtime_fence()
+            .expect("active route snapshot");
+        let alt_audio = Audio::new(rate, vec![[0.9, -0.9]]).expect("alt audio");
+        let alt_clip = Clip::new(alt_audio, 0, 2_048, true).expect("alt clip");
+        let alt_track = Track::new(vec![alt_clip], 1.0, false).expect("alt track");
+        let candidate_graph = Playback::new(Project::new(rate, vec![alt_track]).expect("project"));
+
+        if cycle % 2 == 0 {
+            let candidate = control
+                .publish_with_policy(
+                    candidate_graph,
+                    PublicationPolicy::InstallFreshRuntimeIfUnchanged(fence),
+                )
+                .expect("conditional candidate");
+            assert_eq!(
+                control.cancel_fresh_runtime_publication(candidate),
+                FreshRuntimeCancellationResult::Cancelled
+            );
+            measured_block(&mut callback, output);
+            assert_eq!(
+                control.status.rejected_revision(),
+                Some((candidate, PlaybackHandoffRejection::FreshRuntimeCancelled))
+            );
+            assert_eq!(output[0], [base_sample, -base_sample]);
+        } else {
+            control
+                .command_with_ticket(hex_engine::playback::PlaybackCommand::Seek(8))
+                .expect("seek invalidates fence");
+            let rejected = control
+                .publish_with_policy(
+                    candidate_graph,
+                    PublicationPolicy::InstallFreshRuntimeIfUnchanged(fence),
+                )
+                .expect("stale candidate");
+            measured_block(&mut callback, output);
+            assert_eq!(
+                control.status.rejected_revision(),
+                Some((rejected, PlaybackHandoffRejection::RuntimeFenceChanged))
+            );
+            // Seek applies a short de-click fade on the old active graph while
+            // never exposing the rejected 0.9 candidate PCM.
+            assert!((output[0][0] - base_sample).abs() < 0.02);
+            assert!((output[0][0] - 0.9).abs() > 0.2);
+        }
+
+        let mut reclaimed_candidate = 0;
+        let reclaim_info = measure(|| reclaimed_candidate = control.reclaim());
+        assert_eq!(reclaimed_candidate, 1);
+        assert_eq!(reclaim_info.count_total, 0);
+        assert!(reclaim_info.count_current < 0);
+        assert!(reclaim_info.bytes_current < 0);
+
+        control.request_shutdown();
+        measured_block(&mut callback, output);
+        let mut reclaimed_active = 0;
+        let shutdown_reclaim = measure(|| reclaimed_active = control.reclaim());
+        assert_eq!(reclaimed_active, 1);
+        assert_eq!(shutdown_reclaim.count_total, 0);
+        assert!(shutdown_reclaim.count_current < 0);
+        assert!(shutdown_reclaim.bytes_current < 0);
+    }
+}
