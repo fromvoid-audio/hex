@@ -1,88 +1,48 @@
-//! Explicit division/attack chosen-boundary execution phase for [`SequentialBeats`].
+//! Explicit division/attack chosen-boundary scheduling phase for [`SequentialBeats`].
+//! All boundary generation, group planning, first-pass synthesis, and sustain bed DSP
+//! live canonically in `crate::beats::{plan, groups, synthesis}`.
 use super::*;
 
 impl SequentialBeats {
     /// Generate the next logical boundary in `self.chosen_boundaries` (for `division_frames`
     /// or explicit `attacks`). Pure metadata math, O(1) work per boundary.
     pub(super) fn ensure_chosen_boundary(&mut self, needed_index: usize) -> Result<(), Error> {
-        if !self.chosen_stream.emitted_first {
-            let first = Boundary {
-                source: self.first_source_q32 as f64 / Q32 as f64,
-                output: 0,
-            };
-            self.chosen_boundaries
-                .try_reserve(1)
-                .map_err(|_| Error::Allocation)?;
-            self.chosen_boundaries.push(first);
-            self.record_env_boundary(first)?;
-            self.chosen_stream.emitted_first = true;
-            self.chosen_stream.last_output = 0;
-            self.chosen_stream.last_source = first.source;
-        }
-        let region = i128::from(self.config.region_length);
-        let step_division = if self.config.attacks.is_empty() {
-            Some(
-                self.division_frames
-                    .ok_or(Error::Invalid("preserve division missing"))?,
-            )
-        } else {
-            None
+        let cfg = ChosenStreamConfig {
+            map: &self.config.map,
+            attacks: &self.config.attacks,
+            division_frames: self.division_frames,
+            region_length: self.config.region_length,
+            looping: self.config.looping,
+            first_source_q32: self.first_source_q32,
+            end_source_q32: self.end_source_q32,
+            last_cycle: self.last_cycle,
+            total_output: self.total,
+            max_boundaries: None,
         };
-        let count_per_cycle = if let Some(division) = step_division {
-            usize::try_from((self.config.region_length - 1) / division + 1)
-                .map_err(|_| Error::Invalid("beat divisions exceed bounded source plan"))?
-        } else {
-            self.config.attacks.len()
-        };
-        while self.chosen_boundaries.len() <= needed_index && !self.chosen_stream.emitted_last {
-            if self.chosen_stream.next_cycle > self.last_cycle
-                || (self.chosen_stream.next_cycle > 0 && !self.config.looping)
-            {
-                let end_b = Boundary {
-                    source: self.end_source_q32 as f64 / Q32 as f64,
-                    output: self.total,
-                };
-                self.chosen_boundaries
+        let mut never_cancel = || false;
+        let env_boundaries = &mut self.env_boundaries;
+        let decay = self.decay;
+        self.chosen_stream.ensure_through(
+            &cfg,
+            &mut self.chosen_boundaries,
+            needed_index,
+            &mut CancelBudget(&mut never_cancel),
+            |boundary| {
+                if decay == 100 {
+                    return Ok(());
+                }
+                if let Some(last) = env_boundaries.last()
+                    && last.output >= boundary.output
+                {
+                    return Ok(());
+                }
+                env_boundaries
                     .try_reserve(1)
                     .map_err(|_| Error::Allocation)?;
-                self.chosen_boundaries.push(end_b);
-                self.record_env_boundary(end_b)?;
-                self.chosen_stream.emitted_last = true;
-                break;
-            }
-            let cycle = self.chosen_stream.next_cycle;
-            let i = self.chosen_stream.next_item;
-            if i >= count_per_cycle {
-                self.chosen_stream.next_cycle += 1;
-                self.chosen_stream.next_item = 0;
-                continue;
-            }
-            self.chosen_stream.next_item += 1;
-            let at = if let Some(division) = step_division {
-                i as u64 * division
-            } else {
-                self.config.attacks[i]
-            };
-            let src = cycle * region + i128::from(at);
-            if let Some(output) = self.config.map.output_for_source(src * Q32)
-                && output < self.total
-                && output >= self.chosen_stream.last_output
-                && (src as f64) > self.chosen_stream.last_source
-            {
-                let b = Boundary {
-                    source: src as f64,
-                    output,
-                };
-                self.chosen_boundaries
-                    .try_reserve(1)
-                    .map_err(|_| Error::Allocation)?;
-                self.chosen_boundaries.push(b);
-                self.record_env_boundary(b)?;
-                self.chosen_stream.last_output = output;
-                self.chosen_stream.last_source = b.source;
-            }
-        }
-        Ok(())
+                env_boundaries.push(boundary);
+                Ok(())
+            },
+        )
     }
 
     pub(super) fn step_chosen<S: GranularSource>(
@@ -95,14 +55,8 @@ impl SequentialBeats {
         match phase {
             ChosenPhase::NeedGroup {
                 mut group_index,
-                previous_cut_attack,
-                previous_aligned,
-                previous_source_cut,
-                previous_gap,
-                mut bounds_prev,
-                mut bounds_next,
-                mut future_idx,
-                mut last_attack,
+                history,
+                mut cursor,
             } => {
                 // Prune old chosen boundaries strictly before group_index.
                 if group_index > 8 {
@@ -112,19 +66,21 @@ impl SequentialBeats {
                 }
                 // Prune old physical anchors strictly before all active indices and any
                 // pending previous_source_cut lookup window so long streams stay bounded.
-                let mut keep_from = bounds_prev
-                    .min(bounds_next)
-                    .min(future_idx)
-                    .min(last_attack.unwrap_or(future_idx));
-                if let Some(cut) = previous_source_cut {
+                let mut keep_from = cursor
+                    .bounds
+                    .prev
+                    .min(cursor.bounds.next)
+                    .min(cursor.future_idx)
+                    .min(cursor.last_attack.unwrap_or(cursor.future_idx));
+                if let Some(cut) = history.source_cut {
                     let cut_idx = self.physical_anchors.partition_point(|x| x.source < cut);
                     keep_from = keep_from.min(cut_idx);
                 }
                 let dropped = self.prune_physical_anchors(keep_from);
-                bounds_prev -= dropped;
-                bounds_next -= dropped;
-                future_idx -= dropped;
-                if let Some(idx) = last_attack.as_mut() {
+                cursor.bounds.prev -= dropped;
+                cursor.bounds.next -= dropped;
+                cursor.future_idx -= dropped;
+                if let Some(idx) = cursor.last_attack.as_mut() {
                     *idx -= dropped;
                 }
                 self.ensure_chosen_boundary(group_index + 2)
@@ -144,14 +100,8 @@ impl SequentialBeats {
                 if !self.ensure_physical_through(target_src, source, scratch, cancel)? {
                     self.phase = EnginePhase::Chosen(ChosenPhase::NeedGroup {
                         group_index,
-                        previous_cut_attack,
-                        previous_aligned,
-                        previous_source_cut,
-                        previous_gap,
-                        bounds_prev,
-                        bounds_next,
-                        future_idx,
-                        last_attack,
+                        history,
+                        cursor,
                     });
                     return Ok(());
                 }
@@ -167,140 +117,49 @@ impl SequentialBeats {
                     {
                         self.phase = EnginePhase::Chosen(ChosenPhase::NeedGroup {
                             group_index,
-                            previous_cut_attack,
-                            previous_aligned,
-                            previous_source_cut,
-                            previous_gap,
-                            bounds_prev,
-                            bounds_next,
-                            future_idx,
-                            last_attack,
+                            history,
+                            cursor,
                         });
                         return Ok(());
                     }
                 }
-                let physical_end = self.end_source_q32 as f64 / Q32 as f64;
-                let first_physical_src = self.first_source_q32 as f64 / Q32 as f64;
-                let guard = f64::from(self.config.sample_rate) / 125.0;
-                let duration = b.output - a.output;
-                let sounding = (((b.source - a.source) / self.pitch).ceil() as u64).min(duration);
-                let native_end = a.output + sounding;
-
-                while future_idx < self.physical_anchors.len() {
-                    if !self.physical_anchors[future_idx].attack {
-                        future_idx += 1;
-                        continue;
-                    }
-                    if self.physical_anchors[future_idx].source >= b.source {
-                        break;
-                    }
-                    last_attack = Some(future_idx);
-                    future_idx += 1;
-                }
-                let next_attack = self
-                    .physical_anchors
-                    .get(future_idx)
-                    .filter(|x| x.attack)
-                    .map(|x| x.source);
-                let safe_start = if let Some(index) = last_attack {
-                    let onset = self.physical_anchors[index].source;
-                    let next = next_attack.unwrap_or(physical_end);
-                    onset + guard.min((next - onset).max(0.0) / 3.0)
-                } else {
-                    first_physical_src
-                };
-                let safe_end = next_attack.map_or(physical_end, |onset| {
-                    onset
-                        - (f64::from(self.config.sample_rate) / 1000.0)
-                            .min((onset - safe_start).max(0.0) / 3.0)
-                });
-                let sustain = self.tail != Tail::Off
-                    && native_end < b.output
-                    && b.source - safe_start >= 4.0
-                    && safe_end - safe_start >= 4.0;
-                let align_end = has_more_groups && b.source <= safe_end;
-                let overlap_len = if sustain {
-                    u64::from(self.config.sample_rate / 500)
-                        .max(1)
-                        .min(sounding / 4)
-                } else {
-                    0
-                };
-                let blend_start = native_end - overlap_len;
-                let is_after_first = a.output > 0 || group_index > 0;
-                let join = if is_after_first {
-                    u64::from(self.config.sample_rate / if previous_gap { 500 } else { 200 })
-                        .min(sounding)
-                } else {
-                    0
-                };
                 let Some(bank) = self.bank.as_ref() else {
                     return Err(Error::Invalid("beats filter bank missing").into());
                 };
-                let correction = if join >= 2 && !previous_aligned {
-                    let prior = first_physical_src.floor() as i128;
-                    let prior_onset = self
-                        .physical_anchors
-                        .iter()
-                        .rev()
-                        .find(|x| x.attack && x.source < a.source)
-                        .filter(|x| previous_source_cut.is_some_and(|cut| x.source >= cut));
-                    let baseline_end = prior_onset.map_or(a.source, |x| x.source);
-                    let baseline = restart_baseline(
-                        self.config.sample_rate,
+                let drained = &self.history;
+                let sample_rate = self.config.sample_rate;
+                let plan = plan_group(
+                    &GroupPlanInput {
+                        a,
+                        b,
+                        is_after_first: a.output > 0 || group_index > 0,
+                        has_more_groups,
+                        first_physical_source: self.first_source_q32 as f64 / Q32 as f64,
+                        physical_end: self.end_source_q32 as f64 / Q32 as f64,
+                        sample_rate,
+                        pitch: self.pitch,
+                        tail: self.tail,
+                        history,
+                        physical: &self.physical_anchors,
                         bank,
-                        prior,
-                        baseline_end.ceil() as i128,
-                        self.pitch,
-                        source,
-                    )?
-                    .endpoint;
-                    let outgoing = if let Some(onset) = previous_cut_attack {
-                        restart_baseline(
-                            self.config.sample_rate,
-                            bank,
-                            prior,
-                            onset,
-                            self.pitch,
-                            source,
-                        )?
-                        .endpoint
-                    } else {
-                        self.history.output_background(self.config.sample_rate)
-                    };
-                    std::array::from_fn(|c| baseline[c] - outgoing[c])
-                } else {
-                    [0.0; 2]
-                };
-                let release = if self.tail == Tail::Off && native_end < b.output {
-                    u64::from(self.config.sample_rate / 1000).min(sounding / 4)
-                } else {
-                    0
-                };
-                // Keep bounds_next in valid range.
-                bounds_next = bounds_next.min(self.physical_anchors.len().saturating_sub(1));
+                    },
+                    &mut cursor,
+                    &mut StreamSource(source),
+                    |_| Ok(drained.output_background(sample_rate)),
+                    &mut CancelBudget(cancel),
+                )?;
+                cursor.bounds.next = cursor
+                    .bounds
+                    .next
+                    .min(self.physical_anchors.len().saturating_sub(1));
                 self.phase = EnginePhase::Chosen(ChosenPhase::FirstPass {
                     group_index,
                     a,
                     b,
-                    duration,
-                    sounding,
-                    native_end,
-                    sustain,
-                    align_end,
-                    overlap_len,
-                    blend_start,
-                    join,
-                    correction,
-                    release,
-                    safe_start,
-                    safe_end,
+                    plan,
                     age: 0,
-                    excluded_before: previous_source_cut,
-                    bounds_prev,
-                    bounds_next,
-                    future_idx,
-                    last_attack,
+                    prior_history: history,
+                    cursor,
                 });
                 Ok(())
             }
@@ -308,233 +167,122 @@ impl SequentialBeats {
                 group_index,
                 a,
                 b,
-                duration,
-                sounding,
-                native_end,
-                sustain,
-                align_end,
-                overlap_len,
-                blend_start,
-                join,
-                correction,
-                release,
-                safe_start,
-                safe_end,
-                mut age,
-                excluded_before,
-                mut bounds_prev,
-                mut bounds_next,
-                future_idx,
-                last_attack,
+                plan,
+                age,
+                prior_history,
+                mut cursor,
             } => {
                 let Some(bank) = self.bank.as_ref() else {
                     return Err(Error::Invalid("beats filter bank missing").into());
                 };
-                let guard = f64::from(self.config.sample_rate) / 125.0;
-                let chunk_end = (age + FIRST_PASS_CHUNK_FRAMES).min(sounding);
+                let chunk_end = (age + FIRST_PASS_CHUNK_FRAMES).min(plan.sounding);
                 let last_phys = self.physical_anchors.len().saturating_sub(1);
                 let window = if age < chunk_end {
-                    let pos_start = a.source + age as f64 * self.pitch;
-                    let pos_end = a.source + (chunk_end - 1) as f64 * self.pitch;
-                    let min_bound = self.physical_anchors[bounds_prev].source.floor() as i128;
+                    let min_bound =
+                        self.physical_anchors[cursor.bounds.prev].source.floor() as i128;
                     let max_bound =
                         (self.physical_anchors[last_phys].source.ceil() as i128 - 1).max(min_bound);
-                    let win_start = (pos_start.floor() as i128 - TAP_WINDOW_PAD).max(min_bound);
-                    let win_end = (pos_end.ceil() as i128 + TAP_WINDOW_PAD).min(max_bound) + 1;
-                    ScratchWindow::load(source, scratch, win_start, win_end)?
+                    ScratchWindow::load_tap_window(
+                        source,
+                        scratch,
+                        a.source + age as f64 * self.pitch,
+                        a.source + (chunk_end - 1) as f64 * self.pitch,
+                        min_bound,
+                        max_bound,
+                    )?
                 } else {
                     None
                 };
-                while age < chunk_end {
-                    if age.is_multiple_of(256) && cancel() {
-                        return Err(Error::Cancelled.into());
-                    }
-                    let at = a.output + age;
-                    let position = a.source + age as f64 * self.pitch;
-                    // Advance SourceBounds matching `groups::SourceBounds::advance`.
-                    while bounds_next < last_phys
-                        && (self.physical_anchors[bounds_next].source <= position
-                            || self.physical_anchors[bounds_next].source < b.source
-                                && ((self.physical_anchors[bounds_next].source - a.source)
-                                    / self.pitch)
-                                    .floor()
-                                    <= age as f64)
-                    {
-                        if self.physical_anchors[bounds_next].attack {
-                            bounds_prev = bounds_next;
-                        }
-                        bounds_next += 1;
-                    }
-                    while bounds_next < last_phys && !self.physical_anchors[bounds_next].attack {
-                        bounds_next += 1;
-                    }
-                    let onset = self.physical_anchors[bounds_prev].source;
-                    let mut lower = onset.floor() as i128;
-                    if excluded_before.is_some_and(|cut| onset >= cut && onset < a.source) {
-                        lower = lower.max(a.source.ceil() as i128);
-                    }
-                    let upper = self.physical_anchors[bounds_next].source.ceil() as i128 - 1;
-                    let mut sample = bank.try_sample_segment(
-                        position,
-                        lower,
-                        upper.max(lower),
-                        |p| match &window {
-                            Some(win) => win.frame(p, source),
-                            None => source.frame(p),
-                        },
-                    )?;
-                    let correction_gain = if join >= 2 && age < join {
-                        1.0 - smooth_cubic(age as f64 / (join - 1) as f64)
-                    } else {
-                        0.0
+                let chunk = GroupPassChunk {
+                    a,
+                    b,
+                    plan,
+                    sample_rate: self.config.sample_rate,
+                    pitch: self.pitch,
+                    excluded_before: prior_history.source_cut,
+                    age_start: age,
+                    age_end: chunk_end,
+                    physical: &self.physical_anchors,
+                    bank,
+                };
+                let last_ready = {
+                    let mut windowed = WindowedSource { source, window };
+                    let mut sink = SequentialOverlap {
+                        overlap: &mut self.overlap,
+                        history: &self.history,
                     };
-                    let remaining = sounding - age - 1;
-                    let prev_anchor = self.physical_anchors[bounds_prev];
-                    let protected = prev_anchor.attack && position - prev_anchor.source < guard;
-                    let gain = if release > 0 && remaining < release && !protected {
-                        smooth_cubic(remaining as f64 / release as f64)
-                    } else {
-                        1.0
-                    };
-                    for c in 0..2 {
-                        sample[c] = (sample[c] - correction[c] * correction_gain) * gain;
-                    }
-                    let weight = if overlap_len > 0 && at >= blend_start {
-                        1.0 - smooth_cubic((at - blend_start) as f64 / overlap_len as f64)
-                    } else {
-                        1.0
-                    };
-                    self.overlap
-                        .add(i128::from(at), sample, weight)
-                        .map_err(S::Error::from)?;
-                    self.ready_end = (at + 1).saturating_sub(overlap_len).max(a.output);
-                    age += 1;
+                    step_group_first_pass(
+                        &chunk,
+                        &mut cursor.bounds,
+                        &mut windowed,
+                        &mut sink,
+                        &mut CancelBudget(cancel),
+                    )?
+                };
+                if let Some(ready) = last_ready {
+                    self.ready_end = ready;
                 }
-                if age < sounding {
+                if chunk_end < plan.sounding {
                     self.phase = EnginePhase::Chosen(ChosenPhase::FirstPass {
                         group_index,
                         a,
                         b,
-                        duration,
-                        sounding,
-                        native_end,
-                        sustain,
-                        align_end,
-                        overlap_len,
-                        blend_start,
-                        join,
-                        correction,
-                        release,
-                        safe_start,
-                        safe_end,
-                        age,
-                        excluded_before,
-                        bounds_prev,
-                        bounds_next,
-                        future_idx,
-                        last_attack,
+                        plan,
+                        age: chunk_end,
+                        prior_history,
+                        cursor,
                     });
                     return Ok(());
                 }
-                // First pass finished!
-                let prev_anchor = self.physical_anchors[bounds_prev];
-                let previous_cut_attack = if duration > 0
-                    && native_end == b.output
-                    && sounding > 0
-                    && prev_anchor.attack
-                    && (a.source + (sounding - 1) as f64 * self.pitch) - prev_anchor.source < guard
-                {
-                    Some(prev_anchor.source.ceil() as i128)
-                } else {
-                    None
-                };
-                let cut = a.source + duration as f64 * self.pitch;
-                let previous_source_cut = if duration == 0 {
-                    Some(excluded_before.map_or(cut, |prev| prev.min(cut)))
-                } else {
-                    (cut < b.source).then_some(cut)
-                };
-                if sustain {
-                    self.ready_end = blend_start;
-                    let span = BedSpan {
-                        start: blend_start,
+                let next_history = next_group_history(&chunk, &cursor.bounds, prior_history);
+                if plan.sustain {
+                    self.ready_end = plan.blend_start;
+                    let span = Span {
+                        start: plan.blend_start,
                         end: b.output,
-                        source_start: safe_start,
-                        source_end: safe_end,
-                        locked_end: align_end,
+                        source_start: plan.safe_start,
+                        source_end: plan.safe_end,
+                        locked_end: plan.align_end,
                     };
-                    let continuation = Some(BedContinuation {
-                        source: a.source + (blend_start - a.output) as f64 * self.pitch,
+                    let continuation = Some(Continuation {
+                        source: a.source + (plan.blend_start - a.output) as f64 * self.pitch,
                         target: b.source,
-                        native_end,
-                        fade: overlap_len as usize,
+                        native_end: plan.native_end,
+                        fade: plan.overlap_len as usize,
                     });
-                    if let Some(bed) = init_bed(
-                        span,
-                        continuation,
-                        self.config.sample_rate,
-                        self.pitch,
-                        &self.config.map,
-                        &self.history,
-                    )
-                    .map_err(S::Error::from)?
+                    if let Some(bed) = self
+                        .init_bed_state(span, continuation)
+                        .map_err(S::Error::from)?
                     {
                         self.phase = EnginePhase::Chosen(ChosenPhase::SustainBed {
                             group_index,
-                            b,
-                            align_end,
-                            previous_cut_attack,
-                            previous_source_cut,
-                            bounds_prev,
-                            bounds_next,
-                            future_idx,
-                            last_attack,
+                            history: next_history,
+                            cursor,
                             bed,
                         });
                     } else {
                         self.ready_end = b.output;
                         self.phase = EnginePhase::Chosen(ChosenPhase::NeedGroup {
                             group_index: group_index + 1,
-                            previous_cut_attack,
-                            previous_aligned: align_end,
-                            previous_source_cut,
-                            previous_gap: false,
-                            bounds_prev,
-                            bounds_next,
-                            future_idx,
-                            last_attack,
+                            history: next_history,
+                            cursor,
                         });
                     }
                 } else {
-                    let previous_aligned = native_end == b.output
-                        && (a.source + duration as f64 * self.pitch - b.source).abs() < 1e-9;
-                    let previous_gap = duration > 0 && native_end < b.output;
-                    self.ready_end = native_end;
-                    if native_end < b.output {
+                    self.ready_end = plan.native_end;
+                    if plan.native_end < b.output {
                         self.phase = EnginePhase::Chosen(ChosenPhase::Silence {
                             group_index,
                             b,
-                            at: native_end,
-                            previous_cut_attack,
-                            previous_aligned,
-                            previous_source_cut,
-                            previous_gap,
-                            bounds_prev,
-                            bounds_next,
-                            future_idx,
-                            last_attack,
+                            at: plan.native_end,
+                            history: next_history,
+                            cursor,
                         });
                     } else {
                         self.phase = EnginePhase::Chosen(ChosenPhase::NeedGroup {
                             group_index: group_index + 1,
-                            previous_cut_attack,
-                            previous_aligned,
-                            previous_source_cut,
-                            previous_gap,
-                            bounds_prev,
-                            bounds_next,
-                            future_idx,
-                            last_attack,
+                            history: next_history,
+                            cursor,
                         });
                     }
                 }
@@ -542,57 +290,22 @@ impl SequentialBeats {
             }
             ChosenPhase::SustainBed {
                 group_index,
-                b,
-                align_end,
-                previous_cut_attack,
-                previous_source_cut,
-                bounds_prev,
-                bounds_next,
-                future_idx,
-                last_attack,
+                history,
+                cursor,
                 mut bed,
             } => {
-                let Some(bank) = self.bank.as_ref() else {
-                    return Err(Error::Invalid("beats filter bank missing").into());
-                };
-                let (ready, finished) = step_bed(
-                    &mut bed,
-                    self.config.sample_rate,
-                    self.config.mode,
-                    self.pitch,
-                    &self.config.map,
-                    bank,
-                    &self.chosen_boundaries,
-                    &mut self.overlap,
-                    &self.history,
-                    source,
-                    scratch,
-                    cancel,
-                )?;
-                self.ready_end = ready;
+                let finished = self.step_bed_state(&mut bed, true, source, scratch, cancel)?;
                 if finished {
                     self.phase = EnginePhase::Chosen(ChosenPhase::NeedGroup {
                         group_index: group_index + 1,
-                        previous_cut_attack,
-                        previous_aligned: align_end,
-                        previous_source_cut,
-                        previous_gap: false,
-                        bounds_prev,
-                        bounds_next,
-                        future_idx,
-                        last_attack,
+                        history,
+                        cursor,
                     });
                 } else {
                     self.phase = EnginePhase::Chosen(ChosenPhase::SustainBed {
                         group_index,
-                        b,
-                        align_end,
-                        previous_cut_attack,
-                        previous_source_cut,
-                        bounds_prev,
-                        bounds_next,
-                        future_idx,
-                        last_attack,
+                        history,
+                        cursor,
                         bed,
                     });
                 }
@@ -602,14 +315,8 @@ impl SequentialBeats {
                 group_index,
                 b,
                 mut at,
-                previous_cut_attack,
-                previous_aligned,
-                previous_source_cut,
-                previous_gap,
-                bounds_prev,
-                bounds_next,
-                future_idx,
-                last_attack,
+                history,
+                cursor,
             } => {
                 let chunk_end = (at + COPY_CHUNK_FRAMES).min(b.output);
                 while at < chunk_end {
@@ -622,28 +329,16 @@ impl SequentialBeats {
                 if at >= b.output {
                     self.phase = EnginePhase::Chosen(ChosenPhase::NeedGroup {
                         group_index: group_index + 1,
-                        previous_cut_attack,
-                        previous_aligned,
-                        previous_source_cut,
-                        previous_gap,
-                        bounds_prev,
-                        bounds_next,
-                        future_idx,
-                        last_attack,
+                        history,
+                        cursor,
                     });
                 } else {
                     self.phase = EnginePhase::Chosen(ChosenPhase::Silence {
                         group_index,
                         b,
                         at,
-                        previous_cut_attack,
-                        previous_aligned,
-                        previous_source_cut,
-                        previous_gap,
-                        bounds_prev,
-                        bounds_next,
-                        future_idx,
-                        last_attack,
+                        history,
+                        cursor,
                     });
                 }
                 Ok(())

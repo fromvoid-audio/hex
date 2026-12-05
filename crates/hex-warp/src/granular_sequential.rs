@@ -1,8 +1,15 @@
 //! Sequential control-side scheduling for bounded granular reconstruction.
-use crate::granular_overlap::OverlapCheckpoint;
+//!
+//! Delegates all granular DSP, grain scheduling, overlap-add normalization, and
+//! checkpoint state to [`crate::granular::GranularEngine`], owning only
+//! instance identity, scratch ceiling enforcement, and error poisoning custody.
+
+use crate::granular::{
+    EngineCheckpoint, GranularEngine, GranularParams, GranularWindowSpec, pitch_ratio,
+};
 use crate::{
-    Error, Frame, GrainAnalysis, GrainSynthesis, GranularOverlap, MAX_SCRATCH_BYTES,
-    MAX_STREAMED_OUTPUT_FRAMES, Mode, Q32, Resampler, TimeMap, analyze_grain,
+    Error, Frame, MAX_SCRATCH_BYTES, MAX_STREAMED_OUTPUT_FRAMES, MAX_WORK_UNITS, Mode, Resampler,
+    TimeMap, Work,
 };
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -23,20 +30,18 @@ pub(crate) fn next_renderer_id() -> Result<u64, Error> {
 /// eviction and generation validation, and must keep them off the audio callback.
 pub struct GranularCheckpoint {
     owner: u64,
-    overlap: OverlapCheckpoint,
-    center: i128,
-    index: u64,
-    previous: Option<f64>,
-    ready_end: u64,
+    engine: EngineCheckpoint,
 }
+
 impl GranularCheckpoint {
     /// Output cursor captured with this checkpoint.
     pub fn position(&self) -> u64 {
-        self.overlap.position()
+        self.engine.overlap.position()
     }
+
     /// Retained ring allocation, excluding the inline checkpoint value.
     pub fn backing_bytes(&self) -> Option<usize> {
-        self.overlap.backing_bytes()
+        self.engine.overlap.backing_bytes()
     }
 }
 
@@ -70,15 +75,7 @@ pub struct SequentialGranularConfig {
 pub struct SequentialGranular {
     config: SequentialGranularConfig,
     owner: u64,
-    synth: GrainSynthesis,
-    overlap: GranularOverlap,
-    total: u64,
-    nominal: usize,
-    hop: usize,
-    center: i128,
-    index: u64,
-    previous: Option<f64>,
-    ready_end: u64,
+    engine: GranularEngine,
     max_source_frames: usize,
     poisoned: bool,
 }
@@ -89,7 +86,7 @@ impl SequentialGranular {
         config: SequentialGranularConfig,
         cancel: &mut dyn FnMut() -> bool,
     ) -> Result<Self, Error> {
-        let spec = crate::granular::GranularWindowSpec::from_mode(config.mode, config.sample_rate)?;
+        let spec = GranularWindowSpec::from_mode(config.mode, config.sample_rate)?;
         if !(8_000..=192_000).contains(&config.sample_rate) || config.reference_channel > 1 {
             return Err(Error::Invalid("invalid sequential granular source"));
         }
@@ -105,58 +102,59 @@ impl SequentialGranular {
         if total == 0 || total > MAX_STREAMED_OUTPUT_FRAMES {
             return Err(Error::Invalid("invalid sequential granular extent"));
         }
-        let (nominal, hop, ring) = (spec.nominal, spec.hop, spec.ring);
-        let pitch = 2.0_f64.powf(f64::from(config.pitch_cents) / 1_200.0);
+        let pitch = pitch_ratio(config.pitch_cents)?;
         // Full source interval spans at most 2*nominal at this pitch, plus
         // filter halo and rounding allowance, independent of output duration.
-        let max_source_frames = (2.0 * nominal as f64 * pitch).ceil() as usize + 520;
-        let owner = NEXT_RENDERER_ID
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |next| {
-                next.checked_add(1)
-            })
-            .map_err(|_| Error::Invalid("granular renderer identity exhausted"))?;
-        let synth = GrainSynthesis::new(config.pitch_cents, config.resampler, cancel)?;
-        let overlap = GranularOverlap::new(total, ring)?;
+        let max_source_frames = (2.0 * spec.nominal as f64 * pitch).ceil() as usize + 520;
+        let owner = next_renderer_id()?;
+        let params = GranularParams {
+            sample_rate: config.sample_rate,
+            spec,
+            pitch,
+            reference_channel: config.reference_channel,
+        };
+        let mut work = Work {
+            cancel,
+            used: 0,
+            limit: MAX_WORK_UNITS,
+            scratch: 0,
+            base_scratch: 0,
+            resampler: config.resampler,
+        };
+        work.check(0)?;
+        let engine = GranularEngine::new(params, total, &mut work)?;
         let result = Self {
             config,
             owner,
-            synth,
-            overlap,
-            total,
-            nominal,
-            hop,
-            center: -(nominal as i128),
-            index: 0,
-            previous: None,
-            ready_end: 0,
+            engine,
             max_source_frames,
             poisoned: false,
         };
-        let aggregate = result
-            .backing_bytes()
-            .and_then(|n| {
-                max_source_frames
-                    .checked_mul(std::mem::size_of::<[f64; 2]>())
-                    .and_then(|scratch| n.checked_add(scratch))
-            })
-            .ok_or(Error::ScratchLimit)?;
-        if aggregate > MAX_SCRATCH_BYTES {
+        if result
+            .total_scratch_bytes(max_source_frames)
+            .is_none_or(|aggregate| aggregate > MAX_SCRATCH_BYTES)
+        {
             return Err(Error::ScratchLimit);
         }
         Ok(result)
     }
 
+    fn total_scratch_bytes(&self, source_frames: usize) -> Option<usize> {
+        let scratch = source_frames.checked_mul(std::mem::size_of::<[f64; 2]>())?;
+        self.backing_bytes()?.checked_add(scratch)
+    }
+
     /// A fresh renderer has not analyzed any grain or committed output.
     pub fn is_pristine(&self) -> bool {
         !self.poisoned
-            && self.index == 0
-            && self.center == -(self.nominal as i128)
+            && self.engine.cursor.index == 0
+            && self.engine.cursor.center == -(self.engine.params.spec.nominal as i128)
             && self.position() == 0
     }
 
     /// Validated complete output extent in frames.
     pub fn total_frames(&self) -> u64 {
-        self.total
+        self.engine.total
     }
 
     /// Project rate and chosen reference channel used by this renderer.
@@ -169,8 +167,7 @@ impl SequentialGranular {
         self.config
             .map
             .backing_bytes()?
-            .checked_add(self.synth.filter_backing_bytes()?)?
-            .checked_add(self.overlap.backing_bytes()?)
+            .checked_add(self.engine.backing_bytes()?)
     }
 
     /// Capture exact state, including completed but undrained frames.
@@ -181,22 +178,13 @@ impl SequentialGranular {
         if self.poisoned {
             return Err(Error::Invalid("granular renderer is poisoned"));
         }
-        let available = MAX_SCRATCH_BYTES
-            .checked_sub(self.backing_bytes().ok_or(Error::ScratchLimit)?)
-            .and_then(|n| {
-                self.max_source_frames
-                    .checked_mul(std::mem::size_of::<[f64; 2]>())
-                    .and_then(|scratch| n.checked_sub(scratch))
-            })
+        let available = self
+            .total_scratch_bytes(self.max_source_frames)
+            .and_then(|used| MAX_SCRATCH_BYTES.checked_sub(used))
             .ok_or(Error::ScratchLimit)?;
-        let overlap = self.overlap.checkpoint(budget.min(available))?;
         Ok(GranularCheckpoint {
             owner: self.owner,
-            overlap,
-            center: self.center,
-            index: self.index,
-            previous: self.previous,
-            ready_end: self.ready_end,
+            engine: self.engine.checkpoint(budget.min(available))?,
         })
     }
 
@@ -214,12 +202,7 @@ impl SequentialGranular {
         if !self.owns_checkpoint(checkpoint) {
             return Err(Error::Invalid("foreign granular checkpoint"));
         }
-        self.overlap.refresh_checkpoint(&mut checkpoint.overlap)?;
-        checkpoint.center = self.center;
-        checkpoint.index = self.index;
-        checkpoint.previous = self.previous;
-        checkpoint.ready_end = self.ready_end;
-        Ok(())
+        self.engine.refresh_checkpoint(&mut checkpoint.engine)
     }
 
     /// Restore only a checkpoint captured by this renderer. The caller must
@@ -230,11 +213,7 @@ impl SequentialGranular {
         if checkpoint.owner != self.owner {
             return Err(Error::Invalid("foreign granular checkpoint"));
         }
-        self.overlap.restore(&checkpoint.overlap)?;
-        self.center = checkpoint.center;
-        self.index = checkpoint.index;
-        self.previous = checkpoint.previous;
-        self.ready_end = checkpoint.ready_end;
+        self.engine.restore(&checkpoint.engine)?;
         self.poisoned = false;
         Ok(())
     }
@@ -243,21 +222,25 @@ impl SequentialGranular {
     pub fn max_source_frames(&self) -> usize {
         self.max_source_frames
     }
+
     /// Number of already complete frames that must be drained before advancing.
     pub fn available(&self) -> usize {
-        (self.ready_end - self.overlap.position()) as usize
+        self.engine.available()
     }
+
     /// Exact number of frames successfully committed to caller output.
     pub fn position(&self) -> u64 {
-        self.overlap.position()
+        self.engine.overlap.position()
     }
+
     /// A poisoned state cannot advance or drain until a valid checkpoint is restored.
     pub fn is_poisoned(&self) -> bool {
         self.poisoned
     }
+
     /// All frames have been drained.
     pub fn is_complete(&self) -> bool {
-        !self.poisoned && self.position() == self.total
+        !self.poisoned && self.engine.is_complete()
     }
 
     /// Analyze and reconstruct at most one grain. Returns false only when all
@@ -281,27 +264,21 @@ impl SequentialGranular {
         if self.is_complete() {
             return Ok(false);
         }
-        let desired = self
-            .config
-            .map
-            .position_q32(self.center)
-            .map_err(S::Error::from)? as f64
-            / Q32 as f64;
-        let decision = analyze_grain(
-            GrainAnalysis {
-                sample_rate: self.config.sample_rate,
-                mode: self.config.mode,
-                pitch_cents: self.config.pitch_cents,
-                center: self.center,
-                desired,
-                previous_anchor: self.previous,
-                grain_index: self.index,
-                reference_channel: self.config.reference_channel,
-            },
-            &mut |position| source.frame(position),
-            cancel,
-        )?;
+        let decision = {
+            let mut work = Work {
+                cancel,
+                used: 0,
+                limit: MAX_WORK_UNITS,
+                scratch: 0,
+                base_scratch: 0,
+                resampler: Resampler::V1,
+            };
+            work.check(0).map_err(S::Error::from)?;
+            self.engine
+                .analyze_next(&self.config.map, source, &mut work)?
+        };
         let range = self
+            .engine
             .synth
             .required_source_range(decision.anchor, decision.length)
             .map_err(S::Error::from)?;
@@ -310,36 +287,20 @@ impl SequentialGranular {
         if count > self.max_source_frames
             || scratch.len() < count
             || self
-                .backing_bytes()
-                .and_then(|bytes| {
-                    scratch
-                        .len()
-                        .checked_mul(std::mem::size_of::<[f64; 2]>())
-                        .and_then(|n| bytes.checked_add(n))
-                })
+                .total_scratch_bytes(scratch.len())
                 .is_none_or(|bytes| bytes > MAX_SCRATCH_BYTES)
         {
             return Err(Error::ScratchLimit.into());
         }
         let window = &mut scratch[..count];
         source.window(range.start, window)?;
-        if let Err(error) = self.synth.add_grain(
-            self.center,
-            decision,
-            range.start,
-            window,
-            &mut self.overlap,
-            cancel,
-        ) {
+        if let Err(error) = self
+            .engine
+            .synthesize_slice(decision, range.start, window, cancel)
+        {
             self.poisoned = true;
             return Err(error.into());
         }
-        self.previous = Some(decision.anchor);
-        self.center += self.hop as i128;
-        self.index = self.index.wrapping_add(1);
-        self.ready_end = (self.center - self.nominal as i128)
-            .max(0)
-            .min(i128::from(self.total)) as u64;
         Ok(true)
     }
 
@@ -352,7 +313,7 @@ impl SequentialGranular {
         if output.len() > self.available() {
             return Err(Error::Invalid("granular drain exceeds completed frames"));
         }
-        if let Err(error) = self.overlap.drain(output) {
+        if let Err(error) = self.engine.overlap.drain(output) {
             self.poisoned = true;
             return Err(error);
         }

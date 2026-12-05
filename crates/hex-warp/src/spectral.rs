@@ -1,12 +1,12 @@
 //! Linked stereo phase propagation, identity peak locking and real spectral
 //! envelope reimposition for formant-preserving transposition.
 //!
-//! Owns the shared STFT phase-vocoder core (`SpectralVocoder`) used by both
-//! resident [`render`] and bounded sequential [`crate::SequentialSpectral`],
-//! guaranteeing bit-identical synthesis across both paths.
+//! Owns the single canonical STFT phase-vocoder engine ([`SpectralCore`]) shared
+//! by both resident [`render`] and bounded sequential [`crate::SequentialSpectral`],
+//! guaranteeing bit-identical Complex and ComplexPro synthesis across both paths.
 use super::{
     fft::{self, Complex},
-    resample::{Bandlimited, bank_bytes},
+    resample::{Bandlimited, bank_bytes, f64_to_q32},
     *,
 };
 
@@ -34,9 +34,8 @@ pub(crate) fn parse_spectral_mode(
     Ok(pro)
 }
 
-/// Overlap ring capacity shared by resident and sequential STFT synthesis.
 #[inline]
-pub(crate) fn spectral_ring_len(n: usize, hop: usize) -> usize {
+fn spectral_ring_len(n: usize, hop: usize) -> usize {
     n * 2 + hop + 4
 }
 
@@ -90,35 +89,150 @@ fn interpolated(values: &[f64], position: f64) -> f64 {
     values[index] + (values[next] - values[index]) * fraction
 }
 
-/// Shared bounded STFT phase-vocoder buffers and per-hop synthesis core.
-pub(crate) struct SpectralVocoder {
-    pub(crate) n: usize,
-    pub(crate) half: usize,
-    pub(crate) bins: usize,
-    pub(crate) hop: usize,
+#[inline(always)]
+fn fast_magnitude(c: Complex, sq: f64) -> f64 {
+    if sq > 1.0e-200 {
+        sq.sqrt()
+    } else if c.re == 0.0 && c.im == 0.0 {
+        0.0
+    } else {
+        c.re.hypot(c.im)
+    }
+}
+
+#[inline(always)]
+fn interpolate_relative_phase(low: f64, high: f64, fraction: f64) -> f64 {
+    if low == 0.0 && high == 0.0 {
+        0.0
+    } else {
+        low + wrap(high - low) * fraction
+    }
+}
+
+#[inline]
+fn sum_bytes(items: &[(usize, usize)]) -> Option<usize> {
+    items.iter().try_fold(0_usize, |acc, &(cap, elem)| {
+        acc.checked_add(cap.checked_mul(elem)?)
+    })
+}
+
+/// Complete cross-hop STFT cursor and per-bin phase/magnitude/channel history.
+pub(crate) struct SpectralCoreState {
+    center: i128,
+    previous_center: Option<f64>,
+    previous_phase: Vec<f64>,
+    propagated: Vec<f64>,
+    previous_magnitude: Vec<f64>,
+    previous_channel: Vec<u8>,
+}
+
+impl SpectralCoreState {
+    fn new(bins: usize, half: usize) -> Result<Self, Error> {
+        Ok(Self {
+            center: -(half as i128),
+            previous_center: None,
+            previous_phase: buffer(bins, 0.0_f64)?,
+            propagated: buffer(bins, 0.0_f64)?,
+            previous_magnitude: buffer(bins, 0.0_f64)?,
+            previous_channel: buffer(bins, 0_u8)?,
+        })
+    }
+
+    fn required_bytes(bins: usize) -> Option<usize> {
+        bins.checked_mul(3 * std::mem::size_of::<f64>() + std::mem::size_of::<u8>())
+    }
+
+    pub(crate) fn backing_bytes(&self) -> Option<usize> {
+        let f64_sz = std::mem::size_of::<f64>();
+        sum_bytes(&[
+            (self.previous_phase.capacity(), f64_sz),
+            (self.propagated.capacity(), f64_sz),
+            (self.previous_magnitude.capacity(), f64_sz),
+            (self.previous_channel.capacity(), std::mem::size_of::<u8>()),
+        ])
+    }
+
+    fn matches_bins(&self, bins: usize) -> bool {
+        self.previous_phase.len() == bins
+            && self.propagated.len() == bins
+            && self.previous_magnitude.len() == bins
+            && self.previous_channel.len() == bins
+    }
+
+    fn copy_from(&mut self, other: &Self) {
+        self.center = other.center;
+        self.previous_center = other.previous_center;
+        self.previous_phase.copy_from_slice(&other.previous_phase);
+        self.propagated.copy_from_slice(&other.propagated);
+        self.previous_magnitude
+            .copy_from_slice(&other.previous_magnitude);
+        self.previous_channel
+            .copy_from_slice(&other.previous_channel);
+    }
+
+    fn clone_snapshot(&self) -> Result<Self, Error> {
+        let mut copy = Self::new(self.previous_phase.len(), 0)?;
+        copy.copy_from(self);
+        Ok(copy)
+    }
+}
+
+/// Source representation for one STFT analysis window.
+pub(crate) enum SpectralSource<'a> {
+    Resident(Input<'a>),
+    Slice { start: i128, frames: &'a [[f64; 2]] },
+}
+
+/// Overlap-add accumulation target shared by resident and sequential renderers.
+pub(crate) enum SpectralSink<'a> {
+    Resident(&'a mut Accumulator),
+    Sequential(&'a mut GranularOverlap),
+}
+
+impl SpectralSink<'_> {
+    fn add_spectral_window(
+        &mut self,
+        first: i128,
+        left: &[Complex],
+        right: &[Complex],
+        window: &[f64],
+    ) -> Result<(), Error> {
+        match self {
+            Self::Resident(acc) => acc.add_spectral_window(first, left, right, window),
+            Self::Sequential(overlap) => overlap.add_spectral_window(first, left, right, window),
+        }
+    }
+}
+
+/// Canonical bounded STFT phase-vocoder engine shared by resident and sequential paths.
+pub(crate) struct SpectralCore {
+    bank: Bandlimited,
+    n: usize,
+    half: usize,
+    bins: usize,
+    hop: usize,
     pitch: f64,
     pro: Option<(f64, u16)>,
-    pub(crate) window: Vec<f64>,
-    pub(crate) analysis: [Vec<Complex>; 2],
-    pub(crate) synthesis: [Vec<Complex>; 2],
-    pub(crate) previous_phase: Vec<f64>,
-    pub(crate) propagated: Vec<f64>,
+    window: Vec<f64>,
+    analysis: [Vec<Complex>; 2],
+    synthesis: [Vec<Complex>; 2],
+    state: SpectralCoreState,
     reference_phase: Vec<f64>,
-    pub(crate) previous_magnitude: Vec<f64>,
     magnitude: Vec<f64>,
     envelope_buf: Vec<f64>,
     prefix: Vec<f64>,
     reference_channel: Vec<u8>,
-    pub(crate) previous_channel: Vec<u8>,
     peaks: Vec<usize>,
 }
 
-impl SpectralVocoder {
+impl SpectralCore {
     pub(crate) fn new(
         sample_rate: u32,
         pitch: f64,
         pro: Option<(f64, u16)>,
+        work: &mut Work<'_>,
     ) -> Result<Self, Error> {
+        let bank = Bandlimited::new(1.0, work)?;
         let n = window_size(sample_rate);
         let half = n / 2;
         let bins = half + 1;
@@ -132,6 +246,7 @@ impl SpectralVocoder {
             .try_reserve_exact(bins)
             .map_err(|_| Error::Allocation)?;
         Ok(Self {
+            bank,
             n,
             half,
             bins,
@@ -147,71 +262,196 @@ impl SpectralVocoder {
                 buffer(n, Complex::default())?,
                 buffer(n, Complex::default())?,
             ],
-            previous_phase: buffer(bins, 0.0_f64)?,
-            propagated: buffer(bins, 0.0_f64)?,
+            state: SpectralCoreState::new(bins, half)?,
             reference_phase: buffer(bins, 0.0_f64)?,
-            previous_magnitude: buffer(bins, 0.0_f64)?,
             magnitude: buffer(bins, 0.0_f64)?,
             envelope_buf: buffer(bins, 0.0_f64)?,
             prefix: buffer(bins + 1, 0.0_f64)?,
             reference_channel: buffer(bins, 0_u8)?,
-            previous_channel: buffer(bins, 0_u8)?,
             peaks,
         })
     }
 
-    pub(crate) fn backing_bytes(&self) -> Option<usize> {
-        let add_vec = |acc: usize, cap: usize, elem: usize| -> Option<usize> {
-            acc.checked_add(cap.checked_mul(elem)?)
-        };
-        let mut total = add_vec(0, self.window.capacity(), std::mem::size_of::<f64>())?;
-        for buf in &self.analysis {
-            total = add_vec(total, buf.capacity(), std::mem::size_of::<Complex>())?;
-        }
-        for buf in &self.synthesis {
-            total = add_vec(total, buf.capacity(), std::mem::size_of::<Complex>())?;
-        }
-        for buf in [
-            &self.previous_phase,
-            &self.propagated,
-            &self.reference_phase,
-            &self.previous_magnitude,
-            &self.magnitude,
-            &self.envelope_buf,
-            &self.prefix,
-        ] {
-            total = add_vec(total, buf.capacity(), std::mem::size_of::<f64>())?;
-        }
-        total = add_vec(
-            total,
-            self.reference_channel.capacity(),
-            std::mem::size_of::<u8>(),
-        )?;
-        total = add_vec(
-            total,
-            self.previous_channel.capacity(),
-            std::mem::size_of::<u8>(),
-        )?;
-        total = add_vec(total, self.peaks.capacity(), std::mem::size_of::<usize>())?;
-        Some(total)
+    pub(crate) fn half(&self) -> usize {
+        self.half
     }
 
-    /// Analyze windowed input already staged in `self.analysis` and produce time-domain
-    /// synthesis frames in `self.synthesis`.
-    pub(crate) fn synthesize_hop(
+    pub(crate) fn center(&self) -> i128 {
+        self.state.center
+    }
+
+    pub(crate) fn is_pristine(&self) -> bool {
+        self.state.previous_center.is_none() && self.state.center == -(self.half as i128)
+    }
+
+    pub(crate) fn ring_len(&self) -> usize {
+        spectral_ring_len(self.n, self.hop)
+    }
+
+    pub(crate) fn max_source_frames(&self) -> usize {
+        self.n + V2_MAX_TAPS + 4
+    }
+
+    pub(crate) fn hop_work_units(&self) -> u64 {
+        (self.n * self.n.ilog2() as usize * 4 + self.n * 64) as u64
+    }
+
+    pub(crate) fn checkpoint_state_bytes(&self) -> Option<usize> {
+        SpectralCoreState::required_bytes(self.bins)
+    }
+
+    pub(crate) fn backing_bytes(&self) -> Option<usize> {
+        let f64_sz = std::mem::size_of::<f64>();
+        let c_sz = std::mem::size_of::<Complex>();
+        let extra = sum_bytes(&[
+            (self.window.capacity(), f64_sz),
+            (self.analysis[0].capacity(), c_sz),
+            (self.analysis[1].capacity(), c_sz),
+            (self.synthesis[0].capacity(), c_sz),
+            (self.synthesis[1].capacity(), c_sz),
+            (self.reference_phase.capacity(), f64_sz),
+            (self.magnitude.capacity(), f64_sz),
+            (self.envelope_buf.capacity(), f64_sz),
+            (self.prefix.capacity(), f64_sz),
+            (self.reference_channel.capacity(), std::mem::size_of::<u8>()),
+            (self.peaks.capacity(), std::mem::size_of::<usize>()),
+        ])?;
+        self.bank
+            .backing_bytes()?
+            .checked_add(self.state.backing_bytes()?)?
+            .checked_add(extra)
+    }
+
+    /// Compute the tap-padded `(start, count)` source span needed to resample
+    /// one STFT analysis window centered at `source_center`.
+    pub(crate) fn source_window_span(&self, source_center: f64) -> Result<(i128, usize), Error> {
+        let half_f = self.half as f64;
+        let first_pos = source_center - half_f;
+        let last_pos = source_center + (self.n - 1) as f64 - half_f;
+        let first_int = f64_to_q32(first_pos).div_euclid(Q32);
+        let last_int = f64_to_q32(last_pos).div_euclid(Q32);
+        let start = first_int - (V2_MAX_TAPS as i128 / 2) - 1;
+        let end = last_int + (V2_MAX_TAPS as i128 / 2) + 2;
+        let count = usize::try_from(end - start).map_err(|_| Error::ScratchLimit)?;
+        Ok((start, count))
+    }
+
+    pub(crate) fn snapshot_state(&self) -> Result<SpectralCoreState, Error> {
+        self.state.clone_snapshot()
+    }
+
+    pub(crate) fn validate_state(&self, state: &SpectralCoreState) -> Result<(), Error> {
+        if !state.matches_bins(self.bins) {
+            return Err(Error::Invalid("incompatible spectral checkpoint"));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn refresh_state(&self, state: &mut SpectralCoreState) -> Result<(), Error> {
+        self.validate_state(state)?;
+        state.copy_from(&self.state);
+        Ok(())
+    }
+
+    pub(crate) fn restore_state(&mut self, state: &SpectralCoreState) -> Result<(), Error> {
+        self.validate_state(state)?;
+        self.state.copy_from(state);
+        Ok(())
+    }
+
+    /// Execute one canonical STFT hop: fill analysis window, run phase-vocoder
+    /// analysis/synthesis, accumulate into `sink`, commit history and advance
+    /// the hop cursor. Returns the exact newly completed output frame cursor.
+    pub(crate) fn step_hop<'c>(
         &mut self,
         source_center: f64,
-        previous_center: Option<f64>,
-        mut cancel: Option<&mut dyn FnMut() -> bool>,
+        source: SpectralSource<'_>,
+        mut sink: SpectralSink<'_>,
+        mut cancel: Option<&mut (dyn FnMut() -> bool + 'c)>,
+    ) -> Result<i128, Error> {
+        self.fill_analysis(source_center, source, cancel.as_deref_mut())?;
+        self.synthesize_hop(source_center, cancel)?;
+        let first = self.state.center - self.half as i128;
+        sink.add_spectral_window(first, &self.synthesis[0], &self.synthesis[1], &self.window)?;
+        self.commit_hop(source_center);
+        Ok((self.state.center - self.half as i128).max(0))
+    }
+
+    fn fill_analysis<'c>(
+        &mut self,
+        source_center: f64,
+        source: SpectralSource<'_>,
+        mut cancel: Option<&mut (dyn FnMut() -> bool + 'c)>,
     ) -> Result<(), Error> {
-        for channel in &mut self.analysis {
-            fft::transform_real_forward(channel)?;
+        let [analysis_l, analysis_r] = &mut self.analysis;
+        match source {
+            SpectralSource::Resident(input) => {
+                self.bank.sample_unit_step_window(
+                    input,
+                    source_center,
+                    self.half,
+                    &self.window,
+                    analysis_l,
+                    analysis_r,
+                );
+                Ok(())
+            }
+            SpectralSource::Slice { start, frames } => {
+                let half_f = self.half as f64;
+                let n = self.n;
+                let mut index = 0_usize;
+                while index < n {
+                    if index > 0
+                        && index.is_multiple_of(1_024)
+                        && let Some(check) = cancel.as_deref_mut()
+                        && check()
+                    {
+                        return Err(Error::Cancelled);
+                    }
+                    let next_check = ((index / 1_024) + 1) * 1_024;
+                    if index + 4 <= n.min(next_check) {
+                        let positions_q32 = [
+                            f64_to_q32(source_center + index as f64 - half_f),
+                            f64_to_q32(source_center + (index + 1) as f64 - half_f),
+                            f64_to_q32(source_center + (index + 2) as f64 - half_f),
+                            f64_to_q32(source_center + (index + 3) as f64 - half_f),
+                        ];
+                        let Some(samples) =
+                            self.bank
+                                .sample_batch4_slice_f64(positions_q32, start, frames)
+                        else {
+                            return Err(Error::Invalid(
+                                "spectral source window missed a filter tap",
+                            ));
+                        };
+                        for k in 0..4 {
+                            let weight = self.window[index + k];
+                            analysis_l[index + k] = Complex::new(samples[k][0] * weight, 0.0);
+                            analysis_r[index + k] = Complex::new(samples[k][1] * weight, 0.0);
+                        }
+                        index += 4;
+                    } else {
+                        let weight = self.window[index];
+                        let position = source_center + index as f64 - half_f;
+                        let Some(sample) =
+                            self.bank
+                                .sample_slice_f64(f64_to_q32(position), start, frames)
+                        else {
+                            return Err(Error::Invalid(
+                                "spectral source window missed a filter tap",
+                            ));
+                        };
+                        analysis_l[index] = Complex::new(sample[0] * weight, 0.0);
+                        analysis_r[index] = Complex::new(sample[1] * weight, 0.0);
+                        index += 1;
+                    }
+                }
+                Ok(())
+            }
         }
-        if let Some(check) = cancel.as_deref_mut()
-            && check()
-        {
-            return Err(Error::Cancelled);
-        }
+    }
+
+    fn analyze_stereo_bins(&mut self) -> bool {
         let mut increase = 0.0;
         let mut previous_total = 0.0;
         for bin in 0..self.bins {
@@ -221,21 +461,11 @@ impl SpectralVocoder {
             let right_sq = right_c.re.mul_add(right_c.re, right_c.im * right_c.im);
             let total_sq = left_sq + right_sq;
             let (left, right, mag) = if total_sq > 1.0e-200 && total_sq < 1.0e200 {
-                let left = if left_sq > 1.0e-200 {
-                    left_sq.sqrt()
-                } else if left_c.re == 0.0 && left_c.im == 0.0 {
-                    0.0
-                } else {
-                    left_c.re.hypot(left_c.im)
-                };
-                let right = if right_sq > 1.0e-200 {
-                    right_sq.sqrt()
-                } else if right_c.re == 0.0 && right_c.im == 0.0 {
-                    0.0
-                } else {
-                    right_c.re.hypot(right_c.im)
-                };
-                (left, right, total_sq.sqrt())
+                (
+                    fast_magnitude(left_c, left_sq),
+                    fast_magnitude(right_c, right_sq),
+                    total_sq.sqrt(),
+                )
             } else {
                 let left = left_c.re.hypot(left_c.im);
                 let right = right_c.re.hypot(right_c.im);
@@ -265,35 +495,43 @@ impl SpectralVocoder {
                 self.analysis[0][bin] = Complex::new(left, other_rel);
                 self.analysis[1][bin] = Complex::new(right, 0.0);
             }
-            increase += (self.magnitude[bin] - self.previous_magnitude[bin]).max(0.0);
-            previous_total += self.previous_magnitude[bin];
+            increase += (self.magnitude[bin] - self.state.previous_magnitude[bin]).max(0.0);
+            previous_total += self.state.previous_magnitude[bin];
         }
-        let transient = previous_total > 1e-9 && increase / previous_total > 0.6;
-        if previous_center.is_none() || transient {
-            self.propagated[..self.bins].copy_from_slice(&self.reference_phase[..self.bins]);
-        } else {
-            let analysis_hop = previous_center
-                .map_or(self.hop as f64, |old| source_center - old)
-                .max(1e-9);
-            let bin_scale = 2.0 * std::f64::consts::PI / self.n as f64;
-            let hop_scale = self.pitch * self.hop as f64;
-            let ref_phase = &self.reference_phase[..self.bins];
-            let prev_phase = &self.previous_phase[..self.bins];
-            let prev_ch = &self.previous_channel[..self.bins];
-            let ref_ch = &self.reference_channel[..self.bins];
-            let propagated = &mut self.propagated[..self.bins];
-            for bin in 0..self.bins {
-                if prev_ch[bin] != ref_ch[bin] {
-                    propagated[bin] = ref_phase[bin];
-                } else {
-                    let bin_frequency = bin as f64 * bin_scale;
-                    let residual =
-                        wrap(ref_phase[bin] - prev_phase[bin] - bin_frequency * analysis_hop);
-                    let frequency = bin_frequency + residual / analysis_hop;
-                    propagated[bin] = wrap(propagated[bin] + frequency * hop_scale);
-                }
+        previous_total > 1e-9 && increase / previous_total > 0.6
+    }
+
+    fn propagate_phase(&mut self, source_center: f64, transient: bool) {
+        if self.state.previous_center.is_none() || transient {
+            self.state.propagated[..self.bins].copy_from_slice(&self.reference_phase[..self.bins]);
+            return;
+        }
+        let analysis_hop = self
+            .state
+            .previous_center
+            .map_or(self.hop as f64, |old| source_center - old)
+            .max(1e-9);
+        let bin_scale = 2.0 * std::f64::consts::PI / self.n as f64;
+        let hop_scale = self.pitch * self.hop as f64;
+        let ref_phase = &self.reference_phase[..self.bins];
+        let prev_phase = &self.state.previous_phase[..self.bins];
+        let prev_ch = &self.state.previous_channel[..self.bins];
+        let ref_ch = &self.reference_channel[..self.bins];
+        let propagated = &mut self.state.propagated[..self.bins];
+        for bin in 0..self.bins {
+            if prev_ch[bin] != ref_ch[bin] {
+                propagated[bin] = ref_phase[bin];
+            } else {
+                let bin_frequency = bin as f64 * bin_scale;
+                let residual =
+                    wrap(ref_phase[bin] - prev_phase[bin] - bin_frequency * analysis_hop);
+                let frequency = bin_frequency + residual / analysis_hop;
+                propagated[bin] = wrap(propagated[bin] + frequency * hop_scale);
             }
         }
+    }
+
+    fn lock_peak_phases(&mut self) -> Option<f64> {
         self.peaks.clear();
         let magnitudes = &self.magnitude[..self.bins];
         for bin in 1..self.half {
@@ -305,21 +543,22 @@ impl SpectralVocoder {
         if self.peaks.is_empty() {
             self.peaks.push(0);
         }
-        if let Some((strength, resolution)) = self.pro
-            && strength > 0.0
-            && self.pitch != 1.0
-        {
-            spectral_envelope(
-                &self.magnitude,
-                resolution,
-                &mut self.prefix,
-                &mut self.envelope_buf,
-            );
-        }
-        let mut peak_index = 0;
+        let pro_strength = self
+            .pro
+            .filter(|&(strength, _)| strength > 0.0 && self.pitch != 1.0)
+            .map(|(strength, resolution)| {
+                spectral_envelope(
+                    &self.magnitude,
+                    resolution,
+                    &mut self.prefix,
+                    &mut self.envelope_buf,
+                );
+                strength
+            });
         // Reuse the now-unneeded envelope prefix buffer for locked source phases.
+        let mut peak_index = 0;
         let peaks = &self.peaks;
-        let propagated = &self.propagated[..self.bins];
+        let propagated = &self.state.propagated[..self.bins];
         let ref_phase = &self.reference_phase[..self.bins];
         let prefix = &mut self.prefix[..self.bins];
         for bin in 0..self.bins {
@@ -331,104 +570,80 @@ impl SpectralVocoder {
             let peak = peaks[peak_index];
             prefix[bin] = propagated[peak] + wrap(ref_phase[bin] - ref_phase[peak]);
         }
-        // Gather at fractional source-bin positions. Scattering to integer bins
-        // leaves spectral holes during upward transposition and biases off-bin tones.
-        // Only positive-frequency bins `0..self.bins` are read by `transform_real_inverse`;
-        // any tail beyond `written` is zeroed without clearing the full `n`-element buffer.
-        let pro_strength = self
-            .pro
-            .filter(|&(strength, _)| strength > 0.0 && self.pitch != 1.0)
-            .map(|(strength, _)| strength);
+        pro_strength
+    }
+
+    // Gather at fractional source-bin positions. Scattering to integer bins
+    // leaves spectral holes during upward transposition and biases off-bin tones.
+    // Only positive-frequency bins `0..self.bins` are read by `transform_real_inverse`;
+    // any tail beyond `written` is zeroed without clearing the full `n`-element buffer.
+    fn gather_bins<const FORMANT: bool>(&mut self, pro_strength: f64) {
         let half_f = self.half as f64;
         let [analysis_l, analysis_r] = &self.analysis;
         let [synth_l, synth_r] = &mut self.synthesis;
         let prefix = &self.prefix[..self.bins];
+        let envelope_buf = &self.envelope_buf[..self.bins];
         let mut written = 0_usize;
-        if let Some(strength) = pro_strength {
-            let envelope_buf = &self.envelope_buf[..self.bins];
-            for target in 0..self.bins {
-                let source = target as f64 / self.pitch;
-                if source > half_f {
-                    break;
-                }
-                written = target + 1;
-                let lower = source.floor() as usize;
-                let upper = (lower + 1).min(self.half);
-                let fraction = source - lower as f64;
-                let locked = prefix[lower] + wrap(prefix[upper] - prefix[lower]) * fraction;
-                let correction = (strength
+        for target in 0..self.bins {
+            let source = target as f64 / self.pitch;
+            if source > half_f {
+                break;
+            }
+            written = target + 1;
+            let lower = source.floor() as usize;
+            let upper = (lower + 1).min(self.half);
+            let fraction = source - lower as f64;
+            let locked = prefix[lower] + wrap(prefix[upper] - prefix[lower]) * fraction;
+            let low_l = analysis_l[lower];
+            let high_l = analysis_l[upper];
+            let low_r = analysis_r[lower];
+            let high_r = analysis_r[upper];
+            let mut mag_l = low_l.re + (high_l.re - low_l.re) * fraction;
+            let mut mag_r = low_r.re + (high_r.re - low_r.re) * fraction;
+            if FORMANT {
+                let correction = (pro_strength
                     * (envelope_buf[target] - interpolated(envelope_buf, source)))
                 .clamp(-2.079_441_541_679_835_7, 2.079_441_541_679_835_7)
                 .exp();
-                let low_l = analysis_l[lower];
-                let high_l = analysis_l[upper];
-                let mag_l = (low_l.re + (high_l.re - low_l.re) * fraction) * correction;
-                let inter_l = if low_l.im == 0.0 && high_l.im == 0.0 {
-                    0.0
-                } else {
-                    low_l.im + wrap(high_l.im - low_l.im) * fraction
-                };
-                let low_r = analysis_r[lower];
-                let high_r = analysis_r[upper];
-                let mag_r = (low_r.re + (high_r.re - low_r.re) * fraction) * correction;
-                let inter_r = if low_r.im == 0.0 && high_r.im == 0.0 {
-                    0.0
-                } else {
-                    low_r.im + wrap(high_r.im - low_r.im) * fraction
-                };
-                let angle_l = locked + inter_l;
-                let angle_r = locked + inter_r;
-                if angle_l.to_bits() == angle_r.to_bits() {
-                    let (sin, cos) = angle_l.sin_cos();
-                    synth_l[target] = Complex::new(mag_l * cos, mag_l * sin);
-                    synth_r[target] = Complex::new(mag_r * cos, mag_r * sin);
-                } else {
-                    synth_l[target] = Complex::polar(mag_l, angle_l);
-                    synth_r[target] = Complex::polar(mag_r, angle_r);
-                }
+                mag_l *= correction;
+                mag_r *= correction;
             }
-        } else {
-            for target in 0..self.bins {
-                let source = target as f64 / self.pitch;
-                if source > half_f {
-                    break;
-                }
-                written = target + 1;
-                let lower = source.floor() as usize;
-                let upper = (lower + 1).min(self.half);
-                let fraction = source - lower as f64;
-                let locked = prefix[lower] + wrap(prefix[upper] - prefix[lower]) * fraction;
-                let low_l = analysis_l[lower];
-                let high_l = analysis_l[upper];
-                let mag_l = low_l.re + (high_l.re - low_l.re) * fraction;
-                let inter_l = if low_l.im == 0.0 && high_l.im == 0.0 {
-                    0.0
-                } else {
-                    low_l.im + wrap(high_l.im - low_l.im) * fraction
-                };
-                let low_r = analysis_r[lower];
-                let high_r = analysis_r[upper];
-                let mag_r = low_r.re + (high_r.re - low_r.re) * fraction;
-                let inter_r = if low_r.im == 0.0 && high_r.im == 0.0 {
-                    0.0
-                } else {
-                    low_r.im + wrap(high_r.im - low_r.im) * fraction
-                };
-                let angle_l = locked + inter_l;
-                let angle_r = locked + inter_r;
-                if angle_l.to_bits() == angle_r.to_bits() {
-                    let (sin, cos) = angle_l.sin_cos();
-                    synth_l[target] = Complex::new(mag_l * cos, mag_l * sin);
-                    synth_r[target] = Complex::new(mag_r * cos, mag_r * sin);
-                } else {
-                    synth_l[target] = Complex::polar(mag_l, angle_l);
-                    synth_r[target] = Complex::polar(mag_r, angle_r);
-                }
+            let angle_l = locked + interpolate_relative_phase(low_l.im, high_l.im, fraction);
+            let angle_r = locked + interpolate_relative_phase(low_r.im, high_r.im, fraction);
+            if angle_l.to_bits() == angle_r.to_bits() {
+                let (sin, cos) = angle_l.sin_cos();
+                synth_l[target] = Complex::new(mag_l * cos, mag_l * sin);
+                synth_r[target] = Complex::new(mag_r * cos, mag_r * sin);
+            } else {
+                synth_l[target] = Complex::polar(mag_l, angle_l);
+                synth_r[target] = Complex::polar(mag_r, angle_r);
             }
         }
         if written < self.bins {
             synth_l[written..self.bins].fill(Complex::default());
             synth_r[written..self.bins].fill(Complex::default());
+        }
+    }
+
+    fn synthesize_hop<'c>(
+        &mut self,
+        source_center: f64,
+        mut cancel: Option<&mut (dyn FnMut() -> bool + 'c)>,
+    ) -> Result<(), Error> {
+        for channel in &mut self.analysis {
+            fft::transform_real_forward(channel)?;
+        }
+        if let Some(check) = cancel.as_deref_mut()
+            && check()
+        {
+            return Err(Error::Cancelled);
+        }
+        let transient = self.analyze_stereo_bins();
+        self.propagate_phase(source_center, transient);
+        if let Some(strength) = self.lock_peak_phases() {
+            self.gather_bins::<true>(strength);
+        } else {
+            self.gather_bins::<false>(0.0);
         }
         for channel in &mut self.synthesis {
             channel[0].im = 0.0;
@@ -443,12 +658,18 @@ impl SpectralVocoder {
         Ok(())
     }
 
-    /// Commit current hop's reference phase, channel and magnitude history.
-    pub(crate) fn commit_hop(&mut self) {
-        self.previous_phase.copy_from_slice(&self.reference_phase);
-        self.previous_channel
+    fn commit_hop(&mut self, source_center: f64) {
+        self.state
+            .previous_phase
+            .copy_from_slice(&self.reference_phase);
+        self.state
+            .previous_channel
             .copy_from_slice(&self.reference_channel);
-        self.previous_magnitude.copy_from_slice(&self.magnitude);
+        self.state
+            .previous_magnitude
+            .copy_from_slice(&self.magnitude);
+        self.state.previous_center = Some(source_center);
+        self.state.center += self.hop as i128;
     }
 }
 
@@ -457,221 +678,34 @@ pub(super) fn render(
     pitch: f64,
     work: &mut Work<'_>,
 ) -> Result<Vec<Frame>, Error> {
+    let pro = parse_spectral_mode(request.mode, request.input.sample_rate)?;
     let n = window_size(request.input.sample_rate);
-    let half = n / 2;
-    let hop = n / 4;
     let bytes = n
         .checked_mul(112)
         .and_then(|n| n.checked_add(bank_bytes(work.resampler)))
         .ok_or(Error::ScratchLimit)?;
     let mut accumulator = Accumulator::new(
         request.output_frames,
-        spectral_ring_len(n, hop),
+        spectral_ring_len(n, n / 4),
         work,
         bytes,
     )?;
-    let bank = Bandlimited::new(1.0, work)?;
-    let pro = parse_spectral_mode(request.mode, request.input.sample_rate)?;
-    let mut vocoder = SpectralVocoder::new(request.input.sample_rate, pitch, pro)?;
-    let mut center = -(half as i128);
-    let mut previous_center = None;
-    while center < (request.output_frames + half) as i128 {
-        work.check((n * n.ilog2() as usize * 4 + n * 64) as u64)?;
-        let source_center = request.map.position(center)?;
-        let [analysis_l, analysis_r] = &mut vocoder.analysis;
-        bank.sample_unit_step_window(
-            request.input,
+    let mut core = SpectralCore::new(request.input.sample_rate, pitch, pro, work)?;
+    let end_center = (request.output_frames + core.half()) as i128;
+    let hop_work = core.hop_work_units();
+    while core.center() < end_center {
+        work.check(hop_work)?;
+        let source_center = request.map.position(core.center())?;
+        let ready = core.step_hop(
             source_center,
-            half,
-            &vocoder.window,
-            analysis_l,
-            analysis_r,
-        );
-        vocoder.synthesize_hop(source_center, previous_center, None)?;
-        let first = center - half as i128;
-        accumulator.add_spectral_window(
-            first,
-            &vocoder.synthesis[0],
-            &vocoder.synthesis[1],
-            &vocoder.window,
+            SpectralSource::Resident(request.input),
+            SpectralSink::Resident(&mut accumulator),
+            None,
         )?;
-        vocoder.commit_hop();
-        previous_center = Some(source_center);
-        center += hop as i128;
-        accumulator.finish_until((center - half as i128).max(0) as usize)?;
+        accumulator.finish_until(ready as usize)?;
     }
     accumulator.finish()
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    struct SliceSource<'a> {
-        frames: &'a [Frame],
-    }
-
-    impl GranularSource for SliceSource<'_> {
-        type Error = Error;
-
-        fn window(&mut self, start: i128, output: &mut [[f64; 2]]) -> Result<(), Self::Error> {
-            for (offset, slot) in output.iter_mut().enumerate() {
-                *slot = self.frame(start + offset as i128)?;
-            }
-            Ok(())
-        }
-
-        fn frame(&mut self, index: i128) -> Result<[f64; 2], Self::Error> {
-            let sample = if index < 0 || index >= self.frames.len() as i128 {
-                [0.0; 2]
-            } else {
-                let frame = self.frames[index as usize];
-                [f64::from(frame[0]), f64::from(frame[1])]
-            };
-            Ok(sample)
-        }
-    }
-
-    fn verify_bit_identical(mode: Mode, pitch_cents: i16) {
-        let sample_rate = 16_000;
-        let len = 4_096usize;
-        let frames: Vec<Frame> = (0..len)
-            .map(|i| {
-                let t = i as f64 / f64::from(sample_rate);
-                let l = (2.0 * std::f64::consts::PI * 220.0 * t).sin() * 0.5
-                    + (2.0 * std::f64::consts::PI * 660.0 * t).sin() * 0.25;
-                let r = (2.0 * std::f64::consts::PI * 330.0 * t).cos() * 0.45
-                    + (2.0 * std::f64::consts::PI * 880.0 * t).sin() * 0.2;
-                [l as f32, r as f32]
-            })
-            .collect();
-        let output_frames = 5_120usize;
-        let map = TimeMap::new(
-            vec![MapSegment {
-                output_start: 0,
-                output_end: output_frames as u64,
-                source_start_q32: 0,
-                source_end_q32: i128::from(len as u64) * Q32,
-            }],
-            output_frames,
-        )
-        .unwrap();
-        let input = Input {
-            frames: &frames,
-            sample_rate,
-            region_start: 0,
-            region_length: len as u64,
-            phase: 0,
-            looping: false,
-            envelope: &[],
-        };
-        let request = Request {
-            attacks: &[],
-            input,
-            map: &map,
-            output_frames,
-            mode,
-            pitch_cents,
-        };
-        let mut never_cancel = || false;
-        let resident =
-            crate::render_with_resampler(&request, Resampler::V2, &mut never_cancel).unwrap();
-
-        let mut seq = SequentialSpectral::new(
-            SequentialSpectralConfig {
-                map,
-                sample_rate,
-                mode,
-                pitch_cents,
-                resampler: Resampler::V2,
-            },
-            &mut never_cancel,
-        )
-        .unwrap();
-        let mut source = SliceSource { frames: &frames };
-        let mut scratch = vec![[0.0_f64; 2]; seq.max_source_frames()];
-        let mut sequential = Vec::with_capacity(output_frames);
-        while !seq.is_complete() {
-            let _ = seq
-                .advance(&mut source, &mut scratch, &mut never_cancel)
-                .unwrap();
-            let avail = seq.available();
-            if avail > 0 {
-                let start = sequential.len();
-                sequential.resize(start + avail, [0.0; 2]);
-                seq.drain(&mut sequential[start..]).unwrap();
-            }
-        }
-        assert_eq!(resident.frames.len(), sequential.len());
-        for (idx, (a, b)) in resident.frames.iter().zip(&sequential).enumerate() {
-            assert_eq!(
-                [a[0].to_bits(), a[1].to_bits()],
-                [b[0].to_bits(), b[1].to_bits()],
-                "sample mismatch at frame {idx} for {mode:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn complex_resident_and_sequential_outputs_are_bit_identical() {
-        verify_bit_identical(Mode::Complex, 300);
-    }
-
-    #[test]
-    fn wrap_matches_rem_euclid_bit_for_bit() {
-        const PI: f64 = std::f64::consts::PI;
-        const TAU: f64 = std::f64::consts::TAU;
-        let oracle = |phase: f64| (phase + PI).rem_euclid(TAU) - PI;
-        let edge_cases = [
-            0.0,
-            -0.0,
-            PI,
-            -PI,
-            TAU,
-            -TAU,
-            2.0 * TAU,
-            -2.0 * TAU,
-            PI.next_up(),
-            PI.next_down(),
-            (-PI).next_up(),
-            (-PI).next_down(),
-            1e-15,
-            -1e-15,
-            1e-300,
-            -1e-300,
-            12_345.678_9,
-            -12_345.678_9,
-            1e13,
-            -1e13,
-        ];
-        for phase in edge_cases {
-            assert_eq!(
-                wrap(phase).to_bits(),
-                oracle(phase).to_bits(),
-                "edge phase={phase}"
-            );
-        }
-        assert!(wrap(f64::NAN).is_nan());
-        assert!(wrap(f64::INFINITY).is_nan());
-        assert!(wrap(f64::NEG_INFINITY).is_nan());
-        for i in -2_000..=2_000 {
-            let phase = i as f64 * 0.371_928_374_615;
-            assert_eq!(
-                wrap(phase).to_bits(),
-                oracle(phase).to_bits(),
-                "sweep i={i} phase={phase}"
-            );
-        }
-    }
-
-    #[test]
-    fn complex_pro_resident_and_sequential_outputs_are_bit_identical() {
-        verify_bit_identical(
-            Mode::ComplexPro {
-                formants: 80,
-                envelope: 128,
-            },
-            -400,
-        );
-    }
-}
+mod tests;

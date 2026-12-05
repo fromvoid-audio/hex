@@ -1,14 +1,11 @@
-//! Internal anchor and state-machine phase types for sequential Beats warp.
-use super::bed::{BedState, Boundary};
-
-#[derive(Clone, Copy, Debug)]
-pub(super) struct Anchor {
-    pub(super) source: f64,
-    pub(super) output: u64,
-    pub(super) before: u64,
-    pub(super) after: u64,
-    pub(super) attack: bool,
-}
+//! Internal state-machine phase types for sequential Beats warp.
+use crate::beats::{
+    Boundary,
+    groups::{GroupCursor, GroupHistory, GroupPlan},
+    plan::ChosenStream,
+    stop::{AttackBounds, StopSegmentPlan},
+    synthesis::BedState,
+};
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct PhysicalStreamState {
@@ -19,15 +16,7 @@ pub(super) struct PhysicalStreamState {
     pub(super) last_emitted_source: i128,
 }
 
-#[derive(Clone, Copy, Debug)]
-pub(super) struct ChosenStreamState {
-    pub(super) next_cycle: i128,
-    pub(super) next_item: usize,
-    pub(super) emitted_first: bool,
-    pub(super) emitted_last: bool,
-    pub(super) last_output: u64,
-    pub(super) last_source: f64,
-}
+pub(super) type ChosenStreamState = ChosenStream;
 
 #[derive(Clone, Copy, Debug)]
 pub(super) enum PhysicalPhase {
@@ -68,18 +57,10 @@ pub(super) enum StopPhase {
         seg_index: usize,
         a: Boundary,
         b: Boundary,
-        duration: u64,
-        sounding: u64,
-        gap: bool,
-        onset: u64,
-        baseline: [f64; 2],
-        join: u64,
-        release: u64,
+        plan: StopSegmentPlan,
         age: u64,
-        native_prev: usize,
-        native_next: usize,
-        join_prev: usize,
-        join_next: usize,
+        native_bounds: AttackBounds,
+        join_bounds: AttackBounds,
     },
     Silence {
         seg_index: usize,
@@ -95,62 +76,30 @@ pub(super) enum StopPhase {
 pub(super) enum ChosenPhase {
     NeedGroup {
         group_index: usize,
-        previous_cut_attack: Option<i128>,
-        previous_aligned: bool,
-        previous_source_cut: Option<f64>,
-        previous_gap: bool,
-        bounds_prev: usize,
-        bounds_next: usize,
-        future_idx: usize,
-        last_attack: Option<usize>,
+        history: GroupHistory,
+        cursor: GroupCursor,
     },
     FirstPass {
         group_index: usize,
         a: Boundary,
         b: Boundary,
-        duration: u64,
-        sounding: u64,
-        native_end: u64,
-        sustain: bool,
-        align_end: bool,
-        overlap_len: u64,
-        blend_start: u64,
-        join: u64,
-        correction: [f64; 2],
-        release: u64,
-        safe_start: f64,
-        safe_end: f64,
+        plan: GroupPlan,
         age: u64,
-        excluded_before: Option<f64>,
-        bounds_prev: usize,
-        bounds_next: usize,
-        future_idx: usize,
-        last_attack: Option<usize>,
+        prior_history: GroupHistory,
+        cursor: GroupCursor,
     },
     SustainBed {
         group_index: usize,
-        b: Boundary,
-        align_end: bool,
-        previous_cut_attack: Option<i128>,
-        previous_source_cut: Option<f64>,
-        bounds_prev: usize,
-        bounds_next: usize,
-        future_idx: usize,
-        last_attack: Option<usize>,
+        history: GroupHistory,
+        cursor: GroupCursor,
         bed: BedState,
     },
     Silence {
         group_index: usize,
         b: Boundary,
         at: u64,
-        previous_cut_attack: Option<i128>,
-        previous_aligned: bool,
-        previous_source_cut: Option<f64>,
-        previous_gap: bool,
-        bounds_prev: usize,
-        bounds_next: usize,
-        future_idx: usize,
-        last_attack: Option<usize>,
+        history: GroupHistory,
+        cursor: GroupCursor,
     },
     Done,
 }

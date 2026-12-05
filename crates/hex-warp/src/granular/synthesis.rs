@@ -1,0 +1,260 @@
+//! Bandlimited pitch-shifted grain reconstruction and Hann windowing shared by
+//! resident and sequential granular warp.
+
+use super::{GrainDecision, ResidentSource};
+use crate::resample::{Bandlimited, bank_bytes, f64_to_q32};
+use crate::{
+    Error, GranularOverlap, MAX_SCRATCH_BYTES, MAX_STREAMED_OUTPUT_FRAMES, MAX_WORK_UNITS, Q32,
+    Resampler, V2_MAX_TAPS, Work,
+};
+
+/// Convert validated pitch cents (`-4800..=4800`) to a linear resampling ratio.
+pub(crate) fn pitch_ratio(pitch_cents: i16) -> Result<f64, Error> {
+    if !(-4_800..=4_800).contains(&pitch_cents) {
+        return Err(Error::Invalid("invalid granular pitch"));
+    }
+    Ok(2.0_f64.powf(f64::from(pitch_cents) / 1_200.0))
+}
+
+/// Evaluate one Hann window weight for `offset` with `denom = (length - 1) as f64`.
+#[inline(always)]
+pub(crate) fn hann_weight(offset: usize, denom: f64) -> f64 {
+    0.5 - 0.5 * (2.0 * std::f64::consts::PI * offset as f64 / denom).cos()
+}
+
+/// Optional reusable Hann window buffer bounded by the granular scratch ceiling.
+pub(super) struct HannWindowCache {
+    values: Option<Vec<f64>>,
+}
+
+impl HannWindowCache {
+    pub(super) fn try_new(max_window_len: usize, fits: impl Fn(usize) -> bool) -> Self {
+        let values = max_window_len
+            .checked_mul(std::mem::size_of::<f64>())
+            .filter(|&bytes| fits(bytes))
+            .and_then(|_| {
+                let mut buf = Vec::new();
+                buf.try_reserve_exact(max_window_len).ok()?;
+                Some(buf)
+            });
+        Self { values }
+    }
+
+    pub(super) fn allocated_bytes(&self) -> usize {
+        self.values
+            .as_ref()
+            .and_then(|buf| buf.capacity().checked_mul(std::mem::size_of::<f64>()))
+            .unwrap_or(0)
+    }
+
+    pub(super) fn window_for(&mut self, length: usize) -> Option<&[f64]> {
+        let buf = self.values.as_mut()?;
+        if length > buf.capacity() {
+            return None;
+        }
+        if buf.len() != length {
+            buf.clear();
+            let denom = (length - 1) as f64;
+            for offset in 0..length {
+                buf.push(hann_weight(offset, denom));
+            }
+        }
+        Some(buf.as_slice())
+    }
+}
+
+/// Prepared, versioned granular reconstruction for one bounded source window.
+///
+/// The caller resolves each requested logical position with its own source phase,
+/// loop, gain and out-of-region silence. This owns a filter bank, not PCM or source
+/// identity. Construction and rendering are control/worker operations.
+pub struct GrainSynthesis {
+    bank: Bandlimited,
+    pitch: f64,
+}
+
+impl GrainSynthesis {
+    /// Prepare the same pitch filter used by the resident granular renderer.
+    pub fn new(
+        pitch_cents: i16,
+        resampler: Resampler,
+        cancel: &mut dyn FnMut() -> bool,
+    ) -> Result<Self, Error> {
+        let pitch = pitch_ratio(pitch_cents)?;
+        let mut work = Work {
+            cancel,
+            used: 0,
+            limit: MAX_WORK_UNITS,
+            scratch: 0,
+            base_scratch: 0,
+            resampler,
+        };
+        work.check(0)?;
+        Self::with_work(pitch, &mut work)
+    }
+
+    pub(super) fn with_work(pitch: f64, work: &mut Work<'_>) -> Result<Self, Error> {
+        Ok(Self {
+            bank: Bandlimited::new(pitch, work)?,
+            pitch,
+        })
+    }
+
+    /// Requested filter payload; compare actual retained capacity before admission.
+    pub const fn filter_reservation_bytes(resampler: Resampler) -> usize {
+        bank_bytes(resampler)
+    }
+
+    /// Actual retained filter allocation, for worker memory accounting.
+    pub fn filter_backing_bytes(&self) -> Option<usize> {
+        self.bank.backing_bytes()
+    }
+
+    /// Conservative half-open unwrapped logical source interval for one grain.
+    /// The interval contains all taps of either versioned filter and is bounded
+    /// by the 32 MiB scratch ceiling when represented as `[f64; 2]` frames.
+    /// The caller must also reserve the filter, overlap and other worker memory.
+    pub fn required_source_range(
+        &self,
+        anchor: f64,
+        length: usize,
+    ) -> Result<std::ops::Range<i128>, Error> {
+        if !anchor.is_finite()
+            || anchor.abs() > (1_u64 << 43) as f64
+            || !(2..=76_800).contains(&length)
+        {
+            return Err(Error::Invalid("invalid granular synthesis window"));
+        }
+        let first_position = anchor + (-(length as i128 / 2)) as f64 * self.pitch;
+        let last_position = anchor + (length as i128 - 1 - length as i128 / 2) as f64 * self.pitch;
+        let first = ((first_position * Q32 as f64).round() as i128).div_euclid(Q32);
+        let last = ((last_position * Q32 as f64).round() as i128).div_euclid(Q32);
+        let start = first - (V2_MAX_TAPS as i128 / 2) - 1;
+        let end = last + (V2_MAX_TAPS as i128 / 2) + 2;
+        let frames = usize::try_from(end - start).map_err(|_| Error::ScratchLimit)?;
+        if frames
+            .checked_mul(std::mem::size_of::<[f64; 2]>())
+            .is_none_or(|bytes| bytes > MAX_SCRATCH_BYTES)
+        {
+            return Err(Error::ScratchLimit);
+        }
+        Ok(start..end)
+    }
+
+    /// Accumulate one grain from exactly the requested source interval.
+    ///
+    /// The caller must supply a matching analyzed decision and source; no source
+    /// identity is inferred from positions or samples. Cancellation is checked
+    /// before the grain and at most every 1,024 reconstructed frames. One grain
+    /// performs at most 76,800 reconstructions of at most 512 taps; the caller
+    /// owns aggregate work admission. On any error after accumulation starts,
+    /// the overlap may be partially changed and must be discarded, not retried.
+    pub fn add_grain(
+        &self,
+        center: i128,
+        decision: GrainDecision,
+        source_start: i128,
+        source: &[[f64; 2]],
+        overlap: &mut GranularOverlap,
+        cancel: &mut dyn FnMut() -> bool,
+    ) -> Result<(), Error> {
+        let GrainDecision { anchor, length, .. } = decision;
+        let range = self.required_source_range(anchor, length)?;
+        if center.unsigned_abs() > u128::from(MAX_STREAMED_OUTPUT_FRAMES) + 38_400
+            || source_start != range.start
+            || usize::try_from(range.end - range.start).ok() != Some(source.len())
+        {
+            return Err(Error::Invalid("incomplete granular source window"));
+        }
+        if cancel() {
+            return Err(Error::Cancelled);
+        }
+        let mut produced = 0_usize;
+        synthesize_with_window(
+            center,
+            anchor,
+            length,
+            self.pitch,
+            None,
+            overlap,
+            |position| {
+                if produced > 0 && produced.is_multiple_of(1_024) && cancel() {
+                    return Err(Error::Cancelled);
+                }
+                produced += 1;
+                self.bank
+                    .sample_slice_f64(f64_to_q32(position), source_start, source)
+                    .ok_or(Error::Invalid("granular source window missed a filter tap"))
+            },
+        )
+    }
+
+    pub(super) fn add_resident_grain(
+        &self,
+        center: i128,
+        decision: GrainDecision,
+        source: &mut ResidentSource<'_>,
+        window: Option<&[f64]>,
+        overlap: &mut GranularOverlap,
+    ) -> Result<(), Error> {
+        let GrainDecision { anchor, length, .. } = decision;
+        if !source.input.envelope.is_empty()
+            && let Some(cache) = source.frame_cache.as_mut()
+        {
+            synthesize_with_window(
+                center,
+                anchor,
+                length,
+                self.pitch,
+                window,
+                overlap,
+                |position| Ok(self.bank.sample_float_cached(position, cache)),
+            )
+        } else {
+            let input = source.input;
+            let first = center - (length / 2) as i128;
+            let rel_base = (first - center) as i64;
+            overlap.add_contiguous_batch4(
+                first,
+                length,
+                window,
+                |offset| {
+                    let off = rel_base + offset as i64;
+                    let positions = [
+                        anchor + off as f64 * self.pitch,
+                        anchor + (off + 1) as f64 * self.pitch,
+                        anchor + (off + 2) as f64 * self.pitch,
+                        anchor + (off + 3) as f64 * self.pitch,
+                    ];
+                    self.bank.sample_batch4_float(input, positions)
+                },
+                |offset| {
+                    let position = anchor + (rel_base + offset as i64) as f64 * self.pitch;
+                    self.bank.sample_float(input, position)
+                },
+            )
+        }
+    }
+}
+
+fn synthesize_with_window(
+    center: i128,
+    anchor: f64,
+    length: usize,
+    pitch: f64,
+    window: Option<&[f64]>,
+    overlap: &mut GranularOverlap,
+    mut sample: impl FnMut(f64) -> Result<[f64; 2], Error>,
+) -> Result<(), Error> {
+    let first = center - (length / 2) as i128;
+    let denom = (length - 1) as f64;
+    overlap.add_contiguous(first, length, |offset| {
+        let frame = first + offset as i128;
+        let w = match window {
+            Some(buf) => buf[offset],
+            None => hann_weight(offset, denom),
+        };
+        let position = anchor + (frame - center) as f64 * pitch;
+        Ok((sample(position)?, w))
+    })
+}
