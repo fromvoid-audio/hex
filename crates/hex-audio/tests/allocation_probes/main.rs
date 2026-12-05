@@ -34,6 +34,7 @@ mod modulation_compositor_allocations;
 mod modulation_lfo_allocations;
 mod modulation_runtime_allocations;
 mod modulation_source_bank_allocations;
+mod multi_output_routing_allocations;
 mod note_pressure_allocations;
 mod occurrence_gain_composition;
 mod operator_filter_proof_allocations;

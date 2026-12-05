@@ -90,6 +90,9 @@ impl SessionPlayback {
             compensation.inputs.fill([0.0; 2]);
             compensation.main.fill([0.0; 2]);
         }
+        if let Some(mo) = self.multi_output_router.as_deref_mut() {
+            mo.begin_chunk();
+        }
         let use_pm_order = self.processor_midi_router.is_some();
         let owner_count = if batched_main.is_none() || batched_sends {
             if use_pm_order {
@@ -490,9 +493,21 @@ impl SessionPlayback {
                             let mut pm = (is_pm_dest || is_pm_source)
                                 .then(|| self.processor_midi_router.take())
                                 .flatten();
+                            let is_mo_source = self
+                                .multi_output_router
+                                .as_deref()
+                                .is_some_and(|mo| mo.is_source_track(index));
+                            let mut mo = is_mo_source
+                                .then(|| self.multi_output_router.take())
+                                .flatten();
                             let mut routing_error = None;
                             let block_frames = frame_offset.saturating_add(1);
-                            let frame_res = if let Some(state) = pm.as_deref_mut() {
+                            let mut collecting;
+                            let mut multi_out;
+                            let (routed, base_foreign): (
+                                &[hex_lattice::foreign::ForeignNote],
+                                &mut dyn hex_lattice::foreign::ForeignProcessors,
+                            ) = if let Some(state) = pm.as_deref_mut() {
                                 let processor_midi::ProcessorMidiState {
                                     router, delivered, ..
                                 } = state;
@@ -501,8 +516,7 @@ impl SessionPlayback {
                                 } else {
                                     &[]
                                 };
-                                let mut collecting;
-                                let frame_foreign: &mut dyn hex_lattice::foreign::ForeignProcessors =
+                                let inner: &mut dyn hex_lattice::foreign::ForeignProcessors =
                                     if is_pm_source {
                                         collecting = processor_midi::CollectingForeign {
                                             inner: foreign,
@@ -514,76 +528,61 @@ impl SessionPlayback {
                                     } else {
                                         foreign
                                     };
-                                self.foreign_arrangement.render_frame(
-                                    index,
-                                    track,
-                                    foreign_arrangement::FrameContext {
-                                        performance: performance_frame,
-                                        arrangement: arrangement_frame,
-                                        loop_pass,
-                                        playing: self.clocks.playing,
-                                        chase: self.clocks.interactive_start_frame
-                                            == Some(performance_frame),
-                                        interactive_onset_floor: (loop_pass == 0)
-                                            .then_some(self.clocks.interactive_onset_floor)
-                                            .flatten(),
-                                    },
-                                    foreign_arrangement::SessionRoute {
-                                        route: effective_midi_route(
-                                            &self.revision,
-                                            &self.scratch.routes,
-                                            index,
-                                        )?,
-                                        midi: crate::session_inventory::EffectiveSessionMidi::new(
-                                            self.revision.session(),
-                                            self.midi_admission.as_ref(),
-                                        ),
-                                        timing: &timing,
-                                        spans: &mut self.spans,
-                                    },
-                                    &mut wet,
-                                    &mut self.mutable_onsets,
-                                    frame_offset,
-                                    routed,
-                                    frame_foreign,
-                                    &clock,
-                                )
+                                (routed, inner)
                             } else {
-                                self.foreign_arrangement.render_frame(
-                                    index,
-                                    track,
-                                    foreign_arrangement::FrameContext {
-                                        performance: performance_frame,
-                                        arrangement: arrangement_frame,
-                                        loop_pass,
-                                        playing: self.clocks.playing,
-                                        chase: self.clocks.interactive_start_frame
-                                            == Some(performance_frame),
-                                        interactive_onset_floor: (loop_pass == 0)
-                                            .then_some(self.clocks.interactive_onset_floor)
-                                            .flatten(),
-                                    },
-                                    foreign_arrangement::SessionRoute {
-                                        route: effective_midi_route(
-                                            &self.revision,
-                                            &self.scratch.routes,
-                                            index,
-                                        )?,
-                                        midi: crate::session_inventory::EffectiveSessionMidi::new(
-                                            self.revision.session(),
-                                            self.midi_admission.as_ref(),
-                                        ),
-                                        timing: &timing,
-                                        spans: &mut self.spans,
-                                    },
-                                    &mut wet,
-                                    &mut self.mutable_onsets,
-                                    frame_offset,
-                                    &[],
-                                    foreign,
-                                    &clock,
-                                )
+                                (&[], foreign)
                             };
+                            let frame_foreign: &mut dyn hex_lattice::foreign::ForeignProcessors =
+                                if let Some(slot) =
+                                    mo.as_deref_mut().and_then(|s| s.slot_for_track_mut(index))
+                                {
+                                    multi_out = multi_output::MultiOutputForeign {
+                                        inner: base_foreign,
+                                        slot,
+                                        local_offset: 0,
+                                        chunk_len: 1,
+                                    };
+                                    &mut multi_out
+                                } else {
+                                    base_foreign
+                                };
+                            let frame_res = self.foreign_arrangement.render_frame(
+                                index,
+                                track,
+                                foreign_arrangement::FrameContext {
+                                    performance: performance_frame,
+                                    arrangement: arrangement_frame,
+                                    loop_pass,
+                                    playing: self.clocks.playing,
+                                    chase: self.clocks.interactive_start_frame
+                                        == Some(performance_frame),
+                                    interactive_onset_floor: (loop_pass == 0)
+                                        .then_some(self.clocks.interactive_onset_floor)
+                                        .flatten(),
+                                },
+                                foreign_arrangement::SessionRoute {
+                                    route: effective_midi_route(
+                                        &self.revision,
+                                        &self.scratch.routes,
+                                        index,
+                                    )?,
+                                    midi: crate::session_inventory::EffectiveSessionMidi::new(
+                                        self.revision.session(),
+                                        self.midi_admission.as_ref(),
+                                    ),
+                                    timing: &timing,
+                                    spans: &mut self.spans,
+                                },
+                                &mut wet,
+                                &mut self.mutable_onsets,
+                                frame_offset,
+                                routed,
+                                frame_foreign,
+                                &clock,
+                            );
+                            if let Some(state) = mo {
+                                self.multi_output_router = Some(state);
+                            }
                             if let Some(state) = pm {
                                 self.processor_midi_router = Some(state);
                             }
@@ -927,6 +926,7 @@ impl SessionPlayback {
             output[0][0] += scratch[return_offset][0];
             output[0][1] += scratch[return_offset][1];
         }
+        self.flush_multi_output_routes(1, frame_offset, output, capture, true)?;
         // Grouped tails were routed through their track output above. Flat tails
         // enter Main directly after the handoff has proved their alignment.
         if !grouped {

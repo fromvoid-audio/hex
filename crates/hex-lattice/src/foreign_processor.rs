@@ -952,6 +952,23 @@ pub trait ForeignProcessors {
     ) -> Result<usize, DeviceContractError> {
         Ok(0)
     }
+    /// Copy one discrete auxiliary stereo output bus (`bus_index >= 1`) produced
+    /// by `node` during the most recently staged segment starting at `frame_offset`
+    /// into `dst`.
+    ///
+    /// Returns `Ok(true)` when `bus_index` is an active auxiliary output for `node`
+    /// and every frame of `dst` was written; returns `Ok(false)` (leaving `dst`
+    /// untouched) when this endpoint has no active auxiliary output at `bus_index`.
+    /// Endpoints without discrete multi-output transport return `Ok(false)`.
+    fn read_auxiliary_output(
+        &mut self,
+        _node: ForeignProcessorNode<'_>,
+        _bus_index: usize,
+        _frame_offset: usize,
+        _dst: &mut [StereoFrame],
+    ) -> Result<bool, DeviceContractError> {
+        Ok(false)
+    }
     /// Read an accepted drain observation from this exact retained endpoint.
     /// Pending zeros must not advance the proof; pending renewed input must
     /// invalidate it. Missing/unknown/revoked endpoints return false. This query

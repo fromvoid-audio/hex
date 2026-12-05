@@ -243,6 +243,9 @@ pub(super) fn prepare_runtime_with_inputs(
     // stays in the engine, and factories mint leases only on this control thread.
     let mut playback =
         Box::new(constructor(revision, resources, frames).map_err(ExportError::SessionRender)?);
+    if let Some(foreign) = inputs.foreign.as_deref_mut() {
+        foreign.configure_playback(&mut playback)?;
+    }
     let seek_to = if replay { preroll_origin } else { start };
     if seek_to != 0 {
         playback

@@ -148,6 +148,12 @@ pub trait ForeignBounceRenderer {
     fn requires_realtime_fallback(&self) -> bool {
         false
     }
+    /// Optional control-side setup on the freshly constructed, stopped export
+    /// `SessionPlayback` before `Seek`/`Play` and preroll begin (for example,
+    /// installing validated `MultiOutputRouteTable` bindings for offline bounce).
+    fn configure_playback(&mut self, _playback: &mut SessionPlayback) -> Result<(), ExportError> {
+        Ok(())
+    }
     /// True only after the declared finite tail allowance elapsed and the
     /// engine released its source gates. Unknown tails keep the finite cap.
     fn tail_is_drained(&self, _quiescent_source_frames: u64) -> bool {

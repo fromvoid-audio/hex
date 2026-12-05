@@ -302,6 +302,13 @@ impl SessionPlayback {
                 let mut pm = (is_pm_dest || is_pm_source)
                     .then(|| self.processor_midi_router.take())
                     .flatten();
+                let is_mo_source = self
+                    .multi_output_router
+                    .as_deref()
+                    .is_some_and(|mo| mo.is_source_track(index));
+                let mut mo = is_mo_source
+                    .then(|| self.multi_output_router.take())
+                    .flatten();
                 let mut routed_cursor = 0_usize;
                 let block_frames = ctx.frame_offset.saturating_add(count);
                 let mut render_res: Result<(), SessionPlaybackError> = Ok(());
@@ -310,7 +317,12 @@ impl SessionPlayback {
                     let clock = crate::signal_graph::OriginClock(stamp.as_ref());
                     let mut wet = [[0.0; 2]];
                     let mut routing_error = None;
-                    let frame_res = if let Some(state) = pm.as_deref_mut() {
+                    let mut collecting;
+                    let mut multi_out;
+                    let (routed, base_foreign): (
+                        &[hex_lattice::foreign::ForeignNote],
+                        &mut dyn hex_lattice::foreign::ForeignProcessors,
+                    ) = if let Some(state) = pm.as_deref_mut() {
                         let processor_midi::ProcessorMidiState {
                             router, delivered, ..
                         } = state;
@@ -325,8 +337,7 @@ impl SessionPlayback {
                         } else {
                             &[]
                         };
-                        let mut collecting;
-                        let frame_foreign: &mut dyn hex_lattice::foreign::ForeignProcessors =
+                        let inner: &mut dyn hex_lattice::foreign::ForeignProcessors =
                             if is_pm_source {
                                 collecting = processor_midi::CollectingForeign {
                                     inner: foreign,
@@ -338,68 +349,54 @@ impl SessionPlayback {
                             } else {
                                 foreign
                             };
-                        self.foreign_arrangement.render_frame(
-                            index,
-                            track,
-                            foreign_arrangement::FrameContext {
-                                performance: ctx.performance_frame + i as u64,
-                                arrangement: ctx.arrangement_frame + i as u64,
-                                loop_pass: ctx.loop_pass,
-                                playing: true,
-                                chase: self.clocks.interactive_start_frame
-                                    == Some(ctx.performance_frame + i as u64),
-                                interactive_onset_floor: (ctx.loop_pass == 0)
-                                    .then_some(self.clocks.interactive_onset_floor)
-                                    .flatten(),
-                            },
-                            foreign_arrangement::SessionRoute {
-                                route: midi_route,
-                                midi: crate::session_inventory::EffectiveSessionMidi::new(
-                                    self.revision.session(),
-                                    self.midi_admission.as_ref(),
-                                ),
-                                timing: &ctx.timing,
-                                spans: &mut self.spans,
-                            },
-                            &mut wet,
-                            &mut self.mutable_onsets,
-                            ctx.frame_offset + i,
-                            routed,
-                            frame_foreign,
-                            &clock,
-                        )
+                        (routed, inner)
                     } else {
-                        self.foreign_arrangement.render_frame(
-                            index,
-                            track,
-                            foreign_arrangement::FrameContext {
-                                performance: ctx.performance_frame + i as u64,
-                                arrangement: ctx.arrangement_frame + i as u64,
-                                loop_pass: ctx.loop_pass,
-                                playing: true,
-                                chase: self.clocks.interactive_start_frame
-                                    == Some(ctx.performance_frame + i as u64),
-                                interactive_onset_floor: (ctx.loop_pass == 0)
-                                    .then_some(self.clocks.interactive_onset_floor)
-                                    .flatten(),
-                            },
-                            foreign_arrangement::SessionRoute {
-                                route: midi_route,
-                                midi: crate::session_inventory::EffectiveSessionMidi::new(
-                                    self.revision.session(),
-                                    self.midi_admission.as_ref(),
-                                ),
-                                timing: &ctx.timing,
-                                spans: &mut self.spans,
-                            },
-                            &mut wet,
-                            &mut self.mutable_onsets,
-                            ctx.frame_offset + i,
-                            &[],
-                            foreign,
-                            &clock,
-                        )
+                        (&[], foreign)
                     };
+                    let frame_foreign: &mut dyn hex_lattice::foreign::ForeignProcessors =
+                        if let Some(slot) =
+                            mo.as_deref_mut().and_then(|s| s.slot_for_track_mut(index))
+                        {
+                            multi_out = multi_output::MultiOutputForeign {
+                                inner: base_foreign,
+                                slot,
+                                local_offset: i,
+                                chunk_len: count,
+                            };
+                            &mut multi_out
+                        } else {
+                            base_foreign
+                        };
+                    let frame_res = self.foreign_arrangement.render_frame(
+                        index,
+                        track,
+                        foreign_arrangement::FrameContext {
+                            performance: ctx.performance_frame + i as u64,
+                            arrangement: ctx.arrangement_frame + i as u64,
+                            loop_pass: ctx.loop_pass,
+                            playing: true,
+                            chase: self.clocks.interactive_start_frame
+                                == Some(ctx.performance_frame + i as u64),
+                            interactive_onset_floor: (ctx.loop_pass == 0)
+                                .then_some(self.clocks.interactive_onset_floor)
+                                .flatten(),
+                        },
+                        foreign_arrangement::SessionRoute {
+                            route: midi_route,
+                            midi: crate::session_inventory::EffectiveSessionMidi::new(
+                                self.revision.session(),
+                                self.midi_admission.as_ref(),
+                            ),
+                            timing: &ctx.timing,
+                            spans: &mut self.spans,
+                        },
+                        &mut wet,
+                        &mut self.mutable_onsets,
+                        ctx.frame_offset + i,
+                        routed,
+                        frame_foreign,
+                        &clock,
+                    );
                     if let Some(err) = routing_error {
                         render_res = Err(SessionPlaybackError::ProcessorMidiRouting(err));
                         break;
@@ -410,6 +407,9 @@ impl SessionPlayback {
                     }
                     dst[0] += wet[0][0];
                     dst[1] += wet[0][1];
+                }
+                if let Some(state) = mo {
+                    self.multi_output_router = Some(state);
                 }
                 if let Some(state) = pm {
                     self.processor_midi_router = Some(state);

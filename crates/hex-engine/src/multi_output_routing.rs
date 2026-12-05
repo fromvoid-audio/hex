@@ -53,9 +53,9 @@ pub enum MultiOutputError {
     MalformedSnapshot,
 }
 
-impl fmt::Display for MultiOutputError {
-    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        out.write_str(match self {
+impl MultiOutputError {
+    pub const fn message(self) -> &'static str {
+        match self {
             Self::BusIndexOutOfRange => "vst3 output bus index exceeds multi-output capacity",
             Self::DuplicateBusRoute => "vst3 output bus already has an assigned destination",
             Self::TooManyRoutes => "vst3 multi-output route count exceeds capacity",
@@ -63,7 +63,13 @@ impl fmt::Display for MultiOutputError {
             Self::MissingActiveBus => "active vst3 output bus has no block buffer",
             Self::BlockLengthMismatch => "vst3 multi-output bus block length mismatch",
             Self::MalformedSnapshot => "vst3 multi-output route snapshot is malformed",
-        })
+        }
+    }
+}
+
+impl fmt::Display for MultiOutputError {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        out.write_str(self.message())
     }
 }
 
@@ -297,6 +303,8 @@ impl MultiOutputRouteTable {
 struct BusDelayLine {
     ring: Vec<Frame>,
     cursor: usize,
+    backup_ring: Vec<Frame>,
+    backup_cursor: usize,
     delay_frames: usize,
 }
 
@@ -305,11 +313,53 @@ impl BusDelayLine {
         if delay_frames > MAX_MULTI_OUTPUT_PDC_FRAMES {
             return Err(MultiOutputError::PdcExceedsLimit);
         }
+        let ring = if delay_frames == 0 {
+            Vec::new()
+        } else {
+            vec![[0.0, 0.0]; delay_frames]
+        };
+        let backup_ring = if delay_frames == 0 {
+            Vec::new()
+        } else {
+            vec![[0.0, 0.0]; delay_frames]
+        };
         Ok(Self {
-            ring: vec![[0.0, 0.0]; delay_frames.max(1)],
+            ring,
             cursor: 0,
+            backup_ring,
+            backup_cursor: 0,
             delay_frames,
         })
+    }
+
+    fn begin_block(&mut self) {
+        if self.delay_frames > 0 {
+            self.backup_ring.copy_from_slice(&self.ring);
+            self.backup_cursor = self.cursor;
+        }
+    }
+
+    fn rollback_block(&mut self) {
+        if self.delay_frames > 0 {
+            self.ring.copy_from_slice(&self.backup_ring);
+            self.cursor = self.backup_cursor;
+        }
+    }
+
+    fn reset(&mut self) {
+        if self.delay_frames > 0 {
+            self.ring.fill([0.0, 0.0]);
+            self.backup_ring.fill([0.0, 0.0]);
+        }
+        self.cursor = 0;
+        self.backup_cursor = 0;
+    }
+
+    fn storage_bytes(&self) -> Option<usize> {
+        self.ring
+            .capacity()
+            .checked_add(self.backup_ring.capacity())?
+            .checked_mul(std::mem::size_of::<Frame>())
     }
 
     fn process_in_place(&mut self, frames: &mut [Frame]) {
@@ -340,6 +390,10 @@ pub struct MultiOutputRouter {
     required_bus_buffers: usize,
     delays: Vec<BusDelayLine>,
     meters: [MultiOutputBusMeter; MAX_MULTI_OUTPUT_BUSES],
+    backup_meters: [MultiOutputBusMeter; MAX_MULTI_OUTPUT_BUSES],
+    block_peak_meters: [MultiOutputBusMeter; MAX_MULTI_OUTPUT_BUSES],
+    in_transaction: bool,
+    transaction_routed: bool,
 }
 
 impl MultiOutputRouter {
@@ -365,8 +419,13 @@ impl MultiOutputRouter {
             .rposition(|route| route.is_some_and(|route| route.active))
             .map_or(0, |index| index + 1);
         let mut delays = Vec::with_capacity(MAX_MULTI_OUTPUT_BUSES);
-        for _ in 0..MAX_MULTI_OUTPUT_BUSES {
-            delays.push(BusDelayLine::new(pdc_frames)?);
+        for route in &routes {
+            let bus_delay = if route.is_some_and(|r| r.active) {
+                pdc_frames
+            } else {
+                0
+            };
+            delays.push(BusDelayLine::new(bus_delay)?);
         }
         let mut meters = [MultiOutputBusMeter::default(); MAX_MULTI_OUTPUT_BUSES];
         for (index, meter) in meters.iter_mut().enumerate() {
@@ -379,6 +438,10 @@ impl MultiOutputRouter {
             required_bus_buffers,
             delays,
             meters,
+            backup_meters: meters,
+            block_peak_meters: meters,
+            in_transaction: false,
+            transaction_routed: false,
         })
     }
 
@@ -403,8 +466,78 @@ impl MultiOutputRouter {
         self.pdc_frames
     }
 
+    pub const fn required_bus_buffers(&self) -> usize {
+        self.required_bus_buffers
+    }
+
+    pub fn route_for_bus(&self, bus_index: u16) -> Option<MultiOutputRoute> {
+        self.routes.get(usize::from(bus_index)).copied().flatten()
+    }
+
     pub fn meter(&self, bus_index: u16) -> Option<MultiOutputBusMeter> {
         self.meters.get(usize::from(bus_index)).copied()
+    }
+
+    /// Snapshot delay rings and meters at the start of a transactional render
+    /// block so any mid-block refusal restores exact prior state with zero
+    /// heap allocations.
+    pub fn begin_block(&mut self) {
+        for delay in &mut self.delays {
+            delay.begin_block();
+        }
+        self.backup_meters = self.meters;
+        for meter in &mut self.block_peak_meters {
+            meter.peak_left = 0.0;
+            meter.peak_right = 0.0;
+        }
+        self.in_transaction = true;
+        self.transaction_routed = false;
+    }
+
+    /// Publish accumulated whole-block peak meters after a block commits.
+    pub fn commit_block(&mut self) {
+        if self.in_transaction && self.transaction_routed {
+            self.meters = self.block_peak_meters;
+        }
+        self.in_transaction = false;
+        self.transaction_routed = false;
+    }
+
+    /// Restore delay rings and meters after a refused render block.
+    pub fn rollback_block(&mut self) {
+        for delay in &mut self.delays {
+            delay.rollback_block();
+        }
+        self.meters = self.backup_meters;
+        self.in_transaction = false;
+        self.transaction_routed = false;
+    }
+
+    /// Clear all delay rings and peak meters at a Stop or Seek discontinuity.
+    pub fn reset(&mut self) {
+        for delay in &mut self.delays {
+            delay.reset();
+        }
+        for meter in &mut self.meters {
+            meter.peak_left = 0.0;
+            meter.peak_right = 0.0;
+        }
+        self.backup_meters = self.meters;
+        self.block_peak_meters = self.meters;
+        self.in_transaction = false;
+        self.transaction_routed = false;
+    }
+
+    pub fn storage_bytes(&self) -> Option<usize> {
+        let mut total = std::mem::size_of::<Self>().checked_add(
+            self.delays
+                .capacity()
+                .checked_mul(std::mem::size_of::<BusDelayLine>())?,
+        )?;
+        for delay in &self.delays {
+            total = total.checked_add(delay.storage_bytes()?)?;
+        }
+        Some(total)
     }
 
     /// Route one block of per-bus stereo PCM into caller-supplied destination
@@ -419,6 +552,23 @@ impl MultiOutputRouter {
         bus_buffers: &mut [&mut [Frame]],
         expected_frames: usize,
         mut sink: impl FnMut(MultiOutputDestination, &[Frame]),
+    ) -> Result<(), MultiOutputError> {
+        self.route_block_indexed(bus_buffers, expected_frames, |_, destination, frames| {
+            sink(destination, frames);
+        })
+    }
+
+    /// Route one block of per-bus stereo PCM into caller-supplied destination
+    /// buffers via `sink(bus_index, destination, frames)`.
+    ///
+    /// Identical to [`Self::route_block`] while exposing the exact `bus_index`
+    /// alongside its destination so callers can prevent bus-0 doubling when the
+    /// owning track already carries bus 0 to Main.
+    pub fn route_block_indexed(
+        &mut self,
+        bus_buffers: &mut [&mut [Frame]],
+        expected_frames: usize,
+        mut sink: impl FnMut(u16, MultiOutputDestination, &[Frame]),
     ) -> Result<(), MultiOutputError> {
         if bus_buffers.len() > MAX_MULTI_OUTPUT_BUSES {
             return Err(MultiOutputError::BusIndexOutOfRange);
@@ -451,7 +601,20 @@ impl MultiOutputRouter {
             }
             self.meters[bus_index].peak_left = peak_l;
             self.meters[bus_index].peak_right = peak_r;
-            sink(route.destination, buffer);
+            if self.in_transaction {
+                self.block_peak_meters[bus_index].peak_left =
+                    self.block_peak_meters[bus_index].peak_left.max(peak_l);
+                self.block_peak_meters[bus_index].peak_right =
+                    self.block_peak_meters[bus_index].peak_right.max(peak_r);
+            }
+            sink(bus_index as u16, route.destination, buffer);
+        }
+        for meter in &mut self.meters[bus_buffers.len()..] {
+            meter.peak_left = 0.0;
+            meter.peak_right = 0.0;
+        }
+        if self.in_transaction {
+            self.transaction_routed = true;
         }
         Ok(())
     }

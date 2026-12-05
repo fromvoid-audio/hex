@@ -107,6 +107,52 @@ impl Playback {
         })
     }
 
+    /// Install a validated [`crate::multi_output_routing::MultiOutputRouteTable`]
+    /// on control before live rendering so hosted multi-output VST3 instruments
+    /// route discrete auxiliary stereo buses to designated destinations with exact
+    /// PDC alignment and zero callback allocations.
+    pub fn install_multi_output_routes_on_control(
+        &mut self,
+        table: &crate::multi_output_routing::MultiOutputRouteTable,
+    ) -> Result<(), Invalid> {
+        self.runtime
+            .session_mut()
+            .ok_or(Invalid("multi-output routing requires session playback"))?
+            .install_multi_output_routes_on_control(table)
+            .map_err(|error| Invalid(error.diagnostic_message()))
+    }
+
+    /// Project canonical `hex_project::Project::device_output_routes()` against
+    /// active instrument bus inventories and install the runtime router on control.
+    pub fn install_project_multi_output_routes_on_control(
+        &mut self,
+        project: &hex_project::Project,
+        active_inventory: &[(u64, &[u16])],
+    ) -> Result<(), Invalid> {
+        self.runtime
+            .session_mut()
+            .ok_or(Invalid("multi-output routing requires session playback"))?
+            .install_project_multi_output_routes_on_control(project, active_inventory)
+            .map_err(|error| Invalid(error.diagnostic_message()))
+    }
+
+    /// Latest committed peak stereo meter for `(device_id, bus_index)`.
+    pub fn multi_output_bus_meter(
+        &self,
+        device_id: u64,
+        bus_index: u16,
+    ) -> Option<crate::multi_output_routing::MultiOutputBusMeter> {
+        self.runtime
+            .session()?
+            .multi_output_bus_meter(device_id, bus_index)
+    }
+
+    /// Control-computed PDC alignment delay (in frames) applied to routed
+    /// auxiliary buses of `device_id`.
+    pub fn multi_output_pdc_frames(&self, device_id: u64) -> Option<usize> {
+        self.runtime.session()?.multi_output_pdc_frames(device_id)
+    }
+
     pub fn native_parameter_input_target(&self) -> Option<crate::NativeParameterInputTarget> {
         self.runtime.session()?.native_parameter_input_target()
     }

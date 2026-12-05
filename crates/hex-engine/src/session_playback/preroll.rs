@@ -685,6 +685,11 @@ impl SessionPlayback {
             self.processor_midi_router
                 .as_deref()
                 .map_or(Some(0), processor_midi::ProcessorMidiState::storage_bytes)?,
+        )?
+        .checked_add(
+            self.multi_output_router
+                .as_deref()
+                .map_or(Some(0), multi_output::MultiOutputState::storage_bytes)?,
         )
     }
 }
