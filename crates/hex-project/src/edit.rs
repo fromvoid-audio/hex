@@ -162,6 +162,7 @@ impl Project {
                     c.as_ref(),
                     MidiCommand::PlaceMidiClipWithNotes { .. }
                         | MidiCommand::PlaceMidiClipWithExpressiveNotes { .. }
+                        | MidiCommand::PlaceMidiClipWithSourceWindow { .. }
                         | MidiCommand::ExtendMidiClipWithNotes { .. }
                         | MidiCommand::ExtendMidiClipWithExpressiveNotes { .. }
                 ),

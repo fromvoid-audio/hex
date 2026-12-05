@@ -35,6 +35,19 @@ pub enum MidiCommand {
         length: crate::BeatTime,
         notes: Vec<MidiExpressiveNoteInsert>,
     },
+    /// Atomically place a new one-shot Arrangement MIDI clip with an explicit
+    /// source window (`source_start..source_length`) and authored notes in one
+    /// history step, cutting any overlapped clips on the target track. Earlier
+    /// notes before `source_start` remain preserved in the clip source and can
+    /// be revealed by extending the clip's left edge.
+    PlaceMidiClipWithSourceWindow {
+        track: TrackId,
+        start: crate::BeatTime,
+        length: crate::BeatTime,
+        source_length: crate::BeatTime,
+        source_start: crate::BeatTime,
+        notes: crate::CapturedNoteBatch,
+    },
     /// Atomically extend a non-looping forward MIDI clip (and its source extent if
     /// needed) and author recorded notes in one history step.
     ExtendMidiClipWithNotes {

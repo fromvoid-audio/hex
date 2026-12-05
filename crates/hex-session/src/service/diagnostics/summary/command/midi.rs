@@ -38,6 +38,20 @@ pub(super) fn midi_command(value: &MidiCommand) -> Description {
         } => {
             describe!("place_midi_clip_with_expressive_notes"; ["track" => track.value(), "start_beats_q32" => start.raw(), "length_beats_q32" => length.raw(), "notes_count" => notes.len()]; omitted="")
         }
+        MidiCommand::PlaceMidiClipWithSourceWindow {
+            track,
+            start,
+            length,
+            source_length,
+            source_start,
+            notes,
+        } => {
+            let count = match notes {
+                hex_project::CapturedNoteBatch::Plain(v) => v.len(),
+                hex_project::CapturedNoteBatch::Expressive(v) => v.len(),
+            };
+            describe!("place_midi_clip_with_source_window"; ["track" => track.value(), "start_beats_q32" => start.raw(), "length_beats_q32" => length.raw(), "source_length_beats_q32" => source_length.raw(), "source_start_beats_q32" => source_start.raw(), "notes_count" => count]; omitted="")
+        }
         MidiCommand::ExtendMidiClipWithNotes {
             clip,
             length,

@@ -679,9 +679,8 @@ impl Command {
                 | MidiCommand::PlaceMidiClip { .. }
                 | MidiCommand::PlaceMidiClipWithOverwrite { .. }
                 | MidiCommand::PlaceMidiClipWithNotes { .. }
-                | MidiCommand::PlaceMidiClipWithExpressiveNotes { .. } => {
-                    ClipCommandScope::Unrelated
-                }
+                | MidiCommand::PlaceMidiClipWithExpressiveNotes { .. }
+                | MidiCommand::PlaceMidiClipWithSourceWindow { .. } => ClipCommandScope::Unrelated,
             },
             Self::Section(c) => match c.as_ref() {
                 SectionCommand::AddArrangementLocator { .. }

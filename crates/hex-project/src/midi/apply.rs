@@ -196,6 +196,74 @@ pub(crate) fn apply(project: &mut Project, command: MidiCommand) -> Result<Creat
             crate::midi_batch::edit_expressive(project, clip_id, Vec::new(), notes)?;
             Ok(Created::Clip(clip_id))
         }
+        MidiCommand::PlaceMidiClipWithSourceWindow {
+            track,
+            start,
+            length,
+            source_length,
+            source_start,
+            notes,
+        } => {
+            match &notes {
+                crate::CapturedNoteBatch::Plain(batch) => {
+                    if batch.is_empty() {
+                        return Err(Invalid("recorded midi clip requires at least one note"));
+                    }
+                }
+                crate::CapturedNoteBatch::Expressive(batch) => {
+                    if batch.is_empty() {
+                        return Err(Invalid("recorded midi clip requires at least one note"));
+                    }
+                    for note in batch {
+                        note.expression.validate()?;
+                        validate_note_expression_points(&note.expression_points, note.duration)?;
+                    }
+                }
+            }
+            validate_clip(start, length)?;
+            validate_source_boundary(
+                source_length,
+                source_start,
+                source_start,
+                source_length,
+                false,
+                super::MidiOneShotBoundary::SourceEnd,
+            )?;
+            project
+                .track(track)
+                .ok_or(Invalid("track no longer exists"))?;
+            let incoming = MidiClip {
+                content_view: None,
+                active: true,
+                playback_offset: crate::BeatTime::ZERO,
+                name: "clip".into(),
+                flavor: crate::ClipFlavor::default(),
+                id: ClipId(0),
+                start,
+                length,
+                volume: crate::MidiClipVolume::default(),
+                source: Arc::new(MidiSource::with_window(source_length, source_start)),
+            };
+            incoming.source_playback()?;
+            let Created::Clip(clip_id) = crate::clip_group::place_one(
+                project,
+                track,
+                crate::ClipGroupContent::Midi(incoming),
+                true,
+            )?
+            else {
+                return Err(Invalid("midi clip placement returned no clip"));
+            };
+            match notes {
+                crate::CapturedNoteBatch::Plain(batch) => {
+                    crate::midi_batch::edit(project, clip_id, Vec::new(), batch)?;
+                }
+                crate::CapturedNoteBatch::Expressive(batch) => {
+                    crate::midi_batch::edit_expressive(project, clip_id, Vec::new(), batch)?;
+                }
+            }
+            Ok(Created::Clip(clip_id))
+        }
         MidiCommand::ExtendMidiClipWithNotes {
             clip,
             length,
@@ -697,4 +765,244 @@ pub(crate) fn note_indices(
         indices.push(index);
     }
     Ok(indices)
+}
+
+#[cfg(test)]
+mod source_window_tests {
+    use crate::{
+        BeatTime, CapturedNoteBatch, Command, Created, Editor, MidiCommand,
+        MidiExpressiveNoteInsert, MidiNoteInsert, NoteExpression, Project, TrackCommand, TrimEdge,
+    };
+
+    fn q(beats: u64) -> BeatTime {
+        BeatTime::from_quarters(beats).unwrap()
+    }
+
+    fn note(start: u64, pitch: u8) -> MidiNoteInsert {
+        MidiNoteInsert {
+            active: true,
+            start: q(start),
+            duration: BeatTime::ONE,
+            pitch,
+            channel: 0,
+            velocity: 100,
+        }
+    }
+
+    #[test]
+    fn place_midi_clip_with_source_window_preserves_hidden_history_for_left_extension_and_undo() {
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+        let Created::Track(track) = editor
+            .execute(Command::from(MidiCommand::AddMidiTrack {
+                name: "keys".into(),
+            }))
+            .unwrap()
+        else {
+            panic!("track");
+        };
+        let baseline = editor.project().snapshot();
+        let Created::Clip(clip_id) = editor
+            .execute(Command::from(TrackCommand::RetrospectiveCapture {
+                commands: vec![Command::from(MidiCommand::PlaceMidiClipWithSourceWindow {
+                    track,
+                    start: q(8),
+                    length: q(4),
+                    source_length: q(12),
+                    source_start: q(8),
+                    notes: CapturedNoteBatch::Plain(vec![note(0, 60), note(4, 64), note(8, 67)]),
+                })],
+                session_notes: None,
+            }))
+            .unwrap()
+        else {
+            panic!("clip");
+        };
+
+        let clip = editor.project().midi_clip(clip_id).unwrap();
+        assert_eq!(clip.start(), q(8));
+        assert_eq!(clip.length(), q(4));
+        assert_eq!(clip.source_start(), q(8));
+        assert_eq!(clip.source_length(), q(12));
+        assert_eq!(clip.loop_start(), q(8));
+        assert_eq!(clip.loop_end(), q(12));
+        assert!(!clip.looping());
+        assert_eq!(clip.notes().len(), 3);
+
+        // Only the visible bar [8..12) plays initially.
+        let playback = clip.source_playback().unwrap();
+        assert_eq!(
+            playback
+                .note_occurrences(q(0), BeatTime::ONE)
+                .unwrap()
+                .count(),
+            0
+        );
+        assert_eq!(
+            playback
+                .note_occurrences(q(4), BeatTime::ONE)
+                .unwrap()
+                .count(),
+            0
+        );
+        assert_eq!(
+            playback
+                .note_occurrences(q(8), BeatTime::ONE)
+                .unwrap()
+                .count(),
+            1
+        );
+
+        // Extending left by 1 bar reveals note at source beat 4 on timeline beat 4.
+        editor
+            .execute(Command::from(MidiCommand::TrimMidiClipEdge {
+                clip: clip_id,
+                edge: TrimEdge::Left,
+                beat: q(4),
+            }))
+            .unwrap();
+        let clip = editor.project().midi_clip(clip_id).unwrap();
+        assert_eq!(
+            (clip.start(), clip.length(), clip.source_start()),
+            (q(4), q(8), q(4))
+        );
+        let playback = clip.source_playback().unwrap();
+        assert_eq!(
+            playback
+                .note_occurrences(q(0), BeatTime::ONE)
+                .unwrap()
+                .count(),
+            0
+        );
+        assert_eq!(
+            playback
+                .note_occurrences(q(4), BeatTime::ONE)
+                .unwrap()
+                .count(),
+            1
+        );
+        assert_eq!(
+            playback
+                .note_occurrences(q(8), BeatTime::ONE)
+                .unwrap()
+                .count(),
+            1
+        );
+
+        // Extending left to bar 1 exhausts the retained source history (source_start == 0).
+        editor
+            .execute(Command::from(MidiCommand::TrimMidiClipEdge {
+                clip: clip_id,
+                edge: TrimEdge::Left,
+                beat: BeatTime::ZERO,
+            }))
+            .unwrap();
+        let clip = editor.project().midi_clip(clip_id).unwrap();
+        assert_eq!(
+            (clip.start(), clip.length(), clip.source_start()),
+            (q(0), q(12), q(0))
+        );
+        let playback = clip.source_playback().unwrap();
+        assert_eq!(
+            playback
+                .note_occurrences(q(0), BeatTime::ONE)
+                .unwrap()
+                .count(),
+            1
+        );
+
+        // Undo through both trims and placement restores the baseline project.
+        assert!(editor.undo());
+        assert!(editor.undo());
+        assert!(editor.undo());
+        let mut restored = editor.project().snapshot();
+        restored.next_id = baseline.next_id;
+        assert_eq!(restored, baseline);
+    }
+
+    #[test]
+    fn place_midi_clip_with_source_window_rejects_malformed_inputs_and_supports_expressive() {
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
+        let Created::Track(track) = editor
+            .execute(Command::from(MidiCommand::AddMidiTrack {
+                name: "keys".into(),
+            }))
+            .unwrap()
+        else {
+            panic!("track");
+        };
+        let invalid_cases = [
+            MidiCommand::PlaceMidiClipWithSourceWindow {
+                track,
+                start: q(4),
+                length: q(4),
+                source_length: q(8),
+                source_start: q(4),
+                notes: CapturedNoteBatch::Plain(Vec::new()),
+            },
+            MidiCommand::PlaceMidiClipWithSourceWindow {
+                track,
+                start: q(4),
+                length: BeatTime::ZERO,
+                source_length: q(8),
+                source_start: q(4),
+                notes: CapturedNoteBatch::Plain(vec![note(4, 60)]),
+            },
+            MidiCommand::PlaceMidiClipWithSourceWindow {
+                track,
+                start: q(4),
+                length: q(4),
+                source_length: q(8),
+                source_start: q(8),
+                notes: CapturedNoteBatch::Plain(vec![note(4, 60)]),
+            },
+            MidiCommand::PlaceMidiClipWithSourceWindow {
+                track,
+                start: q(4),
+                length: q(4),
+                source_length: q(8),
+                source_start: q(4),
+                notes: CapturedNoteBatch::Plain(vec![note(8, 60)]),
+            },
+        ];
+        for bad in invalid_cases {
+            assert!(editor.execute(Command::from(bad)).is_err());
+        }
+        assert!(
+            editor
+                .project()
+                .track(track)
+                .unwrap()
+                .midi_clips()
+                .is_empty()
+        );
+
+        let Created::Clip(id) = editor
+            .execute(Command::from(MidiCommand::PlaceMidiClipWithSourceWindow {
+                track,
+                start: q(4),
+                length: q(4),
+                source_length: q(8),
+                source_start: q(4),
+                notes: CapturedNoteBatch::Expressive(vec![MidiExpressiveNoteInsert {
+                    active: true,
+                    start: q(5),
+                    duration: BeatTime::ONE,
+                    pitch: 64,
+                    channel: 1,
+                    velocity: 95,
+                    expression: NoteExpression {
+                        pitch_offset_cents: 50,
+                        timbre: 64,
+                        pressure: 80,
+                    },
+                    expression_points: Vec::new(),
+                }]),
+            }))
+            .unwrap()
+        else {
+            panic!("expressive clip");
+        };
+        let clip = editor.project().midi_clip(id).unwrap();
+        assert_eq!(clip.notes()[0].expression().pitch_offset_cents, 50);
+    }
 }
