@@ -64,7 +64,7 @@ pub(super) fn commit_planned(
             || file.frames > MAX_ARRANGEMENT_BOUNCE_FRAMES
             || file.start.checked_add(file.frames).is_none()
             || match target {
-                BounceTarget::Range(_) | BounceTarget::MergedRange(_) => {
+                BounceTarget::Range(_) | BounceTarget::MergedRange { .. } => {
                     file.frames != item.end - item.start
                 }
                 BounceTarget::Clips(_) | BounceTarget::Track(_) | BounceTarget::Tracks(_) => {
@@ -150,7 +150,7 @@ pub(super) fn commit_planned(
                         ))),
                     ))?;
                 }
-                BounceTarget::AudioGroup { .. } | BounceTarget::MergedRange(_) => {
+                BounceTarget::AudioGroup { .. } | BounceTarget::MergedRange { .. } => {
                     return Err(Invalid("special bounce cannot be adopted in place"));
                 }
             }
@@ -173,7 +173,7 @@ pub(super) fn commit_planned(
                 owner.instrument_position = None;
             }
             (item.track, file.start)
-        } else if matches!(target, BounceTarget::MergedRange(_)) {
+        } else if matches!(target, BounceTarget::MergedRange { .. }) {
             let selection = crate::TrackSelectionIds::new(&[item.track])?;
             let destination = project.track_destination_after_selection(&selection)?;
             let index = project.track_hierarchy()?.insertion(destination)?;
@@ -272,12 +272,13 @@ pub(super) fn commit_planned(
                     }))?
                 }
             }
-            BounceTarget::MergedRange(range) => {
-                project.apply(Command::from(crate::ClipCommand::SetTimeRangeActive {
-                    range: project.merged_bounce_range(range)?,
-                    active: false,
-                }))?
-            }
+            BounceTarget::MergedRange {
+                range,
+                expand_groups,
+            } => project.apply(Command::from(crate::ClipCommand::SetTimeRangeActive {
+                range: project.merged_bounce_tracks(range, *expand_groups)?,
+                active: false,
+            }))?,
             BounceTarget::Track(_) | BounceTarget::Tracks(_) | BounceTarget::AudioGroup { .. } => {
                 return Err(Invalid("bounce and mute target changed"));
             }

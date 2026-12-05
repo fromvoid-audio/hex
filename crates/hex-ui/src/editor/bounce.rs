@@ -148,15 +148,12 @@ impl EditorView {
             .time_selection
             .is_some_and(|s| s.anchor_frame != s.end_frame)
         {
-            let Some(range) = self.normalized_time_selection() else {
-                self.error =
-                    Some("bounce time selection no longer belongs to current tracks".into());
-                return;
-            };
-            if merged {
-                BounceTarget::MergedRange(range)
-            } else {
-                BounceTarget::Range(range)
+            match self.bounce_time_selection_target(merged) {
+                Ok(target) => target,
+                Err(reason) => {
+                    self.error = Some(reason.into());
+                    return;
+                }
             }
         } else if merged {
             self.error = Some("select an arrangement time range to bounce to one track".into());
@@ -173,6 +170,20 @@ impl EditorView {
                 BounceAdoption::NewTracks
             },
         );
+    }
+
+    fn bounce_time_selection_target(&mut self, merged: bool) -> Result<BounceTarget, &'static str> {
+        self.reconcile_arrangement_focus();
+        let Some(range) = self.normalized_time_selection() else {
+            return Err("bounce time selection no longer belongs to current tracks");
+        };
+        let Some(state) = &self.state else {
+            return Err("bounce time selection no longer belongs to current tracks");
+        };
+        self.timeline_nav
+            .arrangement_focus
+            .projection
+            .filter_bounce_time_range(&state.project, range, merged)
     }
 
     pub(super) fn bounce_tracks_in_place(
@@ -1240,6 +1251,364 @@ mod tests {
                 view.state.as_ref().unwrap().project.snapshot().tracks,
                 bounced.tracks
             );
+        });
+    }
+
+    #[gpui::test]
+    fn rendered_shift_b_under_section_filter_bounces_only_visible_tracks(cx: &mut TestAppContext) {
+        use hex_project::{BeatTime, Command, TimeRange};
+        use hex_session::service::Request;
+
+        let (handle, editor, audio, _, files) = fixture_with_bounce_media(cx, true);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        let wav = files.root().join("samples/loop.wav");
+        visual.run_until_parked();
+
+        // Build 3 audio tracks: t0 (visible, gain 0.4), t1 (hidden, gain 1.0,
+        // clip only in [48_000, 96_000)), t2 (visible, gain 0.8).
+        let (t0, midi_track) = editor.read_with(&visual, |v, _| {
+            let p = &v.state.as_ref().unwrap().project;
+            (p.tracks()[0].id(), p.tracks()[1].id())
+        });
+        editor.update(&mut visual, |v, _| {
+            assert!(v.enqueue(Request::Edit(Command::from(
+                hex_project::TrackCommand::RemoveTrack(midi_track)
+            ))));
+            assert!(v.enqueue(Request::Edit(Command::from(
+                hex_project::ClipCommand::DuplicateClip(audio)
+            ))));
+            assert!(v.enqueue(Request::Edit(Command::from(
+                hex_project::TrackCommand::Gain {
+                    track: t0,
+                    gain: 0.4,
+                }
+            ))));
+            assert!(v.enqueue(Request::Import(wav.clone())));
+            assert!(v.enqueue(Request::Import(wav.clone())));
+        });
+        pump(&editor, &mut visual);
+        let (t1, t1_clip, t2, t2_clip) = editor.read_with(&visual, |v, _| {
+            let p = &v.state.as_ref().unwrap().project;
+            assert_eq!(p.tracks().len(), 3);
+            (
+                p.tracks()[1].id(),
+                p.tracks()[1].clips()[0].id(),
+                p.tracks()[2].id(),
+                p.tracks()[2].clips()[0].id(),
+            )
+        });
+        editor.update(&mut visual, |v, _| {
+            assert!(v.enqueue(Request::Edit(Command::from(
+                hex_project::ClipCommand::MoveClip {
+                    clip: t1_clip,
+                    track: t1,
+                    start: 48_000,
+                }
+            ))));
+            assert!(v.enqueue(Request::Edit(Command::from(
+                hex_project::ClipCommand::DuplicateClip(t2_clip)
+            ))));
+            assert!(v.enqueue(Request::Edit(Command::from(
+                hex_project::TrackCommand::Gain {
+                    track: t2,
+                    gain: 0.8,
+                }
+            ))));
+            assert!(v.enqueue(Request::Edit(Command::from(
+                hex_project::SectionCommand::AddArrangementSection {
+                    name: "intro".into(),
+                    color: hex_project::ElementColor::default(),
+                    start: BeatTime::ZERO,
+                    end: BeatTime::from_raw(2 << 32),
+                }
+            ))));
+        });
+        pump(&editor, &mut visual);
+
+        let before = editor.update(&mut visual, |v, cx| {
+            let section = v
+                .state
+                .as_ref()
+                .unwrap()
+                .project
+                .arrangement_sections()
+                .last()
+                .unwrap()
+                .id();
+            v.timeline_nav.sections.selected = Some(section);
+            v.toggle_arrangement_focus();
+            v.viewport = Some(crate::editor::viewport::Viewport {
+                start: 0,
+                length: 96_000,
+            });
+            v.timeline_nav.snap_grid = crate::editor::musical_time::SnapGrid::Off;
+            cx.notify();
+            assert!(v.arrangement_track_visible(t0));
+            assert!(!v.arrangement_track_visible(t1));
+            assert!(v.arrangement_track_visible(t2));
+            v.state.as_ref().unwrap().project.snapshot().tracks
+        });
+        visual.run_until_parked();
+
+        let lane = |id: hex_project::TrackId| -> &'static str {
+            Box::leak(format!("arrangement-lane-{}", id.value()).into_boxed_str())
+        };
+        assert!(visual.debug_bounds(lane(t1)).is_none());
+        let top = visual.debug_bounds(lane(t0)).unwrap();
+        let bottom = visual.debug_bounds(lane(t2)).unwrap();
+        let drag_range = |visual: &mut VisualTestContext| {
+            let from = gpui::point(top.origin.x + top.size.width * 0.25, top.center().y);
+            let to = gpui::point(
+                bottom.origin.x + bottom.size.width * 0.75,
+                bottom.center().y,
+            );
+            visual.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
+            visual.simulate_mouse_move(to, MouseButton::Left, Modifiers::default());
+            visual.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
+            visual.run_until_parked();
+        };
+
+        for mute in [false, true] {
+            drag_range(&mut visual);
+            let range = editor.read_with(&visual, |v, _| v.normalized_time_selection().unwrap());
+            assert!(range.start() < 48_000 && range.end() > 48_000);
+            visual.simulate_keystrokes(if mute { "shift-b" } else { "cmd-shift-b" });
+            pump(&editor, &mut visual);
+
+            let visible_range = TimeRange::new(vec![t0, t2], range.start(), range.end()).unwrap();
+            let after = editor.read_with(&visual, |v, _| {
+                assert!(v.error.is_none(), "{:?}", v.error);
+                let p = &v.state.as_ref().unwrap().project;
+                assert_eq!(p.tracks().len(), 4);
+                let bounce_track = &p.tracks()[3];
+                assert!(v.arrangement_track_visible(bounce_track.id()));
+                let [clip] = bounce_track.clips() else {
+                    panic!("one bounced clip")
+                };
+                assert_eq!(
+                    (clip.start(), clip.duration()),
+                    (range.start(), range.duration())
+                );
+                let asset = p.asset(clip.asset()).unwrap();
+                let decoded = hex_media::decode_wav_file(
+                    asset.path(),
+                    hex_media::Limits::new(96_000, 10_000),
+                )
+                .unwrap();
+                let overlap_offset = (48_000 - range.start()) as usize + 64;
+                let frame = decoded.audio().frames()[overlap_offset];
+                let expected = 0.25_f32 * (0.4 + 0.8);
+                assert!(
+                    (frame[0] - expected).abs() < 0.002 && (frame[1] - expected).abs() < 0.002,
+                    "hidden track leaked into merged bounce: got {frame:?}, expected {expected}"
+                );
+                assert_eq!(
+                    p.time_range_has_active_clips(&visible_range).unwrap(),
+                    Some(!mute)
+                );
+                let hidden_clips = p.track(t1).unwrap().clips();
+                assert_eq!(hidden_clips.len(), 1);
+                assert_eq!(
+                    (
+                        hidden_clips[0].start(),
+                        hidden_clips[0].duration(),
+                        hidden_clips[0].active()
+                    ),
+                    (48_000, 48_000, true)
+                );
+                if !mute {
+                    assert_eq!(p.snapshot().tracks[..3], before);
+                }
+                p.snapshot().tracks
+            });
+            visual.simulate_keystrokes("cmd-z");
+            pump(&editor, &mut visual);
+            editor.read_with(&visual, |v, _| {
+                assert_eq!(v.state.as_ref().unwrap().project.snapshot().tracks, before);
+            });
+            if mute {
+                visual.simulate_keystrokes("cmd-shift-z");
+                pump(&editor, &mut visual);
+                editor.read_with(&visual, |v, _| {
+                    assert_eq!(v.state.as_ref().unwrap().project.snapshot().tracks, after);
+                });
+                visual.simulate_keystrokes("cmd-z");
+                pump(&editor, &mut visual);
+            }
+        }
+
+        // Plain `b` (per-track range bounce) also bounces only visible tracks.
+        drag_range(&mut visual);
+        visual.simulate_keystrokes("b");
+        pump(&editor, &mut visual);
+        editor.read_with(&visual, |v, _| {
+            assert!(v.error.is_none(), "{:?}", v.error);
+            let p = &v.state.as_ref().unwrap().project;
+            assert_eq!(p.tracks().len(), 5, "only two visible tracks bounce");
+            let hidden_clips = p.track(t1).unwrap().clips();
+            assert_eq!(hidden_clips.len(), 1);
+            assert!(hidden_clips[0].active());
+        });
+    }
+
+    #[gpui::test]
+    fn rendered_shift_b_under_section_filter_with_group_excludes_hidden_sibling(
+        cx: &mut TestAppContext,
+    ) {
+        use hex_project::{BeatTime, Command, TimeRange, TrackSelectionIds};
+        use hex_session::service::Request;
+
+        let (handle, editor, audio, _, files) = fixture_with_bounce_media(cx, true);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        let wav = files.root().join("samples/loop.wav");
+        visual.run_until_parked();
+
+        let (child_vis, midi_track) = editor.read_with(&visual, |v, _| {
+            let p = &v.state.as_ref().unwrap().project;
+            (p.tracks()[0].id(), p.tracks()[1].id())
+        });
+        editor.update(&mut visual, |v, _| {
+            assert!(v.enqueue(Request::Edit(Command::from(
+                hex_project::TrackCommand::RemoveTrack(midi_track)
+            ))));
+            assert!(v.enqueue(Request::Edit(Command::from(
+                hex_project::ClipCommand::DuplicateClip(audio)
+            ))));
+            assert!(v.enqueue(Request::Import(wav.clone())));
+            assert!(v.enqueue(Request::Import(wav.clone())));
+        });
+        pump(&editor, &mut visual);
+        let (child_hid, child_hid_clip, root_vis, root_vis_clip) =
+            editor.read_with(&visual, |v, _| {
+                let p = &v.state.as_ref().unwrap().project;
+                (
+                    p.tracks()[1].id(),
+                    p.tracks()[1].clips()[0].id(),
+                    p.tracks()[2].id(),
+                    p.tracks()[2].clips()[0].id(),
+                )
+            });
+        editor.update(&mut visual, |v, _| {
+            assert!(v.enqueue(Request::Edit(Command::from(
+                hex_project::ClipCommand::MoveClip {
+                    clip: child_hid_clip,
+                    track: child_hid,
+                    start: 48_000,
+                }
+            ))));
+            assert!(v.enqueue(Request::Edit(Command::from(
+                hex_project::ClipCommand::DuplicateClip(root_vis_clip)
+            ))));
+            assert!(v.enqueue(Request::Edit(Command::from(
+                hex_project::TrackCommand::Gain {
+                    track: root_vis,
+                    gain: 0.4,
+                }
+            ))));
+            assert!(v.enqueue(Request::Edit(Command::from(
+                hex_project::TrackCommand::GroupTracks {
+                    tracks: TrackSelectionIds::new(&[child_vis, child_hid]).unwrap(),
+                    name: "bus".into(),
+                }
+            ))));
+        });
+        pump(&editor, &mut visual);
+        let bus = editor.read_with(&visual, |v, _| {
+            let p = &v.state.as_ref().unwrap().project;
+            assert!(p.tracks()[0].is_group());
+            p.tracks()[0].id()
+        });
+        editor.update(&mut visual, |v, _| {
+            assert!(v.enqueue(Request::Edit(Command::from(
+                hex_project::TrackCommand::Gain {
+                    track: bus,
+                    gain: 0.5,
+                }
+            ))));
+            assert!(v.enqueue(Request::Edit(Command::from(
+                hex_project::SectionCommand::AddArrangementSection {
+                    name: "intro".into(),
+                    color: hex_project::ElementColor::default(),
+                    start: BeatTime::ZERO,
+                    end: BeatTime::from_raw(2 << 32),
+                }
+            ))));
+        });
+        pump(&editor, &mut visual);
+
+        editor.update(&mut visual, |v, cx| {
+            let section = v
+                .state
+                .as_ref()
+                .unwrap()
+                .project
+                .arrangement_sections()
+                .last()
+                .unwrap()
+                .id();
+            v.timeline_nav.sections.selected = Some(section);
+            v.toggle_arrangement_focus();
+            v.viewport = Some(crate::editor::viewport::Viewport {
+                start: 0,
+                length: 96_000,
+            });
+            v.timeline_nav.snap_grid = crate::editor::musical_time::SnapGrid::Off;
+            cx.notify();
+            assert!(v.arrangement_track_visible(bus));
+            assert!(v.arrangement_track_visible(child_vis));
+            assert!(!v.arrangement_track_visible(child_hid));
+            assert!(v.arrangement_track_visible(root_vis));
+        });
+        visual.run_until_parked();
+
+        let lane = |id: hex_project::TrackId| -> &'static str {
+            Box::leak(format!("arrangement-lane-{}", id.value()).into_boxed_str())
+        };
+        let top = visual.debug_bounds(lane(bus)).unwrap();
+        let bottom = visual.debug_bounds(lane(root_vis)).unwrap();
+        let from = gpui::point(top.origin.x + top.size.width * 0.25, top.center().y);
+        let to = gpui::point(
+            bottom.origin.x + bottom.size.width * 0.75,
+            bottom.center().y,
+        );
+        visual.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_move(to, MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
+        visual.run_until_parked();
+
+        let range = editor.read_with(&visual, |v, _| v.normalized_time_selection().unwrap());
+        assert!(range.start() < 48_000 && range.end() > 48_000);
+        visual.simulate_keystrokes("shift-b");
+        pump(&editor, &mut visual);
+
+        editor.read_with(&visual, |v, _| {
+            assert!(v.error.is_none(), "{:?}", v.error);
+            let p = &v.state.as_ref().unwrap().project;
+            let bounce_track = p.tracks().last().unwrap();
+            let [clip] = bounce_track.clips() else {
+                panic!("one bounced clip")
+            };
+            let asset = p.asset(clip.asset()).unwrap();
+            let decoded =
+                hex_media::decode_wav_file(asset.path(), hex_media::Limits::new(96_000, 10_000))
+                    .unwrap();
+            let overlap_offset = (48_000 - range.start()) as usize + 64;
+            let frame = decoded.audio().frames()[overlap_offset];
+            // bus(0.5) * child_vis(0.25) + root_vis(0.4 * 0.25) = 0.225
+            let expected = 0.5_f32 * 0.25 + 0.4 * 0.25;
+            assert!(
+                (frame[0] - expected).abs() < 0.002 && (frame[1] - expected).abs() < 0.002,
+                "hidden group sibling leaked or bus gain lost: got {frame:?}, expected {expected}"
+            );
+            let visible_sources =
+                TimeRange::new(vec![child_vis, root_vis], range.start(), range.end()).unwrap();
+            assert_eq!(
+                p.time_range_has_active_clips(&visible_sources).unwrap(),
+                Some(false)
+            );
+            let hidden_clips = p.track(child_hid).unwrap().clips();
+            assert_eq!(hidden_clips.len(), 1);
+            assert!(hidden_clips[0].active());
         });
     }
 }

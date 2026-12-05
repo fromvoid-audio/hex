@@ -1545,3 +1545,166 @@ fn shared_source_multi_track_bounce_clears_receiver_when_peer_only_has_deactivat
     assert!(editor.undo());
     assert_eq!(editor.project().snapshot().tracks, before.tracks);
 }
+
+#[test]
+fn non_contiguous_merged_and_per_track_range_bounces_exclude_unlisted_tracks() {
+    let mut editor = crate::Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+    let mut ids = Vec::new();
+    for name in ["child_a", "child_b", "hidden", "visible"] {
+        let Created::Track(track) = editor
+            .execute(Command::from(crate::TrackCommand::AddTrack {
+                name: name.into(),
+            }))
+            .unwrap()
+        else {
+            panic!("track")
+        };
+        editor
+            .execute(Command::from(crate::ClipCommand::ImportPreparedAudioClip {
+                track,
+                start: 0,
+                path: format!("{name}.wav").into(),
+                source_sample_rate: 48_000,
+                source_frames: 48_000,
+                playback_frames: 48_000,
+                conversion_version: crate::IDENTITY_CONVERSION,
+            }))
+            .unwrap();
+        ids.push(track);
+    }
+    let [child_a, child_b, hidden, visible] = [ids[0], ids[1], ids[2], ids[3]];
+    let Created::Track(bus) = editor
+        .execute(Command::from(crate::TrackCommand::GroupTracks {
+            tracks: crate::TrackSelectionIds::new(&[child_a, child_b]).unwrap(),
+            name: "bus".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("group")
+    };
+    let freeze_asset = editor.project().track(visible).unwrap().clips()[0].asset();
+    for frozen_track in [child_b, hidden] {
+        editor
+            .execute(Command::from(crate::TrackCommand::FreezeTrackWithAsset {
+                track: frozen_track,
+                asset: freeze_asset,
+                start: 0,
+                duration: 48_000,
+            }))
+            .unwrap();
+    }
+
+    let range_no_bus = TimeRange::new(vec![child_a, visible], 12_000, 36_000).unwrap();
+    assert_eq!(
+        editor
+            .project()
+            .merged_bounce_range(&range_no_bus)
+            .unwrap()
+            .tracks(),
+        &[child_a, visible]
+    );
+    let range_with_bus = TimeRange::new(vec![bus, visible], 12_000, 36_000).unwrap();
+    assert_eq!(
+        editor
+            .project()
+            .merged_bounce_range(&range_with_bus)
+            .unwrap()
+            .tracks(),
+        &[bus, child_a, child_b, visible]
+    );
+    let filtered_group = TimeRange::new(vec![bus, child_a, visible], 12_000, 36_000).unwrap();
+    assert_eq!(
+        editor
+            .project()
+            .merged_bounce_tracks(&filtered_group, false)
+            .unwrap()
+            .tracks(),
+        &[bus, child_a, visible]
+    );
+
+    // Expanding the group hits frozen `child_b`, while the filtered exact set
+    // excludes both frozen `child_b` and frozen `hidden`.
+    assert_eq!(
+        editor.project().validate_bounce_adoption(
+            &BounceTarget::MergedRange {
+                range: filtered_group.clone(),
+                expand_groups: true,
+            },
+            false,
+            BounceAdoption::NewTracksMutingSources,
+        ),
+        Err(Invalid(
+            "unfreeze selected tracks before bouncing and muting their clips"
+        ))
+    );
+    let target = BounceTarget::MergedRange {
+        range: filtered_group.clone(),
+        expand_groups: false,
+    };
+    editor
+        .project()
+        .validate_bounce_adoption(&target, false, BounceAdoption::NewTracksMutingSources)
+        .unwrap();
+    let plan = editor
+        .project()
+        .plan_arrangement_bounce(&target, false)
+        .unwrap();
+    assert_eq!(plan.len(), 1);
+    assert_eq!(plan[0].track, visible);
+
+    // Per-track range bounce also accepts non-contiguous canonical subsets.
+    let per_track_plan = editor
+        .project()
+        .plan_arrangement_bounce(&BounceTarget::Range(range_no_bus.clone()), false)
+        .unwrap();
+    assert_eq!(
+        per_track_plan
+            .iter()
+            .map(|item| item.track)
+            .collect::<Vec<_>>(),
+        [child_a, visible]
+    );
+
+    // Out-of-order subsets are rejected cleanly.
+    let reversed = TimeRange::new(vec![visible, child_a], 12_000, 36_000).unwrap();
+    assert_eq!(
+        editor
+            .project()
+            .plan_arrangement_bounce(
+                &BounceTarget::MergedRange {
+                    range: reversed,
+                    expand_groups: false,
+                },
+                false,
+            )
+            .err(),
+        Some(Invalid("time selection track order changed"))
+    );
+
+    let before = editor.project().snapshot();
+    editor
+        .execute(Command::from(crate::ClipCommand::CommitArrangementBounce {
+            target,
+            in_place: false,
+            adoption: BounceAdoption::NewTracksMutingSources,
+            files: vec![BounceFile {
+                source: plan[0].source,
+                track: plan[0].track,
+                start: plan[0].start,
+                frames: plan[0].end - plan[0].start,
+                path: "filtered-merge.wav".into(),
+            }],
+        }))
+        .unwrap();
+    assert_eq!(
+        editor.project().time_range_has_active_clips(&range_no_bus),
+        Ok(Some(false))
+    );
+    for untouched in [child_b, hidden] {
+        let clips = editor.project().track(untouched).unwrap().clips();
+        assert_eq!(clips.len(), 1);
+        assert!(clips[0].active());
+    }
+    assert!(editor.undo());
+    assert_eq!(editor.project().snapshot().tracks, before.tracks);
+}
