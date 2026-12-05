@@ -206,6 +206,7 @@ pub fn available<'a>(
 }
 
 pub mod buses;
+pub mod clap;
 pub mod programs;
 pub mod vstpreset;
 

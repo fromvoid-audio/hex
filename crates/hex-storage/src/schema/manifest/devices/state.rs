@@ -81,6 +81,8 @@ impl DeviceStateDe<'_> {
             .map_err(|_| StorageError::Invalid("invalid device provider id"))?;
         let max_bytes = if type_id == hex_plugin_state::TYPE_ID {
             MAX_STORED_VST3_DEVICE_STATE_BYTES
+        } else if type_id == hex_plugin_state::clap::TYPE_ID {
+            hex_lattice_contract::MAX_STORED_CLAP_DEVICE_STATE_BYTES
         } else {
             hex_lattice_contract::MAX_NATIVE_DEVICE_STATE_BYTES
         };

@@ -2,10 +2,10 @@
 use super::audio::{AliasesSer, SessionSer};
 use super::capabilities::{
     capabilities_for, contains_auto_first_section, contains_automation_curves_and_freeze,
-    contains_device_output_routes, contains_fade_endpoint_floors, contains_linked_scene_placements,
-    contains_midi_expression, contains_midi_processor, contains_session_follow_action,
-    contains_track_focal_ranges, contains_track_io_routing, contains_track_mark_types,
-    validate_declared_capabilities,
+    contains_clap_device_state, contains_device_output_routes, contains_fade_endpoint_floors,
+    contains_linked_scene_placements, contains_midi_expression, contains_midi_processor,
+    contains_session_follow_action, contains_track_focal_ranges, contains_track_io_routing,
+    contains_track_mark_types, validate_declared_capabilities,
 };
 use super::devices::{
     AssetDe, AssetSer, AudioFeedDto, DeviceDe, DeviceOutputRouteDto, DeviceSer, FrozenTrackDto,
@@ -20,9 +20,10 @@ use super::dto::{
 use super::{SliceSeq, invalid};
 use crate::{
     AUTO_FIRST_SECTION_SCHEMA_VERSION, AUTOMATION_CURVES_AND_FREEZE_SCHEMA_VERSION,
-    CAPABILITY_MANIFEST_SCHEMA_VERSION, DEVICE_OUTPUT_ROUTES_SCHEMA_VERSION,
-    FADE_ENDPOINT_FLOORS_SCHEMA_VERSION, LINKED_SCENE_PLACEMENTS_SCHEMA_VERSION,
-    MAX_PROJECT_DOCUMENT_BYTES, MIDI_EXPRESSION_SCHEMA_VERSION, MIDI_PROCESSOR_SCHEMA_VERSION,
+    CAPABILITY_MANIFEST_SCHEMA_VERSION, CLAP_DEVICE_STATE_SCHEMA_VERSION,
+    DEVICE_OUTPUT_ROUTES_SCHEMA_VERSION, FADE_ENDPOINT_FLOORS_SCHEMA_VERSION,
+    LINKED_SCENE_PLACEMENTS_SCHEMA_VERSION, MAX_PROJECT_DOCUMENT_BYTES,
+    MIDI_EXPRESSION_SCHEMA_VERSION, MIDI_PROCESSOR_SCHEMA_VERSION,
     NOTE_SNAPSHOTS_MODULATOR_SCHEMA_VERSION, Project, SESSION_FOLLOW_ACTION_SCHEMA_VERSION,
     StorageError, TRACK_FOCAL_RANGES_SCHEMA_VERSION, TRACK_IO_ROUTING_SCHEMA_VERSION,
     TRACK_MARK_TYPES_SCHEMA_VERSION,
@@ -184,7 +185,9 @@ pub(crate) fn encode(project: &Project) -> Result<Vec<u8>, StorageError> {
             entries
         },
     };
-    let version = if crate::schema::device_modulation::contains_note_snapshots(project) {
+    let version = if contains_clap_device_state(project) {
+        CLAP_DEVICE_STATE_SCHEMA_VERSION
+    } else if crate::schema::device_modulation::contains_note_snapshots(project) {
         NOTE_SNAPSHOTS_MODULATOR_SCHEMA_VERSION
     } else if contains_track_mark_types(project) {
         TRACK_MARK_TYPES_SCHEMA_VERSION
@@ -246,6 +249,7 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<Project, StorageError> {
                 | FADE_ENDPOINT_FLOORS_SCHEMA_VERSION
                 | TRACK_MARK_TYPES_SCHEMA_VERSION
                 | NOTE_SNAPSHOTS_MODULATOR_SCHEMA_VERSION
+                | CLAP_DEVICE_STATE_SCHEMA_VERSION
         )
     {
         return Err(StorageError::Invalid(
@@ -389,6 +393,16 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<Project, StorageError> {
     {
         return Err(StorageError::Invalid(
             "schemas before 138 cannot carry note_snapshots_modulator",
+        ));
+    }
+    if document.version < CLAP_DEVICE_STATE_SCHEMA_VERSION
+        && document
+            .capabilities
+            .iter()
+            .any(|cap| cap == "clap_device_state")
+    {
+        return Err(StorageError::Invalid(
+            "schemas before 139 cannot carry clap_device_state",
         ));
     }
 
@@ -614,6 +628,11 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<Project, StorageError> {
     {
         return Err(StorageError::Invalid(
             "schemas before 138 cannot carry note_snapshots_modulator",
+        ));
+    }
+    if document.version < CLAP_DEVICE_STATE_SCHEMA_VERSION && contains_clap_device_state(&project) {
+        return Err(StorageError::Invalid(
+            "schemas before 139 cannot carry clap_device_state",
         ));
     }
     let mut actual = capabilities_for(&project);

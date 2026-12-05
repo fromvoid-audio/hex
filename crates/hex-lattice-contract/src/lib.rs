@@ -54,7 +54,10 @@ pub const MAX_NATIVE_DEVICE_STATE_BYTES: usize = 4_096;
 pub const MAX_VST3_DEVICE_STATE_BYTES: usize = 512 * 1024;
 /// Maximum complete VST3 envelope retained by the current project model.
 pub const MAX_STORED_VST3_DEVICE_STATE_BYTES: usize = 16 * 1024 * 1024;
+/// Maximum complete CLAP envelope retained by the current project model.
+pub const MAX_STORED_CLAP_DEVICE_STATE_BYTES: usize = MAX_STORED_VST3_DEVICE_STATE_BYTES;
 pub const VST3_DEVICE_TYPE_ID: DeviceTypeId = DeviceTypeId::from_static("hex.vst3");
+pub const CLAP_DEVICE_TYPE_ID: DeviceTypeId = DeviceTypeId::from_static("hex.clap");
 pub const MAX_DEVICE_TYPE_ID_BYTES: usize = 128;
 /// Device-owned IDs exclude zero and the two host gain identifiers.
 /// Devices deriving IDs from stable object identities must use checked
@@ -380,6 +383,8 @@ impl NativeDeviceState {
         }
         let max_bytes = if type_id == VST3_DEVICE_TYPE_ID {
             MAX_STORED_VST3_DEVICE_STATE_BYTES
+        } else if type_id == CLAP_DEVICE_TYPE_ID {
+            MAX_STORED_CLAP_DEVICE_STATE_BYTES
         } else {
             MAX_NATIVE_DEVICE_STATE_BYTES
         };

@@ -93,7 +93,12 @@ pub const RETAINED_RECEIVER_SCHEMA_VERSION: u32 = 68;
 /// Schema69 stores the Compressor's authored stereo sidechain source.
 pub const SIDECHAIN_SCHEMA_VERSION: u32 = 69;
 /// Newest schema this build opens; anything above it is refused as newer.
-pub const NEWEST_SCHEMA_VERSION: u32 = NOTE_SNAPSHOTS_MODULATOR_SCHEMA_VERSION;
+pub const NEWEST_SCHEMA_VERSION: u32 = CLAP_DEVICE_STATE_SCHEMA_VERSION;
+/// Schema139 persists bounded opaque CLAP device state envelopes (`hex.clap`,
+/// `clap_device_state` capability) on top of the unified capability manifest
+/// layout. Older schema138 readers refuse schema139 cleanly, and projects
+/// without CLAP device states keep their oldest compatible schema.
+pub const CLAP_DEVICE_STATE_SCHEMA_VERSION: u32 = 139;
 /// Schema138 persists note-triggered parameter snapshot modulators
 /// (`note_snapshots_modulator` capability) on top of the unified capability
 /// manifest layout. Older schema137 readers refuse schema138 cleanly, and
@@ -988,6 +993,7 @@ fn decode_impl_within(
             | FADE_ENDPOINT_FLOORS_SCHEMA_VERSION
             | TRACK_MARK_TYPES_SCHEMA_VERSION
             | NOTE_SNAPSHOTS_MODULATOR_SCHEMA_VERSION
+            | CLAP_DEVICE_STATE_SCHEMA_VERSION
     ) && !inside_envelope
     {
         return schema::manifest::decode(bytes);

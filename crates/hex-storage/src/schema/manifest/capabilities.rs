@@ -121,8 +121,17 @@ pub(crate) fn contains_fade_endpoint_floors(project: &Project) -> bool {
 /// rather than stacking historical post-112 `RawValue` wrappers.
 /// Projects with zero post-112 features retain their oldest compatible format;
 /// historical schemas `1..=125` remain readable via explicit versioned decoders.
+/// True when any device in `project` carries a `hex.clap` opaque state envelope,
+/// requiring schema 139 (`clap_device_state`).
+pub(crate) fn contains_clap_device_state(project: &Project) -> bool {
+    project
+        .devices()
+        .any(|device| device.state().type_id() == hex_lattice_contract::CLAP_DEVICE_TYPE_ID)
+}
+
 pub(crate) fn requires_manifest_schema(project: &Project) -> bool {
-    crate::schema::device_modulation::contains_note_snapshots(project)
+    contains_clap_device_state(project)
+        || crate::schema::device_modulation::contains_note_snapshots(project)
         || contains_track_mark_types(project)
         || contains_fade_endpoint_floors(project)
         || contains_track_focal_ranges(project)
