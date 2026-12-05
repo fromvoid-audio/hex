@@ -128,6 +128,7 @@ impl FileToken {
                 | crate::TRACK_FOCAL_RANGES_SCHEMA_VERSION
                 | crate::FADE_ENDPOINT_FLOORS_SCHEMA_VERSION
                 | crate::TRACK_MARK_TYPES_SCHEMA_VERSION
+                | crate::NOTE_SNAPSHOTS_MODULATOR_SCHEMA_VERSION
         ) {
             let Some(existing) = self.0.capabilities.as_deref() else {
                 return true;

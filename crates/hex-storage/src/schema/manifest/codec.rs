@@ -23,8 +23,9 @@ use crate::{
     CAPABILITY_MANIFEST_SCHEMA_VERSION, DEVICE_OUTPUT_ROUTES_SCHEMA_VERSION,
     FADE_ENDPOINT_FLOORS_SCHEMA_VERSION, LINKED_SCENE_PLACEMENTS_SCHEMA_VERSION,
     MAX_PROJECT_DOCUMENT_BYTES, MIDI_EXPRESSION_SCHEMA_VERSION, MIDI_PROCESSOR_SCHEMA_VERSION,
-    Project, SESSION_FOLLOW_ACTION_SCHEMA_VERSION, StorageError, TRACK_FOCAL_RANGES_SCHEMA_VERSION,
-    TRACK_IO_ROUTING_SCHEMA_VERSION, TRACK_MARK_TYPES_SCHEMA_VERSION,
+    NOTE_SNAPSHOTS_MODULATOR_SCHEMA_VERSION, Project, SESSION_FOLLOW_ACTION_SCHEMA_VERSION,
+    StorageError, TRACK_FOCAL_RANGES_SCHEMA_VERSION, TRACK_IO_ROUTING_SCHEMA_VERSION,
+    TRACK_MARK_TYPES_SCHEMA_VERSION,
 };
 use hex_project::{MeterPoint, Snapshot, TempoPoint};
 use std::collections::{BTreeMap, BTreeSet};
@@ -183,7 +184,9 @@ pub(crate) fn encode(project: &Project) -> Result<Vec<u8>, StorageError> {
             entries
         },
     };
-    let version = if contains_track_mark_types(project) {
+    let version = if crate::schema::device_modulation::contains_note_snapshots(project) {
+        NOTE_SNAPSHOTS_MODULATOR_SCHEMA_VERSION
+    } else if contains_track_mark_types(project) {
         TRACK_MARK_TYPES_SCHEMA_VERSION
     } else if contains_fade_endpoint_floors(project) {
         FADE_ENDPOINT_FLOORS_SCHEMA_VERSION
@@ -242,6 +245,7 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<Project, StorageError> {
                 | TRACK_FOCAL_RANGES_SCHEMA_VERSION
                 | FADE_ENDPOINT_FLOORS_SCHEMA_VERSION
                 | TRACK_MARK_TYPES_SCHEMA_VERSION
+                | NOTE_SNAPSHOTS_MODULATOR_SCHEMA_VERSION
         )
     {
         return Err(StorageError::Invalid(
@@ -374,6 +378,17 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<Project, StorageError> {
     {
         return Err(StorageError::Invalid(
             "schemas before 137 cannot carry track_mark_types",
+        ));
+    }
+
+    if document.version < NOTE_SNAPSHOTS_MODULATOR_SCHEMA_VERSION
+        && document
+            .capabilities
+            .iter()
+            .any(|cap| cap == "note_snapshots_modulator")
+    {
+        return Err(StorageError::Invalid(
+            "schemas before 138 cannot carry note_snapshots_modulator",
         ));
     }
 
@@ -592,6 +607,13 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<Project, StorageError> {
     {
         return Err(StorageError::Invalid(
             "schemas before 136 cannot carry fade_endpoint_floors",
+        ));
+    }
+    if document.version < NOTE_SNAPSHOTS_MODULATOR_SCHEMA_VERSION
+        && crate::schema::device_modulation::contains_note_snapshots(&project)
+    {
+        return Err(StorageError::Invalid(
+            "schemas before 138 cannot carry note_snapshots_modulator",
         ));
     }
     let mut actual = capabilities_for(&project);

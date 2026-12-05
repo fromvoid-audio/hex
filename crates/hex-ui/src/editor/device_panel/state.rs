@@ -59,6 +59,8 @@ pub(in crate::editor) struct DevicePanelState {
     pub(in crate::editor) package_snapshots:
         HashMap<DeviceId, hex_lattice_contract::package_ui::PackagePresentationSnapshot>,
     pub(in crate::editor) mapping_source: Option<(DeviceId, modulators::MappingOutput)>,
+    pub(in crate::editor) note_snapshot_mapping:
+        Option<(DeviceId, hex_project::ModulationSourceId)>,
     pub(super) modulation_target_drag: modulators::TargetDragState,
     pub(super) host_gain_mapping_availability: Option<modulators::HostGainMappingAvailability>,
     pub(super) modulator_slot_focus:

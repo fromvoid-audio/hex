@@ -122,7 +122,8 @@ pub(crate) fn contains_fade_endpoint_floors(project: &Project) -> bool {
 /// Projects with zero post-112 features retain their oldest compatible format;
 /// historical schemas `1..=125` remain readable via explicit versioned decoders.
 pub(crate) fn requires_manifest_schema(project: &Project) -> bool {
-    contains_track_mark_types(project)
+    crate::schema::device_modulation::contains_note_snapshots(project)
+        || contains_track_mark_types(project)
         || contains_fade_endpoint_floors(project)
         || contains_track_focal_ranges(project)
         || contains_auto_first_section(project)

@@ -1675,7 +1675,8 @@ impl WorkerAudioSink for Sink {
                     hex_audio::prepared::PublishErrorKind::NativeSourceUnavailable => {
                         hex_session::service::ResidentPublicationFailure::NativeSourceUnavailable
                     }
-                    hex_audio::prepared::PublishErrorKind::Other => {
+                    hex_audio::prepared::PublishErrorKind::Other
+                    | hex_audio::prepared::PublishErrorKind::GraphPreparationBusy => {
                         hex_session::service::ResidentPublicationFailure::Other
                     }
                 };

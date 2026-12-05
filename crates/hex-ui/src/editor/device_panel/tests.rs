@@ -753,9 +753,15 @@ fn exercise_sampler_modulation_mapper(cx: &mut TestAppContext, host_output: bool
     );
     assert!(editor.read_with(cx, |view, _| {
         let items = &view.context_menu.as_ref().unwrap().items;
-        ["note counter", "ramp", "ahd on release", "adsr"]
-            .into_iter()
-            .all(|label| items.iter().any(|item| item.label == label))
+        [
+            "note counter",
+            "note snapshots",
+            "ramp",
+            "ahd on release",
+            "adsr",
+        ]
+        .into_iter()
+        .all(|label| items.iter().any(|item| item.label == label))
     }));
     visual.simulate_keystrokes("escape");
     visual.run_until_parked();
@@ -944,9 +950,15 @@ fn exercise_vector_modulation_mapper(cx: &mut TestAppContext, kind: Option<&str>
     let index = editor.read_with(cx, |view, _| {
         let items = &view.context_menu.as_ref().unwrap().items;
         assert!(
-            ["note counter", "ramp", "ahd on release", "adsr"]
-                .into_iter()
-                .all(|label| items.iter().any(|item| item.label == label))
+            [
+                "note counter",
+                "note snapshots",
+                "ramp",
+                "ahd on release",
+                "adsr"
+            ]
+            .into_iter()
+            .all(|label| items.iter().any(|item| item.label == label))
         );
         assert!(!items.iter().any(|item| item.label == "note pressure"));
         items.iter().position(|item| item.label == kind).unwrap()
@@ -1087,6 +1099,7 @@ fn exercise_fm4_modulation_mapper(cx: &mut TestAppContext, fixture: Fm4MappingFi
             "buttons",
             "mix",
             "note counter",
+            "note snapshots",
             "ramp",
             "ahd on release",
             "adsr",

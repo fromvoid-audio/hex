@@ -194,8 +194,11 @@ pub(super) fn source_row(
             Edit::ToggleSource(source_id),
         ))
         .children(
-            (!matches!(kind, SourceKind::MacroFour | SourceKind::Buttons))
-                .then(|| ctx.map_control(cx, source_key("map"), MappingOutput::main(source_id))),
+            (!matches!(
+                kind,
+                SourceKind::MacroFour | SourceKind::Buttons | SourceKind::NoteSnapshots
+            ))
+            .then(|| ctx.map_control(cx, source_key("map"), MappingOutput::main(source_id))),
         )
         .children(
             (!matches!(kind, SourceKind::NotePressure)
@@ -217,6 +220,7 @@ pub(super) fn source_row(
         ));
 
     row = append_button_and_counter_controls(ctx, cx, row, source, kind, &source_key);
+    row = append_note_snapshots_controls(ctx, view, cx, row, source, kind, &source_key);
     row = append_envelope_and_step_controls(ctx, cx, row, source, kind, &source_key);
     if matches!(kind, SourceKind::NotePressure) {
         row = row.child(theme::text("one carrier"));
@@ -313,6 +317,91 @@ fn append_button_and_counter_controls(
                 "unipolar"
             }),
             Edit::NoteCounter(source_id, CounterEdit::TogglePolarity),
+        ));
+    }
+    row
+}
+
+fn append_note_snapshots_controls(
+    ctx: &PanelRowCtx<'_>,
+    view: &EditorView,
+    cx: &mut Context<EditorView>,
+    mut row: gpui::Div,
+    source: &hex_project::Modulator,
+    kind: SourceKind,
+    source_key: &impl Fn(&str) -> String,
+) -> gpui::Div {
+    let SourceKind::NoteSnapshots = kind else {
+        return row;
+    };
+    let Ok(settings) = note_snapshots::Settings::decode(&source.state) else {
+        return row;
+    };
+    let source_id = source.id;
+    let device_id = ctx.device_id;
+    let generation = ctx.generation;
+    let mapping_active = view.device_panel.note_snapshot_mapping == Some((device_id, source_id));
+    row = row.child(
+        action(
+            source_key("map-notes"),
+            theme::text(if mapping_active {
+                "done mapping"
+            } else {
+                "map notes"
+            }),
+        )
+        .on_click(cx.listener(move |view, _, _, cx| {
+            cx.stop_propagation();
+            if view.project_generation != generation {
+                return;
+            }
+            if mapping_active {
+                view.device_panel.note_snapshot_mapping = None;
+            } else {
+                view.device_panel.mapping_source = None;
+                view.device_panel.note_snapshot_mapping = Some((device_id, source_id));
+            }
+            cx.notify();
+        })),
+    );
+    if mapping_active {
+        let status = match note_snapshot_capture::held_note_pitch(view) {
+            Some(pitch) => format!("holding {}", note_snapshot_capture::note_name(pitch)),
+            None => "hold key + move param".to_owned(),
+        };
+        row = row.child(theme::text(status));
+    }
+    let glide_label = if settings.glide_micros == 0 {
+        "glide 0 ms".to_owned()
+    } else {
+        format!("glide {} ms", settings.glide_micros / 1000)
+    };
+    row = row.child(
+        div()
+            .flex()
+            .items_center()
+            .gap(px(2.0))
+            .child(theme::text(glide_label))
+            .child(ctx.button(
+                cx,
+                source_key("glide-less"),
+                theme::text("−"),
+                Edit::NoteSnapshots(source_id, NoteSnapshotsEdit::Glide { longer: false }),
+            ))
+            .child(ctx.button(
+                cx,
+                source_key("glide-more"),
+                theme::text("+"),
+                Edit::NoteSnapshots(source_id, NoteSnapshotsEdit::Glide { longer: true }),
+            )),
+    );
+    for snapshot in &settings.snapshots {
+        let name = note_snapshot_capture::note_name(snapshot.pitch);
+        row = row.child(ctx.button(
+            cx,
+            source_key(&format!("note-{}-remove", snapshot.pitch)),
+            theme::text(format!("{name} ×")),
+            Edit::NoteSnapshots(source_id, NoteSnapshotsEdit::RemoveNote(snapshot.pitch)),
         ));
     }
     row

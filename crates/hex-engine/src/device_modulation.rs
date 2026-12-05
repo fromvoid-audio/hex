@@ -1,7 +1,7 @@
 //! Translate a saved device bank into a bounded device-local render declaration.
 //! Control preparation resolves stable IDs and validates real factory bindings.
 //! Prepared declarations borrow no project data and never enter project history.
-use hex_devices::modulation::{macro_four, note_pressure};
+use hex_devices::modulation::{note_pressure, note_snapshots};
 use hex_lattice::{
     ForeignModulationTarget, ForeignTargetModulationRoute, HostGainModulationRoute,
     MAX_FOREIGN_MODULATION_TARGETS, MAX_MODULATION_SOURCES, ModulationRoute, ModulationTarget,
@@ -856,7 +856,7 @@ impl EffectModulation {
         banks: usize,
     ) -> Option<(usize, usize)> {
         let outputs = sources
-            .checked_mul(macro_four::VALUE_PARAMETERS.len())?
+            .checked_mul(note_snapshots::OUTPUT_COUNT)?
             .min(banks.checked_mul(MAX_MODULATION_SOURCES)?);
         Self::quote_routes(outputs, routes, banks, routes)
     }

@@ -1085,3 +1085,146 @@ fn saved_buttons_route_two_latches_independently_after_live_handoff() {
         assert_eq!(output, [[0.125, 0.25]; 8]);
     }
 }
+
+#[test]
+fn fm4_note_snapshots_recall_relative_offsets_latch_and_glide_without_altering_base() {
+    use hex_devices::fm4::device::{FM4_DEFINITION, FM4_TYPE_ID, parameter as fm4};
+    use hex_devices::modulation::note_snapshots;
+    use hex_lattice::{NativeInstrumentEvent, NativeParameterAutomation};
+    use hex_lattice_contract::ParameterValue;
+    use hex_project::{Project, TrackDeviceSlot};
+
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+    let base = FM4_DEFINITION
+        .patch_parameter(
+            &FM4_DEFINITION.default_state().unwrap(),
+            fm4::carrier(1),
+            ParameterValue::Float(0.5),
+        )
+        .unwrap();
+    let Created::Track(track) = editor
+        .execute(Command::InsertTrackWithDevice {
+            name: "fm4".into(),
+            before_track: None,
+            slot: TrackDeviceSlot::Instrument,
+            state: base.clone(),
+        })
+        .unwrap()
+    else {
+        panic!("fm4 track");
+    };
+    let device = editor
+        .project()
+        .track(track)
+        .unwrap()
+        .instrument()
+        .unwrap()
+        .id();
+    let mut settings = note_snapshots::Settings {
+        glide_micros: 0,
+        snapshots: Vec::new(),
+    };
+    // C3 (+0.25 -> 0.75), E3 (-0.25 -> 0.25) relative to base 0.50.
+    settings.set_offset(60, 0, 0.25).unwrap();
+    settings.set_offset(64, 0, -0.25).unwrap();
+
+    let next = editor.project().next_identity();
+    let source = ModulationSourceId::new(next).unwrap();
+    let modulation = DeviceModulation::new(
+        vec![Modulator {
+            id: source,
+            color: Default::default(),
+            enabled: true,
+            state: settings.encode().unwrap(),
+        }],
+        vec![DeviceModulationRoute {
+            id: ModulationRouteId::new(next + 1).unwrap(),
+            source,
+            output: ModulationOutputId::MAIN,
+            destination: ModulationDestination::Device {
+                device_type: FM4_TYPE_ID,
+                target: DeviceAutomationTarget::Parameter(fm4::carrier(1)),
+                vst3_class: None,
+            },
+            amount: ModulationAmount::new(1.0).unwrap(),
+            range: ModulationRange::default(),
+            enabled: true,
+        }],
+    )
+    .unwrap();
+    editor
+        .execute(Command::ReplaceDeviceModulation { device, modulation })
+        .unwrap();
+    let project = editor.project();
+    let instrument = project.device(device).unwrap();
+    assert_eq!(instrument.state(), &base);
+
+    let plan = super::EffectModulation::plan_instrument(instrument, project, &[])
+        .unwrap()
+        .expect("note snapshots plan");
+    let registry = hex_devices::native_instrument_registry().unwrap();
+    let context = hex_lattice::DevicePreparationContext {
+        sample_rate: 48_000,
+        tuning: &hex_lattice::TuningTable::default(),
+        resources: &hex_lattice::EMPTY_DEVICE_RESOURCES,
+    };
+    let prepared_factory = registry
+        .prepare_instrument(instrument.state(), &context)
+        .unwrap();
+    let factory = prepared_factory
+        .prepare_mutable_runtime()
+        .unwrap()
+        .expect("fm4 mutable runtime");
+    let prepared = plan
+        .prepare_instrument(instrument.state(), &FM4_DEFINITION, factory.as_ref())
+        .unwrap();
+    let mut runtime = prepared.prepare().unwrap();
+    let events = [
+        NativeInstrumentEvent::NoteOn {
+            frame_offset: 1,
+            occurrence_id: 1,
+            pitch: 60,
+            velocity: 100,
+        },
+        NativeInstrumentEvent::NoteOff {
+            frame_offset: 2,
+            occurrence_id: 1,
+        },
+        NativeInstrumentEvent::NoteOn {
+            frame_offset: 3,
+            occurrence_id: 2,
+            pitch: 62, // unmapped: stays latched at C3 (0.75)
+            velocity: 100,
+        },
+        NativeInstrumentEvent::NoteOn {
+            frame_offset: 4,
+            occurrence_id: 3,
+            pitch: 64, // E3 -> 0.25 (relative to base 0.50, not accumulating on 0.75)
+            velocity: 100,
+        },
+    ];
+    let mut observed = [0.0f32; 6];
+    runtime.begin();
+    runtime
+        .render_instrument_chunk(6, None, None, &events, |block| {
+            for (offset, slot) in observed.iter_mut().enumerate() {
+                let Some(ParameterValue::Float(value)) = block.value_at(fm4::carrier(1), offset)
+                else {
+                    panic!("expected float parameter value");
+                };
+                *slot = value;
+            }
+            Ok(())
+        })
+        .unwrap();
+    runtime.commit().unwrap();
+    // fm4::carrier(1) spans 0.0..=2.0, so base 0.50 is normalized 0.25:
+    // C3 (+0.25 -> normalized 0.50 -> 1.00), E3 (-0.25 -> normalized 0.00 -> 0.00).
+    let expected = [0.5, 1.0, 1.0, 1.0, 0.0, 0.0];
+    for (actual, expect) in observed.iter().zip(expected) {
+        assert!(
+            (actual - expect).abs() < 1e-3,
+            "actual={actual} expected={expect}"
+        );
+    }
+}
