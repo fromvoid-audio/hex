@@ -800,15 +800,7 @@ impl NativeAudioSink {
                 self.verified.preparation = Some(pending);
                 self.observe(context, "busy", EditorPublicationState::Busy);
             }
-            Err(hex_audio::prepared::NativeControlError::Failed(ref reason))
-                if matches!(
-                    reason.as_ref(),
-                    "playback publication already pending"
-                        | "candidate publication queue is full"
-                        | "source construction is not sealed"
-                        | "native source construction is not sealed"
-                ) =>
-            {
+            Err(ref error) if error.is_publication_retryable() => {
                 self.verified.preparation = Some(pending);
                 self.observe(context, "busy", EditorPublicationState::Busy);
             }

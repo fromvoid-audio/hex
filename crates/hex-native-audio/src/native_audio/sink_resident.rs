@@ -481,22 +481,20 @@ impl NativeAudioSink {
             policy,
             inputs.files.as_ref(),
         ) {
-            Ok(()) => self
-                .publish_resident_graph(
-                    super::resident::ResidentGraphPublication {
-                        playback,
-                        resources,
-                        observation,
-                        metadata,
-                        policy,
-                        metadata_limit,
-                        file_sources: inputs.files.as_ref().map(|files| files.sources),
-                        tempo_edit: inputs.tempo_edit,
-                        device_insert_control: inputs.device_insert_control,
-                    },
-                    admit,
-                )
-                .map_err(Box::new),
+            Ok(()) => self.publish_resident_graph(
+                super::resident::ResidentGraphPublication {
+                    playback,
+                    resources,
+                    observation,
+                    metadata,
+                    policy,
+                    metadata_limit,
+                    file_sources: inputs.files.as_ref().map(|files| files.sources),
+                    tempo_edit: inputs.tempo_edit,
+                    device_insert_control: inputs.device_insert_control,
+                },
+                admit,
+            ),
             Err(error) => Err(Box::new(hex_session::service::ResidentPublicationRefusal {
                 kind: hex_session::service::ResidentPublicationFailure::Other,
                 playback,

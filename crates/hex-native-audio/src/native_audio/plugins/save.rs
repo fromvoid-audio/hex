@@ -412,9 +412,8 @@ impl Plugins {
                 ) if Instant::now() < deadline => {
                     edits::poll_control(control);
                 }
-                Err(hex_audio::prepared::NativeControlError::Failed(ref message))
-                    if message == "native controller query is already pending"
-                        && Instant::now() < deadline =>
+                Err(hex_audio::prepared::NativeControlError::ControllerQueryPending)
+                    if Instant::now() < deadline =>
                 {
                     edits::poll_control(control);
                 }

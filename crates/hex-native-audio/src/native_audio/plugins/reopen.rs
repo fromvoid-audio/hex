@@ -374,9 +374,7 @@ impl Plugins {
             // Work contention allocated no slot or native owner. Retry this
             // same saved device; it is not a missing-source terminal.
             Err(hex_audio::prepared::NativeControlError::PreparationBusy) => {}
-            Err(hex_audio::prepared::NativeControlError::Failed(ref reason))
-                if reason == "native preparation cells are full" =>
-            {
+            Err(hex_audio::prepared::NativeControlError::PreparationCellsFull) => {
                 let reclaimed = self.reclaim_retired_sources(control, Some(snapshot), true);
                 if reclaimed == 0 && !self.has_reclaimable_retiring_source() {
                     restore.next += 1;

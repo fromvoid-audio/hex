@@ -314,9 +314,8 @@ impl Plugins {
                     hex_audio::prepared::NativeControlError::PreparationBusy
                     | hex_audio::prepared::NativeControlError::ControllerMailboxBusy,
                 ) if Instant::now() < inventory.deadline => return,
-                Err(hex_audio::prepared::NativeControlError::Failed(ref message))
-                    if message == "native controller query is already pending"
-                        && Instant::now() < inventory.deadline =>
+                Err(hex_audio::prepared::NativeControlError::ControllerQueryPending)
+                    if Instant::now() < inventory.deadline =>
                 {
                     return;
                 }

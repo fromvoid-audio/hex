@@ -391,16 +391,14 @@ impl Plugins {
                 Err(hex_audio::prepared::NativeControlError::PreparationBusy) => {
                     poll_control(control)
                 }
-                Err(hex_audio::prepared::NativeControlError::Failed(error))
-                    if error == "native preparation cells are full" =>
-                {
+                Err(error @ hex_audio::prepared::NativeControlError::PreparationCellsFull) => {
                     let reclaimed = self.reclaim_retired_sources(control, desired, true);
                     if (reclaimed > 0 || self.has_reclaimable_retiring_source())
                         && std::time::Instant::now() < begin_deadline
                     {
                         poll_control(control);
                     } else {
-                        return Err(error.into_owned());
+                        return Err(error.to_string());
                     }
                 }
                 Err(error) => return Err(error.to_string()),
@@ -495,9 +493,8 @@ impl Plugins {
                 ) if std::time::Instant::now() < deadline => {
                     poll_control(control);
                 }
-                Err(hex_audio::prepared::NativeControlError::Failed(reason))
-                    if reason == "native controller query is already pending"
-                        && std::time::Instant::now() < deadline =>
+                Err(hex_audio::prepared::NativeControlError::ControllerQueryPending)
+                    if std::time::Instant::now() < deadline =>
                 {
                     poll_control(control);
                 }

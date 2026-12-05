@@ -73,6 +73,48 @@ pub enum NativeControlError {
     StoppedControlBusy,
     /// A capture or parameter change is already in flight while admitting a guarded editor write.
     GuardedEditorWriteBusy,
+    /// All native source preparation cells are currently occupied.
+    PreparationCellsFull,
+    /// A controller query is already pending on the native worker mailbox.
+    ControllerQueryPending,
+    /// The native capture output is closing.
+    CaptureOutputClosing,
+    /// A sequenced capture was superseded by a newer input or graph cut.
+    SequencedCaptureSuperseded,
+    /// An editor parameter gesture remains active on the retiring source.
+    EditorGestureActive,
+    /// The unaccepted native source is not currently in the retiring state.
+    UnacceptedSourceNotRetiring,
+    /// The unaccepted native source is still referenced by a live owner.
+    UnacceptedSourceReferenced,
+    /// The native source is not currently retiring.
+    SourceNotRetiring,
+    /// The capture target source is not active.
+    CaptureSourceNotActive,
+    /// Capture requires original active effect custody.
+    CaptureRequiresOriginalActiveEffect,
+    /// A playback publication is already pending on the control path.
+    PublicationPending,
+    /// The candidate publication queue is currently full.
+    CandidatePublicationQueueFull,
+    /// Source construction has not been sealed yet.
+    SourceConstructionNotSealed,
+    /// Native source construction has not been sealed yet.
+    NativeSourceConstructionNotSealed,
+    /// The native parameter output is closing.
+    ParameterOutputClosing,
+    /// The native parameter hold output differs or is closing.
+    ParameterHoldOutputClosing,
+    /// The stopped native parameter source differs from the expected binding.
+    StoppedParameterSourceDiffers,
+    /// The native parameter source is no longer live.
+    ParameterSourceNotLive,
+    /// The native capture custody path is closing.
+    CaptureClosing,
+    /// The native capture source is closing.
+    CaptureSourceClosing,
+    /// The native source binding differs from the active/expected binding.
+    SourceDiffers,
     /// Non-retryable failure reason. Uses `Cow<'static, str>` so static control
     /// refusals preserve zero heap allocation on allocation-probed paths.
     Failed(std::borrow::Cow<'static, str>),
@@ -100,8 +142,91 @@ impl NativeControlError {
         )
     }
 
+    /// Returns true when the target native source/output has closed or changed binding.
+    pub fn is_source_gone(&self) -> bool {
+        matches!(
+            self,
+            Self::ParameterOutputClosing
+                | Self::ParameterHoldOutputClosing
+                | Self::StoppedParameterSourceDiffers
+                | Self::ParameterSourceNotLive
+                | Self::CaptureClosing
+                | Self::CaptureSourceClosing
+                | Self::SourceDiffers
+        )
+    }
+
+    /// Returns true when a verified-streaming candidate publication refusal is retryable
+    /// after draining pending publication or source construction state.
+    pub fn is_publication_retryable(&self) -> bool {
+        matches!(
+            self,
+            Self::PublicationPending
+                | Self::CandidatePublicationQueueFull
+                | Self::SourceConstructionNotSealed
+                | Self::NativeSourceConstructionNotSealed
+        )
+    }
+
+    /// Returns true when an editor-close control operation should defer and retry.
+    pub fn is_editor_close_deferrable(&self) -> bool {
+        matches!(
+            self,
+            Self::PreparationBusy
+                | Self::SourceBusy
+                | Self::ControllerMailboxBusy
+                | Self::ControllerQueryPending
+                | Self::CaptureSourceNotActive
+                | Self::CaptureRequiresOriginalActiveEffect
+        )
+    }
+
+    /// Returns true when a retiring-editor control operation should defer and retry.
+    pub fn is_retiring_editor_deferrable(&self) -> bool {
+        matches!(
+            self,
+            Self::PreparationBusy
+                | Self::EditObservationBusy
+                | Self::ControllerMailboxBusy
+                | Self::StoppedControlBusy
+                | Self::UnacceptedSourceNotRetiring
+                | Self::UnacceptedSourceReferenced
+                | Self::SourceNotRetiring
+                | Self::ControllerQueryPending
+                | Self::EditorGestureActive
+        )
+    }
+
     pub fn failed(message: impl Into<std::borrow::Cow<'static, str>>) -> Self {
-        Self::Failed(message.into())
+        let message = message.into();
+        match message.as_ref() {
+            "native preparation cells are full" => Self::PreparationCellsFull,
+            "native controller query is already pending" => Self::ControllerQueryPending,
+            "native capture output is closing" => Self::CaptureOutputClosing,
+            "native sequenced capture was superseded" => Self::SequencedCaptureSuperseded,
+            "native editor gesture remains active" => Self::EditorGestureActive,
+            "native unaccepted source is not retiring" => Self::UnacceptedSourceNotRetiring,
+            "native unaccepted source is still referenced" => Self::UnacceptedSourceReferenced,
+            "native source is not retiring" => Self::SourceNotRetiring,
+            "native capture source is not active" => Self::CaptureSourceNotActive,
+            "native capture requires original active effect custody" => {
+                Self::CaptureRequiresOriginalActiveEffect
+            }
+            "playback publication already pending" => Self::PublicationPending,
+            "candidate publication queue is full" => Self::CandidatePublicationQueueFull,
+            "source construction is not sealed" => Self::SourceConstructionNotSealed,
+            "native source construction is not sealed" => Self::NativeSourceConstructionNotSealed,
+            "native parameter output is closing" => Self::ParameterOutputClosing,
+            "native parameter hold output differs or is closing" => {
+                Self::ParameterHoldOutputClosing
+            }
+            "native stopped parameter source differs" => Self::StoppedParameterSourceDiffers,
+            "native parameter source is not live" => Self::ParameterSourceNotLive,
+            "native capture is closing" => Self::CaptureClosing,
+            "native capture source is closing" => Self::CaptureSourceClosing,
+            "native source differs" => Self::SourceDiffers,
+            _ => Self::Failed(message),
+        }
     }
 }
 
@@ -121,6 +246,45 @@ impl std::fmt::Display for NativeControlError {
             Self::ParameterObservationBusy => f.write_str("native parameter observation is busy"),
             Self::StoppedControlBusy => f.write_str("native stopped control operation is busy"),
             Self::GuardedEditorWriteBusy => f.write_str("native guarded editor write is busy"),
+            Self::PreparationCellsFull => f.write_str("native preparation cells are full"),
+            Self::ControllerQueryPending => {
+                f.write_str("native controller query is already pending")
+            }
+            Self::CaptureOutputClosing => f.write_str("native capture output is closing"),
+            Self::SequencedCaptureSuperseded => {
+                f.write_str("native sequenced capture was superseded")
+            }
+            Self::EditorGestureActive => f.write_str("native editor gesture remains active"),
+            Self::UnacceptedSourceNotRetiring => {
+                f.write_str("native unaccepted source is not retiring")
+            }
+            Self::UnacceptedSourceReferenced => {
+                f.write_str("native unaccepted source is still referenced")
+            }
+            Self::SourceNotRetiring => f.write_str("native source is not retiring"),
+            Self::CaptureSourceNotActive => f.write_str("native capture source is not active"),
+            Self::CaptureRequiresOriginalActiveEffect => {
+                f.write_str("native capture requires original active effect custody")
+            }
+            Self::PublicationPending => f.write_str("playback publication already pending"),
+            Self::CandidatePublicationQueueFull => {
+                f.write_str("candidate publication queue is full")
+            }
+            Self::SourceConstructionNotSealed => f.write_str("source construction is not sealed"),
+            Self::NativeSourceConstructionNotSealed => {
+                f.write_str("native source construction is not sealed")
+            }
+            Self::ParameterOutputClosing => f.write_str("native parameter output is closing"),
+            Self::ParameterHoldOutputClosing => {
+                f.write_str("native parameter hold output differs or is closing")
+            }
+            Self::StoppedParameterSourceDiffers => {
+                f.write_str("native stopped parameter source differs")
+            }
+            Self::ParameterSourceNotLive => f.write_str("native parameter source is not live"),
+            Self::CaptureClosing => f.write_str("native capture is closing"),
+            Self::CaptureSourceClosing => f.write_str("native capture source is closing"),
+            Self::SourceDiffers => f.write_str("native source differs"),
             Self::Failed(message) => f.write_str(message),
         }
     }
@@ -385,8 +549,17 @@ mod tests {
             assert_eq!(as_std_error.to_string(), expected_display);
         }
         let terminal = NativeControlError::failed("native source differs");
+        assert_eq!(terminal, NativeControlError::SourceDiffers);
         assert!(!terminal.is_busy());
+        assert!(terminal.is_source_gone());
         assert_eq!(terminal.to_string(), "native source differs");
+        assert!(NativeControlError::ControllerQueryPending.is_editor_close_deferrable());
+        assert!(NativeControlError::EditorGestureActive.is_retiring_editor_deferrable());
+        assert!(NativeControlError::CandidatePublicationQueueFull.is_publication_retryable());
+        assert_eq!(
+            NativeControlError::failed("native preparation cells are full"),
+            NativeControlError::PreparationCellsFull
+        );
         // Terminal `Failed` never classifies as busy even if its message text mentions "busy".
         assert!(!NativeControlError::failed("native preparation is busy").is_busy());
     }
