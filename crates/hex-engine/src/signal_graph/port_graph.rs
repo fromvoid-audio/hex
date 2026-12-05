@@ -9,9 +9,10 @@ use hex_lattice::{
     ports::validate_port_graph,
 };
 use hex_lattice_contract::{
-    DevicePortCapabilities, DevicePortDescriptor, DevicePortDirection, DevicePortKind,
-    PORT_MAIN_AUDIO_IN, PORT_MAIN_AUDIO_OUT, PORT_MIDI_IN, PORT_MIDI_OUT, PORT_SIDECHAIN_AUDIO_IN,
-    SIDECHAIN_STEREO_EFFECT_PORTS, STEREO_INSTRUMENT_PORTS, VST3_DEVICE_TYPE_ID,
+    CLAP_DEVICE_TYPE_ID, DevicePortCapabilities, DevicePortDescriptor, DevicePortDirection,
+    DevicePortKind, PORT_MAIN_AUDIO_IN, PORT_MAIN_AUDIO_OUT, PORT_MIDI_IN, PORT_MIDI_OUT,
+    PORT_SIDECHAIN_AUDIO_IN, SIDECHAIN_STEREO_EFFECT_PORTS, STEREO_AUDIO_EFFECT_PORTS,
+    STEREO_INSTRUMENT_PORTS, VST3_DEVICE_TYPE_ID,
 };
 use std::collections::BTreeMap;
 
@@ -55,6 +56,9 @@ fn resolve_effect_ports(
 ) -> Result<&'static [DevicePortDescriptor], Invalid> {
     if type_id == VST3_DEVICE_TYPE_ID {
         return Ok(SIDECHAIN_STEREO_EFFECT_PORTS);
+    }
+    if type_id == CLAP_DEVICE_TYPE_ID {
+        return Ok(STEREO_AUDIO_EFFECT_PORTS);
     }
     crate::native_device_ports_for_class(NativeDeviceClass::Effect, type_id)
 }

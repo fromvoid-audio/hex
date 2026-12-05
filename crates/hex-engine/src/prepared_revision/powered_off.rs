@@ -37,7 +37,10 @@ fn sole_off(nodes: &[PreparedRuntimeInstance], owner: ProcessorChainOwner) -> Op
     };
     (device.owner == owner
         && device.bypassed
-        && device.device_type == hex_lattice_contract::VST3_DEVICE_TYPE_ID
+        && matches!(
+            device.device_type,
+            hex_lattice_contract::VST3_DEVICE_TYPE_ID | hex_lattice_contract::CLAP_DEVICE_TYPE_ID
+        )
         && device
             .definition
             .as_ref()
@@ -66,6 +69,9 @@ mod tests {
         assert_eq!(sole_main(&[]), None);
         assert_eq!(sole_main(&[node()]), Some(7));
         assert_eq!(sole_main(&[node(), node()]), None);
+        let mut clap = node();
+        clap.device_type = hex_lattice_contract::CLAP_DEVICE_TYPE_ID;
+        assert_eq!(sole_main(&[clap]), Some(7));
         for index in 0..4 {
             let mut value = node();
             match index {

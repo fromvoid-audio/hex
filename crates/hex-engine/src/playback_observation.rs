@@ -694,8 +694,10 @@ fn processor_kind(device: &hex_lattice::PreparedRuntimeInstance) -> PreparedDevi
         Some(hex_lattice::PreparedProcessorFactory::Foreign(_)) => {
             PreparedDeviceProcessing::Foreign
         }
-        None if device.device_type
-            == hex_lattice_contract::DeviceTypeId::from_static("hex.vst3") =>
+        None if matches!(
+            device.device_type,
+            hex_lattice_contract::VST3_DEVICE_TYPE_ID | hex_lattice_contract::CLAP_DEVICE_TYPE_ID
+        ) =>
         {
             PreparedDeviceProcessing::Unavailable
         }

@@ -22,7 +22,7 @@ use crate::{
     PreparedMasterGain, PreparedTrackMix, TrackSoloSelection, serial_effect_power::EffectPower,
     signal_graph::UpdatedSignalGraph,
 };
-use hex_lattice_contract::VST3_DEVICE_TYPE_ID;
+use hex_lattice_contract::{CLAP_DEVICE_TYPE_ID, VST3_DEVICE_TYPE_ID};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum EffectChainTarget {
@@ -254,20 +254,20 @@ fn classify_delta(
 }
 
 /// True when two effect chains have identical topology, IDs, parents, types,
-/// bypass flags, modulation, and no VST3 or asset-bearing devices, differing
-/// only in built-in native effect state bytes or authored automation lanes.
+/// bypass flags, modulation, and no foreign (VST3/CLAP) or asset-bearing devices,
+/// differing only in built-in native effect state bytes or authored automation lanes.
 fn native_effect_states_or_automation_changed(old: &[Device], new: &[Device]) -> bool {
     if old.len() != new.len() {
         return false;
     }
-    // Any chain containing a VST3 effect requires the host's foreign effect registry.
-    if old
-        .iter()
-        .any(|d| d.state().type_id() == VST3_DEVICE_TYPE_ID)
-        || new
-            .iter()
-            .any(|d| d.state().type_id() == VST3_DEVICE_TYPE_ID)
-    {
+    // Any chain containing a foreign (VST3/CLAP) effect requires the host's foreign effect registry.
+    let is_foreign = |d: &Device| {
+        matches!(
+            d.state().type_id(),
+            VST3_DEVICE_TYPE_ID | CLAP_DEVICE_TYPE_ID
+        )
+    };
+    if old.iter().any(is_foreign) || new.iter().any(is_foreign) {
         return false;
     }
     old.iter().zip(new).all(|(a, b)| {
@@ -539,7 +539,10 @@ fn prepare_arrangement_midi(
             Option<Arc<dyn hex_lattice::PreparedNativeInstrument>>,
             Option<crate::midi_compile::MutableInstrumentLimits>,
         ) = if let Some(device) = track.instrument().filter(|d| !d.bypassed()) {
-            if device.state().type_id() == VST3_DEVICE_TYPE_ID {
+            if matches!(
+                device.state().type_id(),
+                VST3_DEVICE_TYPE_ID | CLAP_DEVICE_TYPE_ID
+            ) {
                 (None, foreign_limits)
             } else if !device.state().asset_references().is_empty() {
                 // Resource-backed Sampler: reuse the existing mutable runtime factory from

@@ -206,55 +206,59 @@ pub fn armed_track_native_parameter_targets(
     let instrument_registry = hex_devices::native_instrument_registry()
         .map_err(|_| Invalid("native instrument registry is invalid"))?;
     let mut targets = Vec::new();
-    let mut push_device_params =
-        |device: &hex_project::Device, is_instrument: bool| -> Result<(), Invalid> {
-            if targets.len() >= MAX_EXTERNAL_PARAMETER_TARGETS {
+    let mut push_device_params = |device: &hex_project::Device,
+                                  is_instrument: bool|
+     -> Result<(), Invalid> {
+        if targets.len() >= MAX_EXTERNAL_PARAMETER_TARGETS {
+            return Ok(());
+        }
+        if matches!(
+            device.state().type_id(),
+            hex_lattice_contract::VST3_DEVICE_TYPE_ID | hex_lattice_contract::CLAP_DEVICE_TYPE_ID
+        ) {
+            return Ok(());
+        }
+        let descriptors = if is_instrument {
+            let Some(def) = instrument_registry.definition(device.state().type_id()) else {
                 return Ok(());
-            }
-            if device.state().type_id() == DeviceTypeId::from_static("hex.vst3") {
-                return Ok(());
-            }
-            let descriptors = if is_instrument {
-                let Some(def) = instrument_registry.definition(device.state().type_id()) else {
-                    return Ok(());
-                };
-                hex_lattice_contract::validated_state_descriptors(def, device.state())
-                    .map_err(|_| Invalid("instrument descriptor metadata is invalid"))?
-            } else {
-                let Some(def) = effect_registry.definition(device.state().type_id()) else {
-                    return Ok(());
-                };
-                hex_lattice_contract::validated_state_descriptors(def, device.state())
-                    .map_err(|_| Invalid("device descriptor metadata is invalid"))?
             };
-            for descriptor in descriptors {
+            hex_lattice_contract::validated_state_descriptors(def, device.state())
+                .map_err(|_| Invalid("instrument descriptor metadata is invalid"))?
+        } else {
+            let Some(def) = effect_registry.definition(device.state().type_id()) else {
+                return Ok(());
+            };
+            hex_lattice_contract::validated_state_descriptors(def, device.state())
+                .map_err(|_| Invalid("device descriptor metadata is invalid"))?
+        };
+        for descriptor in descriptors {
+            if targets.len() >= MAX_EXTERNAL_PARAMETER_TARGETS {
+                break;
+            }
+            let kind = DeviceAutomationTarget::Parameter(descriptor.id);
+            if let Ok(resolved) = native_parameter_input_target(project, device.id(), kind)
+                && !targets.contains(&resolved)
+            {
+                targets.push(resolved);
+            }
+        }
+        if !is_instrument {
+            for kind in [
+                DeviceAutomationTarget::HostInputGain,
+                DeviceAutomationTarget::HostOutputGain,
+            ] {
                 if targets.len() >= MAX_EXTERNAL_PARAMETER_TARGETS {
                     break;
                 }
-                let kind = DeviceAutomationTarget::Parameter(descriptor.id);
                 if let Ok(resolved) = native_parameter_input_target(project, device.id(), kind)
                     && !targets.contains(&resolved)
                 {
                     targets.push(resolved);
                 }
             }
-            if !is_instrument {
-                for kind in [
-                    DeviceAutomationTarget::HostInputGain,
-                    DeviceAutomationTarget::HostOutputGain,
-                ] {
-                    if targets.len() >= MAX_EXTERNAL_PARAMETER_TARGETS {
-                        break;
-                    }
-                    if let Ok(resolved) = native_parameter_input_target(project, device.id(), kind)
-                        && !targets.contains(&resolved)
-                    {
-                        targets.push(resolved);
-                    }
-                }
-            }
-            Ok(())
-        };
+        }
+        Ok(())
+    };
     for &track_id in tracks {
         let Some(track) = project.track(track_id) else {
             continue;
