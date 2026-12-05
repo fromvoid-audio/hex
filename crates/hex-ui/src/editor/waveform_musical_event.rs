@@ -30,7 +30,7 @@ pub(super) struct Projection {
     events: Arc<AudioEvents>,
     gain: ClipGain,
     canonical_arrangement: bool,
-    canonical_clip_fade_neutral: bool,
+    canonical_event_root: bool,
 }
 
 struct Occurrences(Arc<AudioEventOccurrenceWaveforms>);
@@ -94,7 +94,15 @@ impl Projection {
                 .offset
                 .checked_add(clip.duration())
                 .is_some_and(|end| end <= prepared.waveform.source_frames() as u64);
-        let canonical_clip_fade_neutral = clip.retained_fade().is_neutral();
+        let canonical_event_root = events.is_none()
+            && fade.is_none()
+            && clip.retained_fade().is_neutral()
+            && edit.projected_domain(project.tempo_map()).ok().is_some_and(
+                |(_, root_frames, _, _)| {
+                    super::audio_event_editor::prepared_event_root_waveform(clip, prepared)
+                        .is_some_and(|wf| wf.source_frames() as u64 == root_frames)
+                },
+            );
         let events = events
             .map(Arc::new)
             .or_else(|| edit.domain.events.clone())
@@ -122,7 +130,7 @@ impl Projection {
             events,
             gain: gain.unwrap_or_else(|| clip.gain()),
             canonical_arrangement,
-            canonical_clip_fade_neutral,
+            canonical_event_root,
             clip,
         };
         // A placement with several independent roots must keep the established
@@ -144,8 +152,7 @@ impl Projection {
         match clock {
             Clock::Arrangement => self.canonical_arrangement,
             Clock::Event(event) => {
-                self.canonical_arrangement
-                    && self.canonical_clip_fade_neutral
+                self.canonical_event_root
                     && self
                         .events
                         .events

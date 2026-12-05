@@ -25,6 +25,7 @@ pub(super) fn add_event_elements(
     // Structural edits retain their existing prepared/placement previews. The
     // amplitude path consumes this pane's same resolved events and receipt.
     let prepared = frame.state.audio_clip_waveforms.get(&frame.clip_id);
+    let prepared_root = prepared.and_then(|view| prepared_event_root_waveform(frame.clip, view));
     let event_source = prepared.and_then(|view| view.event_source.as_ref());
     let live_amplitude =
         frame.placement.is_none() && frame.operation.is_none_or(is_event_amplitude_edit);
@@ -33,10 +34,10 @@ pub(super) fn add_event_elements(
     } else {
         WaveformFidelity::Coarse
     };
-    let prepared_source = match prepared {
+    let prepared_source = match prepared_root {
         None => PreparedSource::Absent,
-        Some(view) => PreparedSource::Present {
-            exact: view.waveform.bounded_samples(0..1, 1).is_some(),
+        Some(waveform) => PreparedSource::Present {
+            exact: waveform.bounded_samples(0..1, 1).is_some(),
             has_event_source: event_source.is_some(),
         },
     };
@@ -203,7 +204,7 @@ pub(super) fn add_event_elements(
                 .checked_add(source_root.saturating_sub(frame.first))?
                 .checked_add(visible_start - start)?;
             let end_frame = source_frame.checked_add(visible_end - visible_start)?;
-            let fallback = if let Some(prepared) = prepared {
+            let fallback = if let Some(waveform) = prepared_root {
                 // The prepared peaks include canonical event gain. Scale only
                 // the held or pending difference on this fallback path.
                 let gain = if event.gain == original.gain {
@@ -211,11 +212,6 @@ pub(super) fn add_event_elements(
                 } else {
                     frame.clip_gain * (event.gain.linear() / original.gain.linear())
                 };
-                let waveform = prepared
-                    .preview_root
-                    .as_ref()
-                    .filter(|_| matches!(frame.root.timing, hex_project::AudioClipTiming::Frames))
-                    .map_or(&prepared.waveform, |root| &root.waveform);
                 Some(WaveformWindow {
                     waveform: Arc::clone(waveform),
                     mapping: WaveformMapping::GainedSource {
@@ -226,7 +222,7 @@ pub(super) fn add_event_elements(
                     visible: source_root.checked_add(visible_start - start)?
                         ..source_root.checked_add(visible_end - start)?,
                 })
-            } else {
+            } else if prepared.is_none() {
                 source
                     .filter(|_| frame.events.sources.is_empty())
                     .map(|waveform| WaveformWindow {
@@ -239,6 +235,8 @@ pub(super) fn add_event_elements(
                         },
                         visible: source_frame..end_frame,
                     })
+            } else {
+                None
             };
             let frame_window = frame_source
                 .as_ref()
@@ -560,5 +558,131 @@ mod tests {
             original: WaveformFidelity::Exact,
             ..base
         }));
+    }
+
+    #[test]
+    fn prepared_event_root_waveform_selects_preview_root_across_timing_modes() {
+        use hex_project::{
+            AudioViewResizeOperation, Command, Created, Editor, Project, Tempo, WarpMode,
+            default_audio_warp,
+        };
+        use hex_session::{
+            CachedPeak, CachedWaveform,
+            service::{AudioClipWaveform, AudioPreviewWaveform},
+        };
+
+        let make_wf = |amp: f32| {
+            Arc::new(
+                CachedWaveform::from_peaks(
+                    64,
+                    vec![
+                        [CachedPeak {
+                            min: -amp,
+                            max: amp
+                        }; 2];
+                        64
+                    ],
+                )
+                .unwrap(),
+            )
+        };
+        let outer = make_wf(0.2);
+        let root_wf = make_wf(0.8);
+        let with_root = AudioClipWaveform {
+            waveform: Arc::clone(&outer),
+            offset: 0,
+            length: 64,
+            preview_root: Some(AudioPreviewWaveform {
+                waveform: Arc::clone(&root_wf),
+                origin: 0,
+            }),
+            neutral_musical: None,
+            event_source: None,
+            event_sources: None,
+        };
+        let without_root = AudioClipWaveform {
+            preview_root: None,
+            ..with_root.clone()
+        };
+
+        for mode in ["frames", "musical", "frozen"] {
+            let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+            let Created::Imported { clip, .. } = editor
+                .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
+                    name: mode.into(),
+                    path: format!("{mode}.wav").into(),
+                    sample_rate: 48_000,
+                    frames: 4_096,
+                }))
+                .unwrap()
+            else {
+                panic!("import audio clip");
+            };
+            if mode == "musical" {
+                let settings = default_audio_warp(
+                    editor.project().clip(clip).unwrap(),
+                    editor.project().tempo_map(),
+                    WarpMode::RePitch,
+                )
+                .unwrap();
+                editor
+                    .execute(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
+                        clip,
+                        settings: Some(settings),
+                    }))
+                    .unwrap();
+            }
+            if mode == "frozen" {
+                editor
+                    .execute(Command::from(
+                        hex_project::ClipCommand::SetAudioClipMusical {
+                            clip,
+                            enabled: true,
+                        },
+                    ))
+                    .unwrap();
+                editor
+                    .execute(Command::from(hex_project::TrackCommand::SetProjectTempo {
+                        tempo: Tempo::new(90_000_000).unwrap(),
+                    }))
+                    .unwrap();
+            }
+
+            // Before PlayStart placement, prepared.waveform is the forward root.
+            let unplaced = editor.project().clip(clip).unwrap();
+            assert!(Arc::ptr_eq(
+                prepared_event_root_waveform(unplaced, &without_root)
+                    .expect("unplaced clip uses prepared.waveform"),
+                &outer
+            ));
+
+            // After moving PlayStart, prepared.waveform is shifted to outer
+            // Arrangement coordinates; event rendering must use preview_root
+            // for Frames, Musical, and Frozen clips alike, and never fall back
+            // to the shifted outer waveform when preview_root is absent.
+            let root = unplaced.audio_event_root();
+            let position = root.view_start + (root.view_end - root.view_start) / 2;
+            editor
+                .execute(Command::from(
+                    hex_project::ClipCommand::ResizeAudioClipView {
+                        clip,
+                        operation: AudioViewResizeOperation::PlayStart { position },
+                    },
+                ))
+                .unwrap();
+            let placed = editor.project().clip(clip).unwrap();
+            assert!(
+                Arc::ptr_eq(
+                    prepared_event_root_waveform(placed, &with_root)
+                        .expect("placed clip must resolve preview_root"),
+                    &root_wf
+                ),
+                "mode={mode} must select unshifted preview_root instead of outer waveform"
+            );
+            assert!(
+                prepared_event_root_waveform(placed, &without_root).is_none(),
+                "mode={mode} must not fall back to shifted outer waveform when preview_root is absent"
+            );
+        }
     }
 }

@@ -45,6 +45,31 @@ fn is_event_amplitude_edit(operation: &AudioEventEdit) -> bool {
     )
 }
 
+/// Select the prepared waveform aligned to the clip's unshifted forward event
+/// root. Placed (play-start phased or repeated) and directed (reversed) clips
+/// transform `prepared.waveform` into outer Arrangement coordinates, so event
+/// rendering and clipboard previews must read `preview_root` for every timing
+/// mode (frame, musical, and frozen) and never fall back to the shifted outer
+/// Arrangement waveform.
+pub(in crate::editor) fn prepared_event_root_waveform<'a>(
+    clip: &hex_project::Clip,
+    prepared: &'a hex_session::service::AudioClipWaveform,
+) -> Option<&'a std::sync::Arc<hex_session::CachedWaveform>> {
+    let needs_preview_root = clip
+        .audio_edit()
+        .is_some_and(|edit| edit.placement.is_some() || edit.content_view.is_some());
+    if needs_preview_root {
+        prepared.preview_root.as_ref().map(|root| &root.waveform)
+    } else {
+        Some(
+            prepared
+                .preview_root
+                .as_ref()
+                .map_or(&prepared.waveform, |root| &root.waveform),
+        )
+    }
+}
+
 /// Placed cycles expose the complete retained root while loop markers move.
 /// Frame containers also expose material after the Arrangement window ends;
 /// their camera origin stays at the Arrangement window start. These

@@ -3385,3 +3385,221 @@ fn geometry_and_overrange_caches_release_dropped_waveforms_immediately() {
     assert_eq!(cache.overrange.columns, 0);
     assert!(cache.get(&live_key, &live).is_some());
 }
+
+#[test]
+fn warped_musical_event_after_play_start_keeps_unshifted_event_waveform() {
+    use hex_devices::SineTable;
+    use hex_engine::{Audio, PreparedRevision, audio_transform::AudioTransformPreparation};
+    use hex_project::{
+        AudioViewResizeOperation, Command, Created, Editor, Project, WarpMode, default_audio_warp,
+    };
+    use hex_session::service::{AudioClipWaveform, AudioEventSourceWaveform, AudioPreviewWaveform};
+    use std::collections::BTreeMap;
+
+    let frames = 4_096_usize;
+    let mut pcm = vec![[0.0_f32, 0.0_f32]; frames];
+    pcm[512] = [0.9, -0.9];
+    let source_audio = Audio::new(48_000, pcm).unwrap();
+
+    let mut model = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
+    let Created::Imported {
+        asset,
+        clip: clip_id,
+        ..
+    } = model
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
+            name: "warped-play-start".into(),
+            path: "warped-play-start.wav".into(),
+            sample_rate: 48_000,
+            frames: frames as u64,
+        }))
+        .unwrap()
+    else {
+        panic!("import warped clip");
+    };
+    let settings = default_audio_warp(
+        model.project().clip(clip_id).unwrap(),
+        model.project().tempo_map(),
+        WarpMode::RePitch,
+    )
+    .unwrap();
+    model
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
+            clip: clip_id,
+            settings: Some(settings),
+        }))
+        .unwrap();
+    let root = model.project().clip(clip_id).unwrap().audio_event_root();
+    let half_position = root.view_start + (root.view_end - root.view_start) / 2;
+    model
+        .execute(Command::from(
+            hex_project::ClipCommand::ResizeAudioClipView {
+                clip: clip_id,
+                operation: AudioViewResizeOperation::PlayStart {
+                    position: half_position,
+                },
+            },
+        ))
+        .unwrap();
+
+    let mut resident = BTreeMap::new();
+    resident.insert(asset, source_audio);
+    let transforms = AudioTransformPreparation::default();
+    let (prepared_rev, preview_root_audio) = transforms
+        .transaction(|| {
+            let prepared_rev = PreparedRevision::prepare_with_audio_transforms(
+                model.project(),
+                &resident,
+                Arc::new(SineTable::new()),
+                None,
+                &transforms,
+            )?;
+            let preview_root = transforms
+                .preview_root(model.project(), clip_id, &resident[&asset])?
+                .expect("placed warped clip produces a forward preview root");
+            Ok::<_, hex_engine::Invalid>((prepared_rev, preview_root))
+        })
+        .unwrap();
+    let view = &prepared_rev.arrangement().audio_clip_views()[0];
+    let event_peaks = preview_root_audio
+        .event_source_peaks
+        .as_ref()
+        .or(view.event_source_peaks.as_ref())
+        .expect("event source peaks");
+    let event_bins: Vec<_> = event_peaks
+        .bins()
+        .iter()
+        .map(|peak| {
+            std::array::from_fn(|ch| CachedPeak {
+                min: peak.min[ch],
+                max: peak.max[ch],
+            })
+        })
+        .collect();
+    let event_waveform = Arc::new(
+        CachedWaveform::from_peaks_and_mean_squares(
+            event_peaks.source_frames(),
+            event_bins,
+            event_peaks.mean_squares().to_vec(),
+        )
+        .unwrap(),
+    );
+    let outer_waveform = Arc::new(hex_media::waveform::summarize(&view.audio, 4_096).unwrap());
+    let root_waveform =
+        Arc::new(hex_media::waveform::summarize(&preview_root_audio.audio, 4_096).unwrap());
+
+    // Sanity check: moving Play Start shifted the outer Arrangement waveform so
+    // frame 512 is silent in outer playback, while the forward preview root keeps
+    // the impulse stationary at frame 512.
+    assert!(
+        outer_waveform.peaks_for_frames(508, 516).unwrap()[0].max < 0.05,
+        "outer waveform must be shifted past the impulse after moving Play Start"
+    );
+    assert!(
+        root_waveform.peaks_for_frames(508, 516).unwrap()[0].max > 0.5,
+        "preview root must keep the impulse stationary at frame 512"
+    );
+
+    let clip = model.project().clip(clip_id).unwrap();
+    let event = clip.editable_audio_events().unwrap().events[0];
+    let event_source = AudioEventSourceWaveform {
+        waveform: Arc::clone(&event_waveform),
+        musical_clock: event_peaks.musical_clock().cloned(),
+        repeat: view.event_source_repeat,
+        occurrences: None,
+    };
+
+    // Case 1: without preview_root, Clock::Event must NOT delegate to the
+    // play-start-shifted outer `prepared.waveform`.
+    let prepared_without_root = AudioClipWaveform {
+        waveform: Arc::clone(&outer_waveform),
+        offset: view.offset,
+        length: view.length,
+        preview_root: None,
+        neutral_musical: None,
+        event_source: Some(event_source.clone()),
+        event_sources: None,
+    };
+    let (_, proj_without_root) = crate::editor::waveform_musical_event::Projection::for_display(
+        model.project(),
+        clip,
+        Some(&prepared_without_root),
+        None,
+        None,
+        None,
+    )
+    .expect("musical projection without preview root");
+    assert!(
+        !proj_without_root
+            .uses_canonical_fallback(&crate::editor::waveform_musical_event::Clock::Event(event)),
+        "placed clip without preview_root must not delegate event rendering to shifted outer waveform"
+    );
+
+    // Case 2: with preview_root present, Clock::Event delegates to the unshifted
+    // forward preview root and paints the impulse at frame 512 (not silence).
+    let prepared_with_root = AudioClipWaveform {
+        waveform: Arc::clone(&outer_waveform),
+        offset: view.offset,
+        length: view.length,
+        preview_root: Some(AudioPreviewWaveform {
+            waveform: Arc::clone(&root_waveform),
+            origin: preview_root_audio.origin,
+        }),
+        neutral_musical: None,
+        event_source: Some(event_source),
+        event_sources: None,
+    };
+    let (ev_wf, proj_with_root) = crate::editor::waveform_musical_event::Projection::for_display(
+        model.project(),
+        clip,
+        Some(&prepared_with_root),
+        None,
+        None,
+        None,
+    )
+    .expect("musical projection with preview root");
+    assert!(
+        proj_with_root
+            .uses_canonical_fallback(&crate::editor::waveform_musical_event::Clock::Event(event)),
+        "placed clip with forward preview_root should retain canonical exact-PCM event rendering"
+    );
+    let bounds = Bounds::new(point(px(0.0), px(0.0)), size(px(200.0), px(80.0)));
+    let mapping = WaveformMapping::MusicalEventFade {
+        projection: proj_with_root,
+        clock: crate::editor::waveform_musical_event::Clock::Event(event),
+        fallback: Some(Arc::new(WaveformWindow {
+            waveform: Arc::clone(&root_waveform),
+            mapping: WaveformMapping::GainedSource {
+                timeline_origin: 0,
+                gain: clip.gain().linear(),
+                detail: true,
+            },
+            visible: 508..516,
+        })),
+    };
+    let deep = prepare_waveform_geometry_with_scale(
+        &ev_wf,
+        &WaveformGeometryRequest {
+            mapping: &mapping,
+            amplitude_scale: WaveformAmplitudeScale::Linear,
+            vertical_zoom: WaveformVerticalZoom::UNITY,
+            visible_start: 508,
+            visible_end: 516,
+            bounds,
+            scale: 2.0,
+            columns: 400,
+            grid: None,
+        },
+    )
+    .expect("deep event waveform geometry");
+    assert_eq!(deep.columns, 8);
+    let max_displacement = deep.channels[0]
+        .outline
+        .iter()
+        .map(|p| (f32::from(p.y) - 20.0).abs())
+        .fold(0.0_f32, f32::max);
+    assert!(
+        max_displacement > 5.0,
+        "event waveform at frame 512 must keep the impulse instead of sliding to silence (max_displacement={max_displacement})"
+    );
+}

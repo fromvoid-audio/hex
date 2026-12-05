@@ -98,12 +98,9 @@ impl Preview {
         let source = state
             .audio_clip_waveforms
             .get(&clip)
-            .map(|p| {
-                let waveform = p
-                    .preview_root
-                    .as_ref()
-                    .map_or(&p.waveform, |root| &root.waveform);
-                Source::Processed(Arc::clone(waveform))
+            .and_then(|p| {
+                let waveform = prepared_event_root_waveform(original, p)?;
+                Some(Source::Processed(Arc::clone(waveform)))
             })
             .or_else(|| {
                 if original.audio_edit().is_some() {
