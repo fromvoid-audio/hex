@@ -144,14 +144,19 @@ impl ControlClient {
     }
 
     pub fn poll_parameter_edits_on_control(&mut self) -> Result<protocol::ParameterEdits> {
-        Ok(self.poll_edits_on_control(false)?.edits)
+        Ok(self
+            .poll_edits_on_control(exchange::EditPollKind::Standard)?
+            .edits)
     }
 
     pub fn poll_recovery_edits_on_control(&mut self) -> Result<protocol::RecoveryEdits> {
-        self.poll_edits_on_control(true)
+        self.poll_edits_on_control(exchange::EditPollKind::Recovery)
     }
 
-    fn poll_edits_on_control(&mut self, recovery: bool) -> Result<protocol::RecoveryEdits> {
+    fn poll_edits_on_control(
+        &mut self,
+        kind: exchange::EditPollKind,
+    ) -> Result<protocol::RecoveryEdits> {
         let result = (|| {
             self.require_live()?;
             let operation = self
@@ -163,11 +168,12 @@ impl ControlClient {
             let mut io = self.exchange_io();
             let (result, observed_sequence) = exchange::poll_edits_exchange(
                 &mut io,
-                EditSequenceMode::AtLeast(min_sequence),
-                operation,
-                previous,
-                recovery,
-                false,
+                exchange::EditPollRequest {
+                    sequence_mode: EditSequenceMode::AtLeast(min_sequence),
+                    operation,
+                    previous,
+                    kind,
+                },
             )?;
             self.require_live()?;
             self.observed_blocks = self.observed_blocks.max(observed_sequence);

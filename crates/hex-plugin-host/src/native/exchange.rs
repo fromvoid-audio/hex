@@ -21,24 +21,43 @@ pub(super) enum EditSequenceMode {
     AtLeast(u64),
 }
 
-#[allow(clippy::too_many_arguments)]
+#[derive(Clone, Copy)]
+pub(super) enum EditPollKind {
+    Standard,
+    Recovery,
+    FlushIdle,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct EditPollRequest {
+    pub sequence_mode: EditSequenceMode,
+    pub operation: u64,
+    pub previous: (u64, u64),
+    pub kind: EditPollKind,
+}
+
 pub(super) fn poll_edits_exchange(
     io: &mut ExchangeChannel<'_>,
-    sequence_mode: EditSequenceMode,
-    operation: u64,
-    previous: (u64, u64),
-    recovery: bool,
-    flush_idle: bool,
+    poll: EditPollRequest,
 ) -> Result<(protocol::RecoveryEdits, u64)> {
+    let EditPollRequest {
+        sequence_mode,
+        operation,
+        previous,
+        kind,
+    } = poll;
     let request_sequence = match sequence_mode {
         EditSequenceMode::Exact(seq) | EditSequenceMode::AtLeast(seq) => seq,
     };
-    let request = if flush_idle {
-        protocol::idle_editor_edit_request(io.config, request_sequence, operation)?
-    } else if recovery {
-        protocol::recovery_edit_request(io.config, request_sequence, operation)?
-    } else {
-        protocol::edit_request(io.config, request_sequence, operation)?
+    let recovery = matches!(kind, EditPollKind::Recovery | EditPollKind::FlushIdle);
+    let request = match kind {
+        EditPollKind::FlushIdle => {
+            protocol::idle_editor_edit_request(io.config, request_sequence, operation)?
+        }
+        EditPollKind::Recovery => {
+            protocol::recovery_edit_request(io.config, request_sequence, operation)?
+        }
+        EditPollKind::Standard => protocol::edit_request(io.config, request_sequence, operation)?,
     };
     let until = end_after(io.exchange_limit)?;
     let token = io.cancellation.clone();

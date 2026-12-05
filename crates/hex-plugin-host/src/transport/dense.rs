@@ -156,112 +156,55 @@ impl DenseEffectCallback {
 
     /// The lane is either absent or present for every segment of a quantum.
     /// Its raw parameter ID must stay the same until that quantum closes.
-    #[allow(clippy::too_many_arguments)] // Same borrowed windows as ordinary effect staging.
+    #[inline]
     pub fn stage_effect_segment(
         &mut self,
-        frame_offset: usize,
-        input: &[Frame],
-        events: &[MidiEvent],
-        parameters: &[ParameterPoint],
-        output: &mut [Frame],
-        timing: SegmentTiming<impl FnMut(usize) -> Option<ProcessTiming>>,
-        origins: EffectSegmentOrigins<'_>,
+        segment: EffectSegment<'_, impl FnMut(usize) -> Option<ProcessTiming>>,
         lane: Option<DenseParameterLane<'_>>,
     ) -> Result<SegmentReply, Fault> {
-        self.stage_lane(input.len(), parameters, lane, output)?;
-        self.callback.stage_effect_segment(
-            frame_offset,
-            input,
-            events,
-            parameters,
-            output,
-            timing,
-            origins,
-        )
+        self.stage_lane(
+            segment.input.len(),
+            segment.parameters,
+            lane,
+            segment.output,
+        )?;
+        self.callback.stage_effect_segment(segment)
     }
 
-    /// Stage native PCM while leaving rich reply observation on control.
-    #[allow(clippy::too_many_arguments)] // Same borrowed windows as ordinary effect staging.
+    /// Stage native PCM (with optional aligned stereo sidechain key) while
+    /// leaving rich reply observation on control.
+    #[inline]
     pub fn stage_effect_pcm_segment(
         &mut self,
-        frame_offset: usize,
-        input: &[Frame],
-        events: &[MidiEvent],
-        parameters: &[ParameterPoint],
-        output: &mut [Frame],
-        timing: SegmentTiming<impl FnMut(usize) -> Option<ProcessTiming>>,
-        origins: EffectSegmentOrigins<'_>,
+        segment: EffectSegment<'_, impl FnMut(usize) -> Option<ProcessTiming>>,
         lane: Option<DenseParameterLane<'_>>,
     ) -> Result<Option<(usize, usize)>, Fault> {
-        self.stage_effect_pcm_segment_with_sidechain(
-            frame_offset,
-            input,
-            None,
-            events,
-            parameters,
-            output,
-            timing,
-            origins,
+        self.stage_lane(
+            segment.input.len(),
+            segment.parameters,
             lane,
-        )
-    }
-
-    /// Stage native PCM alongside an optional aligned stereo sidechain key segment.
-    #[allow(clippy::too_many_arguments)] // Same borrowed windows as ordinary effect staging.
-    pub fn stage_effect_pcm_segment_with_sidechain(
-        &mut self,
-        frame_offset: usize,
-        input: &[Frame],
-        sidechain: Option<&[Frame]>,
-        events: &[MidiEvent],
-        parameters: &[ParameterPoint],
-        output: &mut [Frame],
-        timing: SegmentTiming<impl FnMut(usize) -> Option<ProcessTiming>>,
-        origins: EffectSegmentOrigins<'_>,
-        lane: Option<DenseParameterLane<'_>>,
-    ) -> Result<Option<(usize, usize)>, Fault> {
-        self.stage_lane(input.len(), parameters, lane, output)?;
-        self.callback.stage_effect_pcm_segment_with_sidechain(
-            frame_offset,
-            input,
-            sidechain,
-            events,
-            parameters,
-            output,
-            timing,
-            origins,
-        )
+            segment.output,
+        )?;
+        self.callback.stage_effect_pcm_segment(segment)
     }
 
     /// Stage native PCM alongside an optional sidechain key and capture
     /// validated segment-relative MIDI output events from the committed reply.
-    #[allow(clippy::too_many_arguments)] // Same borrowed windows as ordinary effect staging.
-    pub fn stage_effect_pcm_and_events_segment_with_sidechain(
+    #[inline]
+    pub fn stage_effect_pcm_and_events_segment(
         &mut self,
-        frame_offset: usize,
-        input: &[Frame],
-        sidechain: Option<&[Frame]>,
-        events: &[MidiEvent],
-        parameters: &[ParameterPoint],
-        output: &mut [Frame],
-        timing: SegmentTiming<impl FnMut(usize) -> Option<ProcessTiming>>,
-        origins: EffectSegmentOrigins<'_>,
+        segment: EffectSegment<'_, impl FnMut(usize) -> Option<ProcessTiming>>,
         lane: Option<DenseParameterLane<'_>>,
         output_events: &mut Events,
     ) -> Result<Option<(usize, usize)>, Fault> {
-        self.stage_lane(input.len(), parameters, lane, output)?;
+        self.stage_lane(
+            segment.input.len(),
+            segment.parameters,
+            lane,
+            segment.output,
+        )?;
         self.callback
-            .stage_effect_pcm_and_events_segment_with_sidechain(
-                frame_offset,
-                input,
-                sidechain,
-                events,
-                parameters,
-                output,
-                timing,
-                origins,
-                output_events,
-            )
+            .stage_effect_pcm_and_events_segment(segment, output_events)
     }
 
     fn stage_lane(

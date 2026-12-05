@@ -2,7 +2,7 @@
 use super::*;
 use hex_plugin_host::{
     protocol::ParameterEditKind,
-    transport::{EffectSegmentOrigins, ManualParameterOrigin, SegmentTiming},
+    transport::{EffectSegment, EffectSegmentOrigins, ManualParameterOrigin, SegmentTiming},
 };
 use std::num::NonZeroU64;
 
@@ -21,17 +21,18 @@ fn original_editor_perform_is_delivered_once_with_its_exact_pcm() {
         let mut stage = || {
             endpoint.begin_physical_callback(len).unwrap();
             endpoint
-                .stage_effect_segment(
-                    0,
-                    &[[0.5, -0.25]; 8][..len],
-                    &[],
-                    &[],
-                    &mut pcm[..len],
-                    SegmentTiming {
+                .stage_effect_segment(EffectSegment {
+                    frame_offset: 0,
+                    input: &[[0.5, -0.25]; 8][..len],
+                    sidechain: None,
+                    events: &[],
+                    parameters: &[],
+                    output: &mut pcm[..len],
+                    timing: SegmentTiming {
                         playing: None,
                         at: |_| None,
                     },
-                    EffectSegmentOrigins {
+                    origins: EffectSegmentOrigins {
                         authored: None,
                         manual: Some(&|index| {
                             let frame = position + index as u64;
@@ -42,7 +43,7 @@ fn original_editor_perform_is_delivered_once_with_its_exact_pcm() {
                             })
                         }),
                     },
-                )
+                })
                 .unwrap();
             endpoint.finish(true).unwrap();
             marker = endpoint.take_accepted_editor_quantum();

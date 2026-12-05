@@ -65,6 +65,16 @@ struct ExchangeExtras<'a> {
     discrete_aux: Option<&'a mut protocol::DiscreteAuxOutputBlock>,
 }
 
+#[derive(Default)]
+struct ExchangeOptions<'a> {
+    metadata: Option<&'a AuthoredParameterMetadata>,
+    manual_parameter: Option<crate::transport::ParameterPoint>,
+    observe_editor: bool,
+    editor_touch: Option<EditorTouchMode<'a>>,
+    dense: Option<crate::transport::DenseParameterLane<'a>>,
+    extras: ExchangeExtras<'a>,
+}
+
 /// Unique actual child. Move this into the existing joining worker, never into
 /// the callback. Drop may wait for actual process retirement on that lane.
 pub struct Prepared {
@@ -230,14 +240,12 @@ impl Prepared {
     ) -> Result<Block> {
         self.exchange_on_worker_with_metadata(
             block,
-            None,
-            None,
-            false,
-            None,
-            None,
-            ExchangeExtras {
-                sidechain: None,
-                discrete_aux: Some(aux_outputs),
+            ExchangeOptions {
+                extras: ExchangeExtras {
+                    sidechain: None,
+                    discrete_aux: Some(aux_outputs),
+                },
+                ..ExchangeOptions::default()
             },
         )
         .map(|reply| reply.block)
@@ -246,29 +254,13 @@ impl Prepared {
     /// Only on the existing joining transport worker. A failed operation
     /// permanently faults this lease; no foreign DSP retry/replay is possible.
     pub fn exchange_on_worker(&mut self, block: Block) -> Result<Block> {
-        self.exchange_on_worker_with_metadata(
-            block,
-            None,
-            None,
-            false,
-            None,
-            None,
-            ExchangeExtras::default(),
-        )
-        .map(|reply| reply.block)
+        self.exchange_on_worker_with_metadata(block, ExchangeOptions::default())
+            .map(|reply| reply.block)
     }
 
     /// Return the original PCM reply and its helper-side diagnostic timing.
     pub fn exchange_timed_on_worker(&mut self, block: Block) -> Result<protocol::EditorPcm> {
-        self.exchange_on_worker_with_metadata(
-            block,
-            None,
-            None,
-            false,
-            None,
-            None,
-            ExchangeExtras::default(),
-        )
+        self.exchange_on_worker_with_metadata(block, ExchangeOptions::default())
     }
 
     /// Opt this exchange into facts about the effective editor input. This
@@ -276,12 +268,10 @@ impl Prepared {
     pub fn exchange_editor_on_worker(&mut self, block: Block) -> Result<protocol::EditorPcm> {
         self.exchange_on_worker_with_metadata(
             block,
-            None,
-            None,
-            true,
-            None,
-            None,
-            ExchangeExtras::default(),
+            ExchangeOptions {
+                observe_editor: true,
+                ..ExchangeOptions::default()
+            },
         )
     }
     /// Apply an eligible unlaned editor touch with the original normalized base.
@@ -306,12 +296,12 @@ impl Prepared {
         }
         self.exchange_on_worker_with_metadata(
             block,
-            None,
-            None,
-            true,
-            Some(EditorTouchMode::Single(plan)),
-            None,
-            extras,
+            ExchangeOptions {
+                observe_editor: true,
+                editor_touch: Some(EditorTouchMode::Single(plan)),
+                extras,
+                ..ExchangeOptions::default()
+            },
         )
     }
 
@@ -323,15 +313,8 @@ impl Prepared {
         block: Block,
         metadata: &AuthoredParameterMetadata,
     ) -> Result<Block> {
-        self.exchange_authored_with_manual_on_worker(
-            block,
-            metadata,
-            None,
-            false,
-            None,
-            ExchangeExtras::default(),
-        )
-        .map(|reply| reply.block)
+        self.exchange_authored_with_manual_on_worker(block, metadata, ExchangeOptions::default())
+            .map(|reply| reply.block)
     }
 
     /// Deliver one dense authored lane using metadata from this exact lease.
@@ -347,12 +330,11 @@ impl Prepared {
         }
         self.exchange_on_worker_with_metadata(
             block,
-            Some(metadata),
-            None,
-            false,
-            None,
-            Some(dense),
-            ExchangeExtras::default(),
+            ExchangeOptions {
+                metadata: Some(metadata),
+                dense: Some(dense),
+                ..ExchangeOptions::default()
+            },
         )
         .map(|reply| reply.block)
     }
@@ -389,12 +371,14 @@ impl Prepared {
         let result = if metadata.matches(self) {
             self.exchange_on_worker_with_metadata(
                 block,
-                Some(&metadata),
-                manual_parameter,
-                observe_editor,
-                None,
-                Some(dense),
-                extras,
+                ExchangeOptions {
+                    metadata: Some(&metadata),
+                    manual_parameter,
+                    observe_editor,
+                    dense: Some(dense),
+                    extras,
+                    ..ExchangeOptions::default()
+                },
             )
         } else {
             Err(Error::Protocol("authored parameter source differs"))
@@ -403,27 +387,22 @@ impl Prepared {
         result
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn exchange_authored_with_manual_on_worker(
         &mut self,
         block: Block,
         metadata: &AuthoredParameterMetadata,
-        manual_parameter: Option<crate::transport::ParameterPoint>,
-        observe_editor: bool,
-        editor_touch: Option<EditorTouchMode<'_>>,
-        extras: ExchangeExtras<'_>,
+        options: ExchangeOptions<'_>,
     ) -> Result<protocol::EditorPcm> {
         if !metadata.matches(self) {
             return Err(Error::Protocol("authored parameter source differs"));
         }
         self.exchange_on_worker_with_metadata(
             block,
-            Some(metadata),
-            manual_parameter,
-            observe_editor,
-            editor_touch,
-            None,
-            extras,
+            ExchangeOptions {
+                metadata: Some(metadata),
+                dense: None,
+                ..options
+            },
         )
     }
     /// Retain the exact capability observation with the lease that will run
@@ -462,10 +441,10 @@ impl Prepared {
     ) -> Result<Block> {
         self.exchange_armed_with_mode(
             block,
-            manual_parameter,
-            false,
-            None,
-            ExchangeExtras::default(),
+            ExchangeOptions {
+                manual_parameter,
+                ..ExchangeOptions::default()
+            },
         )
         .map(|reply| reply.block)
     }
@@ -478,10 +457,11 @@ impl Prepared {
     ) -> Result<protocol::EditorPcm> {
         self.exchange_armed_with_mode(
             block,
-            manual_parameter,
-            true,
-            None,
-            ExchangeExtras::default(),
+            ExchangeOptions {
+                manual_parameter,
+                observe_editor: true,
+                ..ExchangeOptions::default()
+            },
         )
     }
 
@@ -491,7 +471,13 @@ impl Prepared {
         block: Block,
         manual: Option<crate::transport::ParameterPoint>,
     ) -> Result<protocol::EditorPcm> {
-        self.exchange_armed_with_mode(block, manual, false, None, ExchangeExtras::default())
+        self.exchange_armed_with_mode(
+            block,
+            ExchangeOptions {
+                manual_parameter: manual,
+                ..ExchangeOptions::default()
+            },
+        )
     }
 
     /// A scoped editor gesture may temporarily replace one authored parameter.
@@ -538,10 +524,13 @@ impl Prepared {
         }
         self.exchange_armed_with_mode(
             block,
-            manual,
-            true,
-            Some(EditorTouchMode::Single(plan)),
-            extras,
+            ExchangeOptions {
+                manual_parameter: manual,
+                observe_editor: true,
+                editor_touch: Some(EditorTouchMode::Single(plan)),
+                extras,
+                ..ExchangeOptions::default()
+            },
         )
     }
 
@@ -557,12 +546,11 @@ impl Prepared {
         }
         self.exchange_on_worker_with_metadata(
             block,
-            None,
-            None,
-            true,
-            Some(EditorTouchMode::Group(plan)),
-            None,
-            ExchangeExtras::default(),
+            ExchangeOptions {
+                observe_editor: true,
+                editor_touch: Some(EditorTouchMode::Group(plan)),
+                ..ExchangeOptions::default()
+            },
         )
     }
 
@@ -590,10 +578,13 @@ impl Prepared {
         self.validate_editor_group(&block, plan, manual)?;
         self.exchange_armed_with_mode(
             block,
-            manual,
-            true,
-            Some(EditorTouchMode::Group(plan)),
-            extras,
+            ExchangeOptions {
+                manual_parameter: manual,
+                observe_editor: true,
+                editor_touch: Some(EditorTouchMode::Group(plan)),
+                extras,
+                ..ExchangeOptions::default()
+            },
         )
     }
 
@@ -640,10 +631,7 @@ impl Prepared {
     fn exchange_armed_with_mode(
         &mut self,
         block: Block,
-        manual_parameter: Option<crate::transport::ParameterPoint>,
-        observe_editor: bool,
-        editor_touch: Option<EditorTouchMode<'_>>,
-        extras: ExchangeExtras<'_>,
+        options: ExchangeOptions<'_>,
     ) -> Result<protocol::EditorPcm> {
         let metadata = self
             .authored_parameter_metadata
@@ -651,62 +639,43 @@ impl Prepared {
             .ok_or(Error::Protocol(
                 "authored parameter capability is not armed",
             ))?;
-        let result = self.exchange_authored_with_manual_on_worker(
-            block,
-            &metadata,
-            manual_parameter,
-            observe_editor,
-            editor_touch,
-            extras,
-        );
+        let result = self.exchange_authored_with_manual_on_worker(block, &metadata, options);
         self.authored_parameter_metadata = Some(metadata);
         result
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn exchange_on_worker_with_metadata(
         &mut self,
         block: Block,
-        metadata: Option<&AuthoredParameterMetadata>,
-        manual_parameter: Option<crate::transport::ParameterPoint>,
-        observe_editor: bool,
-        editor_touch: Option<EditorTouchMode<'_>>,
-        dense: Option<crate::transport::DenseParameterLane<'_>>,
-        extras: ExchangeExtras<'_>,
+        options: ExchangeOptions<'_>,
     ) -> Result<protocol::EditorPcm> {
         if self.faulted || self.retired.is_some() {
             return Err(Error::Protocol("instance lease is retired or faulted"));
         }
-        let result = self.exchange(
-            block,
-            metadata,
-            manual_parameter,
-            observe_editor,
-            editor_touch,
-            dense,
-            extras,
-        );
+        let result = self.exchange(block, options);
         if result.is_err() {
             self.faulted = true;
             self.lease.cancel_native();
         }
         result
     }
-    #[allow(clippy::too_many_arguments)]
     fn exchange(
         &mut self,
         block: Block,
-        metadata: Option<&AuthoredParameterMetadata>,
-        manual_parameter: Option<crate::transport::ParameterPoint>,
-        observe_editor: bool,
-        editor_touch: Option<EditorTouchMode<'_>>,
-        dense: Option<crate::transport::DenseParameterLane<'_>>,
-        extras: ExchangeExtras<'_>,
+        options: ExchangeOptions<'_>,
     ) -> Result<protocol::EditorPcm> {
-        let ExchangeExtras {
-            sidechain,
-            discrete_aux,
-        } = extras;
+        let ExchangeOptions {
+            metadata,
+            manual_parameter,
+            observe_editor,
+            editor_touch,
+            dense,
+            extras:
+                ExchangeExtras {
+                    sidechain,
+                    discrete_aux,
+                },
+        } = options;
         let expected_discrete_aux = match (self.discrete_aux_outputs, discrete_aux) {
             (None, None) => None,
             (Some(expected), Some(dst)) => Some((expected, dst)),
@@ -961,23 +930,20 @@ impl<'a> SidechainExchange<'a> {
     pub fn exchange_timed_on_worker(self, block: Block) -> Result<protocol::EditorPcm> {
         self.instance.exchange_on_worker_with_metadata(
             block,
-            None,
-            None,
-            false,
-            None,
-            None,
-            Self::extras(self.sidechain),
+            ExchangeOptions {
+                extras: Self::extras(self.sidechain),
+                ..ExchangeOptions::default()
+            },
         )
     }
     pub fn exchange_editor_on_worker(self, block: Block) -> Result<protocol::EditorPcm> {
         self.instance.exchange_on_worker_with_metadata(
             block,
-            None,
-            None,
-            true,
-            None,
-            None,
-            Self::extras(self.sidechain),
+            ExchangeOptions {
+                observe_editor: true,
+                extras: Self::extras(self.sidechain),
+                ..ExchangeOptions::default()
+            },
         )
     }
     pub fn exchange_editor_touch_on_worker(
@@ -1010,10 +976,12 @@ impl<'a> SidechainExchange<'a> {
     ) -> Result<protocol::EditorPcm> {
         self.instance.exchange_armed_with_mode(
             block,
-            manual_parameter,
-            true,
-            None,
-            Self::extras(self.sidechain),
+            ExchangeOptions {
+                manual_parameter,
+                observe_editor: true,
+                extras: Self::extras(self.sidechain),
+                ..ExchangeOptions::default()
+            },
         )
     }
     pub fn exchange_armed_authored_timed_on_worker(
@@ -1023,10 +991,11 @@ impl<'a> SidechainExchange<'a> {
     ) -> Result<protocol::EditorPcm> {
         self.instance.exchange_armed_with_mode(
             block,
-            manual,
-            false,
-            None,
-            Self::extras(self.sidechain),
+            ExchangeOptions {
+                manual_parameter: manual,
+                extras: Self::extras(self.sidechain),
+                ..ExchangeOptions::default()
+            },
         )
     }
     pub fn exchange_armed_authored_with_editor_touch_on_worker(
@@ -1079,23 +1048,20 @@ impl<'a> DiscreteAuxExchange<'a> {
     pub fn exchange_timed_on_worker(self, block: Block) -> Result<protocol::EditorPcm> {
         self.instance.exchange_on_worker_with_metadata(
             block,
-            None,
-            None,
-            false,
-            None,
-            None,
-            Self::extras(self.aux_outputs),
+            ExchangeOptions {
+                extras: Self::extras(self.aux_outputs),
+                ..ExchangeOptions::default()
+            },
         )
     }
     pub fn exchange_editor_on_worker(self, block: Block) -> Result<protocol::EditorPcm> {
         self.instance.exchange_on_worker_with_metadata(
             block,
-            None,
-            None,
-            true,
-            None,
-            None,
-            Self::extras(self.aux_outputs),
+            ExchangeOptions {
+                observe_editor: true,
+                extras: Self::extras(self.aux_outputs),
+                ..ExchangeOptions::default()
+            },
         )
     }
     pub fn exchange_editor_touch_on_worker(
@@ -1128,10 +1094,12 @@ impl<'a> DiscreteAuxExchange<'a> {
     ) -> Result<protocol::EditorPcm> {
         self.instance.exchange_armed_with_mode(
             block,
-            manual_parameter,
-            true,
-            None,
-            Self::extras(self.aux_outputs),
+            ExchangeOptions {
+                manual_parameter,
+                observe_editor: true,
+                extras: Self::extras(self.aux_outputs),
+                ..ExchangeOptions::default()
+            },
         )
     }
     pub fn exchange_armed_authored_timed_on_worker(
@@ -1141,10 +1109,11 @@ impl<'a> DiscreteAuxExchange<'a> {
     ) -> Result<protocol::EditorPcm> {
         self.instance.exchange_armed_with_mode(
             block,
-            manual,
-            false,
-            None,
-            Self::extras(self.aux_outputs),
+            ExchangeOptions {
+                manual_parameter: manual,
+                extras: Self::extras(self.aux_outputs),
+                ..ExchangeOptions::default()
+            },
         )
     }
     pub fn exchange_armed_authored_with_editor_touch_on_worker(

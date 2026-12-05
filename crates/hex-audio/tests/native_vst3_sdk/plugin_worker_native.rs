@@ -27,8 +27,8 @@ fn original_instance_with_profile(
     quantum: u16,
 ) -> hex_plugin_host::native::Prepared {
     use hex_plugin_host::{native::*, protocol::PresentationLatency};
-    use hex_plugin_worker::macos::build_identity::InstanceBuild;
     use hex_plugin_state::ClassId;
+    use hex_plugin_worker::macos::build_identity::InstanceBuild;
     use std::path::PathBuf;
     let receipt = PathBuf::from(std::env::var_os("HEX_VST3_INSTANCE_RECEIPT").unwrap());
     let fixtures = PathBuf::from(std::env::var_os("HEX_VST3_MACOS_RECEIPT").unwrap());
@@ -693,16 +693,19 @@ fn original_joining_effect_worker_applies_each_reserved_sample() {
         callback.begin_physical_callback(256).unwrap();
         callback
             .stage_effect_segment(
-                0,
-                &input,
-                &[],
-                &[],
-                &mut output,
-                SegmentTiming {
-                    playing: None,
-                    at: |_| None,
+                hex_plugin_host::transport::EffectSegment {
+                    frame_offset: 0,
+                    input: &input,
+                    sidechain: None,
+                    events: &[],
+                    parameters: &[],
+                    output: &mut output,
+                    timing: SegmentTiming {
+                        playing: None,
+                        at: |_| None,
+                    },
+                    origins: EffectSegmentOrigins::default(),
                 },
-                EffectSegmentOrigins::default(),
                 Some(lane),
             )
             .unwrap();

@@ -129,6 +129,10 @@ impl Channel {
     pub fn close(&self) {
         let _ = self.stream.shutdown(std::net::Shutdown::Both);
     }
+    #[cfg(unix)]
+    pub(crate) fn as_fd(&self) -> std::os::fd::BorrowedFd<'_> {
+        self.stream.as_fd()
+    }
     /// Write one audio-quantum PCM request into the bounded shared-memory ring
     /// and signal the worker with a 1-byte doorbell write (1 syscall, zero socket
     /// payload copy). Falls back to direct socket send when SHM is not attached.
@@ -367,12 +371,100 @@ fn deadline(until: Instant) -> Result<()> {
         Ok(())
     }
 }
+#[cfg(unix)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FdWaitOutcome {
+    Ready,
+    Closed,
+    TimedOut,
+    Interrupted,
+}
+
+#[cfg(unix)]
+fn to_timespec(duration: Duration) -> rustix::event::Timespec {
+    rustix::event::Timespec {
+        tv_sec: i64::try_from(duration.as_secs()).unwrap_or(0),
+        tv_nsec: i64::from(duration.subsec_nanos()),
+    }
+}
+
+/// Wait on up to 4 descriptors via kernel `poll(2)` for at most `max_slice`,
+/// capped at `until`. Returns `Closed` if any watched descriptor reports
+/// `HUP`, `ERR`, or `NVAL` (such as child exit EOF), `Ready` if any watched
+/// descriptor becomes ready, `Interrupted` on `EINTR`, or `TimedOut` when
+/// the slice/deadline elapses.
+#[cfg(unix)]
+pub(crate) fn wait_fds_slice(
+    fds: &[(std::os::fd::BorrowedFd<'_>, rustix::event::PollFlags)],
+    until: Instant,
+    max_slice: Duration,
+) -> FdWaitOutcome {
+    let remaining = until.saturating_duration_since(Instant::now());
+    if remaining.is_zero() {
+        return FdWaitOutcome::TimedOut;
+    }
+    let slice = remaining.min(max_slice);
+    let timeout = to_timespec(slice);
+    if fds.is_empty() {
+        return match rustix::event::poll(&mut [], Some(&timeout)) {
+            Ok(_) => FdWaitOutcome::TimedOut,
+            Err(rustix::io::Errno::INTR) => FdWaitOutcome::Interrupted,
+            Err(_) => FdWaitOutcome::TimedOut,
+        };
+    }
+    let mut storage = [
+        rustix::event::PollFd::new(&fds[0].0, fds[0].1),
+        rustix::event::PollFd::new(&fds[0].0, fds[0].1),
+        rustix::event::PollFd::new(&fds[0].0, fds[0].1),
+        rustix::event::PollFd::new(&fds[0].0, fds[0].1),
+    ];
+    let count = fds.len().min(storage.len());
+    for (dst, (fd, flags)) in storage[..count].iter_mut().zip(fds.iter()) {
+        *dst = rustix::event::PollFd::new(fd, *flags);
+    }
+    match rustix::event::poll(&mut storage[..count], Some(&timeout)) {
+        Ok(0) => FdWaitOutcome::TimedOut,
+        Ok(_) => {
+            let closed = storage[..count].iter().any(|pfd| {
+                let revents = pfd.revents();
+                revents.contains(rustix::event::PollFlags::HUP)
+                    || revents.contains(rustix::event::PollFlags::ERR)
+                    || revents.contains(rustix::event::PollFlags::NVAL)
+            });
+            if closed {
+                FdWaitOutcome::Closed
+            } else {
+                FdWaitOutcome::Ready
+            }
+        }
+        Err(rustix::io::Errno::INTR) => FdWaitOutcome::Interrupted,
+        Err(_) => FdWaitOutcome::Closed,
+    }
+}
+
+/// Bounded control-side wait slice (at most 1 ms, capped at `until`) using
+/// signal-interruptible kernel `poll(2)` on Unix or a condvar timeout on
+/// non-Unix platforms (no fixed sleep polling).
 pub(crate) fn pause(until: Instant) {
-    std::thread::sleep(
-        until
-            .saturating_duration_since(Instant::now())
-            .min(Duration::from_millis(1)),
-    );
+    let slice = until
+        .saturating_duration_since(Instant::now())
+        .min(Duration::from_millis(1));
+    if slice.is_zero() {
+        return;
+    }
+    #[cfg(unix)]
+    {
+        let _ = wait_fds_slice(&[], until, slice);
+    }
+    #[cfg(not(unix))]
+    {
+        let pair = (std::sync::Mutex::new(()), std::sync::Condvar::new());
+        let guard = pair
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _ = pair.1.wait_timeout(guard, slice);
+    }
 }
 
 fn remaining(until: Instant) -> Result<Duration> {
@@ -677,6 +769,92 @@ mod send_tests {
         ));
         channel.close();
         assert_eq!(peer.read(&mut [0; 1]).unwrap(), 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn wait_fds_slice_wakes_immediately_on_readiness_and_exit_fd_close() {
+        let (stream, mut peer) = UnixStream::pair().unwrap();
+        let (exit_fd, exit_peer) = UnixStream::pair().unwrap();
+        let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+        let writer = std::thread::spawn(move || {
+            ready_rx.recv().unwrap();
+            peer.write_all(&[1_u8]).unwrap();
+            peer
+        });
+        let started = Instant::now();
+        let long_deadline = started + Duration::from_secs(2);
+        ready_tx.send(()).unwrap();
+        let outcome = wait_fds_slice(
+            &[
+                (stream.as_fd(), rustix::event::PollFlags::IN),
+                (exit_fd.as_fd(), rustix::event::PollFlags::IN),
+            ],
+            long_deadline,
+            Duration::from_secs(2),
+        );
+        let peer = writer.join().unwrap();
+        assert_eq!(outcome, FdWaitOutcome::Ready);
+        assert!(
+            started.elapsed() < Duration::from_millis(250),
+            "socket readiness must wake immediately without waiting out deadline"
+        );
+        drop(peer);
+
+        // Drain the ready byte so only exit_fd close can wake the next wait.
+        let mut drained = [0_u8; 1];
+        (&stream).read_exact(&mut drained).unwrap();
+        let (stream2, _peer2) = UnixStream::pair().unwrap();
+        let (close_tx, close_rx) = std::sync::mpsc::channel();
+        let closer = std::thread::spawn(move || {
+            close_rx.recv().unwrap();
+            drop(exit_peer);
+        });
+        let close_started = Instant::now();
+        close_tx.send(()).unwrap();
+        let close_outcome = wait_fds_slice(
+            &[
+                (stream2.as_fd(), rustix::event::PollFlags::IN),
+                (exit_fd.as_fd(), rustix::event::PollFlags::IN),
+            ],
+            close_started + Duration::from_secs(2),
+            Duration::from_secs(2),
+        );
+        closer.join().unwrap();
+        assert_eq!(close_outcome, FdWaitOutcome::Closed);
+        assert!(
+            close_started.elapsed() < Duration::from_millis(250),
+            "exit_fd close must wake immediately without waiting out deadline"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn wait_fds_slice_and_pause_enforce_bounded_timeout_expiration() {
+        let (stream, _peer) = UnixStream::pair().unwrap();
+        let start = Instant::now();
+        let deadline = start + Duration::from_millis(20);
+        let outcome = wait_fds_slice(
+            &[(stream.as_fd(), rustix::event::PollFlags::IN)],
+            deadline,
+            Duration::from_millis(100),
+        );
+        assert_eq!(outcome, FdWaitOutcome::TimedOut);
+        assert!(
+            Instant::now() >= deadline,
+            "wait_fds_slice must not return TimedOut before deadline"
+        );
+        assert!(
+            start.elapsed() < Duration::from_millis(250),
+            "wait_fds_slice must remain bounded by deadline"
+        );
+
+        let cap_start = Instant::now();
+        pause(cap_start + Duration::from_secs(5));
+        assert!(
+            cap_start.elapsed() < Duration::from_millis(100),
+            "pause must cap its wait slice rather than waiting out a distant deadline"
+        );
     }
 }
 

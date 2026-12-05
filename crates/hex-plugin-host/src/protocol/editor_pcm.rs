@@ -221,7 +221,18 @@ pub(crate) fn editor_pcm_with_discrete_aux(
     previous: u64,
     discrete_aux: Option<(DiscreteAuxOutputConfig, &mut DiscreteAuxOutputBlock)>,
 ) -> Result<EditorPcm> {
-    decode(bytes, config, sequence, previous, 0, &[], 0, discrete_aux)
+    decode(
+        bytes,
+        config,
+        EditorDecodeExpectation {
+            sequence,
+            previous,
+            touch: 0,
+            targets: &[],
+            previous_restoration: 0,
+        },
+        discrete_aux,
+    )
 }
 
 #[cfg(test)]
@@ -247,15 +258,17 @@ pub(crate) fn editor_touch_pcm_with_discrete_aux(
     decode(
         bytes,
         config,
-        sequence,
-        previous,
-        EDITOR_TOUCH_BIT,
-        &[EditorTouchTarget {
-            parameter: plan.parameter,
-            base: plan.base,
-            reading: plan.reading,
-        }],
-        previous_restoration,
+        EditorDecodeExpectation {
+            sequence,
+            previous,
+            touch: EDITOR_TOUCH_BIT,
+            targets: &[EditorTouchTarget {
+                parameter: plan.parameter,
+                base: plan.base,
+                reading: plan.reading,
+            }],
+            previous_restoration,
+        },
         discrete_aux,
     )
 }
@@ -293,11 +306,13 @@ pub(crate) fn editor_group_touch_pcm_with_discrete_aux(
     decode(
         bytes,
         config,
-        sequence,
-        previous,
-        EDITOR_GROUP_TOUCH_BIT,
-        plan.targets(),
-        previous_restoration,
+        EditorDecodeExpectation {
+            sequence,
+            previous,
+            touch: EDITOR_GROUP_TOUCH_BIT,
+            targets: plan.targets(),
+            previous_restoration,
+        },
         discrete_aux,
     )
 }
@@ -323,17 +338,28 @@ pub(crate) fn editor_group_touch_pcm(
 }
 
 #[cfg(any(test, all(target_os = "macos", target_arch = "aarch64")))]
-#[allow(clippy::too_many_arguments)]
-fn decode(
-    bytes: &[u8],
-    config: &Configuration,
+struct EditorDecodeExpectation<'a> {
     sequence: u64,
     previous: u64,
     touch: u16,
-    targets: &[EditorTouchTarget],
-    mut previous_restoration: u64,
+    targets: &'a [EditorTouchTarget],
+    previous_restoration: u64,
+}
+
+#[cfg(any(test, all(target_os = "macos", target_arch = "aarch64")))]
+fn decode(
+    bytes: &[u8],
+    config: &Configuration,
+    expected: EditorDecodeExpectation<'_>,
     discrete_aux: Option<(DiscreteAuxOutputConfig, &mut DiscreteAuxOutputBlock)>,
 ) -> Result<EditorPcm> {
+    let EditorDecodeExpectation {
+        sequence,
+        previous,
+        touch,
+        targets,
+        mut previous_restoration,
+    } = expected;
     let (header, payload) = bytes
         .split_first_chunk::<HEADER_BYTES>()
         .ok_or(Error::Protocol("missing instance editor PCM header"))?;

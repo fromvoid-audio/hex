@@ -1,6 +1,6 @@
 //! Receipts from the original native Host's bounded callback FIFO. The same
 //! serialized reader interleaves these control exchanges with PCM/capture.
-use super::exchange::{self, EditSequenceMode, ExchangeChannel};
+use super::exchange::{self, EditPollKind, EditPollRequest, EditSequenceMode, ExchangeChannel};
 use super::*;
 
 impl Prepared {
@@ -19,7 +19,7 @@ impl Prepared {
             }
             return result;
         }
-        Ok(self.poll_edits_on_worker(false, false)?.edits)
+        Ok(self.poll_edits_on_worker(EditPollKind::Standard)?.edits)
     }
 
     /// Opt this source into latency restart recovery and read a bounded batch.
@@ -35,20 +35,16 @@ impl Prepared {
             }
             return result;
         }
-        self.poll_edits_on_worker(true, false)
+        self.poll_edits_on_worker(EditPollKind::Recovery)
     }
 
     /// Apply one batch of queued editor changes on the original SDK worker
     /// using a parameter-only call and preserving the completed PCM prefix.
     pub fn service_idle_editor_edits_on_worker(&mut self) -> Result<protocol::RecoveryEdits> {
-        self.poll_edits_on_worker(true, true)
+        self.poll_edits_on_worker(EditPollKind::FlushIdle)
     }
 
-    fn poll_edits_on_worker(
-        &mut self,
-        recovery: bool,
-        flush_idle: bool,
-    ) -> Result<protocol::RecoveryEdits> {
+    fn poll_edits_on_worker(&mut self, kind: EditPollKind) -> Result<protocol::RecoveryEdits> {
         let result = (|| {
             self.require_live_epoch()?;
             let operation = self
@@ -66,11 +62,12 @@ impl Prepared {
             };
             let (result, _) = exchange::poll_edits_exchange(
                 &mut io,
-                EditSequenceMode::Exact(sequence),
-                operation,
-                previous,
-                recovery,
-                flush_idle,
+                EditPollRequest {
+                    sequence_mode: EditSequenceMode::Exact(sequence),
+                    operation,
+                    previous,
+                    kind,
+                },
             )?;
             self.require_live_epoch()?;
             self.edit_query_sequence = operation;
@@ -92,12 +89,15 @@ impl Quiescent {
     /// Observe uncovered restart intent before planning this stopped epoch's
     /// resume. A new ordinal can arrive during SDK activation.
     pub fn poll_recovery_edits_on_control(&mut self) -> Result<protocol::RecoveryEdits> {
-        self.instance.poll_edits_on_worker(true, false)
+        self.instance.poll_edits_on_worker(EditPollKind::Recovery)
     }
 
     /// Same original stopped reader; polling alone never processes Perform.
     /// Apply pending values through the legitimate zero-frame flush contract.
     pub fn poll_parameter_edits_on_control(&mut self) -> Result<protocol::ParameterEdits> {
-        Ok(self.instance.poll_edits_on_worker(false, false)?.edits)
+        Ok(self
+            .instance
+            .poll_edits_on_worker(EditPollKind::Standard)?
+            .edits)
     }
 }
