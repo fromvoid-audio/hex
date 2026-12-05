@@ -358,8 +358,8 @@ impl DraftWriter {
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {}
                 Err(error) => return Err(error.into()),
             }
-            let source = match canonical_source {
-                Some(token) => std::borrow::Cow::Borrowed(token.bytes()),
+            let source = match canonical_source.and_then(FileToken::inline_bytes) {
+                Some(bytes) => std::borrow::Cow::Borrowed(bytes),
                 None => std::borrow::Cow::Owned(encode(source)?),
             };
             let mut prefix = [0; PREFIX_BYTES];
@@ -937,7 +937,7 @@ impl DraftReader {
     /// Compare complete strict canonical project encoding, not volatile identity.
     pub fn source_matches(&self, source: &Project) -> Result<bool, DraftError> {
         encode(source)
-            .map(|bytes| bytes.as_slice() == self.token.bytes())
+            .map(|bytes| self.token.matches_slice(&bytes))
             .map_err(|source| self.error(source))
     }
     /// Read a caller-owned ordinal page from the validated prefix. Unused slots

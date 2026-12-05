@@ -1,6 +1,6 @@
 //! Optimistic existing-project replacement with one validated recovery generation.
 use crate::{
-    FileToken, StorageError, decode, encode,
+    FileToken, StorageError, encode,
     extended_attributes::{self, MetadataWarning},
     files::read_document,
 };
@@ -71,7 +71,7 @@ pub fn prepare_replacement_within<'a>(
 ) -> Result<PreparedReplacement<'a>, StorageError> {
     let bytes = encode(project)?;
     let requires_confirmation = expected.requires_schema_upgrade_for(project)
-        || (expected.bytes().len() <= limit && bytes.len() > limit);
+        || (expected.byte_len() <= limit && bytes.len() > limit);
     Ok(PreparedReplacement {
         target,
         expected,
@@ -228,16 +228,60 @@ fn replace_encoded_with_hooks(
         }
     };
     let new_bytes = encode_project()?;
-    let header = envelope_header(&basename, expected.bytes().len())?;
+    let header = envelope_header(&basename, expected.byte_len())?;
 
     let mut project_temp = prepare_temp(&parent, &new_bytes, Some(target_permissions.clone()))?;
     // Best effort: lost attributes are reported, never a reason to refuse the save.
     let metadata_warnings = copy_metadata(target, &project_temp.path);
-    let mut recovery_temp = prepare_temp_with(&parent, Some(target_permissions.clone()), |file| {
-        file.write_all(&header)?;
-        file.write_all(basename.as_bytes())?;
-        file.write_all(expected.bytes())
-    })?;
+    let mut recovery_temp = if let Some(inline) = expected.inline_bytes() {
+        prepare_temp_with(&parent, Some(target_permissions.clone()), |file| {
+            file.write_all(&header)?;
+            file.write_all(basename.as_bytes())?;
+            file.write_all(inline)
+        })?
+    } else {
+        // Large document (> INLINE_TOKEN_BYTES_LIMIT): stream verified target bytes
+        // straight into the recovery sidecar while hashing so RAM stays bounded
+        // and any concurrent mutation aborts before publication.
+        let mut digest_matched = false;
+        let temp = prepare_temp_with(&parent, Some(target_permissions.clone()), |file| {
+            use sha2::{Digest, Sha256};
+            use std::io::Read;
+            file.write_all(&header)?;
+            file.write_all(basename.as_bytes())?;
+            let (mut source, source_meta) = crate::files::open_document(target)?;
+            if source_meta.len() != expected.byte_len() as u64 {
+                return Ok(());
+            }
+            let mut hasher = Sha256::new();
+            let mut buf = [0u8; 64 * 1024];
+            let mut total = 0usize;
+            loop {
+                let count = match source.read(&mut buf) {
+                    Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+                    res => res?,
+                };
+                if count == 0 {
+                    break;
+                }
+                total = total.saturating_add(count);
+                if total > expected.byte_len() {
+                    return Ok(());
+                }
+                hasher.update(&buf[..count]);
+                file.write_all(&buf[..count])?;
+            }
+            let digest: [u8; 32] = hasher.finalize().into();
+            digest_matched = total == expected.byte_len() && digest == expected.sha256();
+            Ok(())
+        })?;
+        if !digest_matched {
+            return Err(StorageError::Conflict {
+                path: target.to_path_buf(),
+            });
+        }
+        temp
+    };
 
     // Refresh both paths before committing the recovery copy using lightweight
     // metadata fingerprints (falling back to full read only if target metadata changed).
@@ -398,7 +442,7 @@ fn check_target_initial(
     expected: &FileToken,
 ) -> Result<(Permissions, FileFingerprint), StorageError> {
     let metadata = inspect_target_metadata(path)?;
-    if metadata.len() != expected.bytes().len() as u64 {
+    if metadata.len() != expected.byte_len() as u64 {
         return Err(StorageError::Conflict {
             path: path.to_path_buf(),
         });
@@ -424,7 +468,7 @@ fn recheck_target_fast(
     if current_fingerprint == *initial_fingerprint {
         return Ok(());
     }
-    if metadata.len() != expected.bytes().len() as u64 {
+    if metadata.len() != expected.byte_len() as u64 {
         return Err(StorageError::Conflict {
             path: path.to_path_buf(),
         });
@@ -661,9 +705,12 @@ fn decode_envelope(
             "recovery sidecar belongs to a different project target; use save as",
         ));
     }
-    let project = decode(payload)?;
+    let decoded = crate::decode_with_metadata(payload)?;
     let start = bytes.len() - payload.len();
-    Ok((project, FileToken::from_validated_suffix(bytes, start)))
+    Ok((
+        decoded.project,
+        FileToken::from_decoded(bytes, start, decoded.version, decoded.capabilities),
+    ))
 }
 
 /// Validate envelope framing and return its bound target name and payload.

@@ -24,7 +24,7 @@ mod tests;
 #[cfg(test)]
 use crate::CAPABILITY_MANIFEST_SCHEMA_VERSION;
 pub(crate) use capabilities::{capabilities_for, requires_manifest_schema};
-pub(crate) use codec::{decode, encode};
+pub(crate) use codec::{decode_with_metadata, encode};
 #[cfg(test)]
 use features::{SCHEMA_FEATURES, SUPPORTED_CAPABILITIES, post_112_feature_count};
 pub(crate) use features::{refuse_post_63_features, schema_version_for};
