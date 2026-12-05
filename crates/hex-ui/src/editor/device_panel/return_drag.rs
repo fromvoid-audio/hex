@@ -141,6 +141,14 @@ pub(super) fn render_chain(
     if proposed == Some(geometry.len()) {
         chain = chain.children([view.proposed_plugin_slot_card(cx)]);
     }
+    let mut tail = div()
+        .min_w(px(40.0))
+        .h(px(DEVICE_FRAME_HEIGHT))
+        .flex_1()
+        .id("return-chain-tail");
+    if visible_devices.is_empty() && proposed.is_none() {
+        tail = tail.child(device_add::empty_chain_section(view, cx));
+    }
     chain.child(render_return_drop_target(
         view,
         cx,
@@ -148,11 +156,7 @@ pub(super) fn render_chain(
         None,
         None,
         visible_bounds,
-        div()
-            .min_w(px(40.0))
-            .h(px(DEVICE_FRAME_HEIGHT))
-            .flex_1()
-            .id("return-chain-tail"),
+        tail,
     ))
 }
 

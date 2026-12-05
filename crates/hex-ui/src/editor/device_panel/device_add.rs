@@ -3,6 +3,10 @@ use super::*;
 
 #[derive(Clone, Copy)]
 pub(super) enum Target {
+    First {
+        generation: u64,
+        owner: DevicePanelOwner,
+    },
     After {
         generation: u64,
         owner: DevicePanelOwner,
@@ -72,6 +76,18 @@ pub(super) fn destination(view: &EditorView, owner: DevicePanelOwner) -> Option<
         return Some(Destination::Chain { before: None });
     };
     match target {
+        Target::First {
+            generation,
+            owner: target_owner,
+        } => {
+            if target_owner != owner || generation != view.project_generation {
+                return None;
+            }
+            let order = chain_ids(&state.project, owner);
+            Some(Destination::Chain {
+                before: order.first().copied(),
+            })
+        }
         Target::After {
             generation,
             owner: target_owner,
@@ -155,4 +171,56 @@ pub(super) fn button(
             });
             device_picker::open(view, window, cx);
         }))
+}
+
+/// Compact empty-chain section with a `+` button matching the post-meter insertion control.
+pub(super) fn empty_chain_section(
+    view: &EditorView,
+    cx: &mut Context<EditorView>,
+) -> Stateful<Div> {
+    let owner = view.device_panel.owner;
+    let generation = view.project_generation;
+    let button = hex_widgets::action(theme::text("+"), theme::action_style())
+        .id("device-chain-empty-add")
+        .debug_selector(|| "device-chain-empty-add".into())
+        .size(px(14.0))
+        .flex_shrink_0()
+        .rounded_full()
+        .text_size(px(10.0))
+        .line_height(px(12.0));
+    div()
+        .id("device-chain-empty-section")
+        .debug_selector(|| "device-chain-empty-section".into())
+        .w(px(24.0))
+        .h(px(DEVICE_FRAME_HEIGHT))
+        .flex()
+        .flex_shrink_0()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .rounded(px(hex_widgets::DEVICE_CORNER_RADIUS))
+        .border_1()
+        .border_color(rgb(theme::color(theme::PaletteRole::Border)))
+        .bg(rgb(theme::color(theme::PaletteRole::Background)))
+        .hover(|style| style.bg(rgb(theme::color(theme::PaletteRole::Raised))))
+        .cursor_pointer()
+        .tooltip(|_, cx| {
+            cx.new(|_| super::super::transport::MiniTooltip {
+                kind: crate::tooltips::Kind::Identification,
+                description: "insert device here".into(),
+            })
+            .into()
+        })
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(cx.listener(move |view, _, window, cx| {
+            cx.stop_propagation();
+            let Some(owner) = owner.filter(|owner| {
+                generation == view.project_generation && view.device_panel.owner == Some(*owner)
+            }) else {
+                return;
+            };
+            view.device_panel.add_menu_target = Some(Target::First { generation, owner });
+            device_picker::open(view, window, cx);
+        }))
+        .child(button)
 }
