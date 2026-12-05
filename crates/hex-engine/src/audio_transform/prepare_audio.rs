@@ -348,7 +348,7 @@ impl AudioTransformPreparation {
         drop(owned_source);
         drop(scratch_reservation);
         mapping::apply_fade(&mut rendered, 0, edit, tempo_map, &self.shutdown)?;
-        let audio = Audio::from_derived(source.sample_rate(), rendered, reservation)?;
+        let audio = crate::audio_from_derived(source.sample_rate(), rendered, reservation)?;
         self.retain(Entry {
             source: source.clone(),
             key: EntryKey::Root {

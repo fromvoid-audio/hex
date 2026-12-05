@@ -3,10 +3,10 @@
 //! Run with:
 //! `cargo run --release -p hex-media --example profile_waveform`
 
-use hex_engine::Audio;
 use hex_media::waveform::{
     MAX_BINS, Peak, Repeat, Waveform, summarize, summarize_peaks, summarize_repeated,
 };
+use hex_pcm::Audio;
 use std::hint::black_box;
 use std::time::{Duration, Instant};
 

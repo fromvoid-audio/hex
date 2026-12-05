@@ -8,9 +8,9 @@ impl<'a> AudioRootStorageLedger<'a> {
         &mut self,
         audio: &'a crate::Audio,
     ) -> Result<(), AudioStorageError> {
-        let capacity = audio.frames.values.capacity();
+        let capacity = audio.pcm_capacity_frames();
         self.data(
-            Owner::shared(&audio.frames),
+            Owner::shared(audio.shared_data()),
             Location("resident-buffer", 0),
             Declaration {
                 bytes: capacity
@@ -92,19 +92,25 @@ impl<'a> AudioRootStorageLedger<'a> {
         handle: u64,
     ) -> Result<(), AudioStorageError> {
         let allocations = audio
-            .pcm_arc_receipt
-            .and_then(|r| r.checked_allocations(audio))
+            .receipt()
+            .and_then(|r| crate::pcm_arc::checked_allocations(r, audio))
             .ok_or(AudioStorageError::UnknownStorage)?;
-        self.shared(&audio.frames, Some(allocations[0]), field, handle, None)?;
+        self.shared(
+            audio.shared_data(),
+            Some(allocations[0]),
+            field,
+            handle,
+            None,
+        )?;
         let (payload, overhead) = allocations[1];
         self.data(
-            Owner::shared(&audio.frames),
+            Owner::shared(audio.shared_data()),
             Location("resident-buffer", 0),
             Declaration {
                 bytes: payload
                     .checked_add(overhead)
                     .ok_or(AudioStorageError::Overflow)?,
-                capacity: audio.frames.values.capacity(),
+                capacity: audio.pcm_capacity_frames(),
                 element_bytes: std::mem::size_of::<crate::Frame>(),
                 overhead,
             },

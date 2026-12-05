@@ -116,7 +116,7 @@ impl Waveform {
 mod tests {
     use super::*;
     use crate::waveform::{Repeat, summarize, summarize_peaks, summarize_repeated};
-    use hex_engine::Audio;
+    use hex_pcm::Audio;
     use hex_project::ClipFade;
     use std::cell::Cell;
 

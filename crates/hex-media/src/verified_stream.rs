@@ -1,7 +1,7 @@
 //! Content-verified random-access audio reads (WAV, RF64/BW64, AIFF/AIFC, FLAC) over captured raw-file pages.
 use crate::file_identity::{check_metadata, open_source};
 use crate::{ImportError, WavReaderLimits, aiff, flac, media, wav};
-use hex_engine::Frame;
+use hex_pcm::Frame;
 use sha2::{Digest, Sha256};
 use std::{
     fs::File,
@@ -347,6 +347,17 @@ impl VerifiedWavReader {
                         wav_layout.data_offset,
                         wav_layout.data_bytes,
                         wav_layout.format.bits_per_sample,
+                        false,
+                    )
+                }
+                media::MediaLayout::Aiff(aiff_layout)
+                    if aiff_layout.format.encoding == crate::aiff::AiffEncoding::FloatBe =>
+                {
+                    FloatFiniteScanner::new(
+                        aiff_layout.data_offset,
+                        aiff_layout.data_bytes,
+                        aiff_layout.format.bits_per_sample,
+                        true,
                     )
                 }
                 _ => None,
@@ -576,13 +587,14 @@ impl VerifiedWavReader {
         let layout = {
             check_metadata(&file, captured_len, captured_modified)?;
             let mut verified = VerifiedPageReader::new(
-                &mut file,
-                &mut file_pos,
-                manifest.page_digests(),
-                &mut scratch,
-                &mut cached_page,
-                captured_len,
-                captured_modified,
+                VerifiedPageIo {
+                    file: &mut file,
+                    file_pos: &mut file_pos,
+                    digests: manifest.page_digests(),
+                    scratch: &mut scratch,
+                    cached_page: &mut cached_page,
+                },
+                (captured_len, captured_modified),
                 &mut cancelled,
                 PageReadAccounting {
                     reads: &mut raw_page_reads,
@@ -830,13 +842,14 @@ impl VerifiedWavReader {
         let layout = &self.layout;
         let decode_count = {
             let mut verified = VerifiedPageReader::new(
-                &mut self.file,
-                &mut self.file_pos,
-                self.manifest.page_digests(),
-                &mut self.scratch,
-                &mut self.cached_page,
-                captured_len,
-                captured_modified,
+                VerifiedPageIo {
+                    file: &mut self.file,
+                    file_pos: &mut self.file_pos,
+                    digests: self.manifest.page_digests(),
+                    scratch: &mut self.scratch,
+                    cached_page: &mut self.cached_page,
+                },
+                (captured_len, captured_modified),
                 &mut page_cancelled,
                 PageReadAccounting {
                     reads: &mut self.raw_page_reads,
@@ -974,13 +987,14 @@ impl VerifiedWavCoverage<'_> {
         check_metadata(&reader.file, len, modified)?;
         {
             let mut verified = VerifiedPageReader::new(
-                &mut reader.file,
-                &mut reader.file_pos,
-                reader.manifest.page_digests(),
-                &mut reader.scratch,
-                &mut reader.cached_page,
-                len,
-                modified,
+                VerifiedPageIo {
+                    file: &mut reader.file,
+                    file_pos: &mut reader.file_pos,
+                    digests: reader.manifest.page_digests(),
+                    scratch: &mut reader.scratch,
+                    cached_page: &mut reader.cached_page,
+                },
+                (len, modified),
                 &mut cancelled,
                 PageReadAccounting {
                     reads: &mut reader.raw_page_reads,
@@ -1035,13 +1049,14 @@ struct PageReadAccounting<'a> {
     coverage: Option<&'a mut [u8]>,
 }
 
-/// Single-pass IEEE float finiteness scanner for verified WAV opening.
+/// Single-pass IEEE float finiteness scanner for verified WAV and AIFF-C opening.
 /// Checks every sample byte within `[data_offset .. data_offset + data_bytes]`
 /// as pages are read and hashed, including samples straddling 64 KiB boundaries.
 struct FloatFiniteScanner {
     data_start: u64,
     data_end: u64,
     sample_bytes: usize,
+    big_endian: bool,
     checked_bytes: u64,
     carry: [u8; 8],
     carry_len: usize,
@@ -1049,7 +1064,12 @@ struct FloatFiniteScanner {
 }
 
 impl FloatFiniteScanner {
-    fn new(data_offset: u64, data_bytes: u64, bits_per_sample: u16) -> Option<Self> {
+    fn new(
+        data_offset: u64,
+        data_bytes: u64,
+        bits_per_sample: u16,
+        big_endian: bool,
+    ) -> Option<Self> {
         let sample_bytes = match bits_per_sample {
             32 => 4,
             64 => 8,
@@ -1063,6 +1083,7 @@ impl FloatFiniteScanner {
             data_start: data_offset,
             data_end,
             sample_bytes,
+            big_endian,
             checked_bytes: 0,
             carry: [0; 8],
             carry_len: 0,
@@ -1114,22 +1135,41 @@ impl FloatFiniteScanner {
 
         if self.sample_bytes == 4 {
             let mut chunks = slice.chunks_exact(32);
-            for chunk in &mut chunks {
-                let mut bad = 0_u32;
-                for offset in [0, 4, 8, 12, 16, 20, 24, 28] {
-                    let bits = u32::from_le_bytes([
-                        chunk[offset],
-                        chunk[offset + 1],
-                        chunk[offset + 2],
-                        chunk[offset + 3],
-                    ]);
-                    // Adding 0x0080_0000 to `(bits & 0x7fff_ffff)` sets bit 31 iff
-                    // exponent == 0xff (NaN or +/-Inf), with zero branches.
-                    bad |= (bits & 0x7fff_ffff).wrapping_add(0x0080_0000);
+            if self.big_endian {
+                for chunk in &mut chunks {
+                    let mut bad = 0_u32;
+                    for offset in [0, 4, 8, 12, 16, 20, 24, 28] {
+                        let bits = u32::from_be_bytes([
+                            chunk[offset],
+                            chunk[offset + 1],
+                            chunk[offset + 2],
+                            chunk[offset + 3],
+                        ]);
+                        bad |= (bits & 0x7fff_ffff).wrapping_add(0x0080_0000);
+                    }
+                    if (bad & 0x8000_0000) != 0 {
+                        self.all_finite = false;
+                        return;
+                    }
                 }
-                if (bad & 0x8000_0000) != 0 {
-                    self.all_finite = false;
-                    return;
+            } else {
+                for chunk in &mut chunks {
+                    let mut bad = 0_u32;
+                    for offset in [0, 4, 8, 12, 16, 20, 24, 28] {
+                        let bits = u32::from_le_bytes([
+                            chunk[offset],
+                            chunk[offset + 1],
+                            chunk[offset + 2],
+                            chunk[offset + 3],
+                        ]);
+                        // Adding 0x0080_0000 to `(bits & 0x7fff_ffff)` sets bit 31 iff
+                        // exponent == 0xff (NaN or +/-Inf), with zero branches.
+                        bad |= (bits & 0x7fff_ffff).wrapping_add(0x0080_0000);
+                    }
+                    if (bad & 0x8000_0000) != 0 {
+                        self.all_finite = false;
+                        return;
+                    }
                 }
             }
             let mut singles = chunks.remainder().chunks_exact(4);
@@ -1163,12 +1203,22 @@ impl FloatFiniteScanner {
     #[inline]
     fn sample_is_finite(&self, bytes: &[u8]) -> bool {
         if self.sample_bytes == 4 {
-            let bits = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+            let raw = [bytes[0], bytes[1], bytes[2], bytes[3]];
+            let bits = if self.big_endian {
+                u32::from_be_bytes(raw)
+            } else {
+                u32::from_le_bytes(raw)
+            };
             (bits & 0x7f80_0000) != 0x7f80_0000
         } else {
-            let value = f64::from_le_bytes([
+            let raw = [
                 bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
-            ]);
+            ];
+            let value = if self.big_endian {
+                f64::from_be_bytes(raw)
+            } else {
+                f64::from_le_bytes(raw)
+            };
             (value as f32).is_finite()
         }
     }
@@ -1306,6 +1356,14 @@ impl WavFrameScanner {
     }
 }
 
+struct VerifiedPageIo<'a> {
+    file: &'a mut File,
+    file_pos: &'a mut Option<u64>,
+    digests: &'a [[u8; DIGEST_BYTES]],
+    scratch: &'a mut [u8],
+    cached_page: &'a mut Option<usize>,
+}
+
 struct VerifiedPageReader<'a> {
     file: &'a mut File,
     file_pos: &'a mut Option<u64>,
@@ -1322,29 +1380,22 @@ struct VerifiedPageReader<'a> {
 }
 
 impl<'a> VerifiedPageReader<'a> {
-    // Fixed reader owners plus the optional test-only I/O failure plan.
-    #[allow(clippy::too_many_arguments)]
     fn new(
-        file: &'a mut File,
-        file_pos: &'a mut Option<u64>,
-        digests: &'a [[u8; DIGEST_BYTES]],
-        scratch: &'a mut [u8],
-        cached_page: &'a mut Option<usize>,
-        captured_len: u64,
-        captured_modified: SystemTime,
+        io: VerifiedPageIo<'a>,
+        (captured_len, captured_modified): (u64, SystemTime),
         cancelled: &'a mut dyn FnMut() -> bool,
         accounting: PageReadAccounting<'a>,
         #[cfg(feature = "test-support")] page_read_failure_after: &'a mut Option<u32>,
     ) -> Self {
         Self {
-            file,
-            file_pos,
-            digests,
-            scratch,
+            file: io.file,
+            file_pos: io.file_pos,
+            digests: io.digests,
+            scratch: io.scratch,
             captured_len,
             captured_modified,
             position: 0,
-            cached_page,
+            cached_page: io.cached_page,
             cancelled,
             accounting,
             #[cfg(feature = "test-support")]

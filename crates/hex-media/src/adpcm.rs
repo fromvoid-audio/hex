@@ -1,6 +1,6 @@
 //! Bounded resident Microsoft and IMA/DVI WAV block decoding.
 use crate::{ImportError, wav::Format};
-use hex_engine::Audio;
+use hex_pcm::Audio;
 use std::sync::atomic::AtomicBool;
 
 // ITU/DVI IMA step-size and index adaptation tables.

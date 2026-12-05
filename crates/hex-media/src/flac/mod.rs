@@ -19,7 +19,7 @@ use self::{
     decode::{FlacScratch, decode_frame_into},
 };
 use crate::ImportError;
-use hex_engine::{Audio, Frame};
+use hex_pcm::{Audio, Frame};
 use std::{
     io::{self, Cursor, Read, Seek, SeekFrom},
     sync::atomic::AtomicBool,

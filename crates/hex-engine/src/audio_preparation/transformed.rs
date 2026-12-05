@@ -314,7 +314,7 @@ fn clip_quote(
         return Err(AudioStorageError::Capacity);
     }
     let layout_bytes = if let Some((_, _, spans)) = sparse {
-        crate::SparseFrameMap::allocation_bytes(spans).ok_or(AudioStorageError::UnknownStorage)?
+        crate::sparse_audio::allocation_bytes(spans).ok_or(AudioStorageError::UnknownStorage)?
     } else {
         0
     };
@@ -406,13 +406,11 @@ pub(crate) fn transformed_audio_quote_for(
             continue;
         }
         let frames = usize::try_from(frames).map_err(|_| AudioStorageError::Overflow)?;
-        let receipt = crate::pcm_arc::PcmArcReceipt::current(frames, frames)
+        let receipt = crate::pcm_arc::current_receipt(frames, frames)
             .ok_or(AudioStorageError::UnsupportedConstructor)?;
         retained = retained
             .checked_add(
-                receipt
-                    .declared_bytes()
-                    .ok_or(AudioStorageError::Overflow)?,
+                crate::pcm_arc::declared_bytes(receipt).ok_or(AudioStorageError::Overflow)?,
             )
             .and_then(|n| n.checked_add(layout_bytes))
             .ok_or(AudioStorageError::Overflow)?;
@@ -629,7 +627,7 @@ fn install_compiled_origin(
     }
     if let Some(layout) = &layout {
         let (_, _, reserved) = clip_quote(clip, project.tempo_map())?;
-        if layout.retained_bytes().is_none_or(|bytes| bytes > reserved) {
+        if crate::sparse_audio::retained_bytes(layout).is_none_or(|bytes| bytes > reserved) {
             return Err(AudioStorageError::ReservationExceeded);
         }
     }

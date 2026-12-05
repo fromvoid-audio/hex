@@ -31,7 +31,7 @@ pub(crate) fn sparse_group_plan(
     };
     let extent = edit.domain.clock.length();
     events.validate(extent)?;
-    let Some((frames, spans)) = crate::SparseFrameMap::packing_size(extent, &events.events)? else {
+    let Some((frames, spans)) = crate::sparse_audio::packing_size(extent, &events.events)? else {
         return Ok(None);
     };
     let projection = AudioViewProjection::new(clip, &anchor.tempo)?;
@@ -102,7 +102,7 @@ impl AudioTransformPreparation {
             && let Some((offset, _, _)) = sparse_group_plan(clip)?
             && let Some(events) = &edit.domain.events
             && let Some(layout) =
-                crate::SparseFrameMap::for_events(edit.domain.clock.length(), &events.events)?
+                crate::sparse_audio::for_events(edit.domain.clock.length(), &events.events)?
         {
             let audio = self.prepare_group_audio(clip, sources, edit, true, Some(&layout))?;
             return Clip::sparse_region(
@@ -424,9 +424,9 @@ impl AudioTransformPreparation {
             }
             drop(root_pcm);
             drop(root_charge);
-            Audio::from_derived(anchor.audio.sample_rate(), output, reservation)?
+            crate::audio_from_derived(anchor.audio.sample_rate(), output, reservation)?
         } else {
-            Audio::from_derived(anchor.audio.sample_rate(), root_pcm, root_charge)?
+            crate::audio_from_derived(anchor.audio.sample_rate(), root_pcm, root_charge)?
         };
         let mut identities = Vec::new();
         identities

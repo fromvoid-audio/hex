@@ -6,7 +6,7 @@
 //! distortion. Kernel-support edges are excluded. v1 output stays frozen by
 //! `resample_plan_tests::v1_golden_digests_freeze_edge_impulse_and_binary_outputs`.
 use crate::{ResampleKernel, ResampleLimits, ResamplePlan, ResampleVersion, resample_with_version};
-use hex_engine::Audio;
+use hex_pcm::Audio;
 
 const LIMITS: ResampleLimits = ResampleLimits {
     max_source_frames: 1_000_000,

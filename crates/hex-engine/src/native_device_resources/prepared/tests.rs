@@ -1252,7 +1252,11 @@ fn paused_monitor_retains_deduplicated_pcm_and_budget_through_owner_destruction(
             .unwrap();
     let frames = graph.resident_pcm_capacity_frames().unwrap();
     assert!(frames >= 4);
-    let pcm = Arc::downgrade(&graph.resident_pcm_sources().next().unwrap().frames);
+    let pcm = graph
+        .resident_pcm_sources()
+        .next()
+        .unwrap()
+        .downgrade_data();
     let graph_view = DeviceResourceAdmission::unpublished_on_control(&graph, Some(&resources));
     let inspect = |registered: &[DeviceResourceAdmission<'_>], limits| {
         let phase = DeviceResourcePhase {
@@ -1363,7 +1367,7 @@ fn pcm_publication_refusal_retirement_and_output_custody_keep_exact_backing_unio
 #[test]
 fn pcm_retired_output_book_retains_backing_until_control_releases_custody() {
     let audio = Audio::new(48_000, vec![[0.25; 2]; 4]).unwrap();
-    let weak = Arc::downgrade(&audio.frames);
+    let weak = audio.downgrade_data();
     let mut book = DeviceResourcePublication::reserve_on_control(pcm_limits(), 8, 2).unwrap();
     let graph = match book.publish_on_control(pcm_playback(audio), Ok::<_, ()>) {
         Ok(graph) => graph,

@@ -1,6 +1,6 @@
 //! Bounded, deterministic sample-rate conversion for control-side work.
 use crate::{ImportError, ResampleKernel, ResampleVersion};
-use hex_engine::Audio;
+use hex_pcm::Audio;
 use std::sync::atomic::AtomicBool;
 
 mod kernels;

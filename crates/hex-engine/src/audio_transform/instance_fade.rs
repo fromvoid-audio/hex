@@ -4,7 +4,7 @@
 use super::preview_peaks::{
     PeakBins, PeakSummary, PreparedEventOccurrences, PreparedEventSourcePeaks,
 };
-use super::{Audio, AudioClipEdit, AudioTransformPreparation, Clip, Invalid};
+use super::{AudioClipEdit, AudioTransformPreparation, Clip, Invalid};
 use crate::{PreparedAudioPeak, PreparedAudioRepeat};
 use hex_project::{
     AudioClipFadeClock, AudioDomainClock, ClipFade, MAX_AUDIO_DOMAIN_FRAMES,
@@ -193,7 +193,7 @@ impl AudioTransformPreparation {
         if self.cancelled() {
             return Err(Invalid("audio preparation cancelled"));
         }
-        clip.audio = Some(Audio::from_derived(
+        clip.audio = Some(crate::audio_from_derived(
             source.sample_rate(),
             frames,
             reservation,

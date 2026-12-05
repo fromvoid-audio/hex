@@ -69,37 +69,41 @@ pub(super) fn v2_frame_position(
     (raw_center, phase_index as usize, fraction)
 }
 
-#[allow(clippy::too_many_arguments)]
+#[derive(Clone, Copy)]
+pub(super) struct ResampleSourceWindow<'a> {
+    pub(super) table: &'a [f64],
+    pub(super) source: &'a [[f32; 2]],
+    pub(super) source_start: u64,
+    pub(super) source_frames: u64,
+    pub(super) radius: u64,
+    pub(super) interior_end: u64,
+    pub(super) taps: usize,
+}
+
 #[inline]
 pub(super) fn render_v1_frame(
-    table: &[f64],
-    source: &[[f32; 2]],
-    source_start: u64,
-    source_frames: u64,
+    win: ResampleSourceWindow<'_>,
     center: u64,
     row_start: usize,
-    radius: u64,
-    interior_end: u64,
-    taps: usize,
 ) -> Result<[f32; 2], ImportError> {
-    let (weights, frames) = if center >= radius && center < interior_end {
-        let source_offset = (center - radius - source_start) as usize;
+    let (weights, frames) = if center >= win.radius && center < win.interior_end {
+        let source_offset = (center - win.radius - win.source_start) as usize;
         (
-            &table[row_start..row_start + taps],
-            &source[source_offset..source_offset + taps],
+            &win.table[row_start..row_start + win.taps],
+            &win.source[source_offset..source_offset + win.taps],
         )
     } else {
-        let first_source = center.saturating_sub(radius);
+        let first_source = center.saturating_sub(win.radius);
         let end_source = center
-            .saturating_add(radius)
+            .saturating_add(win.radius)
             .saturating_add(1)
-            .min(source_frames);
-        let first_weight = (radius.saturating_sub(center)) as usize;
+            .min(win.source_frames);
+        let first_weight = (win.radius.saturating_sub(center)) as usize;
         let count = (end_source.saturating_sub(first_source)) as usize;
-        let source_offset = (first_source - source_start) as usize;
+        let source_offset = (first_source - win.source_start) as usize;
         (
-            &table[row_start + first_weight..row_start + first_weight + count],
-            &source[source_offset..source_offset + count],
+            &win.table[row_start + first_weight..row_start + first_weight + count],
+            &win.source[source_offset..source_offset + count],
         )
     };
     // Every halo sample is already verified finite above, and `left`/`right`
@@ -114,41 +118,34 @@ pub(super) fn render_v1_frame(
     Ok([checked_sample(left)?, checked_sample(right)?])
 }
 
-#[allow(clippy::too_many_arguments)]
 #[inline]
 pub(super) fn render_v2_frame(
-    table: &[f64],
-    source: &[[f32; 2]],
-    source_start: u64,
-    source_frames: u64,
+    win: ResampleSourceWindow<'_>,
     center: u64,
     row_start: usize,
     next_start: usize,
     fraction: f64,
-    radius: u64,
-    interior_end: u64,
-    taps: usize,
 ) -> Result<[f32; 2], ImportError> {
-    let (weights, next, frames) = if center >= radius && center < interior_end {
-        let source_offset = (center - radius - source_start) as usize;
+    let (weights, next, frames) = if center >= win.radius && center < win.interior_end {
+        let source_offset = (center - win.radius - win.source_start) as usize;
         (
-            &table[row_start..row_start + taps],
-            &table[next_start..next_start + taps],
-            &source[source_offset..source_offset + taps],
+            &win.table[row_start..row_start + win.taps],
+            &win.table[next_start..next_start + win.taps],
+            &win.source[source_offset..source_offset + win.taps],
         )
     } else {
-        let first_source = center.saturating_sub(radius);
+        let first_source = center.saturating_sub(win.radius);
         let end_source = center
-            .saturating_add(radius)
+            .saturating_add(win.radius)
             .saturating_add(1)
-            .min(source_frames);
-        let first_weight = (radius.saturating_sub(center)) as usize;
+            .min(win.source_frames);
+        let first_weight = (win.radius.saturating_sub(center)) as usize;
         let count = (end_source.saturating_sub(first_source)) as usize;
-        let source_offset = (first_source - source_start) as usize;
+        let source_offset = (first_source - win.source_start) as usize;
         (
-            &table[row_start + first_weight..row_start + first_weight + count],
-            &table[next_start + first_weight..next_start + first_weight + count],
-            &source[source_offset..source_offset + count],
+            &win.table[row_start + first_weight..row_start + first_weight + count],
+            &win.table[next_start + first_weight..next_start + first_weight + count],
+            &win.source[source_offset..source_offset + count],
         )
     };
     let mut left = 0.0_f64;

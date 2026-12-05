@@ -45,8 +45,8 @@ pub struct AudioInputStorageRefusal {
 fn allocation_parts(source: &OwnedAudioSource) -> Result<[(usize, usize); 2], AudioStorageError> {
     match &source.kind {
         SourceKind::Resident(audio) => audio
-            .pcm_arc_receipt
-            .and_then(|receipt| receipt.checked_allocations(audio))
+            .receipt()
+            .and_then(|receipt| crate::pcm_arc::checked_allocations(receipt, audio))
             .ok_or(AudioStorageError::UnknownStorage),
         SourceKind::Streamed(source) => Ok([
             source.parts().ok_or(AudioStorageError::UnknownStorage)?,

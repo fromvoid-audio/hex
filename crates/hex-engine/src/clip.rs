@@ -1,7 +1,7 @@
 //! Validated tempo, audio buffer, clip scheduling, and prepared clip view types.
 use crate::{
-    Frame, Invalid, PreparedTrackMix, SparseFrameMap, StreamedSourceMetadata, audio_transform,
-    pcm_arc,
+    Audio, Frame, Invalid, PreparedTrackMix, SparseFrameMap, StreamedSourceMetadata,
+    audio_transform,
 };
 use std::sync::Arc;
 
@@ -27,105 +27,12 @@ impl Tempo {
     }
 }
 
-#[derive(Debug, Clone)]
-pub struct Audio {
-    pub(crate) sample_rate: u32,
-    pub(crate) frames: Arc<AudioData>,
-    pub(crate) pcm_arc_receipt: Option<pcm_arc::PcmArcReceipt>,
-}
-#[derive(Debug)]
-pub(crate) struct AudioData {
-    pub(crate) values: Vec<Frame>,
-    pub(crate) _derived: Option<audio_transform::Reservation>,
-}
-impl std::ops::Deref for AudioData {
-    type Target = [Frame];
-    fn deref(&self) -> &Self::Target {
-        &self.values
-    }
-}
-impl Audio {
-    pub(crate) fn from_derived(
-        sample_rate: u32,
-        frames: Vec<Frame>,
-        reservation: audio_transform::Reservation,
-    ) -> Result<Self, Invalid> {
-        if frames.is_empty() || !all_finite_frames(&frames) {
-            return Err(Invalid("prepared audio must contain finite samples"));
-        }
-        Ok(Self {
-            sample_rate,
-            pcm_arc_receipt: None,
-            frames: Arc::new(AudioData {
-                values: frames,
-                _derived: Some(reservation),
-            }),
-        })
-    }
-    /// Source rate; compilation currently requires an exact project-rate match.
-    pub fn sample_rate(&self) -> u32 {
-        self.sample_rate
-    }
-    /// Shared immutable stereo PCM, available for import validation and analysis.
-    pub fn frames(&self) -> &[Frame] {
-        &self.frames
-    }
-    /// Control-side capacity of the retained PCM buffer, in stereo frames.
-    /// This excludes owner/graph metadata and is not a resource-admission proof.
-    pub fn pcm_capacity_frames(&self) -> usize {
-        self.frames.values.capacity()
-    }
-    /// True when two audio handles retain the same immutable PCM allocation.
-    /// Exact retained PCM identity for control-side cache/summary reuse.
-    pub fn shares_pcm_with(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.frames, &other.frames)
-    }
-    pub fn new(sample_rate: u32, frames: Vec<Frame>) -> Result<Self, Invalid> {
-        if sample_rate == 0 || frames.is_empty() {
-            return Err(Invalid("audio needs a sample rate and frames"));
-        }
-        if !all_finite_frames(&frames) {
-            return Err(Invalid("audio must contain finite samples"));
-        }
-        Ok(Self {
-            sample_rate,
-            pcm_arc_receipt: None,
-            frames: Arc::new(AudioData {
-                values: frames,
-                _derived: None,
-            }),
-        })
-    }
-}
-
-/// Exact branchless finiteness check across stereo `f32` frames.
-///
-/// For any IEEE-754 `f32`, `(bits & 0x7f80_0000).wrapping_add(0x0080_0000)` sets
-/// bit 31 if and only if the biased exponent is `0xff` (`±inf` or any `NaN`),
-/// independent of FTZ/DAZ state.
-#[inline]
-pub fn all_finite_frames(frames: &[Frame]) -> bool {
-    const EXP_MASK: u32 = 0x7f80_0000;
-    const EXP_STEP: u32 = 0x0080_0000;
-    const SIGN_BIT: u32 = 0x8000_0000;
-
-    let samples = frames.as_flattened();
-    let chunks = samples.chunks_exact(16);
-    let remainder = chunks.remainder();
-    let mut acc = [0_u32; 16];
-    for chunk in chunks {
-        for i in 0..16 {
-            acc[i] |= (chunk[i].to_bits() & EXP_MASK).wrapping_add(EXP_STEP);
-        }
-    }
-    let mut non_finite = 0_u32;
-    for lane in acc {
-        non_finite |= lane;
-    }
-    for &s in remainder {
-        non_finite |= (s.to_bits() & EXP_MASK).wrapping_add(EXP_STEP);
-    }
-    (non_finite & SIGN_BIT) == 0
+pub(crate) fn audio_from_derived(
+    sample_rate: u32,
+    frames: Vec<Frame>,
+    reservation: audio_transform::Reservation,
+) -> Result<Audio, Invalid> {
+    Audio::from_custody(sample_rate, frames, Box::new(reservation)).map_err(Invalid::from)
 }
 
 #[derive(Debug, Clone)]
@@ -277,7 +184,7 @@ impl Clip {
         if duration == 0 {
             return Err(Invalid("clip duration must be positive"));
         }
-        let source_length = audio.frames.len();
+        let source_length = audio.frames().len();
         Self::region_with_fade(
             audio,
             start,
@@ -331,7 +238,7 @@ impl Clip {
         let source_end = source_offset
             .checked_add(source_length)
             .ok_or(Invalid("source end overflow"))?;
-        if source_end > audio.frames.len() as u64 {
+        if source_end > audio.frames().len() as u64 {
             return Err(Invalid("clip region exceeds audio"));
         }
         fade.validate_segment(duration)
@@ -398,7 +305,7 @@ impl Clip {
             .audio
             .as_ref()
             .ok_or(Invalid("musical repeat requires resident audio"))?
-            .frames
+            .frames()
             .len() as u64;
         repeat.validate(self.start, root_len)?;
         self.looping = false;
@@ -540,7 +447,7 @@ impl Clip {
             return self.audio.as_ref().map_or([0.0; 2], |audio| {
                 repeat
                     .source_index(self.start, position)
-                    .and_then(|index| audio.frames.get(index).copied())
+                    .and_then(|index| audio.frames().get(index).copied())
                     .unwrap_or([0.0; 2])
             });
         }
@@ -569,9 +476,9 @@ impl Clip {
             if let Some(map) = self.metadata.as_ref().and_then(|m| m.sparse.as_ref()) {
                 return map
                     .packed_index(index)
-                    .map_or([0.0; 2], |i| audio.frames[i]);
+                    .map_or([0.0; 2], |i| audio.frames()[i]);
             }
-            audio.frames[index]
+            audio.frames()[index]
         })
     }
 
@@ -941,7 +848,7 @@ impl Clip {
     pub(crate) fn matches_sample_rate(&self, sample_rate: u32) -> bool {
         self.audio
             .as_ref()
-            .is_none_or(|audio| audio.sample_rate == sample_rate)
+            .is_none_or(|audio| audio.sample_rate() == sample_rate)
             && self
                 .metadata
                 .as_deref()
@@ -967,7 +874,7 @@ impl Clip {
         let source_end = source_offset
             .checked_add(source_length)
             .ok_or(Invalid("source end overflow"))?;
-        if source_end > audio.frames.len() as u64 {
+        if source_end > audio.frames().len() as u64 {
             return Err(Invalid("clip region exceeds audio"));
         }
         let fade = clip.fade();

@@ -5,7 +5,7 @@ use super::{
     bitstream::{BitSource, read_utf8_u64},
 };
 use crate::ImportError;
-use hex_engine::Frame;
+use hex_pcm::Frame;
 
 #[derive(Debug)]
 pub(super) struct FlacScratch {

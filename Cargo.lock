@@ -2681,6 +2681,7 @@ dependencies = [
  "hex-devices",
  "hex-lattice",
  "hex-lattice-contract",
+ "hex-pcm",
  "hex-project",
  "hex-tuning",
  "hex-warp",
@@ -2720,6 +2721,7 @@ version = "0.1.1"
 name = "hex-library"
 version = "0.1.1"
 dependencies = [
+ "hex-pcm",
  "rustix 1.1.5",
 ]
 
@@ -2727,10 +2729,7 @@ dependencies = [
 name = "hex-media"
 version = "0.1.1"
 dependencies = [
- "hex-devices",
- "hex-engine",
- "hex-lattice",
- "hex-lattice-contract",
+ "hex-pcm",
  "hex-project",
  "libc",
  "sha2 0.10.9",
@@ -2751,6 +2750,10 @@ dependencies = [
  "hex-tuning",
  "mts-esp-master-adapter",
 ]
+
+[[package]]
+name = "hex-pcm"
+version = "0.1.1"
 
 [[package]]
 name = "hex-plugin-catalog"

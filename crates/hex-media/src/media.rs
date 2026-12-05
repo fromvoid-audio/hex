@@ -1,6 +1,6 @@
 //! Unified container dispatch for RIFF/WAVE, RF64/BW64, AIFF/AIFC, and FLAC.
 use crate::{ImportError, WavTruncation, aiff, flac, wav};
-use hex_engine::Audio;
+use hex_pcm::Audio;
 use std::{
     io::{Read, Seek, SeekFrom},
     sync::atomic::AtomicBool,

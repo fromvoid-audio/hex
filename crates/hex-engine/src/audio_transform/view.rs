@@ -571,7 +571,7 @@ impl AudioTransformPreparation {
         if self.cancelled() {
             return Err(Invalid("audio preparation cancelled"));
         }
-        let audio = Audio::from_derived(source.sample_rate(), frames, reservation)?;
+        let audio = crate::audio_from_derived(source.sample_rate(), frames, reservation)?;
         if canonical_cache {
             self.retain(Entry {
                 source: source.clone(),

@@ -90,7 +90,7 @@ impl OwnedAudioSource {
             if !gate {
                 return Err(AudioStorageError::UnsupportedConstructor);
             }
-            let receipt = crate::pcm_arc::PcmArcReceipt::current(frames.len(), frames.capacity())
+            let receipt = crate::pcm_arc::current_receipt(frames.len(), frames.capacity())
                 .ok_or(AudioStorageError::UnsupportedConstructor)?;
             let handle = handle()?;
             Ok((receipt, handle))
@@ -98,14 +98,11 @@ impl OwnedAudioSource {
         match result {
             Err(reason) => Err(ResidentSourceRefusal { reason, frames }),
             Ok((receipt, handle)) => Ok(Self {
-                kind: SourceKind::Resident(Audio {
-                    sample_rate: rate,
-                    frames: std::sync::Arc::new(crate::AudioData {
-                        values: frames,
-                        _derived: None,
-                    }),
-                    pcm_arc_receipt: Some(receipt),
-                }),
+                kind: SourceKind::Resident(Audio::from_arc_with_receipt(
+                    rate,
+                    std::sync::Arc::new(crate::AudioData::from_retained_vec(frames)),
+                    Some(receipt),
+                )),
                 handle,
             }),
         }
@@ -177,7 +174,7 @@ impl OwnedAudioSource {
     }
     pub fn frames(&self) -> u64 {
         match &self.kind {
-            SourceKind::Resident(a) => a.frames.len() as u64,
+            SourceKind::Resident(a) => a.frames().len() as u64,
             SourceKind::Streamed(s) => s.playback_frames(),
         }
     }
@@ -1107,15 +1104,11 @@ mod tests {
         let SourceKind::Resident(audio) = &source.kind else {
             panic!("resident");
         };
-        assert_eq!(audio.frames.values.as_ptr(), pointer);
-        let charges = audio
-            .pcm_arc_receipt
-            .unwrap()
-            .checked_allocations(audio)
-            .unwrap();
+        assert_eq!(audio.frames().as_ptr(), pointer);
+        let charges = crate::pcm_arc::checked_allocations(audio.receipt().unwrap(), audio).unwrap();
         assert_eq!(charges[0].0, std::mem::size_of::<crate::AudioData>());
         assert_eq!(charges[1], (capacity * std::mem::size_of::<Frame>(), 0));
-        assert!(charges[1].0 > audio.frames.len() * std::mem::size_of::<Frame>());
+        assert!(charges[1].0 > std::mem::size_of_val(audio.frames()));
         let ids = ids();
         let mut bank = OwnedAudioInputs::try_new(vec![(ids[0], source)], reservation())
             .ok()
@@ -1444,9 +1437,9 @@ mod tests {
                 panic!("resident")
             };
             if raw {
-                audio.pcm_arc_receipt = None;
+                audio.set_receipt(None);
             }
-            let observer = std::sync::Arc::downgrade(&audio.frames);
+            let observer = audio.downgrade_data();
             let pointer = bank.sources.as_ptr();
             let mut ledger = crate::AudioRootStorageLedger::try_new_on_control(r).unwrap();
             assert_eq!(

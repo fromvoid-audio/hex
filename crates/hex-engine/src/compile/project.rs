@@ -293,7 +293,7 @@ pub(super) fn compile_project_inner<'a>(
                         ));
                     }
                     if let Some(audio) = &compiled.audio
-                        && audio.frames._derived.is_some()
+                        && audio.has_custody()
                     {
                         audio_clip_views
                             .try_reserve(1)
@@ -446,7 +446,7 @@ pub(super) fn compile_project_inner<'a>(
                 }
                 if let Some(compiled) = &compiled
                     && let Some(audio) = &compiled.audio
-                    && (audio.frames._derived.is_some() || !neutral_musical_peaks.is_empty())
+                    && (audio.has_custody() || !neutral_musical_peaks.is_empty())
                 {
                     let event_source_peaks = materialized.event_source.or_else(|| {
                         clip.audio_edit()

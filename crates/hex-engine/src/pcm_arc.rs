@@ -2,52 +2,53 @@
 use std::{alloc::Layout, sync::atomic::AtomicUsize};
 /// Sealed constructor declaration for Arc::new(AudioData { retained Vec, None }).
 /// The Arc allocation and Vec buffer are independent physical charge locations.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct PcmArcReceipt {
+pub(crate) fn current_receipt(len: usize, capacity: usize) -> Option<hex_pcm::AudioReceipt> {
+    capture_receipt(len, capacity, native_layout_known())
+}
+
+fn capture_receipt(
     len: usize,
     capacity: usize,
-    arc_payload_bytes: usize,
-    arc_overhead_bytes: usize,
-    buffer_bytes: usize,
+    known_family: bool,
+) -> Option<hex_pcm::AudioReceipt> {
+    if !known_family || len == 0 || capacity < len {
+        return None;
+    }
+    let payload = Layout::new::<crate::AudioData>();
+    let requested = Layout::array::<AtomicUsize>(2)
+        .ok()?
+        .extend(payload)
+        .ok()?
+        .0
+        .pad_to_align();
+    let buffer = Layout::array::<crate::Frame>(capacity).ok()?;
+    Some(hex_pcm::AudioReceipt {
+        len,
+        capacity,
+        arc_payload_bytes: payload.size(),
+        arc_overhead_bytes: requested.size().checked_sub(payload.size())?,
+        buffer_bytes: buffer.size(),
+    })
 }
-impl PcmArcReceipt {
-    pub(crate) fn current(len: usize, capacity: usize) -> Option<Self> {
-        Self::capture(len, capacity, native_layout_known())
-    }
-    fn capture(len: usize, capacity: usize, known_family: bool) -> Option<Self> {
-        if !known_family || len == 0 || capacity < len {
-            return None;
-        }
-        let payload = Layout::new::<crate::AudioData>();
-        let requested = Layout::array::<AtomicUsize>(2)
-            .ok()?
-            .extend(payload)
-            .ok()?
-            .0
-            .pad_to_align();
-        let buffer = Layout::array::<crate::Frame>(capacity).ok()?;
-        Some(Self {
-            len,
-            capacity,
-            arc_payload_bytes: payload.size(),
-            arc_overhead_bytes: requested.size().checked_sub(payload.size())?,
-            buffer_bytes: buffer.size(),
-        })
-    }
-    pub(crate) fn declared_bytes(self) -> Option<usize> {
-        self.arc_payload_bytes
-            .checked_add(self.arc_overhead_bytes)?
-            .checked_add(self.buffer_bytes)
-    }
-    pub(crate) fn checked_allocations(self, audio: &crate::Audio) -> Option<[(usize, usize); 2]> {
-        (self.len == audio.frames.values.len()
-            && self.capacity == audio.frames.values.capacity()
-            && audio.frames._derived.is_none())
-        .then_some([
-            (self.arc_payload_bytes, self.arc_overhead_bytes),
-            (self.buffer_bytes, 0),
-        ])
-    }
+
+pub(crate) fn declared_bytes(receipt: hex_pcm::AudioReceipt) -> Option<usize> {
+    receipt
+        .arc_payload_bytes
+        .checked_add(receipt.arc_overhead_bytes)?
+        .checked_add(receipt.buffer_bytes)
+}
+
+pub(crate) fn checked_allocations(
+    receipt: hex_pcm::AudioReceipt,
+    audio: &crate::Audio,
+) -> Option<[(usize, usize); 2]> {
+    (receipt.len == audio.frames().len()
+        && receipt.capacity == audio.pcm_capacity_frames()
+        && !audio.has_custody())
+    .then_some([
+        (receipt.arc_payload_bytes, receipt.arc_overhead_bytes),
+        (receipt.buffer_bytes, 0),
+    ])
 }
 pub(crate) fn native_layout_known() -> bool {
     let native = match option_env!("HEX_PCM_ARC_LAYOUT_TARGET") {
@@ -83,11 +84,11 @@ mod tests {
     use super::*;
     #[test]
     fn unverified_family_empty_capacity_and_overflow_stay_unknown() {
-        assert!(PcmArcReceipt::capture(1, 1, false).is_none());
-        assert!(PcmArcReceipt::capture(0, 1, true).is_none());
-        assert!(PcmArcReceipt::capture(5, 4, true).is_none());
-        assert!(PcmArcReceipt::capture(1, usize::MAX, true).is_none());
-        let receipt = PcmArcReceipt::capture(5, 17, true).unwrap();
+        assert!(capture_receipt(1, 1, false).is_none());
+        assert!(capture_receipt(0, 1, true).is_none());
+        assert!(capture_receipt(5, 4, true).is_none());
+        assert!(capture_receipt(1, usize::MAX, true).is_none());
+        let receipt = capture_receipt(5, 17, true).unwrap();
         assert_eq!(
             receipt.arc_payload_bytes,
             std::mem::size_of::<crate::AudioData>()

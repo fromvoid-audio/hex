@@ -26,7 +26,7 @@
 //! [`ImportError::Truncated`], which reports the readable whole frames. Only an
 //! explicit recovery decode keeps those frames, for fixed-frame encodings only.
 use crate::{ImportError, WavTruncation};
-use hex_engine::Audio;
+use hex_pcm::Audio;
 use std::{
     io::{Cursor, Read, Seek, SeekFrom},
     sync::atomic::AtomicBool,
