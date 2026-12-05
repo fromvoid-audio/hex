@@ -86,20 +86,31 @@ fn wait_for_exit_or_grace<Fd: AsFd>(
     }
 }
 
+struct ScanIoWait<'a, A: AsFd, B: AsFd, C: AsFd> {
+    channel: &'a A,
+    read_channel: bool,
+    write_channel: bool,
+    stdout: &'a B,
+    read_stdout: bool,
+    stderr: &'a C,
+    read_stderr: bool,
+    timeout: Duration,
+}
+
 /// Event-driven wait on active scan channels. Closed/EOF descriptors are
 /// excluded so `poll(2)` never busy-spins; `SIGCHLD`/`SIGINT`/`SIGTERM`
 /// interrupt the wait immediately with `EINTR`.
-#[allow(clippy::too_many_arguments)]
-fn wait_scan_io_event<A: AsFd, B: AsFd, C: AsFd>(
-    channel: &A,
-    read_channel: bool,
-    write_channel: bool,
-    stdout: &B,
-    read_stdout: bool,
-    stderr: &C,
-    read_stderr: bool,
-    timeout: Duration,
-) {
+fn wait_scan_io_event<A: AsFd, B: AsFd, C: AsFd>(wait: ScanIoWait<'_, A, B, C>) {
+    let ScanIoWait {
+        channel,
+        read_channel,
+        write_channel,
+        stdout,
+        read_stdout,
+        stderr,
+        read_stderr,
+        timeout,
+    } = wait;
     if timeout.is_zero() {
         return;
     }
@@ -520,16 +531,16 @@ pub fn run(
                 },
                 None => CANCEL_POLL_SLICE,
             };
-            wait_scan_io_event(
-                &channel,
-                !channel_eof,
-                sent < outgoing.len(),
-                &stdout,
-                !stdout_eof,
-                &stderr,
-                !stderr_eof,
-                wait_slice,
-            );
+            wait_scan_io_event(ScanIoWait {
+                channel: &channel,
+                read_channel: !channel_eof,
+                write_channel: sent < outgoing.len(),
+                stdout: &stdout,
+                read_stdout: !stdout_eof,
+                stderr: &stderr,
+                read_stderr: !stderr_eof,
+                timeout: wait_slice,
+            });
         }
         Ok(())
     })();
@@ -833,16 +844,16 @@ mod tests {
         // Pipe EOF on an active channel wakes `poll(2)` immediately instead of
         // waiting out a long 5 s timeout.
         let started = Instant::now();
-        wait_scan_io_event(
-            &channel,
-            true,
-            false,
-            &stdout,
-            true,
-            &stderr,
-            true,
-            Duration::from_secs(5),
-        );
+        wait_scan_io_event(ScanIoWait {
+            channel: &channel,
+            read_channel: true,
+            write_channel: false,
+            stdout: &stdout,
+            read_stdout: true,
+            stderr: &stderr,
+            read_stderr: true,
+            timeout: Duration::from_secs(5),
+        });
         assert!(
             started.elapsed() < Duration::from_millis(100),
             "wait_scan_io_event should wake immediately on channel EOF (took {:?})",
