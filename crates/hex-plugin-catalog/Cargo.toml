@@ -14,3 +14,7 @@ hex-plugin-scan = { path = "../hex-plugin-scan" }
 serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = "=1.0.151"
 fs2 = "=0.4.3"
+
+[target.'cfg(unix)'.dependencies]
+# Bounded scanner output/diagnostic pipe readiness polling only; no process/signal feature here.
+rustix = { version = "=1.1.5", features = ["event"] }

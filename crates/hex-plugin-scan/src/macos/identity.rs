@@ -17,6 +17,88 @@ pub const MAX_PATH_BYTES: usize = 4096;
 pub const MAX_INFO_BYTES: u64 = 64 * 1024;
 const EXECUTABLE_READ_BYTES: usize = 64 * 1024;
 
+/// Symlink-safe regular-file `stat` fingerprint shared by `hex-plugin-catalog`
+/// and `hex-plugin-host` to verify unchanged plugin bundles without following
+/// symlinks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FileStatFingerprint {
+    pub dev: u64,
+    pub ino: u64,
+    pub len: u64,
+    pub mtime: i64,
+    pub mtime_nsec: i64,
+    pub ctime: i64,
+    pub ctime_nsec: i64,
+}
+
+impl FileStatFingerprint {
+    /// Capture metadata for a regular, non-symlink file via `symlink_metadata`.
+    #[cfg(unix)]
+    pub fn capture_regular_no_symlink(path: &Path) -> Option<Self> {
+        use std::os::unix::fs::MetadataExt;
+        let meta = fs::symlink_metadata(path).ok()?;
+        if meta.file_type().is_symlink() || !meta.is_file() {
+            return None;
+        }
+        Some(Self {
+            dev: meta.dev(),
+            ino: meta.ino(),
+            len: meta.len(),
+            mtime: meta.mtime(),
+            mtime_nsec: meta.mtime_nsec(),
+            ctime: meta.ctime(),
+            ctime_nsec: meta.ctime_nsec(),
+        })
+    }
+
+    #[cfg(not(unix))]
+    pub fn capture_regular_no_symlink(_path: &Path) -> Option<Self> {
+        None
+    }
+}
+
+/// Verify that `supplied_path` is a non-symlink directory whose canonical path
+/// matches `expected_canonical`.
+pub fn canonical_bundle_dir_no_symlink(
+    supplied_path: &Path,
+    expected_canonical: &Path,
+) -> Option<PathBuf> {
+    let meta = fs::symlink_metadata(supplied_path).ok()?;
+    if meta.file_type().is_symlink() || !meta.is_dir() {
+        return None;
+    }
+    let current = fs::canonicalize(supplied_path).ok()?;
+    (current == expected_canonical).then_some(current)
+}
+
+/// Capture a symlink-safe [`FileStatFingerprint`] for a relative path beneath
+/// `root`, rejecting any non-normal or symlinked intermediate component.
+pub fn stat_relative_member(root: &Path, relative: &str) -> Option<FileStatFingerprint> {
+    if relative.is_empty() || relative.contains('\0') {
+        return None;
+    }
+    let mut path = root.to_path_buf();
+    let components: Vec<_> = Path::new(relative).components().collect();
+    if components.is_empty() || components.len() > 32 {
+        return None;
+    }
+    for (index, component) in components.iter().enumerate() {
+        let Component::Normal(segment) = component else {
+            return None;
+        };
+        path.push(segment);
+        let is_last = index + 1 == components.len();
+        if is_last {
+            return FileStatFingerprint::capture_regular_no_symlink(&path);
+        }
+        let meta = fs::symlink_metadata(&path).ok()?;
+        if meta.file_type().is_symlink() || !meta.is_dir() {
+            return None;
+        }
+    }
+    None
+}
+
 /// Successful selected-module revalidation uses a returned canonical path
 /// and one checked relative path, or just the executable path. File payload
 /// scratch is separate and only one file is read at a time. OS/allocator

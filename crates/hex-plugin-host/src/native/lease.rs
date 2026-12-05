@@ -22,14 +22,19 @@ pub(super) enum ChildCustody {
     Lost(Arc<std::io::Error>),
 }
 impl ChildCustody {
-    pub(super) fn lose(&mut self, error: std::io::Error) -> Error {
+    pub(super) fn forget_permit(&mut self) {
         if let Self::Owned(_, permit) = self
             && let Some(permit) = permit.take()
         {
-            // A wait error cannot prove the other scheduling lane has exited.
-            // Keep its scalar reservation until the application exits.
+            // A wait error or bounded reap timeout cannot prove the other
+            // scheduling lane has exited. Keep its scalar reservation until
+            // the application exits so permits are never oversubscribed.
             std::mem::forget(permit);
         }
+    }
+
+    pub(super) fn lose(&mut self, error: std::io::Error) -> Error {
+        self.forget_permit();
         let source = Arc::new(error);
         *self = Self::Lost(Arc::clone(&source));
         Error::Custody(crate::CustodyError::Lost(source))
@@ -75,11 +80,66 @@ impl ChildCustody {
             Err(error) => Err(self.lose(error)),
         }
     }
+
+    /// Wait on a kernel event (`poll(2)` on a piped child fd when present, or
+    /// signal-interruptible kernel `poll` up to `max_slice`) instead of
+    /// sleeping via `channel::pause`. Returns `false` if the watched pipe
+    /// reached EOF/`POLLHUP` so the caller stops re-polling a closed fd.
+    #[cfg(unix)]
+    fn wait_kernel_step(&self, watch_stdout: bool, until: Instant, max_slice: Duration) -> bool {
+        let remaining = until.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return watch_stdout;
+        }
+        let slice = remaining.min(max_slice);
+        let timeout = rustix::event::Timespec {
+            tv_sec: i64::try_from(slice.as_secs()).unwrap_or(0),
+            tv_nsec: i64::from(slice.subsec_nanos()),
+        };
+        if watch_stdout
+            && let Self::Owned(child, _) = self
+            && let Some(stdout) = child.stdout.as_ref()
+        {
+            let mut fds = [rustix::event::PollFd::new(
+                stdout,
+                rustix::event::PollFlags::IN,
+            )];
+            if rustix::event::poll(&mut fds, Some(&timeout)).is_ok() {
+                let revents = fds[0].revents();
+                if revents.contains(rustix::event::PollFlags::HUP)
+                    || revents.contains(rustix::event::PollFlags::ERR)
+                    || revents.contains(rustix::event::PollFlags::NVAL)
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+        let _ = rustix::event::poll(&mut [], Some(&timeout));
+        false
+    }
+
+    #[cfg(not(unix))]
+    fn wait_kernel_step(&self, _watch_stdout: bool, until: Instant, _max_slice: Duration) -> bool {
+        pause(until);
+        false
+    }
+
     pub(super) fn reap_bounded(&mut self, limit: Duration) -> Result<ExitStatus> {
+        let kill_grace = limit.clamp(Duration::from_millis(25), Duration::from_millis(250));
+        self.reap_bounded_with_grace(limit, kill_grace)
+    }
+
+    pub(super) fn reap_bounded_with_grace(
+        &mut self,
+        limit: Duration,
+        kill_grace: Duration,
+    ) -> Result<ExitStatus> {
         if let Some(status) = self.observe()? {
             return Ok(status);
         }
         let until = end_after(limit)?;
+        let mut watch_stdout = true;
         loop {
             if let Some(status) = self.observe()? {
                 return Ok(status);
@@ -87,21 +147,24 @@ impl ChildCustody {
             if Instant::now() >= until {
                 break;
             }
-            pause(until);
+            watch_stdout = self.wait_kernel_step(watch_stdout, until, Duration::from_millis(5));
         }
         // Escalate to SIGKILL once the bounded retirement window expires,
         // then allow a short bounded kernel reap grace instead of blocking forever.
         self.kill();
-        let kill_grace = limit.clamp(Duration::from_millis(25), Duration::from_millis(250));
         let kill_until = end_after(kill_grace)?;
         loop {
             if let Some(status) = self.observe()? {
                 return Ok(status);
             }
             if Instant::now() >= kill_until {
+                // Match `ChildCustody::lose`: an unconfirmed child exit must
+                // not release its RT deadline permit early.
+                self.forget_permit();
                 return Err(Error::Timeout);
             }
-            pause(kill_until);
+            watch_stdout =
+                self.wait_kernel_step(watch_stdout, kill_until, Duration::from_millis(5));
         }
     }
 }
@@ -119,6 +182,7 @@ pub(super) fn wait(
     until: Instant,
     check: &mut impl FnMut() -> Result<()>,
 ) -> Result<ExitStatus> {
+    let mut watch_stdout = true;
     loop {
         check()?;
         match child.observe() {
@@ -129,7 +193,7 @@ pub(super) fn wait(
         if Instant::now() >= until {
             return Err(Error::Timeout);
         }
-        pause(until);
+        watch_stdout = child.wait_kernel_step(watch_stdout, until, Duration::from_millis(5));
     }
 }
 impl Drop for Lease {
