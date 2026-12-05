@@ -2,7 +2,7 @@
 //! Own pure control-side stereo sample preparation and warp kernels.
 //!
 //! # Dependencies
-//! Uses only the standard library; no project, UI or device dependency.
+//! Uses `hex-dsp` for shared window/sinc/Bessel filter math; no project, UI or device dependency.
 //!
 //! # Does not own
 //! Does not own files, threads, canonical edits or realtime callback processing. Callers validate

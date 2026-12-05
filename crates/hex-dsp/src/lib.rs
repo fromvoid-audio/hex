@@ -20,6 +20,7 @@ mod sinc_interpolator;
 mod smoother;
 mod stereo;
 mod svf;
+mod true_peak;
 mod window;
 pub use biquad::{Biquad, BiquadCoefficients, InvalidBiquad};
 pub use denormal::{
@@ -49,8 +50,10 @@ pub use smoother::{
 };
 pub use stereo::{InvalidMatrix, StereoFrame, StereoMatrix};
 pub use svf::{InvalidSvf, SvfFilter, SvfFrame, SvfMode, SvfOutputs, SvfSection, SvfSectionF32};
+pub use true_peak::{measure_true_peak_4x, measure_true_peak_4x_chunk, true_peak_4x_upper_bound};
 pub use window::{
     bessel_i0, blackman_window, blackman_window_centered, fast_ln_cosh_f64, fast_ln_cosh_f64_8,
     fast_ln_cosh_f64_shifted_slice, fast_ln_cosh_f64_shifted_slice_with_scratch,
-    fast_ln_cosh_f64_slice, fast_ln_f64, fast_ln_f64_8, kaiser_window, sinc, warm_ln_cosh_table,
+    fast_ln_cosh_f64_slice, fast_ln_f64, fast_ln_f64_8, kaiser_window,
+    polyphase_blackman_sinc_table, polyphase_kaiser_sinc_table, sinc, warm_ln_cosh_table,
 };

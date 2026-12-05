@@ -17,9 +17,10 @@
 //! keeps exact digital silence at zero; see the private `dither` module.
 //!
 //! # Dependencies
-//! Uses hex-engine and hex-media for rendering, sha2 for export fingerprints,
-//! and rustix for platform file operations. Callers supply the exact prepared
-//! revision and matching ordinary device resources or a private offline source scope.
+//! Uses `hex-dsp` for shared true-peak FIR math, `hex-engine` and `hex-media`
+//! for rendering, `sha2` for export fingerprints, and `rustix` for platform file
+//! operations. Callers supply the exact prepared revision and matching ordinary
+//! device resources or a private offline source scope.
 //!
 //! # Does not own
 //! Does not edit projects, resolve missing media, apply unrequested loudness changes or overwrite

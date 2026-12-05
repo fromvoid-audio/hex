@@ -67,6 +67,134 @@ pub fn blackman_window_centered(r: f64) -> f64 {
     0.42 + 0.5 * pi_r.cos() + 0.08 * (2.0 * pi_r).cos()
 }
 
+/// Fill a symmetric normalized polyphase Blackman-windowed sinc table (`phases` rows × `taps`).
+///
+/// Mirrors phases `1..phases/2` onto `phases - phase` and normalizes every row to unit DC gain.
+pub fn polyphase_blackman_sinc_table(
+    coefficients: &mut [f64],
+    phases: usize,
+    taps: usize,
+    cutoff: f64,
+) -> Result<(), &'static str> {
+    if phases == 0
+        || !phases.is_multiple_of(2)
+        || taps < 2
+        || !taps.is_multiple_of(2)
+        || coefficients.len() < phases.saturating_mul(taps)
+    {
+        return Err("invalid resampling filter normalization");
+    }
+    let half_phases = phases / 2;
+    let half_taps = taps as f64 * 0.5;
+    let center = (taps / 2 - 1) as f64;
+    for phase in 0..=half_phases {
+        let fraction = phase as f64 / phases as f64;
+        let row_start = phase * taps;
+        for tap in 0..taps {
+            let x = tap as f64 - center - fraction;
+            let s = if x.abs() < 1e-12 {
+                cutoff
+            } else {
+                (std::f64::consts::PI * x * cutoff).sin() / (std::f64::consts::PI * x)
+            };
+            let radius = (x / half_taps).clamp(-1.0, 1.0);
+            coefficients[row_start + tap] = s * blackman_window_centered(radius);
+        }
+        if phase > 0 && phase < half_phases {
+            let mirror_start = (phases - phase) * taps;
+            let mut mirror_sum = 0.0;
+            for tap in 0..taps {
+                let coeff = coefficients[row_start + (taps - 1 - tap)];
+                coefficients[mirror_start + tap] = coeff;
+                mirror_sum += coeff;
+            }
+            if !mirror_sum.is_finite() || mirror_sum.abs() < 1e-12 {
+                return Err("invalid resampling filter normalization");
+            }
+            for value in &mut coefficients[mirror_start..mirror_start + taps] {
+                *value /= mirror_sum;
+            }
+        }
+        let sum: f64 = coefficients[row_start..row_start + taps]
+            .iter()
+            .copied()
+            .sum();
+        if !sum.is_finite() || sum.abs() < 1e-12 {
+            return Err("invalid resampling filter normalization");
+        }
+        for value in &mut coefficients[row_start..row_start + taps] {
+            *value /= sum;
+        }
+    }
+    Ok(())
+}
+
+/// Fill a symmetric normalized polyphase Kaiser-windowed sinc table (`(phases + 1)` rows × `taps`).
+///
+/// Row `phases` mirrors row `0` so callers can linearly interpolate between adjacent phase rows.
+pub fn polyphase_kaiser_sinc_table(
+    coefficients: &mut [f64],
+    phases: usize,
+    taps: usize,
+    cutoff: f64,
+    stopband_db: f64,
+) -> Result<(), &'static str> {
+    if phases == 0
+        || !phases.is_multiple_of(2)
+        || taps < 2
+        || !taps.is_multiple_of(2)
+        || coefficients.len() < (phases + 1).saturating_mul(taps)
+    {
+        return Err("invalid resampling filter normalization");
+    }
+    let beta = 0.1102 * (stopband_db - 8.7);
+    let half = taps as f64 * 0.5;
+    let center = (taps / 2 - 1) as f64;
+    let norm = bessel_i0(beta);
+    let half_phases = phases / 2;
+    for phase in 0..=half_phases {
+        let fraction = phase as f64 / phases as f64;
+        let row_start = phase * taps;
+        for tap in 0..taps {
+            let x = tap as f64 - center - fraction;
+            let s = if x.abs() < 1e-12 {
+                cutoff
+            } else {
+                (std::f64::consts::PI * x * cutoff).sin() / (std::f64::consts::PI * x)
+            };
+            let r = (x / half).clamp(-1.0, 1.0);
+            let window = bessel_i0(beta * (1.0 - r * r).max(0.0).sqrt()) / norm;
+            coefficients[row_start + tap] = s * window;
+        }
+        if phase < half_phases {
+            let mirror_start = (phases - phase) * taps;
+            let mut mirror_sum = 0.0;
+            for tap in 0..taps {
+                let coeff = coefficients[row_start + (taps - 1 - tap)];
+                coefficients[mirror_start + tap] = coeff;
+                mirror_sum += coeff;
+            }
+            if !mirror_sum.is_finite() || mirror_sum.abs() < 1e-12 {
+                return Err("invalid resampling filter normalization");
+            }
+            for value in &mut coefficients[mirror_start..mirror_start + taps] {
+                *value /= mirror_sum;
+            }
+        }
+        let sum: f64 = coefficients[row_start..row_start + taps]
+            .iter()
+            .copied()
+            .sum();
+        if !sum.is_finite() || sum.abs() < 1e-12 {
+            return Err("invalid resampling filter normalization");
+        }
+        for value in &mut coefficients[row_start..row_start + taps] {
+            *value /= sum;
+        }
+    }
+    Ok(())
+}
+
 /// Fast, allocation-free natural logarithm for positive finite `f64` values,
 /// accurate to `< 1e-10` without calling `libm::log`.
 ///
