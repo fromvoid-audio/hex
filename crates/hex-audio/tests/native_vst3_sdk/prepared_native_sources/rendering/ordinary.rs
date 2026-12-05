@@ -369,7 +369,7 @@ fn publish_in_context(
             Err(AdmittedPublishError::Publication(refused))
                 if refused.reason == "native graph preparation is busy" =>
             {
-                playback = Some(refused.playback);
+                playback = Some(*refused.playback);
                 assert!(
                     Instant::now() < deadline,
                     "ordinary native publication Work lane"
@@ -1592,7 +1592,7 @@ fn ordinary_publication_reports_unavailable_source_without_losing_candidate() {
                         refused.reason,
                         "native graph publication requires a canonical source context"
                     );
-                    refused.playback
+                    *refused.playback
                 }
                 Ok(_) => panic!("native graph must have its source context"),
             };
@@ -1604,7 +1604,7 @@ fn ordinary_publication_reports_unavailable_source_without_losing_candidate() {
             ) {
                 Err(AdmittedPublishError::Admission { reason, playback }) => {
                     assert_eq!(reason, "admission refusal");
-                    playback
+                    *playback
                 }
                 _ => panic!("unrelated admission must remain distinct"),
             };
@@ -1626,7 +1626,7 @@ fn ordinary_publication_reports_unavailable_source_without_losing_candidate() {
                     Err(AdmittedPublishError::Publication(refused))
                         if refused.reason == "native graph preparation is busy" =>
                     {
-                        candidate = Some(refused.playback);
+                        candidate = Some(*refused.playback);
                         assert!(Instant::now() < deadline);
                         std::thread::yield_now();
                     }

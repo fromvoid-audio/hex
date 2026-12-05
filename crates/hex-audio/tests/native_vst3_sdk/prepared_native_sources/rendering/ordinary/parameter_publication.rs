@@ -161,7 +161,7 @@ pub(super) fn assert_guarded_continuation(
         refused.reason,
         "native continuation source or input differs"
     );
-    let mut playback = refused.playback;
+    let mut playback = *refused.playback;
     let revision =
         loop {
             match f.control.publish_native_parameter_continuation_on_control(
@@ -178,7 +178,7 @@ pub(super) fn assert_guarded_continuation(
                             | "native source is busy"
                     ) =>
                 {
-                    playback = refused.playback
+                    playback = *refused.playback
                 }
                 Err(AdmittedPublishError::Publication(refused)) => {
                     panic!("guarded continuation publication: {}", refused.reason);

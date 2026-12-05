@@ -290,7 +290,7 @@ fn actual_root_reserves_and_reports_the_exact_dense_raw_parameter() {
         root.start_native_effect_with_selection(binding, Some(&selected))
             .unwrap();
         if valid_class {
-            let metadata = root.native_source_metadata(binding).unwrap();
+            let metadata = root.native_source_metadata_typed(binding).unwrap();
             assert_eq!(metadata.dense_parameter(), Some(0));
             assert_eq!(metadata.authored_base_values().next().unwrap().0, 0);
             assert!(matches!(

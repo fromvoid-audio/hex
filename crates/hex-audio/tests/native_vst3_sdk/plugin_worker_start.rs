@@ -38,7 +38,7 @@ fn native_start_refusal_retains_original_source_and_any_queue_pair_until_observe
                 reaper,
                 _callback: callback,
                 native,
-            } = &mut failure.custody
+            } = &mut failure.0.custody
             else {
                 panic!("actual failed pair");
             };
@@ -61,7 +61,7 @@ fn native_start_refusal_retains_original_source_and_any_queue_pair_until_observe
             assert_eq!(actual.completed_blocks_on_control(), 0);
         } else {
             assert!(matches!(failure.cause(), Error::Cancelled));
-            assert!(matches!(failure.custody, Custody::Source(_)));
+            assert!(matches!(failure.0.custody, Custody::Source(_)));
         }
         let deadline = Instant::now() + Duration::from_secs(3);
         let disposal = loop {
@@ -79,7 +79,7 @@ fn native_start_refusal_retains_original_source_and_any_queue_pair_until_observe
             reaper,
             _callback: callback,
             native,
-        } = &failure.custody
+        } = &failure.0.custody
         {
             assert!(callback.matches_control(&reaper.control));
             assert!(native.is_some());
@@ -99,7 +99,7 @@ fn native_start_refusal_retains_original_source_and_any_queue_pair_until_observe
             reaper,
             _callback: callback,
             ..
-        } = &failure.custody
+        } = &failure.0.custody
         {
             assert!(callback.matches_control(&reaper.control));
         }
@@ -155,7 +155,7 @@ fn dense_start_refusal_retains_the_exact_reserved_effect_or_instrument_source() 
     };
     assert_eq!(spawned.get(), inputs == 2);
     assert_eq!(failure.binding(), binding);
-    match &mut failure.custody {
+    match &mut failure.0.custody {
         Custody::Source(_) if inputs == 0 => {
             assert!(matches!(failure.cause(), Error::Protocol(_)));
         }
