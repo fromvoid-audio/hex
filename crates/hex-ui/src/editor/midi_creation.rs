@@ -321,23 +321,16 @@ impl EditorView {
         };
         let start = creation.preview.start.raw();
         let remaining = u64::MAX.saturating_sub(start);
-        if let Some(step) = current.grid.step_raw()
-            && !creation.snapped_to_grid
-            && midi_drag::hit_grid_line(
-                i128::from(creation.last_raw),
-                i128::from(raw),
-                step,
-                current.grid_origin,
-            )
-        {
-            creation.snapped_to_grid = true;
-        }
-        creation.last_raw = raw;
-        let end_grid = midi_drag::note_end_grid(
+        let mut last_raw = i128::from(creation.last_raw);
+        let end_grid = midi_drag::advance_grid_latch(
+            &mut last_raw,
+            &mut creation.snapped_to_grid,
+            i128::from(raw),
             current.grid,
+            current.grid_origin,
             current.snap_modifier,
-            creation.snapped_to_grid,
         );
+        creation.last_raw = raw;
         let minimum = end_grid
             .minimum_gate()
             .max(creation.minimum_gate)

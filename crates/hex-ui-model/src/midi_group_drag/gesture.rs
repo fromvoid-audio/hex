@@ -55,8 +55,8 @@ pub struct GroupGesture {
     clip_length: u64,
     grid: MidiGrid,
     grid_origin: u64,
-    anchor_end: u64,
-    last_end_raw: i128,
+    anchor_pos: u64,
+    last_pos_raw: i128,
     snapped_to_grid: bool,
     delta: i128,
     pitch_delta: i16,
@@ -103,22 +103,56 @@ impl GroupGesture {
             start.beat_span,
         )?;
         let pointer_pitch = midi_drag::pitch_at_point(start.pointer[1], start.bounds, start.pitch)?;
-        let anchor_end = start
-            .originals
-            .iter()
-            .map(|note| note.start.saturating_add(note.duration))
-            .min_by_key(|end| end.abs_diff(pointer_beat))
-            .unwrap_or(pointer_beat);
-        let snapped_to_grid = start.kind == HitKind::ResizeTrailing
-            && !start.copy
-            && midi_drag::is_on_grid(anchor_end, start.grid, start.grid_origin);
+        let kind = if start.copy {
+            HitKind::Move
+        } else {
+            start.kind
+        };
+        let anchor_pos = match kind {
+            HitKind::ResizeTrailing => start
+                .originals
+                .iter()
+                .map(|note| {
+                    (
+                        note.pitch != pointer_pitch,
+                        note.start.saturating_add(note.duration),
+                    )
+                })
+                .min_by_key(|&(other_pitch, end)| (other_pitch, end.abs_diff(pointer_beat)))
+                .map_or(pointer_beat, |(_, end)| end),
+            HitKind::ResizeLeading => start
+                .originals
+                .iter()
+                .map(|note| (note.pitch != pointer_pitch, note.start))
+                .min_by_key(|&(other_pitch, note_start)| {
+                    (other_pitch, note_start.abs_diff(pointer_beat))
+                })
+                .map_or(pointer_beat, |(_, note_start)| note_start),
+            HitKind::Move => start
+                .originals
+                .iter()
+                .find(|note| {
+                    note.pitch == pointer_pitch
+                        && note.start <= pointer_beat
+                        && pointer_beat <= note.start.saturating_add(note.duration)
+                })
+                .map(|note| note.start)
+                .unwrap_or_else(|| {
+                    start
+                        .originals
+                        .iter()
+                        .map(|note| (note.pitch != pointer_pitch, note.start))
+                        .min_by_key(|&(other_pitch, note_start)| {
+                            (other_pitch, note_start.abs_diff(pointer_beat))
+                        })
+                        .map_or(pointer_beat, |(_, note_start)| note_start)
+                }),
+        };
+        let snapped_to_grid = kind == HitKind::Move
+            && midi_drag::is_on_grid(anchor_pos, start.grid, start.grid_origin);
         Some(Self {
             copy: start.copy,
-            kind: if start.copy {
-                HitKind::Move
-            } else {
-                start.kind
-            },
+            kind,
             generation: start.generation,
             revision: start.revision,
             clip: start.clip,
@@ -133,8 +167,8 @@ impl GroupGesture {
             clip_length: start.clip_length,
             grid: start.grid,
             grid_origin: start.grid_origin,
-            anchor_end,
-            last_end_raw: i128::from(anchor_end),
+            anchor_pos,
+            last_pos_raw: i128::from(anchor_pos),
             snapped_to_grid,
             delta: 0,
             pitch_delta: 0,
@@ -165,31 +199,21 @@ impl GroupGesture {
         else {
             return false;
         };
-        let (grid, desired_delta) = if self.kind == HitKind::ResizeTrailing {
-            let raw_delta = pointer_beat - i128::from(self.pointer_beat);
-            let raw_end = i128::from(self.anchor_end) + raw_delta;
-            if let Some(step) = self.grid.step_raw()
-                && !self.snapped_to_grid
-                && midi_drag::hit_grid_line(self.last_end_raw, raw_end, step, self.grid_origin)
-            {
-                self.snapped_to_grid = true;
-            }
-            self.last_end_raw = raw_end;
-            let end_grid = midi_drag::note_end_grid(self.grid, invert_snap, self.snapped_to_grid);
-            let delta = if raw_delta == 0 && !self.snapped_to_grid {
-                0
-            } else {
-                let snapped_end =
-                    midi_drag::snap_signed_aligned(raw_end, end_grid, self.grid_origin);
-                snapped_end - i128::from(self.anchor_end)
-            };
-            (end_grid, delta)
+        let raw_delta = pointer_beat - i128::from(self.pointer_beat);
+        let raw_pos = i128::from(self.anchor_pos) + raw_delta;
+        let grid = midi_drag::advance_grid_latch(
+            &mut self.last_pos_raw,
+            &mut self.snapped_to_grid,
+            raw_pos,
+            self.grid,
+            self.grid_origin,
+            invert_snap,
+        );
+        let desired_delta = if raw_delta == 0 && !self.snapped_to_grid {
+            0
         } else {
-            let grid = midi_drag::effective_grid(self.grid, invert_snap);
-            (
-                grid,
-                midi_drag::quantize_delta(pointer_beat - i128::from(self.pointer_beat), grid),
-            )
+            let snapped_pos = midi_drag::snap_signed_aligned(raw_pos, grid, self.grid_origin);
+            snapped_pos - i128::from(self.anchor_pos)
         };
         let (desired_delta, source_prefix) =
             if !self.copy && matches!(self.kind, HitKind::Move | HitKind::ResizeLeading) {
@@ -293,6 +317,8 @@ impl GroupGesture {
         let midi_drag::GestureKind::Move {
             pointer_beat_raw,
             pointer_pitch,
+            last_start_raw,
+            snapped_to_grid,
         } = note.kind
         else {
             return Ok(None);
@@ -327,9 +353,9 @@ impl GroupGesture {
             clip_length: note.clip_length,
             grid: note.grid,
             grid_origin: note.grid_origin,
-            anchor_end: note.original.start.saturating_add(note.original.duration),
-            last_end_raw: i128::from(note.original.start.saturating_add(note.original.duration)),
-            snapped_to_grid: false,
+            anchor_pos: note.original.start,
+            last_pos_raw: last_start_raw,
+            snapped_to_grid,
             delta: i128::from(note.preview.start) - i128::from(note.original.start),
             pitch_delta: i16::from(note.preview.pitch) - i16::from(note.original.pitch),
             source_prefix: 0,
@@ -512,8 +538,7 @@ mod tests {
             ] {
                 let f = fixture(&[(beat, beat, 60), (2 * beat, beat / 2, 64)]);
                 let originals = f.notes.clone();
-                let mut drag = gesture(grid, f, [200.0, 315.0]);
-                drag.kind = kind;
+                let mut drag = gesture_of_kind(grid, f, [200.0, 315.0], 48, kind);
                 assert!(drag.update(
                     [
                         if kind == HitKind::ResizeLeading {
@@ -619,12 +644,13 @@ mod tests {
     }
 
     #[test]
-    fn group_trailing_resize_latches_on_grid_hit_and_unsnaps_with_cmd() {
+    fn group_resize_and_move_latch_on_grid_hit_align_to_grid_and_unsnap_with_cmd() {
         let beat = BeatTime::ONE.raw();
         let at = |x| crate::midi_drag::beat_at_point(x, BOUNDS, 0, CLIP).unwrap();
-        let free = at(265.0) - at(250.0); // about +0.15 beat
+        let free = at(265.0) - at(250.0); // +0.15 beat
 
-        // On-grid anchor (1.5 on 1/16 grid): snaps by default, unsnaps while Cmd is held.
+        // On-grid trailing anchor (1.5 on 1/16 grid): moves smoothly in (1.5, 1.75),
+        // latches snapped on hitting 1.75, stays snapped afterwards, and unsnaps with Cmd.
         let fixture_sixteenth = fixture(&[(beat, beat / 2, 60), (2 * beat, beat / 4, 61)]);
         let first = fixture_sixteenth.notes[0];
         let second = fixture_sixteenth.notes[1];
@@ -638,6 +664,16 @@ mod tests {
         assert!(drag.update([265.0, 315.0], false));
         assert_eq!(
             drag.preview(first.id).unwrap().duration,
+            first.duration + free
+        );
+        assert_eq!(
+            drag.preview(second.id).unwrap().duration,
+            second.duration + free
+        );
+        // Hit 1.75 (x=275) -> latches snapped onto 1.75 (+0.25 beat delta).
+        assert!(drag.update([275.0, 315.0], false));
+        assert_eq!(
+            drag.preview(first.id).unwrap().duration,
             first.duration + beat / 4
         );
         assert_eq!(
@@ -645,6 +681,8 @@ mod tests {
             second.duration + beat / 4
         );
         assert_eq!(drag.preview(first.id).unwrap().start, first.start);
+        // Moving back to x=265 stays snapped at 1.75 until Cmd is held.
+        assert!(!drag.update([265.0, 315.0], false));
         assert!(drag.update([265.0, 315.0], true));
         assert_eq!(
             drag.preview(first.id).unwrap().duration,
@@ -660,7 +698,7 @@ mod tests {
             first.duration + beat / 4
         );
 
-        // Off-grid anchor (1.5 on Quarter grid): free until hitting 2.0, then stays snapped.
+        // Off-grid trailing anchor (1.5 on Quarter grid): free until hitting 2.0, then stays snapped.
         let fixture_quarter = fixture(&[(beat, beat / 2, 60), (2 * beat, beat / 2, 61)]);
         let q_first = fixture_quarter.notes[0];
         let q_second = fixture_quarter.notes[1];
@@ -692,6 +730,46 @@ mod tests {
         assert_eq!(
             q_drag.preview(q_first.id).unwrap().duration,
             q_first.duration + free
+        );
+
+        // Off-grid leading resize (1.25 on Quarter grid): smooth until hitting 1.0,
+        // then aligns anchor directly to 1.0 without preserving the 0.25 offset.
+        let fixture_leading = fixture(&[(beat + beat / 4, beat / 2, 60), (2 * beat, beat / 2, 61)]);
+        let l_first = fixture_leading.notes[0];
+        let l_second = fixture_leading.notes[1];
+        let mut l_drag = gesture_of_kind(
+            MidiGrid::Quarter,
+            fixture_leading,
+            [225.0, 315.0],
+            48,
+            HitKind::ResizeLeading,
+        );
+        assert!(l_drag.update([215.0, 315.0], false));
+        assert_eq!(l_drag.preview(l_first.id).unwrap().start, at(215.0));
+        assert!(l_drag.update([200.0, 315.0], false));
+        assert_eq!(l_drag.preview(l_first.id).unwrap().start, beat);
+        assert_eq!(
+            l_drag.preview(l_second.id).unwrap().start,
+            l_second.start - beat / 4
+        );
+        // Moving back to x=215 stays snapped at 1.0 until Cmd unlocks free motion.
+        assert!(!l_drag.update([215.0, 315.0], false));
+        assert!(l_drag.update([215.0, 315.0], true));
+        assert_eq!(l_drag.preview(l_first.id).unwrap().start, at(215.0));
+
+        // Off-grid group move (anchor at 1.25 on Quarter grid): smooth inside (1.0, 2.0),
+        // then aligns anchor directly onto 2.0 while preserving inter-note spacing.
+        let fixture_move = fixture(&[(beat + beat / 4, beat / 2, 60), (2 * beat, beat / 2, 61)]);
+        let m_first = fixture_move.notes[0];
+        let m_second = fixture_move.notes[1];
+        let mut m_drag = gesture(MidiGrid::Quarter, fixture_move, [225.0, 315.0]);
+        assert!(m_drag.update([245.0, 315.0], false));
+        assert_eq!(m_drag.preview(m_first.id).unwrap().start, at(245.0));
+        assert!(m_drag.update([305.0, 315.0], false));
+        assert_eq!(m_drag.preview(m_first.id).unwrap().start, 2 * beat);
+        assert_eq!(
+            m_drag.preview(m_second.id).unwrap().start - m_drag.preview(m_first.id).unwrap().start,
+            m_second.start - m_first.start
         );
     }
 

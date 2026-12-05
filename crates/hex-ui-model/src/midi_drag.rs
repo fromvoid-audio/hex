@@ -12,9 +12,9 @@ pub use gesture::{
     is_noop, release_is_inside, update, update_with_modifier,
 };
 pub use grid::{
-    MidiGrid, creation_gate, creation_start, creation_start_aligned, default_gate_raw,
-    effective_grid, first_grid_at_or_after, hit_grid_line, is_on_grid, last_grid_at_or_before,
-    note_end_grid, quantize_delta, snap_raw, snap_raw_aligned, snap_signed_aligned,
+    MidiGrid, advance_grid_latch, creation_gate, creation_start, creation_start_aligned,
+    default_gate_raw, effective_grid, first_grid_at_or_after, hit_grid_line, is_on_grid,
+    last_grid_at_or_before, note_end_grid, snap_raw, snap_raw_aligned, snap_signed_aligned,
 };
 
 #[cfg(test)]

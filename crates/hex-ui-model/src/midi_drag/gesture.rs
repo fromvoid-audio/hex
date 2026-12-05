@@ -2,10 +2,7 @@
 use super::geometry::{
     HitKind, beat_at_point, pitch_at_point, point_is_inside, signed_beat_at_point,
 };
-use super::grid::{
-    MidiGrid, effective_grid, hit_grid_line, is_on_grid, note_end_grid, quantize_delta,
-    snap_signed_aligned,
-};
+use super::grid::{MidiGrid, advance_grid_latch, is_on_grid, snap_signed_aligned};
 use hex_project::{BeatTime, ClipId, NoteId};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -13,10 +10,14 @@ pub enum GestureKind {
     Move {
         pointer_beat_raw: u64,
         pointer_pitch: u8,
+        last_start_raw: i128,
+        snapped_to_grid: bool,
     },
     ResizeLeading {
         pointer_beat_raw: u64,
         note_end: u64,
+        last_start_raw: i128,
+        snapped_to_grid: bool,
     },
     ResizeTrailing {
         pointer_beat_raw: u64,
@@ -119,15 +120,19 @@ pub fn begin(start: GestureStart) -> Option<NoteGesture> {
         HitKind::Move => GestureKind::Move {
             pointer_beat_raw,
             pointer_pitch,
+            last_start_raw: i128::from(start.original.start),
+            snapped_to_grid: is_on_grid(start.original.start, start.grid, start.grid_origin),
         },
         HitKind::ResizeLeading => GestureKind::ResizeLeading {
             pointer_beat_raw,
             note_end,
+            last_start_raw: i128::from(start.original.start),
+            snapped_to_grid: false,
         },
         HitKind::ResizeTrailing => GestureKind::ResizeTrailing {
             pointer_beat_raw,
             last_end_raw: i128::from(note_end),
-            snapped_to_grid: is_on_grid(note_end, start.grid, start.grid_origin),
+            snapped_to_grid: false,
         },
     };
     Some(NoteGesture {
@@ -173,75 +178,104 @@ pub fn update_with_modifier(
     let Some(pointer_pitch) = pitch_at_point(pointer_y, gesture.bounds, gesture.pitch) else {
         return false;
     };
-    let effective_grid = effective_grid(gesture.grid, invert_snap);
-    let delta_from = |anchor| quantize_delta(pointer_beat_raw - i128::from(anchor), effective_grid);
     let mut source_prefix = 0;
     let candidate = match &mut gesture.kind {
         GestureKind::Move {
             pointer_beat_raw: down_beat,
             pointer_pitch: down_pitch,
-        } if delta_from(*down_beat) == 0 && pointer_pitch == *down_pitch => gesture.original,
-        GestureKind::Move {
-            pointer_beat_raw: down_beat,
-            pointer_pitch: down_pitch,
+            last_start_raw,
+            snapped_to_grid,
         } => {
-            let delta = delta_from(*down_beat);
-            // Movement can retain material beyond the current source. The
-            // canonical extent-growing update owns storage growth on commit.
-            let max_start = u64::MAX - gesture.original.duration;
-            let requested = (i128::from(gesture.original.start) + delta).min(i128::from(max_start));
-            let Some((signed_start, prefix)) = crate::midi_viewport_grid::source_prefix(
-                requested,
-                u64::MAX - gesture.clip_length,
-                gesture.beat_start,
-                gesture.beat_span,
-                gesture.grid.step_raw().unwrap_or(BeatTime::ONE.raw()),
-            ) else {
-                return false;
+            let raw_delta = pointer_beat_raw - i128::from(*down_beat);
+            let raw_start = i128::from(gesture.original.start) + raw_delta;
+            let move_grid = advance_grid_latch(
+                last_start_raw,
+                snapped_to_grid,
+                raw_start,
+                gesture.grid,
+                gesture.grid_origin,
+                invert_snap,
+            );
+            let target_start = if raw_delta == 0 && !*snapped_to_grid {
+                i128::from(gesture.original.start)
+            } else {
+                snap_signed_aligned(raw_start, move_grid, gesture.grid_origin)
             };
-            source_prefix = prefix;
-            let start = (signed_start + i128::from(source_prefix)) as u64;
-            let pitch = (i16::from(gesture.original.pitch) + i16::from(pointer_pitch)
-                - i16::from(*down_pitch))
-            .clamp(0, 127) as u8;
-            NotePreview {
-                start,
-                duration: gesture.original.duration,
-                pitch,
+            if target_start == i128::from(gesture.original.start) && pointer_pitch == *down_pitch {
+                gesture.original
+            } else {
+                // Movement can retain material beyond the current source. The
+                // canonical extent-growing update owns storage growth on commit.
+                let max_start = u64::MAX - gesture.original.duration;
+                let requested = target_start.min(i128::from(max_start));
+                let Some((signed_start, prefix)) = crate::midi_viewport_grid::source_prefix(
+                    requested,
+                    u64::MAX - gesture.clip_length,
+                    gesture.beat_start,
+                    gesture.beat_span,
+                    gesture.grid.step_raw().unwrap_or(BeatTime::ONE.raw()),
+                ) else {
+                    return false;
+                };
+                source_prefix = prefix;
+                let start = (signed_start + i128::from(source_prefix)) as u64;
+                let pitch = (i16::from(gesture.original.pitch) + i16::from(pointer_pitch)
+                    - i16::from(*down_pitch))
+                .clamp(0, 127) as u8;
+                NotePreview {
+                    start,
+                    duration: gesture.original.duration,
+                    pitch,
+                }
             }
         }
         GestureKind::ResizeLeading {
             pointer_beat_raw: down_beat,
-            ..
-        } if delta_from(*down_beat) == 0 => gesture.original,
-        GestureKind::ResizeLeading {
-            pointer_beat_raw: down_beat,
             note_end,
+            last_start_raw,
+            snapped_to_grid,
         } => {
-            let delta = delta_from(*down_beat);
-            let min_gate = effective_grid.minimum_gate().min(gesture.original.duration);
-            let max_start = note_end.saturating_sub(min_gate);
-            // Leading resize can extend into negative time when the viewport
-            // reveals pre-origin space, matching Move's source-prefix contract.
-            let min_start = gesture.beat_start.min(0);
-            let requested = (i128::from(gesture.original.start) + delta)
-                .clamp(min_start, i128::from(max_start));
-            let Some((signed_start, prefix)) = crate::midi_viewport_grid::source_prefix(
-                requested,
-                u64::MAX - gesture.clip_length,
-                gesture.beat_start,
-                gesture.beat_span,
-                gesture.grid.step_raw().unwrap_or(BeatTime::ONE.raw()),
-            ) else {
-                return false;
-            };
-            source_prefix = prefix;
-            let start = (signed_start + i128::from(source_prefix)) as u64;
-            let rebased_end = note_end.saturating_add(source_prefix);
-            NotePreview {
-                start,
-                duration: rebased_end.saturating_sub(start),
-                pitch: gesture.original.pitch,
+            let raw_delta = pointer_beat_raw - i128::from(*down_beat);
+            let raw_start = i128::from(gesture.original.start) + raw_delta;
+            let edge_grid = advance_grid_latch(
+                last_start_raw,
+                snapped_to_grid,
+                raw_start,
+                gesture.grid,
+                gesture.grid_origin,
+                invert_snap,
+            );
+            if raw_delta == 0 && !*snapped_to_grid {
+                gesture.original
+            } else {
+                let snapped_start = snap_signed_aligned(raw_start, edge_grid, gesture.grid_origin);
+                if snapped_start == i128::from(gesture.original.start) {
+                    gesture.original
+                } else {
+                    let min_gate = edge_grid.minimum_gate().min(gesture.original.duration);
+                    let max_start = note_end.saturating_sub(min_gate);
+                    // Leading resize can extend into negative time when the viewport
+                    // reveals pre-origin space, matching Move's source-prefix contract.
+                    let min_start = gesture.beat_start.min(0);
+                    let requested = snapped_start.clamp(min_start, i128::from(max_start));
+                    let Some((signed_start, prefix)) = crate::midi_viewport_grid::source_prefix(
+                        requested,
+                        u64::MAX - gesture.clip_length,
+                        gesture.beat_start,
+                        gesture.beat_span,
+                        gesture.grid.step_raw().unwrap_or(BeatTime::ONE.raw()),
+                    ) else {
+                        return false;
+                    };
+                    source_prefix = prefix;
+                    let start = (signed_start + i128::from(source_prefix)) as u64;
+                    let rebased_end = note_end.saturating_add(source_prefix);
+                    NotePreview {
+                        start,
+                        duration: rebased_end.saturating_sub(start),
+                        pitch: gesture.original.pitch,
+                    }
+                }
             }
         }
         GestureKind::ResizeTrailing {
@@ -255,17 +289,17 @@ pub fn update_with_modifier(
                 .start
                 .saturating_add(gesture.original.duration);
             let raw_end = i128::from(original_end) + raw_delta;
-            if let Some(step) = gesture.grid.step_raw()
-                && !*snapped_to_grid
-                && hit_grid_line(*last_end_raw, raw_end, step, gesture.grid_origin)
-            {
-                *snapped_to_grid = true;
-            }
-            *last_end_raw = raw_end;
+            let end_grid = advance_grid_latch(
+                last_end_raw,
+                snapped_to_grid,
+                raw_end,
+                gesture.grid,
+                gesture.grid_origin,
+                invert_snap,
+            );
             if raw_delta == 0 && !*snapped_to_grid {
                 gesture.original
             } else {
-                let end_grid = note_end_grid(gesture.grid, invert_snap, *snapped_to_grid);
                 let snapped_end = snap_signed_aligned(raw_end, end_grid, gesture.grid_origin);
                 if snapped_end == i128::from(original_end) {
                     gesture.original

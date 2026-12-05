@@ -101,10 +101,10 @@ pub fn hit_grid_line(previous: i128, current: i128, step: u64, origin: u64) -> b
     }
 }
 
-/// A dragged note end (held creation or trailing resize) moves freely while
-/// between grid lines, latches to the grid as soon as it hits or crosses a
-/// grid line, and temporarily moves freely again while the snap modifier
-/// (Command) is held. When the grid is off, Command temporarily snaps to 1/16.
+/// A dragged note edge or off-grid note moves freely while between grid lines,
+/// latches to the grid as soon as it hits or crosses a grid line, and
+/// temporarily moves freely again while the snap modifier (Command) is held.
+/// When the grid is off, Command temporarily snaps to 1/16.
 pub const fn note_end_grid(grid: MidiGrid, snap_modifier: bool, snapped_to_grid: bool) -> MidiGrid {
     match (grid, snap_modifier, snapped_to_grid) {
         (MidiGrid::Off, false, _) => MidiGrid::Off,
@@ -113,6 +113,26 @@ pub const fn note_end_grid(grid: MidiGrid, snap_modifier: bool, snapped_to_grid:
         (grid, false, true) => grid,
         (_, false, false) => MidiGrid::Off,
     }
+}
+
+/// Advances a note drag/resize grid latch from `last_raw` to `current_raw` and
+/// returns the active grid for this update.
+pub fn advance_grid_latch(
+    last_raw: &mut i128,
+    snapped_to_grid: &mut bool,
+    current_raw: i128,
+    grid: MidiGrid,
+    grid_origin: u64,
+    snap_modifier: bool,
+) -> MidiGrid {
+    if let Some(step) = grid.step_raw()
+        && !*snapped_to_grid
+        && hit_grid_line(*last_raw, current_raw, step, grid_origin)
+    {
+        *snapped_to_grid = true;
+    }
+    *last_raw = current_raw;
+    note_end_grid(grid, snap_modifier, *snapped_to_grid)
 }
 
 pub const fn default_gate_raw(remaining: u64, grid: MidiGrid) -> u64 {
@@ -214,14 +234,4 @@ pub fn creation_gate(
     };
     let duration = desired.min(remaining);
     (duration >= minimum).then_some(duration)
-}
-
-pub fn quantize_delta(delta: i128, grid: MidiGrid) -> i128 {
-    let Some(step) = grid.step_raw() else {
-        return delta;
-    };
-    let step = i128::from(step.max(1));
-    let magnitude = delta.unsigned_abs().min(i128::MAX as u128) as i128;
-    let snapped = ((magnitude + step / 2) / step) * step;
-    if delta < 0 { -snapped } else { snapped }
 }
