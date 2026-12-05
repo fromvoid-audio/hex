@@ -808,6 +808,7 @@ impl Session {
         let limits = self.native_reservation;
         let max_frames = self.max_resident_frames;
         let shutdown = &self.shutdown;
+        let wake = &self.wake_signal;
         let (created, (ids, artifact)) = self.editor.execute_prepared(
             Command::from(hex_project::ClipCommand::CommitArrangementBounce {
                 target,
@@ -848,6 +849,7 @@ impl Session {
                     limits,
                     max_frames,
                     shutdown,
+                    wake,
                     previous,
                 })?;
                 Ok::<_, SessionError>((ids, artifact))
@@ -1168,6 +1170,7 @@ impl Session {
         let limits = self.native_reservation;
         let max_frames = self.max_resident_frames;
         let shutdown = &self.shutdown;
+        let wake = &self.wake_signal;
         let (created, (asset_id, artifact)) = self.editor.execute_prepared(
             Command::from(hex_project::TrackCommand::FreezeTrack {
                 track,
@@ -1194,6 +1197,7 @@ impl Session {
                     limits,
                     max_frames,
                     shutdown,
+                    wake,
                     previous,
                 })?;
                 Ok::<_, SessionError>((asset_id, artifact))

@@ -320,6 +320,7 @@ impl WorkerLoop {
                                     super::publication_wait::wait_for_switch_rebase(
                                         sink,
                                         submission,
+                                        &session.wake_signal,
                                         || {
                                             session.shutdown.load(Ordering::Acquire)
                                                 || document_intent.load(Ordering::Acquire)

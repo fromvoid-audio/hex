@@ -6,6 +6,54 @@ use crate::device_gesture::{GestureTarget, PluginGesturePreparation};
 use hex_lattice_contract::{DeviceAutomationTarget, DeviceTypeId};
 use resident_audio::PluginParameterCommit;
 
+const STOPPED_RESTORE_DEADLINE: std::time::Duration = std::time::Duration::from_secs(3);
+const STOPPED_RESTORE_POLL: std::time::Duration = std::time::Duration::from_millis(5);
+
+fn wait_for_stopped_playback_restore(
+    sink: &mut dyn WorkerAudioSink,
+    context: hex_engine::AudioSourceContext,
+    shutdown: &AtomicBool,
+    wake: &WakeSignal,
+    deadline: std::time::Duration,
+    poll_interval: std::time::Duration,
+) -> Result<(), SessionError> {
+    let deadline = std::time::Instant::now() + deadline;
+    loop {
+        let seq = wake.snapshot();
+        if shutdown.load(Ordering::Acquire) {
+            return Err(SessionError::Invalid(
+                "stopped vst3 restoration unavailable",
+            ));
+        }
+        match sink
+            .prepare_stopped_playback_restore(context)
+            .map_err(SessionError::NativeAudio)?
+        {
+            Some(true) => return Ok(()),
+            Some(false) => {
+                let Some(remaining) = deadline.checked_duration_since(std::time::Instant::now())
+                else {
+                    return Err(SessionError::Invalid(
+                        "stopped vst3 restoration unavailable",
+                    ));
+                };
+                if remaining.is_zero() {
+                    return Err(SessionError::Invalid(
+                        "stopped vst3 restoration unavailable",
+                    ));
+                }
+                sink.poll();
+                wake.wait_since(seq, remaining.min(poll_interval));
+            }
+            None => {
+                return Err(SessionError::Invalid(
+                    "stopped vst3 restoration unavailable",
+                ));
+            }
+        }
+    }
+}
+
 pub(super) fn operation(
     session: &mut Session,
     operation: PluginGesturePreparation,
@@ -74,25 +122,15 @@ pub(in crate::service) fn operation_using(
                 .plugin_parameter_requires_stopped_restore(context, origin)
                 .map_err(SessionError::NativeAudio)?
         {
-            let restored = (|| {
-                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
-                loop {
-                    match sink
-                        .prepare_stopped_playback_restore(context)
-                        .map_err(SessionError::NativeAudio)?
-                    {
-                        Some(true) => break,
-                        Some(false) if std::time::Instant::now() < deadline => {
-                            sink.poll();
-                            std::thread::sleep(std::time::Duration::from_millis(5));
-                        }
-                        _ => {
-                            return Err(SessionError::Invalid(
-                                "stopped vst3 restoration unavailable",
-                            ));
-                        }
-                    }
-                }
+            let restored: Result<(), SessionError> = (|| {
+                wait_for_stopped_playback_restore(
+                    sink,
+                    context,
+                    &session.shutdown,
+                    &session.wake_signal,
+                    STOPPED_RESTORE_DEADLINE,
+                    STOPPED_RESTORE_POLL,
+                )?;
                 let restored = session.restore_resident_snapshot(
                     context,
                     sink,
@@ -667,5 +705,110 @@ mod tests {
         assert!(matches!(result, Err(SessionError::Invalid(_))));
         assert_eq!(session.project(), &before);
         assert_eq!(sink.finished, [(context, key, 7, false)]);
+    }
+
+    struct NotifiedRestoreSink {
+        ready: Arc<AtomicBool>,
+        polled: Option<std::sync::mpsc::SyncSender<()>>,
+    }
+    impl WorkerAudioSink for NotifiedRestoreSink {
+        fn initialize(&mut self, _: &AtomicBool) -> Result<u32, String> {
+            Ok(48_000)
+        }
+        fn canonical_changed(&mut self, _: Arc<CanonicalAudioSourceSnapshot>) {}
+        fn poll(&mut self) {
+            if let Some(polled) = self.polled.take() {
+                let _ = polled.send(());
+            }
+        }
+        fn close(&mut self) {}
+        fn prepare_stopped_playback_restore(
+            &mut self,
+            _: hex_engine::AudioSourceContext,
+        ) -> Result<Option<bool>, String> {
+            Ok(Some(self.ready.load(Ordering::Acquire)))
+        }
+    }
+
+    #[test]
+    fn stopped_playback_restore_wakes_immediately_on_shutdown_and_completion() {
+        let context = hex_engine::AudioSourceContext {
+            project_generation: 3,
+            editor_revision: 5,
+        };
+        let deadline = std::time::Duration::from_secs(3);
+        let poll_interval = std::time::Duration::from_secs(2);
+
+        // Shutdown + wake.notify() aborts immediately instead of waiting out the 2s poll cap.
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let wake = Arc::new(WakeSignal::default());
+        let (polled_tx, polled_rx) = std::sync::mpsc::sync_channel(1);
+        let mut sink = NotifiedRestoreSink {
+            ready: Arc::new(AtomicBool::new(false)),
+            polled: Some(polled_tx),
+        };
+        let notifier = {
+            let shutdown = Arc::clone(&shutdown);
+            let wake = Arc::clone(&wake);
+            std::thread::spawn(move || {
+                polled_rx.recv().unwrap();
+                shutdown.store(true, Ordering::Release);
+                wake.notify();
+            })
+        };
+        let started = std::time::Instant::now();
+        let error = wait_for_stopped_playback_restore(
+            &mut sink,
+            context,
+            &shutdown,
+            &wake,
+            deadline,
+            poll_interval,
+        )
+        .expect_err("shutdown must abort stopped restore");
+        let elapsed = started.elapsed();
+        notifier.join().unwrap();
+        assert!(matches!(
+            error,
+            SessionError::Invalid("stopped vst3 restoration unavailable")
+        ));
+        assert!(
+            elapsed < std::time::Duration::from_millis(100),
+            "expected immediate wake on shutdown, took {elapsed:?}"
+        );
+
+        // Restore completion + wake.notify() finishes immediately instead of waiting out the 2s poll cap.
+        let ready = Arc::new(AtomicBool::new(false));
+        let wake = Arc::new(WakeSignal::default());
+        let (polled_tx, polled_rx) = std::sync::mpsc::sync_channel(1);
+        let mut sink = NotifiedRestoreSink {
+            ready: Arc::clone(&ready),
+            polled: Some(polled_tx),
+        };
+        let notifier = {
+            let ready = Arc::clone(&ready);
+            let wake = Arc::clone(&wake);
+            std::thread::spawn(move || {
+                polled_rx.recv().unwrap();
+                ready.store(true, Ordering::Release);
+                wake.notify();
+            })
+        };
+        let started = std::time::Instant::now();
+        wait_for_stopped_playback_restore(
+            &mut sink,
+            context,
+            &AtomicBool::new(false),
+            &wake,
+            deadline,
+            poll_interval,
+        )
+        .expect("ready restore must succeed");
+        let elapsed = started.elapsed();
+        notifier.join().unwrap();
+        assert!(
+            elapsed < std::time::Duration::from_millis(100),
+            "expected immediate wake on completion, took {elapsed:?}"
+        );
     }
 }

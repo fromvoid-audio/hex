@@ -117,6 +117,7 @@ pub(crate) struct Preparation<'a> {
     pub limits: Option<crate::ResidentNativeReservation>,
     pub max_frames: u64,
     pub shutdown: &'a std::sync::atomic::AtomicBool,
+    pub wake: &'a crate::service::WakeSignal,
     pub previous: Option<&'a hex_engine::PreparedRevision>,
 }
 pub(crate) fn prepare_asset_free(
@@ -217,6 +218,7 @@ impl Session {
         let limits = self.native_reservation;
         let max_frames = self.max_resident_frames;
         let shutdown = &self.shutdown;
+        let wake = &self.wake_signal;
         let (_, (created, revision)) = self.editor.execute_audio_imports_with_track_gain_prepared(
             commands,
             warp,
@@ -247,6 +249,7 @@ impl Session {
                         limits,
                         max_frames,
                         shutdown,
+                        wake,
                         previous,
                     },
                     &mut admit,
@@ -538,6 +541,7 @@ impl Session {
         let limits = self.native_reservation;
         let max_frames = self.max_resident_frames;
         let shutdown = &self.shutdown;
+        let wake = &self.wake_signal;
         let (_, (created, revision)) = self.editor.execute_grouped_audio_imports_prepared(
             commands,
             options.warp,
@@ -582,6 +586,7 @@ impl Session {
                         limits,
                         max_frames,
                         shutdown,
+                        wake,
                         previous,
                     },
                     &mut admit,

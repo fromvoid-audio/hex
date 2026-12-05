@@ -198,6 +198,7 @@ fn fenced_transition(
     admission: sampler_export::Admission<'_>,
 ) -> Result<Option<(Created, Arc<PreparedRevision>)>, SessionError> {
     let shutdown = Arc::clone(&session.shutdown);
+    let wake = Arc::clone(&session.wake_signal);
     let source_context = hex_engine::AudioSourceContext {
         editor_revision: context.editor_revision.saturating_sub(1),
         ..context
@@ -216,6 +217,7 @@ fn fenced_transition(
         sink,
         source_context,
         &shutdown,
+        &wake,
         None,
         true,
         prefence,

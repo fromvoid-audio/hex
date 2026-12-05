@@ -4,19 +4,19 @@ use std::sync::{Condvar, Mutex, PoisonError};
 use std::time::Duration;
 
 #[derive(Default)]
-pub(in crate::service) struct WakeSignal {
+pub(crate) struct WakeSignal {
     state: Mutex<u64>,
     cvar: Condvar,
 }
 
 impl WakeSignal {
     /// Capture the current notification sequence before checking a condition.
-    pub(in crate::service) fn snapshot(&self) -> u64 {
+    pub(crate) fn snapshot(&self) -> u64 {
         *self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Wake all waiters observing a sequence prior to this notification.
-    pub(in crate::service) fn notify(&self) {
+    pub(crate) fn notify(&self) {
         let mut guard = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         *guard = guard.wrapping_add(1);
         self.cvar.notify_all();
@@ -24,7 +24,7 @@ impl WakeSignal {
 
     /// Wait up to `timeout` for a notification after `seen`.
     /// Returns immediately if a notification already occurred since `seen`.
-    pub(in crate::service) fn wait_since(&self, seen: u64, timeout: Duration) {
+    pub(crate) fn wait_since(&self, seen: u64, timeout: Duration) {
         if timeout.is_zero() {
             return;
         }

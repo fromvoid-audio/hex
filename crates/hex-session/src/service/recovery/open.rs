@@ -273,7 +273,8 @@ pub(in crate::service) fn prepare_project_with_file_backing(
             None => Ok(candidate),
         })
         .map_err(|e| e.to_string())?
-        .with_shutdown(Arc::clone(&current.shutdown));
+        .with_shutdown(Arc::clone(&current.shutdown))
+        .with_wake_signal(Arc::clone(&current.wake_signal));
         // Verify every retained asset, including unused records, without decoding PCM.
         for asset in online_assets(&project) {
             let path = asset_media_path(project_dir, asset);
@@ -302,7 +303,8 @@ pub(in crate::service) fn prepare_project_with_file_backing(
                 current.overview_budget.clone(),
             )
             .map_err(|e| e.to_string())?
-            .with_shutdown(Arc::clone(&current.shutdown)),
+            .with_shutdown(Arc::clone(&current.shutdown))
+            .with_wake_signal(Arc::clone(&current.wake_signal)),
         )
     } else {
         None
@@ -582,7 +584,9 @@ pub(in crate::service) fn prepare_project_with_file_backing(
         session.semantic_source_epoch =
             crate::audio_sources::fresh_source_epoch().map_err(|e| e.to_string())?;
     }
-    Ok(session.with_shutdown(Arc::clone(&current.shutdown)))
+    Ok(session
+        .with_shutdown(Arc::clone(&current.shutdown))
+        .with_wake_signal(Arc::clone(&current.wake_signal)))
 }
 
 fn asset_media_path(project_dir: &Path, asset: &hex_project::Asset) -> PathBuf {

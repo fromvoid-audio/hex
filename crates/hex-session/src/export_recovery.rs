@@ -224,13 +224,12 @@ impl ExportRecoveryNotice {
 
     fn encode_line(&self, out: &mut String) {
         use std::fmt::Write as _;
-        write!(
+        let _ = write!(
             out,
             "{SCHEMA_TAG}\t{}\t{}",
             self.revision,
             self.kind.as_tag()
-        )
-        .expect("formatting into a String is infallible");
+        );
         for field in [
             Some(self.destination_path.as_path()),
             self.staging_path.as_deref(),

@@ -14,10 +14,23 @@ pub(super) const POLL: Duration = Duration::from_millis(2);
 pub(super) fn wait_for_switch_rebase(
     audio: &mut dyn super::WorkerAudioSink,
     expected: super::ResidentGraphSubmission,
+    wake: &super::WakeSignal,
     cancelled: impl Fn() -> bool,
 ) -> Result<(), super::SessionError> {
-    let start = Instant::now();
+    wait_for_switch_rebase_with_cadence(audio, expected, wake, DEADLINE, POLL, cancelled)
+}
+
+fn wait_for_switch_rebase_with_cadence(
+    audio: &mut dyn super::WorkerAudioSink,
+    expected: super::ResidentGraphSubmission,
+    wake: &super::WakeSignal,
+    deadline: Duration,
+    poll_interval: Duration,
+    cancelled: impl Fn() -> bool,
+) -> Result<(), super::SessionError> {
+    let deadline = Instant::now() + deadline;
     loop {
+        let seq = wake.snapshot();
         if cancelled() {
             return Err(super::SessionError::Invalid(
                 "paired preview cancelled · source changed",
@@ -44,13 +57,18 @@ pub(super) fn wait_for_switch_rebase(
                 ));
             }
         }
-        if start.elapsed() >= DEADLINE {
+        let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+            return Err(super::SessionError::Invalid(
+                "paired preview cancelled · audio publication timed out",
+            ));
+        };
+        if remaining.is_zero() {
             return Err(super::SessionError::Invalid(
                 "paired preview cancelled · audio publication timed out",
             ));
         }
         audio.poll();
-        std::thread::sleep(POLL);
+        wake.wait_since(seq, remaining.min(poll_interval));
     }
 }
 
@@ -252,6 +270,134 @@ mod tests {
                 .publication_wait_failure
                 .unwrap()
                 .contains("timed out")
+        );
+    }
+
+    struct NotifiedPublicationSink {
+        submission: ResidentRuntimeLoop,
+        applied: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        polled: Option<std::sync::mpsc::SyncSender<()>>,
+    }
+    impl super::super::WorkerAudioSink for NotifiedPublicationSink {
+        fn initialize(&mut self, _: &std::sync::atomic::AtomicBool) -> Result<u32, String> {
+            Ok(48_000)
+        }
+        fn canonical_changed(
+            &mut self,
+            _: std::sync::Arc<super::super::CanonicalAudioSourceSnapshot>,
+        ) {
+        }
+        fn poll(&mut self) {
+            if let Some(polled) = self.polled.take() {
+                let _ = polled.send(());
+            }
+        }
+        fn close(&mut self) {}
+        fn resident_publication_readiness(&mut self) -> ResidentPublicationReadiness {
+            if self.applied.load(std::sync::atomic::Ordering::Acquire) {
+                ResidentPublicationReadiness::Applied {
+                    submission: self.submission,
+                    publication_in_flight: false,
+                }
+            } else {
+                ResidentPublicationReadiness::Pending {
+                    submission: self.submission,
+                    applied_revision: 2,
+                    publication_in_flight: true,
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn wait_for_switch_rebase_wakes_immediately_on_cancellation_and_readiness() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+        let context = hex_engine::AudioSourceContext {
+            project_generation: 2,
+            editor_revision: 7,
+        };
+        let submission = ResidentRuntimeLoop {
+            source_context: Some(context),
+            ..tag()
+        };
+        let expected = super::super::ResidentGraphSubmission {
+            output_identity: submission.output_identity,
+            audio_revision: submission.audio_revision,
+            context,
+        };
+
+        // Cancellation + wake.notify() exits immediately instead of sleeping out a 2s poll cap.
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let wake = Arc::new(super::super::WakeSignal::default());
+        let (polled_tx, polled_rx) = std::sync::mpsc::sync_channel(1);
+        let mut sink = NotifiedPublicationSink {
+            submission,
+            applied: Arc::new(AtomicBool::new(false)),
+            polled: Some(polled_tx),
+        };
+        let notifier = {
+            let cancelled = Arc::clone(&cancelled);
+            let wake = Arc::clone(&wake);
+            std::thread::spawn(move || {
+                polled_rx.recv().unwrap();
+                cancelled.store(true, Ordering::Release);
+                wake.notify();
+            })
+        };
+        let started = Instant::now();
+        let error = wait_for_switch_rebase_with_cadence(
+            &mut sink,
+            expected,
+            &wake,
+            Duration::from_secs(3),
+            Duration::from_secs(2),
+            || cancelled.load(Ordering::Acquire),
+        )
+        .expect_err("cancellation must abort wait");
+        let elapsed = started.elapsed();
+        notifier.join().unwrap();
+        assert!(error.to_string().contains("source changed"), "{error}");
+        assert!(
+            elapsed < Duration::from_millis(100),
+            "expected immediate wake on cancellation, took {elapsed:?}"
+        );
+
+        // Readiness + wake.notify() completes immediately instead of sleeping out a 2s poll cap.
+        let applied = Arc::new(AtomicBool::new(false));
+        let wake = Arc::new(super::super::WakeSignal::default());
+        let (polled_tx, polled_rx) = std::sync::mpsc::sync_channel(1);
+        let mut sink = NotifiedPublicationSink {
+            submission,
+            applied: Arc::clone(&applied),
+            polled: Some(polled_tx),
+        };
+        let notifier = {
+            let applied = Arc::clone(&applied);
+            let wake = Arc::clone(&wake);
+            std::thread::spawn(move || {
+                polled_rx.recv().unwrap();
+                applied.store(true, Ordering::Release);
+                wake.notify();
+            })
+        };
+        let started = Instant::now();
+        wait_for_switch_rebase_with_cadence(
+            &mut sink,
+            expected,
+            &wake,
+            Duration::from_secs(3),
+            Duration::from_secs(2),
+            || false,
+        )
+        .expect("applied publication must complete");
+        let elapsed = started.elapsed();
+        notifier.join().unwrap();
+        assert!(
+            elapsed < Duration::from_millis(100),
+            "expected immediate wake on readiness, took {elapsed:?}"
         );
     }
 }
