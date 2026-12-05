@@ -126,7 +126,7 @@ fn linear_foreign_export_verifies_pages_and_provider_before_publication() {
                 asset,
                 hex_engine::Audio::new(48_000, vec![[0.0; 2]; 64]).unwrap(),
             )]),
-            Arc::new(hex_engine::SineTable::new()),
+            Arc::new(hex_devices::SineTable::new()),
             None,
             &effects,
         )
@@ -403,7 +403,7 @@ fn foreign_export_supports_captured_mix_stems_and_realtime_fallback_refusal() {
                     hex_engine::Audio::new(48_000, vec![[0.2, 0.2]; 64]).unwrap(),
                 ),
             ]),
-            Arc::new(hex_engine::SineTable::new()),
+            Arc::new(hex_devices::SineTable::new()),
             None,
         )
         .unwrap(),

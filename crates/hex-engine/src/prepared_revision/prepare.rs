@@ -43,6 +43,152 @@ fn assign_prepared_instrument_output_trims(
 }
 
 impl PreparedRevision {
+    /// Wrap an already compiled Arrangement [`PlaybackProject`] in a minimal
+    /// [`PreparedRevision`] with an empty Session inventory so [`crate::Playback`]
+    /// always executes through [`crate::SessionPlayback`].
+    pub(crate) fn from_arrangement(arrangement: Arc<PlaybackProject>) -> Result<Self, Invalid> {
+        if arrangement.requires_scalar_automation {
+            return Err(Invalid("scalar automation requires a prepared revision"));
+        }
+        if arrangement
+            .tracks()
+            .iter()
+            .any(crate::Track::has_mutable_instrument)
+        {
+            return Err(Invalid("mutable instruments require a prepared revision"));
+        }
+        if arrangement
+            .tracks()
+            .iter()
+            .enumerate()
+            .any(|(index, track)| {
+                track
+                    .source_receiver_index
+                    .is_some_and(|receiver| receiver != index)
+            })
+        {
+            return Err(Invalid("shared native sources require a prepared revision"));
+        }
+        if arrangement.tracks().len() > MAX_TRACKS {
+            return Err(Invalid("arrangement track count exceeds project limit"));
+        }
+
+        let mut arrangement = (*arrangement).clone();
+        let mut used_ids = std::collections::BTreeSet::new();
+        for track in &arrangement.tracks {
+            if let Some(id) = track.canonical_track_id()
+                && !used_ids.insert(id.value())
+            {
+                return Err(Invalid("duplicate track id in arrangement"));
+            }
+        }
+        let mut next_synthetic = used_ids
+            .iter()
+            .copied()
+            .max()
+            .unwrap_or(0)
+            .checked_add(1)
+            .ok_or(Invalid("arrangement track id overflow"))?;
+        let mut snapshot = Project::new(arrangement.sample_rate())
+            .map_err(|error| Invalid(error.0))?
+            .snapshot();
+        snapshot.loop_region = arrangement.loop_region();
+        if let Some(tempo_map) = &arrangement.tempo_map {
+            snapshot.tempo_points = tempo_map.points().to_vec();
+        }
+        snapshot
+            .tracks
+            .try_reserve_exact(arrangement.tracks.len())
+            .map_err(|_| Invalid("could not reserve arrangement track snapshots"))?;
+        let mut max_id = 0_u64;
+        for track in &arrangement.tracks {
+            let id = match track.canonical_track_id() {
+                Some(existing) => existing.value(),
+                None => {
+                    let assigned = next_synthetic;
+                    next_synthetic = next_synthetic
+                        .checked_add(1)
+                        .ok_or(Invalid("arrangement track id overflow"))?;
+                    assigned
+                }
+            };
+            max_id = max_id.max(id);
+            snapshot.tracks.push(hex_project::TrackSnapshot {
+                group_output_mutes: Vec::new(),
+                tags: Vec::new(),
+                kind: hex_project::TrackKind::Ordinary,
+                parent_group: None,
+                color: hex_project::ElementColor::default(),
+                gain_envelope: Vec::new(),
+                gain_touch_spans: Vec::new(),
+                gain_touch_epoch: 0,
+                id,
+                name: String::from("track"),
+                gain: 1.0,
+                balance: 0.0,
+                muted: false,
+                soloed: false,
+                devices: Vec::new(),
+                instrument: None,
+                instrument_position: None,
+                content: hex_project::TrackContentSnapshot::Audio(Vec::new()),
+                sends: Vec::new(),
+            });
+        }
+        snapshot.next_id = max_id
+            .checked_add(1)
+            .ok_or(Invalid("arrangement track id overflow"))?;
+        let canonical = Project::from_snapshot(snapshot).map_err(|error| Invalid(error.0))?;
+        let mut assigned_any = false;
+        for (compiled, canonical_track) in arrangement.tracks.iter_mut().zip(canonical.tracks()) {
+            if compiled.track_id.is_none() {
+                compiled.track_id = Some(canonical_track.id());
+                assigned_any = true;
+            }
+        }
+        if assigned_any {
+            arrangement.project_track_ids =
+                crate::project_output::ProjectTrackIds::prepare(&arrangement.tracks);
+        }
+        let instruments = hex_devices::native_instrument_registry()
+            .map_err(|_| Invalid("invalid built-in native instrument registry"))?;
+        let shared_contexts = Arc::clone(arrangement.shared_contexts());
+        let session =
+            PreparedSessionInventory::prepare_with_prepared_audio_sources_and_shared_contexts(
+                &canonical,
+                &BTreeMap::new(),
+                1,
+                Arc::new(SineTable::new()),
+                None,
+                &instruments,
+                shared_contexts,
+            )?;
+        crate::mutable_instrument::validate_prepared_graph_budget(&arrangement, &session)
+            .map_err(|_| Invalid("active effect and mutable instrument runtime budget exceeded"))?;
+        let source_routing =
+            crate::PreparedSourceRouting::prepare_for_arrangement(&arrangement, &session)?;
+        let wave_precompute = wave_precompute::WaveParallelPrecompute::compute(&arrangement, None);
+        Ok(Self {
+            source_routing,
+            resource_scope: None,
+            device_resource_scope: None,
+            tuning_family: TuningContinuationFamily::fresh()?,
+            authored_clock_epoch: NonZeroU64::MIN,
+            arrangement: crate::owned_shared::OwnedShared::new_owned(arrangement),
+            session: crate::owned_shared::OwnedShared::new_owned(session),
+            midi_preview: crate::owned_shared::OwnedShared::new_owned(
+                MidiArrangementPreview::default(),
+            ),
+            mutable_track_revisions: Vec::new(),
+            authored_midi_sources: Vec::new(),
+            gain_recording_track: None,
+            native_parameter_input: None,
+            scalar_automation: None,
+            foreign_automation: Default::default(),
+            wave_precompute,
+        })
+    }
+
     pub fn prepare(
         project: &Project,
         media: &BTreeMap<AssetId, crate::Audio>,

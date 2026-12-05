@@ -443,7 +443,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         } else if prepared_runtime {
             "ordinary prepared Playback::from_prepared"
         } else {
-            "legacy Playback::new"
+            "arrangement Playback::new (SessionPlayback)"
         }
     );
     let sampler_references = project.midi_note_sampler_reference_count()?;

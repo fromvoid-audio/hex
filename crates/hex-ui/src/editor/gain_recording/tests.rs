@@ -131,7 +131,7 @@ fn delivered_fixture(cx: &mut TestAppContext, release: bool) -> DeliveredFixture
         hex_engine::PreparedRevision::prepare_for_gain_recording(
             &canonical.project,
             &BTreeMap::new(),
-            Arc::new(hex_engine::SineTable::new()),
+            Arc::new(hex_devices::SineTable::new()),
             None,
             track,
         )

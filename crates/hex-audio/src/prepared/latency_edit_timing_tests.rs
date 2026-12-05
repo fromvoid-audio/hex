@@ -128,7 +128,7 @@ fn resident_input_at_rate(
         panic!("audio import");
     };
     let media = BTreeMap::from([(asset, hex_engine::Audio::new(sample_rate, pcm).unwrap())]);
-    let table = Arc::new(hex_engine::SineTable::new());
+    let table = Arc::new(hex_devices::SineTable::new());
     let prepare = move |project: &Project| {
         Arc::new(
             hex_engine::PreparedRevision::prepare(project, &media, Arc::clone(&table), None)
@@ -1351,7 +1351,7 @@ fn seamless_device_insert_keeps_the_pcm_of_an_independently_rendered_held_note()
             velocity: 100,
         }))
         .unwrap();
-    let table = Arc::new(hex_engine::SineTable::new());
+    let table = Arc::new(hex_devices::SineTable::new());
     let prepare = |project: &Project| {
         Arc::new(
             hex_engine::PreparedRevision::prepare(
@@ -1793,7 +1793,7 @@ fn resident_auto_pan_power_installs_and_restarts_at_the_callback_boundary() {
         ))
         .unwrap();
 
-    let table = Arc::new(hex_engine::SineTable::new());
+    let table = Arc::new(hex_devices::SineTable::new());
     let prepare = |project: &Project| {
         Arc::new(
             hex_engine::PreparedRevision::prepare(project, &media, Arc::clone(&table), None)

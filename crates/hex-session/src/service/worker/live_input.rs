@@ -39,7 +39,7 @@ pub(crate) fn native_playback(prepared: Arc<PreparedRevision>) -> Playback {
 
 pub(crate) type TuningInputPublication = (
     Playback,
-    Option<hex_engine::computer_keyboard::ComputerKeyboardTuningHint>,
+    Option<hex_engine::live_keyboard_runtime::ComputerKeyboardTuningHint>,
 );
 
 #[allow(clippy::too_many_arguments)] // One borrowed worker generation/revision/input tuple, inside history preparation.
@@ -53,9 +53,9 @@ pub(crate) fn prepare_tuning_input_publication(
         u64,
         u64,
         hex_project::TrackId,
-        Arc<hex_engine::computer_keyboard::ComputerKeyboardInput>,
+        Arc<hex_live_input::ComputerKeyboardInput>,
     )>,
-    hint: Option<&hex_engine::computer_keyboard::ComputerKeyboardTuningHint>,
+    hint: Option<&hex_engine::live_keyboard_runtime::ComputerKeyboardTuningHint>,
     audition: Option<&Arc<hex_engine::tuning_audition::TuningAuditionInput>>,
     allow_unchanged: bool,
 ) -> Result<Option<TuningInputPublication>, crate::SessionError> {

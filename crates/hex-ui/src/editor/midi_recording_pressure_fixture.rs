@@ -94,7 +94,7 @@ pub(crate) fn exercise(
         hex_engine::PreparedRevision::prepare(
             &project,
             &Default::default(),
-            Arc::new(hex_engine::SineTable::new()),
+            Arc::new(hex_devices::SineTable::new()),
             None,
         )
         .unwrap(),

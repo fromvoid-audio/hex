@@ -1,7 +1,8 @@
 //! Optimized, headless component timing for one Utility per track. This excludes
 //! native APIs, streaming, worker publication and physical output deadlines.
+use hex_devices::SineTable;
 use hex_devices::utility::{MAX_UTILITY_GAIN, UTILITY_DEFINITION, UTILITY_TYPE_ID, parameter};
-use hex_engine::{Audio, PreparedRevision, SessionPlayback, SessionPlaybackCommand, SineTable};
+use hex_engine::{Audio, PreparedRevision, SessionPlayback, SessionPlaybackCommand};
 use hex_lattice::{NativeTransientOperation, NativeTransientValue, PreparedNativeProcessor};
 use hex_lattice_contract::{DeviceAutomationTarget, NativeDeviceMetadata, ParameterValue};
 use hex_project::{

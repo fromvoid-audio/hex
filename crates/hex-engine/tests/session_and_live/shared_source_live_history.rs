@@ -1,12 +1,11 @@
 //! Shared source handoff across refusal and live undo/redo, using public playback contracts.
+use hex_devices::SineTable;
 use hex_engine::audio_transform::AudioTransformPreparation;
 use hex_engine::native_device_resources::{
     PreparedDeviceResources, ResidentDeviceAssets, ResourcePreparationError,
 };
 use hex_engine::session_playback::{SessionPlayback, SessionPlaybackCommand, SessionPlaybackError};
-use hex_engine::{
-    AudioStorageLedgerReservation, Frame, OwnedAudioSource, PreparedRevision, SineTable,
-};
+use hex_engine::{AudioStorageLedgerReservation, Frame, OwnedAudioSource, PreparedRevision};
 use hex_lattice_contract::{
     DeviceAssetKey, DeviceAssetReference, DeviceAssetSlot, NativeDeviceMetadata,
 };

@@ -1,5 +1,5 @@
 use super::*;
-use crate::computer_keyboard::tests::{fixture, playback};
+use crate::live_keyboard_runtime::tests::{fixture, playback};
 
 fn input() -> Arc<ComputerKeyboardInput> {
     Arc::new(ComputerKeyboardInput::default().with_live_notes().unwrap())
@@ -151,7 +151,7 @@ fn a_full_hardware_pool_refuses_a_physical_press_without_cancelling_either_sourc
 
 #[test]
 fn accepted_graph_handoff_preserves_hardware_phase_and_pending_release_exactly_once() {
-    use crate::computer_keyboard::tests::prepared;
+    use crate::live_keyboard_runtime::tests::prepared;
     use crate::playback::Playback;
     let (project, track) = fixture();
     let revision = prepared(&project);
@@ -597,7 +597,7 @@ fn sustain_pedal_holds_native_instrument_note_across_note_off_until_pedal_releas
 #[test]
 fn mpe_member_channel_expression_routes_to_distinct_note_occurrences_and_handles_reuse_and_stale_activation()
  {
-    use crate::computer_keyboard::{LiveNoteEvent, LiveNoteInput, LiveNotePublishError};
+    use crate::live_keyboard_runtime::{LiveNoteEvent, LiveNoteInput, LiveNotePublishError};
 
     // 1. Stale activation and invalid expression bounds are refused deterministically.
     let probe = LiveNoteInput::default();
@@ -748,7 +748,9 @@ fn mpe_member_channel_expression_routes_to_distinct_note_occurrences_and_handles
 
 #[test]
 fn mpe_sustain_ownership_same_channel_reuse_stop_disconnect_and_full_queue_have_no_stuck_notes() {
-    use crate::computer_keyboard::{KeyboardActivationClock, LiveNoteEvent, LiveNotePublishError};
+    use crate::live_keyboard_runtime::{
+        KeyboardActivationClock, LiveNoteEvent, LiveNotePublishError,
+    };
     use hex_project::{Command, Created, Editor, Project};
 
     // Use FM4 so per-note pitch bend and timbre visibly modulate independent voices in PCM.
@@ -1046,7 +1048,7 @@ fn mpe_sustain_ownership_same_channel_reuse_stop_disconnect_and_full_queue_have_
 
 #[test]
 fn mpe_member_and_master_pitch_bends_produce_independent_fm4_pcm_matching_exact_cent_oracles() {
-    use crate::computer_keyboard::LiveNoteEvent;
+    use crate::live_keyboard_runtime::LiveNoteEvent;
     use hex_project::{Command, Created, Editor, Project};
 
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
@@ -1188,7 +1190,7 @@ fn mpe_member_and_master_pitch_bends_produce_independent_fm4_pcm_matching_exact_
 #[test]
 fn live_control_change_events_reach_fm4_with_two_source_isolation_invalid_refusal_and_queue_pressure()
  {
-    use crate::computer_keyboard::{LiveNoteEvent, LiveNotePublishError};
+    use crate::live_keyboard_runtime::{LiveNoteEvent, LiveNotePublishError};
     use hex_project::{Command, Created, Editor, Project};
 
     let build_fm4_project = || -> (Project, hex_project::TrackId) {

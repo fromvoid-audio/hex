@@ -550,7 +550,7 @@ fn loaded_resident_normal_authoring_history_and_noops_keep_exact_native_context(
     (applied, _) = h.applied(applied);
     assert_eq!(redone_resize.state.project, resized.state.project);
 
-    let input = Arc::new(hex_engine::computer_keyboard::ComputerKeyboardInput::default());
+    let input = Arc::new(hex_live_input::ComputerKeyboardInput::default());
     input.set_key(0, Some((60, 127, 1))).unwrap();
     let keyboard = h.run(Request::PrepareComputerKeyboard {
         project_generation: 0,

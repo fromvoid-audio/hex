@@ -119,8 +119,9 @@ fn processor_midi_output_routing_allocates_nothing_on_callback() {
 
 #[test]
 fn live_playback_processor_midi_routing_allocates_nothing_on_callback() {
+    use hex_devices::SineTable;
     use hex_engine::playback::Playback;
-    use hex_engine::{PlaybackCommand, PreparedRevision, SineTable};
+    use hex_engine::{PlaybackCommand, PreparedRevision};
     use hex_lattice::{
         DevicePreparationContext, NativeDeviceDefinition, NativeDeviceRegistry,
         PreparedProcessorFactory, ProcessorInstanceIdentity, StereoMatrix,

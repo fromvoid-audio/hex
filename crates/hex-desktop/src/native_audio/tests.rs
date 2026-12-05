@@ -171,7 +171,7 @@ fn rendered_current_rejects_old_endpoint_with_reused_applied_revision() {
             hex_engine::PreparedRevision::prepare(
                 &hex_project::Project::new(48_000).unwrap(),
                 &std::collections::BTreeMap::new(),
-                Arc::new(hex_engine::SineTable::new()),
+                Arc::new(hex_devices::SineTable::new()),
                 None,
             )
             .unwrap(),
@@ -2332,7 +2332,7 @@ fn resident_same_context_submissions_keep_tags_and_refuse_before_enqueue_when_ev
         hex_engine::PreparedRevision::prepare(
             &hex_project::Project::new(48_000).unwrap(),
             &std::collections::BTreeMap::new(),
-            Arc::new(hex_engine::SineTable::new()),
+            Arc::new(hex_devices::SineTable::new()),
             None,
         )
         .unwrap(),
@@ -2701,7 +2701,7 @@ fn verified_mixed_owner_routing_transitions_combined_output_and_preserves_verifi
         hex_engine::PreparedRevision::prepare(
             &mixed_project,
             &std::collections::BTreeMap::new(),
-            Arc::new(hex_engine::SineTable::new()),
+            Arc::new(hex_devices::SineTable::new()),
             None,
         )
         .unwrap(),

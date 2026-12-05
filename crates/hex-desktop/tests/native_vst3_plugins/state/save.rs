@@ -16,7 +16,7 @@ fn native_effect_save_keeps_pending_mix_publication_and_metadata_alias() {
         Request::Edit(Command::from(
             hex_project::DeviceCommand::InsertMainDevice {
                 before: None,
-                state: hex_engine::eq::EqState::default().encode().unwrap(),
+                state: hex_devices::eq::EqState::default().encode().unwrap(),
             },
         )),
     );

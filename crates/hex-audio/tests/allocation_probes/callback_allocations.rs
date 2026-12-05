@@ -52,9 +52,9 @@ use probe::{compare_output, measured_block, measured_shutdown};
 
 use allocation_counter::{AllocationInfo, measure};
 use hex_audio::prepared::{self, PublicationPolicy, SessionRouteOwner};
+use hex_devices::SineTable;
 use hex_engine::{
     Audio, Frame, LaunchQuantization, PreparedRevision, Renderer, SessionPlaybackCommand,
-    SineTable,
     playback::{Playback, PlaybackCommand},
 };
 use hex_lattice_contract::{
@@ -1624,10 +1624,12 @@ fn reverb_parameter_publication(with_modulation: bool) -> Result<(), Box<dyn Err
                         id: source,
                         enabled: true,
                         color: ElementColor::default(),
-                        state: hex_engine::lfo_modulator::Settings {
-                            rate: hex_engine::lfo_modulator::Rate::Hertz(f64::from(RATE) * 0.125),
+                        state: hex_devices::modulation::lfo::Settings {
+                            rate: hex_devices::modulation::lfo::Rate::Hertz(
+                                f64::from(RATE) * 0.125,
+                            ),
                             phase: 0.0,
-                            ..hex_engine::lfo_modulator::Settings::default()
+                            ..hex_devices::modulation::lfo::Settings::default()
                         }
                         .encode()?,
                     }],

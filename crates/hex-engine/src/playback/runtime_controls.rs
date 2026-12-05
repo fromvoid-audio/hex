@@ -276,12 +276,9 @@ impl Playback {
         identity: crate::PostNodeIdentity,
         selection: Option<hex_lattice::ProcessorAuditionSelection>,
     ) -> bool {
-        if let Some(runtime) = self.runtime.session_mut() {
-            return runtime.select_processor_audition(identity, selection);
-        }
-        self.runtime.legacy_linear_mut().is_some_and(|runtime| {
-            runtime.select_processor_audition(&self.project, identity, selection)
-        })
+        self.runtime
+            .session_mut()
+            .is_some_and(|runtime| runtime.select_processor_audition(identity, selection))
     }
 
     /// Transfer only a held transient selector from an instrument-release
@@ -301,21 +298,15 @@ impl Playback {
         identity: crate::PostNodeIdentity,
         selection: hex_lattice::ProcessorAuditionSelection,
     ) -> bool {
-        if let Some(runtime) = self.runtime.session_mut() {
-            return runtime.processor_audition_is_active(identity, selection);
-        }
-        self.runtime.legacy_linear_mut().is_some_and(|runtime| {
-            runtime.processor_audition_is_active(&self.project, identity, selection)
-        })
+        self.runtime
+            .session_mut()
+            .is_some_and(|runtime| runtime.processor_audition_is_active(identity, selection))
     }
 
     pub fn cancel_processor_audition(&mut self, identity: crate::PostNodeIdentity) -> bool {
-        if let Some(runtime) = self.runtime.session_mut() {
-            return runtime.cancel_processor_audition(identity);
-        }
         self.runtime
-            .legacy_linear_mut()
-            .is_some_and(|runtime| runtime.cancel_processor_audition(&self.project, identity))
+            .session_mut()
+            .is_some_and(|runtime| runtime.cancel_processor_audition(identity))
     }
 
     /// Hard-clear transient audition state at an ownership/lifecycle boundary.
@@ -323,9 +314,6 @@ impl Playback {
     /// after their original route is replaced.
     pub fn cancel_all_processor_auditions(&mut self) {
         if let Some(runtime) = self.runtime.session_mut() {
-            runtime.cancel_all_processor_auditions();
-        }
-        if let Some(runtime) = self.runtime.legacy_linear_mut() {
             runtime.cancel_all_processor_auditions();
         }
     }
@@ -340,56 +328,37 @@ impl Playback {
     }
 
     pub fn session_capability(&self) -> SessionCapability {
-        if self.runtime.session().is_some() {
-            SessionCapability::Available
-        } else if let Some(error) = self.runtime.session_unavailable() {
-            SessionCapability::Unavailable(error)
-        } else {
-            SessionCapability::Legacy
+        match &self.runtime {
+            PlaybackRuntime::Session(_) => SessionCapability::Available,
+            PlaybackRuntime::Unavailable(error) => SessionCapability::Unavailable(*error),
         }
     }
 
     pub const fn session_capability_status(&self) -> SessionCapabilityStatus {
         match &self.runtime {
             PlaybackRuntime::Session(_) => SessionCapabilityStatus::Available,
-            PlaybackRuntime::LegacyLinear {
-                session_unavailable:
-                    Some(
-                        crate::SessionPlaybackError::SessionTempoUnavailable(_)
-                        | crate::SessionPlaybackError::TempoConversion,
-                    ),
-                ..
-            } => SessionCapabilityStatus::TimingUnavailable,
-            PlaybackRuntime::LegacyLinear {
-                session_unavailable: Some(crate::SessionPlaybackError::Allocation),
-                ..
-            } => SessionCapabilityStatus::AllocationFailed,
-            PlaybackRuntime::LegacyLinear {
-                session_unavailable:
-                    Some(
-                        crate::SessionPlaybackError::RevisionTrackMismatch
-                        | crate::SessionPlaybackError::RevisionSampleRateMismatch,
-                    ),
-                ..
-            } => SessionCapabilityStatus::RevisionMismatch,
-            PlaybackRuntime::LegacyLinear {
-                session_unavailable: Some(_),
-                ..
-            } => SessionCapabilityStatus::RuntimeUnavailable,
-            PlaybackRuntime::LegacyLinear {
-                session_unavailable: None,
-                ..
-            } => SessionCapabilityStatus::Legacy,
+            PlaybackRuntime::Unavailable(
+                crate::SessionPlaybackError::SessionTempoUnavailable(_)
+                | crate::SessionPlaybackError::TempoConversion,
+            ) => SessionCapabilityStatus::TimingUnavailable,
+            PlaybackRuntime::Unavailable(crate::SessionPlaybackError::Allocation) => {
+                SessionCapabilityStatus::AllocationFailed
+            }
+            PlaybackRuntime::Unavailable(
+                crate::SessionPlaybackError::RevisionTrackMismatch
+                | crate::SessionPlaybackError::RevisionSampleRateMismatch,
+            ) => SessionCapabilityStatus::RevisionMismatch,
+            PlaybackRuntime::Unavailable(_) => SessionCapabilityStatus::RuntimeUnavailable,
         }
     }
 
     pub(super) fn metronome_supported(&self) -> bool {
         self.prepared_revision.is_some()
             && self.metronome.is_some()
-            && !self
+            && self
                 .runtime
                 .session()
-                .is_some_and(|runtime| runtime.is_linear_arrangement_export())
+                .is_some_and(|runtime| !runtime.is_linear_arrangement_export())
     }
 
     /// Last admitted transient click state, independent of project history.

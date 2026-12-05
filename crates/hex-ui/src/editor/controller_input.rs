@@ -69,8 +69,8 @@ pub(super) struct ControllerInput {
     failed_expression_revision: Option<(u64, hex_project::TrackId, hex_project::DeviceId, u64)>,
     note_capture: Option<Arc<super::capture_midi::HardwareCapture>>,
     note_input: Option<(
-        Arc<hex_engine::computer_keyboard::ComputerKeyboardInput>,
-        hex_engine::computer_keyboard::LiveNoteActivation,
+        Arc<hex_live_input::ComputerKeyboardInput>,
+        hex_live_input::LiveNoteActivation,
     )>,
     activation: u64,
     discovery: u64,

@@ -1,6 +1,7 @@
 //! Main histories follow the same actual publication path as other native chains.
+use hex_devices::SineTable;
 use hex_devices::utility::{UTILITY_DEFINITION, parameter};
-use hex_engine::{Audio, PreparedRevision, SessionPlayback, SessionPlaybackCommand, SineTable};
+use hex_engine::{Audio, PreparedRevision, SessionPlayback, SessionPlaybackCommand};
 use hex_lattice_contract::{NativeDeviceMetadata, ParameterValue};
 use hex_project::{Command, Created, Editor, Project};
 use std::{collections::BTreeMap, sync::Arc};
@@ -305,13 +306,26 @@ fn warmed_legacy_main_history_cannot_be_silently_captured_as_fresh() {
     previous.apply(hex_engine::PlaybackCommand::Play);
     previous.render(&mut [[0.0; 2]; 128]).unwrap();
     let mut candidate =
-        hex_engine::playback::Playback::try_from_prepared_with_session(prepared).unwrap();
-    assert_eq!(
-        candidate.try_inherit_runtime_from(&mut previous),
-        Err(hex_engine::playback::PlaybackHandoffError::ArrangementStateCannotBeCaptured)
+        hex_engine::playback::Playback::try_from_prepared_with_session(Arc::clone(&prepared))
+            .unwrap();
+    candidate
+        .try_inherit_runtime_from(&mut previous)
+        .expect("from_shared runs on canonical SessionPlayback and inherits Main history");
+    assert_eq!(candidate.position(), 128);
+    assert_eq!(candidate.performance_frame(), 128);
+
+    let mut unavailable = hex_engine::playback::Playback::from_prepared_with_session_unavailable(
+        prepared,
+        hex_engine::SessionPlaybackError::InvalidCommand,
     );
-    assert_eq!(previous.position(), 128);
-    assert_eq!(previous.performance_frame(), 128);
+    assert_eq!(
+        unavailable.try_inherit_runtime_from(&mut candidate),
+        Err(hex_engine::playback::PlaybackHandoffError::Session(
+            hex_engine::SessionPlaybackError::InvalidCommand
+        ))
+    );
+    assert_eq!(candidate.position(), 128);
+    assert_eq!(unavailable.position(), 0);
 }
 
 #[test]

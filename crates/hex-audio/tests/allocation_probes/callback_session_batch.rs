@@ -1,9 +1,10 @@
 //! Real compensated Session callback with allocation and independent PCM checks.
 use super::callback_allocations::probe;
 use hex_audio::prepared;
+use hex_devices::SineTable;
 use hex_engine::{
     Audio, LaunchQuantization, PreparedPlaybackObservation, PreparedRevision,
-    SessionPlaybackCommand, SineTable,
+    SessionPlaybackCommand,
     playback::{Playback, PlaybackCommand},
 };
 use hex_lattice::{NativeDeviceDefinition, NativeDeviceRegistry, NativeInstrumentRegistry};

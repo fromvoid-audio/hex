@@ -432,7 +432,7 @@ fn additive_batch_preserves_target_identity_and_cancels_the_old_keyboard_lease_o
         .instrument()
         .unwrap()
         .id();
-    let input = Arc::new(hex_engine::computer_keyboard::ComputerKeyboardInput::default());
+    let input = Arc::new(hex_live_input::ComputerKeyboardInput::default());
     input.set_key(0, Some((60, 100, 1))).unwrap();
     s.submit(Request::PrepareComputerKeyboard {
         project_generation: 0,

@@ -105,14 +105,15 @@ pub(super) struct RouteState {
 /// constructor-owned current-sampler keyboard bank.
 pub(crate) struct LiveInputState {
     pub(crate) live_expression: Option<Arc<crate::live_expression::LiveExpressionInput>>,
-    pub(crate) computer_keyboard: Option<Box<crate::computer_keyboard::ComputerKeyboardRuntime>>,
+    pub(crate) computer_keyboard:
+        Option<Box<crate::live_keyboard_runtime::ComputerKeyboardRuntime>>,
     pub(crate) paused_source_monitor: Option<Box<PausedTrackMonitor>>,
     pub(crate) defer_paused_source_monitor: bool,
     pub(crate) current_sampler_keyboard_epoch: u64,
     pub(crate) current_sampler_keyboard_revoked: u64,
     // Nontransferable constructor-owned pairs; no UI input/source owners.
     pub(crate) current_sampler_keyboards:
-        Vec<Box<crate::computer_keyboard::ComputerKeyboardRuntime>>,
+        Vec<Box<crate::live_keyboard_runtime::ComputerKeyboardRuntime>>,
 }
 
 /// Output capture identity/epoch and live gain/mixer recording state.

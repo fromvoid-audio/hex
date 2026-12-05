@@ -1,7 +1,8 @@
 //! The streamed page-miss fade path renders without callback allocation.
+use hex_devices::SineTable;
 use hex_engine::{
-    BorrowedMediaPage, Frame, MediaPages, PreparedRevision, STREAM_PAGE_FRAMES, SineTable,
-    StreamSourceKey, StreamedSourceMetadata,
+    BorrowedMediaPage, Frame, MediaPages, PreparedRevision, STREAM_PAGE_FRAMES, StreamSourceKey,
+    StreamedSourceMetadata,
     compile::PreparedAudioSource,
     playback::{Playback, PlaybackCommand},
 };

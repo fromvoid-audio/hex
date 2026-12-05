@@ -8,15 +8,23 @@ use super::*;
 use crate::context_menu::{MenuItem, PopupMenu};
 use crate::editor::context_menu::EditorContextAction;
 use gpui::{AnyElement, Point, SharedString};
-use hex_engine::{
-    adsr_modulator as adsr, ahd_release_modulator as ahd_release,
-    audio_rate_modulator as audio_rate, button_modulator as manual_button,
-    buttons_modulator as buttons, follower_modulator as follower, lfo_modulator as lfo,
-    macro_four_modulator as macro_four, macro_modulator as manual, math_modulator as math,
-    mix_modulator as mix, note_counter_modulator as note_counter,
-    note_pressure_modulator as pressure, note_snapshots_modulator as note_snapshots,
-    ramp_modulator as ramp, random_modulator as random, steps_modulator as steps,
-};
+use hex_devices::modulation::adsr;
+use hex_devices::modulation::ahd_release;
+use hex_devices::modulation::audio_rate;
+use hex_devices::modulation::button as manual_button;
+use hex_devices::modulation::buttons;
+use hex_devices::modulation::envelope_follower as follower;
+use hex_devices::modulation::lfo;
+use hex_devices::modulation::macro_four;
+use hex_devices::modulation::macro_value as manual;
+use hex_devices::modulation::math;
+use hex_devices::modulation::mix;
+use hex_devices::modulation::note_counter;
+use hex_devices::modulation::note_pressure as pressure;
+use hex_devices::modulation::note_snapshots;
+use hex_devices::modulation::ramp;
+use hex_devices::modulation::random_hold as random;
+use hex_devices::modulation::steps;
 use hex_lattice_contract::{ParameterId, ParameterModulation};
 use hex_project::{
     Device, DeviceAutomationTarget, DeviceModulation, DeviceModulationRoute, Invalid,

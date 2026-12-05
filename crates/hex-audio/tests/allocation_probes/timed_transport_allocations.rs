@@ -1,6 +1,7 @@
 //! Timed resident Playback entry point, measured directly, not a device callback.
+use hex_devices::SineTable;
 use hex_engine::{
-    Audio, PlaybackCommand, PreparedRevision, SineTable, TimedTransportCommand, playback::Playback,
+    Audio, PlaybackCommand, PreparedRevision, TimedTransportCommand, playback::Playback,
 };
 use hex_project::{Command, Created, Editor, Project};
 use std::{collections::BTreeMap, sync::Arc};

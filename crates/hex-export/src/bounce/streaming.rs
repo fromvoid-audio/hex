@@ -315,7 +315,8 @@ impl Drop for StreamedFloat32Sink<'_> {
 mod tests {
     use super::*;
     use crate::bounce::{RenderInputs, render_arrangement_bounce_partitioned_with_threshold};
-    use hex_engine::{Audio, PreparedRevision, SineTable};
+    use hex_devices::SineTable;
+    use hex_engine::{Audio, PreparedRevision};
     use hex_project::{Command, Created, Editor, Project};
     use std::collections::BTreeMap;
     use std::sync::Arc;

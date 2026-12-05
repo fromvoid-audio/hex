@@ -1,6 +1,7 @@
 //! Headless prepared-callback evidence for the retained one-shot source policy.
 use hex_audio::prepared;
-use hex_engine::{PlaybackCommand, PreparedRevision, SineTable, playback::Playback};
+use hex_devices::SineTable;
+use hex_engine::{PlaybackCommand, PreparedRevision, playback::Playback};
 use hex_project::{
     BeatTime, Command, Created, Editor, MidiOneShotBoundary, Project, TrackContentSnapshot,
 };

@@ -604,7 +604,7 @@ mod preview_tests {
     }
 
     fn hardware_origin() -> (MidiCaptureSource, MidiCaptureClock) {
-        let input = hex_engine::computer_keyboard::ComputerKeyboardInput::default()
+        let input = hex_live_input::ComputerKeyboardInput::default()
             .with_live_notes()
             .unwrap()
             .with_recording_support()
@@ -974,7 +974,7 @@ mod preview_tests {
 
     #[test]
     fn held_notes_exposes_live_notes_before_release_and_moves_to_notes_on_release() {
-        let input = hex_engine::computer_keyboard::ComputerKeyboardInput::with_output_activation(
+        let input = hex_live_input::ComputerKeyboardInput::with_output_activation(
             std::sync::Arc::new(Default::default()),
         )
         .unwrap()

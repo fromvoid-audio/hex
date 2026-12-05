@@ -1,5 +1,5 @@
 //! Instrumented bounded EQ callback work, without physical-device claims.
-use hex_engine::eq::{
+use hex_devices::eq::{
     AutomationLane, AutomationPoint, EQ_DEFINITION, EqState, Node, NodeId, NodeParameter,
 };
 use hex_lattice::{NativeDeviceDefinition, NativeInstrumentClock};

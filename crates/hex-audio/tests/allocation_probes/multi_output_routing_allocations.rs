@@ -1,6 +1,7 @@
 use allocation_counter::measure;
+use hex_devices::SineTable;
 use hex_engine::playback::Playback;
-use hex_engine::{Audio, PlaybackCommand, PreparedRevision, SineTable};
+use hex_engine::{Audio, PlaybackCommand, PreparedRevision};
 use hex_lattice::{
     DevicePreparationContext, NativeDeviceDefinition, NativeDeviceRegistry, NativeInstrumentClock,
     NativeProcessorRuntime, OutputTail, PreparedNativeProcessor, PreparedProcessorFactory,

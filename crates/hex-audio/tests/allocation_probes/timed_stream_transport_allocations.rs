@@ -100,7 +100,8 @@ fn timed_stream_replay_does_not_allocate_or_free() {
 
 #[test]
 fn timed_stream_signal_observation_does_not_allocate_or_free() {
-    use hex_engine::{PreparedRevision, SineTable, compile::PreparedAudioSource};
+    use hex_devices::SineTable;
+    use hex_engine::{PreparedRevision, compile::PreparedAudioSource};
     use std::collections::BTreeMap;
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
     let Created::Imported { asset, track, .. } = editor

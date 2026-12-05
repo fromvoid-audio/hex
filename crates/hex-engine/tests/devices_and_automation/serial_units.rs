@@ -55,7 +55,7 @@ fn supported_units_prepare_in_arrangement_and_session_without_mutating_authored_
         hex_engine::PreparedRevision::prepare(
             editor.project(),
             &media,
-            Arc::new(hex_engine::SineTable::new()),
+            Arc::new(hex_devices::SineTable::new()),
             None,
         )
         .unwrap(),
@@ -69,7 +69,7 @@ fn supported_units_prepare_in_arrangement_and_session_without_mutating_authored_
         hex_engine::PreparedRevision::prepare(
             &candidate,
             &media,
-            Arc::new(hex_engine::SineTable::new()),
+            Arc::new(hex_devices::SineTable::new()),
             None,
         )
         .is_ok()
@@ -77,7 +77,7 @@ fn supported_units_prepare_in_arrangement_and_session_without_mutating_authored_
     assert!(
         hex_engine::PreparedSessionInventory::prepare(
             &candidate,
-            Arc::new(hex_engine::SineTable::new()),
+            Arc::new(hex_devices::SineTable::new()),
             None,
         )
         .is_ok()
@@ -379,7 +379,7 @@ fn live_units_preserve_arrangement_session_power_targets_and_history_across_hand
                 asset,
                 hex_engine::Audio::new(48_000, vec![[0.25, -0.5]; 4096]).unwrap(),
             )]);
-            let table = Arc::new(hex_engine::SineTable::new());
+            let table = Arc::new(hex_devices::SineTable::new());
             let prepare =
                 |project: &Project, previous: Option<&hex_engine::PreparedSessionInventory>| {
                     Arc::new(
@@ -495,7 +495,7 @@ fn refused_child_replacement_preserves_the_published_unit_and_history() {
         asset,
         hex_engine::Audio::new(48_000, vec![[0.25, -0.5]]).unwrap(),
     )]);
-    let table = Arc::new(hex_engine::SineTable::new());
+    let table = Arc::new(hex_devices::SineTable::new());
     let previous = Arc::new(
         hex_engine::PreparedRevision::prepare(editor.project(), &media, Arc::clone(&table), None)
             .unwrap(),

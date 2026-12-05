@@ -696,7 +696,7 @@ mod tests {
             hex_engine::PreparedRevision::prepare(
                 &project,
                 &BTreeMap::new(),
-                Arc::new(hex_engine::SineTable::new()),
+                Arc::new(hex_devices::SineTable::new()),
                 None,
             )
             .unwrap(),

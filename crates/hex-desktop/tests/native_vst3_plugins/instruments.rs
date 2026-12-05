@@ -2713,7 +2713,7 @@ fn instrument_entrypoint(workflow: InstrumentWorkflow) {
     }
     println!("instrument keyboard rate={rate} peak={keyboard_peak}");
     if controlled_fixture {
-        use hex_engine::computer_keyboard::LiveNoteEvent;
+        use hex_live_input::LiveNoteEvent;
         let activation = keys.begin_live_notes_activation_on_control().unwrap();
         let queue = keys.live_notes().unwrap();
         queue

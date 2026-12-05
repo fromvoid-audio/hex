@@ -2,8 +2,9 @@
 #[allow(dead_code)]
 #[path = "support/operator_feedback_fixture.rs"]
 mod fixture;
+use hex_devices::SineTable;
 use hex_devices::operator_state::OPERATOR_METADATA;
-use hex_engine::{PreparedRevision, SessionPlayback, SessionPlaybackCommand, SineTable};
+use hex_engine::{PreparedRevision, SessionPlayback, SessionPlaybackCommand};
 use hex_lattice::NativeInstrumentDefinition;
 use hex_lattice_contract::{NativeDeviceMetadata, ParameterId, ParameterValue};
 use hex_project::{Command, Editor};

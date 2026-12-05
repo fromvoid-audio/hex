@@ -1,6 +1,7 @@
 //! Original prepared Operator hot-path measurement; no native deadline claim.
+use hex_devices::SineTable;
 use hex_engine::{
-    PreparedRevision, SineTable,
+    PreparedRevision,
     playback::{Playback, PlaybackCommand},
 };
 use hex_lattice_contract::{DeviceTypeId, ParameterId, ParameterValue};

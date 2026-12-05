@@ -1,9 +1,10 @@
 //! Audible canonical envelopes must agree between ordinary/offline playback,
 //! prepared playback and the unchanged static provider configuration.
+use hex_devices::SineTable;
 use hex_devices::utility::{MAX_UTILITY_GAIN, UTILITY_TYPE_ID, parameter as p};
 use hex_engine::{
     Audio, NativeDeviceClass, PreparedRevision, Renderer, SessionPlayback, SessionPlaybackCommand,
-    SineTable, compile,
+    compile,
 };
 use hex_lattice_contract::{NativeDeviceState, ParameterId, ParameterValue};
 use hex_project::{

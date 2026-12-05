@@ -64,6 +64,7 @@ hex-plugin-catalog = { path = "../hex-plugin-catalog" }
 hex-mts = { path = "../hex-mts" }
 hex-tuning = { path = "../hex-tuning" }
 hex-midi = { path = "../hex-midi" }
+hex-live-input = { path = "../hex-live-input" }
 hex-diagnostics = { path = "../hex-diagnostics" }
 hex-report = { path = "../hex-report" }
 hex-session = { path = "../hex-session" }

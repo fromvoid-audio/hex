@@ -147,7 +147,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             editor.project(),
             &sources,
             91,
-            Arc::new(hex_engine::SineTable::new()),
+            Arc::new(hex_devices::SineTable::new()),
             None,
             &hex_engine::audio_transform::AudioTransformPreparation::default(),
             &resources,

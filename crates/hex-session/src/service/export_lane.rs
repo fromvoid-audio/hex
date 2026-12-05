@@ -664,7 +664,7 @@ mod tests {
                 PreparedRevision::prepare(
                     &hex_project::Project::new(16_000).unwrap(),
                     &std::collections::BTreeMap::new(),
-                    Arc::new(hex_engine::SineTable::new()),
+                    Arc::new(hex_devices::SineTable::new()),
                     None,
                 )
                 .unwrap(),

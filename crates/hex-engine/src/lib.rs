@@ -13,11 +13,7 @@
 mod native_effect_storage;
 mod serial_effect_power;
 mod source_effect_stage;
-pub use hex_devices::SineTable;
-/// Native delay metadata and control-side filter display queries.
-pub use hex_devices::delay;
-/// Control-side EQ node editing and its opaque versioned state contract.
-pub use hex_devices::eq;
+pub(crate) use hex_devices::SineTable;
 pub use hex_lattice::ProcessorAuditionSelection;
 pub use hex_lattice::ProcessorChainOwner;
 pub use hex_lattice::ports::ValidatedPortGraph;
@@ -110,11 +106,9 @@ pub use audio_only_inputs::{
 };
 pub use signal_graph::OwnerWave;
 pub use wave_executor::{SerialWaveExecutor, WaveExecutor};
-pub mod native_device_resources;
-/// The loaded Sampler's existing authored gain control.
-pub use hex_devices::sampler::catalog::GAIN as SAMPLER_GAIN_PARAMETER;
 #[cfg(feature = "instrument-test-support")]
 pub mod compiled_fade_conformance;
+pub mod native_device_resources;
 mod owned_shared;
 mod pcm_arc;
 mod sparse_audio;
@@ -150,39 +144,6 @@ pub use device_modulation::{
     project_device_modulation_target_supported, project_has_operator_quality_upgrade,
     project_source_utility_matrix_edit_supported, project_source_utility_mute_edit_supported,
 };
-/// The authored aggregate note-gate ADSR settings.
-pub use hex_devices::modulation::adsr as adsr_modulator;
-/// The authored note-release attack, hold and decay settings.
-pub use hex_devices::modulation::ahd_release as ahd_release_modulator;
-/// Versioned, control-side settings for the built-in envelope follower.
-pub use hex_devices::modulation::audio_rate as audio_rate_modulator;
-/// The authored on/off source codec.
-pub use hex_devices::modulation::button as button_modulator;
-/// The authored pair of latched switches and its output identities.
-pub use hex_devices::modulation::buttons as buttons_modulator;
-pub use hex_devices::modulation::envelope_follower as follower_modulator;
-/// Versioned, control-side settings for the built-in LFO modulator.
-pub use hex_devices::modulation::lfo as lfo_modulator;
-/// Versioned settings and control identities for the four-output macro.
-pub use hex_devices::modulation::macro_four as macro_four_modulator;
-/// Versioned control-side settings for the built-in manual macro source.
-pub use hex_devices::modulation::macro_value as macro_modulator;
-/// Versioned Math settings and its two modulation destinations.
-pub use hex_devices::modulation::math as math_modulator;
-/// Versioned Mix settings and its three modulation destinations.
-pub use hex_devices::modulation::mix as mix_modulator;
-/// The authored note counter settings. The instrument supplies sample offsets.
-pub use hex_devices::modulation::note_counter as note_counter_modulator;
-/// The authored note-pressure source codec. Active readings belong to the voice.
-pub use hex_devices::modulation::note_pressure as note_pressure_modulator;
-/// The authored note-triggered parameter snapshots codec.
-pub use hex_devices::modulation::note_snapshots as note_snapshots_modulator;
-/// The authored Ramp duration, direction, curve and loop settings.
-pub use hex_devices::modulation::ramp as ramp_modulator;
-/// The authored reusable random sample-and-hold source codec.
-pub use hex_devices::modulation::random_hold as random_modulator;
-/// Authored step pattern and free-running timing.
-pub use hex_devices::modulation::steps as steps_modulator;
 
 mod native_parameter_input;
 pub use device_automation::{
@@ -443,6 +404,12 @@ pub use track::{PreparedTrackMix, Track};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Invalid(pub &'static str);
+impl From<hex_live_input::Invalid> for Invalid {
+    fn from(error: hex_live_input::Invalid) -> Self {
+        Self(error.0)
+    }
+}
+
 impl fmt::Display for Invalid {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.0)
@@ -628,9 +595,9 @@ mod tests {
     }
 }
 
-pub mod computer_keyboard;
 pub mod live;
 pub mod live_expression;
+pub mod live_keyboard_runtime;
 mod midi_activity;
 mod playback_observation;
 pub use playback_observation::{

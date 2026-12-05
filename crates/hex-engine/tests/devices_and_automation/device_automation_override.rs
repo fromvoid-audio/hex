@@ -1,6 +1,7 @@
 //! Shared read selection changes effective values without replacing authored curves.
+use hex_devices::SineTable;
 use hex_engine::{
-    Audio, PreparedRevision, Renderer, SessionPlayback, SessionPlaybackCommand, SineTable, compile,
+    Audio, PreparedRevision, Renderer, SessionPlayback, SessionPlaybackCommand, compile,
 };
 use hex_lattice::NativeDeviceDefinition;
 use hex_lattice_contract::{

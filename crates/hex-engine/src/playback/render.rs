@@ -378,8 +378,8 @@ impl Playback {
     }
 
     /// Observe the actual project mix before monitor-only metronome audio.
-    /// A fallback without the canonical Session renderer reports Unavailable
-    /// through the project tap and preserves its ordinary audio behavior.
+    /// An unavailable Session runtime reports Unavailable through the project
+    /// tap and returns an error without mutating output or transport state.
     pub fn render_with_signal_observers(
         &mut self,
         output: &mut [Frame],
@@ -421,57 +421,32 @@ impl Playback {
         mut project: Option<&mut crate::ProjectOutputTap<'_, '_>>,
         wave: Option<&mut dyn crate::wave_executor::WaveExecutor>,
     ) -> Result<(), Invalid> {
-        if let Some(runtime) = self.runtime.session_mut() {
-            return with_part_offset(project, offset, |project| {
+        match &mut self.runtime {
+            PlaybackRuntime::Session(runtime) => with_part_offset(project, offset, |project| {
                 with_shifted_observer(observer, offset, |observer| {
                     runtime
                         .render_with_signal_observers_and_wave(output, observer, project, wave)
                         .map_err(|error| Invalid(error.diagnostic_message()))
                 })
-            });
-        }
-        if let Some(project) = project.as_mut() {
-            project.unavailable();
-        }
-        if self.runtime.session_unavailable().is_some()
-            && (self
-                .prepared_revision
-                .as_ref()
-                .is_some_and(|revision| revision.session().has_mutable_instruments())
-                || !self.project.main_device_chain.is_empty()
-                || self
-                    .project
-                    .tracks()
-                    .iter()
-                    .any(|track| track.has_device_chain() || track.has_instrument_source()))
-        {
-            return Err(Invalid("prepared native playback runtime is unavailable"));
-        }
-        if self.playing && !output.is_empty() && self.contains_streamed_sources() {
-            return Err(Invalid("streamed playback requires a media page provider"));
-        }
-        let (next_performance, clock_exhausted) = if self.playing {
-            match self.performance_frame.checked_add(
-                u64::try_from(output.len()).map_err(|_| Invalid("frame count overflow"))?,
-            ) {
-                Some(frame) if !self.performance_clock_exhausted => (frame, false),
-                Some(_) | None => (u64::MAX, true),
+            }),
+            PlaybackRuntime::Unavailable(error) => {
+                if let Some(project) = project.as_mut() {
+                    project.unavailable();
+                }
+                Err(Invalid(error.diagnostic_message()))
             }
-        } else {
-            (self.performance_frame, self.performance_clock_exhausted)
-        };
-        self.render_finite_arrangement_with_pages::<dyn MediaPages>(output, None)?;
-        self.performance_frame = next_performance;
-        self.performance_clock_exhausted = clock_exhausted;
-        Ok(())
+        }
     }
 
     pub(crate) fn session_runtime_mut_for_stream_action(
         &mut self,
     ) -> Result<&mut SessionPlayback, PlaybackActionError> {
-        self.runtime
-            .session_mut()
-            .ok_or(PlaybackActionError::SessionNotPrepared)
+        match &mut self.runtime {
+            PlaybackRuntime::Session(runtime) => Ok(runtime),
+            PlaybackRuntime::Unavailable(error) => {
+                Err(PlaybackActionError::SessionUnavailable(*error))
+            }
+        }
     }
     pub(crate) fn visit_next_stream_chunk(
         &self,
@@ -631,22 +606,19 @@ impl Playback {
         output: &mut [Frame],
         pages: &mut P,
     ) -> Result<(), Invalid> {
-        self.render_declicked(output, |playback, output, _| {
-            if let Some(runtime) = playback.runtime.session_mut() {
-                return runtime
-                    .render_with_pages(output, pages)
-                    .map_err(|error| Invalid(error.diagnostic_message()));
-            }
-            playback.render_pages_fallback(output, pages)
+        self.render_declicked(output, |playback, output, _| match &mut playback.runtime {
+            PlaybackRuntime::Session(runtime) => runtime
+                .render_with_pages(output, pages)
+                .map_err(|error| Invalid(error.diagnostic_message())),
+            PlaybackRuntime::Unavailable(error) => Err(Invalid(error.diagnostic_message())),
         })
     }
 
     /// Borrow pages and optional post-node observation for one block. Neither
     /// borrow is retained; the observer must not allocate, block, clone owners
     /// or retain samples. Observations commit only after successful block and
-    /// final output validation. Observed rendering requires a Session runtime;
-    /// refusal leaves output, clocks, page provider and playback state unchanged.
-    /// With no observer, the existing finite page-rendering fallback is retained.
+    /// final output validation. Refusal leaves output, clocks, page provider
+    /// and playback state unchanged.
     pub fn render_with_pages_and_post_node_observer<P: MediaPages + ?Sized>(
         &mut self,
         output: &mut [Frame],
@@ -698,16 +670,14 @@ impl Playback {
         let mut project = project;
         let mut wave = wave;
         self.render_declicked(output, |playback, output, offset| {
-            let Some(runtime) = playback.runtime.session_mut() else {
-                if let Some(project) = project.as_deref_mut() {
-                    project.unavailable();
+            let runtime = match &mut playback.runtime {
+                PlaybackRuntime::Session(runtime) => runtime,
+                PlaybackRuntime::Unavailable(error) => {
+                    if let Some(project) = project.as_deref_mut() {
+                        project.unavailable();
+                    }
+                    return Err(Invalid(error.diagnostic_message()));
                 }
-                if observer.is_some() {
-                    return Err(Invalid(
-                        "post-node observation requires a prepared session runtime",
-                    ));
-                }
-                return playback.render_pages_fallback(output, pages);
             };
             with_part_offset(project.as_deref_mut(), offset, |project| {
                 with_shifted_observer(observer.as_deref_mut(), offset, |observer| {
@@ -744,41 +714,6 @@ impl Playback {
             && returns
                 .iter()
                 .all(|id| self.project.return_buses().iter().any(|bus| bus.id == *id))
-    }
-
-    pub(super) fn render_pages_fallback<P: MediaPages + ?Sized>(
-        &mut self,
-        output: &mut [Frame],
-        pages: &mut P,
-    ) -> Result<(), Invalid> {
-        if self.runtime.session_unavailable().is_some()
-            && (self
-                .prepared_revision
-                .as_ref()
-                .is_some_and(|revision| revision.session().has_mutable_instruments())
-                || !self.project.main_device_chain.is_empty()
-                || self
-                    .project
-                    .tracks()
-                    .iter()
-                    .any(|track| track.has_device_chain() || track.has_instrument_source()))
-        {
-            return Err(Invalid("prepared native playback runtime is unavailable"));
-        }
-        let (next_performance, clock_exhausted) = if self.playing {
-            match self.performance_frame.checked_add(
-                u64::try_from(output.len()).map_err(|_| Invalid("frame count overflow"))?,
-            ) {
-                Some(frame) if !self.performance_clock_exhausted => (frame, false),
-                Some(_) | None => (u64::MAX, true),
-            }
-        } else {
-            (self.performance_frame, self.performance_clock_exhausted)
-        };
-        self.render_finite_arrangement_with_pages(output, Some(pages))?;
-        self.performance_frame = next_performance;
-        self.performance_clock_exhausted = clock_exhausted;
-        Ok(())
     }
 
     /// Render one callback as parts split at a pending fade end.
@@ -826,107 +761,6 @@ impl Playback {
             if offset >= output.len() {
                 return Ok(());
             }
-        }
-    }
-
-    pub(super) fn render_finite_arrangement_with_pages<P: MediaPages + ?Sized>(
-        &mut self,
-        output: &mut [Frame],
-        mut pages: Option<&mut P>,
-    ) -> Result<(), Invalid> {
-        let Some(region) = self
-            .project
-            .loop_region()
-            .filter(|region| region.enabled() && self.position < region.end())
-        else {
-            return self.render_linear_with_pages(output, pages);
-        };
-        output.fill([0.0; 2]);
-        if !self.playing || output.is_empty() {
-            return Ok(());
-        }
-
-        let start = region.start();
-        let end = region.end();
-        let length = end - start;
-        let mut output_offset = 0_usize;
-        while output_offset < output.len() {
-            if self.position == end {
-                self.position = start;
-            }
-            let remaining = output.len() - output_offset;
-            if self.position == start
-                && let Ok(period_length) = usize::try_from(length)
-            {
-                let stateful = self
-                    .runtime
-                    .legacy_linear()
-                    .is_some_and(|runtime| runtime.has_stateful_processors());
-                if period_length > 0 && period_length <= remaining && !stateful {
-                    let period_end = output_offset + period_length;
-                    self.render_linear_with_pages(
-                        &mut output[output_offset..period_end],
-                        pages.as_deref_mut(),
-                    )?;
-                    self.position = start;
-
-                    let mut filled = period_length;
-                    while filled < remaining {
-                        let copy_length = filled.min(remaining - filled);
-                        let source_start = output_offset;
-                        let source_end = source_start + copy_length;
-                        let destination = output_offset + filled;
-                        output.copy_within(source_start..source_end, destination);
-                        filled += copy_length;
-                    }
-                    let offset = u64::try_from(remaining % period_length)
-                        .map_err(|_| Invalid("loop offset overflow"))?;
-                    self.position = start + offset;
-                    output_offset = output.len();
-                    continue;
-                }
-            }
-            let span_length = if self.position < start {
-                remaining.min(usize::try_from(start - self.position).unwrap_or(usize::MAX))
-            } else {
-                remaining.min(usize::try_from(end - self.position).unwrap_or(usize::MAX))
-            };
-            if span_length == 0 {
-                self.position = start;
-                continue;
-            }
-            let span_end = output_offset + span_length;
-            self.render_linear_with_pages(
-                &mut output[output_offset..span_end],
-                pages.as_deref_mut(),
-            )?;
-            output_offset = span_end;
-            if self.position == end {
-                self.position = start;
-            }
-        }
-        Ok(())
-    }
-
-    pub(super) fn render_linear_with_pages<P: MediaPages + ?Sized>(
-        &mut self,
-        output: &mut [Frame],
-        pages: Option<&mut P>,
-    ) -> Result<(), Invalid> {
-        let runtime = self
-            .runtime
-            .legacy_linear_mut()
-            .ok_or(Invalid("linear renderer runtime is unavailable"))?;
-        if let Some(pages) = pages {
-            runtime.render_with_pages(
-                &self.project,
-                &mut self.position,
-                self.playing,
-                output,
-                Some(pages),
-            )
-        } else {
-            runtime.render_without_pages(&self.project, &mut self.position, self.playing, output)
         }
     }
 }

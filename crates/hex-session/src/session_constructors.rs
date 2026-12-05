@@ -31,7 +31,7 @@ impl Session {
                 Project::new(sample_rate)?.with_auto_first_section()?,
                 history_capacity,
             )?,
-            sine_table: Arc::new(hex_engine::SineTable::new()),
+            sine_table: Arc::new(hex_devices::SineTable::new()),
             media: HashMap::new(),
             native_assets: hex_engine::native_device_resources::ResidentDeviceAssets::default(),
             native_reservation: None,
@@ -139,7 +139,7 @@ impl Session {
             history_capacity,
             max_resident_frames,
             prepared_assets,
-            Arc::new(hex_engine::SineTable::new()),
+            Arc::new(hex_devices::SineTable::new()),
         )
     }
 
@@ -150,7 +150,7 @@ impl Session {
         history_capacity: usize,
         max_resident_frames: u64,
         prepared_assets: Vec<(AssetId, PreparedImport)>,
-        sine_table: Arc<hex_engine::SineTable>,
+        sine_table: Arc<hex_devices::SineTable>,
     ) -> Result<Self, SessionError> {
         Self::from_prepared_with_native_limits(
             project,
@@ -166,7 +166,7 @@ impl Session {
         history_capacity: usize,
         max_resident_frames: u64,
         prepared_assets: Vec<(AssetId, PreparedImport)>,
-        sine_table: Arc<hex_engine::SineTable>,
+        sine_table: Arc<hex_devices::SineTable>,
         native: Option<ResidentNativeReservation>,
     ) -> Result<Self, SessionError> {
         Self::from_prepared_with_native_limits_in_overview_domain(
@@ -184,7 +184,7 @@ impl Session {
         history_capacity: usize,
         max_resident_frames: u64,
         prepared_assets: Vec<(AssetId, PreparedImport)>,
-        sine_table: Arc<hex_engine::SineTable>,
+        sine_table: Arc<hex_devices::SineTable>,
         native: Option<ResidentNativeReservation>,
         overview_budget: source_overview::OverviewBudget,
     ) -> Result<Self, SessionError> {
@@ -216,7 +216,7 @@ impl Session {
         history_capacity: usize,
         max_resident_frames: u64,
         prepared_assets: Vec<(AssetId, PreparedImport)>,
-        sine_table: Arc<hex_engine::SineTable>,
+        sine_table: Arc<hex_devices::SineTable>,
         native: Option<ResidentNativeReservation>,
         originals: native_assets::ReconstructedOriginalSources<'_>,
     ) -> Result<Self, SessionError> {
@@ -241,7 +241,7 @@ impl Session {
         history_capacity: usize,
         max_resident_frames: u64,
         prepared_assets: Vec<(AssetId, PreparedImport)>,
-        sine_table: Arc<hex_engine::SineTable>,
+        sine_table: Arc<hex_devices::SineTable>,
         native: Option<ResidentNativeReservation>,
         originals: native_assets::ReconstructedOriginalSources<'_>,
         files: Option<audio_sources::ReconstructedFileSources>,

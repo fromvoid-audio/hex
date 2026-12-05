@@ -138,9 +138,9 @@ fn verify_unlaned_effect_commit(arrangement: Arrangement) {
     } else {
         (applied, None)
     };
-    let mut eq = hex_engine::eq::EqState::default();
-    let node_id = hex_engine::eq::NodeId::new(800).unwrap();
-    let node = hex_engine::eq::Node::new(node_id, 90.97308, 0.0, 0).unwrap();
+    let mut eq = hex_devices::eq::EqState::default();
+    let node_id = hex_devices::eq::NodeId::new(800).unwrap();
+    let node = hex_devices::eq::Node::new(node_id, 90.97308, 0.0, 0).unwrap();
     eq.add(node).unwrap();
     let with_eq = h.run(Request::Edit(Command::from(
         hex_project::DeviceCommand::InsertDevice {
@@ -176,9 +176,11 @@ fn verify_unlaned_effect_commit(arrangement: Arrangement) {
     let target = hex_session::device_gesture::GestureTarget::DeviceParameterPair {
         device: eq_device,
         first: node_id
-            .parameter(hex_engine::eq::NodeParameter::Frequency)
+            .parameter(hex_devices::eq::NodeParameter::Frequency)
             .unwrap(),
-        second: node_id.parameter(hex_engine::eq::NodeParameter::Q).unwrap(),
+        second: node_id
+            .parameter(hex_devices::eq::NodeParameter::Q)
+            .unwrap(),
     };
     let drive = |h: &mut ResidentHarness, request: Request| {
         h.service.submit(request).unwrap();

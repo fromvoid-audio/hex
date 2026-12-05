@@ -1,6 +1,6 @@
 //! Exact output activation ordering through actual prepared callbacks, including foreign roots.
 use super::*;
-use hex_engine::computer_keyboard::ComputerKeyboardInput;
+use hex_live_input::ComputerKeyboardInput;
 use hex_project::{Command, Created, Editor, Project};
 
 fn graph(
@@ -12,7 +12,7 @@ fn graph(
         hex_engine::PreparedRevision::prepare(
             project,
             &std::collections::BTreeMap::new(),
-            Arc::new(hex_engine::SineTable::new()),
+            Arc::new(hex_devices::SineTable::new()),
             None,
         )
         .unwrap(),
@@ -45,7 +45,7 @@ fn block(callback: &mut Callback) -> [Frame; 64] {
 
 #[test]
 fn ordered_hardware_notes_render_exact_velocity_without_callback_allocation_or_free() {
-    use hex_engine::computer_keyboard::LiveNoteEvent;
+    use hex_live_input::LiveNoteEvent;
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Track(track) = editor
         .execute(Command::from(
@@ -110,7 +110,7 @@ fn ordered_hardware_notes_render_exact_velocity_without_callback_allocation_or_f
 
 #[test]
 fn stop_reconnect_then_physical_press_keeps_the_hardware_output_epoch_live() {
-    use hex_engine::computer_keyboard::LiveNoteEvent;
+    use hex_live_input::LiveNoteEvent;
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Track(track) = editor
         .execute(Command::from(
@@ -173,8 +173,8 @@ fn stop_reconnect_then_physical_press_keeps_the_hardware_output_epoch_live() {
 
 #[test]
 fn mutable_hardware_short_note_callback_has_zero_total_and_net_allocations() {
-    use hex_engine::computer_keyboard::LiveNoteEvent;
     use hex_lattice_contract::{NativeDeviceMetadata, ParameterId, ParameterValue};
+    use hex_live_input::LiveNoteEvent;
     let metadata = &hex_devices::operator_state::OPERATOR_METADATA;
     let state = metadata
         .patch_parameter(
@@ -489,7 +489,7 @@ mod vst_audition_probe {
             hex_engine::PreparedRevision::prepare_with_effect_registry(
                 editor.project(),
                 &std::collections::BTreeMap::new(),
-                Arc::new(hex_engine::SineTable::new()),
+                Arc::new(hex_devices::SineTable::new()),
                 None,
                 &registry,
             )
@@ -528,7 +528,7 @@ mod vst_audition_probe {
         assert_eq!((endpoint.on, endpoint.off), (2, 2));
         assert!(audition.note_audition_finished());
 
-        use hex_engine::computer_keyboard::LiveNoteEvent;
+        use hex_live_input::LiveNoteEvent;
         let mut playback = Playback::try_from_prepared_with_session(revision).unwrap();
         let input = Arc::new(ComputerKeyboardInput::default().with_live_notes().unwrap());
         playback

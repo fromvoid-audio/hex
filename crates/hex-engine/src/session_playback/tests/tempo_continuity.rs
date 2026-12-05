@@ -280,13 +280,17 @@ fn linear_at(project: &Project, table: &Arc<hex_devices::SineTable>) -> crate::p
 }
 
 #[test]
-fn legacy_linear_tempo_edit_keeps_the_arrangement_beat() {
+fn from_shared_tempo_edit_keeps_the_arrangement_beat() {
     let table = Arc::new(hex_devices::SineTable::new());
     let cut = 3_001;
     for looped in [false, true] {
         for block in [1, 64, 512] {
             let region = |micro_bpm| looped.then(|| beat_loop(micro_bpm)).flatten();
             let mut old = linear_at(&arrangement_at(120_000_000, region(120_000_000)), &table);
+            assert_eq!(
+                old.session_capability(),
+                crate::playback::SessionCapability::Available
+            );
             old.apply(PlaybackCommand::Play);
             render_linear(&mut old, block, cut);
             assert_eq!(old.position(), cut as u64);
@@ -313,7 +317,7 @@ fn legacy_linear_tempo_edit_keeps_the_arrangement_beat() {
 }
 
 #[test]
-fn legacy_linear_held_note_continues_without_retrigger_and_ends_at_its_new_gate() {
+fn from_shared_held_note_releases_at_remapped_cut_without_retrigger() {
     let table = Arc::new(hex_devices::SineTable::new());
     // One note over beats 0..1: frames 0..24_000 at 120 bpm, 0..48_000 at 60.
     let note = |micro_bpm| project_at_tempo(0.5, 0, 1 << 32, Tempo::new(micro_bpm).unwrap());
@@ -322,19 +326,24 @@ fn legacy_linear_held_note_continues_without_retrigger_and_ends_at_its_new_gate(
     render_linear(&mut old, 64, 3_001);
     let mut next = linear_at(&note(60_000_000), &table);
     next.try_inherit_runtime_from(&mut old).unwrap();
-    assert_eq!(next.position(), 6_002);
-    // The held note keeps sounding from its remapped position (no gap)...
-    let mut held = vec![[0.0; 2]; 48_000 - 6_002];
-    next.render(&mut held).unwrap();
-    assert!(held[..64].iter().all(|frame| *frame != [0.0; 2]));
-    // ...releases at the new gate (beat 1) and does not sound again.
-    let mut after = vec![[0.0; 2]; 48_000];
-    next.render(&mut after).unwrap();
-    assert!(
-        after[after.len() - 4_096..]
-            .iter()
-            .all(|frame| *frame == [0.0; 2])
+    assert_eq!(
+        next.session_capability(),
+        crate::playback::SessionCapability::Available
     );
+    assert_eq!(next.position(), 6_002);
+    // The held note releases once at the cut through SessionPlayback...
+    let session = next.session_runtime_for_test().expect("SessionPlayback");
+    assert_eq!(session.route_state.releases.len(), 1);
+    let release_end = session.route_state.releases[0].end_frame();
+    assert!(release_end > next.performance_frame());
+    assert_eq!(session.route_state.suppressions.len(), 1);
+    let mut tail = vec![[0.0; 2]; (release_end - next.performance_frame()) as usize];
+    next.render(&mut tail).unwrap();
+    assert!(tail[..64].iter().any(|frame| *frame != [0.0; 2]));
+    // ...and its remapped occurrence stays suppressed without retriggering.
+    let mut after = vec![[0.0; 2]; 4_096];
+    next.render(&mut after).unwrap();
+    assert!(after.iter().all(|frame| *frame == [0.0; 2]));
 }
 
 #[test]

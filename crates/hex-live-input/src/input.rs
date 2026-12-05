@@ -7,19 +7,19 @@ use super::*;
 /// desired-note writer; no source, runtime or admission authority lives here.
 #[derive(Debug)]
 pub struct ComputerKeyboardInput {
-    pub(super) cancelled: AtomicBool,
-    pub(super) notes: [AtomicU64; COMPUTER_KEY_COUNT],
-    pub(super) rejected: AtomicBool,
-    pub(super) native_activation: Option<(u64, u64)>,
-    pub(super) output_activation: Option<activation::OutputActivation>,
-    pub(super) sequence: AtomicU64,
-    pub(super) audition: Option<note_audition::NoteAudition>,
-    pub(super) live_notes: Option<LiveNoteInput>,
-    pub(super) live_audition: Option<note_audition::LiveAudition>,
-    pub(super) audition_started: AtomicU64,
-    pub(super) audition_finished: AtomicU64,
-    pub(super) live_output_epoch: AtomicU64,
-    pub(crate) ordered_keys: Option<Box<ordered_keys::OrderedKeys>>,
+    pub cancelled: AtomicBool,
+    pub notes: [AtomicU64; COMPUTER_KEY_COUNT],
+    pub rejected: AtomicBool,
+    pub native_activation: Option<(u64, u64)>,
+    pub output_activation: Option<activation::OutputActivation>,
+    pub sequence: AtomicU64,
+    pub audition: Option<note_audition::NoteAudition>,
+    pub live_notes: Option<LiveNoteInput>,
+    pub live_audition: Option<note_audition::LiveAudition>,
+    pub audition_started: AtomicU64,
+    pub audition_finished: AtomicU64,
+    pub live_output_epoch: AtomicU64,
+    pub ordered_keys: Option<Box<ordered_keys::OrderedKeys>>,
 }
 impl Default for ComputerKeyboardInput {
     fn default() -> Self {
@@ -41,7 +41,7 @@ impl Default for ComputerKeyboardInput {
     }
 }
 impl ComputerKeyboardInput {
-    pub(crate) fn validate_output_and_hardware_for_capture(
+    pub fn validate_output_and_hardware_for_capture(
         &self,
         output_epoch: u64,
         hardware: Option<LiveNoteActivation>,
@@ -114,7 +114,7 @@ impl ComputerKeyboardInput {
     pub fn has_live_audition(&self) -> bool {
         self.live_audition.is_some()
     }
-    pub(super) fn has_full_note_table(&self) -> bool {
+    pub fn has_full_note_table(&self) -> bool {
         self.live_notes.is_some() || self.live_audition.is_some()
     }
     /// Reconnect one hardware activation on control, retaining physical voices.
@@ -217,12 +217,12 @@ impl ComputerKeyboardInput {
 
 /// Native CURRENT has no UI input owner. Its copied desired words arrive only
 /// through the already-rooted output mailbox; ordinary playback keeps its lease.
-pub(crate) enum NoteSnapshot {
+pub enum NoteSnapshot {
     Active(u64, [u64; COMPUTER_KEY_COUNT], Option<AuditionRequest>),
     Inactive,
     Deferred(u64),
 }
-pub(crate) enum KeyboardInput {
+pub enum KeyboardInput {
     Lease(Arc<ComputerKeyboardInput>),
     Current {
         words: [u64; COMPUTER_KEY_COUNT],
@@ -231,37 +231,37 @@ pub(crate) enum KeyboardInput {
     },
 }
 impl KeyboardInput {
-    pub(crate) fn lease(&self) -> Option<&Arc<ComputerKeyboardInput>> {
+    pub fn lease(&self) -> Option<&Arc<ComputerKeyboardInput>> {
         match self {
             Self::Lease(input) => Some(input),
             Self::Current { .. } => None,
         }
     }
-    pub(super) fn same_lease(&self, other: &Self) -> bool {
+    pub fn same_lease(&self, other: &Self) -> bool {
         match (self.lease(), other.lease()) {
             (Some(a), Some(b)) => Arc::ptr_eq(a, b),
             _ => false,
         }
     }
-    pub(super) fn cancel(&mut self) {
+    pub fn cancel(&mut self) {
         match self {
             Self::Lease(input) => input.cancel(),
             Self::Current { cancelled, .. } => *cancelled = true,
         }
     }
-    pub(super) fn is_cancelled(&self) -> bool {
+    pub fn is_cancelled(&self) -> bool {
         match self {
             Self::Lease(input) => input.is_cancelled(),
             Self::Current { cancelled, .. } => *cancelled,
         }
     }
-    pub(super) fn reject(&mut self) {
+    pub fn reject(&mut self) {
         match self {
             Self::Lease(input) => input.rejected.store(true, Release),
             Self::Current { rejected, .. } => *rejected = true,
         }
     }
-    pub(super) fn snapshot(&self) -> NoteSnapshot {
+    pub fn snapshot(&self) -> NoteSnapshot {
         match self {
             Self::Lease(input) => input.note_snapshot(),
             Self::Current {

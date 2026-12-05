@@ -1,5 +1,5 @@
 use super::super::*;
-use hex_engine::eq::{EqState, Node, NodeId, NodeKind};
+use hex_devices::eq::{EqState, Node, NodeId, NodeKind};
 use hex_project::{Command, Created, DeviceVariant};
 
 fn fixture() -> (

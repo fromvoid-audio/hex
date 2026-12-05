@@ -1,5 +1,6 @@
 use super::*;
-use hex_engine::{Audio, SineTable};
+use hex_devices::SineTable;
+use hex_engine::Audio;
 use hex_lattice::{NativeDeviceDefinition, NativeDeviceRegistry, NativeInstrumentRegistry};
 use hex_lattice_contract::NativeDeviceMetadata;
 use hex_project::{Command, Created, Editor, Project};

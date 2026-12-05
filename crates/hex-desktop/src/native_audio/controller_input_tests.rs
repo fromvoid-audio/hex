@@ -1,10 +1,10 @@
 //! Same-revision resident publications use the actual borrowed client/worker bridge.
 use super::*;
 use hex_engine::{
-    computer_keyboard::ComputerKeyboardInput,
     live_expression::{LiveExpressionInput, Snapshot},
     playback::Playback,
 };
+use hex_live_input::ComputerKeyboardInput;
 
 fn forward(harness: &mut Harness, playback: Playback) -> u64 {
     let generation = harness.context.unwrap().project_generation;

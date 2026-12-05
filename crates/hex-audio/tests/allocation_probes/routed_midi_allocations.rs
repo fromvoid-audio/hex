@@ -1,7 +1,8 @@
 //! Actual routed Session events and handoff through the native prepared adapter.
 use hex_audio::prepared;
+use hex_devices::SineTable;
 use hex_engine::{
-    LaunchQuantization, PlaybackCommand, PreparedRevision, SessionPlaybackCommand, SineTable,
+    LaunchQuantization, PlaybackCommand, PreparedRevision, SessionPlaybackCommand,
     playback::{Playback, PlaybackAction},
 };
 use hex_project::{BeatTime, Command, Created, Editor, Project};

@@ -327,7 +327,7 @@ mod tests {
     use hex_project::{Command, Editor};
 
     fn short_operator_project() -> (hex_project::Project, hex_project::TrackId) {
-        let (project, track) = crate::computer_keyboard::tests::fixture();
+        let (project, track) = crate::live_keyboard_runtime::tests::fixture();
         let registry = hex_devices::native_instrument_registry().unwrap();
         let mut state = registry
             .default_state(hex_devices::operator_state::OPERATOR_TYPE_ID)
@@ -358,7 +358,7 @@ mod tests {
     fn replacing_input_on_one_playback_releases_only_the_old_source_generation() {
         let (project, track) = short_operator_project();
         let project = &project;
-        let revision = crate::computer_keyboard::tests::prepared(project);
+        let revision = crate::live_keyboard_runtime::tests::prepared(project);
         let tail = revision
             .session()
             .mutable_instrument_factory(track)
@@ -412,7 +412,7 @@ mod tests {
         use hex_project::{BeatTime, Created};
         let (project, track) = short_operator_project();
         // Oracle: the same graph without the clip, so only live input sounds.
-        let silent_clip_revision = crate::computer_keyboard::tests::prepared(&project);
+        let silent_clip_revision = crate::live_keyboard_runtime::tests::prepared(&project);
         let mut editor = Editor::new(project, 8).unwrap();
         let Created::Clip(clip) = editor
             .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
@@ -435,7 +435,7 @@ mod tests {
             }))
             .unwrap();
         let project = editor.project();
-        let revision = crate::computer_keyboard::tests::prepared(project);
+        let revision = crate::live_keyboard_runtime::tests::prepared(project);
         let primed = crate::SessionPlayback::prepare_interactive_arrangement_preroll_from_revision(
             Arc::clone(&revision),
             512,

@@ -462,10 +462,9 @@ impl EditorView {
                 return;
             }
         };
-        let mut audition_bank =
-            [(0_u8, 0_u8); hex_engine::computer_keyboard::MAX_NOTE_AUDITION_NOTES];
+        let mut audition_bank = [(0_u8, 0_u8); hex_live_input::MAX_NOTE_AUDITION_NOTES];
         let audition_len = if self.midi_editor.audition.enabled
-            && updates.len() <= hex_engine::computer_keyboard::MAX_NOTE_AUDITION_NOTES
+            && updates.len() <= hex_live_input::MAX_NOTE_AUDITION_NOTES
         {
             for (slot, note) in audition_bank.iter_mut().zip(&updates) {
                 *slot = (note.pitch, note.velocity);

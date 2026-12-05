@@ -6,8 +6,9 @@
 #[path = "support/session_audio_fixture.rs"]
 mod session_audio_fixture;
 
+use hex_devices::SineTable;
 use hex_engine::{
-    PreparedRevision, SineTable,
+    PreparedRevision,
     playback::{Playback, PlaybackCommand},
 };
 use hex_lattice_contract::NativeDeviceMetadata;

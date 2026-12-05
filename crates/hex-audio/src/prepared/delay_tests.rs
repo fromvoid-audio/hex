@@ -9,7 +9,7 @@ fn graph(project: &Project) -> Playback {
         hex_engine::PreparedRevision::prepare(
             project,
             &std::collections::BTreeMap::new(),
-            Arc::new(hex_engine::SineTable::new()),
+            Arc::new(hex_devices::SineTable::new()),
             None,
         )
         .unwrap(),

@@ -5,7 +5,7 @@ impl SessionPlayback {
     pub(crate) fn prepare_foreign_keyboard(
         &mut self,
         track: hex_project::TrackId,
-        input: Arc<crate::computer_keyboard::ComputerKeyboardInput>,
+        input: Arc<crate::live_keyboard_runtime::ComputerKeyboardInput>,
     ) -> Result<(), crate::Invalid> {
         if self.live_input.computer_keyboard.is_some() {
             return Err(crate::Invalid("a computer keyboard is already prepared"));
@@ -31,7 +31,7 @@ impl SessionPlayback {
 
     pub(crate) fn cancel_foreign_keyboard(
         &self,
-        priority_stop: Option<&crate::computer_keyboard::KeyboardActivationClock>,
+        priority_stop: Option<&crate::live_keyboard_runtime::KeyboardActivationClock>,
     ) {
         self.foreign_arrangement.cancel_keyboard(priority_stop);
     }
@@ -73,7 +73,7 @@ impl SessionPlayback {
     }
     pub(crate) fn apply_current_sampler_keyboard(
         &mut self,
-        frame: Option<crate::computer_keyboard::CurrentSamplerKeyboardFrame>,
+        frame: Option<crate::live_keyboard_runtime::CurrentSamplerKeyboardFrame>,
     ) -> Result<(), crate::Invalid> {
         let Some(frame) = frame else {
             self.cancel_current_sampler_keyboard();
@@ -82,7 +82,7 @@ impl SessionPlayback {
         if frame
             .words
             .iter()
-            .any(|word| !crate::computer_keyboard::valid_key_word(*word))
+            .any(|word| !crate::live_keyboard_runtime::valid_key_word(*word))
         {
             return Err(crate::Invalid("sampler keyboard words are invalid"));
         }

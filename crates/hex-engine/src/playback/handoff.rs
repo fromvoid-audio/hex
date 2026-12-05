@@ -2,17 +2,39 @@
 use super::*;
 
 impl Playback {
-    /// Preserve legacy finite transport behavior. Native publication uses the
-    /// fallible companion to carry Session routes and reject unsafe demotions.
-    /// A changed tempo map keeps the cursor's Arrangement beat. Refusal
-    /// leaves this transport unchanged when the conversion cannot be proven.
+    /// Copy transport position and play state onto this playback graph.
+    /// Native publication uses `try_inherit_runtime_from` to carry Session
+    /// routes and DSP history. A changed tempo map keeps the cursor's
+    /// Arrangement beat; refusal leaves this transport unchanged when the
+    /// conversion cannot be proven or when this runtime is unavailable.
     pub fn inherit_transport(&mut self, previous: &Self) -> Result<(), PlaybackHandoffError> {
         let position =
             remapped_linear_position(&self.project, &previous.project, previous.position())?;
+        let performance_frame = previous.performance_frame();
+        let playing = previous.playing();
+        match &mut self.runtime {
+            PlaybackRuntime::Session(session) => {
+                if playing {
+                    session
+                        .play_from(position)
+                        .map_err(PlaybackHandoffError::Session)?;
+                } else {
+                    session
+                        .apply(crate::SessionPlaybackCommand::Seek(position))
+                        .map_err(PlaybackHandoffError::Session)?;
+                    session
+                        .apply(crate::SessionPlaybackCommand::Pause)
+                        .map_err(PlaybackHandoffError::Session)?;
+                }
+            }
+            PlaybackRuntime::Unavailable(error) => {
+                return Err(PlaybackHandoffError::Session(*error));
+            }
+        }
         self.position = position;
-        self.performance_frame = previous.performance_frame();
+        self.performance_frame = performance_frame;
         self.performance_clock_exhausted = previous.performance_clock_exhausted();
-        self.playing = previous.playing();
+        self.playing = playing;
         self.inherit_metronome(previous);
         Ok(())
     }
@@ -532,8 +554,8 @@ impl Playback {
             _ => false,
         };
         let confirmed_insert_cut = previous.transport_fade.device_insert_held();
-        match (self.runtime.session_mut(), previous.runtime.session_mut()) {
-            (Some(next), Some(old)) => (if fenced_restart {
+        match (&mut self.runtime, &mut previous.runtime) {
+            (PlaybackRuntime::Session(next), PlaybackRuntime::Session(old)) => (if fenced_restart {
                 next.try_inherit_state_fenced_restart_from(old)
             } else if use_stored_continuation {
                 let Some(states) = next.handoff_policy.foreign_continuation.take() else {
@@ -556,87 +578,9 @@ impl Playback {
             })
             .map(|_| ())
             .map_err(PlaybackHandoffError::Session)?,
-            (Some(next), None) => {
-                if previous.performance_clock_exhausted {
-                    return Err(PlaybackHandoffError::PerformanceClockExhausted);
-                }
-                let position =
-                    remapped_linear_position(&self.project, &previous.project, previous.position)?;
-                next.validate_legacy_transport(position, previous.performance_frame)
-                    .map_err(PlaybackHandoffError::Session)?;
-                if legacy_arrangement_state_cannot_be_seeded(previous) {
-                    return Err(PlaybackHandoffError::ArrangementStateCannotBeCaptured);
-                }
-                next.seed_legacy_transport(position, previous.performance_frame, previous.playing)
-                    .map_err(PlaybackHandoffError::Session)?;
-            }
-            (None, Some(old)) => {
-                if self.runtime.legacy_linear().is_none()
-                    && let Some(error) = self.runtime.session_unavailable()
-                {
-                    return Err(PlaybackHandoffError::Session(error));
-                }
-                if old.has_active_arrangement_voices() {
-                    return Err(PlaybackHandoffError::ActiveArrangementStateCannotBeDropped);
-                }
-                if !old.can_demote_to_arrangement() {
-                    return Err(PlaybackHandoffError::ActiveSessionStateCannotBeDropped);
-                }
-                self.position = remapped_linear_position(
-                    &self.project,
-                    &previous.project,
-                    old.arrangement_frame(),
-                )?;
-                self.performance_frame = old.performance_frame();
-                self.performance_clock_exhausted = false;
-                self.playing = old.playing();
-            }
-            (None, None) => {
-                if let (Some(candidate), Some(old)) = (
-                    self.runtime.legacy_linear(),
-                    previous.runtime.legacy_linear_mut(),
-                ) && candidate.transition_busy_from(&self.project, old, &previous.project)
-                {
-                    // Pulse #4558: a paused linear graph renders nothing, so
-                    // settle its inaudible transitions instead of deferring
-                    // forever; resume ramps in from silence.
-                    if !previous.playing {
-                        old.settle_idle_transitions_for(
-                            &previous.project,
-                            candidate,
-                            &self.project,
-                        );
-                    }
-                    if previous.playing
-                        || candidate.transition_busy_from(&self.project, old, &previous.project)
-                    {
-                        // Pulse #4178: defer; never refuse into a fresh history.
-                        return Err(PlaybackHandoffError::Session(
-                            crate::SessionPlaybackError::DeviceTransitionBusy,
-                        ));
-                    }
-                }
-                if let (Some(candidate), Some(old)) = (
-                    self.runtime.legacy_linear(),
-                    previous.runtime.legacy_linear(),
-                ) && !candidate.can_inherit_from(&self.project, old, &previous.project)
-                {
-                    return Err(PlaybackHandoffError::Session(
-                        crate::SessionPlaybackError::DeviceRuntime,
-                    ));
-                }
-                let position =
-                    remapped_linear_position(&self.project, &previous.project, previous.position)?;
-                if let (Some(candidate), Some(old)) = (
-                    self.runtime.legacy_linear_mut(),
-                    previous.runtime.legacy_linear(),
-                ) {
-                    candidate.inherit_from(&self.project, old, &previous.project);
-                }
-                self.position = position;
-                self.performance_frame = previous.performance_frame;
-                self.performance_clock_exhausted = previous.performance_clock_exhausted;
-                self.playing = previous.playing;
+            (PlaybackRuntime::Unavailable(error), _)
+            | (PlaybackRuntime::Session(_), PlaybackRuntime::Unavailable(error)) => {
+                return Err(PlaybackHandoffError::Session(*error));
             }
         }
         if same_control_context
@@ -730,33 +674,6 @@ impl Playback {
             old.detach_rebound_input();
         }
     }
-}
-
-pub(super) fn legacy_arrangement_state_cannot_be_seeded(previous: &Playback) -> bool {
-    if previous.performance_frame != 0
-        && (!previous.project.main_device_chain.is_empty()
-            || previous
-                .project
-                .tracks()
-                .iter()
-                .any(crate::Track::has_device_chain))
-    {
-        return true;
-    }
-    for track in previous.project.tracks() {
-        if !track.instrument_enabled() {
-            continue;
-        }
-        let mut active = false;
-        if track
-            .for_each_active_midi_span(previous.position, None, |_, _| active = true)
-            .is_err()
-            || active
-        {
-            return true;
-        }
-    }
-    false
 }
 
 #[cfg(test)]

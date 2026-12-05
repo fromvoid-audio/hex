@@ -1,8 +1,9 @@
 #![cfg(feature = "instrument-test-support")]
 
+use hex_devices::SineTable;
 use hex_engine::{
     Audio, LaunchQuantization, NativeDeviceClass, PreparedRevision, SessionPlayback,
-    SessionPlaybackCommand, SessionPlaybackError, SineTable, default_native_device_state_for_class,
+    SessionPlaybackCommand, SessionPlaybackError, default_native_device_state_for_class,
     patch_native_device_parameter_for_class,
 };
 use hex_lattice::{

@@ -148,7 +148,7 @@ fn assert_running_effect_move(state: NativeDeviceState, layout: TrackLayout) {
     else {
         panic!("effect")
     };
-    let table = Arc::new(hex_engine::SineTable::new());
+    let table = Arc::new(hex_devices::SineTable::new());
     let prepare = |project: &Project, media: &BTreeMap<_, _>| {
         Arc::new(
             hex_engine::PreparedRevision::prepare(project, media, Arc::clone(&table), None)

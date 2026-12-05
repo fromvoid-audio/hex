@@ -1,8 +1,9 @@
 //! The receiver uses the original sample with a fresh Sampler playback cursor.
 use super::*;
+use hex_devices::SineTable;
 use hex_devices::sampler::{Envelope, state::SamplerState};
 use hex_engine::{
-    AudioStorageLedgerReservation, OwnedAudioSource, PreparedRevision, SineTable,
+    AudioStorageLedgerReservation, OwnedAudioSource, PreparedRevision,
     native_device_resources::{
         PreparedDeviceResources, ResidentDeviceAssets, ResourcePreparationError,
     },

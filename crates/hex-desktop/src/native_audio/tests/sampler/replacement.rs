@@ -165,7 +165,7 @@ fn keyboard(
     h: &mut Harness,
     state: &ViewState,
     track: hex_project::TrackId,
-) -> Arc<hex_engine::computer_keyboard::ComputerKeyboardInput> {
+) -> Arc<hex_live_input::ComputerKeyboardInput> {
     let (output, epoch) = h
         .audio
         .as_ref()
@@ -174,10 +174,8 @@ fn keyboard(
         .reserve_sampler_keyboard_epoch()
         .unwrap();
     let input = Arc::new(
-        hex_engine::computer_keyboard::ComputerKeyboardInput::with_native_sampler_activation(
-            output, epoch,
-        )
-        .unwrap(),
+        hex_live_input::ComputerKeyboardInput::with_native_sampler_activation(output, epoch)
+            .unwrap(),
     );
     let event = h.run(Request::PrepareComputerKeyboard {
         project_generation: state
@@ -194,7 +192,7 @@ fn keyboard(
     assert_eq!(event.computer_keyboard_complete, Some(91));
     input
 }
-fn key(h: &mut Harness, input: &hex_engine::computer_keyboard::ComputerKeyboardInput, held: bool) {
+fn key(h: &mut Harness, input: &hex_live_input::ComputerKeyboardInput, held: bool) {
     input
         .set_key(0, if held { Some((60, 127, 1)) } else { None })
         .unwrap();

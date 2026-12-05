@@ -203,6 +203,11 @@ impl Playback {
     }
 
     /// Graph-owned comparison binding; this conveys no source or publication authority.
+    #[cfg(test)]
+    pub(crate) fn session_runtime_for_test(&self) -> Option<&SessionPlayback> {
+        self.runtime.session()
+    }
+
     pub fn foreign_continuation_binding(
         &self,
     ) -> Option<hex_lattice_contract::ForeignProcessorBinding> {

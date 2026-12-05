@@ -63,11 +63,12 @@ mod tests {
     fn foreign_tail_source_busy_refuses_instead_of_retrying_forever() {
         use super::super::view::Correlation;
         use super::{StateView, StreamInstall, Workspace};
+        use hex_devices::SineTable;
         use hex_engine::native_device_resources::{PreparedDeviceResources, ResidentDeviceAssets};
         use hex_engine::playback::Playback;
         use hex_engine::{
             AudioSourceContext, PlaybackAction, PlaybackCommand, PlaybackHandoffError,
-            PreparedRevision, SessionPlaybackError, SineTable, StreamedSourceMetadata,
+            PreparedRevision, SessionPlaybackError, StreamedSourceMetadata,
         };
         use hex_lattice::{
             DevicePreparationContext, NativeDeviceDefinition, NativeDeviceRegistry, OutputTail,

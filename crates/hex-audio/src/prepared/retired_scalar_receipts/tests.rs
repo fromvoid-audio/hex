@@ -151,7 +151,8 @@ fn missing_actual_terminal_is_interrupted_and_failure_publication_is_once_only()
 }
 
 fn gain_fixture() -> (Control, Callback, crate::gain_recording::Target) {
-    use hex_engine::{Audio, PreparedRevision, SineTable, playback::Playback};
+    use hex_devices::SineTable;
+    use hex_engine::{Audio, PreparedRevision, playback::Playback};
     use hex_project::{Command, Created, Editor, Project};
     let mut editor = Editor::new(Project::new(48000).unwrap(), 8).unwrap();
     let Created::Imported { track, asset, .. } = editor

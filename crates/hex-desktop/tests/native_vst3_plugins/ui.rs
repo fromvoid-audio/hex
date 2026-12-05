@@ -317,7 +317,7 @@ enum PendingEqFinish {
 }
 
 fn rendered_pending_eq_case(cx: &mut TestAppContext, finish: PendingEqFinish) {
-    use hex_engine::eq::{EqState, Node, NodeId};
+    use hex_devices::eq::{EqState, Node, NodeId};
 
     let _native = native_fixture();
     let mut eq = EqState::default();
@@ -466,7 +466,7 @@ fn save_and_install_with_pending_eq(
     cx: &mut TestAppContext,
     fixture: &mut BrowserFixture,
     device: hex_project::DeviceId,
-    edited: &hex_engine::eq::EqState,
+    edited: &hex_devices::eq::EqState,
 ) {
     let selected = fixture.files.0.join("pending-eq.hex");
     let path = fixture.files.0.join("pending-eq/pending-eq.hex");
@@ -497,7 +497,7 @@ fn save_and_install_with_pending_eq(
     );
     assert_eq!(saved.track(fixture.track).unwrap().devices().len(), 1);
     assert_eq!(
-        &hex_engine::eq::EqState::decode(saved.device(device).unwrap().state()).unwrap(),
+        &hex_devices::eq::EqState::decode(saved.device(device).unwrap().state()).unwrap(),
         edited
     );
 

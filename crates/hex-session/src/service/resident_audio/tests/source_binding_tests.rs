@@ -600,7 +600,7 @@ fn source_effect_binding_commits_only_after_its_terminal_and_survives_history() 
             id: modulator,
             color: Default::default(),
             enabled: true,
-            state: hex_engine::lfo_modulator::Settings::default()
+            state: hex_devices::modulation::lfo::Settings::default()
                 .encode()
                 .unwrap(),
         }],

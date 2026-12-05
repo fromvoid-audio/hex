@@ -61,13 +61,13 @@ fn loop_renders_intro_wraps_exactly_and_is_partition_invariant() {
             [1.0, -1.0],
             [2.0, -2.0],
             [3.0, -3.0],
-            [4.0, -4.0],
+            [0.0, 0.0],
             [2.0, -2.0],
             [3.0, -3.0],
-            [4.0, -4.0],
+            [0.0, 0.0],
             [2.0, -2.0],
             [3.0, -3.0],
-            [4.0, -4.0],
+            [0.0, 0.0],
         ]
     );
     assert_eq!(whole.position(), 1);
@@ -100,12 +100,12 @@ fn repeated_non_power_of_two_period_preserves_intro_phase_and_partial_cycle() {
             [4.0, -4.0],
             [5.0, -5.0],
             [6.0, -6.0],
-            [7.0, -7.0],
+            [0.0, 0.0],
             [3.0, -3.0],
             [4.0, -4.0],
             [5.0, -5.0],
             [6.0, -6.0],
-            [7.0, -7.0],
+            [0.0, 0.0],
             [3.0, -3.0],
             [4.0, -4.0],
             [5.0, -5.0],
@@ -135,12 +135,12 @@ fn repeated_non_power_of_two_period_preserves_intro_phase_and_partial_cycle() {
         [
             [5.0, -5.0],
             [6.0, -6.0],
-            [7.0, -7.0],
+            [0.0, 0.0],
             [3.0, -3.0],
             [4.0, -4.0],
             [5.0, -5.0],
             [6.0, -6.0],
-            [7.0, -7.0],
+            [0.0, 0.0],
             [3.0, -3.0],
             [4.0, -4.0],
         ]
@@ -158,33 +158,31 @@ fn seek_beyond_loop_stays_absolute_and_pause_empty_or_overflow_preserve_position
     assert_eq!(output[0], [6.0, -6.0]);
     assert_eq!(playback.position(), 6);
 
-    playback.apply(PlaybackCommand::Seek(u64::MAX));
+    // SessionPlayback refuses unrepresentable u64::MAX seeks before mutating transport state.
+    assert!(
+        playback
+            .try_apply_action(hex_engine::playback::PlaybackAction::Transport(
+                PlaybackCommand::Seek(u64::MAX),
+            ))
+            .is_err()
+    );
     playback.render(&mut []).unwrap();
-    assert_eq!(playback.position(), u64::MAX);
+    assert_eq!(playback.position(), 6);
     playback.apply(PlaybackCommand::Pause);
     playback.render(&mut output).unwrap();
     assert_eq!(output[0], [0.0; 2]);
-    assert_eq!(playback.position(), u64::MAX);
+    assert_eq!(playback.position(), 6);
     playback.apply(PlaybackCommand::Stop);
     assert_eq!(playback.position(), 0);
-
-    let mut huge_seek = play(project);
-    huge_seek.apply(PlaybackCommand::Seek(u64::MAX));
-    output.fill([0.25; 2]);
-    assert!(huge_seek.render(&mut output).is_err());
-    assert_eq!(output, [[0.25; 2]; 1]);
-    assert_eq!(huge_seek.position(), u64::MAX);
-    assert!(!huge_seek.performance_clock_exhausted());
-    huge_seek.apply(PlaybackCommand::Stop);
-    assert!(!huge_seek.performance_clock_exhausted());
+    assert!(!playback.performance_clock_exhausted());
 }
 
 #[test]
 fn cursor_start_preserves_before_inside_and_after_loop_positions_across_blocks() {
     for (start, expected) in [
-        (0, vec![1.0, 2.0, 3.0, 4.0, 2.0, 3.0]),
-        (1, vec![2.0, 3.0, 4.0, 2.0, 3.0, 4.0]),
-        (3, vec![4.0, 2.0, 3.0, 4.0, 2.0, 3.0]),
+        (0, vec![1.0, 2.0, 3.0, 0.0, 2.0, 3.0]),
+        (1, vec![2.0, 3.0, 0.0, 2.0, 3.0, 0.0]),
+        (3, vec![0.0, 2.0, 3.0, 0.0, 2.0, 3.0]),
         (4, vec![5.0, 6.0, 7.0, 8.0, 0.0, 0.0]),
         (5, vec![6.0, 7.0, 8.0, 0.0, 0.0, 0.0]),
     ] {
@@ -215,7 +213,7 @@ fn cursor_start_preserves_before_inside_and_after_loop_positions_across_blocks()
             playback.render(&mut output[..4]).unwrap();
             assert_eq!(
                 output[..4],
-                [[1.0, -1.0], [2.0, -2.0], [3.0, -3.0], [4.0, -4.0]]
+                [[1.0, -1.0], [2.0, -2.0], [3.0, -3.0], [0.0, 0.0]]
             );
         }
     }
@@ -263,7 +261,8 @@ fn replacement_inherits_transport_before_new_region_normalization() {
     assert_eq!(replacement.position(), 6);
     let mut output = [[0.0; 2]; 2];
     replacement.render(&mut output).unwrap();
-    assert_eq!(output, [[7.0, -7.0], [6.0, -6.0]]);
+    // Loop (5, 7) has a 1-frame LoopEndFade on frame 6 (`end - 1`).
+    assert_eq!(output, [[0.0, 0.0], [6.0, -6.0]]);
     assert_eq!(replacement.position(), 6);
 }
 

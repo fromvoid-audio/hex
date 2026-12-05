@@ -156,7 +156,7 @@ fn move_vector(editor: &mut Editor, device: DeviceId, source: TrackId, destinati
 
 type PreparedVector = (Arc<hex_engine::PreparedRevision>, PreparedDeviceResources);
 
-fn prepare(project: &Project, sine: &Arc<hex_engine::SineTable>) -> PreparedVector {
+fn prepare(project: &Project, sine: &Arc<hex_devices::SineTable>) -> PreparedVector {
     let assets = ResidentDeviceAssets::default();
     let cancel = AtomicBool::new(false);
     let resources =
@@ -214,7 +214,7 @@ fn render_reference(reference: &PreparedVector, chunks: &[(usize, usize)]) -> Ve
 #[test]
 fn direct_vector_move_cuts_the_filtered_donor_and_plays_new_receiver_notes() {
     let scene = scene(None);
-    let sine = Arc::new(hex_engine::SineTable::new());
+    let sine = Arc::new(hex_devices::SineTable::new());
     let before = prepare(&scene.before, &sine);
     let after = prepare(&scene.after, &sine);
     let donor_reference = prepare(&scene.donor_reference, &sine);
@@ -318,7 +318,7 @@ fn reversing_a_vector_move_ends_the_receiver_gate_and_starts_fresh() {
     const RETURN_REQUEST: usize = 1_200;
     const RETURN_CUT: usize = RETURN_REQUEST + FADE;
     let scene = scene(Some(RETURN_CUT));
-    let sine = Arc::new(hex_engine::SineTable::new());
+    let sine = Arc::new(hex_devices::SineTable::new());
     let before = prepare(&scene.before, &sine);
     let after = prepare(&scene.after, &sine);
     let mut editor = Editor::new(scene.after, 8).unwrap();

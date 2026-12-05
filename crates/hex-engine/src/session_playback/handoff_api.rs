@@ -5,6 +5,7 @@ impl SessionPlayback {
     /// Seed a fresh all-Arrangement runtime from legacy finite transport state.
     /// This is used only when a graph first gains Session capability; no Session
     /// route, pending action, or release bank is copied from the legacy graph.
+    #[cfg(test)]
     pub(crate) fn seed_legacy_transport(
         &mut self,
         arrangement_frame: u64,
@@ -20,6 +21,7 @@ impl SessionPlayback {
         Ok(())
     }
 
+    #[cfg(test)]
     pub(crate) fn validate_legacy_transport(
         &self,
         arrangement_frame: u64,
@@ -36,42 +38,6 @@ impl SessionPlayback {
         .frame_to_beat(performance_frame)
         .map_err(|_| SessionPlaybackError::TempoConversion)?;
         Ok(())
-    }
-
-    /// A Session runtime can fall back to the legacy finite renderer only when
-    /// doing so cannot discard a selected route or any carried control state.
-    pub(crate) fn can_demote_to_arrangement(&self) -> bool {
-        self.route_state
-            .routes
-            .iter()
-            .enumerate()
-            .all(|(index, route)| {
-                if route.owner != RouteOwner::Arrangement || route.pending.is_some() {
-                    return false;
-                }
-                let Some(track) = self.revision.arrangement().tracks().get(index) else {
-                    return false;
-                };
-                if !track.instrument_enabled() {
-                    return true;
-                }
-                let mut active = false;
-                track
-                    .for_each_active_midi_span(self.clocks.arrangement_frame, None, |_, _| {
-                        active = true
-                    })
-                    .is_ok()
-                    && !active
-            })
-            && self.route_state.releases.is_empty()
-            && self.route_state.suppressions.is_empty()
-            && (self.clocks.performance_frame == 0
-                || !self
-                    .revision
-                    .arrangement()
-                    .tracks()
-                    .iter()
-                    .any(crate::Track::has_device_chain))
     }
 
     pub(crate) fn has_active_arrangement_voices(&self) -> bool {

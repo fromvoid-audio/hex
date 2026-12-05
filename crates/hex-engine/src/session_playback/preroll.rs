@@ -755,13 +755,13 @@ fn render_preroll_pages(
 /// The existing conservative chain-header double charge and inline Main subtraction remain.
 pub(super) struct RuntimeStorage<'a> {
     pub(super) live_expression: bool,
-    pub(super) computer_keyboard: Option<&'a crate::computer_keyboard::ComputerKeyboardRuntime>,
+    pub(super) computer_keyboard: Option<&'a crate::live_keyboard_runtime::ComputerKeyboardRuntime>,
     pub(super) native_parameter_state: bool,
     pub(super) scalar_automation: bool,
     pub(super) compensation: Option<&'a crate::signal_graph::SignalRuntime>,
     pub(super) main_chain: &'a hex_lattice::NativeRuntimeChain,
     pub(super) current_sampler_keyboards:
-        &'a Vec<Box<crate::computer_keyboard::ComputerKeyboardRuntime>>,
+        &'a Vec<Box<crate::live_keyboard_runtime::ComputerKeyboardRuntime>>,
     pub(super) revision: &'a PreparedRevision,
     pub(super) midi_admission: Option<&'a crate::session_inventory::PreparedSessionMidiAdmission>,
     pub(super) analytic_import: &'a analytic_import::ImportPlan,
@@ -839,7 +839,7 @@ impl RuntimeStorage<'_> {
         if let Some(keyboard) = &self.computer_keyboard {
             checked_add(&mut total, keyboard.storage_bytes()?)?;
         }
-        add_capacity::<Box<crate::computer_keyboard::ComputerKeyboardRuntime>>(
+        add_capacity::<Box<crate::live_keyboard_runtime::ComputerKeyboardRuntime>>(
             &mut total,
             self.current_sampler_keyboards.capacity(),
         )?;

@@ -1370,7 +1370,7 @@ fn vst3_modulation_maps_only_fresh_continuous_rows_and_keeps_signed_pending_dept
                         id: source,
                         color: Default::default(),
                         enabled: true,
-                        state: hex_engine::lfo_modulator::Settings::default()
+                        state: hex_devices::modulation::lfo::Settings::default()
                             .encode()
                             .unwrap(),
                     }],

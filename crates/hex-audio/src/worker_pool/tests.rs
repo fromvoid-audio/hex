@@ -1,7 +1,8 @@
 use super::*;
+use hex_devices::SineTable;
 use hex_engine::{
     Audio, PlaybackCommand, PreparedRevision, SerialWaveExecutor, SessionPlayback,
-    SessionPlaybackCommand, SineTable, playback::Playback,
+    SessionPlaybackCommand, playback::Playback,
 };
 use hex_lattice_contract::NativeDeviceMetadata;
 use hex_project::{Command, Created, Editor, Project, TrackSelectionIds};

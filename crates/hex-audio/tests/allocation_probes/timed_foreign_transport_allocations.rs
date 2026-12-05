@@ -1,6 +1,7 @@
 //! Borrowed foreign instrument replay on the calling thread, without a native device.
+use hex_devices::SineTable;
 use hex_engine::{
-    Frame, PlaybackCommand, PreparedRevision, SineTable, TimedTransportCommand, playback::Playback,
+    Frame, PlaybackCommand, PreparedRevision, TimedTransportCommand, playback::Playback,
 };
 use hex_lattice::{
     DevicePreparationContext, NativeDeviceDefinition, NativeDeviceRegistry, NativeInstrumentClock,

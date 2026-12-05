@@ -1,6 +1,7 @@
 //! Headless detached effect-tail handoff profile. No native callback or device deadline.
+use hex_devices::SineTable;
 use hex_devices::utility::{UTILITY_DEFINITION, parameter};
-use hex_engine::{Audio, PreparedRevision, SessionPlayback, SessionPlaybackCommand, SineTable};
+use hex_engine::{Audio, PreparedRevision, SessionPlayback, SessionPlaybackCommand};
 use hex_lattice_contract::{NativeDeviceMetadata, ParameterValue};
 use hex_project::{Command, Created, Editor, Project};
 use std::{collections::BTreeMap, error::Error, hint::black_box, sync::Arc, time::Instant};

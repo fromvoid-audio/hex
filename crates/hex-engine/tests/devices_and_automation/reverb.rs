@@ -1,6 +1,7 @@
 //! Native reverb uses canonical chain edits and the actual prepared host lifecycle.
+use hex_devices::SineTable;
 use hex_devices::reverb::{REVERB_DEFINITION, parameter};
-use hex_engine::{Audio, PlaybackCommand, PreparedRevision, SineTable, playback::Playback};
+use hex_engine::{Audio, PlaybackCommand, PreparedRevision, playback::Playback};
 use hex_lattice::{
     DevicePreparationContext, EMPTY_DEVICE_RESOURCES, NativeDeviceDefinition,
     PreparedProcessorFactory, TuningTable,

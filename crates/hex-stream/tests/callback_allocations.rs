@@ -3,9 +3,10 @@
 mod common;
 
 use allocation_counter::{AllocationInfo, measure};
+use hex_devices::SineTable;
 use hex_engine::{
     Clip, LaunchQuantization, MediaPages, PreparedRevision, Project as EngineProject, Renderer,
-    STREAM_PAGE_FRAMES, SessionPlayback, SessionPlaybackCommand, SineTable, StreamSourceKey,
+    STREAM_PAGE_FRAMES, SessionPlayback, SessionPlaybackCommand, StreamSourceKey,
     StreamedSourceMetadata, Track,
 };
 use hex_media::{VerifiedWavReader, VerifiedWavReaderLimits, WavReaderLimits};

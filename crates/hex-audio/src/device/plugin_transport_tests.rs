@@ -517,7 +517,7 @@ fn subsliced_512_frame_44100_callback_stamps_exact_output_clock_offsets_without_
         hex_engine::PreparedRevision::prepare(
             editor.project(),
             &media,
-            Arc::new(hex_engine::SineTable::new()),
+            Arc::new(hex_devices::SineTable::new()),
             None,
         )
         .unwrap(),

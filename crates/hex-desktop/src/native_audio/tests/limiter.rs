@@ -552,7 +552,7 @@ fn paused_latency_change_then_new_instrument_track_applies_and_binds_live_input(
         revision: added.state.revision,
         request_id: 1,
         track: keys,
-        input: Arc::new(hex_engine::computer_keyboard::ComputerKeyboardInput::default()),
+        input: Arc::new(hex_live_input::ComputerKeyboardInput::default()),
     });
     assert_eq!(keyboard.computer_keyboard_complete, Some(1));
     h.applied(applied);

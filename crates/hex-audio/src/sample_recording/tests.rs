@@ -1,6 +1,7 @@
 use super::*;
 use crate::{device::finish_host_chunk, prepared};
-use hex_engine::{Audio, PlaybackCommand, PreparedRevision, SineTable, playback::Playback};
+use hex_devices::SineTable;
+use hex_engine::{Audio, PlaybackCommand, PreparedRevision, playback::Playback};
 use hex_project::{Command, Created, Editor, Project};
 use std::{
     collections::BTreeMap,

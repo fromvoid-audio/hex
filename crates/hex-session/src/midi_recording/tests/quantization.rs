@@ -102,7 +102,7 @@ fn input_quantization_across_faster_tempo_keeps_one_rendered_frame() {
     let prepared = hex_engine::PreparedRevision::prepare(
         editor.project(),
         &std::collections::BTreeMap::new(),
-        std::sync::Arc::new(hex_engine::SineTable::new()),
+        std::sync::Arc::new(hex_devices::SineTable::new()),
         None,
     );
     assert!(

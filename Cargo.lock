@@ -2572,6 +2572,7 @@ dependencies = [
  "hex-engine",
  "hex-lattice",
  "hex-lattice-contract",
+ "hex-live-input",
  "hex-media",
  "hex-plugin-host",
  "hex-plugin-state",
@@ -2600,6 +2601,7 @@ dependencies = [
 name = "hex-cli"
 version = "0.1.1"
 dependencies = [
+ "hex-devices",
  "hex-engine",
  "hex-export",
  "hex-media",
@@ -2616,9 +2618,11 @@ dependencies = [
  "fs2",
  "gpui",
  "hex-audio",
+ "hex-devices",
  "hex-diagnostics",
  "hex-engine",
  "hex-export",
+ "hex-live-input",
  "hex-media",
  "hex-midi",
  "hex-mts",
@@ -2681,6 +2685,7 @@ dependencies = [
  "hex-devices",
  "hex-lattice",
  "hex-lattice-contract",
+ "hex-live-input",
  "hex-pcm",
  "hex-project",
  "hex-tuning",
@@ -2725,6 +2730,10 @@ dependencies = [
  "hex-pcm",
  "rustix 1.1.5",
 ]
+
+[[package]]
+name = "hex-live-input"
+version = "0.1.1"
 
 [[package]]
 name = "hex-media"
@@ -2870,9 +2879,11 @@ dependencies = [
 name = "hex-session"
 version = "0.1.1"
 dependencies = [
+ "hex-devices",
  "hex-engine",
  "hex-export",
  "hex-lattice-contract",
+ "hex-live-input",
  "hex-media",
  "hex-plugin-state",
  "hex-preferences",
@@ -2914,6 +2925,7 @@ name = "hex-stream"
 version = "0.1.1"
 dependencies = [
  "allocation-counter",
+ "hex-devices",
  "hex-engine",
  "hex-media",
  "hex-project",
@@ -2944,6 +2956,7 @@ dependencies = [
  "hex-engine",
  "hex-lattice-contract",
  "hex-library",
+ "hex-live-input",
  "hex-media",
  "hex-midi",
  "hex-mts",

@@ -294,12 +294,12 @@ fn live_eq_bypass_transition_keeps_output_continuous() {
         let imported = h.run(Request::Import(files.wav(48_000, 65_536)));
         (applied, _) = h.applied(applied);
         let track = imported.state.project.tracks()[0].id();
-        let mut eq = hex_engine::eq::EqState {
+        let mut eq = hex_devices::eq::EqState {
             output_gain: 2.0,
             ..Default::default()
         };
         eq.add(
-            hex_engine::eq::Node::new(hex_engine::eq::NodeId::new(1).unwrap(), 1_000.0, 6.0, 0)
+            hex_devices::eq::Node::new(hex_devices::eq::NodeId::new(1).unwrap(), 1_000.0, 6.0, 0)
                 .unwrap(),
         )
         .unwrap();
@@ -842,12 +842,12 @@ fn eq_edit_then_bypass_reaches_the_actual_callback_smoothly() {
     let imported = h.run(Request::Import(files.wav(48_000, 65_536)));
     (applied, _) = h.applied(applied);
     let track = imported.state.project.tracks()[0].id();
-    let mut eq = hex_engine::eq::EqState {
+    let mut eq = hex_devices::eq::EqState {
         output_gain: 2.0,
         ..Default::default()
     };
     eq.add(
-        hex_engine::eq::Node::new(hex_engine::eq::NodeId::new(1).unwrap(), 1_000.0, 6.0, 0)
+        hex_devices::eq::Node::new(hex_devices::eq::NodeId::new(1).unwrap(), 1_000.0, 6.0, 0)
             .unwrap(),
     )
     .unwrap();
@@ -1002,7 +1002,7 @@ fn eq_bypass_waits_for_inflight_parameter_publication() {
     let imported = h.run(Request::Import(files.wav(48_000, 65_536)));
     (applied, _) = h.applied(applied);
     let track = imported.state.project.tracks()[0].id();
-    let mut eq = hex_engine::eq::EqState {
+    let mut eq = hex_devices::eq::EqState {
         output_gain: 2.0,
         ..Default::default()
     };
@@ -1124,7 +1124,7 @@ fn stop_remains_effective_while_a_device_edit_waits() {
     let imported = h.run(Request::Import(files.wav(48_000, 65_536)));
     (applied, _) = h.applied(applied);
     let track = imported.state.project.tracks()[0].id();
-    let mut eq = hex_engine::eq::EqState {
+    let mut eq = hex_devices::eq::EqState {
         output_gain: 2.0,
         ..Default::default()
     };
@@ -1227,7 +1227,7 @@ fn parked_device_edit_cancels_if_document_changes_before_admission() {
     let imported = h.run(Request::Import(files.wav(48_000, 65_536)));
     (applied, _) = h.applied(applied);
     let track = imported.state.project.tracks()[0].id();
-    let mut eq = hex_engine::eq::EqState {
+    let mut eq = hex_devices::eq::EqState {
         output_gain: 2.0,
         ..Default::default()
     };

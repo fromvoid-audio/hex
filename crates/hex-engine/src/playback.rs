@@ -1,8 +1,6 @@
 //! Audio-owned playback of an immutable prepared project revision.
 //! Construction and destruction belong outside the callback.
-use crate::{
-    Frame, Invalid, MediaPages, PreparedRevision, Project, RendererRuntime, SessionPlayback,
-};
+use crate::{Frame, Invalid, MediaPages, PreparedRevision, Project, SessionPlayback};
 use std::sync::Arc;
 
 mod candidate_storage;
@@ -41,16 +39,13 @@ pub use types::{
 
 /// Exclusive playback engine owner for [`Playback`].
 ///
-/// Prepared revisions run on [`Self::Session`] (`SessionPlayback`).
-/// [`Self::LegacyLinear`] isolates the legacy/offline Arrangement-only
-/// [`RendererRuntime`] compatibility fallback so dual-active runtime states
-/// are unrepresentable at compile time.
+/// All active playback runs on [`Self::Session`] (`SessionPlayback`).
+/// [`Self::Unavailable`] retains the explicit [`crate::SessionPlaybackError`]
+/// when a revision cannot construct a [`SessionPlayback`] runtime so dual-active
+/// or silent fallback runtime states are unrepresentable at compile time.
 enum PlaybackRuntime {
     Session(Box<SessionPlayback>),
-    LegacyLinear {
-        runtime: Option<Box<RendererRuntime>>,
-        session_unavailable: Option<crate::SessionPlaybackError>,
-    },
+    Unavailable(crate::SessionPlaybackError),
 }
 
 impl PlaybackRuntime {
@@ -58,7 +53,7 @@ impl PlaybackRuntime {
     fn session(&self) -> Option<&SessionPlayback> {
         match self {
             Self::Session(runtime) => Some(runtime),
-            Self::LegacyLinear { .. } => None,
+            Self::Unavailable(_) => None,
         }
     }
 
@@ -66,40 +61,14 @@ impl PlaybackRuntime {
     fn session_mut(&mut self) -> Option<&mut SessionPlayback> {
         match self {
             Self::Session(runtime) => Some(runtime),
-            Self::LegacyLinear { .. } => None,
-        }
-    }
-
-    #[inline]
-    fn legacy_linear(&self) -> Option<&RendererRuntime> {
-        match self {
-            Self::Session(_) => None,
-            Self::LegacyLinear { runtime, .. } => runtime.as_deref(),
-        }
-    }
-
-    #[inline]
-    fn legacy_linear_mut(&mut self) -> Option<&mut RendererRuntime> {
-        match self {
-            Self::Session(_) => None,
-            Self::LegacyLinear { runtime, .. } => runtime.as_deref_mut(),
-        }
-    }
-
-    #[inline]
-    fn session_unavailable(&self) -> Option<crate::SessionPlaybackError> {
-        match self {
-            Self::Session(_) => None,
-            Self::LegacyLinear {
-                session_unavailable,
-                ..
-            } => *session_unavailable,
+            Self::Unavailable(_) => None,
         }
     }
 }
 
-/// Playback graph, with the isolated legacy finite renderer kept only as the
-/// offline/compatibility fallback inside [`PlaybackRuntime::LegacyLinear`].
+/// Playback graph executing exclusively through [`PlaybackRuntime::Session`],
+/// with explicit refusal via [`PlaybackRuntime::Unavailable`] when runtime
+/// admission fails.
 pub struct Playback {
     metronome: Option<Box<Metronome>>,
     tuning_audition: Option<Box<crate::tuning_audition::Runtime>>,

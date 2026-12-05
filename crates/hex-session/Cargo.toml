@@ -18,6 +18,8 @@ recovery-checkpoint-test-support = []
 
 [dependencies]
 hex-storage = { path = "../hex-storage" }
+hex-devices = { path = "../hex-devices" }
+hex-live-input = { path = "../hex-live-input" }
 hex-engine = { path = "../hex-engine" }
 hex-media = { path = "../hex-media" }
 hex-project = { path = "../hex-project" }

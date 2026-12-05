@@ -200,7 +200,7 @@ fn analytic_instrument_power_off_fades_an_already_releasing_note_without_allocat
             velocity: 100,
         }))
         .unwrap();
-    let table = Arc::new(hex_engine::SineTable::new());
+    let table = Arc::new(hex_devices::SineTable::new());
     let prepare = |editor: &Editor| {
         let source = hex_engine::PreparedRevision::prepare(
             editor.project(),

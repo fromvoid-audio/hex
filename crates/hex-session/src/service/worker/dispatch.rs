@@ -1121,10 +1121,8 @@ mod tests {
             request_id: 11,
             track: track_id,
             input: Arc::new(
-                hex_engine::computer_keyboard::ComputerKeyboardInput::with_native_sampler_activation(
-                    1, 1,
-                )
-                .unwrap(),
+                hex_live_input::ComputerKeyboardInput::with_native_sampler_activation(1, 1)
+                    .unwrap(),
             ),
         };
         refuse_request(

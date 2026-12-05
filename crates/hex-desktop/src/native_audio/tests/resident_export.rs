@@ -189,7 +189,7 @@ fn loaded_resident_export_case(frame_limit: u64) {
         action: hex_project::DeviceComparisonAction::Switch,
     });
     assert!(state.state.comparison_audio.is_some());
-    let input = Arc::new(hex_engine::computer_keyboard::ComputerKeyboardInput::default());
+    let input = Arc::new(hex_live_input::ComputerKeyboardInput::default());
     input.set_key(0, Some((60, 127, 1))).unwrap();
     h.run(Request::PrepareComputerKeyboard {
         project_generation: 0,

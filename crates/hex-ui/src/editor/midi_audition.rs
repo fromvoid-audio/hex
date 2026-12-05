@@ -3,7 +3,7 @@
 //! prepared on the clip's instrument track so clicks, drags, creations and nudges trigger
 //! synchronously on control without per-note worker roundtrips.
 use super::EditorView;
-use hex_engine::computer_keyboard::{ComputerKeyboardInput, MAX_NOTE_AUDITION_NOTES};
+use hex_live_input::{ComputerKeyboardInput, MAX_NOTE_AUDITION_NOTES};
 use hex_project::{ClipId, TrackId};
 use hex_session::service::Request;
 use std::sync::Arc;
@@ -667,7 +667,7 @@ impl EditorView {
         } else {
             Ok(ComputerKeyboardInput::default())
         };
-        let input = match fresh.and_then(ComputerKeyboardInput::with_live_audition) {
+        let input = match fresh.and_then(|input| input.with_live_audition().map_err(Into::into)) {
             Ok(input) => Arc::new(input),
             Err(error) => {
                 self.error = Some(error.to_string().into());

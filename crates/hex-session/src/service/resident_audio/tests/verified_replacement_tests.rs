@@ -93,7 +93,7 @@ fn verified_repitch_semantic_revision_keeps_raw_session_source() {
     let revision = media
         .prepare(
             editor.project(),
-            Arc::new(hex_engine::SineTable::new()),
+            Arc::new(hex_devices::SineTable::new()),
             None,
         )
         .unwrap();
@@ -126,7 +126,7 @@ fn verified_repitch_semantic_revision_keeps_raw_session_source() {
     let ordinary = media
         .prepare_with_device_resources_and_catalog(
             editor.project(),
-            Arc::new(hex_engine::SineTable::new()),
+            Arc::new(hex_devices::SineTable::new()),
             None,
             &hex_engine::audio_transform::AudioTransformPreparation::default(),
             &resources,
@@ -156,7 +156,7 @@ fn verified_repitch_semantic_revision_keeps_raw_session_source() {
         media
             .prepare_with_device_resources_and_catalog(
                 editor.project(),
-                Arc::new(hex_engine::SineTable::new()),
+                Arc::new(hex_devices::SineTable::new()),
                 None,
                 &hex_engine::audio_transform::AudioTransformPreparation::default(),
                 &resources,
@@ -215,7 +215,7 @@ fn verified_repitch_semantic_revision_keeps_raw_session_source() {
         media
             .prepare_with_device_resources_and_catalog(
                 editor.project(),
-                Arc::new(hex_engine::SineTable::new()),
+                Arc::new(hex_devices::SineTable::new()),
                 None,
                 &hex_engine::audio_transform::AudioTransformPreparation::default(),
                 &resources,
@@ -230,7 +230,7 @@ fn verified_repitch_semantic_revision_keeps_raw_session_source() {
     let hosted = hex_engine::AudioCandidateEffects::with_host_definitions(&[], |effects| {
         media.prepare_with_device_resources_and_catalog(
             editor.project(),
-            Arc::new(hex_engine::SineTable::new()),
+            Arc::new(hex_devices::SineTable::new()),
             None,
             &hex_engine::audio_transform::AudioTransformPreparation::default(),
             &resources,
@@ -256,7 +256,7 @@ fn verified_repitch_semantic_revision_keeps_raw_session_source() {
         media
             .prepare(
                 editor.project(),
-                Arc::new(hex_engine::SineTable::new()),
+                Arc::new(hex_devices::SineTable::new()),
                 None
             )
             .is_err()
@@ -546,7 +546,7 @@ fn ordinary_file_pitch_prepares_only_with_exact_host_metadata() {
     let prepare = |catalog, effects| {
         media.prepare_with_device_resources_and_catalog(
             editor.project(),
-            Arc::new(hex_engine::SineTable::new()),
+            Arc::new(hex_devices::SineTable::new()),
             None,
             &transforms,
             &resources,
@@ -566,7 +566,7 @@ fn ordinary_file_pitch_prepares_only_with_exact_host_metadata() {
     let hosted = hex_engine::AudioCandidateEffects::with_host_definitions(&[], |effects| {
         media.prepare_with_device_resources_and_catalog(
             editor.project(),
-            Arc::new(hex_engine::SineTable::new()),
+            Arc::new(hex_devices::SineTable::new()),
             None,
             &transforms,
             &resources,

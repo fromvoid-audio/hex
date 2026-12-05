@@ -432,7 +432,7 @@ pub(super) fn publish_inputs(
     policy: ResidentPublicationPolicy,
     selected: resident_audio::RuntimeInputs,
     required: Option<resident_audio::RequiredInput>,
-) -> Result<Option<hex_engine::computer_keyboard::ComputerKeyboardTuningHint>, SessionError> {
+) -> Result<Option<hex_engine::live_keyboard_runtime::ComputerKeyboardTuningHint>, SessionError> {
     let PreviewTarget {
         current,
         preview,

@@ -100,7 +100,7 @@ pub(crate) fn prepare_transition_with_waveforms(
     candidate: &Project,
     previous: Option<&hex_engine::PreparedRevision>,
     media: &MediaBank,
-    table: Arc<hex_engine::SineTable>,
+    table: Arc<hex_devices::SineTable>,
     transforms: &hex_engine::audio_transform::AudioTransformPreparation,
     retained: &std::cell::RefCell<BTreeMap<hex_project::ClipId, service::AudioClipWaveform>>,
 ) -> Result<hex_engine::PreparedRevision, hex_engine::Invalid> {
@@ -127,7 +127,7 @@ pub(crate) fn prepare_transition_with_waveforms(
 pub(crate) fn prepare_with_waveforms(
     project: &Project,
     media: &MediaBank,
-    table: Arc<hex_engine::SineTable>,
+    table: Arc<hex_devices::SineTable>,
     previous: Option<&hex_engine::PreparedSessionInventory>,
     transforms: &hex_engine::audio_transform::AudioTransformPreparation,
     retained: &std::cell::RefCell<BTreeMap<hex_project::ClipId, service::AudioClipWaveform>>,
@@ -138,7 +138,7 @@ pub(crate) fn prepare_with_waveforms(
 fn prepare_with_waveforms_inner(
     project: &Project,
     media: &MediaBank,
-    table: Arc<hex_engine::SineTable>,
+    table: Arc<hex_devices::SineTable>,
     previous: Option<&hex_engine::PreparedSessionInventory>,
     transforms: &hex_engine::audio_transform::AudioTransformPreparation,
     retained: &std::cell::RefCell<BTreeMap<hex_project::ClipId, service::AudioClipWaveform>>,

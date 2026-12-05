@@ -100,12 +100,15 @@ fn saturator_gesture_keeps_quiet_output_and_the_existing_delay_decay() {
             )
             .unwrap();
             for (id, value) in [
-                (hex_engine::delay::LEFT_SYNC, ParameterValue::Bool(false)),
-                (hex_engine::delay::FILTER, ParameterValue::Bool(false)),
-                (hex_engine::delay::HIGH_QUALITY, ParameterValue::Bool(false)),
-                (hex_engine::delay::TIME, ParameterValue::Float(10.0)),
-                (hex_engine::delay::FEEDBACK, ParameterValue::Float(0.8)),
-                (hex_engine::delay::DRY_WET, ParameterValue::Float(1.0)),
+                (hex_devices::delay::LEFT_SYNC, ParameterValue::Bool(false)),
+                (hex_devices::delay::FILTER, ParameterValue::Bool(false)),
+                (
+                    hex_devices::delay::HIGH_QUALITY,
+                    ParameterValue::Bool(false),
+                ),
+                (hex_devices::delay::TIME, ParameterValue::Float(10.0)),
+                (hex_devices::delay::FEEDBACK, ParameterValue::Float(0.8)),
+                (hex_devices::delay::DRY_WET, ParameterValue::Float(1.0)),
             ] {
                 delay = hex_engine::patch_native_device_parameter(&delay, id, value).unwrap();
             }
@@ -128,7 +131,7 @@ fn saturator_gesture_keeps_quiet_output_and_the_existing_delay_decay() {
                     asset,
                     hex_engine::Audio::new(48_000, samples.clone()).unwrap(),
                 )]),
-                Arc::new(hex_engine::SineTable::new()),
+                Arc::new(hex_devices::SineTable::new()),
                 None,
             )
             .unwrap(),

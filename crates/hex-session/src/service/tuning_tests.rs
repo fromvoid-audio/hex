@@ -130,7 +130,7 @@ fn discrete_tuning_edit_undo_redo_preserves_held_keyboard_lease_and_actual_phase
         .unwrap();
     let added = next(&service);
     let track = added.state.project.tracks()[0].id();
-    let input = Arc::new(hex_engine::computer_keyboard::ComputerKeyboardInput::default());
+    let input = Arc::new(hex_live_input::ComputerKeyboardInput::default());
     input.set_key(0, Some((60, 100, 1))).unwrap();
     service
         .submit(Request::PrepareComputerKeyboard {
@@ -218,7 +218,7 @@ fn control_preparation_refusal_preserves_canonical_history_and_keyboard_lease() 
         .unwrap();
     let added = next(&service);
     let track = added.state.project.tracks()[0].id();
-    let input = Arc::new(hex_engine::computer_keyboard::ComputerKeyboardInput::default());
+    let input = Arc::new(hex_live_input::ComputerKeyboardInput::default());
     service
         .submit(Request::PrepareComputerKeyboard {
             project_generation: 0,
@@ -266,7 +266,7 @@ fn grouped_previews_skip_cancel_and_commit_retarget_the_actual_keyboard_without_
     let initial = next(&service);
     let track = initial.state.project.tracks()[0].id();
     let revision = initial.state.revision;
-    let input = Arc::new(hex_engine::computer_keyboard::ComputerKeyboardInput::default());
+    let input = Arc::new(hex_live_input::ComputerKeyboardInput::default());
     input.set_key(0, Some((60, 100, 1))).unwrap();
     service
         .submit(Request::PrepareComputerKeyboard {

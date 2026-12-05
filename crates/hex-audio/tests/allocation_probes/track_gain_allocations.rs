@@ -1,8 +1,9 @@
 //! Real callback handoff for static track-volume candidates; no UI or device I/O.
 use allocation_counter::measure;
 use hex_audio::prepared::{self, PublicationPolicy};
+use hex_devices::SineTable;
 use hex_engine::{
-    PreparedRevision, SineTable,
+    PreparedRevision,
     playback::{Playback, PlaybackCommand},
 };
 use hex_project::{BeatTime, Command, Created, Editor, Project};

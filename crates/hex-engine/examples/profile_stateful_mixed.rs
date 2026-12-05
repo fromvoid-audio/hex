@@ -8,9 +8,10 @@
 #[path = "support/operator_feedback_fixture.rs"]
 mod operator_fixture;
 
+use hex_devices::SineTable;
 use hex_devices::operator_state::OPERATOR_METADATA;
 use hex_devices::{compressor, gate, saturator, utility};
-use hex_engine::{Audio, PreparedRevision, SessionPlayback, SessionPlaybackCommand, SineTable};
+use hex_engine::{Audio, PreparedRevision, SessionPlayback, SessionPlaybackCommand};
 use hex_lattice_contract::{NativeDeviceMetadata, ParameterId, ParameterValue};
 use hex_project::{
     AssetSnapshot, BeatTime, ClipFade, ClipGain, ClipSnapshot, DeviceSnapshot, IDENTITY_CONVERSION,

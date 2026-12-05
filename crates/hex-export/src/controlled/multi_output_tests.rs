@@ -1,10 +1,11 @@
 use super::*;
 use crate::latency_fixture;
+use hex_devices::SineTable;
 use hex_engine::multi_output_routing::MultiOutputRouteTable;
 use hex_engine::playback::Playback;
 use hex_engine::{
     Audio, MediaPages, OutputCapture, OutputCaptureId, PlaybackCommand, PreparedRevision,
-    SessionPlayback, SineTable,
+    SessionPlayback,
 };
 use hex_lattice::{
     DevicePreparationContext, NativeDeviceDefinition, NativeDeviceRegistry,

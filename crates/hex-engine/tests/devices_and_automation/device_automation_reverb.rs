@@ -1,7 +1,8 @@
 //! Reverb's shared lane controls the audible blend while its wet tank retains history.
+use hex_devices::SineTable;
 use hex_devices::reverb::{REVERB_DEFINITION, REVERB_TYPE_ID, parameter as p};
 use hex_engine::{
-    Audio, PreparedRevision, Renderer, SessionPlayback, SessionPlaybackCommand, SineTable, compile,
+    Audio, PreparedRevision, Renderer, SessionPlayback, SessionPlaybackCommand, compile,
 };
 use hex_lattice_contract::{NativeDeviceMetadata, ParameterValue};
 use hex_project::{

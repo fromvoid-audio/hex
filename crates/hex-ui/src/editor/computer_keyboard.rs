@@ -324,7 +324,7 @@ impl super::EditorView {
                 }
             }
         } else {
-            hex_engine::computer_keyboard::ComputerKeyboardInput::default()
+            hex_live_input::ComputerKeyboardInput::default()
         };
         let input = if self.controller_wants_live_notes() {
             match input.with_live_notes() {
@@ -617,7 +617,7 @@ mod tests {
             view.recording.computer_keyboard.enabled = true;
             view.recording.computer_keyboard.target = Some((7, 1, track));
             view.recording.computer_keyboard.request_id = 51;
-            let input = Arc::new(hex_engine::computer_keyboard::ComputerKeyboardInput::default());
+            let input = Arc::new(hex_live_input::ComputerKeyboardInput::default());
             view.recording.computer_keyboard.input = Some(Arc::clone(&input));
             assert!(view.recording.computer_keyboard.key_down("a", false));
             view.publish_computer_keyboard();
@@ -660,8 +660,7 @@ mod tests {
                     .all(Option::is_none)
             );
 
-            let terminal =
-                Arc::new(hex_engine::computer_keyboard::ComputerKeyboardInput::default());
+            let terminal = Arc::new(hex_live_input::ComputerKeyboardInput::default());
             view.recording.computer_keyboard.input = Some(Arc::clone(&terminal));
             view.recording.computer_keyboard.target = Some((7, 2, track));
             view.recording.computer_keyboard.suspended = false;
@@ -691,7 +690,7 @@ mod tests {
                 view.state = Some(state(project, 3));
                 view.recording.computer_keyboard.suspended = false;
                 view.recording.computer_keyboard.target = Some((7, 2, track));
-                let old = Arc::new(hex_engine::computer_keyboard::ComputerKeyboardInput::default());
+                let old = Arc::new(hex_live_input::ComputerKeyboardInput::default());
                 view.recording.computer_keyboard.input = Some(Arc::clone(&old));
                 assert!(view.recording.computer_keyboard.key_down("a", false));
                 view.publish_computer_keyboard();

@@ -1202,9 +1202,8 @@ mod tests {
             view.recording.computer_keyboard.request_id = 42;
             view.recording.computer_keyboard.target =
                 Some((view.project_generation, state.revision, midi_track));
-            view.recording.computer_keyboard.input = Some(Arc::new(
-                hex_engine::computer_keyboard::ComputerKeyboardInput::default(),
-            ));
+            view.recording.computer_keyboard.input =
+                Some(Arc::new(hex_live_input::ComputerKeyboardInput::default()));
             assert!(view.normal_record_active());
             assert!(view.midi_editor.recorder.blocks_edits());
 

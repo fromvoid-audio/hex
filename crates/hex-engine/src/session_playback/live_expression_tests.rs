@@ -276,7 +276,7 @@ fn keyboard_monitor_receives_current_snapshot_without_starting_transport() {
     playback
         .prepare_live_expression(f.editor.project(), Arc::clone(&input))
         .unwrap();
-    let keys = Arc::new(crate::computer_keyboard::ComputerKeyboardInput::default());
+    let keys = Arc::new(crate::live_keyboard_runtime::ComputerKeyboardInput::default());
     playback
         .prepare_computer_keyboard(f.editor.project(), f.track, Arc::clone(&keys))
         .unwrap();

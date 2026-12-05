@@ -1,9 +1,9 @@
 //! Source-stop residual processing probe; construction and reclaim are control-side.
 use allocation_counter::measure;
 use hex_audio::prepared;
+use hex_devices::SineTable;
 use hex_engine::{
     Audio, LaunchQuantization, PreparedRevision, SessionPlayback, SessionPlaybackCommand,
-    SineTable,
     playback::{Playback, PlaybackCommand},
 };
 use hex_lattice_contract::{DeviceTypeId, ParameterId, ParameterValue};

@@ -3,8 +3,9 @@ use hex_audio::{
     gain_recording::{Receipt, Target},
     prepared,
 };
+use hex_devices::SineTable;
 use hex_engine::{
-    Audio, PlaybackCommand, PreparedRevision, SessionPlayback, SessionPlaybackCommand, SineTable,
+    Audio, PlaybackCommand, PreparedRevision, SessionPlayback, SessionPlaybackCommand,
     playback::Playback,
 };
 use hex_project::{

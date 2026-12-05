@@ -18,7 +18,7 @@ fn paused_fixture() -> (Arc<hex_engine::PreparedRevision>, hex_project::TrackId)
     let revision = hex_engine::PreparedRevision::prepare(
         editor.project(),
         &BTreeMap::new(),
-        Arc::new(hex_engine::SineTable::new()),
+        Arc::new(hex_devices::SineTable::new()),
         None,
     )
     .unwrap();
@@ -115,8 +115,8 @@ fn check_paused_source_allocation(
     source_effect: Option<hex_lattice_contract::NativeDeviceState>,
 ) {
     use hex_engine::NativeDeviceClass;
-    use hex_engine::computer_keyboard::ComputerKeyboardInput;
     use hex_lattice_contract::DeviceTypeId;
+    use hex_live_input::ComputerKeyboardInput;
     use hex_project::BeatTime;
 
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
@@ -194,7 +194,7 @@ fn check_paused_source_allocation(
         hex_engine::PreparedRevision::prepare(
             editor.project(),
             &BTreeMap::new(),
-            Arc::new(hex_engine::SineTable::new()),
+            Arc::new(hex_devices::SineTable::new()),
             None,
         )
         .unwrap(),
@@ -310,7 +310,7 @@ fn check_accounted_paused_monitor(edit: bool) {
         hex_engine::PreparedRevision::prepare_with_device_resources(
             project,
             &BTreeMap::new(),
-            Arc::new(hex_engine::SineTable::new()),
+            Arc::new(hex_devices::SineTable::new()),
             None,
             &hex_engine::audio_transform::AudioTransformPreparation::default(),
             &resources,
@@ -658,7 +658,7 @@ fn monitor_renders_during_bound_recording_and_returns_owner_on_stop() {
         hex_engine::PreparedRevision::prepare(
             editor.project(),
             &BTreeMap::new(),
-            Arc::new(hex_engine::SineTable::new()),
+            Arc::new(hex_devices::SineTable::new()),
             None,
         )
         .unwrap(),
@@ -789,7 +789,7 @@ fn pcm_capture_refuses_monitor_without_interrupting_the_take() {
         hex_engine::PreparedRevision::prepare(
             editor.project(),
             &BTreeMap::new(),
-            Arc::new(hex_engine::SineTable::new()),
+            Arc::new(hex_devices::SineTable::new()),
             None,
         )
         .unwrap(),
@@ -858,7 +858,7 @@ fn priming_and_refusal_preserve_existing_audible_playback() {
         hex_engine::PreparedRevision::prepare(
             editor.project(),
             &BTreeMap::from([(asset, audio)]),
-            Arc::new(hex_engine::SineTable::new()),
+            Arc::new(hex_devices::SineTable::new()),
             None,
         )
         .unwrap(),

@@ -564,7 +564,7 @@ mod tests {
                 effects.prepare_registered_revision(
                     editor.project(),
                     &BTreeMap::new(),
-                    Arc::new(hex_engine::SineTable::new()),
+                    Arc::new(hex_devices::SineTable::new()),
                     None,
                     &Default::default(),
                     &resources,

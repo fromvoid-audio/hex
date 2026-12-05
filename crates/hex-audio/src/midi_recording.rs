@@ -517,7 +517,8 @@ impl Callback {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hex_engine::{computer_keyboard::ComputerKeyboardInput, midi_capture::MidiCaptureSource};
+    use hex_engine::midi_capture::MidiCaptureSource;
+    use hex_live_input::ComputerKeyboardInput;
     fn target() -> Target {
         use hex_project::{Command, Created, Editor, Project};
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();

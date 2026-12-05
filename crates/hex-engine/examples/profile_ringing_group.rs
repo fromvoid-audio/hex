@@ -4,9 +4,10 @@
 #[path = "support/session_fixture.rs"]
 mod session_fixture;
 
+use hex_devices::SineTable;
 use hex_engine::{
     DeviceTypeId, LaunchQuantization, PreparedRevision, SessionPlayback, SessionPlaybackCommand,
-    SineTable, default_native_device_state,
+    default_native_device_state,
 };
 use hex_project::{Command, Created, Editor, TrackId, TrackSelectionIds};
 use std::{collections::BTreeMap, error::Error, hint::black_box, sync::Arc, time::Instant};

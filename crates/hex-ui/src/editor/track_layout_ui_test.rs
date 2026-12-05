@@ -1396,7 +1396,7 @@ fn playback_meter_ticks_update_bars_with_zero_track_header_rebuilds(cx: &mut Tes
         hex_engine::PreparedRevision::prepare(
             &project,
             &BTreeMap::new(),
-            Arc::new(hex_engine::SineTable::new()),
+            Arc::new(hex_devices::SineTable::new()),
             None,
         )
         .unwrap(),

@@ -23,7 +23,7 @@ fn fixture() -> (Arc<PreparedRevision>, [Stem; 2]) {
         PreparedRevision::prepare(
             editor.project(),
             &std::collections::BTreeMap::new(),
-            Arc::new(hex_engine::SineTable::new()),
+            Arc::new(hex_devices::SineTable::new()),
             None,
         )
         .unwrap(),
@@ -268,7 +268,7 @@ fn file_size_limit_cleans_all_staged_stems_without_publishing_a_batch() {
             PreparedRevision::prepare(
                 editor.project(),
                 &std::collections::BTreeMap::new(),
-                Arc::new(hex_engine::SineTable::new()),
+                Arc::new(hex_devices::SineTable::new()),
                 None,
             )
             .unwrap(),
@@ -547,7 +547,7 @@ fn multi_stem_export_above_fd_cap_succeeds_for_wav_and_flac() {
         PreparedRevision::prepare(
             editor.project(),
             &std::collections::BTreeMap::new(),
-            Arc::new(hex_engine::SineTable::new()),
+            Arc::new(hex_devices::SineTable::new()),
             None,
         )
         .unwrap(),

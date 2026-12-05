@@ -356,7 +356,7 @@ fn midi_recording_reprepare_preserves_configured_hardware_when_replacing_cancell
     for computer_enabled in [false, true] {
         editor.update(&mut visual, |view, cx| {
             let old = Arc::new(
-                hex_engine::computer_keyboard::ComputerKeyboardInput::default()
+                hex_live_input::ComputerKeyboardInput::default()
                     .with_live_notes()
                     .unwrap(),
             );
@@ -484,7 +484,7 @@ fn mpe_settings_to_worker_activation_persists_valid_zone_rejects_invalid_and_ret
     // Verify unsupported Sine target refuses MPE visibly before switching track to FM4.
     editor.update(&mut visual, |view, cx| {
         let live_root = Arc::new(
-            hex_engine::computer_keyboard::ComputerKeyboardInput::default()
+            hex_live_input::ComputerKeyboardInput::default()
                 .with_live_notes()
                 .unwrap(),
         );
@@ -618,7 +618,7 @@ fn mpe_settings_to_worker_activation_persists_valid_zone_rejects_invalid_and_ret
     // cancelling its sink cleanly rather than leaving a dangling activation.
     let (worker_held, worker_activation) = editor.update(&mut visual, |view, cx| {
         let live_root = Arc::new(
-            hex_engine::computer_keyboard::ComputerKeyboardInput::default()
+            hex_live_input::ComputerKeyboardInput::default()
                 .with_live_notes()
                 .unwrap(),
         );
@@ -1083,7 +1083,7 @@ fn window_deactivation_and_audio_root_retirement_preserve_midi_all_ports(
         view.recording.controller_input.all_ports = true;
         view.recording.computer_keyboard.enabled = true;
         let root = Arc::new(
-            hex_engine::computer_keyboard::ComputerKeyboardInput::default()
+            hex_live_input::ComputerKeyboardInput::default()
                 .with_live_notes()
                 .unwrap(),
         );
@@ -1145,7 +1145,7 @@ fn window_deactivation_and_audio_root_retirement_preserve_midi_all_ports(
     // faults honestly and asks the user to reconnect.
     editor.update(&mut visual, |view, cx| {
         let root2 = Arc::new(
-            hex_engine::computer_keyboard::ComputerKeyboardInput::default()
+            hex_live_input::ComputerKeyboardInput::default()
                 .with_live_notes()
                 .unwrap(),
         );

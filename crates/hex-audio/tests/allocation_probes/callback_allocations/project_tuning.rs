@@ -40,7 +40,7 @@ fn builtin_fm4_and_operator_custom_tuning_handoff_and_release_allocate_nothing()
                 hex_project::DeviceCommand::ReplaceDeviceState { device, state },
             ))
             .unwrap();
-        let input = Arc::new(hex_engine::computer_keyboard::ComputerKeyboardInput::default());
+        let input = Arc::new(hex_live_input::ComputerKeyboardInput::default());
         input.set_key(0, Some((60, 100, 1))).unwrap();
         let (mut control, mut callback) = prepared::channel(RATE).unwrap();
         let mut previous = None::<(Project, Arc<PreparedRevision>)>;
@@ -143,7 +143,7 @@ fn held_keyboard_tuning_publication_and_retirement_allocate_nothing() {
         )
         .unwrap(),
     );
-    let input = Arc::new(hex_engine::computer_keyboard::ComputerKeyboardInput::default());
+    let input = Arc::new(hex_live_input::ComputerKeyboardInput::default());
     input.set_key(0, Some((60, 100, 1))).unwrap();
     let mut playback = Playback::from_prepared(Arc::clone(&first));
     playback

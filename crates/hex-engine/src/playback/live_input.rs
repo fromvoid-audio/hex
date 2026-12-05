@@ -47,7 +47,7 @@ impl Playback {
         &mut self,
         project: &hex_project::Project,
         track: hex_project::TrackId,
-        input: Arc<crate::computer_keyboard::ComputerKeyboardInput>,
+        input: Arc<crate::live_keyboard_runtime::ComputerKeyboardInput>,
     ) -> Result<(), Invalid> {
         self.prepare_computer_keyboard_impl(project, track, input, None)
     }
@@ -99,8 +99,8 @@ impl Playback {
         &mut self,
         project: &hex_project::Project,
         track: hex_project::TrackId,
-        input: Arc<crate::computer_keyboard::ComputerKeyboardInput>,
-        hint: &crate::computer_keyboard::ComputerKeyboardTuningHint,
+        input: Arc<crate::live_keyboard_runtime::ComputerKeyboardInput>,
+        hint: &crate::live_keyboard_runtime::ComputerKeyboardTuningHint,
     ) -> Result<(), Invalid> {
         self.prepare_computer_keyboard_impl(project, track, input, Some(hint))
     }
@@ -110,14 +110,14 @@ impl Playback {
         &mut self,
         project: &hex_project::Project,
         track: hex_project::TrackId,
-        input: Arc<crate::computer_keyboard::ComputerKeyboardInput>,
-        hint: &crate::computer_keyboard::ComputerKeyboardTuningHint,
+        input: Arc<crate::live_keyboard_runtime::ComputerKeyboardInput>,
+        hint: &crate::live_keyboard_runtime::ComputerKeyboardTuningHint,
     ) -> Result<(), Invalid> {
         self.prepare_computer_keyboard_for_tuning(project, track, input, hint)
     }
     pub fn computer_keyboard_tuning_hint(
         &self,
-    ) -> Option<crate::computer_keyboard::ComputerKeyboardTuningHint> {
+    ) -> Option<crate::live_keyboard_runtime::ComputerKeyboardTuningHint> {
         self.runtime
             .session()?
             .live_input
@@ -129,8 +129,8 @@ impl Playback {
         &mut self,
         project: &hex_project::Project,
         track: hex_project::TrackId,
-        input: Arc<crate::computer_keyboard::ComputerKeyboardInput>,
-        hint: Option<&crate::computer_keyboard::ComputerKeyboardTuningHint>,
+        input: Arc<crate::live_keyboard_runtime::ComputerKeyboardInput>,
+        hint: Option<&crate::live_keyboard_runtime::ComputerKeyboardTuningHint>,
     ) -> Result<(), Invalid> {
         let owner = project
             .tracks()
@@ -217,7 +217,7 @@ impl Playback {
             let context = contexts
                 .index_for_device(canonical.id())
                 .and_then(|index| contexts.clone_owner(index));
-            crate::computer_keyboard::ComputerKeyboardRuntime::prepare_source_input(
+            crate::live_keyboard_runtime::ComputerKeyboardRuntime::prepare_source_input(
                 project, track, input, source, context, capacity,
             )?
         } else if let Some(resources) = resources {
@@ -230,7 +230,7 @@ impl Playback {
                 .and_then(|revision| revision.session().mutable_instrument_factory(track))
                 .ok_or(Invalid("resource keyboard mutable factory is unavailable"))?;
             let mut keyboard =
-                crate::computer_keyboard::ComputerKeyboardRuntime::prepare_resource_mutable(
+                crate::live_keyboard_runtime::ComputerKeyboardRuntime::prepare_resource_mutable(
                     track,
                     input,
                     project.sample_rate(),
@@ -243,11 +243,11 @@ impl Playback {
             );
             keyboard
         } else if let Some(hint) = hint {
-            crate::computer_keyboard::ComputerKeyboardRuntime::prepare_for_tuning(
+            crate::live_keyboard_runtime::ComputerKeyboardRuntime::prepare_for_tuning(
                 project, track, input, family, hint,
             )?
         } else {
-            crate::computer_keyboard::ComputerKeyboardRuntime::prepare(project, track, input)?
+            crate::live_keyboard_runtime::ComputerKeyboardRuntime::prepare(project, track, input)?
         });
         candidate.set_tuning_family(family);
         if candidate.is_source_input()
@@ -285,7 +285,7 @@ impl Playback {
         &mut self,
         project: &hex_project::Project,
         track: hex_project::TrackId,
-        input: Arc<crate::computer_keyboard::ComputerKeyboardInput>,
+        input: Arc<crate::live_keyboard_runtime::ComputerKeyboardInput>,
     ) -> Result<(), Invalid> {
         self.prepare_computer_keyboard(project, track, input)?;
         if let Some(keyboard) = self

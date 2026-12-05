@@ -44,6 +44,16 @@ fn linear_playback() -> Playback {
     Playback::new(crate::compile::project(&project, &media).unwrap())
 }
 
+fn unavailable_playback() -> Playback {
+    let (project, media) = dc_project();
+    let revision =
+        PreparedRevision::prepare(&project, &media, Arc::new(SineTable::new()), None).unwrap();
+    Playback::from_prepared_with_session_unavailable(
+        Arc::new(revision),
+        crate::SessionPlaybackError::InvalidCommand,
+    )
+}
+
 fn declicked(playback: &mut Playback, command: PlaybackCommand) {
     playback
         .try_apply_declicked_action(PlaybackAction::Transport(command))
@@ -186,7 +196,8 @@ fn priority_stop_supersedes_a_device_insert_even_after_the_cut() {
         declicked(&mut playback, PlaybackCommand::Play);
         assert!(playback.begin_device_insert_cut());
         render(&mut playback, 512, elapsed, &mut output);
-        playback.apply_priority_stop(&crate::computer_keyboard::KeyboardActivationClock::default());
+        playback
+            .apply_priority_stop(&crate::live_keyboard_runtime::KeyboardActivationClock::default());
         playback.release_device_insert_cut();
         assert!(!playback.playing());
         assert!(!playback.device_insert_held());
@@ -461,13 +472,15 @@ fn session_seek_and_play_from_stopped_are_immediate_and_invalid_play_from_refuse
     assert!(playback.playing());
     assert_eq!(playback.position(), 900);
     assert_eq!(playback.pending_transport_fade(), None);
-    let mut linear = linear_playback();
-    declicked(&mut linear, PlaybackCommand::Play);
+    let mut unavailable = unavailable_playback();
+    unavailable.apply(PlaybackCommand::Play);
     assert_eq!(
-        linear.try_apply_declicked_action(seek),
-        Err(PlaybackActionError::SessionNotPrepared)
+        unavailable.try_apply_declicked_action(seek),
+        Err(PlaybackActionError::SessionUnavailable(
+            crate::SessionPlaybackError::InvalidCommand
+        ))
     );
-    assert_eq!(linear.pending_transport_fade(), None);
+    assert_eq!(unavailable.pending_transport_fade(), None);
 }
 
 #[test]
@@ -484,17 +497,19 @@ fn immediate_actions_and_stopped_transports_are_not_deferred() {
     assert_eq!(playback.pending_transport_fade(), None);
     assert_eq!(playback.position(), 0);
 
-    // A Session Pause without a Session runtime is refused when requested.
-    let mut linear = linear_playback();
-    declicked(&mut linear, PlaybackCommand::Play);
+    // A Session Pause on an unavailable runtime is refused when requested.
+    let mut unavailable = unavailable_playback();
+    unavailable.apply(PlaybackCommand::Play);
     assert_eq!(
-        linear.try_apply_declicked_action(PlaybackAction::Session(
+        unavailable.try_apply_declicked_action(PlaybackAction::Session(
             crate::SessionPlaybackCommand::Pause
         )),
-        Err(PlaybackActionError::SessionNotPrepared)
+        Err(PlaybackActionError::SessionUnavailable(
+            crate::SessionPlaybackError::InvalidCommand
+        ))
     );
-    assert!(linear.playing());
-    assert_eq!(linear.pending_transport_fade(), None);
+    assert!(unavailable.playing());
+    assert_eq!(unavailable.pending_transport_fade(), None);
 }
 
 #[test]

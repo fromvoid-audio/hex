@@ -483,7 +483,7 @@ mod tests {
 
     #[test]
     fn live_keyboard_instrument_removal_fades_and_clears_held_notes_without_tails() {
-        use crate::computer_keyboard::ComputerKeyboardInput;
+        use crate::live_keyboard_runtime::ComputerKeyboardInput;
         use hex_devices::fm4::device::FM4_TYPE_ID;
 
         const RATE: u32 = 48_000;
@@ -533,7 +533,7 @@ mod tests {
         keys.set_key(0, Some((60, 100, 1))).unwrap();
 
         let mut old = SessionPlayback::new(before).unwrap();
-        let keyboard = crate::computer_keyboard::ComputerKeyboardRuntime::prepare_source_input(
+        let keyboard = crate::live_keyboard_runtime::ComputerKeyboardRuntime::prepare_source_input(
             &original_project,
             track,
             Arc::clone(&keys),

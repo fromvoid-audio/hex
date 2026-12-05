@@ -17,6 +17,7 @@ hex-pcm = { path = "../hex-pcm" }
 hex-warp = { path = "../hex-warp" }
 hex-project = { path = "../hex-project" }
 hex-devices = { path = "../hex-devices" }
+hex-live-input = { path = "../hex-live-input" }
 hex-lattice = { path = "../hex-lattice" }
 hex-lattice-contract = { path = "../hex-lattice-contract" }
 

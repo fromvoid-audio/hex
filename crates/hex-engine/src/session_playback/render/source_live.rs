@@ -37,7 +37,7 @@ impl SessionPlayback {
 
 pub(super) struct SourceLiveInput<'a, 't> {
     pub(super) revision: &'a PreparedRevision,
-    pub(super) keyboard: Option<&'a mut crate::computer_keyboard::ComputerKeyboardRuntime>,
+    pub(super) keyboard: Option<&'a mut crate::live_keyboard_runtime::ComputerKeyboardRuntime>,
     pub(super) source: Option<&'a mut MutableInstrumentTrackRuntime>,
     pub(super) onsets: &'a mut MutableOnsetBuffer,
     pub(super) events: &'a mut Vec<hex_lattice::NativeInstrumentEvent>,

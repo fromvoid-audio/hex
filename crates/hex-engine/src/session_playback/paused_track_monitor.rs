@@ -4,7 +4,7 @@ use super::{
     SessionPlayback, SessionPlaybackError, TrackId,
     preroll::arrangement_runtime_storage_preflight_bytes,
 };
-use crate::computer_keyboard::{ComputerKeyboardInput, ComputerKeyboardRuntime};
+use crate::live_keyboard_runtime::{ComputerKeyboardInput, ComputerKeyboardRuntime};
 use crate::native_device_resources::{DeviceResourceAdmission, PreparedDeviceResources};
 use hex_lattice::{
     NativeRuntimeChain, PreparedProcessorFactory, PreparedRuntimeInstance,

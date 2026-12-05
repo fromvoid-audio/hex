@@ -28,8 +28,8 @@ impl EditorView {
     }
     pub(in crate::editor) fn controller_capture_activation(
         &self,
-        input: &Arc<hex_engine::computer_keyboard::ComputerKeyboardInput>,
-    ) -> Result<Option<hex_engine::computer_keyboard::LiveNoteActivation>, &'static str> {
+        input: &Arc<hex_live_input::ComputerKeyboardInput>,
+    ) -> Result<Option<hex_live_input::LiveNoteActivation>, &'static str> {
         if !self.controller_wants_live_notes() {
             return Ok(None);
         }

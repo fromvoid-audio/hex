@@ -207,6 +207,63 @@ impl PreparedSourceRouting {
         Ok(routing)
     }
 
+    /// Build bounded source routing directly from an already compiled
+    /// Arrangement [`crate::Project`] for single-owner tracks.
+    pub(crate) fn prepare_for_arrangement(
+        arrangement: &crate::Project,
+        session: &crate::PreparedSessionInventory,
+    ) -> Result<Self, Invalid> {
+        if arrangement.tracks().len() > MAX_TRACKS {
+            return Err(Invalid("source contributor limit reached"));
+        }
+        if !arrangement
+            .tracks()
+            .iter()
+            .any(|track| track.source_id().is_some())
+        {
+            return Ok(Self::default());
+        }
+        let mut plan = SourceRoutingData {
+            len: arrangement.tracks().len(),
+            ..SourceRoutingData::default()
+        };
+        for (index, track) in arrangement.tracks().iter().enumerate() {
+            plan.tracks[index] = track.canonical_track_id();
+            plan.sources[index] = track.source_id();
+            if track.source_id().is_some() {
+                plan.contributes[index] = true;
+                plan.receivers[index] = track
+                    .source_receiver_index
+                    .map(|receiver| {
+                        u16::try_from(receiver)
+                            .map_err(|_| Invalid("source receiver index overflow"))
+                    })
+                    .transpose()?;
+            }
+        }
+        plan.finish()?;
+        let mut routing = Self {
+            data: Some(Box::new(plan)),
+        };
+        for (index, track) in arrangement.tracks().iter().enumerate() {
+            if routing.contributes(index) {
+                let id = track
+                    .canonical_track_id()
+                    .ok_or(Invalid("source track id is missing"))?;
+                let (arrangement_env, combined) = session.contributor_voice_envelope(id, track)?;
+                let data = routing
+                    .data
+                    .as_mut()
+                    .ok_or(Invalid("source routing table is missing"))?;
+                data.arrangement_voice_envelopes[index] = u16::try_from(arrangement_env)
+                    .map_err(|_| Invalid("source arrangement voice envelope overflow"))?;
+                data.voice_envelopes[index] = u16::try_from(combined)
+                    .map_err(|_| Invalid("source voice envelope overflow"))?;
+            }
+        }
+        Ok(routing)
+    }
+
     pub(crate) fn contributor_voice_envelope(&self, contributor: usize) -> usize {
         self.data
             .as_ref()

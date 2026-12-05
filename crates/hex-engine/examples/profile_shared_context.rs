@@ -3,8 +3,9 @@
 //! This is an injected deterministic provider, not a built-in device or an audio
 //! deadline test. Run with:
 //! `cargo run --release -p hex-engine --features instrument-test-support --example profile_shared_context`
+use hex_devices::SineTable;
 use hex_engine::{
-    PreparedRevision, SineTable,
+    PreparedRevision,
     playback::{Playback, PlaybackCommand},
 };
 use hex_lattice::{

@@ -1,6 +1,6 @@
 //! Bounded callback admission against the actual prepared route and input root.
 use super::*;
-use crate::{Invalid, computer_keyboard::KeyboardActivationClock, midi_capture::*};
+use crate::{Invalid, live_keyboard_runtime::KeyboardActivationClock, midi_capture::*};
 impl SessionPlayback {
     pub(crate) fn arrangement_loop_pass(&self) -> u64 {
         self.clocks.arrangement_loop_pass

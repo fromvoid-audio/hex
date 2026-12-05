@@ -160,7 +160,7 @@ fn ordinary_stream_publication(compensated: bool) {
                 editor.project(),
                 &sources,
                 generation,
-                Arc::new(hex_engine::SineTable::new()),
+                Arc::new(hex_devices::SineTable::new()),
                 None,
                 &hex_engine::audio_transform::AudioTransformPreparation::default(),
                 &resources,

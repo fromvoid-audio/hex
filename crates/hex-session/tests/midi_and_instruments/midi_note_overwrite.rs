@@ -1,7 +1,8 @@
 //! Real worker/preparation, independent literal playback and current-format IO.
+use hex_devices::SineTable;
 use hex_engine::{
     LaunchQuantization, PlaybackAction, PlaybackCommand, PreparedRevision, SessionPlaybackCommand,
-    SineTable, playback::Playback,
+    playback::Playback,
 };
 use hex_project::{
     BeatTime, ClipId, Command, Created, MidiNoteInsert, MidiNoteSnapshot, Project, SceneId,

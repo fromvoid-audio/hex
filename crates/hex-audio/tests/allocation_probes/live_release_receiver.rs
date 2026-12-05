@@ -2,15 +2,16 @@
 //! prepared callback publication, with independent wet and dry references.
 use allocation_counter::measure;
 use hex_audio::prepared;
+use hex_devices::SineTable;
 use hex_engine::{
-    PreparedRevision, SineTable,
-    computer_keyboard::ComputerKeyboardInput,
+    PreparedRevision,
     native_device_resources::{
         PreparedDeviceResources, ResidentDeviceAssets, ResourcePreparationError,
     },
     playback::{Playback, PlaybackCommand},
 };
 use hex_lattice_contract::{DeviceAssetKey, DeviceAssetReference, DeviceAssetSlot};
+use hex_live_input::ComputerKeyboardInput;
 use hex_project::{BeatTime, Command, Created, Editor, Project};
 use std::{
     collections::BTreeMap,

@@ -3,12 +3,13 @@
 #[path = "../../../hex-devices/tests/support/mod.rs"]
 mod support;
 use hex_audio::prepared::{self, PublicationPolicy};
+use hex_devices::SineTable;
 use hex_engine::{
-    PreparedRevision, SineTable,
-    computer_keyboard::ComputerKeyboardInput,
+    PreparedRevision,
     playback::{Playback, PlaybackCommand},
 };
 use hex_lattice_contract::ParameterValue;
+use hex_live_input::ComputerKeyboardInput;
 use hex_project::{BeatTime, Command, Created, Editor, Project, TrackId};
 use std::{collections::BTreeMap, error::Error, sync::Arc};
 

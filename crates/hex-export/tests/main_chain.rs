@@ -1,7 +1,8 @@
 //! Nonlinear Main order, shared live/export PCM and pre-Main stem boundaries.
+use hex_devices::SineTable;
 use hex_engine::{
     Audio, OutputCapture, OutputCaptureId, PreparedRevision, Renderer, SessionPlayback,
-    SessionPlaybackCommand, SineTable,
+    SessionPlaybackCommand,
 };
 use hex_lattice_contract::{DeviceTypeId, ParameterId, ParameterValue};
 use hex_project::{Command, Created, Editor, Project};

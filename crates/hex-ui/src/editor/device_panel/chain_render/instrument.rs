@@ -117,7 +117,7 @@ pub(in crate::editor) fn render_instrument(
                 metadata
                     .parameters
                     .iter()
-                    .find(|row| row.descriptor.id == hex_engine::SAMPLER_GAIN_PARAMETER)
+                    .find(|row| row.descriptor.id == hex_devices::sampler::catalog::GAIN)
             })
             .and_then(|target| modulators::target_overlay(view, cx, device_id, target));
         let gain = div()

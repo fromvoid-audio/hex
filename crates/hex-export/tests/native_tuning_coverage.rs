@@ -1,5 +1,6 @@
 //! Actual WAV export of current registered generators; no audio backend or MTS.
-use hex_engine::{NativeDeviceClass, PreparedRevision, SineTable};
+use hex_devices::SineTable;
+use hex_engine::{NativeDeviceClass, PreparedRevision};
 use hex_lattice_contract::{DeviceTypeId, NativeDeviceState, ParameterId, ParameterValue};
 use hex_project::{BeatTime, Command, Created, Editor, Project};
 use hex_tuning::{Audition, MAX_DEGREES, ProjectTuning, Scale};

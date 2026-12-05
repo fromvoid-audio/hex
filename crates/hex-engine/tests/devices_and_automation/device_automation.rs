@@ -1,8 +1,8 @@
 //! Unsupported delivery must refuse before an authored curve can silently play
 //! the base value, including dormant source devices outside visible tracks.
+use hex_devices::SineTable;
 use hex_engine::{
-    DEVICE_AUTOMATION_PLAYBACK_UNSUPPORTED, PreparedRevision, PreparedSessionInventory, SineTable,
-    compile,
+    DEVICE_AUTOMATION_PLAYBACK_UNSUPPORTED, PreparedRevision, PreparedSessionInventory, compile,
 };
 use hex_lattice_contract::{DeviceTypeId, ParameterId};
 use hex_project::{

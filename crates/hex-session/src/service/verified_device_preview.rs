@@ -59,7 +59,7 @@ impl VerifiedDeviceParameterSource {
                 .device(device)
                 .ok_or(SessionError::Invalid("device no longer exists"))?;
             if !matches!(active.target, GestureTarget::DeviceParameter { .. })
-                && before.state().type_id() != hex_engine::eq::EQ_TYPE_ID
+                && before.state().type_id() != hex_devices::eq::EQ_TYPE_ID
             {
                 return Err(SessionError::Invalid(
                     "live preview is unavailable for this control in streaming documents",

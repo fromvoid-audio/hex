@@ -370,7 +370,7 @@ fn shared_mutable_source_keeps_one_nonlinear_history_for_clips_and_live_input() 
     });
     let mut playback = Playback::try_from_prepared_with_session(prepared).unwrap();
     assert_eq!(constructions.load(Ordering::Relaxed), 2, "one twin pair");
-    let input = Arc::new(crate::computer_keyboard::ComputerKeyboardInput::default());
+    let input = Arc::new(crate::live_keyboard_runtime::ComputerKeyboardInput::default());
     input.set_key(0, Some((60, 100, 1))).unwrap();
     playback
         .prepare_computer_keyboard(&project, contributor, Arc::clone(&input))
@@ -444,7 +444,7 @@ fn retained_receiver_keeps_one_mutable_source_for_peer_and_refuses_own_keyboard(
         .unwrap(),
     );
     let mut playback = Playback::try_from_prepared_with_session(prepared).unwrap();
-    let input = Arc::new(crate::computer_keyboard::ComputerKeyboardInput::default());
+    let input = Arc::new(crate::live_keyboard_runtime::ComputerKeyboardInput::default());
     assert!(
         playback
             .prepare_computer_keyboard(&project, receiver, Arc::clone(&input))

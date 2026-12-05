@@ -156,7 +156,7 @@ fn disconnect_return_send_keeps_real_tail_in_callback_without_allocation() {
             hex_engine::PreparedRevision::prepare(
                 project,
                 &media,
-                Arc::new(hex_engine::SineTable::new()),
+                Arc::new(hex_devices::SineTable::new()),
                 None,
             )
             .unwrap(),
@@ -269,7 +269,7 @@ fn native_reverb_case(grouped: bool) {
     let revision = hex_engine::PreparedRevision::prepare(
         &a_project,
         &media,
-        Arc::new(hex_engine::SineTable::new()),
+        Arc::new(hex_devices::SineTable::new()),
         None,
     )
     .unwrap();

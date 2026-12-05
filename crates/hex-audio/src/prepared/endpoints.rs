@@ -264,7 +264,7 @@ impl Client {
     /// Exact scalar activation-clock correlation for retained UI input after output recovery.
     pub fn computer_keyboard_input_matches_output(
         &self,
-        input: &hex_engine::computer_keyboard::ComputerKeyboardInput,
+        input: &hex_live_input::ComputerKeyboardInput,
     ) -> bool {
         self.endpoints
             .owner_ref()
@@ -274,7 +274,7 @@ impl Client {
     /// never this client, Status, graph, resources or callback ownership.
     pub fn new_computer_keyboard_input_on_control(
         &self,
-    ) -> Result<hex_engine::computer_keyboard::ComputerKeyboardInput, hex_engine::Invalid> {
+    ) -> Result<hex_live_input::ComputerKeyboardInput, hex_engine::Invalid> {
         let endpoints = self
             .endpoints
             .owner_ref()
@@ -282,9 +282,10 @@ impl Client {
         if endpoints.status.closing.load(Acquire) {
             return Err(hex_engine::Invalid("audio output is closing"));
         }
-        hex_engine::computer_keyboard::ComputerKeyboardInput::with_output_activation(Arc::clone(
+        hex_live_input::ComputerKeyboardInput::with_output_activation(Arc::clone(
             &endpoints.status.keyboard_activation,
         ))
+        .map_err(Into::into)
     }
     pub fn stop(&self) {
         if let Some(endpoints) = self.endpoints.owner_ref() {

@@ -877,8 +877,11 @@ fn device_comparison_numeric_draft_owns_period_while_focused_parameter_and_eq_gr
     assert_eq!(slot(&editor, cx, device), DeviceVariant::A);
 
     let directory_eq = Directory::new();
-    let (service, state, track, bus, device) =
-        catalog_fixture(NativeDeviceClass::Effect, hex_engine::eq::EQ_TYPE_ID, false);
+    let (service, state, track, bus, device) = catalog_fixture(
+        NativeDeviceClass::Effect,
+        hex_devices::eq::EQ_TYPE_ID,
+        false,
+    );
     let (handle, editor) = directory_eq.window(cx, service, state, track, bus);
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.simulate_resize(size(px(1600.0), px(700.0)));
@@ -1113,7 +1116,7 @@ fn device_comparison_review_enqueue_cancels_published_seek_before_callback(
         hex_engine::PreparedRevision::prepare(
             &state.project,
             &std::collections::BTreeMap::new(),
-            Arc::new(hex_engine::SineTable::new()),
+            Arc::new(hex_devices::SineTable::new()),
             None,
         )
         .unwrap(),
@@ -1503,7 +1506,7 @@ fn comparison_callback_fixture(cx: &mut TestAppContext, recovery_error: bool) {
     let state = Arc::clone(&initial.state);
     let track = state.project.tracks()[0].id();
     let device = state.project.tracks()[0].instrument().unwrap().id();
-    let keyboard = Arc::new(hex_engine::computer_keyboard::ComputerKeyboardInput::default());
+    let keyboard = Arc::new(hex_live_input::ComputerKeyboardInput::default());
     keyboard.set_key(0, Some((60, 100, 1))).unwrap();
     service
         .submit(Request::PrepareComputerKeyboard {

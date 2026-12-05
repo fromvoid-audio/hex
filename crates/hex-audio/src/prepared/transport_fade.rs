@@ -123,7 +123,8 @@ mod tests {
     }
 
     fn session_dc_callback() -> (Control, prepared::Callback) {
-        use hex_engine::{PreparedRevision, SineTable};
+        use hex_devices::SineTable;
+        use hex_engine::PreparedRevision;
         use hex_project::{Command, Created, Editor, Project};
         use std::{collections::BTreeMap, sync::Arc};
 

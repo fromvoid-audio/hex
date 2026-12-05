@@ -147,7 +147,7 @@ fn resident_result_stays_private_and_completion_follows_actual_retirement() {
         PreparedRevision::prepare_with_device_resources(
             &project,
             &std::collections::BTreeMap::new(),
-            Arc::new(hex_engine::SineTable::new()),
+            Arc::new(hex_devices::SineTable::new()),
             None,
             &hex_engine::audio_transform::AudioTransformPreparation::default(),
             &resources,
@@ -790,7 +790,7 @@ fn resident_history_mode_honors_budget_and_forwards_file_policy_without_coercion
         PreparedRevision::prepare_with_device_resources(
             &project,
             &std::collections::BTreeMap::new(),
-            Arc::new(hex_engine::SineTable::new()),
+            Arc::new(hex_devices::SineTable::new()),
             None,
             &hex_engine::audio_transform::AudioTransformPreparation::default(),
             &resources,

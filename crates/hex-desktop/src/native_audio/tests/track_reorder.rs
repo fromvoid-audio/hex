@@ -115,7 +115,7 @@ fn native_reorder_case(group: bool) {
     let reference = hex_engine::PreparedRevision::prepare(
         &original.state.project,
         &std::collections::BTreeMap::from([(asset, pcm.clone())]),
-        Arc::new(hex_engine::SineTable::new()),
+        Arc::new(hex_devices::SineTable::new()),
         None,
     )
     .unwrap();

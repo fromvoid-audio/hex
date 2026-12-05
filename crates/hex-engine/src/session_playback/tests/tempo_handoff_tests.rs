@@ -246,10 +246,10 @@ fn paused_keyboard_monitor_uses_the_track_fader_ramp() {
     let mut actual = SessionPlayback::new(Arc::clone(&revision)).unwrap();
     let mut reference = SessionPlayback::new(revision).unwrap();
     for runtime in [&mut actual, &mut reference] {
-        let input = Arc::new(crate::computer_keyboard::ComputerKeyboardInput::default());
+        let input = Arc::new(crate::live_keyboard_runtime::ComputerKeyboardInput::default());
         input.set_key(0, Some((60, 100, 1))).unwrap();
         runtime.live_input.computer_keyboard = Some(Box::new(
-            crate::computer_keyboard::ComputerKeyboardRuntime::prepare(
+            crate::live_keyboard_runtime::ComputerKeyboardRuntime::prepare(
                 &project,
                 project.tracks()[0].id(),
                 input,

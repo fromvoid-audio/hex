@@ -363,7 +363,7 @@ fn shared_source_main_only_latency_preserves_receiver_mix_and_partitions() {
         let mut monitor =
             crate::playback::Playback::try_from_prepared_with_session(Arc::clone(&revision))
                 .unwrap();
-        let keys = Arc::new(crate::computer_keyboard::ComputerKeyboardInput::default());
+        let keys = Arc::new(crate::live_keyboard_runtime::ComputerKeyboardInput::default());
         keys.set_key(0, Some((60, 100, 1))).unwrap();
         monitor
             .prepare_computer_keyboard(editor.project(), tracks[0], keys)

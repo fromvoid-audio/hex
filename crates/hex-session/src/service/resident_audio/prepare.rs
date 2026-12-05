@@ -697,7 +697,7 @@ impl Inputs<'_> {
         project: &Project,
         sink: &mut dyn WorkerAudioSink,
         media: &MediaBank,
-        table: Arc<hex_engine::SineTable>,
+        table: Arc<hex_devices::SineTable>,
         transforms: &hex_engine::audio_transform::AudioTransformPreparation,
         waveforms: &std::cell::RefCell<BTreeMap<hex_project::ClipId, AudioClipWaveform>>,
         resources: &PreparedDeviceResources,

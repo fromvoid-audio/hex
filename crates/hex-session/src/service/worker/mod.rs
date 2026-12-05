@@ -89,10 +89,10 @@ pub(super) struct WorkerMediaState {
         u64,
         u64,
         hex_project::TrackId,
-        Arc<hex_engine::computer_keyboard::ComputerKeyboardInput>,
+        Arc<hex_live_input::ComputerKeyboardInput>,
     )>,
     pub(super) keyboard_tuning_hint:
-        Option<hex_engine::computer_keyboard::ComputerKeyboardTuningHint>,
+        Option<hex_engine::live_keyboard_runtime::ComputerKeyboardTuningHint>,
     pub(super) audition_activation: Option<Arc<hex_engine::tuning_audition::TuningAuditionInput>>,
     pub(super) live_expression: Option<Arc<hex_engine::live_expression::LiveExpressionInput>>,
 }
@@ -242,10 +242,10 @@ struct WorkerLoopCore {
         u64,
         u64,
         hex_project::TrackId,
-        Arc<hex_engine::computer_keyboard::ComputerKeyboardInput>,
+        Arc<hex_live_input::ComputerKeyboardInput>,
     )>,
     pub(super) keyboard_tuning_hint:
-        Option<hex_engine::computer_keyboard::ComputerKeyboardTuningHint>,
+        Option<hex_engine::live_keyboard_runtime::ComputerKeyboardTuningHint>,
     pub(super) audition_activation: Option<Arc<hex_engine::tuning_audition::TuningAuditionInput>>,
     pub(super) live_expression: Option<Arc<hex_engine::live_expression::LiveExpressionInput>>,
     pub(super) compiled: Option<(u64, Arc<PreparedRevision>)>,

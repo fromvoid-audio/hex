@@ -1,8 +1,9 @@
 //! Resident Group route cuts with independent continuous Delay oracles.
 #![cfg(feature = "allocation-probe")]
 use hex_audio::prepared::{self, PublicationPolicy, PublicationReceiptState};
+use hex_devices::SineTable;
 use hex_engine::{
-    Audio, Frame, PreparedRevision, SineTable,
+    Audio, Frame, PreparedRevision,
     playback::{Playback, PlaybackCommand},
 };
 use hex_lattice_contract::{NativeDeviceMetadata, NativeDeviceState, ParameterValue};

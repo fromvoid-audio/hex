@@ -846,7 +846,7 @@ fn marked_live_onset_refuses_a_provider_without_occurrence_gain() {
         generation: 1,
     };
     let mut runtime = MutableInstrumentTrackRuntime::new(
-        &crate::computer_keyboard::clock_admission_tests::ClockRequiredInstrument,
+        &crate::live_keyboard_runtime::clock_admission_tests::ClockRequiredInstrument,
         8000,
     )
     .unwrap();

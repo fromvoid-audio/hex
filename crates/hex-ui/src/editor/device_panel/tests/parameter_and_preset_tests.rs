@@ -123,7 +123,7 @@ fn hovering_a_device_meter_updates_its_tooltip_live_and_ticks_while_decaying(
         hex_engine::PreparedRevision::prepare(
             &state.project,
             &Default::default(),
-            Arc::new(hex_engine::SineTable::new()),
+            Arc::new(hex_devices::SineTable::new()),
             None,
         )
         .expect("prepared revision"),
@@ -252,19 +252,19 @@ fn modulation_panel_maps_limiter_input_gain(cx: &mut TestAppContext) {
         cx,
         TYPE_ID,
         "lfo",
-        hex_engine::lfo_modulator::TYPE_ID,
+        hex_devices::modulation::lfo::TYPE_ID,
         &[GAIN],
     );
 }
 
 #[gpui::test]
 fn modulation_panel_maps_sparse_eq_output_gain(cx: &mut TestAppContext) {
-    use hex_engine::eq::{EQ_TYPE_ID, OUTPUT_GAIN};
+    use hex_devices::eq::{EQ_TYPE_ID, OUTPUT_GAIN};
     assert_modulation_mapping(
         cx,
         EQ_TYPE_ID,
         "lfo",
-        hex_engine::lfo_modulator::TYPE_ID,
+        hex_devices::modulation::lfo::TYPE_ID,
         &[OUTPUT_GAIN],
     );
 }
@@ -304,7 +304,7 @@ fn modulation_panel_adds_and_maps_an_lfo_without_editing_base_values(cx: &mut Te
         cx,
         hex_devices::utility::UTILITY_TYPE_ID,
         "lfo",
-        hex_engine::lfo_modulator::TYPE_ID,
+        hex_devices::modulation::lfo::TYPE_ID,
         &[parameter::GAIN, parameter::WIDTH],
     );
 }
@@ -520,8 +520,8 @@ fn modulation_panel_drags_host_input_and_output_depths_independently(cx: &mut Te
 
 #[gpui::test]
 fn modulation_panel_edits_steps_and_reopens_the_exact_signed_pattern(cx: &mut TestAppContext) {
+    use hex_devices::modulation::steps::{Direction, Settings, Timing};
     use hex_devices::utility::parameter::GAIN;
-    use hex_engine::steps_modulator::{Direction, Settings, Timing};
 
     let (service, state, track, device, _, _) = actor_utility_fixture();
     let base = state.project.device(device).unwrap().state().clone();

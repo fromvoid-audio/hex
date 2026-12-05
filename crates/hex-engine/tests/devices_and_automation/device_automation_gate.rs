@@ -1,7 +1,8 @@
 //! Gate floor envelopes use canonical timing and retain their release ramp across blocks.
+use hex_devices::SineTable;
 use hex_devices::gate::{GATE_TYPE_ID, parameter as p};
 use hex_engine::{
-    Audio, PreparedRevision, Renderer, SessionPlayback, SessionPlaybackCommand, SineTable, compile,
+    Audio, PreparedRevision, Renderer, SessionPlayback, SessionPlaybackCommand, compile,
 };
 use hex_project::{
     AutomationInterpolation as Shape, AutomationPoint, AutomationValue, BeatTime, Command, Created,

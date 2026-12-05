@@ -3,10 +3,11 @@
 #![cfg(feature = "allocation-probe")]
 
 use hex_audio::prepared::{self, ROUTE_TRANSITION_CAPACITY, SessionRouteTransitionObservation};
+use hex_devices::SineTable;
 use hex_engine::playback::{Playback, PlaybackCommand};
 use hex_engine::{
     AppliedSessionRouteTarget, AppliedSessionRouteTransition, LaunchQuantization, PreparedRevision,
-    SessionPlaybackCommand, SineTable,
+    SessionPlaybackCommand,
 };
 use hex_project::{BeatTime, Command, Created, Editor, Project};
 use std::collections::BTreeMap;

@@ -1,7 +1,7 @@
 //! The selected physical key snapshot feeds the same copied worker as authored
 //! MIDI. At most one snapshot per worker quantum admits 17 releases and 17
 //! onsets. The owning ledger commits them with the accepted render.
-use crate::computer_keyboard::{
+use crate::live_keyboard_runtime::{
     COMPUTER_KEY_COUNT, ComputerKeyboardInput, NoteSnapshot, note_audition::AuditionGate,
 };
 use crate::midi_capture::{AcceptedMidiNote, CaptureStorage, MidiCaptureEvent, MidiCaptureSource};
@@ -207,7 +207,7 @@ impl Key {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::computer_keyboard::ComputerKeyboardInput;
+    use crate::live_keyboard_runtime::ComputerKeyboardInput;
     use std::sync::Arc;
 
     #[test]

@@ -186,9 +186,9 @@ fn stopped_foreign_main_and_paused_shared_source_releases_advance_once_together(
         let mut stopped = SessionPlayback::new(Arc::clone(&revisions[0])).unwrap();
         assert!(!stopped.handoff_policy.monitor_source_releases);
         let mut attached = SessionPlayback::new(Arc::clone(&revisions[1])).unwrap();
-        let input = Arc::new(crate::computer_keyboard::ComputerKeyboardInput::default());
+        let input = Arc::new(crate::live_keyboard_runtime::ComputerKeyboardInput::default());
         input.set_key(0, Some((60, 100, 1))).unwrap();
-        let keyboard = crate::computer_keyboard::ComputerKeyboardRuntime::prepare_source_input(
+        let keyboard = crate::live_keyboard_runtime::ComputerKeyboardRuntime::prepare_source_input(
             &project,
             contributor,
             input,

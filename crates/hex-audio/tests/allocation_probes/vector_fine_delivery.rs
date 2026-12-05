@@ -1,8 +1,9 @@
 //! Fine-Hz edits must reach the actual active graph, including held notes and history.
 use allocation_counter::measure;
 use hex_audio::prepared::{self, PublicationPolicy};
+use hex_devices::SineTable;
 use hex_engine::{
-    NativeDeviceClass, PreparedRevision, SineTable,
+    NativeDeviceClass, PreparedRevision,
     playback::{Playback, PlaybackCommand},
 };
 use hex_lattice_contract::{DeviceTypeId, ParameterId, ParameterValue};

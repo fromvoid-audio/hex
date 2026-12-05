@@ -1,10 +1,9 @@
 //! Actual native conversion boundary, driven headlessly. No physical-device claim.
 use super::*;
 use crate::midi_recording::{AbortReason, Receipt, Target};
-use hex_engine::{
-    PreparedRevision, SineTable, computer_keyboard::ComputerKeyboardInput,
-    midi_capture::MidiCaptureEvent, playback::Playback,
-};
+use hex_devices::SineTable;
+use hex_engine::{PreparedRevision, midi_capture::MidiCaptureEvent, playback::Playback};
+use hex_live_input::ComputerKeyboardInput;
 use hex_project::{BeatTime, Command, Created, Editor, Project};
 use std::{collections::BTreeMap, sync::atomic::Ordering::Acquire};
 
@@ -816,7 +815,7 @@ fn console_midi_clip_recording_delivers_zero_alloc_receipts_and_aborts_on_route_
         PreparedRevision::prepare(
             editor.project(),
             &BTreeMap::new(),
-            Arc::new(hex_engine::SineTable::new()),
+            Arc::new(hex_devices::SineTable::new()),
             None,
         )
         .unwrap(),
@@ -936,7 +935,7 @@ fn console_midi_clip_recording_delivers_zero_alloc_receipts_and_aborts_on_route_
         PreparedRevision::prepare(
             editor.project(),
             &BTreeMap::new(),
-            Arc::new(hex_engine::SineTable::new()),
+            Arc::new(hex_devices::SineTable::new()),
             None,
         )
         .unwrap(),
@@ -1066,7 +1065,7 @@ fn per_note_expression_recording_delivers_distinct_occurrences_at_zero_callback_
         PreparedRevision::prepare(
             editor.project(),
             &BTreeMap::new(),
-            Arc::new(hex_engine::SineTable::new()),
+            Arc::new(hex_devices::SineTable::new()),
             None,
         )
         .unwrap(),
@@ -1122,7 +1121,7 @@ fn per_note_expression_recording_delivers_distinct_occurrences_at_zero_callback_
         transport_epoch: control.status.transport_epoch.load(Acquire),
     };
     control.midi_recording.begin(target).unwrap();
-    use hex_engine::computer_keyboard::LiveNoteEvent;
+    use hex_live_input::LiveNoteEvent;
     for ev in [
         LiveNoteEvent::NoteOn {
             channel: 2,
@@ -1278,7 +1277,7 @@ fn mpe_sustain_reuse_stop_and_queue_overflow_make_zero_callback_allocations() {
         PreparedRevision::prepare(
             editor.project(),
             &BTreeMap::new(),
-            Arc::new(hex_engine::SineTable::new()),
+            Arc::new(hex_devices::SineTable::new()),
             None,
         )
         .unwrap(),
@@ -1303,7 +1302,7 @@ fn mpe_sustain_reuse_stop_and_queue_overflow_make_zero_callback_allocations() {
 
     let live = input.live_notes().unwrap();
     let token = live.begin_activation_on_control().unwrap();
-    use hex_engine::computer_keyboard::LiveNoteEvent;
+    use hex_live_input::LiveNoteEvent;
 
     // 1. Two expressive MPE notes + sustain down + pedal-on NoteOff + sustained expression + reuse + pedal lift.
     for ev in [
@@ -1449,7 +1448,7 @@ fn mpe_dual_note_member_and_master_pitch_bend_endpoints_make_zero_callback_alloc
         PreparedRevision::prepare(
             editor.project(),
             &BTreeMap::new(),
-            Arc::new(hex_engine::SineTable::new()),
+            Arc::new(hex_devices::SineTable::new()),
             None,
         )
         .unwrap(),
@@ -1473,7 +1472,7 @@ fn mpe_dual_note_member_and_master_pitch_bend_endpoints_make_zero_callback_alloc
 
     let live = input.live_notes().unwrap();
     let token = live.begin_activation_on_control().unwrap();
-    use hex_engine::computer_keyboard::LiveNoteEvent;
+    use hex_live_input::LiveNoteEvent;
     for ev in [
         LiveNoteEvent::NoteOn {
             channel: 1,
@@ -1624,7 +1623,7 @@ fn rolling_60s_ram_recorder_isolates_selected_track_without_altering_mix_at_zero
         PreparedRevision::prepare(
             oracle_editor.project(),
             &BTreeMap::new(),
-            Arc::new(hex_engine::SineTable::new()),
+            Arc::new(hex_devices::SineTable::new()),
             None,
         )
         .unwrap(),
@@ -1652,7 +1651,7 @@ fn rolling_60s_ram_recorder_isolates_selected_track_without_altering_mix_at_zero
         PreparedRevision::prepare(
             editor.project(),
             &BTreeMap::new(),
-            Arc::new(hex_engine::SineTable::new()),
+            Arc::new(hex_devices::SineTable::new()),
             None,
         )
         .unwrap(),
@@ -1760,7 +1759,7 @@ fn concurrent_midi_and_unarmed_mixer_plus_native_parameter_capture_make_zero_cal
         PreparedRevision::prepare_with_armed_automation_tracks(
             editor.project(),
             &BTreeMap::new(),
-            Arc::new(hex_engine::SineTable::new()),
+            Arc::new(hex_devices::SineTable::new()),
             None,
             &hex_engine::audio_transform::AudioTransformPreparation::default(),
             &[track],

@@ -1,54 +1,44 @@
-//! Pulse #4558 for the legacy linear (Arrangement-only) runtime: a paused
-//! linear graph renders nothing, so a full live-transition capacity could
-//! never drain. The handoff settles the inaudible transitions instead of
-//! deferring; a playing predecessor still defers.
+//! Pulse #4558 for `Playback::from_shared` running through `SessionPlayback`:
+//! a paused predecessor renders no device chains, so a full live-transition
+//! capacity could never drain. The handoff settles the inaudible transitions
+//! instead of deferring; a playing predecessor still defers, and an
+//! `Unavailable` candidate refuses explicitly.
 use super::*;
 use hex_lattice::conformance::transition_fixture::{self, CAPACITY, Probe};
 
-fn main_chain(mode: u8, probe: &Arc<Probe>) -> hex_lattice::NativeRuntimeChain {
-    hex_lattice::NativeRuntimeChain::new_prepared(vec![
-        transition_fixture::instance(
-            hex_lattice::ProcessorChainOwner::Main,
-            9,
-            48_000,
-            mode,
-            probe,
-        )
-        .expect("fixture instance"),
-    ])
-    .expect("fixture chain")
+fn project_with_main_fixture(mode: u8, probe: &Arc<Probe>) -> Arc<crate::Project> {
+    let mut project = crate::Project::new(48_000, Vec::new()).expect("empty project");
+    project.main_device_chain = Arc::from([transition_fixture::instance(
+        hex_lattice::ProcessorChainOwner::Main,
+        9,
+        48_000,
+        mode,
+        probe,
+    )
+    .expect("fixture instance")]);
+    Arc::new(project)
 }
 
-/// A playing linear predecessor whose Main fixture holds `CAPACITY` live
-/// transitions, and a candidate whose mode change would need one more.
+/// A playing `Playback::from_shared` predecessor whose Main fixture holds
+/// `CAPACITY` live transitions, and a candidate whose mode change would need one more.
 fn saturated(probe: &Arc<Probe>) -> (Playback, Playback) {
-    let project = Arc::new(crate::Project::new(48_000, Vec::new()).expect("empty project"));
-    let mut previous = Playback::from_shared(Arc::clone(&project));
     let mut mode = 0;
-    let mut chain = main_chain(mode, probe);
+    let mut previous = Playback::from_shared(project_with_main_fixture(mode, probe));
+    assert_eq!(previous.session_capability(), SessionCapability::Available);
+    previous.apply(PlaybackCommand::Play);
     for _ in 0..CAPACITY {
         mode = 1 - mode;
-        let mut next = main_chain(mode, probe);
-        next.inherit_from(&chain);
-        chain = next;
+        let mut next = Playback::from_shared(project_with_main_fixture(mode, probe));
+        next.try_inherit_runtime_from(&mut previous)
+            .expect("saturating transition handoff");
+        previous = next;
     }
-    previous
-        .runtime
-        .legacy_linear_mut()
-        .expect("linear runtime")
-        .main_chain = chain;
-    previous.apply(PlaybackCommand::Play);
-    let mut candidate = Playback::from_shared(project);
-    candidate
-        .runtime
-        .legacy_linear_mut()
-        .expect("linear runtime")
-        .main_chain = main_chain(1 - mode, probe);
+    let candidate = Playback::from_shared(project_with_main_fixture(1 - mode, probe));
     (previous, candidate)
 }
 
 #[test]
-fn paused_linear_predecessor_settles_and_playing_one_defers() {
+fn paused_from_shared_predecessor_settles_and_playing_one_defers() {
     let probe = Arc::new(Probe::default());
     let (mut previous, mut candidate) = saturated(&probe);
     assert!(matches!(
@@ -66,17 +56,45 @@ fn paused_linear_predecessor_settles_and_playing_one_defers() {
     }
     candidate
         .try_inherit_runtime_from(&mut previous)
-        .expect("a paused linear predecessor settles instead of deferring");
-    // Both legacy twins held (and settled) the same CAPACITY transitions.
+        .expect("a paused predecessor settles instead of deferring");
+    // Both twins held (and settled) the same CAPACITY transitions.
     assert_eq!(probe.settled_transitions(), 2 * CAPACITY as u32);
     assert_eq!(probe.dropped_transitions(), 0);
     assert!(
         !candidate
-            .runtime
-            .legacy_linear()
-            .expect("linear runtime")
-            .main_chain
+            .test_main_chain()
+            .expect("session main chain")
             .committed_range_is_quiescent(0..1),
         "the candidate keeps exactly its own new transition"
+    );
+}
+
+#[test]
+fn unavailable_playback_refuses_render_and_handoff_explicitly() {
+    let project = Arc::new(crate::Project::new(48_000, Vec::new()).expect("empty project"));
+    let revision = Arc::new(PreparedRevision::from_arrangement(Arc::clone(&project)).unwrap());
+    let error = crate::SessionPlaybackError::RevisionTrackMismatch;
+    let mut unavailable = Playback::from_prepared_with_session_unavailable(revision, error);
+    assert_eq!(
+        unavailable.session_capability(),
+        SessionCapability::Unavailable(error)
+    );
+    assert_eq!(
+        unavailable.session_capability_status(),
+        SessionCapabilityStatus::RevisionMismatch
+    );
+    let mut output = [[0.25; 2]; 16];
+    assert!(unavailable.render(&mut output).is_err());
+    assert_eq!(output, [[0.25; 2]; 16]);
+
+    let mut active = Playback::from_shared(project);
+    assert_eq!(active.session_capability(), SessionCapability::Available);
+    assert_eq!(
+        unavailable.try_inherit_runtime_from(&mut active),
+        Err(PlaybackHandoffError::Session(error))
+    );
+    assert_eq!(
+        active.try_inherit_runtime_from(&mut unavailable),
+        Err(PlaybackHandoffError::Session(error))
     );
 }

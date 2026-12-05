@@ -3,7 +3,8 @@
 //! Run with `cargo run -p hex-session --example operator_enable_fixture -- analytic ./operator-analytic.hex`.
 //! The MIDI arrangement holds pitch 48 for 30 seconds, then leaves the three-second
 //! Operator release and additional silence inside the clip.
-use hex_engine::{NativeDeviceClass, PreparedRevision, SineTable};
+use hex_devices::SineTable;
+use hex_engine::{NativeDeviceClass, PreparedRevision};
 use hex_lattice_contract::{DeviceTypeId, ParameterId, ParameterValue};
 use hex_project::{BeatTime, Command, Created, Editor, Project};
 use std::{collections::BTreeMap, error::Error, path::Path, sync::Arc};

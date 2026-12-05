@@ -1203,7 +1203,7 @@ fn computer_keyboard_worker_preserves_revision_history_and_rejects_stale_activat
     let edited = next_event(&service);
     let track = edited.state.project.tracks()[0].id();
     let state = Arc::clone(&edited.state);
-    let input = Arc::new(hex_engine::computer_keyboard::ComputerKeyboardInput::default());
+    let input = Arc::new(hex_live_input::ComputerKeyboardInput::default());
     service
         .submit(Request::PrepareComputerKeyboard {
             project_generation: 0,

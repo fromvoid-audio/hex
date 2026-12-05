@@ -4,8 +4,9 @@
 mod fixture;
 
 use fixture::Fixture;
+use hex_devices::SineTable;
 use hex_devices::operator_state::{OPERATOR_METADATA, parameter};
-use hex_engine::{PreparedRevision, SessionPlayback, SessionPlaybackCommand, SineTable};
+use hex_engine::{PreparedRevision, SessionPlayback, SessionPlaybackCommand};
 use hex_lattice::{InstrumentHistoryRetargetPreparation, PreparedMutableInstrumentRuntime};
 use hex_lattice_contract::{NativeDeviceMetadata, NativeDeviceState, ParameterValue};
 use hex_project::{Command, Editor};

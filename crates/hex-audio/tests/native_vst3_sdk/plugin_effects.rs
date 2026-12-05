@@ -502,7 +502,7 @@ fn prepare(f: &Fixture) -> Arc<hex_engine::PreparedRevision> {
         hex_engine::PreparedRevision::prepare_with_effect_registry(
             f.editor.project(),
             &f.media,
-            Arc::new(hex_engine::SineTable::new()),
+            Arc::new(hex_devices::SineTable::new()),
             None,
             &effects,
         )
@@ -603,7 +603,7 @@ fn actual_source_factory_refuses_wrong_instance_and_host_rejection_never_dispatc
         hex_engine::PreparedRevision::prepare_with_effect_registry(
             f.editor.project(),
             &f.media,
-            Arc::new(hex_engine::SineTable::new()),
+            Arc::new(hex_devices::SineTable::new()),
             None,
             &effects
         )
@@ -1041,7 +1041,7 @@ fn actual_multiple_native_nodes_route_exact_epochs_and_accept_only_final_host_ou
         hex_engine::PreparedRevision::prepare_with_effect_registry(
             f.editor.project(),
             &f.media,
-            Arc::new(hex_engine::SineTable::new()),
+            Arc::new(hex_devices::SineTable::new()),
             None,
             &registry,
         )
@@ -1274,7 +1274,7 @@ fn sampler_with_native_effect_on_control() {
             f.editor.project(),
             &f.media,
             hex_engine::PreparedDeviceResourcesInputs {
-                sine_table: Arc::new(hex_engine::SineTable::new()),
+                sine_table: Arc::new(hex_devices::SineTable::new()),
                 previous_session: None,
                 transforms: &transforms,
                 resources: &resources,
@@ -1311,7 +1311,7 @@ fn sampler_with_native_effect_on_control() {
         hex_engine::PreparedRevision::prepare_with_device_resources(
             f.editor.project(),
             &f.media,
-            Arc::new(hex_engine::SineTable::new()),
+            Arc::new(hex_devices::SineTable::new()),
             None,
             &transforms,
             &dry_resources,
@@ -1781,7 +1781,7 @@ fn actual_arrangement_instrument_renders_authored_notes_at_compensated_offsets()
         hex_engine::PreparedRevision::prepare_with_effect_registry(
             &project,
             &BTreeMap::new(),
-            Arc::new(hex_engine::SineTable::new()),
+            Arc::new(hex_devices::SineTable::new()),
             None,
             &registry,
         )
@@ -1790,7 +1790,7 @@ fn actual_arrangement_instrument_renders_authored_notes_at_compensated_offsets()
     let latency = revision.arrangement().main_latency_frames() as usize;
     assert_eq!(latency, effect.prepared().total_latency_frames() as usize);
     if scenario == "monitored-expression" {
-        use hex_engine::computer_keyboard::{ComputerKeyboardInput, LiveNoteEvent::*};
+        use hex_live_input::{ComputerKeyboardInput, LiveNoteEvent::*};
         let input = Arc::new(ComputerKeyboardInput::default().with_live_notes().unwrap());
         let mut playback = hex_engine::playback::Playback::from_prepared(Arc::new(revision));
         playback
@@ -2292,7 +2292,7 @@ fn ordinary_resident_compiler_drives_signed_vst3_automation() {
             .prepare_registered_revision(
                 &project,
                 &fixture.media,
-                Arc::new(hex_engine::SineTable::new()),
+                Arc::new(hex_devices::SineTable::new()),
                 None,
                 &hex_engine::audio_transform::AudioTransformPreparation::default(),
                 &resources,

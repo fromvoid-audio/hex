@@ -1,7 +1,8 @@
 //! Headless prepared-callback transport timings; no physical device is used.
 use hex_audio::prepared;
+use hex_devices::SineTable;
 use hex_engine::{
-    LaunchQuantization, PreparedRevision, SessionPlaybackCommand, SineTable,
+    LaunchQuantization, PreparedRevision, SessionPlaybackCommand,
     playback::{Playback, PlaybackCommand},
 };
 use hex_project::{BeatTime, Command, Created, Editor, Project};

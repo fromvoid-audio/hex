@@ -1524,7 +1524,7 @@ fn commit_held_eq(h: &mut Harness, key: GestureKey, device: hex_project::DeviceI
     assert_eq!(
         hex_engine::native_device_parameter(
             committed.state.project.device(device).unwrap().state(),
-            hex_engine::eq::OUTPUT_GAIN,
+            hex_devices::eq::OUTPUT_GAIN,
         )
         .unwrap(),
         ParameterValue::Float(0.5),
@@ -1650,7 +1650,7 @@ fn verified_hosted_insert_installs_original_worker_and_retains_it_for_eq_edit() 
         h.run_verified_device_insert(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
-            state: hex_engine::eq::EqState::default().encode().unwrap(),
+            state: hex_devices::eq::EqState::default().encode().unwrap(),
         }));
     let Some(Created::Device(eq)) = inserted.created else {
         panic!("fixture EQ")
@@ -1781,7 +1781,7 @@ fn verified_hosted_insert_installs_original_worker_and_retains_it_for_eq_edit() 
 
     h.run(Request::SetDeviceParameter {
         device: eq,
-        parameter: hex_engine::eq::OUTPUT_GAIN,
+        parameter: hex_devices::eq::OUTPUT_GAIN,
         value: ParameterValue::Float(0.5),
     });
     let target = h.context.unwrap();

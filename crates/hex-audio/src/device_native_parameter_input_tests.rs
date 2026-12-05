@@ -1,8 +1,9 @@
 //! Real source-fenced native input and checked host delivery; no device deadline claim.
 use super::*;
 use crate::native_parameter_input::{AbortReason, Receipt, Target};
+use hex_devices::SineTable;
 use hex_devices::utility::{UTILITY_DEFINITION, parameter};
-use hex_engine::{Audio, PreparedRevision, SineTable, playback::Playback};
+use hex_engine::{Audio, PreparedRevision, playback::Playback};
 use hex_lattice::NativeTransientValue;
 use hex_lattice_contract::{
     DeviceAutomationTarget, HostGain, NativeDeviceMetadata, ParameterValue,

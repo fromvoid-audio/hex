@@ -3,7 +3,7 @@
 //! zero total and signed-net callback allocations/frees.
 use super::resident_preview::ResidentHarness;
 use super::*;
-use hex_engine::eq::{EqState, Node, NodeId, NodeKind, NodeParameter};
+use hex_devices::eq::{EqState, Node, NodeId, NodeKind, NodeParameter};
 use hex_project::{Command, Created};
 use hex_session::device_gesture::{
     EqNodeCreationSnapshot, GestureKey, GestureRequest, GestureTarget, ParameterPairValue,
@@ -671,7 +671,7 @@ fn held_sampler_note_survives_eq_creation_commit_and_history_inside_a_launched_l
         panic!("eq")
     };
     (applied, _) = h.applied(applied);
-    let input = Arc::new(hex_engine::computer_keyboard::ComputerKeyboardInput::default());
+    let input = Arc::new(hex_live_input::ComputerKeyboardInput::default());
     h.run(Request::PrepareComputerKeyboard {
         project_generation: 0,
         revision: added.state.revision,
@@ -759,7 +759,7 @@ fn held_sampler_note_survives_eq_creation_commit_and_history_inside_a_launched_l
 
 #[test]
 fn refused_eq_creation_releases_the_editor_and_restart_discards_only_the_preview() {
-    use hex_engine::eq::EQ_TYPE_ID;
+    use hex_devices::eq::EQ_TYPE_ID;
     use hex_project::DeviceVariant;
     use hex_session::device_gesture::GesturePhase;
     use std::sync::atomic::Ordering::Release;

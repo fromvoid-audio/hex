@@ -2,9 +2,10 @@
 #[path = "../../examples/support/session_fixture.rs"]
 mod fixture;
 
+use hex_devices::SineTable;
 use hex_engine::{
     LaunchQuantization, PlaybackAction, PlaybackCommand, PreparedRevision, Renderer,
-    SessionPlaybackCommand, SineTable, playback::Playback,
+    SessionPlaybackCommand, playback::Playback,
 };
 use std::{collections::BTreeMap, sync::Arc};
 

@@ -380,7 +380,7 @@ fn derived_pcm_render_replace_and_retire_never_allocate_or_drop_on_callback() {
             hex_engine::PreparedRevision::prepare(
                 editor.project(),
                 &std::collections::BTreeMap::from([(asset, audio)]),
-                Arc::new(hex_engine::SineTable::new()),
+                Arc::new(hex_devices::SineTable::new()),
                 None,
             )
             .unwrap(),
@@ -782,7 +782,7 @@ fn faded_and_immediate_transport_stop_mark_healthy_native_effects_stop_revoked()
         hex_engine::PreparedRevision::prepare(
             &project,
             &std::collections::BTreeMap::new(),
-            Arc::new(hex_engine::SineTable::new()),
+            Arc::new(hex_devices::SineTable::new()),
             None,
         )
         .unwrap(),

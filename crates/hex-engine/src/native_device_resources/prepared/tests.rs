@@ -9,7 +9,7 @@ use std::{collections::BTreeMap, sync::Arc};
 
 #[test]
 fn paused_native_sampler_keeps_its_resident_source_lease() {
-    use crate::computer_keyboard::ComputerKeyboardInput;
+    use crate::live_keyboard_runtime::ComputerKeyboardInput;
     use crate::playback::{Playback, PlaybackCommand};
     use hex_lattice_contract::DeviceTypeId;
 
@@ -960,7 +960,7 @@ fn registered_sampler_fixture(streamed: bool, shared: bool) {
             &resources,
         )
         .unwrap();
-        let input = Arc::new(crate::computer_keyboard::ComputerKeyboardInput::default());
+        let input = Arc::new(crate::live_keyboard_runtime::ComputerKeyboardInput::default());
         input.set_key(0, Some((60, 127, 1))).unwrap();
         keyboard
             .prepare_computer_keyboard(editor.project(), editor.project().tracks()[0].id(), input)

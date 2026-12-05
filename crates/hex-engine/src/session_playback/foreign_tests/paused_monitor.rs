@@ -217,7 +217,7 @@ fn foreign_monitor_rejects_incomplete_and_nonindependent_effect_bindings_before_
 
 #[test]
 fn paused_keyboard_with_hosted_effect_preserves_queued_pcm_and_effect_history() {
-    use crate::computer_keyboard::ComputerKeyboardInput;
+    use crate::live_keyboard_runtime::ComputerKeyboardInput;
     use crate::{PausedSourceMonitor, PlaybackCommand};
 
     let mut f = fixture(&[&[]], 1024);

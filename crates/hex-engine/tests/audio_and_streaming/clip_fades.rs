@@ -289,7 +289,12 @@ fn split_source_phase_and_corner_fades_survive_project_loop_seek_and_partitions(
     for seek in [0, 3, 4, 8] {
         let mut position = seek;
         let expected: [Frame; 37] = std::array::from_fn(|_| {
-            let frame = timeline[position];
+            // Loop (2, 9) applies a 1-frame LoopEndFade at frame 8 (`end - 1`).
+            let frame = if position == 8 {
+                [0.0; 2]
+            } else {
+                timeline[position]
+            };
             position += 1;
             if position == 9 {
                 position = 2;
@@ -325,7 +330,12 @@ fn fade_rendering_is_partition_invariant_with_global_loop_and_seek() {
     assert_eq!(actual, expected);
     let expected_gains = [0, 1, 2, 3, 4, 5, 6, 7, 8, 2, 3, 4, 5, 6, 7, 8];
     for (frame, gain_index) in expected.iter().zip(expected_gains) {
-        let sample = [0.25, 0.5, 0.75][gain_index as usize % 3] * fade.gain_at(gain_index);
+        // Loop (2, 9) applies a 1-frame LoopEndFade at frame 8 (`end - 1`).
+        let sample = if gain_index == 8 {
+            0.0
+        } else {
+            [0.25, 0.5, 0.75][gain_index as usize % 3] * fade.gain_at(gain_index)
+        };
         assert_eq!(*frame, [sample; 2]);
     }
 

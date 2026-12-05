@@ -407,7 +407,7 @@ fn paused_seek_parameter_edits_and_mutable_import_do_not_sound_while_paused() {
 
     for owner in [Owner::Arrangement, Owner::Session] {
         let case = format!("{owner:?}");
-        let keyboard = Arc::new(crate::computer_keyboard::ComputerKeyboardInput::default());
+        let keyboard = Arc::new(crate::live_keyboard_runtime::ComputerKeyboardInput::default());
         let prepare_with_keyboard = |project: &Project| {
             let revision = prepare_operator(project);
             let mut pb =

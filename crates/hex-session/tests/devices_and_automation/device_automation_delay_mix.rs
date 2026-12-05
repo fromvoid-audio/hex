@@ -179,7 +179,7 @@ fn flexible_eq_output_lane_preserves_history_and_refuses_stale_requests() {
 
 #[test]
 fn flexible_eq_node_lanes_preserve_typed_edits_history_stale_refusal_and_storage() {
-    use hex_engine::eq::{EqState, Node, NodeId, NodeKind, NodeParameter};
+    use hex_devices::eq::{EqState, Node, NodeId, NodeKind, NodeParameter};
     for field in NodeParameter::ALL {
         let mut state = EqState::default();
         let id = NodeId::new(7).unwrap();
@@ -204,8 +204,8 @@ fn flexible_eq_node_lanes_preserve_typed_edits_history_stale_refusal_and_storage
 
 #[test]
 fn flexible_eq_mode_lane_preserves_typed_edits_history_stale_refusal_and_storage() {
-    let state = hex_engine::eq::EqState::default().encode().unwrap();
-    let project = lane_case_state(state, hex_engine::eq::MODE.value());
+    let state = hex_devices::eq::EqState::default().encode().unwrap();
+    let project = lane_case_state(state, hex_devices::eq::MODE.value());
     let path = std::env::temp_dir().join(format!("hex-eq-mode-session-{}.hex", std::process::id()));
     hex_storage::save_new(&path, &project).unwrap();
     let loaded = hex_storage::load(&path);

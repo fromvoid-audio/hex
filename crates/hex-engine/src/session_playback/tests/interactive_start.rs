@@ -1104,7 +1104,7 @@ mod note_chase {
     }
 
     #[test]
-    fn audio_only_legacy_and_unavailable_session_fallback_keep_normal_pcm() {
+    fn audio_only_from_shared_keeps_normal_pcm_and_unavailable_refuses_explicitly() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
         let Created::Imported { asset, .. } = editor
             .execute(Command::from(
@@ -1135,34 +1135,46 @@ mod note_chase {
             )
             .unwrap(),
         );
-        for legacy in [false, true] {
-            let mut subject = if legacy {
-                Playback::from_shared(Arc::clone(prepared.arrangement()))
-            } else {
-                Playback::from_prepared_with_session_unavailable(
-                    Arc::clone(&prepared),
-                    SessionPlaybackError::InvalidCommand,
-                )
-            };
-            let mut oracle = Playback::from_shared(Arc::clone(prepared.arrangement()));
-            oracle.apply(PlaybackCommand::PlayFrom(7));
-            subject
-                .try_apply_action(PlaybackAction::Transport(
-                    PlaybackCommand::PlayFromWithNoteChase {
-                        frame: 7,
-                        note_chase: crate::NoteChase::Off,
-                    },
-                ))
-                .unwrap();
-            let mut actual = [[0.0; 2]; 8];
-            let mut expected = actual;
-            subject.render(&mut actual).unwrap();
-            oracle.render(&mut expected).unwrap();
-            assert_eq!(actual, expected);
-            assert!(actual.iter().flatten().any(|sample| *sample != 0.0));
-            assert_eq!(subject.position(), 15);
-            assert!(subject.playing());
-        }
+        let mut subject = Playback::from_shared(Arc::clone(prepared.arrangement()));
+        let mut oracle = Playback::from_prepared(Arc::clone(&prepared));
+        oracle.apply(PlaybackCommand::PlayFrom(7));
+        subject
+            .try_apply_action(PlaybackAction::Transport(
+                PlaybackCommand::PlayFromWithNoteChase {
+                    frame: 7,
+                    note_chase: crate::NoteChase::Off,
+                },
+            ))
+            .unwrap();
+        let mut actual = [[0.0; 2]; 8];
+        let mut expected = actual;
+        subject.render(&mut actual).unwrap();
+        oracle.render(&mut expected).unwrap();
+        assert_eq!(actual, expected);
+        assert!(actual.iter().flatten().any(|sample| *sample != 0.0));
+        assert_eq!(subject.position(), 15);
+        assert!(subject.playing());
+
+        let mut unavailable = Playback::from_prepared_with_session_unavailable(
+            Arc::clone(&prepared),
+            SessionPlaybackError::InvalidCommand,
+        );
+        assert_eq!(
+            unavailable.try_apply_action(PlaybackAction::Transport(
+                PlaybackCommand::PlayFromWithNoteChase {
+                    frame: 7,
+                    note_chase: crate::NoteChase::Off,
+                },
+            )),
+            Err(crate::PlaybackActionError::SessionUnavailable(
+                SessionPlaybackError::InvalidCommand,
+            ))
+        );
+        let mut untouched = [[0.25; 2]; 8];
+        assert!(unavailable.render(&mut untouched).is_err());
+        assert_eq!(untouched, [[0.25; 2]; 8]);
+        assert_eq!(unavailable.position(), 0);
+        assert!(!unavailable.playing());
     }
 
     #[test]
@@ -1179,7 +1191,9 @@ mod note_chase {
         });
         assert_eq!(
             playback.try_apply_declicked_action(action),
-            Err(crate::PlaybackActionError::SessionNotPrepared)
+            Err(crate::PlaybackActionError::SessionUnavailable(
+                SessionPlaybackError::InvalidCommand,
+            ))
         );
         assert_eq!(playback.position(), 50);
         assert!(playback.playing());

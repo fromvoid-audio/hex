@@ -50,13 +50,13 @@ impl EditorView {
         // allocating a bank proportional to a potentially very large selection.
         let mut entered = Vec::new();
         entered
-            .try_reserve_exact(hex_engine::computer_keyboard::MAX_NOTE_AUDITION_NOTES + 1)
+            .try_reserve_exact(hex_live_input::MAX_NOTE_AUDITION_NOTES + 1)
             .map_err(|_| "could not reserve marquee audition")?;
         entered.extend(
             hits.iter()
                 .copied()
                 .filter(|id| previous.binary_search(id).is_err())
-                .take(hex_engine::computer_keyboard::MAX_NOTE_AUDITION_NOTES + 1),
+                .take(hex_live_input::MAX_NOTE_AUDITION_NOTES + 1),
         );
         marquee.apply_live(&mut self.midi_editor.selection)?;
         if !entered.is_empty() {

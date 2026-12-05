@@ -72,7 +72,7 @@ fn midi_recording_captures_input_quantization_before_worker_preparation(
         hex_engine::PreparedRevision::prepare(
             &project,
             &Default::default(),
-            Arc::new(hex_engine::SineTable::new()),
+            Arc::new(hex_devices::SineTable::new()),
             None,
         )
         .unwrap(),
@@ -215,7 +215,7 @@ fn exercise_midi_recording_terminal(cx: &mut gpui::TestAppContext, case: u8) {
         hex_engine::PreparedRevision::prepare(
             &project,
             &Default::default(),
-            Arc::new(hex_engine::SineTable::new()),
+            Arc::new(hex_devices::SineTable::new()),
             None,
         )
         .unwrap(),

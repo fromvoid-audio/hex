@@ -1,8 +1,7 @@
 //! Prepared callback control/snapshot benchmark; no CPAL stream or device.
 use hex_audio::prepared::{self, SESSION_ROUTE_CAPACITY, SessionRouteEntry, SessionRouteOwner};
-use hex_engine::{
-    LaunchQuantization, SessionPlayback, SessionPlaybackCommand, SineTable, playback::Playback,
-};
+use hex_devices::SineTable;
+use hex_engine::{LaunchQuantization, SessionPlayback, SessionPlaybackCommand, playback::Playback};
 use hex_project::{BeatTime, Command, Created, Editor, Project};
 use std::{collections::BTreeMap, error::Error, hint::black_box, sync::Arc, time::Instant};
 

@@ -187,7 +187,7 @@ mod tests {
             hex_engine::PreparedRevision::prepare(
                 &hex_project::Project::new(48_000).unwrap(),
                 &std::collections::BTreeMap::new(),
-                std::sync::Arc::new(hex_engine::SineTable::new()),
+                std::sync::Arc::new(hex_devices::SineTable::new()),
                 None,
             )
             .unwrap(),

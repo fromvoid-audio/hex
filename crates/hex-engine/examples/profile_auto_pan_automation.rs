@@ -1,7 +1,8 @@
 //! Optimized, headless component timing for one Auto Pan per track. This excludes
 //! native APIs, streaming, worker publication and physical output deadlines.
+use hex_devices::SineTable;
 use hex_devices::auto_pan::{AUTO_PAN_DEFINITION, AUTO_PAN_TYPE_ID, parameter};
-use hex_engine::{Audio, PreparedRevision, SessionPlayback, SessionPlaybackCommand, SineTable};
+use hex_engine::{Audio, PreparedRevision, SessionPlayback, SessionPlaybackCommand};
 use hex_lattice::NativeDeviceDefinition;
 use hex_lattice_contract::NativeDeviceMetadata;
 use hex_project::{
