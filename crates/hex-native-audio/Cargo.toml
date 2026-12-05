@@ -14,6 +14,7 @@ recording-fault-test-support = ["hex-session/recording-fault-test-support"]
 [dependencies]
 hex-audio = { path = "../hex-audio" }
 hex-diagnostics = { path = "../hex-diagnostics" }
+hex-editor-backend = { path = "../hex-editor-backend" }
 hex-engine = { path = "../hex-engine" }
 hex-export = { path = "../hex-export" }
 hex-media = { path = "../hex-media" }
@@ -21,7 +22,6 @@ hex-plugin-catalog = { path = "../hex-plugin-catalog" }
 hex-preferences = { path = "../hex-preferences" }
 hex-session = { path = "../hex-session" }
 hex-stream = { path = "../hex-stream" }
-hex-ui = { path = "../hex-ui" }
 
 [dev-dependencies]
 allocation-counter = "=0.8.1"

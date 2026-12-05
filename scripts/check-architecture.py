@@ -56,11 +56,13 @@ ALLOWED = {
     'hex-sandbox': {'hex-devices', 'hex-preferences', 'hex-project', 'hex-ui-model', 'hex-ui-kit', 'hex-widgets'},
     # Concrete catalog/pair custody and control disposal, never an engine->stream edge.
     'hex-audio': {'hex-live-input', 'hex-engine', 'hex-stream', 'hex-plugin-host', 'hex-plugin-state', 'hex-plugin-worker', 'hex-lattice', 'hex-lattice-contract'},
-    'hex-ui': {'hex-devices', 'hex-plugin-catalog', 'hex-mts', 'hex-tuning', 'hex-midi', 'hex-live-input', 'hex-diagnostics', 'hex-report', 'hex-engine', 'hex-audio', 'hex-session', 'hex-project', 'hex-library', 'hex-preferences', 'hex-lattice-contract', 'hex-ui-model', 'hex-ui-kit', 'hex-widgets'},
+    # GPUI-free desktop-to-editor audio readiness and publication contract.
+    'hex-editor-backend': {'hex-audio', 'hex-engine', 'hex-session', 'hex-lattice-contract'},
+    'hex-ui': {'hex-devices', 'hex-plugin-catalog', 'hex-mts', 'hex-tuning', 'hex-midi', 'hex-live-input', 'hex-diagnostics', 'hex-report', 'hex-engine', 'hex-audio', 'hex-session', 'hex-project', 'hex-library', 'hex-preferences', 'hex-lattice-contract', 'hex-editor-backend', 'hex-ui-model', 'hex-ui-kit', 'hex-widgets'},
     # Native desktop audio host-adapter boundary: injects the Session sink and
     # binds neutral source facts to actual audio/stream/export constructor custody;
     # no GPUI, update supervision, or crash-report transport.
-    'hex-native-audio': {'hex-diagnostics', 'hex-ui', 'hex-audio', 'hex-engine', 'hex-session', 'hex-stream', 'hex-media', 'hex-export', 'hex-plugin-catalog', 'hex-preferences'},
+    'hex-native-audio': {'hex-diagnostics', 'hex-editor-backend', 'hex-audio', 'hex-engine', 'hex-session', 'hex-stream', 'hex-media', 'hex-export', 'hex-plugin-catalog', 'hex-preferences'},
     # Thin desktop shell: composes the GPUI app, native audio backend, MIDI/MTS
     # workers, update supervision, and crash-report worker.
     'hex-desktop': {'hex-native-audio', 'hex-mts', 'hex-midi', 'hex-diagnostics', 'hex-report', 'hex-ui', 'hex-audio'},

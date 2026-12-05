@@ -855,7 +855,7 @@ impl NativeAudioSink {
                         "submitted",
                         EditorPublicationState::ResidentSubmitted {
                             audio_revision,
-                            metadata,
+                            metadata: Box::new(metadata),
                             observation,
                         },
                     );

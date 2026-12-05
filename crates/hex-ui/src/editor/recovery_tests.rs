@@ -1724,7 +1724,7 @@ impl WorkerAudioSink for Sink {
             output_identity,
             state: EditorPublicationState::ResidentSubmitted {
                 audio_revision: revision,
-                metadata,
+                metadata: Box::new(metadata),
                 observation,
             },
         };

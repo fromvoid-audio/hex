@@ -75,6 +75,7 @@ hex-audio = { path = "../hex-audio" }
 hex-library = { path = "../hex-library" }
 hex-preferences = { path = "../hex-preferences" }
 hex-lattice-contract = { path = "../hex-lattice-contract" }
+hex-editor-backend = { path = "../hex-editor-backend" }
 hex-ui-model = { path = "../hex-ui-model" }
 hex-ui-kit = { path = "../hex-ui-kit" }
 hex-widgets = { path = "../hex-widgets" }

@@ -284,7 +284,7 @@ fn worker_preview_ack_case(cx: &mut gpui::TestAppContext, loaded_sampler: bool) 
             crate::EditorPublicationState::ResidentSubmitted {
                 audio_revision: preview_revision,
                 observation: Arc::clone(&observation),
-                metadata,
+                metadata: Box::new(metadata),
             },
         );
         view.tick(cx);
@@ -313,7 +313,7 @@ fn worker_preview_ack_case(cx: &mut gpui::TestAppContext, loaded_sampler: bool) 
             crate::EditorPublicationState::ResidentSubmitted {
                 audio_revision: canonical_revision,
                 observation: Arc::clone(&observation),
-                metadata,
+                metadata: Box::new(metadata),
             },
         );
         view.tick(cx);
@@ -354,7 +354,7 @@ fn worker_preview_ack_case(cx: &mut gpui::TestAppContext, loaded_sampler: bool) 
             crate::EditorPublicationState::ResidentSubmitted {
                 audio_revision: clip_revision,
                 observation: Arc::clone(&observation),
-                metadata,
+                metadata: Box::new(metadata),
             },
         );
         assert!(
@@ -387,7 +387,7 @@ fn worker_preview_ack_case(cx: &mut gpui::TestAppContext, loaded_sampler: bool) 
             crate::EditorPublicationState::ResidentSubmitted {
                 audio_revision: clip_revision,
                 observation: Arc::clone(&observation),
-                metadata,
+                metadata: Box::new(metadata),
             },
         );
         view.tick(cx);
@@ -437,7 +437,7 @@ fn worker_preview_ack_case(cx: &mut gpui::TestAppContext, loaded_sampler: bool) 
             crate::EditorPublicationState::ResidentSubmitted {
                 audio_revision: stale_revision,
                 observation: Arc::clone(&observation),
-                metadata,
+                metadata: Box::new(metadata),
             },
         );
         view.tick(cx);
@@ -452,7 +452,7 @@ fn worker_preview_ack_case(cx: &mut gpui::TestAppContext, loaded_sampler: bool) 
             crate::EditorPublicationState::ResidentSubmitted {
                 audio_revision: clip_revision,
                 observation: Arc::clone(&observation),
-                metadata,
+                metadata: Box::new(metadata),
             },
         );
         view.tick(cx);
@@ -469,7 +469,7 @@ fn worker_preview_ack_case(cx: &mut gpui::TestAppContext, loaded_sampler: bool) 
             crate::EditorPublicationState::ResidentSubmitted {
                 audio_revision: restored_revision,
                 observation: Arc::clone(&observation),
-                metadata,
+                metadata: Box::new(metadata),
             },
         );
         backend.render(&mut [[0.0; 2]; 64]).unwrap();
@@ -565,7 +565,7 @@ fn worker_preview_ack_case(cx: &mut gpui::TestAppContext, loaded_sampler: bool) 
             crate::EditorPublicationState::ResidentSubmitted {
                 audio_revision: runtime_revision,
                 observation: Arc::clone(&runtime_observation),
-                metadata,
+                metadata: Box::new(metadata),
             },
         );
         assert!(
@@ -620,7 +620,7 @@ fn worker_preview_ack_case(cx: &mut gpui::TestAppContext, loaded_sampler: bool) 
             crate::EditorPublicationState::ResidentSubmitted {
                 audio_revision: rejected,
                 observation: runtime_observation,
-                metadata,
+                metadata: Box::new(metadata),
             },
         );
         view.tick(cx);
@@ -728,7 +728,7 @@ fn resident_publication_correlates_preview_restart_and_stopped_restore(
             crate::EditorPublicationState::ResidentSubmitted {
                 audio_revision: 7,
                 observation: Arc::clone(&observation),
-                metadata,
+                metadata: Box::new(metadata),
             },
         );
         assert!(view.audio_pub.playback_candidates.is_empty());
@@ -745,7 +745,7 @@ fn resident_publication_correlates_preview_restart_and_stopped_restore(
             crate::EditorPublicationState::ResidentSubmitted {
                 audio_revision: 7,
                 observation: Arc::clone(&observation),
-                metadata,
+                metadata: Box::new(metadata),
             },
         );
         let candidate = view.audio_pub.playback_candidates.back().unwrap();
@@ -771,7 +771,7 @@ fn resident_publication_correlates_preview_restart_and_stopped_restore(
                 state: crate::EditorPublicationState::ResidentSubmitted {
                     audio_revision: 7,
                     observation: Arc::clone(&observation),
-                    metadata,
+                    metadata: Box::new(metadata),
                 },
             });
         view.reset_output_publication_tracking(Some(42));
@@ -787,7 +787,7 @@ fn resident_publication_correlates_preview_restart_and_stopped_restore(
                 state: crate::EditorPublicationState::ResidentSubmitted {
                     audio_revision: 7,
                     observation: Arc::clone(&observation),
-                    metadata,
+                    metadata: Box::new(metadata),
                 },
             });
         view.reset_output_publication_tracking(Some(42));
@@ -797,7 +797,7 @@ fn resident_publication_correlates_preview_restart_and_stopped_restore(
             crate::EditorPublicationState::ResidentSubmitted {
                 audio_revision: 7,
                 observation: Arc::clone(&observation),
-                metadata,
+                metadata: Box::new(metadata),
             },
         );
         assert_eq!(view.audio_pub.playback_candidates.len(), 1);
@@ -810,7 +810,7 @@ fn resident_publication_correlates_preview_restart_and_stopped_restore(
             crate::EditorPublicationState::ResidentSubmitted {
                 audio_revision: 8,
                 observation: Arc::clone(&observation),
-                metadata: canonical_metadata,
+                metadata: Box::new(canonical_metadata),
             },
         );
         assert_eq!(
@@ -824,7 +824,7 @@ fn resident_publication_correlates_preview_restart_and_stopped_restore(
             crate::EditorPublicationState::ResidentSubmitted {
                 audio_revision: 9,
                 observation: Arc::clone(&observation),
-                metadata: canonical_metadata,
+                metadata: Box::new(canonical_metadata),
             },
         );
         assert_eq!(
