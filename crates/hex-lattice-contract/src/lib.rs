@@ -39,6 +39,7 @@ mod foreign_binding;
 mod foreign_parameter;
 pub mod package_abi;
 pub mod package_ui;
+pub mod realtime_guard;
 mod vst3_state_approval;
 pub use device_assets::{
     DeviceAssetKey, DeviceAssetReference, DeviceAssetSlot, MAX_DEVICE_ASSET_REFERENCES,
@@ -47,6 +48,10 @@ pub use foreign_binding::ForeignProcessorBinding;
 pub use foreign_parameter::{
     ForeignParameterPoint, MAX_FOREIGN_AUTOMATION_TARGETS, MAX_FOREIGN_PARAMETER_POINTS,
     MAX_FOREIGN_TIMING_CHANGES,
+};
+pub use realtime_guard::{
+    RealtimeCallbackGuard, enter_realtime_callback, is_in_realtime_callback,
+    realtime_drop_violations, record_realtime_drop_violation,
 };
 pub use vst3_state_approval::{Vst3StateAuthority, Vst3StateVerifier};
 mod parameter_semantics;
