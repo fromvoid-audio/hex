@@ -169,7 +169,7 @@ where
 pub(crate) fn headless_worker_output(
     rate: u32,
 ) -> Result<(WorkerPreparedOutput, crate::worker_fixture::HeadlessBackend), String> {
-    headless_worker_output_with_outcomes(rate, false)
+    headless_worker_output_with_options(rate, false, 0)
 }
 
 #[cfg(feature = "worker-test-support")]
@@ -177,8 +177,22 @@ pub(crate) fn headless_worker_output_with_outcomes(
     rate: u32,
     reliable: bool,
 ) -> Result<(WorkerPreparedOutput, crate::worker_fixture::HeadlessBackend), String> {
+    headless_worker_output_with_options(rate, reliable, 0)
+}
+
+#[cfg(feature = "worker-test-support")]
+pub(crate) fn headless_worker_output_with_options(
+    rate: u32,
+    reliable: bool,
+    worker_count: usize,
+) -> Result<(WorkerPreparedOutput, crate::worker_fixture::HeadlessBackend), String> {
     let lease = lifecycle::Lease::acquire()?;
     let (mut control, mut callback) = prepared::channel(rate).map_err(|e| e.to_string())?;
+    if worker_count > 0 {
+        let pool = crate::worker_pool::AudioWorkerPool::new(worker_count, rate)
+            .map_err(|e| e.to_string())?;
+        callback.attach_worker_pool_on_control(pool);
+    }
     let action_outcomes = if reliable {
         Some(
             control

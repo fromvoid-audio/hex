@@ -291,6 +291,15 @@ pub fn open(rate: u32) -> Result<(crate::WorkerPreparedOutput, HeadlessBackend),
     crate::device::headless_worker_output(rate)
 }
 
+/// Open a headless split worker with a preallocated `AudioWorkerPool` attached
+/// on the control thread (matching production `open_prepared` wave execution).
+pub fn open_with_worker_pool(
+    rate: u32,
+    worker_count: usize,
+) -> Result<(crate::WorkerPreparedOutput, HeadlessBackend), String> {
+    crate::device::headless_worker_output_with_options(rate, false, worker_count)
+}
+
 /// Open a headless split worker with the reliable outcome reader selected.
 pub fn open_with_reliable_action_outcomes(
     rate: u32,
@@ -317,10 +326,24 @@ pub fn open_after_retirement(
     rate: u32,
     reliable_action_outcomes: bool,
 ) -> Result<(crate::WorkerPreparedOutput, HeadlessBackend), String> {
+    open_after_retirement_with_worker_pool(rate, reliable_action_outcomes, 0)
+}
+
+/// Open a headless worker with an optional `AudioWorkerPool` once a previous
+/// output's lease has retired.
+pub fn open_after_retirement_with_worker_pool(
+    rate: u32,
+    reliable_action_outcomes: bool,
+    worker_count: usize,
+) -> Result<(crate::WorkerPreparedOutput, HeadlessBackend), String> {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     loop {
         let seen = crate::lifecycle::Lease::release_generation();
-        match crate::device::headless_worker_output_with_outcomes(rate, reliable_action_outcomes) {
+        match crate::device::headless_worker_output_with_options(
+            rate,
+            reliable_action_outcomes,
+            worker_count,
+        ) {
             Err(error) if error == "audio output is open or still shutting down" => {
                 let Some(remaining) = deadline.checked_duration_since(std::time::Instant::now())
                 else {
