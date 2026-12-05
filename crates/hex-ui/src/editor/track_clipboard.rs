@@ -252,6 +252,11 @@ impl EditorView {
         self.midi_editor.selection.clear();
         self.midi_editor.note_gesture = None;
         self.midi_editor.group_gesture = None;
+        self.reconcile_arrangement_focus();
+        self.timeline_nav
+            .arrangement_focus
+            .reveal_created_tracks(&ids);
+        self.reconcile_arrangement_focus();
         self.update_track_selection_status();
     }
 }

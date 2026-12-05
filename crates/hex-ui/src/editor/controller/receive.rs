@@ -905,6 +905,7 @@ impl EditorView {
             self.timeline_nav
                 .arrangement_focus
                 .reveal_created_track(track);
+            self.reconcile_arrangement_focus();
         } else if let Some(hex_project::Created::Clip(clip)) = event.created {
             let track = self.state.as_ref().and_then(|state| {
                 state

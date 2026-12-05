@@ -1,28 +1,40 @@
 //! Read-only Arrangement track visibility over selected canonical section intervals.
-//! Rebuild once per document/revision/section selection or group-fold change, never per row.
-//! Nonadjacent sections form a union, not a hull. No selection leaves the view
-//! unfiltered by section while the mode stays armed. Ancestor groups of retained tracks
-//! stay visible; retained tracks expose all their clips,
-//! including outside the selected intervals. Edits retain canonical IDs/indices.
-//! A newly acknowledged track, or an already-visible track that becomes empty
-//! while still selected in the same focused section(s), stays visible while it
-//! remains the active track. This exception is view-only and ends on selection,
-//! section, focus-mode or document change.
+//! Rebuild once per document/revision/section selection, armed-track, retention, or
+//! group-fold change, never per row. Nonadjacent sections form a union, not a hull.
+//! No selection leaves the view unfiltered by section while the mode stays armed.
+//! Ancestor groups of retained tracks stay visible; retained tracks expose all their
+//! clips, including outside the selected intervals. Edits retain canonical IDs/indices.
+//!
+//! While focused on the same selected section(s), newly created/duplicated tracks and
+//! already-visible tracks whose content becomes empty, muted, or disarmed stay visible
+//! (sticky retention) until they gain matching content, the selected section scope
+//! changes, or Smart Q sweeps them. Record-armed tracks match the filter directly.
+//! Exiting focus and returning on the same section selection seeds any newly selected
+//! previously-hidden tracks into retention (peek-and-grab). Smart Q sweeps unmatched
+//! retained tracks when any are visible, and turns focus off once the view is clean.
+//!
 //! Fold state is view-only: collapsed groups retain their row while hiding all
 //! descendants. Nested folds persist when an outer group is opened; document
 //! replacement clears them and deleted group identities are retired.
 use super::EditorView;
 use crate::theme;
-use gpui::{Context, Div, Entity, Focusable, Subscription, Window, div, prelude::*, px};
+use gpui::{Context, Div, Entity, Focusable, Subscription, Window, div, prelude::*, px, rgb};
 use hex_project::{ClipId, Project, SectionId, TrackId};
 use hex_widgets::{Toggle, ToggleAppearance, ToggleChanged, ToggleConfig};
-use std::rc::Rc;
+use std::{collections::BTreeSet, rc::Rc};
+
+struct PeekContext {
+    generation: u64,
+    selected: Vec<SectionId>,
+    previously_visible: BTreeSet<TrackId>,
+}
 
 #[derive(Default)]
 pub(super) struct State {
     pub(super) projection: visibility::Projection,
     restore_scroll: Option<(TrackId, gpui::Pixels)>,
     pub(super) pending_restore: Option<(TrackId, gpui::Pixels)>,
+    peek: Option<PeekContext>,
     toggle: Option<Entity<Toggle>>,
     toggle_subscription: Option<Subscription>,
 }
@@ -37,12 +49,13 @@ impl State {
         self.projection = visibility::Projection::default();
         self.restore_scroll = None;
         self.pending_restore = None;
-    }
-    pub(super) fn observe_active_track(&mut self, active: Option<TrackId>) {
-        self.projection.observe_active_track(active);
+        self.peek = None;
     }
     pub(super) fn reveal_created_track(&mut self, track: TrackId) {
         self.projection.reveal_created_track(track);
+    }
+    pub(super) fn reveal_created_tracks(&mut self, tracks: &[TrackId]) {
+        self.projection.reveal_created_tracks(tracks);
     }
     fn rebuild(
         &mut self,
@@ -50,16 +63,24 @@ impl State {
         revision: u64,
         project: &Project,
         selected: &[SectionId],
-        active_track: Option<TrackId>,
+        armed: &[TrackId],
     ) -> bool {
         if self.projection.generation_changed(generation) {
             self.restore_scroll = None;
             self.pending_restore = None;
+            self.peek = None;
+        }
+        if !self.projection.enabled
+            && self.peek.as_ref().is_some_and(|peek| {
+                peek.generation != generation || peek.selected.as_slice() != selected
+            })
+        {
+            self.peek = None;
         }
         let had_ranges = !self.projection.ranges.is_empty();
-        let changed =
-            self.projection
-                .rebuild(generation, revision, project, selected, active_track);
+        let changed = self
+            .projection
+            .rebuild(generation, revision, project, selected, armed);
         if changed
             && had_ranges
             && self.projection.ranges.is_empty()
@@ -102,8 +123,60 @@ impl EditorView {
     pub(super) fn arrangement_focus_tints(&self) -> Rc<[FocusedSectionTint]> {
         Rc::clone(&self.timeline_nav.arrangement_focus.projection.tints)
     }
-    pub(super) fn arrangement_revealed_track(&self) -> Option<TrackId> {
-        self.timeline_nav.arrangement_focus.projection.new_track
+    #[cfg(all(test, feature = "ui-test-support"))]
+    pub(super) fn arrangement_retained_tracks(&self) -> &BTreeSet<TrackId> {
+        self.timeline_nav
+            .arrangement_focus
+            .projection
+            .retained_tracks()
+    }
+    pub(super) fn arrangement_focus_sweepable_count(&self) -> usize {
+        self.timeline_nav
+            .arrangement_focus
+            .projection
+            .sweepable_count()
+    }
+    /// Tracks visible in the focused Arrangement beyond clip-section intersection
+    /// (sticky retained tracks plus record-armed tracks), in canonical sorted order.
+    pub(super) fn arrangement_extra_visible_tracks(&self) -> Vec<TrackId> {
+        let projection = &self.timeline_nav.arrangement_focus.projection;
+        let retained = projection.retained_tracks();
+        let armed = projection.armed_tracks();
+        if retained.is_empty() && armed.is_empty() {
+            return Vec::new();
+        }
+        let mut tracks: Vec<TrackId> = retained.iter().copied().collect();
+        for &id in armed {
+            if !retained.contains(&id) {
+                tracks.push(id);
+            }
+        }
+        tracks.sort_unstable();
+        tracks
+    }
+    fn arrangement_focus_armed_tracks(&self) -> Vec<TrackId> {
+        let mut armed = Vec::new();
+        if self
+            .recording
+            .mode
+            .has_armed_tracks(self.project_generation)
+        {
+            armed.extend(
+                self.recording
+                    .mode
+                    .armed_tracks_for(self.project_generation),
+            );
+        }
+        if let Some(audio) = self
+            .recording
+            .audio
+            .armed_track_for(self.project_generation)
+            && !armed.contains(&audio)
+        {
+            armed.push(audio);
+        }
+        armed.sort_unstable();
+        armed
     }
     pub(super) fn arrangement_clip_visible(&self, id: ClipId) -> bool {
         !self.timeline_nav.arrangement_focus.projection.filtering()
@@ -174,17 +247,27 @@ impl EditorView {
     }
     pub(super) fn reconcile_arrangement_focus(&mut self) {
         if let Some(state) = &self.state {
+            let armed = self.arrangement_focus_armed_tracks();
             if self.timeline_nav.arrangement_focus.rebuild(
                 self.project_generation,
                 state.revision,
                 &state.project,
                 self.timeline_nav.sections.selected_ids(),
-                self.selected_track,
+                &armed,
             ) {
                 self.invalidate_arrangement_track_layout();
             }
         } else {
             self.timeline_nav.arrangement_focus.reset();
+        }
+    }
+    /// Enable section focus strictly from loop auto-focus without peek-and-grab.
+    pub(super) fn enable_arrangement_focus_strict(&mut self) {
+        self.timeline_nav.arrangement_focus.peek = None;
+        if !self.timeline_nav.arrangement_focus.projection.enabled {
+            self.toggle_arrangement_focus();
+        } else {
+            self.reconcile_arrangement_focus();
         }
     }
     pub(super) fn toggle_arrangement_focus(&mut self) {
@@ -195,6 +278,38 @@ impl EditorView {
         self.cancel_pending_loop_focus();
         self.reconcile_arrangement_focus();
         if self.timeline_nav.arrangement_focus.projection.enabled {
+            if self
+                .timeline_nav
+                .arrangement_focus
+                .projection
+                .sweepable_count()
+                > 0
+            {
+                let swept = self.timeline_nav.arrangement_focus.projection.sweep();
+                self.reconcile_arrangement_focus();
+                self.status = if swept == 1 {
+                    "section focus refreshed · hid 1 track · q clears section focus".into()
+                } else {
+                    format!("section focus refreshed · hid {swept} tracks · q clears section focus")
+                };
+                return;
+            }
+            self.timeline_nav.arrangement_focus.peek = (!self
+                .timeline_nav
+                .arrangement_focus
+                .projection
+                .ranges
+                .is_empty())
+            .then(|| PeekContext {
+                generation: self.project_generation,
+                selected: self.timeline_nav.sections.selected_ids().to_vec(),
+                previously_visible: self
+                    .timeline_nav
+                    .arrangement_focus
+                    .projection
+                    .tracks
+                    .clone(),
+            });
             self.timeline_nav.arrangement_focus.projection.enabled = false;
             self.timeline_nav.arrangement_focus.pending_restore =
                 self.timeline_nav.arrangement_focus.restore_scroll.take();
@@ -205,8 +320,45 @@ impl EditorView {
                 .arrangement_list_track_index(top.item_ix)
                 .and_then(|index| self.state.as_ref()?.project.tracks().get(index))
                 .map(|t| (t.id(), top.offset_in_item));
+            let grabbed = self
+                .timeline_nav
+                .arrangement_focus
+                .peek
+                .take()
+                .filter(|peek| {
+                    peek.generation == self.project_generation
+                        && peek.selected.as_slice() == self.timeline_nav.sections.selected_ids()
+                })
+                .map(|peek| {
+                    let mut selected = self.selected_track_ids();
+                    if selected.is_empty()
+                        && let Some(track) = self.selected_track
+                    {
+                        selected.push(track);
+                    }
+                    selected
+                        .into_iter()
+                        .filter(|id| !peek.previously_visible.contains(id))
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
             self.timeline_nav.arrangement_focus.projection.enabled = true;
-            self.status = "section focus on · select section(s) · q clears section focus".into();
+            if !grabbed.is_empty() {
+                self.timeline_nav
+                    .arrangement_focus
+                    .projection
+                    .seed_retained_tracks(&grabbed);
+            }
+            self.reconcile_arrangement_focus();
+            let retained = self.arrangement_focus_sweepable_count();
+            self.status = if retained == 1 {
+                "section focus on · kept 1 selected track · q refreshes".into()
+            } else if retained > 1 {
+                format!("section focus on · kept {retained} selected tracks · q refreshes")
+            } else {
+                "section focus on · select section(s) · q clears section focus".into()
+            };
+            return;
         }
         self.reconcile_arrangement_focus();
     }
@@ -235,38 +387,67 @@ impl EditorView {
                 Toggle::from_config(cx, config.with_appearance(ToggleAppearance::CompactButton))
             });
             toggle.update(cx, |toggle, cx| toggle.set_tab_navigation(true, cx));
-            let sub = cx.subscribe(&toggle, |view, _, event: &ToggleChanged, cx| {
+            let sub = cx.subscribe(&toggle, |view, toggle, event: &ToggleChanged, cx| {
                 if view.arrangement_view_change_available(cx)
                     && view.timeline_nav.arrangement_focus.projection.enabled != event.checked
                 {
                     view.toggle_arrangement_focus();
                 }
+                let checked = view.timeline_nav.arrangement_focus.projection.enabled;
+                toggle.update(cx, |toggle, cx| toggle.set_checked(checked, cx));
                 cx.notify();
             });
             self.timeline_nav.arrangement_focus.toggle = Some(toggle);
             self.timeline_nav.arrangement_focus.toggle_subscription = Some(sub);
         }
         let enabled = self.arrangement_view_change_available_with_tempo(tempo_editing, cx);
+        let focus_enabled = self.timeline_nav.arrangement_focus.projection.enabled;
+        let sweepable = self.arrangement_focus_sweepable_count();
         if let Some(toggle) = &self.timeline_nav.arrangement_focus.toggle {
             toggle.update(cx, |toggle, cx| {
-                toggle.set_checked(self.timeline_nav.arrangement_focus.projection.enabled, cx);
+                toggle.set_checked(focus_enabled, cx);
                 toggle.set_enabled(enabled, cx);
                 let _ = toggle.set_external_style(theme::control_style(), cx);
             });
         }
+        let tooltip = if !focus_enabled {
+            "focus selected sections · q".to_string()
+        } else if sweepable == 1 {
+            "hide 1 unmatched track · q".to_string()
+        } else if sweepable > 1 {
+            format!("hide {sweepable} unmatched tracks · q")
+        } else {
+            "clear section focus · q".to_string()
+        };
         div()
             .id("section-focus-control")
             .debug_selector(|| "section-focus-control".into())
+            .relative()
             .flex()
             .items_center()
             .w(px(20.0))
             .h(px(20.0))
             .flex_shrink_0()
             .children(self.timeline_nav.arrangement_focus.toggle.clone())
-            .tooltip(|_, cx| {
+            .when(focus_enabled && sweepable > 0, |control| {
+                control.child(
+                    div()
+                        .debug_selector(|| "section-focus-dirty-dot".into())
+                        .absolute()
+                        .top(px(1.0))
+                        .right(px(1.0))
+                        .size(px(5.0))
+                        .rounded_full()
+                        .border_1()
+                        .border_color(rgb(theme::color(theme::PaletteRole::Background)))
+                        .bg(rgb(theme::color(theme::PaletteRole::WarmAccent))),
+                )
+            })
+            .tooltip(move |_, cx| {
+                let description = tooltip.clone();
                 cx.new(|_| super::transport::MiniTooltip {
                     kind: crate::tooltips::Kind::Identification,
-                    description: "focus selected sections · q".into(),
+                    description: description.into(),
                 })
                 .into()
             })

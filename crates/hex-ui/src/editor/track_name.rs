@@ -232,9 +232,6 @@ impl EditorView {
             .find(|id| *id == focused)
             .unwrap_or(ids[0]);
         self.selected_track = Some(primary);
-        self.timeline_nav
-            .arrangement_focus
-            .observe_active_track(Some(primary));
         self.session_grid.focused_return = None;
         self.session_grid.selected_cell = None;
         self.session_grid.selected_scene = None;

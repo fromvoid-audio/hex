@@ -133,7 +133,8 @@ fn matching_tracks_keep_nested_ancestors_and_revealed_track_context() {
         "a gap between selected subtrees remains a real move"
     );
     let ranges = [(48_000, 72_000)];
-    let visible = visibility::visible_tracks(project, &ranges, None, None);
+    let empty = BTreeSet::new();
+    let visible = visibility::visible_tracks(project, &ranges, &[], &empty, None);
     assert_eq!(visible, BTreeSet::from([outer, inner, inside]));
     let ordered: Vec<_> = project
         .tracks()
@@ -143,15 +144,19 @@ fn matching_tracks_keep_nested_ancestors_and_revealed_track_context() {
         .collect();
     assert_eq!(ordered, [outer, inner, inside]);
     assert_eq!(
-        visibility::visible_tracks(project, &ranges, Some(outside), None),
+        visibility::visible_tracks(project, &ranges, &[], &BTreeSet::from([outside]), None),
+        BTreeSet::from([outer, inner, inside, unrelated, outside])
+    );
+    assert_eq!(
+        visibility::visible_tracks(project, &ranges, &[outside], &empty, None),
         BTreeSet::from([outer, inner, inside, unrelated, outside])
     );
     assert!(
-        visibility::visible_tracks(project, &[], None, None).is_empty(),
+        visibility::visible_tracks(project, &[], &[], &empty, None).is_empty(),
         "empty ranges use the caller's unfiltered path"
     );
     let mut projection = visibility::Projection::default();
-    projection.rebuild(1, 1, project, &[], None);
+    projection.rebuild(1, 1, project, &[], &[]);
     let frame_revision = projection.fold_revision();
     projection.toggle_fold(inner);
     assert_ne!(
@@ -159,32 +164,32 @@ fn matching_tracks_keep_nested_ancestors_and_revealed_track_context() {
         frame_revision,
         "fold invalidates captured geometry"
     );
-    assert!(projection.rebuild(1, 1, project, &[], None));
+    assert!(projection.rebuild(1, 1, project, &[], &[]));
     assert_eq!(
         projection.tracks,
         BTreeSet::from([outer, inner, unrelated, outside])
     );
     assert!(!projection.tracks.contains(&inside));
     projection.toggle_fold(outer);
-    projection.rebuild(1, 1, project, &[], None);
+    projection.rebuild(1, 1, project, &[], &[]);
     assert_eq!(
         projection.tracks,
         BTreeSet::from([outer, unrelated, outside])
     );
     projection.toggle_fold(outer);
-    projection.rebuild(1, 1, project, &[], None);
+    projection.rebuild(1, 1, project, &[], &[]);
     assert!(projection.folded(inner));
     assert!(
         !projection.tracks.contains(&inside),
         "inner fold survives outer expansion"
     );
     projection.toggle_fold(inner);
-    projection.rebuild(1, 1, project, &[], None);
+    projection.rebuild(1, 1, project, &[], &[]);
     assert!(!projection.filtering());
     assert_eq!(projection.indices.len(), project.tracks().len());
     projection.enabled = true;
     projection.toggle_fold(outer);
-    projection.rebuild(1, 1, project, &[section], None);
+    projection.rebuild(1, 1, project, &[section], &[]);
     assert_eq!(projection.tracks, BTreeSet::from([outer]));
     let console_tracks: Vec<_> = projection
         .console_indices
@@ -197,7 +202,7 @@ fn matching_tracks_keep_nested_ancestors_and_revealed_track_context() {
         "section focus does not filter Console columns"
     );
     projection.toggle_fold(outer);
-    projection.rebuild(1, 1, project, &[section], None);
+    projection.rebuild(1, 1, project, &[section], &[]);
     assert_eq!(projection.tracks, BTreeSet::from([outer, inner, inside]));
     projection.toggle_fold(inner);
     editor
@@ -205,13 +210,13 @@ fn matching_tracks_keep_nested_ancestors_and_revealed_track_context() {
             inner,
         )))
         .unwrap();
-    projection.rebuild(1, 2, editor.project(), &[section], None);
+    projection.rebuild(1, 2, editor.project(), &[section], &[]);
     assert!(!projection.folded(inner));
     assert!(projection.tracks.contains(&inside));
     projection.toggle_fold(outer);
-    projection.rebuild(1, 2, editor.project(), &[section], None);
+    projection.rebuild(1, 2, editor.project(), &[section], &[]);
     assert!(projection.folded(outer));
-    projection.rebuild(2, 2, editor.project(), &[section], None);
+    projection.rebuild(2, 2, editor.project(), &[section], &[]);
     assert!(!projection.folded(outer));
     assert!(!projection.enabled);
 
@@ -237,27 +242,27 @@ use visibility::Projection as State;
 fn projection_uses_cached_section_union_and_half_open_boundaries() {
     let f = model();
     let mut state = State::default();
-    assert!(state.rebuild(1, 1, f.model.project(), &f.sections[..1], None));
+    assert!(state.rebuild(1, 1, f.model.project(), &f.sections[..1], &[]));
     assert!(!state.generation_changed(1));
     assert!(state.generation_changed(2));
     state.enabled = true;
-    assert!(state.rebuild(1, 1, f.model.project(), &f.sections[..1], None));
+    assert!(state.rebuild(1, 1, f.model.project(), &f.sections[..1], &[]));
     assert_eq!(state.indices, [1, 3]);
     assert_eq!(
         state.clips,
         BTreeSet::from([f.clips[0], f.clips[2], f.clips[4], f.clips[5]])
     );
     assert!(
-        !state.rebuild(1, 1, f.model.project(), &f.sections[..1], None),
+        !state.rebuild(1, 1, f.model.project(), &f.sections[..1], &[]),
         "unchanged paints must not scan the project again"
     );
-    assert!(!state.rebuild(1, 1, f.model.project(), &f.sections[..1], None));
+    assert!(!state.rebuild(1, 1, f.model.project(), &f.sections[..1], &[]));
     assert!(state.rebuild(
         1,
         1,
         f.model.project(),
         &[f.sections[0], f.sections[2]],
-        None
+        &[]
     ));
     assert_eq!(state.indices, [1, 3]);
     assert_eq!(
@@ -265,15 +270,15 @@ fn projection_uses_cached_section_union_and_half_open_boundaries() {
         BTreeSet::from([f.clips[0], f.clips[2], f.clips[4], f.clips[5]])
     );
     assert!(!state.clips.contains(&f.clips[3]), "gap is excluded");
-    assert!(state.rebuild(1, 1, f.model.project(), &f.sections[1..2], None));
+    assert!(state.rebuild(1, 1, f.model.project(), &f.sections[1..2], &[]));
     assert!(
         state.indices.is_empty(),
         "audio ending at the section start is excluded"
     );
-    assert!(state.rebuild(1, 1, f.model.project(), &[], None));
+    assert!(state.rebuild(1, 1, f.model.project(), &[], &[]));
     assert!(state.enabled, "no selection leaves the mode armed");
     assert_eq!(state.indices, [0, 1, 2, 3, 4]);
-    assert!(state.rebuild(2, 1, f.model.project(), &f.sections[..1], None));
+    assert!(state.rebuild(2, 1, f.model.project(), &f.sections[..1], &[]));
     assert!(
         !state.enabled,
         "replacement document must start in the normal view"
@@ -281,11 +286,14 @@ fn projection_uses_cached_section_union_and_half_open_boundaries() {
     assert_eq!(state.indices, [0, 1, 2, 3, 4]);
 }
 #[test]
-fn new_track_exception_expires_without_repinning_on_history_or_focus_changes() {
+fn sticky_retention_accumulates_new_tracks_self_cleans_sweeps_and_resets_on_scope_change() {
     let mut f = model();
     let mut state = State::default();
     state.enabled = true;
-    state.rebuild(1, 1, f.model.project(), &f.sections[..1], None);
+    state.rebuild(1, 1, f.model.project(), &f.sections[..1], &[]);
+    assert_eq!(state.sweepable_count(), 0);
+
+    // Creating multiple empty tracks accumulates them in retention without hiding earlier ones.
     let Created::Track(first) = f
         .model
         .execute(Command::from(hex_project::TrackCommand::AddTrack {
@@ -296,19 +304,11 @@ fn new_track_exception_expires_without_repinning_on_history_or_focus_changes() {
         panic!("track");
     };
     state.reveal_created_track(first);
-    state.rebuild(1, 2, f.model.project(), &f.sections[..1], Some(first));
+    state.rebuild(1, 2, f.model.project(), &f.sections[..1], &[]);
     assert!(state.tracks.contains(&first));
-    assert!(!state.rebuild(1, 2, f.model.project(), &f.sections[..1], Some(first)));
-    // Losing the active track invalidates the cached rows at the same revision.
-    assert!(state.rebuild(1, 2, f.model.project(), &f.sections[..1], Some(f.tracks[1])));
-    assert!(!state.tracks.contains(&first));
-    state.rebuild(1, 2, f.model.project(), &f.sections[..1], Some(first));
-    assert!(
-        !state.tracks.contains(&first),
-        "selection cannot repin an empty track"
-    );
+    assert_eq!(state.sweepable_count(), 1);
+    assert!(!state.rebuild(1, 2, f.model.project(), &f.sections[..1], &[]));
 
-    state.reveal_created_track(first);
     let Created::Track(second) = f
         .model
         .execute(Command::from(hex_project::TrackCommand::AddTrack {
@@ -318,25 +318,69 @@ fn new_track_exception_expires_without_repinning_on_history_or_focus_changes() {
     else {
         panic!("track");
     };
-    state.reveal_created_track(second);
-    state.rebuild(1, 3, f.model.project(), &f.sections[..1], Some(second));
+    // Multi-track birth helper retains every created track at once.
+    state.reveal_created_tracks(&[first, second]);
+    state.rebuild(1, 3, f.model.project(), &f.sections[..1], &[]);
+    assert!(state.tracks.contains(&first));
     assert!(state.tracks.contains(&second));
-    assert!(!state.tracks.contains(&first));
+    assert_eq!(state.sweepable_count(), 2);
+
+    // Adding an intersecting clip to `first` self-cleans it from retention.
+    f.model
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
+            track: first,
+            start: BeatTime::from_quarters(2).unwrap(),
+            length: BeatTime::ONE,
+        }))
+        .unwrap();
+    state.rebuild(1, 4, f.model.project(), &f.sections[..1], &[]);
+    assert!(state.tracks.contains(&first));
+    assert!(!state.retained_tracks().contains(&first));
+    assert!(state.retained_tracks().contains(&second));
+    assert_eq!(state.sweepable_count(), 1);
+
+    // Sweeping hides only the remaining unmatched track while keeping focus active.
+    assert_eq!(state.sweep(), 1);
+    assert!(state.rebuild(1, 4, f.model.project(), &f.sections[..1], &[]));
+    assert!(state.tracks.contains(&first));
+    assert!(!state.tracks.contains(&second));
+    assert_eq!(state.sweepable_count(), 0);
+
+    // Undoing and redoing a track creation does not revive stale retention.
+    let Created::Track(third) = f
+        .model
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
+            name: "third new".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("track");
+    };
+    state.reveal_created_track(third);
+    state.rebuild(1, 5, f.model.project(), &f.sections[..1], &[]);
+    assert!(state.tracks.contains(&third));
     assert!(f.model.undo());
-    state.rebuild(1, 4, f.model.project(), &f.sections[..1], Some(second));
+    state.rebuild(1, 6, f.model.project(), &f.sections[..1], &[]);
     assert!(f.model.redo());
-    state.rebuild(1, 5, f.model.project(), &f.sections[..1], Some(second));
+    state.rebuild(1, 7, f.model.project(), &f.sections[..1], &[]);
     assert!(
-        !state.tracks.contains(&second),
+        !state.tracks.contains(&third),
         "redo does not revive stale visibility"
     );
 
-    state.reveal_created_track(second);
-    state.rebuild(1, 6, f.model.project(), &f.sections[1..2], Some(second));
-    assert!(!state.tracks.contains(&second));
-    state.rebuild(1, 6, f.model.project(), &f.sections[..1], Some(second));
-    assert!(!state.tracks.contains(&second));
-    state.reveal_created_track(second);
+    // Section selection change retires retention.
+    state.reveal_created_track(third);
+    state.rebuild(1, 7, f.model.project(), &f.sections[..1], &[]);
+    assert!(state.tracks.contains(&third));
+    state.rebuild(1, 7, f.model.project(), &f.sections[1..2], &[]);
+    assert!(!state.tracks.contains(&third));
+    state.rebuild(1, 7, f.model.project(), &f.sections[..1], &[]);
+    assert!(!state.tracks.contains(&third));
+
+    // Editing focused section bounds retires retention.
+    state.reveal_created_track(third);
+    state.rebuild(1, 7, f.model.project(), &f.sections[..1], &[]);
+    assert!(state.tracks.contains(&third));
     f.model
         .execute(Command::from(
             hex_project::SectionCommand::SetArrangementSectionRange {
@@ -346,25 +390,143 @@ fn new_track_exception_expires_without_repinning_on_history_or_focus_changes() {
             },
         ))
         .unwrap();
-    state.rebuild(1, 7, f.model.project(), &f.sections[..1], Some(second));
+    state.rebuild(1, 8, f.model.project(), &f.sections[..1], &[]);
     assert!(
-        !state.tracks.contains(&second),
-        "editing the focused range retires the exception"
+        !state.tracks.contains(&third),
+        "editing the focused range retires retained tracks"
     );
-    state.reveal_created_track(second);
+
+    // Toggling focus off/on retires retention unless seeded by peek-and-grab.
+    state.reveal_created_track(third);
+    state.rebuild(1, 8, f.model.project(), &f.sections[..1], &[]);
+    assert!(state.tracks.contains(&third));
     state.enabled = false;
-    state.rebuild(1, 7, f.model.project(), &f.sections[..1], Some(second));
+    state.rebuild(1, 8, f.model.project(), &f.sections[..1], &[]);
     state.enabled = true;
-    state.rebuild(1, 7, f.model.project(), &f.sections[..1], Some(second));
-    assert!(!state.tracks.contains(&second));
-    state.reveal_created_track(second);
-    state.rebuild(2, 7, f.model.project(), &f.sections[..1], Some(second));
+    state.rebuild(1, 8, f.model.project(), &f.sections[..1], &[]);
+    assert!(!state.tracks.contains(&third));
+
+    // Seeding retained tracks right as focus turns on keeps them visible until swept.
+    state.enabled = false;
+    state.rebuild(1, 8, f.model.project(), &f.sections[..1], &[]);
     state.enabled = true;
-    state.rebuild(2, 7, f.model.project(), &f.sections[..1], Some(second));
+    state.seed_retained_tracks(&[third]);
+    state.rebuild(1, 8, f.model.project(), &f.sections[..1], &[]);
+    assert!(state.tracks.contains(&third));
+    assert_eq!(state.sweepable_count(), 1);
+    assert_eq!(state.sweep(), 1);
+    state.rebuild(1, 8, f.model.project(), &f.sections[..1], &[]);
+    assert!(!state.tracks.contains(&third));
+
+    // Document replacement retires retention.
+    state.reveal_created_track(third);
+    state.rebuild(2, 8, f.model.project(), &f.sections[..1], &[]);
+    state.enabled = true;
+    state.rebuild(2, 8, f.model.project(), &f.sections[..1], &[]);
     assert!(
-        !state.tracks.contains(&second),
+        !state.tracks.contains(&third),
         "document identities cannot retain an exception"
     );
+}
+
+#[test]
+fn armed_tracks_match_strictly_then_stay_sticky_on_disarm_until_swept() {
+    let f = model();
+    let mut state = State::default();
+    state.enabled = true;
+    // Track 0 has no clip in section 0, so arming it includes it cleanly (sweepable == 0).
+    state.rebuild(1, 1, f.model.project(), &f.sections[..1], &[f.tracks[0]]);
+    assert_eq!(state.armed_tracks(), &[f.tracks[0]]);
+    assert!(state.tracks.contains(&f.tracks[0]));
+    assert_eq!(state.sweepable_count(), 0);
+    assert!(state.retained_tracks().is_empty());
+
+    // Disarming without adding content moves Track 0 into sticky retention instead of hiding it.
+    assert!(state.rebuild(1, 1, f.model.project(), &f.sections[..1], &[]));
+    assert!(state.tracks.contains(&f.tracks[0]));
+    assert!(state.retained_tracks().contains(&f.tracks[0]));
+    assert_eq!(state.sweepable_count(), 1);
+
+    // Re-arming self-cleans it back to a strict match.
+    assert!(state.rebuild(1, 1, f.model.project(), &f.sections[..1], &[f.tracks[0]]));
+    assert!(state.tracks.contains(&f.tracks[0]));
+    assert!(state.retained_tracks().is_empty());
+    assert_eq!(state.sweepable_count(), 0);
+
+    // Disarming then sweeping hides Track 0 cleanly.
+    state.rebuild(1, 1, f.model.project(), &f.sections[..1], &[]);
+    assert_eq!(state.sweep(), 1);
+    state.rebuild(1, 1, f.model.project(), &f.sections[..1], &[]);
+    assert!(!state.tracks.contains(&f.tracks[0]));
+    assert_eq!(state.sweepable_count(), 0);
+}
+
+#[test]
+fn folded_retained_child_under_strictly_visible_group_does_not_inflate_sweepable_count() {
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+    let add = |editor: &mut Editor, name: &str| {
+        let Created::Track(id) = editor
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
+                name: name.into(),
+            }))
+            .unwrap()
+        else {
+            panic!("track");
+        };
+        id
+    };
+    let active_child = add(&mut editor, "active");
+    let empty_child = add(&mut editor, "empty");
+    editor
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
+            track: active_child,
+            start: BeatTime::ZERO,
+            length: BeatTime::ONE,
+        }))
+        .unwrap();
+    let Created::Track(group) = editor
+        .execute(Command::from(hex_project::TrackCommand::GroupTracks {
+            tracks: TrackSelectionIds::new(&[active_child, empty_child]).unwrap(),
+            name: "grp".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("group");
+    };
+    let Created::ArrangementSection(section) = editor
+        .execute(Command::from(
+            hex_project::SectionCommand::AddArrangementSection {
+                name: "s".into(),
+                color: hex_project::ElementColor::Cyan,
+                start: BeatTime::ZERO,
+                end: BeatTime::ONE,
+            },
+        ))
+        .unwrap()
+    else {
+        panic!("section");
+    };
+    let project = editor.project();
+    let mut state = State::default();
+    state.enabled = true;
+    state.rebuild(1, 1, project, &[section], &[]);
+    state.reveal_created_track(empty_child);
+    state.rebuild(1, 1, project, &[section], &[]);
+    assert_eq!(state.sweepable_count(), 1);
+
+    // Folding `group` hides `empty_child` while `group` itself remains strictly visible via `active_child`.
+    state.toggle_fold(group);
+    state.rebuild(1, 1, project, &[section], &[]);
+    assert_eq!(
+        state.sweepable_count(),
+        0,
+        "hidden retained child inside a strictly visible folded group must not trigger an invisible sweep"
+    );
+
+    // Unfolding exposes `empty_child` again, restoring the dirty sweep count.
+    state.toggle_fold(group);
+    state.rebuild(1, 1, project, &[section], &[]);
+    assert_eq!(state.sweepable_count(), 1);
 }
 
 #[test]
@@ -372,14 +534,14 @@ fn section_projection_follows_canonical_tempo_range_and_removal() {
     let mut f = model();
     let mut state = State::default();
     state.enabled = true;
-    state.rebuild(1, 1, f.model.project(), &f.sections[..1], None);
+    state.rebuild(1, 1, f.model.project(), &f.sections[..1], &[]);
     f.model
         .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
             beat: BeatTime::ZERO,
             tempo: hex_project::Tempo::new(60_000_000).unwrap(),
         }))
         .unwrap();
-    state.rebuild(1, 2, f.model.project(), &f.sections[..1], None);
+    state.rebuild(1, 2, f.model.project(), &f.sections[..1], &[]);
     assert_eq!(state.ranges.as_ref(), &[(96_000, 144_000)]);
     assert_eq!(state.indices, [3]);
     f.model
@@ -391,14 +553,14 @@ fn section_projection_follows_canonical_tempo_range_and_removal() {
             },
         ))
         .unwrap();
-    state.rebuild(1, 3, f.model.project(), &f.sections[..1], None);
+    state.rebuild(1, 3, f.model.project(), &f.sections[..1], &[]);
     assert_eq!(state.indices, [1, 2]);
     f.model
         .execute(Command::from(
             hex_project::SectionCommand::RemoveArrangementSection(f.sections[0]),
         ))
         .unwrap();
-    state.rebuild(1, 4, f.model.project(), &f.sections[..1], None);
+    state.rebuild(1, 4, f.model.project(), &f.sections[..1], &[]);
     assert!(state.enabled);
     assert_eq!(state.indices, [0, 1, 2, 3, 4]);
 }
@@ -419,7 +581,7 @@ fn tag_and_section_filters_intersect_only_in_arrangement_and_never_change_projec
     let mut projection = State::default();
     projection.enabled = true;
     projection.set_tag_filter(Some(tag));
-    projection.rebuild(1, 1, f.model.project(), &f.sections[..1], None);
+    projection.rebuild(1, 1, f.model.project(), &f.sections[..1], &[]);
     assert_eq!(projection.indices, [1]);
     assert_eq!(projection.console_indices, [0, 1]);
     assert_eq!(f.model.project().snapshot(), before);
@@ -429,7 +591,7 @@ fn tag_and_section_filters_intersect_only_in_arrangement_and_never_change_projec
             tags: Vec::new(),
         }))
         .unwrap();
-    projection.rebuild(1, 2, f.model.project(), &f.sections[..1], None);
+    projection.rebuild(1, 2, f.model.project(), &f.sections[..1], &[]);
     assert!(projection.indices.is_empty());
     assert_eq!(projection.console_indices, [0]);
 }
@@ -463,7 +625,7 @@ fn gap_queries_preserve_group_closure_and_ignore_ordinary_fold_or_tag_filtering(
     };
     let mut state = State::default();
     state.enabled = true;
-    state.rebuild(1, 1, project, &[f.sections[0]], None);
+    state.rebuild(1, 1, project, &[f.sections[0]], &[]);
     let p = &mut state;
     assert_eq!(
         p.indices
@@ -478,7 +640,7 @@ fn gap_queries_preserve_group_closure_and_ignore_ordinary_fold_or_tag_filtering(
     assert!(!p.hidden_before(index(f.tracks[3])));
     assert!(p.hidden_after(index(f.tracks[3])));
     p.toggle_fold(groups[1]);
-    p.rebuild(1, 1, project, &[f.sections[0]], None);
+    p.rebuild(1, 1, project, &[f.sections[0]], &[]);
     assert_eq!(
         p.indices
             .iter()
@@ -492,19 +654,19 @@ fn gap_queries_preserve_group_closure_and_ignore_ordinary_fold_or_tag_filtering(
         "a hidden child has no rendered edge"
     );
     p.enabled = false;
-    p.rebuild(1, 1, project, &[f.sections[0]], None);
+    p.rebuild(1, 1, project, &[f.sections[0]], &[]);
     for i in 0..project.tracks().len() {
         assert!(!p.hidden_before(i) && !p.hidden_after(i));
     }
     p.set_tag_filter(Some(hex_project::TrackTag::new("no matches").unwrap()));
-    p.rebuild(1, 1, project, &[], None);
+    p.rebuild(1, 1, project, &[], &[]);
     assert!(p.indices.is_empty());
     assert!(
         !p.all_tracks_hidden(),
         "tag-only hiding has no section-focus cue"
     );
     p.enabled = true;
-    p.rebuild(1, 1, project, &[], None);
+    p.rebuild(1, 1, project, &[], &[]);
     assert!(
         !p.all_tracks_hidden(),
         "armed focus without a section has no cue"
@@ -523,7 +685,7 @@ fn gap_queries_deduplicate_adjacent_rows_and_handle_all_hidden_or_all_visible() 
         .unwrap();
     let mut state = State::default();
     state.enabled = true;
-    state.rebuild(1, 1, f.model.project(), &[f.sections[0]], None);
+    state.rebuild(1, 1, f.model.project(), &[f.sections[0]], &[]);
     assert_eq!(state.indices, [1, 2, 3]);
     assert!(state.hidden_before(1));
     assert!(!state.hidden_before(2) && !state.hidden_before(3));
@@ -538,13 +700,13 @@ fn gap_queries_deduplicate_adjacent_rows_and_handle_all_hidden_or_all_visible() 
             }))
             .unwrap();
     }
-    state.rebuild(1, 2, f.model.project(), &[f.sections[0]], None);
+    state.rebuild(1, 2, f.model.project(), &[f.sections[0]], &[]);
     assert_eq!(state.indices, [0, 1, 2, 3, 4]);
     for i in 0..5 {
         assert!(!state.hidden_before(i) && !state.hidden_after(i));
     }
     assert!(!state.all_tracks_hidden());
-    state.rebuild(1, 2, f.model.project(), &[f.sections[1]], None);
+    state.rebuild(1, 2, f.model.project(), &[f.sections[1]], &[]);
     assert!(state.indices.is_empty());
     assert!(state.all_tracks_hidden());
     assert!(!state.hidden_before(usize::MAX) && !state.hidden_after(usize::MAX));
@@ -648,7 +810,7 @@ fn gap_queries_exclude_folded_and_tag_filtered_gaps_with_zero_false_positives() 
     state.enabled = true;
     state.toggle_fold(interior_group);
     state.toggle_fold(trailing_group);
-    state.rebuild(1, 1, project2, &[section], None);
+    state.rebuild(1, 1, project2, &[section], &[]);
     // All non-folded tracks intersect the section, so indices == console_indices despite non-contiguous gaps!
     assert_eq!(state.console_indices, state.indices);
     assert_eq!(
@@ -672,7 +834,7 @@ fn gap_queries_exclude_folded_and_tag_filtered_gaps_with_zero_false_positives() 
     state.toggle_fold(interior_group);
     state.toggle_fold(trailing_group);
     state.set_tag_filter(Some(tag.clone()));
-    state.rebuild(1, 1, project2, &[section], None);
+    state.rebuild(1, 1, project2, &[section], &[]);
     assert_eq!(state.console_indices, state.indices);
     assert_eq!(
         state.indices,
@@ -691,7 +853,7 @@ fn gap_queries_exclude_folded_and_tag_filtered_gaps_with_zero_false_positives() 
 
     // Tag filter with 0 matches while section focus is active must NOT trigger all_tracks_hidden.
     state.set_tag_filter(Some(hex_project::TrackTag::new("empty").unwrap()));
-    state.rebuild(1, 1, project2, &[section], None);
+    state.rebuild(1, 1, project2, &[section], &[]);
     assert!(state.console_indices.is_empty());
     assert!(state.indices.is_empty());
     assert!(!state.all_tracks_hidden());
@@ -705,7 +867,7 @@ fn gap_queries_exclude_folded_and_tag_filtered_gaps_with_zero_false_positives() 
     state.enabled = true;
     state.toggle_fold(interior_group);
     state.set_tag_filter(Some(tag));
-    state.rebuild(2, 1, project, &[section], None);
+    state.rebuild(2, 1, project, &[section], &[]);
     assert_eq!(
         state.console_indices,
         vec![
@@ -730,14 +892,14 @@ fn gap_queries_exclude_folded_and_tag_filtered_gaps_with_zero_false_positives() 
 
     // 4. Disabling or clearing section focus clears all gap queries while keeping fold/tag intact.
     state.enabled = false;
-    state.rebuild(2, 1, project, &[section], None);
+    state.rebuild(2, 1, project, &[section], &[]);
     for &i in &state.indices {
         assert!(!state.hidden_before(i) && !state.hidden_after(i));
     }
     assert!(!state.all_tracks_hidden());
 
     state.enabled = true;
-    state.rebuild(2, 1, project, &[], None);
+    state.rebuild(2, 1, project, &[], &[]);
     for &i in &state.indices {
         assert!(!state.hidden_before(i) && !state.hidden_after(i));
     }
@@ -774,25 +936,25 @@ mod source_tag_projection_tests {
         }
         let canonical = editor.project().clone();
         let mut projection = Projection::default();
-        projection.rebuild(1, 1, &canonical, &[], None);
+        projection.rebuild(1, 1, &canonical, &[], &[]);
         projection.set_tag_filter(Some(drums));
-        assert!(projection.rebuild(1, 1, &canonical, &[], None));
+        assert!(projection.rebuild(1, 1, &canonical, &[], &[]));
         assert_eq!(projection.indices, vec![0, 1]);
         assert_eq!(projection.console_indices, vec![0, 1]);
         let ptr = projection.indices.as_ptr();
         for _ in 0..1000 {
-            assert!(!projection.rebuild(1, 1, &canonical, &[], None));
+            assert!(!projection.rebuild(1, 1, &canonical, &[], &[]));
         }
         assert_eq!(projection.indices.as_ptr(), ptr);
         projection.set_tag_filter(Some(TrackTag::new("no match").unwrap()));
-        projection.rebuild(1, 1, &canonical, &[], None);
+        projection.rebuild(1, 1, &canonical, &[], &[]);
         assert!(projection.indices.is_empty());
         assert!(projection.console_indices.is_empty());
         projection.set_tag_filter(None);
-        projection.rebuild(1, 1, &canonical, &[], None);
+        projection.rebuild(1, 1, &canonical, &[], &[]);
         assert_eq!(projection.indices, vec![0, 1, 2]);
         projection.set_tag_filter(Some(TrackTag::new("drums").unwrap()));
-        projection.rebuild(2, 1, &canonical, &[], None);
+        projection.rebuild(2, 1, &canonical, &[], &[]);
         assert!(projection.tag_filter().is_none());
         assert_eq!(projection.indices, vec![0, 1, 2]);
         assert_eq!(editor.project(), &canonical);
@@ -821,20 +983,20 @@ mod source_tag_projection_tests {
         }
         let project = editor.project();
         let mut projection = Projection::default();
-        projection.rebuild(1, 1, project, &[], None);
+        projection.rebuild(1, 1, project, &[], &[]);
         let before = std::time::Instant::now();
         for _ in 0..10000 {
-            assert!(!std::hint::black_box(&mut projection).rebuild(1, 1, project, &[], None));
+            assert!(!std::hint::black_box(&mut projection).rebuild(1, 1, project, &[], &[]));
         }
         let unfiltered = before.elapsed();
         projection.set_tag_filter(Some(tag));
         let before = std::time::Instant::now();
-        projection.rebuild(1, 1, project, &[], None);
+        projection.rebuild(1, 1, project, &[], &[]);
         let rebuild = before.elapsed();
         assert_eq!(projection.indices.len(), 50);
         let before = std::time::Instant::now();
         for _ in 0..10000 {
-            assert!(!std::hint::black_box(&mut projection).rebuild(1, 1, project, &[], None));
+            assert!(!std::hint::black_box(&mut projection).rebuild(1, 1, project, &[], &[]));
         }
         eprintln!(
             "tag filter100tracks unoptimized: rebuild {rebuild:?}; cached10000 unfiltered {unfiltered:?}, filtered {:?}",

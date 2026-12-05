@@ -1,34 +1,51 @@
-//! Cached section/tag visibility and ancestor closure; never audio state.
+//! Cached section/tag visibility, sticky edit retention, and ancestor closure; never audio state.
 use hex_project::{ClipId, Project, SectionId, Track, TrackId, TrackTag};
 use std::{collections::BTreeSet, rc::Rc};
 
 use super::interval::track_intersects_sections;
 
-/// Returns matching track IDs and their group ancestors for nonempty ranges.
+fn insert_with_ancestors(project: &Project, visible: &mut BTreeSet<TrackId>, id: TrackId) {
+    visible.insert(id);
+    let mut parent = project.track(id).and_then(|track| track.parent_group());
+    for _ in 0..hex_project::MAX_TRACKS {
+        let Some(group) = parent else { break };
+        if !visible.insert(group) {
+            break;
+        }
+        parent = project.track(group).and_then(|track| track.parent_group());
+    }
+}
+
+fn ancestor_closure(project: &Project, direct: &BTreeSet<TrackId>) -> BTreeSet<TrackId> {
+    let mut visible = BTreeSet::new();
+    for &id in direct {
+        insert_with_ancestors(project, &mut visible, id);
+    }
+    visible
+}
+
+/// Returns matching track IDs and their group ancestors for nonempty ranges or tags.
 pub(super) fn visible_tracks(
     project: &Project,
     ranges: &[(u64, u64)],
-    new_track: Option<TrackId>,
+    armed: &[TrackId],
+    retained: &BTreeSet<TrackId>,
     tag: Option<&TrackTag>,
 ) -> BTreeSet<TrackId> {
     let mut visible = BTreeSet::new();
     if !ranges.is_empty() || tag.is_some() {
         for track in project.tracks() {
-            if tag.is_some_and(|tag| !track.has_tag(tag))
-                || (new_track != Some(track.id())
-                    && !track_intersects_sections(project, track, ranges))
+            if tag.is_some_and(|tag| !track.has_tag(tag)) {
+                continue;
+            }
+            if !ranges.is_empty()
+                && !retained.contains(&track.id())
+                && !armed.contains(&track.id())
+                && !track_intersects_sections(project, track, ranges)
             {
                 continue;
             }
-            visible.insert(track.id());
-            let mut parent = track.parent_group();
-            for _ in 0..hex_project::MAX_TRACKS {
-                let Some(id) = parent else { break };
-                if !visible.insert(id) {
-                    break;
-                }
-                parent = project.track(id).and_then(|track| track.parent_group());
-            }
+            insert_with_ancestors(project, &mut visible, track.id());
         }
     }
     visible
@@ -39,7 +56,7 @@ struct Stamp {
     generation: u64,
     revision: u64,
     enabled: bool,
-    new_track: Option<TrackId>,
+    retained_revision: u64,
     fold_revision: u64,
     tag_revision: u64,
 }
@@ -61,7 +78,16 @@ pub(crate) struct Projection {
     tag_revision: u64,
     stamp: Option<Stamp>,
     selected: Vec<SectionId>,
-    pub(crate) new_track: Option<TrackId>,
+    armed: Vec<TrackId>,
+    /// Tracks kept visible beyond strict section intersection while editing the
+    /// same focused section(s) (created tracks, tracks emptied/muted/disarmed
+    /// mid-edit, or tracks pulled in via peek-and-grab).
+    pub(crate) retained: BTreeSet<TrackId>,
+    retained_revision: u64,
+    /// Directly visible non-ancestor tracks from the last active focus rebuild.
+    direct_visible: BTreeSet<TrackId>,
+    /// Visible Arrangement rows kept open solely by `retained` (hidden by a sweep).
+    sweepable_count: usize,
     folded: BTreeSet<TrackId>,
     fold_revision: u64,
     pub(crate) ranges: Rc<[(u64, u64)]>,
@@ -169,13 +195,57 @@ impl Projection {
     pub(super) fn generation_changed(&self, generation: u64) -> bool {
         self.stamp.is_some_and(|s| s.generation != generation)
     }
-    pub(super) fn observe_active_track(&mut self, active: Option<TrackId>) {
-        if self.new_track != active {
-            self.new_track = None;
+    pub(crate) fn sweepable_count(&self) -> usize {
+        self.sweepable_count
+    }
+    pub(crate) fn retained_tracks(&self) -> &BTreeSet<TrackId> {
+        &self.retained
+    }
+    pub(crate) fn armed_tracks(&self) -> &[TrackId] {
+        &self.armed
+    }
+    fn clear_retained(&mut self) -> bool {
+        if self.retained.is_empty() {
+            return false;
         }
+        self.retained.clear();
+        self.retained_revision = self.retained_revision.wrapping_add(1);
+        true
+    }
+    /// Clear retained tracks so the next rebuild applies a strict section filter.
+    pub(super) fn sweep(&mut self) -> usize {
+        let count = self.sweepable_count;
+        if self.clear_retained() {
+            self.direct_visible.clear();
+        }
+        count
     }
     pub(super) fn reveal_created_track(&mut self, track: TrackId) {
-        self.new_track = (self.enabled && !self.ranges.is_empty()).then_some(track);
+        if self.enabled && !self.ranges.is_empty() && self.retained.insert(track) {
+            self.retained_revision = self.retained_revision.wrapping_add(1);
+        }
+    }
+    pub(super) fn reveal_created_tracks(&mut self, tracks: &[TrackId]) {
+        if !self.enabled || self.ranges.is_empty() {
+            return;
+        }
+        let mut changed = false;
+        for &track in tracks {
+            changed |= self.retained.insert(track);
+        }
+        if changed {
+            self.retained_revision = self.retained_revision.wrapping_add(1);
+        }
+    }
+    /// Seed tracks grabbed during an off→select→on peek before enabling focus.
+    pub(super) fn seed_retained_tracks(&mut self, tracks: &[TrackId]) {
+        let mut changed = false;
+        for &track in tracks {
+            changed |= self.retained.insert(track);
+        }
+        if changed {
+            self.retained_revision = self.retained_revision.wrapping_add(1);
+        }
     }
     pub(super) fn rebuild(
         &mut self,
@@ -183,27 +253,30 @@ impl Projection {
         revision: u64,
         project: &Project,
         selected: &[SectionId],
-        active_track: Option<TrackId>,
+        armed: &[TrackId],
     ) -> bool {
         if self.stamp.is_some_and(|s| s.generation != generation) {
             self.enabled = false;
-            self.new_track = None;
+            self.clear_retained();
+            self.direct_visible.clear();
+            self.armed.clear();
             self.folded.clear();
             self.set_tag_filter(None);
         }
-        self.observe_active_track(active_track);
         if !self.enabled || self.selected != selected {
-            self.new_track = None;
+            self.clear_retained();
+            self.direct_visible.clear();
         }
         let mut stamp = Stamp {
             generation,
             revision,
             enabled: self.enabled,
-            new_track: self.new_track,
+            retained_revision: self.retained_revision,
             fold_revision: self.fold_revision,
             tag_revision: self.tag_revision,
         };
-        if self.stamp == Some(stamp) && self.selected == selected {
+        if self.stamp == Some(stamp) && self.selected == selected && self.armed.as_slice() == armed
+        {
             return false;
         }
         let tints = if self.enabled {
@@ -215,49 +288,89 @@ impl Projection {
         let prev_enabled = self
             .stamp
             .is_some_and(|s| s.generation == generation && s.enabled);
-        let retain_active = (prev_enabled
+        let same_scope = prev_enabled
             && self.enabled
             && !ranges.is_empty()
             && self.ranges == ranges
-            && self.selected == selected)
-            .then_some(active_track)
-            .flatten()
-            .filter(|active| {
-                self.tracks.contains(active)
-                    && project
-                        .track(*active)
-                        .is_some_and(|track| self.tag.as_ref().is_none_or(|tag| track.has_tag(tag)))
-            });
-        // Validate track existence only on an invalidated projection, so an
-        // unchanged repaint retains the constant-time stamp path.
-        if self.ranges != ranges || self.new_track.is_some_and(|id| project.track(id).is_none()) {
-            self.new_track = None;
-            stamp.new_track = None;
+            && self.selected == selected;
+        if !self.enabled
+            || ranges.is_empty()
+            || (prev_enabled && !self.ranges.is_empty() && self.ranges != ranges)
+        {
+            self.clear_retained();
+            self.direct_visible.clear();
         }
         self.folded
             .retain(|id| project.track(*id).is_some_and(Track::is_group));
         self.selected.clear();
         self.selected.extend_from_slice(selected);
+        self.armed.clear();
+        self.armed.extend_from_slice(armed);
         self.tints = tints;
         self.ranges = ranges;
         self.indices.clear();
         self.console_indices.clear();
         self.tracks.clear();
         self.clips.clear();
-        let mut visible = visible_tracks(project, &self.ranges, self.new_track, self.tag.as_ref());
-        if self.new_track.is_none()
-            && let Some(active) = retain_active
-            && !visible.contains(&active)
-        {
-            self.new_track = Some(active);
-            stamp.new_track = Some(active);
-            visible = visible_tracks(project, &self.ranges, self.new_track, self.tag.as_ref());
+        self.sweepable_count = 0;
+
+        let mut strict_visible = BTreeSet::new();
+        let mut visible = BTreeSet::new();
+        if !self.ranges.is_empty() {
+            let mut strict_direct = BTreeSet::new();
+            for track in project.tracks() {
+                if self.tag.as_ref().is_some_and(|tag| !track.has_tag(tag)) {
+                    continue;
+                }
+                if armed.contains(&track.id())
+                    || track_intersects_sections(project, track, &self.ranges)
+                {
+                    strict_direct.insert(track.id());
+                }
+            }
+            let mut retained_changed = false;
+            if same_scope {
+                for &id in &self.direct_visible {
+                    if !strict_direct.contains(&id)
+                        && project.track(id).is_some_and(|track| {
+                            self.tag.as_ref().is_none_or(|tag| track.has_tag(tag))
+                        })
+                    {
+                        retained_changed |= self.retained.insert(id);
+                    }
+                }
+            }
+            let before_prune = self.retained.len();
+            self.retained
+                .retain(|id| project.track(*id).is_some() && !strict_direct.contains(id));
+            if retained_changed || self.retained.len() != before_prune {
+                self.retained_revision = self.retained_revision.wrapping_add(1);
+                stamp.retained_revision = self.retained_revision;
+            }
+            self.direct_visible = strict_direct.clone();
+            for &id in &self.retained {
+                if project
+                    .track(id)
+                    .is_some_and(|track| self.tag.as_ref().is_none_or(|tag| track.has_tag(tag)))
+                {
+                    self.direct_visible.insert(id);
+                }
+            }
+            strict_visible = ancestor_closure(project, &strict_direct);
+            visible = if self.retained.is_empty() {
+                strict_visible.clone()
+            } else {
+                ancestor_closure(project, &self.direct_visible)
+            };
+        } else {
+            self.direct_visible.clear();
         }
         // Console ignores section focus, while sharing tags and group folds.
+        let empty = BTreeSet::new();
         let tagged = self
             .tag
             .as_ref()
-            .map(|tag| visible_tracks(project, &[], None, Some(tag)));
+            .map(|tag| visible_tracks(project, &[], &[], &empty, Some(tag)));
         let mut ancestors: Vec<(TrackId, bool)> = Vec::with_capacity(hex_project::MAX_GROUP_DEPTH);
         for (index, track) in project.tracks().iter().enumerate() {
             while ancestors.last().map(|(id, _)| *id) != track.parent_group()
@@ -282,6 +395,9 @@ impl Projection {
             if !self.ranges.is_empty() && !visible.contains(&track.id()) {
                 continue;
             }
+            if !self.ranges.is_empty() && !strict_visible.contains(&track.id()) {
+                self.sweepable_count += 1;
+            }
             if self.filtering() {
                 self.tracks.insert(track.id());
                 self.clips.extend(
@@ -294,6 +410,7 @@ impl Projection {
             }
             self.indices.push(index);
         }
+        stamp.retained_revision = self.retained_revision;
         self.stamp = Some(stamp);
         true
     }

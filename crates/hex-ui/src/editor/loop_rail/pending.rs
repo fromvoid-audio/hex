@@ -246,10 +246,6 @@ impl EditorView {
         {
             return;
         }
-        if !self.timeline_nav.arrangement_focus.projection.enabled {
-            self.toggle_arrangement_focus();
-        } else {
-            self.reconcile_arrangement_focus();
-        }
+        self.enable_arrangement_focus_strict();
     }
 }

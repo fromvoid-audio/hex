@@ -111,27 +111,46 @@ fn section_focus_ignores_muted_audio_and_midi_clips(cx: &mut TestAppContext) {
     };
     visible(&visual, &[1, 3]);
 
-    // The audio track also has active clips outside the chosen section.
-    for (clip, active, expected) in [
-        (f.clips[0], false, &[3][..]),
-        (f.clips[2], false, &[][..]),
-        (f.clips[0], true, &[1][..]),
+    // Muting clips on already-visible tracks keeps them sticky until Q sweeps them.
+    for (clip, expected_after_mute, expected_after_sweep) in [
+        (f.clips[0], &[1, 3][..], &[3][..]),
+        (f.clips[2], &[3][..], &[][..]),
     ] {
         f.model
             .execute(Command::from(hex_project::ClipCommand::SetClipActive {
                 clip,
-                active,
+                active: false,
             }))
             .unwrap();
         replace(&mut visual, &editor, f.model.project().clone());
-        visible(&visual, expected);
+        visible(&visual, expected_after_mute);
+        assert!(visual.debug_bounds("section-focus-dirty-dot").is_some());
+        visual.simulate_keystrokes("q");
+        visual.run_until_parked();
+        visible(&visual, expected_after_sweep);
+        assert!(visual.debug_bounds("section-focus-dirty-dot").is_none());
     }
+    // Re-activating clips[0] reveals track 1 cleanly without marking the filter dirty.
+    f.model
+        .execute(Command::from(hex_project::ClipCommand::SetClipActive {
+            clip: f.clips[0],
+            active: true,
+        }))
+        .unwrap();
+    replace(&mut visual, &editor, f.model.project().clone());
+    visible(&visual, &[1]);
+    assert!(visual.debug_bounds("section-focus-dirty-dot").is_none());
     let midi = selector("midi-clip-visual", f.clips[2].value());
     assert!(visual.debug_bounds(midi).is_none());
     visual.simulate_keystrokes("q");
     visual.run_until_parked();
     visible(&visual, &[0, 1, 2, 3, 4]);
     assert!(visual.debug_bounds(midi).is_some());
+    // Re-enabling focus from scratch still ignores already-muted clips immediately.
+    visual.simulate_keystrokes("q");
+    visual.run_until_parked();
+    visible(&visual, &[1]);
+    assert!(visual.debug_bounds("section-focus-dirty-dot").is_none());
 }
 
 #[gpui::test]
@@ -916,6 +935,9 @@ fn hidden_track_cues_ignore_folds_tags_and_clear_across_edits_scroll_and_exit(
         }))
         .unwrap();
     replace(&mut visual, &editor, f.model.project().clone());
+    // Sweep the now-muted sticky track with Smart Q so tracks[1] is hidden by section focus.
+    visual.simulate_keystrokes("q");
+    visual.run_until_parked();
     assert!(visual.debug_bounds(before(group)).is_some());
     assert!(
         visual.debug_bounds(before(f.tracks[3])).is_none(),
@@ -1234,7 +1256,7 @@ fn section_focus_tints_arranger_background_per_focused_section_color_and_clears_
 }
 
 #[gpui::test]
-fn selected_track_cleared_in_section_focus_stays_visible_until_deselected_or_section_changed(
+fn emptied_and_muted_tracks_stay_sticky_across_selection_until_smart_q_or_section_change(
     cx: &mut TestAppContext,
 ) {
     let (mut visual, editor, mut f) = open(cx);
@@ -1244,19 +1266,17 @@ fn selected_track_cleared_in_section_focus_stays_visible_until_deselected_or_sec
     editor.read_with(&visual, |v, _| {
         assert!(v.timeline_nav.arrangement_focus.projection.enabled);
         assert_eq!(v.timeline_nav.arrangement_focus.projection.indices, [1, 3]);
+        assert_eq!(v.arrangement_focus_sweepable_count(), 0);
     });
+    assert!(visual.debug_bounds("section-focus-dirty-dot").is_none());
 
-    // Select tracks[1], then clear its only clip in section 0 (delete):
-    // tracks[1] stays visible while still selected so the user can drop in a new sample.
+    // Delete tracks[1]'s only clip in section 0: tracks[1] stays sticky even after selecting tracks[3].
     let header_1 = visual
         .debug_bounds(selector("track-name", f.tracks[1].value()))
         .unwrap()
         .center();
     visual.simulate_click(header_1, Modifiers::default());
     visual.run_until_parked();
-    editor.read_with(&visual, |v, _| {
-        assert_eq!(v.selected_track, Some(f.tracks[1]));
-    });
 
     f.model
         .execute(Command::from(hex_project::ClipCommand::RemoveClip(
@@ -1268,14 +1288,16 @@ fn selected_track_cleared_in_section_focus_stays_visible_until_deselected_or_sec
         visual
             .debug_bounds(selector("arrangement-track-header", f.tracks[1].value()))
             .is_some(),
-        "empty track must remain visible in section focus while still selected"
+        "empty track must remain sticky in section focus"
     );
+    assert!(visual.debug_bounds("section-focus-dirty-dot").is_some());
     editor.read_with(&visual, |v, _| {
         assert_eq!(v.timeline_nav.arrangement_focus.projection.indices, [1, 3]);
-        assert_eq!(v.arrangement_revealed_track(), Some(f.tracks[1]));
+        assert!(v.arrangement_retained_tracks().contains(&f.tracks[1]));
+        assert_eq!(v.arrangement_focus_sweepable_count(), 1);
     });
 
-    // Selecting another track retires the pin and hides the empty track immediately.
+    // Clicking another track keeps the empty track visible so you can copy/paste into it.
     let header_3 = visual
         .debug_bounds(selector("track-name", f.tracks[3].value()))
         .unwrap()
@@ -1285,17 +1307,28 @@ fn selected_track_cleared_in_section_focus_stays_visible_until_deselected_or_sec
     assert!(
         visual
             .debug_bounds(selector("arrangement-track-header", f.tracks[1].value()))
-            .is_none(),
-        "empty track must hide once selection moves to another track"
+            .is_some(),
+        "selecting another track must not hide a sticky empty track"
     );
+
+    // First Smart Q sweeps tracks[1] while staying in focus mode and clearing the dirty dot.
+    visual.simulate_keystrokes("q");
+    visual.run_until_parked();
+    assert!(
+        visual
+            .debug_bounds(selector("arrangement-track-header", f.tracks[1].value()))
+            .is_none(),
+        "smart Q sweep hides unmatched retained tracks"
+    );
+    assert!(visual.debug_bounds("section-focus-dirty-dot").is_none());
     editor.read_with(&visual, |v, _| {
-        assert_eq!(v.selected_track, Some(f.tracks[3]));
+        assert!(v.timeline_nav.arrangement_focus.projection.enabled);
         assert_eq!(v.timeline_nav.arrangement_focus.projection.indices, [3]);
-        assert_eq!(v.arrangement_revealed_track(), None);
+        assert!(v.arrangement_retained_tracks().is_empty());
+        assert_eq!(v.arrangement_focus_sweepable_count(), 0);
     });
 
-    // Muting the last clip on selected tracks[3] also keeps tracks[3] visible until
-    // the focused section changes.
+    // Muting the last clip on tracks[3] retains tracks[3] until the focused section changes.
     f.model
         .execute(Command::from(hex_project::ClipCommand::SetClipActive {
             clip: f.clips[2],
@@ -1307,14 +1340,13 @@ fn selected_track_cleared_in_section_focus_stays_visible_until_deselected_or_sec
         visual
             .debug_bounds(selector("arrangement-track-header", f.tracks[3].value()))
             .is_some(),
-        "selected track whose clip was muted in section focus must stay visible"
+        "track whose clip was muted in section focus must stay visible"
     );
-    editor.read_with(&visual, |v, _| {
-        assert_eq!(v.timeline_nav.arrangement_focus.projection.indices, [3]);
-    });
+    assert!(visual.debug_bounds("section-focus-dirty-dot").is_some());
 
-    // Switching to another section retires the pin so the empty track hides.
+    // Switching to another section automatically runs a fresh strict filter.
     select_section(&mut visual, 1, false);
+    assert!(visual.debug_bounds("section-focus-dirty-dot").is_none());
     editor.read_with(&visual, |v, _| {
         assert!(
             v.timeline_nav
@@ -1323,6 +1355,226 @@ fn selected_track_cleared_in_section_focus_stays_visible_until_deselected_or_sec
                 .indices
                 .is_empty()
         );
-        assert_eq!(v.arrangement_revealed_track(), None);
+        assert!(v.arrangement_retained_tracks().is_empty());
+        assert_eq!(v.arrangement_focus_sweepable_count(), 0);
+    });
+}
+
+#[gpui::test]
+fn smart_q_toolbar_click_sweeps_when_dirty_then_exits_when_clean(cx: &mut TestAppContext) {
+    let (mut visual, editor, mut f) = open(cx);
+    select_section(&mut visual, 0, false);
+    let q_center = visual
+        .debug_bounds("section-focus-control")
+        .unwrap()
+        .center();
+    visual.simulate_click(q_center, Modifiers::default());
+    visual.run_until_parked();
+    editor.read_with(&visual, |v, _| {
+        assert!(v.timeline_nav.arrangement_focus.projection.enabled);
+        assert_eq!(v.timeline_nav.arrangement_focus.projection.indices, [1, 3]);
+    });
+    assert!(visual.debug_bounds("section-focus-dirty-dot").is_none());
+
+    // Empty tracks[1] -> dirty dot appears.
+    f.model
+        .execute(Command::from(hex_project::ClipCommand::RemoveClip(
+            f.clips[0],
+        )))
+        .unwrap();
+    replace(&mut visual, &editor, f.model.project().clone());
+    assert!(visual.debug_bounds("section-focus-dirty-dot").is_some());
+
+    // Clicking the toolbar q button while dirty sweeps without leaving focus mode.
+    visual.simulate_click(q_center, Modifiers::default());
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("section-focus-dirty-dot").is_none());
+    editor.read_with(&visual, |v, _| {
+        assert!(v.timeline_nav.arrangement_focus.projection.enabled);
+        assert_eq!(v.timeline_nav.arrangement_focus.projection.indices, [3]);
+        assert_eq!(v.arrangement_focus_sweepable_count(), 0);
+    });
+
+    // Clicking the toolbar q button again while clean turns focus mode off.
+    visual.simulate_click(q_center, Modifiers::default());
+    visual.run_until_parked();
+    editor.read_with(&visual, |v, _| {
+        assert!(!v.timeline_nav.arrangement_focus.projection.enabled);
+        assert_eq!(
+            v.timeline_nav.arrangement_focus.projection.indices,
+            [0, 1, 2, 3, 4]
+        );
+    });
+}
+
+#[gpui::test]
+fn smart_q_peek_and_grab_pulls_selected_hidden_tracks_and_ignores_unrelated_selection(
+    cx: &mut TestAppContext,
+) {
+    let (mut visual, editor, mut f) = open(cx);
+
+    // 1. Fresh Q ON must stay strict even if an unmatched track (tracks[0]) is selected.
+    let header_0 = visual
+        .debug_bounds(selector("track-name", f.tracks[0].value()))
+        .unwrap()
+        .center();
+    visual.simulate_click(header_0, Modifiers::default());
+    visual.run_until_parked();
+    select_section(&mut visual, 0, false);
+    visual.simulate_keystrokes("q");
+    visual.run_until_parked();
+    editor.read_with(&visual, |v, _| {
+        assert!(v.timeline_nav.arrangement_focus.projection.enabled);
+        assert_eq!(v.timeline_nav.arrangement_focus.projection.indices, [1, 3]);
+        assert_eq!(v.arrangement_focus_sweepable_count(), 0);
+    });
+    assert!(visual.debug_bounds("section-focus-dirty-dot").is_none());
+
+    // 2. Peek (Q off -> no hidden track selected -> Q on) stays clean.
+    visual.simulate_keystrokes("q");
+    visual.run_until_parked();
+    visual.simulate_keystrokes("q");
+    visual.run_until_parked();
+    editor.read_with(&visual, |v, _| {
+        assert!(v.timeline_nav.arrangement_focus.projection.enabled);
+        assert_eq!(v.timeline_nav.arrangement_focus.projection.indices, [1, 3]);
+        assert_eq!(v.arrangement_focus_sweepable_count(), 0);
+    });
+
+    // 3. Peek-and-grab: Q off -> multi-select hidden tracks[0] & tracks[4] -> Q on.
+    visual.simulate_keystrokes("q");
+    visual.run_until_parked();
+    let header_0 = visual
+        .debug_bounds(selector("track-name", f.tracks[0].value()))
+        .unwrap()
+        .center();
+    let header_4 = visual
+        .debug_bounds(selector("track-name", f.tracks[4].value()))
+        .unwrap()
+        .center();
+    visual.simulate_click(header_0, Modifiers::default());
+    visual.run_until_parked();
+    visual.simulate_click(
+        header_4,
+        Modifiers {
+            platform: true,
+            ..Modifiers::default()
+        },
+    );
+    visual.run_until_parked();
+    visual.simulate_keystrokes("q");
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("section-focus-dirty-dot").is_some());
+    editor.read_with(&visual, |v, _| {
+        assert!(v.timeline_nav.arrangement_focus.projection.enabled);
+        assert_eq!(
+            v.timeline_nav.arrangement_focus.projection.indices,
+            [0, 1, 3, 4]
+        );
+        assert_eq!(v.arrangement_focus_sweepable_count(), 2);
+    });
+
+    // 4. Adding an intersecting clip to tracks[0] self-cleans it; tracks[4] remains sweepable.
+    f.model
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
+            track: f.tracks[0],
+            start: hex_project::BeatTime::from_quarters(2).unwrap(),
+            length: hex_project::BeatTime::ONE,
+        }))
+        .unwrap();
+    replace(&mut visual, &editor, f.model.project().clone());
+    editor.read_with(&visual, |v, _| {
+        assert_eq!(
+            v.timeline_nav.arrangement_focus.projection.indices,
+            [0, 1, 3, 4]
+        );
+        assert!(!v.arrangement_retained_tracks().contains(&f.tracks[0]));
+        assert!(v.arrangement_retained_tracks().contains(&f.tracks[4]));
+        assert_eq!(v.arrangement_focus_sweepable_count(), 1);
+    });
+
+    // 5. Smart Q sweeps tracks[4] while keeping tracks[0] (now matched), then Q turns focus off.
+    visual.simulate_keystrokes("q");
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("section-focus-dirty-dot").is_none());
+    editor.read_with(&visual, |v, _| {
+        assert!(v.timeline_nav.arrangement_focus.projection.enabled);
+        assert_eq!(
+            v.timeline_nav.arrangement_focus.projection.indices,
+            [0, 1, 3]
+        );
+    });
+
+    // 6. Switching sections while off cancels peek-and-grab.
+    visual.simulate_keystrokes("q");
+    visual.run_until_parked();
+    let header_4 = visual
+        .debug_bounds(selector("track-name", f.tracks[4].value()))
+        .unwrap()
+        .center();
+    visual.simulate_click(header_4, Modifiers::default());
+    visual.run_until_parked();
+    select_section(&mut visual, 1, false);
+    visual.simulate_keystrokes("q");
+    visual.run_until_parked();
+    editor.read_with(&visual, |v, _| {
+        assert!(v.timeline_nav.arrangement_focus.projection.enabled);
+        assert!(
+            v.timeline_nav
+                .arrangement_focus
+                .projection
+                .indices
+                .is_empty()
+        );
+        assert_eq!(v.arrangement_focus_sweepable_count(), 0);
+    });
+}
+
+#[gpui::test]
+fn record_armed_tracks_stay_visible_in_section_focus_and_become_sticky_on_disarm(
+    cx: &mut TestAppContext,
+) {
+    let (mut visual, editor, f) = open(cx);
+    select_section(&mut visual, 0, false);
+
+    // Arm unmatched tracks[0] before focusing: it passes strictly without marking Q dirty.
+    editor.update(&mut visual, |v, cx| {
+        v.toggle_track_arm(f.tracks[0], v.project_generation, false);
+        cx.notify();
+    });
+    visual.run_until_parked();
+    visual.simulate_keystrokes("q");
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("section-focus-dirty-dot").is_none());
+    editor.read_with(&visual, |v, _| {
+        assert!(v.timeline_nav.arrangement_focus.projection.enabled);
+        assert_eq!(
+            v.timeline_nav.arrangement_focus.projection.indices,
+            [0, 1, 3]
+        );
+        assert_eq!(v.arrangement_focus_sweepable_count(), 0);
+    });
+
+    // Disarming tracks[0] keeps it sticky (dirty dot appears) until Smart Q sweeps it.
+    editor.update(&mut visual, |v, cx| {
+        v.toggle_track_arm(f.tracks[0], v.project_generation, false);
+        cx.notify();
+    });
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("section-focus-dirty-dot").is_some());
+    editor.read_with(&visual, |v, _| {
+        assert_eq!(
+            v.timeline_nav.arrangement_focus.projection.indices,
+            [0, 1, 3]
+        );
+        assert_eq!(v.arrangement_focus_sweepable_count(), 1);
+    });
+
+    visual.simulate_keystrokes("q");
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("section-focus-dirty-dot").is_none());
+    editor.read_with(&visual, |v, _| {
+        assert!(v.timeline_nav.arrangement_focus.projection.enabled);
+        assert_eq!(v.timeline_nav.arrangement_focus.projection.indices, [1, 3]);
     });
 }

@@ -20,7 +20,7 @@ pub struct MapCache {
     generation: u64,
     revision: u64,
     focus: Box<[(u64, u64)]>,
-    revealed: Option<TrackId>,
+    revealed: Box<[TrackId]>,
     pub rows: Vec<Vec<Interval>>,
 }
 
@@ -57,10 +57,10 @@ pub fn merge(row: &mut Vec<Interval>) {
 pub fn project_rows(
     project: &Project,
     focus: &[(u64, u64)],
-    revealed: Option<TrackId>,
+    revealed: &[TrackId],
 ) -> Vec<Vec<Interval>> {
     let visible = |track: &&hex_project::Track| {
-        revealed == Some(track.id())
+        revealed.contains(&track.id())
             || crate::arrangement_focus_interval::track_intersects_sections(project, track, focus)
     };
     let count = project.tracks().iter().filter(visible).count();
@@ -112,14 +112,14 @@ pub fn cached(
     revision: u64,
     project: &Project,
     focus: &[(u64, u64)],
-    revealed: Option<TrackId>,
+    revealed: &[TrackId],
 ) -> Rc<MapCache> {
     let mut slot = cache.borrow_mut();
     if let Some(current) = slot.as_ref().filter(|data| {
         data.generation == generation
             && data.revision == revision
             && data.focus.as_ref() == focus
-            && data.revealed == revealed
+            && data.revealed.as_ref() == revealed
     }) {
         return Rc::clone(current);
     }
@@ -128,7 +128,7 @@ pub fn cached(
         revision,
         rows: project_rows(project, focus, revealed),
         focus: focus.into(),
-        revealed,
+        revealed: revealed.into(),
     });
     *slot = Some(Rc::clone(&next));
     next
@@ -335,7 +335,7 @@ pub mod tests {
         let project = project();
         let before = project.snapshot();
         assert_eq!(
-            project_rows(&project, &[], None),
+            project_rows(&project, &[], &[]),
             vec![
                 vec![Interval {
                     start: 48_000,
@@ -347,9 +347,9 @@ pub mod tests {
                 }]
             ]
         );
-        assert_eq!(project_rows(&project, &[(0, 24_001)], None).len(), 1);
+        assert_eq!(project_rows(&project, &[(0, 24_001)], &[]).len(), 1);
         assert_eq!(
-            project_rows(&project, &[(0, 24_001)], Some(project.tracks()[0].id())).len(),
+            project_rows(&project, &[(0, 24_001)], &[project.tracks()[0].id()]).len(),
             2
         );
         assert_eq!(project.snapshot(), before);
@@ -363,9 +363,9 @@ pub mod tests {
             }))
             .unwrap();
         let muted = editor.project();
-        let all = project_rows(muted, &[], None);
+        let all = project_rows(muted, &[], &[]);
         assert_eq!(all.len(), 2);
-        assert_eq!(project_rows(muted, &[(48_000, 96_000)], None), all[1..]);
+        assert_eq!(project_rows(muted, &[(48_000, 96_000)], &[]), all[1..]);
     }
     #[cfg(test)]
     #[test]
@@ -452,18 +452,27 @@ pub mod tests {
     fn cache_reuses_pan_independent_data_and_invalidates_owner_context() {
         let project = project();
         let cache = RefCell::new(None);
-        let first = cached(&cache, 1, 1, &project, &[], None);
+        let first = cached(&cache, 1, 1, &project, &[], &[]);
         assert!(Rc::ptr_eq(
             &first,
-            &cached(&cache, 1, 1, &project, &[], None)
+            &cached(&cache, 1, 1, &project, &[], &[])
         ));
-        let second = cached(&cache, 1, 2, &project, &[], None);
+        let second = cached(&cache, 1, 2, &project, &[], &[]);
         assert!(!Rc::ptr_eq(&first, &second));
-        let third = cached(&cache, 2, 2, &project, &[], None);
+        let third = cached(&cache, 2, 2, &project, &[], &[]);
         assert!(!Rc::ptr_eq(&second, &third));
-        let fourth = cached(&cache, 2, 2, &project, &[(0, 24_001)], None);
+        let fourth = cached(&cache, 2, 2, &project, &[(0, 24_001)], &[]);
         assert!(!Rc::ptr_eq(&third, &fourth));
-        assert!(project_rows(&Project::new(48_000).unwrap(), &[], None).is_empty());
+        let fifth = cached(
+            &cache,
+            2,
+            2,
+            &project,
+            &[(0, 24_001)],
+            &[project.tracks()[0].id()],
+        );
+        assert!(!Rc::ptr_eq(&fourth, &fifth));
+        assert!(project_rows(&Project::new(48_000).unwrap(), &[], &[]).is_empty());
     }
     #[cfg(test)]
     #[test]
@@ -472,14 +481,14 @@ pub mod tests {
         let track = model.project().tracks()[0].id();
         let clip = model.project().tracks()[0].clips()[0].id();
         let cache = RefCell::new(None);
-        let original = cached(&cache, 1, 1, model.project(), &[], None);
+        let original = cached(&cache, 1, 1, model.project(), &[], &[]);
         model
             .execute(Command::from(hex_project::ClipCommand::RemoveClip(clip)))
             .unwrap();
-        let removed = cached(&cache, 1, 2, model.project(), &[], None);
+        let removed = cached(&cache, 1, 2, model.project(), &[], &[]);
         assert!(removed.rows[0].is_empty());
         assert!(model.undo());
-        let restored = cached(&cache, 1, 3, model.project(), &[], None);
+        let restored = cached(&cache, 1, 3, model.project(), &[], &[]);
         assert_eq!(restored.rows, original.rows);
         model
             .execute(Command::from(hex_project::TrackCommand::SetTrackColor {
@@ -487,7 +496,7 @@ pub mod tests {
                 color: hex_project::ElementColor::Violet,
             }))
             .unwrap();
-        let recolored = cached(&cache, 1, 4, model.project(), &[], None);
+        let recolored = cached(&cache, 1, 4, model.project(), &[], &[]);
         assert_eq!(recolored.rows, restored.rows);
         assert!(!Rc::ptr_eq(&recolored, &restored));
     }
@@ -512,7 +521,7 @@ pub mod tests {
                 }))
                 .unwrap();
         }
-        let rows = project_rows(model.project(), &[], None);
+        let rows = project_rows(model.project(), &[], &[]);
         assert_eq!(rows.len(), MAX_ROWS);
         assert!(
             rows.iter()
