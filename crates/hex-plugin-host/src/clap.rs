@@ -3,12 +3,14 @@
 //! - Persistent isolated component lifecycle & thread-phase enforcement (`#2526`).
 //! - Bounded owned PCM block and note/parameter event exchange without replay (`#2527`, `#2529`).
 //! - Fixed processing latency metadata and explicit finite tail drain ledger (`#2531`).
+//! - Safe-Rust native editor window lifecycle & generation-fenced GUI callbacks (`#2534`).
 //!
 //! This module contains zero `unsafe` code, zero foreign pointers, and zero
 //! audio-callback blocking. Native CLAP helper execution remains confined to the
 //! separately built native helper boundary.
 use std::collections::BTreeSet;
 use std::fmt;
+use std::num::NonZeroU64;
 
 pub const CLAP_MAX_AUDIO_PORTS: usize = 8;
 pub const CLAP_MAX_NOTE_PORTS: usize = 4;
@@ -18,6 +20,10 @@ pub const CLAP_MAX_INPUT_EVENTS: usize = 256;
 pub const CLAP_MAX_OUTPUT_EVENTS: usize = 128;
 pub const CLAP_MAX_TAIL_FRAMES: u32 = 48_000 * 10;
 pub const CLAP_MAX_LATENCY_FRAMES: u32 = 48_000;
+pub const CLAP_GUI_MIN_SCALE: f64 = 0.5;
+pub const CLAP_GUI_MAX_SCALE: f64 = 4.0;
+pub const CLAP_GUI_MIN_DIMENSION: u32 = 64;
+pub const CLAP_GUI_MAX_DIMENSION: u32 = 8192;
 
 /// Supported CLAP note port dialects. Unsupported dialects are explicitly refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -814,6 +820,595 @@ impl ClapComponentSession {
     }
 }
 
+/// Platform GUI APIs defined by the CLAP GUI extension (`#2534`).
+/// Only `Cocoa` is supported for the macOS arm64 profile; other APIs are explicitly refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ClapGuiApi {
+    Cocoa,
+    Win32,
+    X11,
+    Wayland,
+}
+
+impl ClapGuiApi {
+    pub const fn is_supported(self) -> bool {
+        matches!(self, Self::Cocoa)
+    }
+
+    pub const fn clap_api_id(self) -> &'static str {
+        match self {
+            Self::Cocoa => "cocoa",
+            Self::Win32 => "win32",
+            Self::X11 => "x11",
+            Self::Wayland => "wayland",
+        }
+    }
+}
+
+/// State machine phases for one hosted CLAP native editor view (`#2534`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClapGuiPhase {
+    Closed,
+    Created,
+    Visible,
+    Hidden,
+    Destroyed,
+    Failed,
+}
+
+/// Explicit host or system trigger that tears down an active CLAP GUI view (`#2534`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClapGuiTeardownReason {
+    UserClose,
+    ParentDetached,
+    HostWindowClosed,
+    TrackOrDeviceRemoved,
+    ProjectReplaced,
+    ProcessExit,
+    HelperCrash,
+}
+
+/// Opaque non-zero host parent handle token bound to an embedded CLAP GUI view (`#2534`).
+/// No foreign or OS window pointer ever crosses the safe-Rust supervisor boundary.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ClapParentHandleToken(NonZeroU64);
+
+impl ClapParentHandleToken {
+    pub fn new(raw: u64) -> Result<Self, ClapGuiError> {
+        NonZeroU64::new(raw)
+            .map(Self)
+            .ok_or(ClapGuiError::InvalidParentHandle)
+    }
+
+    pub const fn get(self) -> u64 {
+        self.0.get()
+    }
+}
+
+/// Monotonic generation token identifying one live CLAP GUI instance (`#2534`).
+/// Callbacks carrying a stale or post-destroy generation are strictly refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ClapGuiGeneration(NonZeroU64);
+
+impl ClapGuiGeneration {
+    pub const fn get(self) -> u64 {
+        self.0.get()
+    }
+}
+
+/// Bounded pixel dimensions for a hosted CLAP editor view (`#2534`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ClapGuiSize {
+    pub width: u32,
+    pub height: u32,
+}
+
+impl ClapGuiSize {
+    pub const fn new(width: u32, height: u32) -> Self {
+        Self { width, height }
+    }
+
+    pub fn validate(self) -> Result<Self, ClapGuiError> {
+        if !(CLAP_GUI_MIN_DIMENSION..=CLAP_GUI_MAX_DIMENSION).contains(&self.width)
+            || !(CLAP_GUI_MIN_DIMENSION..=CLAP_GUI_MAX_DIMENSION).contains(&self.height)
+        {
+            return Err(ClapGuiError::InvalidSize {
+                width: self.width,
+                height: self.height,
+            });
+        }
+        Ok(self)
+    }
+}
+
+/// Validate a bounded finite GUI scale factor (`0.5..=4.0`).
+pub fn validate_gui_scale(scale: f64) -> Result<f64, ClapGuiError> {
+    if !scale.is_finite() || !(CLAP_GUI_MIN_SCALE..=CLAP_GUI_MAX_SCALE).contains(&scale) {
+        return Err(ClapGuiError::InvalidScale);
+    }
+    Ok(scale)
+}
+
+/// Negotiated CLAP GUI extension configuration for one embedded editor view (`#2534`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ClapGuiConfig {
+    pub api: ClapGuiApi,
+    pub is_floating: bool,
+    pub can_resize: bool,
+    pub initial_size: ClapGuiSize,
+    pub scale_factor: f64,
+}
+
+impl ClapGuiConfig {
+    pub fn validate(&self) -> Result<(), ClapGuiError> {
+        if !self.api.is_supported() {
+            return Err(ClapGuiError::UnsupportedApi(self.api));
+        }
+        if self.is_floating {
+            return Err(ClapGuiError::FloatingUnsupported);
+        }
+        self.initial_size.validate()?;
+        validate_gui_scale(self.scale_factor)?;
+        Ok(())
+    }
+}
+
+/// Callback initiated by the hosted CLAP GUI toward the supervisor (`#2534`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClapGuiHostCallback {
+    RequestResize(ClapGuiSize),
+    RequestShow,
+    RequestHide,
+    Closed { was_destroyed: bool },
+    ResizeHintsChanged,
+}
+
+/// Effect committed by the supervisor in response to a validated plugin GUI callback (`#2534`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClapGuiCallbackEffect {
+    Resized(ClapGuiSize),
+    Shown,
+    Hidden,
+    CloseRequested,
+    Destroyed,
+    ResizeHintsUpdated,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClapGuiError {
+    WrongThread {
+        expected: ClapThreadRole,
+        actual: ClapThreadRole,
+    },
+    WrongPhase {
+        expected: &'static str,
+        actual: ClapGuiPhase,
+    },
+    UnsupportedApi(ClapGuiApi),
+    FloatingUnsupported,
+    InvalidScale,
+    InvalidSize {
+        width: u32,
+        height: u32,
+    },
+    NotResizable,
+    InvalidParentHandle,
+    MissingParentHandle,
+    ParentAlreadyBound,
+    CallbackAfterDestroy,
+    StaleGeneration {
+        expected: ClapGuiGeneration,
+        actual: ClapGuiGeneration,
+    },
+    RestartRequired,
+    GenerationExhausted,
+}
+
+impl fmt::Display for ClapGuiError {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(out, "{self:?}")
+    }
+}
+
+impl std::error::Error for ClapGuiError {}
+
+/// Safe-Rust CLAP native editor window lifecycle controller (`#2534`).
+///
+/// Enforces main-thread-only access, supported platform GUI API and embedded-view
+/// bounds, opaque parent handle binding, explicit host teardown triggers, restart
+/// recovery after helper crashes, and generation-fenced refusal of post-destroy
+/// or stale callbacks without exposing any raw OS or foreign pointers.
+#[derive(Clone, Debug)]
+pub struct ClapGuiWindowSession {
+    phase: ClapGuiPhase,
+    next_generation: u64,
+    active_generation: Option<ClapGuiGeneration>,
+    api: Option<ClapGuiApi>,
+    can_resize: bool,
+    size: Option<ClapGuiSize>,
+    scale_factor: Option<f64>,
+    parent: Option<ClapParentHandleToken>,
+    focused: bool,
+    close_requested: bool,
+    last_teardown: Option<ClapGuiTeardownReason>,
+}
+
+impl ClapGuiWindowSession {
+    pub fn new(thread: ClapThreadRole) -> Result<Self, ClapGuiError> {
+        Self::require_main_thread(thread)?;
+        Ok(Self {
+            phase: ClapGuiPhase::Closed,
+            next_generation: 1,
+            active_generation: None,
+            api: None,
+            can_resize: false,
+            size: None,
+            scale_factor: None,
+            parent: None,
+            focused: false,
+            close_requested: false,
+            last_teardown: None,
+        })
+    }
+
+    pub const fn phase(&self) -> ClapGuiPhase {
+        self.phase
+    }
+
+    pub const fn active_generation(&self) -> Option<ClapGuiGeneration> {
+        self.active_generation
+    }
+
+    pub const fn api(&self) -> Option<ClapGuiApi> {
+        self.api
+    }
+
+    pub const fn can_resize(&self) -> bool {
+        self.can_resize
+    }
+
+    pub const fn size(&self) -> Option<ClapGuiSize> {
+        self.size
+    }
+
+    pub const fn scale_factor(&self) -> Option<f64> {
+        self.scale_factor
+    }
+
+    pub const fn parent_handle(&self) -> Option<ClapParentHandleToken> {
+        self.parent
+    }
+
+    pub const fn is_focused(&self) -> bool {
+        self.focused
+    }
+
+    pub const fn close_requested(&self) -> bool {
+        self.close_requested
+    }
+
+    pub const fn last_teardown(&self) -> Option<ClapGuiTeardownReason> {
+        self.last_teardown
+    }
+
+    fn require_main_thread(thread: ClapThreadRole) -> Result<(), ClapGuiError> {
+        if thread != ClapThreadRole::MainThread {
+            return Err(ClapGuiError::WrongThread {
+                expected: ClapThreadRole::MainThread,
+                actual: thread,
+            });
+        }
+        Ok(())
+    }
+
+    fn require_live(&self) -> Result<(), ClapGuiError> {
+        if !matches!(
+            self.phase,
+            ClapGuiPhase::Created | ClapGuiPhase::Visible | ClapGuiPhase::Hidden
+        ) {
+            return Err(ClapGuiError::WrongPhase {
+                expected: "Created | Visible | Hidden",
+                actual: self.phase,
+            });
+        }
+        Ok(())
+    }
+
+    fn clear_live_instance(&mut self, next_phase: ClapGuiPhase, reason: ClapGuiTeardownReason) {
+        self.active_generation = None;
+        self.api = None;
+        self.can_resize = false;
+        self.size = None;
+        self.scale_factor = None;
+        self.parent = None;
+        self.focused = false;
+        self.close_requested = false;
+        self.last_teardown = Some(reason);
+        self.phase = next_phase;
+    }
+
+    /// Create a new embedded editor instance and issue a fresh monotonic generation token.
+    pub fn create(
+        &mut self,
+        thread: ClapThreadRole,
+        config: ClapGuiConfig,
+    ) -> Result<ClapGuiGeneration, ClapGuiError> {
+        Self::require_main_thread(thread)?;
+        if self.phase == ClapGuiPhase::Failed {
+            return Err(ClapGuiError::RestartRequired);
+        }
+        if !matches!(self.phase, ClapGuiPhase::Closed | ClapGuiPhase::Destroyed) {
+            return Err(ClapGuiError::WrongPhase {
+                expected: "Closed | Destroyed",
+                actual: self.phase,
+            });
+        }
+        config.validate()?;
+        let generation = NonZeroU64::new(self.next_generation)
+            .map(ClapGuiGeneration)
+            .ok_or(ClapGuiError::GenerationExhausted)?;
+        let next_gen = self
+            .next_generation
+            .checked_add(1)
+            .ok_or(ClapGuiError::GenerationExhausted)?;
+
+        self.next_generation = next_gen;
+        self.active_generation = Some(generation);
+        self.api = Some(config.api);
+        self.can_resize = config.can_resize;
+        self.size = Some(config.initial_size);
+        self.scale_factor = Some(config.scale_factor);
+        self.parent = None;
+        self.focused = false;
+        self.close_requested = false;
+        self.last_teardown = None;
+        self.phase = ClapGuiPhase::Created;
+        Ok(generation)
+    }
+
+    /// Bind an opaque non-zero parent window handle token while created or hidden.
+    pub fn set_parent(
+        &mut self,
+        thread: ClapThreadRole,
+        parent: ClapParentHandleToken,
+    ) -> Result<(), ClapGuiError> {
+        Self::require_main_thread(thread)?;
+        if !matches!(self.phase, ClapGuiPhase::Created | ClapGuiPhase::Hidden) {
+            return Err(ClapGuiError::WrongPhase {
+                expected: "Created | Hidden",
+                actual: self.phase,
+            });
+        }
+        if self.parent.is_some() {
+            return Err(ClapGuiError::ParentAlreadyBound);
+        }
+        self.parent = Some(parent);
+        Ok(())
+    }
+
+    /// Detach the host parent window handle; hides and blurs the view if currently visible.
+    pub fn detach_parent(&mut self, thread: ClapThreadRole) -> Result<(), ClapGuiError> {
+        Self::require_main_thread(thread)?;
+        self.require_live()?;
+        if self.parent.is_none() {
+            return Err(ClapGuiError::MissingParentHandle);
+        }
+        self.parent = None;
+        if self.phase == ClapGuiPhase::Visible {
+            self.focused = false;
+            self.phase = ClapGuiPhase::Hidden;
+        }
+        Ok(())
+    }
+
+    /// Show the embedded editor view after a valid parent handle has been bound.
+    pub fn show(&mut self, thread: ClapThreadRole) -> Result<(), ClapGuiError> {
+        Self::require_main_thread(thread)?;
+        if !matches!(self.phase, ClapGuiPhase::Created | ClapGuiPhase::Hidden) {
+            return Err(ClapGuiError::WrongPhase {
+                expected: "Created | Hidden",
+                actual: self.phase,
+            });
+        }
+        if self.parent.is_none() {
+            return Err(ClapGuiError::MissingParentHandle);
+        }
+        self.close_requested = false;
+        self.phase = ClapGuiPhase::Visible;
+        Ok(())
+    }
+
+    /// Hide a visible editor view and release keyboard focus.
+    pub fn hide(&mut self, thread: ClapThreadRole) -> Result<(), ClapGuiError> {
+        Self::require_main_thread(thread)?;
+        if self.phase != ClapGuiPhase::Visible {
+            return Err(ClapGuiError::WrongPhase {
+                expected: "Visible",
+                actual: self.phase,
+            });
+        }
+        self.focused = false;
+        self.phase = ClapGuiPhase::Hidden;
+        Ok(())
+    }
+
+    /// Update editor focus; acquiring focus is legal only while visible.
+    pub fn set_focus(&mut self, thread: ClapThreadRole, focused: bool) -> Result<(), ClapGuiError> {
+        Self::require_main_thread(thread)?;
+        if focused {
+            if self.phase != ClapGuiPhase::Visible {
+                return Err(ClapGuiError::WrongPhase {
+                    expected: "Visible",
+                    actual: self.phase,
+                });
+            }
+        } else {
+            self.require_live()?;
+        }
+        self.focused = focused;
+        Ok(())
+    }
+
+    /// Update display scale factor on a live editor view within `0.5..=4.0`.
+    pub fn set_scale(&mut self, thread: ClapThreadRole, scale: f64) -> Result<(), ClapGuiError> {
+        Self::require_main_thread(thread)?;
+        self.require_live()?;
+        let scale = validate_gui_scale(scale)?;
+        self.scale_factor = Some(scale);
+        Ok(())
+    }
+
+    /// Validate a proposed host resize against `can_resize` and dimension bounds.
+    pub fn adjust_size(
+        &self,
+        thread: ClapThreadRole,
+        proposed: ClapGuiSize,
+    ) -> Result<ClapGuiSize, ClapGuiError> {
+        Self::require_main_thread(thread)?;
+        self.require_live()?;
+        if !self.can_resize {
+            return Err(ClapGuiError::NotResizable);
+        }
+        proposed.validate()
+    }
+
+    /// Commit a validated host resize on a live resizable editor view.
+    pub fn set_size(
+        &mut self,
+        thread: ClapThreadRole,
+        size: ClapGuiSize,
+    ) -> Result<(), ClapGuiError> {
+        let validated = self.adjust_size(thread, size)?;
+        self.size = Some(validated);
+        Ok(())
+    }
+
+    /// Explicitly destroy a live editor view and invalidate its generation token.
+    pub fn destroy(&mut self, thread: ClapThreadRole) -> Result<(), ClapGuiError> {
+        Self::require_main_thread(thread)?;
+        self.require_live()?;
+        self.clear_live_instance(ClapGuiPhase::Destroyed, ClapGuiTeardownReason::UserClose);
+        Ok(())
+    }
+
+    /// Handle a host lifecycle teardown trigger (window close, parent detach, track/device
+    /// removal, project replacement, process exit, or helper crash).
+    pub fn teardown(
+        &mut self,
+        thread: ClapThreadRole,
+        reason: ClapGuiTeardownReason,
+    ) -> Result<(), ClapGuiError> {
+        Self::require_main_thread(thread)?;
+        if reason == ClapGuiTeardownReason::HelperCrash {
+            self.clear_live_instance(ClapGuiPhase::Failed, ClapGuiTeardownReason::HelperCrash);
+            return Ok(());
+        }
+        if self.phase == ClapGuiPhase::Failed {
+            return Err(ClapGuiError::RestartRequired);
+        }
+        if matches!(
+            self.phase,
+            ClapGuiPhase::Created | ClapGuiPhase::Visible | ClapGuiPhase::Hidden
+        ) {
+            self.clear_live_instance(ClapGuiPhase::Destroyed, reason);
+        } else {
+            self.last_teardown = Some(reason);
+        }
+        Ok(())
+    }
+
+    /// Transition into `Failed` when the isolated plugin helper crashes or disconnects.
+    pub fn notify_helper_crash(&mut self, thread: ClapThreadRole) -> Result<(), ClapGuiError> {
+        self.teardown(thread, ClapGuiTeardownReason::HelperCrash)
+    }
+
+    /// Explicitly reset a crashed or destroyed session back to `Closed` while preserving the
+    /// monotonic generation counter so any reopened editor receives a strictly fresh token.
+    pub fn recover_restart(&mut self, thread: ClapThreadRole) -> Result<(), ClapGuiError> {
+        Self::require_main_thread(thread)?;
+        if !matches!(self.phase, ClapGuiPhase::Failed | ClapGuiPhase::Destroyed) {
+            return Err(ClapGuiError::WrongPhase {
+                expected: "Failed | Destroyed",
+                actual: self.phase,
+            });
+        }
+        self.active_generation = None;
+        self.api = None;
+        self.can_resize = false;
+        self.size = None;
+        self.scale_factor = None;
+        self.parent = None;
+        self.focused = false;
+        self.close_requested = false;
+        self.phase = ClapGuiPhase::Closed;
+        Ok(())
+    }
+
+    /// Admit a main-thread plugin-to-host GUI callback, strictly refusing callbacks after
+    /// destroy/failure or carrying a stale generation token.
+    pub fn handle_plugin_callback(
+        &mut self,
+        thread: ClapThreadRole,
+        generation: ClapGuiGeneration,
+        callback: ClapGuiHostCallback,
+    ) -> Result<ClapGuiCallbackEffect, ClapGuiError> {
+        Self::require_main_thread(thread)?;
+        let Some(expected) = self.active_generation else {
+            return Err(ClapGuiError::CallbackAfterDestroy);
+        };
+        if expected != generation {
+            return Err(ClapGuiError::StaleGeneration {
+                expected,
+                actual: generation,
+            });
+        }
+        match callback {
+            ClapGuiHostCallback::RequestResize(size) => {
+                if !self.can_resize {
+                    return Err(ClapGuiError::NotResizable);
+                }
+                let validated = size.validate()?;
+                self.size = Some(validated);
+                Ok(ClapGuiCallbackEffect::Resized(validated))
+            }
+            ClapGuiHostCallback::RequestShow => {
+                if self.parent.is_none() {
+                    return Err(ClapGuiError::MissingParentHandle);
+                }
+                self.close_requested = false;
+                self.phase = ClapGuiPhase::Visible;
+                Ok(ClapGuiCallbackEffect::Shown)
+            }
+            ClapGuiHostCallback::RequestHide => {
+                self.focused = false;
+                if self.phase == ClapGuiPhase::Visible {
+                    self.phase = ClapGuiPhase::Hidden;
+                }
+                Ok(ClapGuiCallbackEffect::Hidden)
+            }
+            ClapGuiHostCallback::Closed { was_destroyed } => {
+                if was_destroyed {
+                    self.clear_live_instance(
+                        ClapGuiPhase::Destroyed,
+                        ClapGuiTeardownReason::UserClose,
+                    );
+                    Ok(ClapGuiCallbackEffect::Destroyed)
+                } else {
+                    self.close_requested = true;
+                    self.focused = false;
+                    if self.phase == ClapGuiPhase::Visible {
+                        self.phase = ClapGuiPhase::Hidden;
+                    }
+                    Ok(ClapGuiCallbackEffect::CloseRequested)
+                }
+            }
+            ClapGuiHostCallback::ResizeHintsChanged => {
+                Ok(ClapGuiCallbackEffect::ResizeHintsUpdated)
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1063,6 +1658,432 @@ mod tests {
                 )
                 .unwrap_err(),
             ClapSessionError::DrainCeilingExceeded
+        );
+    }
+
+    fn cocoa_gui_config(can_resize: bool) -> ClapGuiConfig {
+        ClapGuiConfig {
+            api: ClapGuiApi::Cocoa,
+            is_floating: false,
+            can_resize,
+            initial_size: ClapGuiSize::new(640, 480),
+            scale_factor: 2.0,
+        }
+    }
+
+    #[test]
+    fn gui_lifecycle_enforces_main_thread_parent_binding_focus_and_transitions() {
+        assert_eq!(
+            ClapGuiWindowSession::new(ClapThreadRole::AudioThread).unwrap_err(),
+            ClapGuiError::WrongThread {
+                expected: ClapThreadRole::MainThread,
+                actual: ClapThreadRole::AudioThread,
+            }
+        );
+
+        let mut gui = ClapGuiWindowSession::new(ClapThreadRole::MainThread).unwrap();
+        assert_eq!(gui.phase(), ClapGuiPhase::Closed);
+        assert_eq!(gui.active_generation(), None);
+
+        // Zero parent handle token is refused; non-zero succeeds.
+        assert_eq!(
+            ClapParentHandleToken::new(0),
+            Err(ClapGuiError::InvalidParentHandle)
+        );
+        let parent = ClapParentHandleToken::new(0x1001).unwrap();
+        assert_eq!(parent.get(), 0x1001);
+
+        // AudioThread calls are refused across all lifecycle operations.
+        assert_eq!(
+            gui.create(ClapThreadRole::AudioThread, cocoa_gui_config(true)),
+            Err(ClapGuiError::WrongThread {
+                expected: ClapThreadRole::MainThread,
+                actual: ClapThreadRole::AudioThread,
+            })
+        );
+
+        let gen1 = gui
+            .create(ClapThreadRole::MainThread, cocoa_gui_config(true))
+            .unwrap();
+        assert_eq!(gen1.get(), 1);
+        assert_eq!(gui.phase(), ClapGuiPhase::Created);
+        assert_eq!(gui.api(), Some(ClapGuiApi::Cocoa));
+        assert_eq!(gui.size(), Some(ClapGuiSize::new(640, 480)));
+        assert_eq!(gui.scale_factor(), Some(2.0));
+
+        // Showing without a bound parent handle is refused.
+        assert_eq!(
+            gui.show(ClapThreadRole::MainThread),
+            Err(ClapGuiError::MissingParentHandle)
+        );
+        // Acquiring focus before visible is refused.
+        assert_eq!(
+            gui.set_focus(ClapThreadRole::MainThread, true),
+            Err(ClapGuiError::WrongPhase {
+                expected: "Visible",
+                actual: ClapGuiPhase::Created,
+            })
+        );
+
+        // Bind parent; duplicate bind without detach is refused.
+        gui.set_parent(ClapThreadRole::MainThread, parent).unwrap();
+        assert_eq!(gui.parent_handle(), Some(parent));
+        assert_eq!(
+            gui.set_parent(
+                ClapThreadRole::MainThread,
+                ClapParentHandleToken::new(0x2002).unwrap(),
+            ),
+            Err(ClapGuiError::ParentAlreadyBound)
+        );
+
+        // Show, focus, resize, rescale, hide, re-show, detach, destroy.
+        gui.show(ClapThreadRole::MainThread).unwrap();
+        assert_eq!(gui.phase(), ClapGuiPhase::Visible);
+        assert_eq!(
+            gui.set_focus(ClapThreadRole::AudioThread, true),
+            Err(ClapGuiError::WrongThread {
+                expected: ClapThreadRole::MainThread,
+                actual: ClapThreadRole::AudioThread,
+            })
+        );
+        gui.set_focus(ClapThreadRole::MainThread, true).unwrap();
+        assert!(gui.is_focused());
+
+        gui.set_scale(ClapThreadRole::MainThread, 1.5).unwrap();
+        assert_eq!(gui.scale_factor(), Some(1.5));
+        gui.set_size(ClapThreadRole::MainThread, ClapGuiSize::new(1024, 768))
+            .unwrap();
+        assert_eq!(gui.size(), Some(ClapGuiSize::new(1024, 768)));
+
+        // Hiding clears focus.
+        gui.hide(ClapThreadRole::MainThread).unwrap();
+        assert_eq!(gui.phase(), ClapGuiPhase::Hidden);
+        assert!(!gui.is_focused());
+        // Double hide is refused.
+        assert_eq!(
+            gui.hide(ClapThreadRole::MainThread),
+            Err(ClapGuiError::WrongPhase {
+                expected: "Visible",
+                actual: ClapGuiPhase::Hidden,
+            })
+        );
+
+        // Detaching parent while visible hides, clears focus, and blocks re-show until re-parented.
+        gui.show(ClapThreadRole::MainThread).unwrap();
+        gui.set_focus(ClapThreadRole::MainThread, true).unwrap();
+        gui.detach_parent(ClapThreadRole::MainThread).unwrap();
+        assert_eq!(gui.phase(), ClapGuiPhase::Hidden);
+        assert!(!gui.is_focused());
+        assert_eq!(gui.parent_handle(), None);
+        assert_eq!(
+            gui.show(ClapThreadRole::MainThread),
+            Err(ClapGuiError::MissingParentHandle)
+        );
+
+        gui.destroy(ClapThreadRole::MainThread).unwrap();
+        assert_eq!(gui.phase(), ClapGuiPhase::Destroyed);
+        assert_eq!(gui.active_generation(), None);
+        assert_eq!(gui.last_teardown(), Some(ClapGuiTeardownReason::UserClose));
+        // Double destroy is refused.
+        assert_eq!(
+            gui.destroy(ClapThreadRole::MainThread),
+            Err(ClapGuiError::WrongPhase {
+                expected: "Created | Visible | Hidden",
+                actual: ClapGuiPhase::Destroyed,
+            })
+        );
+    }
+
+    #[test]
+    fn gui_validation_refuses_unsupported_api_floating_invalid_scale_size_and_non_resizable() {
+        let mut gui = ClapGuiWindowSession::new(ClapThreadRole::MainThread).unwrap();
+
+        // Unsupported platform APIs refused.
+        for api in [ClapGuiApi::Win32, ClapGuiApi::X11, ClapGuiApi::Wayland] {
+            assert!(!api.is_supported());
+            let mut cfg = cocoa_gui_config(true);
+            cfg.api = api;
+            assert_eq!(
+                gui.create(ClapThreadRole::MainThread, cfg),
+                Err(ClapGuiError::UnsupportedApi(api))
+            );
+        }
+        assert!(ClapGuiApi::Cocoa.is_supported());
+        assert_eq!(ClapGuiApi::Cocoa.clap_api_id(), "cocoa");
+
+        // Floating window refused.
+        let mut floating = cocoa_gui_config(true);
+        floating.is_floating = true;
+        assert_eq!(
+            gui.create(ClapThreadRole::MainThread, floating),
+            Err(ClapGuiError::FloatingUnsupported)
+        );
+
+        // Invalid scale factors refused.
+        for bad_scale in [
+            f64::NAN,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            0.0,
+            -1.0,
+            0.49,
+            4.01,
+        ] {
+            let mut cfg = cocoa_gui_config(true);
+            cfg.scale_factor = bad_scale;
+            assert_eq!(
+                gui.create(ClapThreadRole::MainThread, cfg),
+                Err(ClapGuiError::InvalidScale)
+            );
+        }
+
+        // Invalid pixel dimensions refused.
+        for (w, h) in [(0, 480), (63, 480), (640, 63), (8193, 480), (640, 8193)] {
+            let mut cfg = cocoa_gui_config(true);
+            cfg.initial_size = ClapGuiSize::new(w, h);
+            assert_eq!(
+                gui.create(ClapThreadRole::MainThread, cfg),
+                Err(ClapGuiError::InvalidSize {
+                    width: w,
+                    height: h,
+                })
+            );
+        }
+
+        // Failed create attempts leave session cleanly Closed without burning generations.
+        assert_eq!(gui.phase(), ClapGuiPhase::Closed);
+
+        // Non-resizable session refuses host and plugin resize requests, while accepting valid rescale.
+        let generation = gui
+            .create(ClapThreadRole::MainThread, cocoa_gui_config(false))
+            .unwrap();
+        assert_eq!(generation.get(), 1);
+        assert!(!gui.can_resize());
+        assert_eq!(
+            gui.adjust_size(ClapThreadRole::MainThread, ClapGuiSize::new(800, 600)),
+            Err(ClapGuiError::NotResizable)
+        );
+        assert_eq!(
+            gui.set_size(ClapThreadRole::MainThread, ClapGuiSize::new(800, 600)),
+            Err(ClapGuiError::NotResizable)
+        );
+        assert_eq!(
+            gui.handle_plugin_callback(
+                ClapThreadRole::MainThread,
+                generation,
+                ClapGuiHostCallback::RequestResize(ClapGuiSize::new(800, 600)),
+            ),
+            Err(ClapGuiError::NotResizable)
+        );
+        assert_eq!(
+            gui.set_scale(ClapThreadRole::MainThread, f64::NAN),
+            Err(ClapGuiError::InvalidScale)
+        );
+        gui.set_scale(ClapThreadRole::MainThread, CLAP_GUI_MIN_SCALE)
+            .unwrap();
+        gui.set_scale(ClapThreadRole::MainThread, CLAP_GUI_MAX_SCALE)
+            .unwrap();
+        assert_eq!(gui.scale_factor(), Some(CLAP_GUI_MAX_SCALE));
+    }
+
+    #[test]
+    fn gui_handles_repeated_open_close_teardown_triggers_crash_restart_and_callback_fencing() {
+        let mut gui = ClapGuiWindowSession::new(ClapThreadRole::MainThread).unwrap();
+        let parent_a = ClapParentHandleToken::new(11).unwrap();
+        let parent_b = ClapParentHandleToken::new(22).unwrap();
+
+        // Cycle 1: open, plugin resize/hide/show/close-request callbacks, then host window close.
+        let gen1 = gui
+            .create(ClapThreadRole::MainThread, cocoa_gui_config(true))
+            .unwrap();
+        gui.set_parent(ClapThreadRole::MainThread, parent_a)
+            .unwrap();
+        assert_eq!(
+            gui.handle_plugin_callback(
+                ClapThreadRole::MainThread,
+                gen1,
+                ClapGuiHostCallback::RequestShow,
+            ),
+            Ok(ClapGuiCallbackEffect::Shown)
+        );
+        assert_eq!(gui.phase(), ClapGuiPhase::Visible);
+        assert_eq!(
+            gui.handle_plugin_callback(
+                ClapThreadRole::MainThread,
+                gen1,
+                ClapGuiHostCallback::RequestResize(ClapGuiSize::new(900, 700)),
+            ),
+            Ok(ClapGuiCallbackEffect::Resized(ClapGuiSize::new(900, 700)))
+        );
+        assert_eq!(
+            gui.handle_plugin_callback(
+                ClapThreadRole::MainThread,
+                gen1,
+                ClapGuiHostCallback::Closed {
+                    was_destroyed: false,
+                },
+            ),
+            Ok(ClapGuiCallbackEffect::CloseRequested)
+        );
+        assert!(gui.close_requested());
+        assert_eq!(gui.phase(), ClapGuiPhase::Hidden);
+
+        gui.teardown(
+            ClapThreadRole::MainThread,
+            ClapGuiTeardownReason::HostWindowClosed,
+        )
+        .unwrap();
+        assert_eq!(gui.phase(), ClapGuiPhase::Destroyed);
+        assert_eq!(
+            gui.last_teardown(),
+            Some(ClapGuiTeardownReason::HostWindowClosed)
+        );
+
+        // Callback after destroy is strictly refused.
+        assert_eq!(
+            gui.handle_plugin_callback(
+                ClapThreadRole::MainThread,
+                gen1,
+                ClapGuiHostCallback::ResizeHintsChanged,
+            ),
+            Err(ClapGuiError::CallbackAfterDestroy)
+        );
+
+        // Cycle 2: reopen directly from Destroyed -> fresh generation 2; stale gen1 callback refused.
+        let gen2 = gui
+            .create(ClapThreadRole::MainThread, cocoa_gui_config(true))
+            .unwrap();
+        assert_eq!(gen2.get(), 2);
+        assert_eq!(
+            gui.handle_plugin_callback(
+                ClapThreadRole::MainThread,
+                gen1,
+                ClapGuiHostCallback::RequestResize(ClapGuiSize::new(700, 500)),
+            ),
+            Err(ClapGuiError::StaleGeneration {
+                expected: gen2,
+                actual: gen1,
+            })
+        );
+
+        // Track/device removal and project replace teardown paths.
+        gui.set_parent(ClapThreadRole::MainThread, parent_b)
+            .unwrap();
+        gui.show(ClapThreadRole::MainThread).unwrap();
+        gui.teardown(
+            ClapThreadRole::MainThread,
+            ClapGuiTeardownReason::TrackOrDeviceRemoved,
+        )
+        .unwrap();
+        assert_eq!(gui.phase(), ClapGuiPhase::Destroyed);
+        assert_eq!(
+            gui.last_teardown(),
+            Some(ClapGuiTeardownReason::TrackOrDeviceRemoved)
+        );
+
+        let gen3 = gui
+            .create(ClapThreadRole::MainThread, cocoa_gui_config(true))
+            .unwrap();
+        assert_eq!(gen3.get(), 3);
+        gui.teardown(
+            ClapThreadRole::MainThread,
+            ClapGuiTeardownReason::ProjectReplaced,
+        )
+        .unwrap();
+        assert_eq!(
+            gui.last_teardown(),
+            Some(ClapGuiTeardownReason::ProjectReplaced)
+        );
+
+        // Cycle 4: helper crash -> Failed; create refused until explicit recover_restart;
+        // stale callbacks refused both during Failed and after restart recovery.
+        let gen4 = gui
+            .create(ClapThreadRole::MainThread, cocoa_gui_config(true))
+            .unwrap();
+        assert_eq!(gen4.get(), 4);
+        gui.set_parent(ClapThreadRole::MainThread, parent_a)
+            .unwrap();
+        gui.show(ClapThreadRole::MainThread).unwrap();
+        gui.set_focus(ClapThreadRole::MainThread, true).unwrap();
+
+        gui.notify_helper_crash(ClapThreadRole::MainThread).unwrap();
+        assert_eq!(gui.phase(), ClapGuiPhase::Failed);
+        assert!(!gui.is_focused());
+        assert_eq!(gui.parent_handle(), None);
+        assert_eq!(gui.active_generation(), None);
+        assert_eq!(
+            gui.last_teardown(),
+            Some(ClapGuiTeardownReason::HelperCrash)
+        );
+        assert_eq!(
+            gui.create(ClapThreadRole::MainThread, cocoa_gui_config(true)),
+            Err(ClapGuiError::RestartRequired)
+        );
+        assert_eq!(
+            gui.teardown(
+                ClapThreadRole::MainThread,
+                ClapGuiTeardownReason::ProcessExit,
+            ),
+            Err(ClapGuiError::RestartRequired)
+        );
+        assert_eq!(
+            gui.handle_plugin_callback(
+                ClapThreadRole::MainThread,
+                gen4,
+                ClapGuiHostCallback::RequestHide,
+            ),
+            Err(ClapGuiError::CallbackAfterDestroy)
+        );
+
+        // Explicit restart recovery returns to Closed and issues generation 5 on reopen.
+        gui.recover_restart(ClapThreadRole::MainThread).unwrap();
+        assert_eq!(gui.phase(), ClapGuiPhase::Closed);
+        let gen5 = gui
+            .create(ClapThreadRole::MainThread, cocoa_gui_config(true))
+            .unwrap();
+        assert_eq!(gen5.get(), 5);
+        assert_eq!(
+            gui.handle_plugin_callback(
+                ClapThreadRole::MainThread,
+                gen4,
+                ClapGuiHostCallback::ResizeHintsChanged,
+            ),
+            Err(ClapGuiError::StaleGeneration {
+                expected: gen5,
+                actual: gen4,
+            })
+        );
+        // Plugin-initiated destroyed close transitions directly to Destroyed.
+        assert_eq!(
+            gui.handle_plugin_callback(
+                ClapThreadRole::MainThread,
+                gen5,
+                ClapGuiHostCallback::Closed {
+                    was_destroyed: true,
+                },
+            ),
+            Ok(ClapGuiCallbackEffect::Destroyed)
+        );
+        assert_eq!(gui.phase(), ClapGuiPhase::Destroyed);
+        assert_eq!(
+            gui.handle_plugin_callback(
+                ClapThreadRole::MainThread,
+                gen5,
+                ClapGuiHostCallback::RequestShow,
+            ),
+            Err(ClapGuiError::CallbackAfterDestroy)
+        );
+
+        // Idempotent process-exit teardown on already Destroyed session stays clean.
+        gui.teardown(
+            ClapThreadRole::MainThread,
+            ClapGuiTeardownReason::ProcessExit,
+        )
+        .unwrap();
+        assert_eq!(gui.phase(), ClapGuiPhase::Destroyed);
+        assert_eq!(
+            gui.last_teardown(),
+            Some(ClapGuiTeardownReason::ProcessExit)
         );
     }
 }
