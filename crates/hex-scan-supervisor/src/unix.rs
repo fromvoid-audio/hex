@@ -62,14 +62,57 @@ impl GroupCleanupState {
     }
 }
 
+/// Options controlling Unix helper supervision behavior.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SupervisionOptions {
+    /// When `true`, parent stdin EOF/`POLLHUP` cancels the supervised helper.
+    /// When `false` (default), explicit cancel bytes still cancel, while
+    /// closed or `/dev/null` parent stdin does not spuriously abort the run.
+    pub cancel_on_disconnect: bool,
+}
+
+/// Wait up to `grace` for `pid` to exit, waking immediately on `SIGCHLD`
+/// (`EINTR` from `poll(2)`) instead of sleeping blindly. Returns `true` if
+/// `pid` has already exited (ready to reap) before `grace` elapsed.
+pub(crate) fn wait_for_exit_or_grace(pid: Pid, grace: Duration) -> bool {
+    let deadline = Instant::now() + grace;
+    loop {
+        match process::waitid(
+            WaitId::Pid(pid),
+            WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT,
+        ) {
+            Ok(Some(_)) => return true,
+            Err(rustix::io::Errno::INTR) => continue,
+            Err(_) => return true,
+            Ok(None) => {}
+        }
+        let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+            return false;
+        };
+        if remaining.is_zero() {
+            return false;
+        }
+        let timeout = rustix::event::Timespec {
+            tv_sec: i64::try_from(remaining.as_secs()).unwrap_or(i64::MAX),
+            tv_nsec: i64::from(remaining.subsec_nanos()),
+        };
+        // `SignalGuard::register_sigchld` ensures SIGCHLD interrupts `poll`
+        // immediately instead of sleeping through the full grace window.
+        let _ = rustix::event::poll(&mut [], Some(&timeout));
+    }
+}
+
 /// Poll a readable file descriptor for cancellation without blocking or
 /// mutating its flags. Any available byte (preventing split-read loss of
 /// multi-byte words or single-byte cancel writes) or `POLLHUP`/EOF triggers
 /// cancellation when `cancel_on_disconnect` is enabled.
-pub fn fd_cancelled<Fd: AsFd + Read>(
+///
+/// Returns `(cancelled, disconnected)` where `disconnected` is `true` when the
+/// descriptor has reached EOF or `POLLHUP`.
+fn poll_fd_cancellation<Fd: AsFd + Read>(
     reader: &mut Fd,
     cancel_on_disconnect: bool,
-) -> Result<bool, String> {
+) -> Result<(bool, bool), String> {
     let mut descriptors = [rustix::event::PollFd::new(
         &*reader,
         rustix::event::PollFlags::IN,
@@ -87,7 +130,13 @@ pub fn fd_cancelled<Fd: AsFd + Read>(
     }
     let ready = descriptors[0].revents();
     if !ready.contains(rustix::event::PollFlags::IN) {
-        return Ok(cancel_on_disconnect && ready.contains(rustix::event::PollFlags::HUP));
+        let disconnected = ready.contains(rustix::event::PollFlags::HUP)
+            || ready.contains(rustix::event::PollFlags::NVAL)
+            || ready.contains(rustix::event::PollFlags::ERR);
+        return Ok((
+            cancel_on_disconnect && ready.contains(rustix::event::PollFlags::HUP),
+            disconnected,
+        ));
     }
     let mut buffer = [0_u8; 64];
     let count = loop {
@@ -99,7 +148,15 @@ pub fn fd_cancelled<Fd: AsFd + Read>(
     };
     // Any byte cancels (single-byte or split multi-byte writes); 0 bytes means
     // EOF/disconnect.
-    Ok(count != 0 || cancel_on_disconnect)
+    let disconnected = count == 0;
+    Ok((count != 0 || cancel_on_disconnect, disconnected))
+}
+
+pub fn fd_cancelled<Fd: AsFd + Read>(
+    reader: &mut Fd,
+    cancel_on_disconnect: bool,
+) -> Result<bool, String> {
+    poll_fd_cancellation(reader, cancel_on_disconnect).map(|(cancelled, _)| cancelled)
 }
 
 /// Poll stdin for cancellation. A terminal is optional; readiness polling never
@@ -157,6 +214,7 @@ pub(crate) type SupervisedResult<C, P> = Result<(RawOutput<C>, Option<P>), Strin
 
 /// Unified Unix helper supervision loop shared between Linux subreaper
 /// supervision and macOS direct-child supervision.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn run_supervised<S: SupervisionStrategy>(
     strategy: &S,
     helper: &Path,
@@ -165,6 +223,7 @@ pub(crate) fn run_supervised<S: SupervisionStrategy>(
     deadline: Duration,
     input: &[u8],
     max_packet: usize,
+    options: SupervisionOptions,
 ) -> SupervisedResult<S::Cleanup, S::Pending> {
     let frame_limit = max_packet
         .checked_add(FRAME_HEADER)
@@ -219,7 +278,10 @@ pub(crate) fn run_supervised<S: SupervisionStrategy>(
     };
     eprintln!("scanner: controlled helper started");
     let mut sent = 0;
-    let mut write_closed = input.is_empty();
+    // Always close the child's write half once `input` has been sent,
+    // including when `input.is_empty()`, so EOF-waiting helpers never hang.
+    let mut write_closed = false;
+    let mut stdin_disconnected = false;
     let mut packet = Vec::new();
     let mut out = Vec::new();
     let mut err = Vec::new();
@@ -252,10 +314,17 @@ pub(crate) fn run_supervised<S: SupervisionStrategy>(
                 cause = Some(error);
             }
         }
-        match stdin_cancelled(true) {
-            Ok(true) => cause = Some("cancelled".into()),
-            Err(error) => cause = Some(error),
-            Ok(false) => {}
+        if !stdin_disconnected {
+            let mut stdin = std::io::stdin();
+            match poll_fd_cancellation(&mut stdin, options.cancel_on_disconnect) {
+                Ok((true, _)) => cause = Some("cancelled".into()),
+                Ok((false, disconnected)) => {
+                    if disconnected {
+                        stdin_disconnected = true;
+                    }
+                }
+                Err(error) => cause = Some(error),
+            }
         }
         if started.elapsed() >= deadline {
             cause = Some("deadline exceeded".into());
@@ -291,28 +360,37 @@ pub(crate) fn run_supervised<S: SupervisionStrategy>(
         }
         // Wait via `poll(2)` up to 2 ms so helper output, stdin cancel, or
         // SIGCHLD (`EINTR`) wakes the loop immediately without fixed sleep lag.
-        let stdin = std::io::stdin();
         let proto_flags = if sent < input.len() {
             rustix::event::PollFlags::IN | rustix::event::PollFlags::OUT
         } else {
             rustix::event::PollFlags::IN
         };
-        let mut wait_fds = [
-            rustix::event::PollFd::new(&protocol, proto_flags),
-            rustix::event::PollFd::new(&stdout, rustix::event::PollFlags::IN),
-            rustix::event::PollFd::new(&stderr, rustix::event::PollFlags::IN),
-            rustix::event::PollFd::new(&stdin, rustix::event::PollFlags::IN),
-        ];
         let timeout = rustix::event::Timespec {
             tv_sec: 0,
             tv_nsec: 2_000_000,
         };
-        let _ = rustix::event::poll(&mut wait_fds, Some(&timeout));
+        if stdin_disconnected {
+            let mut wait_fds = [
+                rustix::event::PollFd::new(&protocol, proto_flags),
+                rustix::event::PollFd::new(&stdout, rustix::event::PollFlags::IN),
+                rustix::event::PollFd::new(&stderr, rustix::event::PollFlags::IN),
+            ];
+            let _ = rustix::event::poll(&mut wait_fds, Some(&timeout));
+        } else {
+            let stdin = std::io::stdin();
+            let mut wait_fds = [
+                rustix::event::PollFd::new(&protocol, proto_flags),
+                rustix::event::PollFd::new(&stdout, rustix::event::PollFlags::IN),
+                rustix::event::PollFd::new(&stderr, rustix::event::PollFlags::IN),
+                rustix::event::PollFd::new(&stdin, rustix::event::PollFlags::IN),
+            ];
+            let _ = rustix::event::poll(&mut wait_fds, Some(&timeout));
+        }
     }
     let mut pending = strategy.terminate_and_pending(child, pid, exited, &mut cause);
-    let cleanup_start = Instant::now();
+    let cleanup_deadline = Instant::now() + Duration::from_millis(500);
     let mut complete = false;
-    while cleanup_start.elapsed() < Duration::from_millis(500) {
+    loop {
         match strategy.poll_pending(&mut pending) {
             Ok(true) => {
                 complete = true;
@@ -324,7 +402,19 @@ pub(crate) fn run_supervised<S: SupervisionStrategy>(
                 break;
             }
         }
-        std::thread::sleep(Duration::from_millis(2));
+        let Some(remaining) = cleanup_deadline.checked_duration_since(Instant::now()) else {
+            break;
+        };
+        if remaining.is_zero() {
+            break;
+        }
+        let wait_slice = remaining.min(Duration::from_millis(25));
+        let timeout = rustix::event::Timespec {
+            tv_sec: i64::try_from(wait_slice.as_secs()).unwrap_or(0),
+            tv_nsec: i64::from(wait_slice.subsec_nanos()),
+        };
+        // Event-driven wait: SIGCHLD wakes `poll(2)` immediately with EINTR.
+        let _ = rustix::event::poll(&mut [], Some(&timeout));
     }
     // Termination/reaping precedes final drain, including inherited pipes.
     for _ in 0..final_drain_passes(frame_limit) {
@@ -501,20 +591,21 @@ impl SupervisionStrategy for DirectChildStrategy {
         } else if process::getpgid(Some(pid)) == Ok(pid) {
             group_scoped = true;
             let term = process::kill_process_group(pid, Signal::TERM);
-            std::thread::sleep(Duration::from_millis(5));
-            // Identity remains reserved by the unreaped direct child. Revalidate the
-            // group before the last signal; if the child left its process group
-            // (e.g. via `setsid()`/`setpgid()`), escalate directly to `child.kill()`
-            // on the unreaped `Child` handle (zero PID-reuse risk).
-            if process::getpgid(Some(pid)) == Ok(pid) {
-                let kill = process::kill_process_group(pid, Signal::KILL);
-                if kill.is_err() && kill != Err(rustix::io::Errno::SRCH) {
-                    *cause = Some("scoped kill failed".into());
-                }
-            } else {
-                group_scoped = false;
-                if let Err(error) = kill_unreaped_child(&mut child) {
-                    *cause = Some(error);
+            if !wait_for_exit_or_grace(pid, Duration::from_millis(5)) {
+                // Identity remains reserved by the unreaped direct child. Revalidate the
+                // group before the last signal; if the child left its process group
+                // (e.g. via `setsid()`/`setpgid()`), escalate directly to `child.kill()`
+                // on the unreaped `Child` handle (zero PID-reuse risk).
+                if process::getpgid(Some(pid)) == Ok(pid) {
+                    let kill = process::kill_process_group(pid, Signal::KILL);
+                    if kill.is_err() && kill != Err(rustix::io::Errno::SRCH) {
+                        *cause = Some("scoped kill failed".into());
+                    }
+                } else {
+                    group_scoped = false;
+                    if let Err(error) = kill_unreaped_child(&mut child) {
+                        *cause = Some(error);
+                    }
                 }
             }
             if term.is_err() && term != Err(rustix::io::Errno::SRCH) {
@@ -541,7 +632,8 @@ impl SupervisionStrategy for DirectChildStrategy {
     }
 }
 
-/// Run one direct-child helper request for the audited never-fork profile.
+/// Run one direct-child helper request for the audited never-fork profile
+/// with default [`SupervisionOptions`].
 pub fn run_direct_child(
     helper: &Path,
     module: &Path,
@@ -549,6 +641,28 @@ pub fn run_direct_child(
     deadline: Duration,
     input: &[u8],
     max_packet: usize,
+) -> Result<(DirectOutput, Option<DirectPending>), String> {
+    run_direct_child_with_options(
+        helper,
+        module,
+        request,
+        deadline,
+        input,
+        max_packet,
+        SupervisionOptions::default(),
+    )
+}
+
+/// Run one direct-child helper request for the audited never-fork profile
+/// with explicit [`SupervisionOptions`].
+pub fn run_direct_child_with_options(
+    helper: &Path,
+    module: &Path,
+    request: u64,
+    deadline: Duration,
+    input: &[u8],
+    max_packet: usize,
+    options: SupervisionOptions,
 ) -> Result<(DirectOutput, Option<DirectPending>), String> {
     let (raw, pending) = run_supervised(
         &DirectChildStrategy,
@@ -558,6 +672,7 @@ pub fn run_direct_child(
         deadline,
         input,
         max_packet,
+        options,
     )?;
     let output = DirectOutput {
         packet: raw.packet,
@@ -744,5 +859,41 @@ mod tests {
             matches!(wait_result, Err(rustix::io::Errno::CHILD)),
             "expected ECHILD after DirectPending::drop reaped child"
         );
+    }
+
+    #[test]
+    fn empty_input_closes_child_write_half_for_immediate_eof() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = crate::test_temp::TestTempDir::new("hex-scan-supervisor-eof");
+        let helper = dir.join("eof-helper.sh");
+        std::fs::write(&helper, "#!/bin/sh\nexec /bin/cat >/dev/null\n").unwrap();
+        let mut perms = std::fs::metadata(&helper).unwrap().permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&helper, perms).unwrap();
+
+        // With `input.is_empty()`, the supervisor must still shut down the
+        // write half of the protocol socket so an EOF-waiting child exits
+        // immediately instead of hanging until deadline, and default
+        // `cancel_on_disconnect: false` must not spuriously abort under a
+        // closed or `/dev/null` parent stdin.
+        let started = Instant::now();
+        let (output, pending) = run_direct_child_with_options(
+            &helper,
+            Path::new("unused"),
+            1,
+            Duration::from_secs(2),
+            &[],
+            1024,
+            SupervisionOptions::default(),
+        )
+        .expect("run empty-input helper");
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "empty-input helper hung instead of receiving immediate EOF"
+        );
+        assert_eq!(output.cause, None, "unexpected failure: {:?}", output.cause);
+        assert!(pending.is_none());
+        assert!(output.cleanup.direct_reaped);
     }
 }

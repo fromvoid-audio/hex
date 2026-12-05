@@ -58,6 +58,33 @@ pub fn macos_scan_paths_for(
     Ok(roots)
 }
 
+#[cfg(target_os = "macos")]
+fn is_macos_system_root_alias(prefix: &Path) -> bool {
+    let expected_private = if prefix == Path::new("/tmp") {
+        Path::new("/private/tmp")
+    } else if prefix == Path::new("/var") {
+        Path::new("/private/var")
+    } else {
+        return false;
+    };
+    let Ok(target) = fs::read_link(prefix) else {
+        return false;
+    };
+    let resolved = if target.is_absolute() {
+        target
+    } else {
+        Path::new("/").join(target)
+    };
+    resolved == expected_private
+        && fs::symlink_metadata(expected_private)
+            .is_ok_and(|meta| meta.is_dir() && !meta.file_type().is_symlink())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn is_macos_system_root_alias(_prefix: &Path) -> bool {
+    false
+}
+
 fn existing_root(format: PluginFormat, path: &Path) -> Result<bool, String> {
     let label = format.as_str();
     if !path_valid(path) {
@@ -71,6 +98,7 @@ fn existing_root(format: PluginFormat, path: &Path) -> Result<bool, String> {
         }
         match fs::symlink_metadata(&prefix) {
             Ok(info) if info.is_dir() && !info.file_type().is_symlink() => {}
+            Ok(info) if info.file_type().is_symlink() && is_macos_system_root_alias(&prefix) => {}
             Ok(_) => {
                 return Err(format!(
                     "{label} folder has linked or non-directory component: {}",
@@ -326,5 +354,27 @@ mod tests {
         )
         .unwrap();
         assert_eq!(vst3_found.bundles, vec![vst3]);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_tmp_and_var_system_root_aliases_work_while_user_symlinks_fail() {
+        let raw_dir =
+            std::env::temp_dir().join(format!("hex-catalog-macos-alias-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&raw_dir);
+        fs::create_dir(&raw_dir).unwrap();
+        let vst3 = raw_dir.join("Alias.vst3");
+        fs::create_dir(&vst3).unwrap();
+        let found = enumerate(std::slice::from_ref(&raw_dir), || false)
+            .expect("uncanonicalized macOS /var or /tmp root must succeed");
+        assert_eq!(found.bundles, vec![vst3]);
+
+        let linked_root = raw_dir.join("linked-root");
+        std::os::unix::fs::symlink(&raw_dir, &linked_root).unwrap();
+        assert!(
+            enumerate(std::slice::from_ref(&linked_root), || false).is_err(),
+            "user symlink under macOS system alias must still be refused"
+        );
+        let _ = fs::remove_dir_all(&raw_dir);
     }
 }

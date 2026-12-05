@@ -100,6 +100,33 @@ pub fn macos_clap_scan_paths(
     Ok(roots)
 }
 
+#[cfg(target_os = "macos")]
+fn is_macos_system_root_alias(prefix: &Path) -> bool {
+    let expected_private = if prefix == Path::new("/tmp") {
+        Path::new("/private/tmp")
+    } else if prefix == Path::new("/var") {
+        Path::new("/private/var")
+    } else {
+        return false;
+    };
+    let Ok(target) = fs::read_link(prefix) else {
+        return false;
+    };
+    let resolved = if target.is_absolute() {
+        target
+    } else {
+        Path::new("/").join(target)
+    };
+    resolved == expected_private
+        && fs::symlink_metadata(expected_private)
+            .is_ok_and(|meta| meta.is_dir() && !meta.file_type().is_symlink())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn is_macos_system_root_alias(_prefix: &Path) -> bool {
+    false
+}
+
 fn existing_plain_dir(path: &Path) -> Result<bool, String> {
     if !path_valid(path) {
         return Err("invalid clap folder path".into());
@@ -112,6 +139,7 @@ fn existing_plain_dir(path: &Path) -> Result<bool, String> {
         }
         match fs::symlink_metadata(&prefix) {
             Ok(info) if info.is_dir() && !info.file_type().is_symlink() => {}
+            Ok(info) if info.file_type().is_symlink() && is_macos_system_root_alias(&prefix) => {}
             Ok(_) => {
                 return Err(format!(
                     "clap folder has linked or non-directory component: {}",
@@ -137,7 +165,7 @@ fn plain_file_path(path: &Path) -> Result<(), String> {
         }
         let info =
             fs::symlink_metadata(&prefix).map_err(|e| format!("clap member unavailable: {e}"))?;
-        if info.file_type().is_symlink() {
+        if info.file_type().is_symlink() && !is_macos_system_root_alias(&prefix) {
             return Err("linked clap bundle component refused".into());
         }
     }
@@ -1304,5 +1332,30 @@ mod tests {
         assert!(big_id.thin_arm64_module);
         assert_eq!(big_id.executable_sha256.len(), 64);
         assert_eq!(big_id.unchanged(), Ok(()));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_tmp_and_var_system_root_aliases_work_while_user_symlinks_fail() {
+        let raw_dir = crate::test_temp::unique_path("hex-clap-macos-alias", "");
+        fs::create_dir(&raw_dir).unwrap();
+        let bundle = write_clap_bundle(
+            &raw_dir,
+            "AliasPlugin",
+            "com.vendor.alias",
+            &thin_arm64_module_bytes(),
+        );
+        let found = enumerate_clap_folders(std::slice::from_ref(&raw_dir), || false)
+            .expect("uncanonicalized macOS temp root (/var or /tmp) must succeed");
+        assert_eq!(found.bundles, vec![bundle.clone()]);
+        assert!(inspect_clap_bundle(&bundle).is_ok());
+
+        let linked_root = raw_dir.join("symlink-root");
+        std::os::unix::fs::symlink(&raw_dir, &linked_root).unwrap();
+        assert!(
+            enumerate_clap_folders(std::slice::from_ref(&linked_root), || false).is_err(),
+            "user symlink under macOS system alias must still be refused"
+        );
+        let _ = fs::remove_dir_all(&raw_dir);
     }
 }

@@ -327,7 +327,7 @@ mod tests {
         w.u32(o.max_tail);
         w.u32(o.drained);
         w.raw(o.module_sha256.as_bytes());
-        w.into_bytes()
+        w.into_bytes().expect("delay state packet")
     }
     struct ResponseFixture {
         bytes: Vec<u8>,
