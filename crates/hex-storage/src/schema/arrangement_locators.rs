@@ -52,6 +52,7 @@ fn bounded_locators<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Row>, D::Erro
     d.deserialize_seq(Rows)
 }
 
+#[cfg(test)]
 pub(crate) fn encode(project: &Project) -> Result<Vec<u8>, StorageError> {
     let mut snapshot = project.snapshot();
     let locators = std::mem::take(&mut snapshot.arrangement_locators)
@@ -66,6 +67,7 @@ pub(crate) fn encode(project: &Project) -> Result<Vec<u8>, StorageError> {
     }
 }
 
+#[cfg(test)]
 fn encode_over(base: impl Serialize, locators: Vec<Row>) -> Result<Vec<u8>, StorageError> {
     crate::encode_document(&Document {
         format: "hex-project",

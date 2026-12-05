@@ -61,6 +61,7 @@ pub(crate) fn contains(project: &Project) -> bool {
         .any(|clip| pitch(clip).is_some())
 }
 
+#[cfg(test)]
 pub(crate) fn encode(project: &Project) -> Result<Vec<u8>, StorageError> {
     let clips: BTreeMap<u64, i16> = project
         .tracks()
@@ -85,7 +86,7 @@ pub(crate) fn encode(project: &Project) -> Result<Vec<u8>, StorageError> {
         }
     }
     let base = Project::from_snapshot(snapshot).map_err(|error| StorageError::Invalid(error.0))?;
-    let base = crate::encode(&base)?;
+    let base = crate::encode_stacked_legacy(&base)?;
     crate::encode_document(&Document {
         format: "hex-project",
         version: LONG_PITCH_SCHEMA_VERSION,

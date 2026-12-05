@@ -234,6 +234,7 @@ impl Inventory {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn encode(project: &Project) -> Result<Vec<u8>, StorageError> {
     let mut inventory = Inventory {
         fades: BTreeMap::new(),
@@ -243,7 +244,7 @@ pub(crate) fn encode(project: &Project) -> Result<Vec<u8>, StorageError> {
     if inventory.fades.is_empty() || contains(&base) {
         return Err(StorageError::Invalid("incomplete outer fade inventory"));
     }
-    let base = crate::encode(&base)?;
+    let base = crate::encode_stacked_legacy(&base)?;
     crate::encode_document(&Document {
         format: "hex-project",
         version: OUTER_CLIP_FADE_SCHEMA_VERSION,

@@ -43,6 +43,7 @@ pub(crate) fn contains(project: &Project) -> bool {
     })
 }
 
+#[cfg(test)]
 pub(crate) fn encode(project: &Project) -> Result<Vec<u8>, StorageError> {
     let mut snapshot = project.snapshot();
     let mut incoming = Vec::new();
@@ -70,7 +71,7 @@ pub(crate) fn encode(project: &Project) -> Result<Vec<u8>, StorageError> {
         }
     }
     let prior = Project::from_snapshot(snapshot).map_err(|error| StorageError::Invalid(error.0))?;
-    let base = crate::encode(&prior)?;
+    let base = crate::encode_stacked_legacy(&prior)?;
     crate::encode_document(&Document {
         format: "hex-project",
         version: COINCIDENT_AUTOMATION_SCHEMA_VERSION,

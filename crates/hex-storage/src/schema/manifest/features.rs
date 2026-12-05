@@ -607,6 +607,7 @@ pub(crate) const SUPPORTED_CAPABILITIES: &[&str] = &[
 ];
 
 /// Count of active post-112 wrapper features on `project`.
+#[cfg(test)]
 pub(crate) fn post_112_feature_count(project: &Project) -> usize {
     SCHEMA_FEATURES
         .iter()
@@ -625,6 +626,17 @@ pub(crate) fn refuse_post_63_features(project: &Project) -> Result<(), StorageEr
         return Err(StorageError::Invalid(feature.legacy_refusal));
     }
     Ok(())
+}
+
+/// Pre-manifest schema version selection bounded strictly below `max_exclusive`.
+pub(crate) fn pre_manifest_schema_version_below(project: &Project, max_exclusive: u32) -> u32 {
+    let mut max_version = crate::CURRENT_SCHEMA_VERSION;
+    for feature in SCHEMA_FEATURES {
+        if feature.schema_version < max_exclusive && (feature.present)(project) {
+            max_version = max_version.max(feature.schema_version);
+        }
+    }
+    max_version
 }
 
 /// Unified schema version selection derived from [`SCHEMA_FEATURES`].

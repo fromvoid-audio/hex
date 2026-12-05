@@ -1,11 +1,8 @@
 //! Single-pass unified capability-manifest encode and decode.
 use super::audio::{AliasesSer, SessionSer};
 use super::capabilities::{
-    capabilities_for, contains_auto_first_section, contains_automation_curves_and_freeze,
-    contains_clap_device_state, contains_device_output_routes, contains_fade_endpoint_floors,
-    contains_linked_scene_placements, contains_midi_expression, contains_midi_processor,
-    contains_session_follow_action, contains_track_focal_ranges, contains_track_io_routing,
-    contains_track_mark_types, validate_declared_capabilities,
+    capabilities_for, contains_clap_device_state, contains_fade_endpoint_floors,
+    validate_declared_capabilities,
 };
 use super::devices::{
     AssetDe, AssetSer, AudioFeedDto, DeviceDe, DeviceOutputRouteDto, DeviceSer, FrozenTrackDto,
@@ -23,10 +20,9 @@ use crate::{
     CAPABILITY_MANIFEST_SCHEMA_VERSION, CLAP_DEVICE_STATE_SCHEMA_VERSION,
     DEVICE_OUTPUT_ROUTES_SCHEMA_VERSION, FADE_ENDPOINT_FLOORS_SCHEMA_VERSION,
     LINKED_SCENE_PLACEMENTS_SCHEMA_VERSION, MAX_PROJECT_DOCUMENT_BYTES,
-    MIDI_EXPRESSION_SCHEMA_VERSION, MIDI_PROCESSOR_SCHEMA_VERSION,
-    NOTE_SNAPSHOTS_MODULATOR_SCHEMA_VERSION, Project, SESSION_FOLLOW_ACTION_SCHEMA_VERSION,
-    StorageError, TRACK_FOCAL_RANGES_SCHEMA_VERSION, TRACK_IO_ROUTING_SCHEMA_VERSION,
-    TRACK_MARK_TYPES_SCHEMA_VERSION,
+    MIDI_PROCESSOR_SCHEMA_VERSION, NOTE_SNAPSHOTS_MODULATOR_SCHEMA_VERSION, Project,
+    SESSION_FOLLOW_ACTION_SCHEMA_VERSION, StorageError, TRACK_FOCAL_RANGES_SCHEMA_VERSION,
+    TRACK_IO_ROUTING_SCHEMA_VERSION, TRACK_MARK_TYPES_SCHEMA_VERSION,
 };
 use hex_project::{MeterPoint, Snapshot, TempoPoint};
 use std::collections::{BTreeMap, BTreeSet};
@@ -185,35 +181,7 @@ pub(crate) fn encode(project: &Project) -> Result<Vec<u8>, StorageError> {
             entries
         },
     };
-    let version = if contains_clap_device_state(project) {
-        CLAP_DEVICE_STATE_SCHEMA_VERSION
-    } else if crate::schema::device_modulation::contains_note_snapshots(project) {
-        NOTE_SNAPSHOTS_MODULATOR_SCHEMA_VERSION
-    } else if contains_track_mark_types(project) {
-        TRACK_MARK_TYPES_SCHEMA_VERSION
-    } else if contains_fade_endpoint_floors(project) {
-        FADE_ENDPOINT_FLOORS_SCHEMA_VERSION
-    } else if contains_track_focal_ranges(project) {
-        TRACK_FOCAL_RANGES_SCHEMA_VERSION
-    } else if contains_auto_first_section(project) {
-        AUTO_FIRST_SECTION_SCHEMA_VERSION
-    } else if contains_device_output_routes(project) {
-        DEVICE_OUTPUT_ROUTES_SCHEMA_VERSION
-    } else if contains_midi_processor(project) {
-        MIDI_PROCESSOR_SCHEMA_VERSION
-    } else if contains_linked_scene_placements(project) {
-        LINKED_SCENE_PLACEMENTS_SCHEMA_VERSION
-    } else if contains_session_follow_action(project) {
-        SESSION_FOLLOW_ACTION_SCHEMA_VERSION
-    } else if contains_track_io_routing(project) {
-        TRACK_IO_ROUTING_SCHEMA_VERSION
-    } else if contains_automation_curves_and_freeze(project) {
-        AUTOMATION_CURVES_AND_FREEZE_SCHEMA_VERSION
-    } else if contains_midi_expression(project) {
-        MIDI_EXPRESSION_SCHEMA_VERSION
-    } else {
-        CAPABILITY_MANIFEST_SCHEMA_VERSION
-    };
+    let version = crate::schema_version_for(project).max(CAPABILITY_MANIFEST_SCHEMA_VERSION);
     crate::encode_document_with_capacity(
         &DocumentSer {
             format: "hex-project",
@@ -236,25 +204,7 @@ pub(crate) fn decode_with_metadata(bytes: &[u8]) -> Result<crate::DecodedDocumen
     }
     crate::record_json_parse();
     let document: DocumentDe<'_> = serde_json::from_slice(bytes)?;
-    if document.format != "hex-project"
-        || !matches!(
-            document.version,
-            CAPABILITY_MANIFEST_SCHEMA_VERSION
-                | MIDI_EXPRESSION_SCHEMA_VERSION
-                | AUTOMATION_CURVES_AND_FREEZE_SCHEMA_VERSION
-                | TRACK_IO_ROUTING_SCHEMA_VERSION
-                | SESSION_FOLLOW_ACTION_SCHEMA_VERSION
-                | LINKED_SCENE_PLACEMENTS_SCHEMA_VERSION
-                | MIDI_PROCESSOR_SCHEMA_VERSION
-                | DEVICE_OUTPUT_ROUTES_SCHEMA_VERSION
-                | AUTO_FIRST_SECTION_SCHEMA_VERSION
-                | TRACK_FOCAL_RANGES_SCHEMA_VERSION
-                | FADE_ENDPOINT_FLOORS_SCHEMA_VERSION
-                | TRACK_MARK_TYPES_SCHEMA_VERSION
-                | NOTE_SNAPSHOTS_MODULATOR_SCHEMA_VERSION
-                | CLAP_DEVICE_STATE_SCHEMA_VERSION
-        )
-    {
+    if document.format != "hex-project" || !crate::is_capability_manifest_schema(document.version) {
         return Err(StorageError::Invalid(
             "invalid capability manifest project header",
         ));

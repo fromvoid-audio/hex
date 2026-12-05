@@ -1995,6 +1995,22 @@ fn schema_139_round_trips_clap_opaque_state_undo_redo_future_version_and_refuses
 }
 
 #[test]
+fn capability_manifest_version_registry_covers_exact_inclusive_range() {
+    assert!(!crate::is_capability_manifest_schema(
+        crate::CAPABILITY_MANIFEST_SCHEMA_VERSION - 1
+    ));
+    for version in crate::CAPABILITY_MANIFEST_SCHEMA_VERSION..=crate::NEWEST_SCHEMA_VERSION {
+        assert!(
+            crate::is_capability_manifest_schema(version),
+            "version {version} must belong to the capability-manifest range"
+        );
+    }
+    assert!(!crate::is_capability_manifest_schema(
+        crate::NEWEST_SCHEMA_VERSION + 1
+    ));
+}
+
+#[test]
 #[ignore = "memory footprint probe for unified schema 126"]
 fn bench_memory_unified_schema126() {
     let project = build_rich_multi_feature_project();

@@ -111,6 +111,7 @@ pub(crate) fn contains(project: &Project, schema: LongWarpSchema) -> bool {
         .flat_map(|track| track.clips())
         .any(|clip| is_long(project, clip, schema))
 }
+#[cfg(test)]
 pub(crate) fn encode(project: &Project, schema: LongWarpSchema) -> Result<Vec<u8>, StorageError> {
     let mut snapshot = project.snapshot();
     let mut ids: BTreeSet<_> = project
@@ -184,7 +185,7 @@ pub(crate) fn encode(project: &Project, schema: LongWarpSchema) -> Result<Vec<u8
     }
     rows.sort_unstable_by_key(|row| row.clip);
     let prior = Project::from_snapshot(snapshot).map_err(|error| StorageError::Invalid(error.0))?;
-    let base = crate::encode(&prior)?;
+    let base = crate::encode_stacked_legacy(&prior)?;
     crate::encode_document(&Document {
         format: "hex-project",
         version: schema.version(),
