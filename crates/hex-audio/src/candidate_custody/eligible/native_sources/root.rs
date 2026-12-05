@@ -1,0 +1,298 @@
+//! `CandidateRoot` control-side forwarding and pool preflight for native sources.
+use super::*;
+
+pub(super) fn native_pool_preflight(
+    bank: &NativeBank,
+    retained_quote: usize,
+    peak_quote: usize,
+    shared_handles: usize,
+) -> Result<(), &'static str> {
+    if bank.root == 0 || bank.closing || !bank.sources.slots.is_empty() {
+        return Err("native preparation reservation is unavailable");
+    }
+    if shared_handles
+        > publication::remaining_handle_reservation(bank)
+            .ok_or("native source handle reservation overflow")?
+    {
+        return Err("native preparation resource reservation exceeded");
+    }
+    let data = bank
+        .domains
+        .iter()
+        .try_fold(bank.accounted_base(false)?, |n, d| n.checked_add(d.data))
+        .and_then(|n| n.checked_add(bank.publication.retained_bytes()?))
+        .and_then(|n| n.checked_add(retained_quote))
+        .ok_or("native preparation metadata overflow")?;
+    let peak = bank
+        .domains
+        .iter()
+        .try_fold(bank.accounted_base(true)?, |n, d| n.checked_add(d.peak))
+        .and_then(|n| n.checked_add(bank.publication.peak_bytes()?))
+        .and_then(|n| n.checked_add(peak_quote))
+        .ok_or("native preparation metadata overflow")?;
+    if data > bank.reservation.max_retained_data_bytes
+        || peak > bank.reservation.max_construction_peak_data_bytes
+    {
+        return Err("native preparation pool reservation exceeded");
+    }
+    Ok(())
+}
+
+impl CandidateRoot {
+    pub(crate) fn has_vacant_native_source_slots(&self, needed: usize) -> bool {
+        self.0.eligible.bank.try_lock().is_ok_and(|bank| {
+            !bank.closing
+                && bank.sources.limits.is_some()
+                && bank
+                    .sources
+                    .slots
+                    .iter()
+                    .filter(|slot| slot.phase == Phase::Vacant)
+                    .take(needed)
+                    .count()
+                    == needed
+        })
+    }
+
+    pub(super) fn require_native_source_control_open(
+        &self,
+    ) -> Result<(), crate::prepared::NativeControlError> {
+        let bank = lock(&self.0.bank);
+        if bank.closing || bank.retiring {
+            return Err(crate::prepared::NativeControlError::failed(
+                "native source control is closing",
+            ));
+        }
+        Ok(())
+    }
+    pub(crate) fn retiring_editor_shutdown_failed(&self) -> bool {
+        lock(&self.0.eligible.bank)
+            .sources
+            .slots
+            .iter()
+            .any(|slot| slot.phase == Phase::Failed && slot.retiring_edit_shutdown.is_some())
+    }
+
+    pub(crate) fn configure_native_source_preparation(
+        &self,
+        capacity: usize,
+        limits: NativeSourceDataReservation,
+    ) -> Result<(), crate::prepared::NativeControlError> {
+        self.require_native_source_control_open()?;
+        self.0.eligible.configure_native_sources(capacity, limits)
+    }
+    pub(crate) fn begin_native_source_preparation(
+        &self,
+        request: NativeSourcePreparationRequest<'_>,
+    ) -> Result<Binding, crate::prepared::NativeControlError> {
+        self.require_native_source_control_open()?;
+        let result = self.0.eligible.begin_native_source(request);
+        // A failed or late-closing construction already belongs to Root. Its
+        // disposal must progress even when the preparing caller stops polling.
+        crate::lifecycle::request_candidate_cleanup(self);
+        result
+    }
+    pub(crate) fn native_source_preparation_progress(
+        &self,
+        binding: Binding,
+    ) -> Option<NativeSourcePreparationProgress> {
+        self.0.eligible.native_source_progress(binding)
+    }
+    /// Distinguish a deferred observation from missing or retiring custody.
+    /// This holds no source or graph admission after the query returns.
+    pub(crate) fn try_native_source_endpoint_installed(
+        &self,
+        binding: Binding,
+    ) -> Result<Option<bool>, crate::prepared::NativeControlError> {
+        let bank = match self.0.eligible.bank.try_lock() {
+            Ok(bank) => bank,
+            Err(TryLockError::WouldBlock) => {
+                return Err(crate::prepared::NativeControlError::PreparationBusy);
+            }
+            Err(TryLockError::Poisoned(_)) => return Ok(None),
+        };
+        let Some(slot) = bank
+            .sources
+            .index(binding)
+            .and_then(|index| bank.sources.slots.get(index))
+        else {
+            return Ok(None);
+        };
+        if bank.closing
+            || slot.phase != Phase::Accepted
+            || slot.retiring
+            || slot.cancellation_requested
+        {
+            return Ok(None);
+        }
+        Ok(Some(
+            slot.endpoint_loaned
+                && slot
+                    .endpoint_return
+                    .as_ref()
+                    .is_some_and(|signal| signal.installed.load(Ordering::Acquire)),
+        ))
+    }
+    pub(crate) fn native_source_endpoint_status(&self, binding: Binding) -> Option<(bool, bool)> {
+        self.with_native_source_endpoint(binding, |loaned, endpoint| {
+            (loaned, endpoint.transport_is_live_on_control())
+        })
+    }
+
+    pub(crate) fn native_source_revoked_for_stop(&self, binding: Binding) -> bool {
+        self.with_native_source_endpoint(binding, |loaned, endpoint| {
+            loaned && endpoint.revoked_for_stop_on_control()
+        })
+        .unwrap_or(false)
+    }
+
+    pub(crate) fn take_native_source_transport_space(&self, binding: Binding) -> bool {
+        let cancellation = {
+            let Ok(bank) = self.0.eligible.bank.try_lock() else {
+                return false;
+            };
+            let Some(slot) = bank
+                .sources
+                .index(binding)
+                .and_then(|i| bank.sources.slots.get(i))
+            else {
+                return false;
+            };
+            if bank.closing
+                || slot.phase != Phase::Accepted
+                || slot.retiring
+                || slot.cancellation_requested
+            {
+                return false;
+            }
+            slot.cancellation.clone()
+        };
+        cancellation.is_some_and(|token| token.take_transport_space_on_control())
+    }
+
+    pub(crate) fn take_native_source_failure_diagnostic(&self, binding: Binding) -> Option<String> {
+        self.with_native_source_endpoint(binding, |_, endpoint| {
+            endpoint.take_failure_diagnostic_on_control()
+        })?
+    }
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    pub(crate) fn take_native_source_slow_exchange(
+        &self,
+        binding: Binding,
+    ) -> Option<crate::plugin_worker::SlowPluginExchange> {
+        self.with_native_source_endpoint(binding, |_, endpoint| {
+            endpoint.take_slow_exchange_on_control()
+        })?
+    }
+    pub(crate) fn take_native_source_concealed_output(
+        &self,
+        binding: Binding,
+    ) -> Option<hex_plugin_host::transport::ConcealedOutput> {
+        self.with_native_source_endpoint(binding, |_, endpoint| {
+            endpoint.take_concealed_output_on_control()
+        })?
+    }
+    pub(super) fn with_native_source_endpoint<T>(
+        &self,
+        binding: Binding,
+        read: impl FnOnce(bool, NativeEffectReference<'_>) -> T,
+    ) -> Option<T> {
+        self.try_with_native_source_endpoint(binding, read).ok()
+    }
+    pub(super) fn try_with_native_source_endpoint<T>(
+        &self,
+        binding: Binding,
+        read: impl FnOnce(bool, NativeEffectReference<'_>) -> T,
+    ) -> Result<T, crate::prepared::NativeControlError> {
+        use crate::prepared::NativeControlError;
+        let work = self
+            .0
+            .eligible
+            .work
+            .try_lock()
+            .map_err(|_| NativeControlError::PreparationBusy)?;
+        let bank = self
+            .0
+            .eligible
+            .bank
+            .try_lock()
+            .map_err(|_| NativeControlError::SourceBusy)?;
+        let index = bank
+            .sources
+            .index(binding)
+            .ok_or_else(|| NativeControlError::failed("native source differs"))?;
+        let slot = bank
+            .sources
+            .slots
+            .get(index)
+            .ok_or_else(|| NativeControlError::failed("native source differs"))?;
+        if bank.closing
+            || slot.phase != Phase::Accepted
+            || slot.retiring
+            || slot.starting
+            || slot.cancellation_requested
+        {
+            return Err(NativeControlError::failed("native source is not active"));
+        }
+        let endpoint = match work.sources.cells[index].owner.as_ref() {
+            Some(Owner::Effect(owner)) => (false, NativeEffectReference::Unsplit(owner)),
+            Some(Owner::Loaned(owner)) => (true, NativeEffectReference::Loaned(owner)),
+            _ => {
+                return Err(NativeControlError::failed(
+                    "native source is not constructed",
+                ));
+            }
+        };
+        if endpoint.1.binding() != binding || slot.identity != Some(endpoint.1.identity()) {
+            return Err(NativeControlError::failed("native source binding differs"));
+        }
+        drop(bank);
+        Ok(read(endpoint.0, endpoint.1))
+    }
+    #[cfg(feature = "allocation-probe")]
+    pub(crate) fn native_source_completed_blocks(&self, binding: Binding) -> Option<u64> {
+        let work = self.0.eligible.work.try_lock().ok()?;
+        let bank = self.0.eligible.bank.try_lock().ok()?;
+        let index = bank.sources.index(binding)?;
+        match work.sources.cells.get(index)?.owner.as_ref()? {
+            Owner::Effect(effect) => {
+                Some(NativeEffectReference::Unsplit(effect).completed_blocks_on_control())
+            }
+            Owner::Loaned(control) => {
+                Some(NativeEffectReference::Loaned(control).completed_blocks_on_control())
+            }
+            _ => None,
+        }
+    }
+    /// Headless control fixture only: retain the actual Work exclusion while
+    /// another control request observes contention. This runs outside a callback
+    /// entry and changes no slot, source, native state or acknowledgement.
+    #[cfg(feature = "allocation-probe")]
+    pub(crate) fn with_native_source_work_held_on_control<R>(
+        &self,
+        run: impl FnOnce() -> R,
+    ) -> Option<R> {
+        let _work = self.0.eligible.work.lock().ok()?;
+        Some(run())
+    }
+    pub(crate) fn retire_native_source_preparation(&self, binding: Binding) -> bool {
+        let accepted = self.0.eligible.retire_native_source(binding);
+        crate::lifecycle::request_candidate_cleanup(self);
+        accepted
+    }
+    pub(crate) fn native_source_preparation_error(&self, binding: Binding) -> Option<String> {
+        self.0.eligible.native_source_error(binding)
+    }
+    pub(crate) fn try_native_source_preparation_error(
+        &self,
+        binding: Binding,
+    ) -> Result<Option<String>, crate::prepared::NativeControlError> {
+        self.0.eligible.try_native_source_error(binding)
+    }
+    pub(crate) fn recover_native_source_preparation(
+        &self,
+        binding: Binding,
+    ) -> Option<NativeSourcePreparationReturn> {
+        self.0.eligible.recover_native_source(binding)
+    }
+}
