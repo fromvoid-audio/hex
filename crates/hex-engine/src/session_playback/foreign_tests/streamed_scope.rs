@@ -114,17 +114,20 @@ fn paused_streamed_scope_refusal_preserves_playback_and_allows_the_next_resize()
     )
     .unwrap();
     let prepare = |project: &hex_project::Project| {
+        let transforms = crate::audio_transform::AudioTransformPreparation::default();
         let revision =
             PreparedRevision::prepare_with_prepared_audio_sources_device_resources_and_effect_registry(
                 project,
                 &sources,
                 key.generation(),
-                Arc::clone(&sine),
-                None,
-                &crate::audio_transform::AudioTransformPreparation::default(),
-                &resources,
-                64,
-                &cancel,
+                crate::PreparedDeviceResourcesInputs {
+                    sine_table: Arc::clone(&sine),
+                    previous_session: None,
+                    transforms: &transforms,
+                    resources: &resources,
+                    max_scan_frames: 64,
+                    cancel: &cancel,
+                },
                 &effects,
                 None,
             )
@@ -166,12 +169,15 @@ fn paused_streamed_scope_refusal_preserves_playback_and_allows_the_next_resize()
     let preview = |next: &mut SessionPlayback, previous: &mut SessionPlayback| {
         next.preview_stream_handoff_with_continuation_and_report(
             previous,
-            8,
-            None,
+            HandoffPreviewSpec {
+                maximum_frames: 8,
+                playing: None,
+                ordinary: true,
+                fenced_restart: false,
+                continuation: None,
+                anchor: None,
+            },
             &mut |_| Ok(()),
-            true,
-            false,
-            None,
         )
     };
     assert_eq!(

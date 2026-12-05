@@ -266,9 +266,11 @@ impl AudioPreparationCustody {
                         inputs,
                         project,
                         stages,
-                        samplers,
-                        effects,
-                        native_input,
+                        arrangement_clips::ArrangementEffectsReservation {
+                            samplers,
+                            effects,
+                            native_input,
+                        },
                     )?;
                 }
                 Ok(())

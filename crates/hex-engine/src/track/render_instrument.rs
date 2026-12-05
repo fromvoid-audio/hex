@@ -6,17 +6,21 @@ use crate::{
     Frame, Invalid, midi_clip_volume, midi_compile, midi_note_bank, midi_template, prepared_tempo,
 };
 
+#[derive(Clone, Copy, Default)]
+pub(crate) struct TrackInstrumentContext<'a> {
+    pub(crate) performance_frame: u64,
+    pub(crate) suppressions: &'a [midi_template::MidiOccurrenceSuppression],
+    pub(crate) continuations: &'a [Option<hex_lattice::analytic::AnalyticContinuation>],
+    pub(crate) timing: Option<&'a dyn prepared_tempo::MidiTempoBreaks>,
+    pub(crate) interactive_onset_floor: Option<crate::midi_compile::InteractiveOnsetFloor>,
+}
+
 impl Track {
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn render_instrument_additive_with_suppressions(
         &self,
         start_frame: u64,
-        performance_frame: u64,
         output: &mut [Frame],
-        suppressions: &[midi_template::MidiOccurrenceSuppression],
-        continuations: &[Option<hex_lattice::analytic::AnalyticContinuation>],
-        timing: Option<&dyn prepared_tempo::MidiTempoBreaks>,
-        interactive_onset_floor: Option<crate::midi_compile::InteractiveOnsetFloor>,
+        instrument: TrackInstrumentContext<'_>,
     ) -> Result<(), Invalid> {
         let length = u64::try_from(output.len()).map_err(|_| Invalid("render length overflow"))?;
         let end_frame = start_frame
@@ -26,12 +30,8 @@ impl Track {
             (start_frame, end_frame),
             output,
             None,
-            performance_frame,
-            suppressions,
             None,
-            continuations,
-            timing,
-            interactive_onset_floor,
+            instrument,
         )
     }
 
@@ -53,13 +53,15 @@ impl Track {
             (start, end),
             output,
             None,
-            performance,
-            suppressions,
             None,
-            continuations,
             PreparedTrackMix::identity(),
-            timing,
-            interactive_onset_floor,
+            TrackInstrumentContext {
+                performance_frame: performance,
+                suppressions,
+                continuations,
+                timing,
+                interactive_onset_floor,
+            },
         )
     }
     /// Queries analytic source occurrences for reconstruction. Audible capture
@@ -137,57 +139,49 @@ impl Track {
         self.render_instrument_range_with_suppressions(
             (start_frame, end_frame),
             output,
+            None,
             midi_onset_floor_exclusive,
-            0,
-            &[],
-            None,
-            &[],
-            timing,
-            None,
+            TrackInstrumentContext {
+                timing,
+                ..Default::default()
+            },
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn render_instrument_range_with_suppressions(
         &self,
-        (start_frame, end_frame): (u64, u64),
+        range: (u64, u64),
         output: &mut [Frame],
-        midi_onset_floor_exclusive: Option<u64>,
-        performance_frame: u64,
-        suppressions: &[midi_template::MidiOccurrenceSuppression],
         capture: Option<&mut [Frame]>,
-        continuations: &[Option<hex_lattice::analytic::AnalyticContinuation>],
-        timing: Option<&dyn prepared_tempo::MidiTempoBreaks>,
-        interactive_onset_floor: Option<crate::midi_compile::InteractiveOnsetFloor>,
+        midi_onset_floor_exclusive: Option<u64>,
+        instrument: TrackInstrumentContext<'_>,
     ) -> Result<(), Invalid> {
         self.render_instrument_range_with_mix(
-            (start_frame, end_frame),
+            range,
             output,
-            midi_onset_floor_exclusive,
-            performance_frame,
-            suppressions,
             capture,
-            continuations,
+            midi_onset_floor_exclusive,
             self.source_mix,
-            timing,
-            interactive_onset_floor,
+            instrument,
         )
     }
 
-    #[allow(clippy::too_many_arguments)] // Existing source render plus explicit gap-stage mix.
     pub(crate) fn render_instrument_range_with_mix(
         &self,
         (start_frame, end_frame): (u64, u64),
         output: &mut [Frame],
-        midi_onset_floor_exclusive: Option<u64>,
-        performance_frame: u64,
-        suppressions: &[midi_template::MidiOccurrenceSuppression],
         mut capture: Option<&mut [Frame]>,
-        continuations: &[Option<hex_lattice::analytic::AnalyticContinuation>],
+        midi_onset_floor_exclusive: Option<u64>,
         source_mix: PreparedTrackMix,
-        timing: Option<&dyn prepared_tempo::MidiTempoBreaks>,
-        interactive_onset_floor: Option<crate::midi_compile::InteractiveOnsetFloor>,
+        instrument: TrackInstrumentContext<'_>,
     ) -> Result<(), Invalid> {
+        let TrackInstrumentContext {
+            performance_frame,
+            suppressions,
+            continuations,
+            timing,
+            interactive_onset_floor,
+        } = instrument;
         self.require_volume_timing(timing)?;
         if let Some(instrument) = &self.instrument {
             if instrument.mutable {

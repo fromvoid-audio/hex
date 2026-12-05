@@ -147,17 +147,19 @@ fn real_sampler_gains_follow_exact_ids_onsets_jumps_and_arbitrary_partitions() {
             runtime.begin_block();
             runtime
                 .process_segment_with_volume(
-                    track,
-                    offset as u64,
-                    offset as u64,
+                    TrackSegmentSpan {
+                        track,
+                        performance_start: offset as u64,
+                        source_start: offset as u64,
+                    },
                     &mut output[offset..offset + count],
                     &mut onsets,
-                    &[],
                     &mut events,
-                    None,
-                    &resources,
+                    SegmentHostInputs {
+                        resources: &resources,
+                        ..Default::default()
+                    },
                     &mut ramp,
-                    None,
                 )
                 .unwrap();
             runtime.commit_block();
@@ -193,17 +195,19 @@ fn outgoing_gain_holds_left_limit_and_retired_ids_are_never_dispatched() {
     let mut attack = [[0.0; 2]; 4];
     runtime
         .process_segment_with_volume(
-            track,
-            0,
-            0,
+            TrackSegmentSpan {
+                track,
+                performance_start: 0,
+                source_start: 0,
+            },
             &mut attack,
             &mut onsets,
-            &[],
             &mut events,
-            None,
-            &resources,
+            SegmentHostInputs {
+                resources: &resources,
+                ..Default::default()
+            },
             &mut ramp,
-            None,
         )
         .unwrap();
     runtime.commit_block();
@@ -213,16 +217,18 @@ fn outgoing_gain_holds_left_limit_and_retired_ids_are_never_dispatched() {
     let mut output = [[0.0; 2]; 20];
     runtime
         .process_segment_with_resources(
-            track,
-            4,
-            4,
+            TrackSegmentSpan {
+                track,
+                performance_start: 4,
+                source_start: 4,
+            },
             &mut output,
             &mut onsets,
-            &[],
             &mut events,
-            None,
-            &resources,
-            None,
+            SegmentHostInputs {
+                resources: &resources,
+                ..Default::default()
+            },
         )
         .unwrap();
     runtime.commit_block();
@@ -243,17 +249,19 @@ fn foreign_live_id_refuses_before_output_and_rollback_keeps_original_history() {
     let mut first = [[0.0; 2]; 4];
     runtime
         .process_segment_with_volume(
-            track,
-            0,
-            0,
+            TrackSegmentSpan {
+                track,
+                performance_start: 0,
+                source_start: 0,
+            },
             &mut first,
             &mut onsets,
-            &[],
             &mut events,
-            None,
-            &resources,
+            SegmentHostInputs {
+                resources: &resources,
+                ..Default::default()
+            },
             &mut ramp,
-            None,
         )
         .unwrap();
     runtime.commit_block();
@@ -264,16 +272,18 @@ fn foreign_live_id_refuses_before_output_and_rollback_keeps_original_history() {
     assert!(
         runtime
             .process_segment_with_resources(
-                track,
-                4,
-                4,
+                TrackSegmentSpan {
+                    track,
+                    performance_start: 4,
+                    source_start: 4,
+                },
                 &mut rejected,
                 &mut onsets,
-                &[],
                 &mut events,
-                None,
-                &resources,
-                None,
+                SegmentHostInputs {
+                    resources: &resources,
+                    ..Default::default()
+                },
             )
             .is_err()
     );
@@ -284,16 +294,18 @@ fn foreign_live_id_refuses_before_output_and_rollback_keeps_original_history() {
     let mut accepted = [[0.0; 2]; 2];
     runtime
         .process_segment_with_resources(
-            track,
-            4,
-            4,
+            TrackSegmentSpan {
+                track,
+                performance_start: 4,
+                source_start: 4,
+            },
             &mut accepted,
             &mut onsets,
-            &[],
             &mut events,
-            None,
-            &resources,
-            None,
+            SegmentHostInputs {
+                resources: &resources,
+                ..Default::default()
+            },
         )
         .unwrap();
     runtime.commit_block();
@@ -313,17 +325,19 @@ fn retired_gain_never_reacquires_a_new_curve_or_a_rebased_old_clock() {
     let mut first = [[0.0; 2]; 4];
     runtime
         .process_segment_with_volume(
-            track,
-            0,
-            0,
+            TrackSegmentSpan {
+                track,
+                performance_start: 0,
+                source_start: 0,
+            },
             &mut first,
             &mut onsets,
-            &[],
             &mut events,
-            None,
-            &resources,
+            SegmentHostInputs {
+                resources: &resources,
+                ..Default::default()
+            },
             &mut ramp,
-            None,
         )
         .unwrap();
     runtime.commit_block();
@@ -331,16 +345,18 @@ fn retired_gain_never_reacquires_a_new_curve_or_a_rebased_old_clock() {
     let mut retired = [[0.0; 2]; 1];
     runtime
         .process_segment_with_resources(
-            track,
-            4,
-            4,
+            TrackSegmentSpan {
+                track,
+                performance_start: 4,
+                source_start: 4,
+            },
             &mut retired,
             &mut onsets,
-            &[],
             &mut events,
-            None,
-            &resources,
-            None,
+            SegmentHostInputs {
+                resources: &resources,
+                ..Default::default()
+            },
         )
         .unwrap();
     runtime.commit_block();
@@ -354,17 +370,19 @@ fn retired_gain_never_reacquires_a_new_curve_or_a_rebased_old_clock() {
     };
     runtime
         .process_segment_with_volume(
-            track,
-            5,
-            5,
+            TrackSegmentSpan {
+                track,
+                performance_start: 5,
+                source_start: 5,
+            },
             &mut output,
             &mut onsets,
-            &[],
             &mut events,
-            None,
-            &resources,
+            SegmentHostInputs {
+                resources: &resources,
+                ..Default::default()
+            },
             &mut incompatible_clock,
-            None,
         )
         .unwrap();
     runtime.commit_block();
@@ -390,17 +408,19 @@ fn finite_terminal_freezes_left_limit_before_a_new_clock_or_curve_is_visible() {
     let mut first = [[0.0; 2]; 8];
     runtime
         .process_segment_with_volume(
-            track,
-            0,
-            0,
+            TrackSegmentSpan {
+                track,
+                performance_start: 0,
+                source_start: 0,
+            },
             &mut first,
             &mut onsets,
-            &[],
             &mut events,
-            None,
-            &resources,
+            SegmentHostInputs {
+                resources: &resources,
+                ..Default::default()
+            },
             &mut finite,
-            None,
         )
         .unwrap();
     runtime.commit_block();
@@ -411,17 +431,19 @@ fn finite_terminal_freezes_left_limit_before_a_new_clock_or_curve_is_visible() {
     let mut output = [[0.0; 2]; 9];
     runtime
         .process_segment_with_volume(
-            track,
-            8,
-            8,
+            TrackSegmentSpan {
+                track,
+                performance_start: 8,
+                source_start: 8,
+            },
             &mut output,
             &mut onsets,
-            &[],
             &mut events,
-            None,
-            &resources,
+            SegmentHostInputs {
+                resources: &resources,
+                ..Default::default()
+            },
             &mut |_, _, _, _| panic!("finite tail queried a replacement clock"),
-            None,
         )
         .unwrap();
     runtime.commit_block();
@@ -487,12 +509,12 @@ fn admitted_new_contributor_fades_in_without_changing_peer() {
                     offset as u64,
                     &mut output[offset..offset + count],
                     &mut onsets,
-                    &[],
                     &mut events,
-                    None,
-                    &resources,
+                    SegmentHostInputs {
+                        resources: &resources,
+                        ..Default::default()
+                    },
                     Some(&mut half_gain),
-                    None,
                 )
                 .unwrap();
             runtime.commit_block();
@@ -578,16 +600,18 @@ fn faded_onset_rollback_keeps_its_source_age_and_identity() {
     runtime.begin_block();
     runtime
         .process_segment_with_resources(
-            track,
-            0,
-            0,
+            TrackSegmentSpan {
+                track,
+                performance_start: 0,
+                source_start: 0,
+            },
             &mut first,
             &mut onsets,
-            &[],
             &mut events,
-            None,
-            &resources,
-            None,
+            SegmentHostInputs {
+                resources: &resources,
+                ..Default::default()
+            },
         )
         .unwrap();
     assert!(runtime.committed_ledger_is_empty());
@@ -595,16 +619,18 @@ fn faded_onset_rollback_keeps_its_source_age_and_identity() {
     runtime.begin_block();
     runtime
         .process_segment_with_resources(
-            track,
-            0,
-            0,
+            TrackSegmentSpan {
+                track,
+                performance_start: 0,
+                source_start: 0,
+            },
             &mut retry,
             &mut onsets,
-            &[],
             &mut events,
-            None,
-            &resources,
-            None,
+            SegmentHostInputs {
+                resources: &resources,
+                ..Default::default()
+            },
         )
         .unwrap();
     runtime.commit_block();
@@ -649,11 +675,11 @@ fn admitted_live_onset_fades_without_attenuating_a_sounding_peer() {
                 0,
                 &mut [[0.0; 2]; 7],
                 &mut onsets,
-                &[],
                 &mut events,
-                None,
-                &resources,
-                None,
+                SegmentHostInputs {
+                    resources: &resources,
+                    ..Default::default()
+                },
                 None,
             )
             .unwrap();
@@ -680,11 +706,11 @@ fn admitted_live_onset_fades_without_attenuating_a_sounding_peer() {
                     start,
                     chunk,
                     &mut onsets,
-                    &[],
                     &mut events,
-                    None,
-                    &resources,
-                    None,
+                    SegmentHostInputs {
+                        resources: &resources,
+                        ..Default::default()
+                    },
                     None,
                 )
                 .unwrap();
@@ -784,11 +810,11 @@ fn marked_live_onset_refuses_bad_offset_and_rolls_back_cleanly() {
             0,
             &mut first,
             &mut onsets,
-            &[],
             &mut events,
-            None,
-            &resources,
-            None,
+            SegmentHostInputs {
+                resources: &resources,
+                ..Default::default()
+            },
             None,
         )
         .unwrap();
@@ -801,11 +827,11 @@ fn marked_live_onset_refuses_bad_offset_and_rolls_back_cleanly() {
             0,
             &mut retry,
             &mut onsets,
-            &[],
             &mut events,
-            None,
-            &resources,
-            None,
+            SegmentHostInputs {
+                resources: &resources,
+                ..Default::default()
+            },
             None,
         )
         .unwrap();
@@ -865,16 +891,18 @@ fn faded_onset_without_volume_crosses_the_fade_end_in_one_segment() {
     runtime.begin_block();
     runtime
         .process_segment_with_resources(
-            track,
-            0,
-            0,
+            TrackSegmentSpan {
+                track,
+                performance_start: 0,
+                source_start: 0,
+            },
             &mut output,
             &mut onsets,
-            &[],
             &mut events,
-            None,
-            &resources,
-            None,
+            SegmentHostInputs {
+                resources: &resources,
+                ..Default::default()
+            },
         )
         .unwrap();
     runtime.commit_block();
@@ -905,16 +933,18 @@ fn marked_mid_segment_onset_refuses_before_render_and_clear_resets_marker() {
     let mut events = Vec::with_capacity(MAX_MUTABLE_EVENTS_PER_QUERY);
     runtime.begin_block();
     let result = runtime.process_segment_with_resources(
-        track,
-        0,
-        0,
+        TrackSegmentSpan {
+            track,
+            performance_start: 0,
+            source_start: 0,
+        },
         &mut output,
         &mut onsets,
-        &[],
         &mut events,
-        None,
-        &resources,
-        None,
+        SegmentHostInputs {
+            resources: &resources,
+            ..Default::default()
+        },
     );
     assert!(matches!(
         result,

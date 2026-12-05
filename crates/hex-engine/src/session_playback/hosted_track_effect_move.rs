@@ -18,7 +18,7 @@ pub(super) struct HostedEffectCut {
 
 impl SessionPlayback {
     pub(super) fn direct_hosted_effect_cut_from(&self, previous: &Self) -> Option<HostedEffectCut> {
-        let HostedMoveRequest::Effect(request) = self.hosted_move? else {
+        let HostedMoveRequest::Effect(request) = self.handoff_policy.hosted_move? else {
             return None;
         };
         let old = previous.revision.arrangement();
@@ -104,7 +104,7 @@ impl SessionPlayback {
         &self,
         previous: &Self,
     ) -> Option<(usize, FreshHistory)> {
-        let HostedMoveRequest::Reorder(request) = self.hosted_move? else {
+        let HostedMoveRequest::Reorder(request) = self.handoff_policy.hosted_move? else {
             return None;
         };
         if !self.same_direct_hosted_effect_rows(previous, None) {
@@ -209,10 +209,10 @@ impl SessionPlayback {
                     || runtime.revision.contains_streamed_sources()
                     || runtime.revision.gain_recording_track().is_some()
                     || runtime.loop_region().is_some()
-                    || runtime.main_pass_delay.is_some()
-                    || runtime.stopped_input.is_some()
-                    || runtime.computer_keyboard.is_some()
-                    || runtime.live_expression.is_some()
+                    || runtime.device_transitions.main_pass_delay.is_some()
+                    || runtime.handoff_policy.stopped_input.is_some()
+                    || runtime.live_input.computer_keyboard.is_some()
+                    || runtime.live_input.live_expression.is_some()
                     || !runtime.route_state.releases.is_empty()
                     || runtime.tails.output_active.iter().any(|active| *active)
                     || runtime

@@ -129,8 +129,8 @@ fn operator_filter_imports_sounding_analytic_notes_without_retrigger_or_duplicat
             );
             let mut target = SessionPlayback::new(new).unwrap();
             let scratch_pointers = (
-                target.analytic_import.seeds.as_ptr(),
-                target.analytic_import.proofs.as_ptr(),
+                target.analytic_state.analytic_import.seeds.as_ptr(),
+                target.analytic_state.analytic_import.proofs.as_ptr(),
             );
             if kind == 0 {
                 // Reuse the real candidate scratch across a successful query and
@@ -144,11 +144,11 @@ fn operator_filter_imports_sounding_analytic_notes_without_retrigger_or_duplicat
                         0,
                         &clock,
                         &mut target.spans,
-                        &mut target.analytic_import,
+                        &mut target.analytic_state.analytic_import,
                     )
                     .unwrap()
                 );
-                assert_eq!(target.analytic_import.len, 1);
+                assert_eq!(target.analytic_state.analytic_import.len, 1);
                 assert!(
                     !SessionPlayback::analytic_import_plan(
                         &previous,
@@ -157,18 +157,18 @@ fn operator_filter_imports_sounding_analytic_notes_without_retrigger_or_duplicat
                         0,
                         &clock,
                         &mut target.spans,
-                        &mut target.analytic_import,
+                        &mut target.analytic_state.analytic_import,
                     )
                     .unwrap()
                 );
-                assert_eq!(target.analytic_import.len, 0);
+                assert_eq!(target.analytic_state.analytic_import.len, 0);
             }
             target.try_inherit_state_from(&mut previous).unwrap();
             assert_eq!(
                 scratch_pointers,
                 (
-                    target.analytic_import.seeds.as_ptr(),
-                    target.analytic_import.proofs.as_ptr(),
+                    target.analytic_state.analytic_import.seeds.as_ptr(),
+                    target.analytic_state.analytic_import.proofs.as_ptr(),
                 )
             );
             assert_eq!(target.performance_frame(), 128);
@@ -376,6 +376,7 @@ fn operator_filter_does_not_import_an_active_analytic_enable_continuation() {
     render_checkpoint_prefix(&mut active, 17);
     assert!(
         active
+            .analytic_state
             .analytic_continuations
             .iter()
             .flatten()

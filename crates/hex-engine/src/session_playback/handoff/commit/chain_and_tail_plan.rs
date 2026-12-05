@@ -90,10 +90,12 @@ impl SessionPlayback {
         } = comp;
         let clock_transfer = planned_transfer.ok_or(SessionPlaybackError::LatencyLayoutChanged)?;
         let capture_epoch = self
+            .capture_gain
             .capture_epoch
             .checked_add(1)
             .ok_or(SessionPlaybackError::ArithmeticOverflow)?;
         let previous_capture_epoch = previous
+            .capture_gain
             .capture_epoch
             .checked_add(1)
             .ok_or(SessionPlaybackError::ArithmeticOverflow)?;

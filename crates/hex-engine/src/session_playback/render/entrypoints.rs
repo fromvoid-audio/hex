@@ -98,7 +98,7 @@ impl SessionPlayback {
             foreign.reject_callback();
             return Err(SessionPlaybackError::InvalidCommand);
         }
-        self.candidate_admission_open = false;
+        self.handoff_policy.candidate_admission_open = false;
         let capture = project
             .as_mut()
             .map(|tap| &mut **tap as &mut dyn CaptureSink);
@@ -205,7 +205,12 @@ impl SessionPlayback {
         output: &mut [Frame],
         foreign: &mut dyn hex_lattice::foreign::ForeignProcessors,
     ) -> Result<(), SessionPlaybackError> {
-        if self.clocks.playing || self.stopped_input.is_none_or(|scope| scope.track != track) {
+        if self.clocks.playing
+            || self
+                .handoff_policy
+                .stopped_input
+                .is_none_or(|scope| scope.track != track)
+        {
             output.fill([0.0; 2]);
             return Err(SessionPlaybackError::InvalidCommand);
         }
@@ -228,7 +233,7 @@ impl SessionPlayback {
             },
         )?;
         if !input.is_empty()
-            && let Some(scope) = &mut self.stopped_input
+            && let Some(scope) = &mut self.handoff_policy.stopped_input
         {
             scope.rendered = true;
         }
@@ -277,7 +282,7 @@ impl SessionPlayback {
             return Err(SessionPlaybackError::MediaPagesUnavailable);
         }
         capture.begin(output.len());
-        self.candidate_admission_open = false;
+        self.handoff_policy.candidate_admission_open = false;
         let result = self.render_internal_with_foreign_and_wave(
             output,
             pages,
@@ -306,7 +311,7 @@ impl SessionPlayback {
         foreign: &mut dyn hex_lattice::foreign::ForeignProcessors,
         wave: Option<&mut dyn crate::wave_executor::WaveExecutor>,
     ) -> Result<(), SessionPlaybackError> {
-        self.candidate_admission_open = false;
+        self.handoff_policy.candidate_admission_open = false;
         let capture = project
             .as_mut()
             .map(|tap| &mut **tap as &mut dyn CaptureSink);
@@ -352,7 +357,7 @@ impl SessionPlayback {
         sources: &crate::native_device_resources::current_sampler::CurrentSamplerSources,
         foreign: &mut dyn hex_lattice::foreign::ForeignProcessors,
     ) -> Result<(), SessionPlaybackError> {
-        self.candidate_admission_open = false;
+        self.handoff_policy.candidate_admission_open = false;
         let capture = project
             .as_mut()
             .map(|tap| &mut **tap as &mut dyn CaptureSink);
@@ -420,8 +425,8 @@ impl SessionPlayback {
         mut project: Option<&mut ProjectOutputTap<'_, '_>>,
         wave: Option<&mut dyn crate::wave_executor::WaveExecutor>,
     ) -> Result<(), SessionPlaybackError> {
-        self.candidate_admission_open = false;
-        let contains_streamed_sources = if self.linear_arrangement_export {
+        self.handoff_policy.candidate_admission_open = false;
+        let contains_streamed_sources = if self.handoff_policy.linear_arrangement_export {
             self.revision.arrangement().contains_streamed_sources()
         } else {
             self.revision.contains_streamed_sources()
@@ -457,7 +462,7 @@ impl SessionPlayback {
         output: &mut [Frame],
         pages: &mut P,
     ) -> Result<(), SessionPlaybackError> {
-        self.candidate_admission_open = false;
+        self.handoff_policy.candidate_admission_open = false;
         self.render_internal(output, Some(pages), None, None, None)
     }
 
@@ -527,7 +532,7 @@ impl SessionPlayback {
             return Err(SessionPlaybackError::MediaPagesUnavailable);
         }
         capture.begin(output.len());
-        self.candidate_admission_open = false;
+        self.handoff_policy.candidate_admission_open = false;
         self.render_internal_with_foreign_and_wave(
             output,
             pages,
@@ -592,7 +597,7 @@ impl SessionPlayback {
         mut project: Option<&mut ProjectOutputTap<'_, '_>>,
         wave: Option<&mut dyn crate::wave_executor::WaveExecutor>,
     ) -> Result<(), SessionPlaybackError> {
-        self.candidate_admission_open = false;
+        self.handoff_policy.candidate_admission_open = false;
         let capture = project
             .as_mut()
             .map(|tap| &mut **tap as &mut dyn CaptureSink);

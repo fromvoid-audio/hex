@@ -11,6 +11,8 @@ mod block;
 mod frame;
 mod sources;
 
+pub(super) use block::{CompensatedBlockCall, CompensatedMainWindow, PipelinedBlocksCall};
+pub(super) use frame::CompensatedFrameCall;
 use sources::resident_return_track_taps;
 pub(super) use sources::{
     BatchedSources, ResidentAlignContext, ResidentRoute, ResidentSourceWindow, add_main_track,

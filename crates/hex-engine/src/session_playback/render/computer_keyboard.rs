@@ -7,7 +7,7 @@ impl SessionPlayback {
         track: hex_project::TrackId,
         input: Arc<crate::computer_keyboard::ComputerKeyboardInput>,
     ) -> Result<(), crate::Invalid> {
-        if self.computer_keyboard.is_some() {
+        if self.live_input.computer_keyboard.is_some() {
             return Err(crate::Invalid("a computer keyboard is already prepared"));
         }
         self.foreign_arrangement.attach_keyboard(track, input)?;
@@ -63,10 +63,11 @@ impl SessionPlayback {
         Ok(())
     }
     pub(crate) fn cancel_current_sampler_keyboard(&mut self) {
-        self.current_sampler_keyboard_revoked = self
+        self.live_input.current_sampler_keyboard_revoked = self
+            .live_input
             .current_sampler_keyboard_revoked
-            .max(self.current_sampler_keyboard_epoch);
-        for keyboard in &mut self.current_sampler_keyboards {
+            .max(self.live_input.current_sampler_keyboard_epoch);
+        for keyboard in &mut self.live_input.current_sampler_keyboards {
             keyboard.reset_current_activation();
         }
     }
@@ -86,20 +87,22 @@ impl SessionPlayback {
             return Err(crate::Invalid("sampler keyboard words are invalid"));
         }
         if frame.epoch == 0
-            || frame.epoch <= self.current_sampler_keyboard_revoked
-            || frame.epoch < self.current_sampler_keyboard_epoch
+            || frame.epoch <= self.live_input.current_sampler_keyboard_revoked
+            || frame.epoch < self.live_input.current_sampler_keyboard_epoch
             || !self
+                .live_input
                 .current_sampler_keyboards
                 .iter()
                 .any(|k| k.is_current_target(frame.track, frame.device))
         {
             return Err(crate::Invalid("sampler keyboard activation is stale"));
         }
-        if frame.epoch != self.current_sampler_keyboard_epoch {
+        if frame.epoch != self.live_input.current_sampler_keyboard_epoch {
             self.cancel_current_sampler_keyboard();
-            self.current_sampler_keyboard_epoch = frame.epoch;
+            self.live_input.current_sampler_keyboard_epoch = frame.epoch;
         }
         let keyboard = self
+            .live_input
             .current_sampler_keyboards
             .iter_mut()
             .find(|k| k.is_current_target(frame.track, frame.device))
@@ -176,6 +179,7 @@ impl SessionPlayback {
             let max_frames =
                 (output.len() - offset).min(if self.compensation.is_some() { 1 } else { 256 });
             let count = self
+                .live_input
                 .computer_keyboard
                 .as_ref()
                 .map_or(max_frames, |keyboard| {
@@ -187,20 +191,26 @@ impl SessionPlayback {
             let chunk = &mut output[offset..end];
             if self.compensation.is_some() {
                 self.render_compensated_route_frame::<dyn MediaPages>(
-                    &revision,
-                    self.clocks.performance_frame,
-                    self.clocks.arrangement_frame,
-                    self.clocks.arrangement_loop_pass,
                     chunk,
-                    None,
-                    offset,
-                    observer,
-                    capture,
-                    sources,
-                    foreign,
-                    None,
-                    None,
-                    live_audio,
+                    compensated::CompensatedFrameCall {
+                        revision: &revision,
+                        timing: RouteChunkTiming {
+                            performance_frame: self.clocks.performance_frame,
+                            arrangement_frame: self.clocks.arrangement_frame,
+                            arrangement_loop_pass: self.clocks.arrangement_loop_pass,
+                            frame_offset: offset,
+                        },
+                        pages: None,
+                        observer: &mut *observer,
+                        capture: &mut *capture,
+                        sources,
+                        resident_source: None,
+                        live_audio,
+                    },
+                    ForeignRenderStage {
+                        foreign: &mut *foreign,
+                        external: None,
+                    },
                 )?;
                 if drain_edit_tails {
                     self.return_effect_tails
@@ -269,26 +279,28 @@ impl SessionPlayback {
                     )?;
                     let parameter_block = parameter_context.block();
                     source_live::render_source_live_input(
-                        &self.revision,
-                        self.computer_keyboard.as_mut().map(Box::as_mut),
-                        self.mutable_instruments[index].as_mut(),
-                        &mut self.mutable_onsets,
-                        &mut self.mutable_events,
-                        0,
-                        self.clocks.performance_frame,
+                        source_live::SourceLiveInput {
+                            revision: &self.revision,
+                            keyboard: self.live_input.computer_keyboard.as_mut().map(Box::as_mut),
+                            source: self.mutable_instruments[index].as_mut(),
+                            onsets: &mut self.analytic_state.mutable_onsets,
+                            events: &mut self.analytic_state.mutable_events,
+                            authored: 0,
+                            performance: self.clocks.performance_frame,
+                            timing: &timing,
+                            playing: false,
+                            parameter_values: parameter_block.as_ref().map(|values| {
+                                values as &dyn hex_lattice::NativeParameterAutomation
+                            }),
+                            pending: None,
+                        },
                         frames,
-                        &timing,
-                        false,
-                        parameter_block
-                            .as_ref()
-                            .map(|values| values as &dyn hex_lattice::NativeParameterAutomation),
-                        None,
                     )?;
                 } else if let Some(runtime) = self.mutable_instruments[index]
                     .as_mut()
                     .filter(|runtime| runtime.is_source_owner())
                 {
-                    self.mutable_onsets.clear();
+                    self.analytic_state.mutable_onsets.clear();
                     let source_clock = runtime
                         .source_monitor_clock(
                             timing
@@ -317,22 +329,28 @@ impl SessionPlayback {
                         .process_source_segment(
                             self.clocks.performance_frame,
                             frames,
-                            &mut self.mutable_onsets,
-                            &[],
-                            &mut self.mutable_events,
-                            Some(&source_clock),
-                            &hex_lattice::EMPTY_DEVICE_RESOURCES,
+                            &mut self.analytic_state.mutable_onsets,
+                            &mut self.analytic_state.mutable_events,
+                            crate::mutable_instrument::SegmentHostInputs {
+                                clock: Some(&source_clock),
+                                automation: parameter_block.as_ref().map(|values| {
+                                    values as &dyn hex_lattice::NativeParameterAutomation
+                                }),
+                                ..Default::default()
+                            },
                             None,
-                            parameter_block.as_ref().map(|values| {
-                                values as &dyn hex_lattice::NativeParameterAutomation
-                            }),
                         )
                         .map_err(|error| error.render_error())?;
                 }
-                if let Some(keyboard) = self.computer_keyboard.as_mut().filter(|keyboard| {
-                    !keyboard.is_source_input()
-                        && Some(keyboard.track()) == track.canonical_track_id()
-                }) {
+                if let Some(keyboard) =
+                    self.live_input
+                        .computer_keyboard
+                        .as_mut()
+                        .filter(|keyboard| {
+                            !keyboard.is_source_input()
+                                && Some(keyboard.track()) == track.canonical_track_id()
+                        })
+                {
                     let clock = keyboard
                         .musical_clock(&timing, self.clocks.performance_frame, false)
                         .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
@@ -341,6 +359,7 @@ impl SessionPlayback {
                         .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
                 }
                 for keyboard in self
+                    .live_input
                     .current_sampler_keyboards
                     .iter_mut()
                     .filter(|k| Some(k.track()) == track.canonical_track_id())
@@ -360,8 +379,8 @@ impl SessionPlayback {
                     render_release_raw(
                         release,
                         self.revision.arrangement().shared_contexts(),
-                        &self.retained_contexts,
-                        &self.analytic_continuations,
+                        &self.analytic_state.retained_contexts,
+                        &self.analytic_state.analytic_continuations,
                         self.clocks.performance_frame,
                         self.clocks.playing,
                         frames,
@@ -373,8 +392,8 @@ impl SessionPlayback {
                 {
                     process_mutable_tail(
                         tail,
-                        &mut self.mutable_onsets,
-                        &mut self.mutable_events,
+                        &mut self.analytic_state.mutable_onsets,
+                        &mut self.analytic_state.mutable_events,
                         self.clocks.performance_frame,
                         frames,
                         &timing,
@@ -461,9 +480,11 @@ impl SessionPlayback {
                 chunk,
                 offset,
                 None,
-                observer,
-                capture,
-                &mut no_wave,
+                &mut RenderSinks {
+                    observer: &mut *observer,
+                    capture: &mut *capture,
+                    wave: &mut no_wave,
+                },
                 ForeignRenderStage {
                     foreign: &mut hex_lattice::foreign::RefuseForeign,
                     external: None,

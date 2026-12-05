@@ -96,7 +96,7 @@ impl SessionPlayback {
             .iter()
             .position(|route| self.route_matches_binding(route, binding))
             .ok_or(Invalid("midi capture route is unavailable"))?;
-        if let Some(keyboard) = self.computer_keyboard.as_mut() {
+        if let Some(keyboard) = self.live_input.computer_keyboard.as_mut() {
             keyboard.arm_capture(binding, clock, route, latency)?;
         } else if self.foreign_arrangement.has_capture() {
             self.foreign_arrangement
@@ -108,8 +108,8 @@ impl SessionPlayback {
     }
     fn capture_route_supported(&self) -> bool {
         self.clocks.playing
-            && !self.linear_arrangement_export
-            && !self.current_sampler_console
+            && !self.handoff_policy.linear_arrangement_export
+            && !self.handoff_policy.current_sampler_console
             && !self.revision.contains_streamed_sources()
     }
     pub(super) fn begin_midi_capture_render(&mut self, frames: usize) {
@@ -117,7 +117,7 @@ impl SessionPlayback {
         let active_loop = self
             .loop_region()
             .map(|region| (region.start(), region.end()));
-        if self.computer_keyboard.is_none() {
+        if self.live_input.computer_keyboard.is_none() {
             if !self.foreign_arrangement.has_capture() {
                 return;
             }
@@ -167,7 +167,7 @@ impl SessionPlayback {
             );
             return;
         }
-        let Some(keyboard) = self.computer_keyboard.as_mut() else {
+        let Some(keyboard) = self.live_input.computer_keyboard.as_mut() else {
             return;
         };
         keyboard.invalidate_capture_render();
@@ -195,7 +195,7 @@ impl SessionPlayback {
             .get(route_index)
             .is_some_and(|route| self.route_matches_binding(route, binding));
         let capture_clock = self.midi_capture_clock(binding.route);
-        let Some(keyboard) = self.computer_keyboard.as_mut() else {
+        let Some(keyboard) = self.live_input.computer_keyboard.as_mut() else {
             return;
         };
         let keys_supported = keyboard
@@ -238,11 +238,11 @@ impl SessionPlayback {
         }
     }
     pub(super) fn seal_midi_capture_render(&mut self) {
-        if self.computer_keyboard.is_none() {
+        if self.live_input.computer_keyboard.is_none() {
             self.foreign_arrangement.seal_capture_render();
             return;
         }
-        let Some(keyboard) = &mut self.computer_keyboard else {
+        let Some(keyboard) = &mut self.live_input.computer_keyboard else {
             return;
         };
         let Some(binding) = keyboard
@@ -293,7 +293,7 @@ impl SessionPlayback {
         }
     }
     pub(super) fn fail_midi_capture_render(&mut self) {
-        if let Some(keyboard) = self.computer_keyboard.as_mut() {
+        if let Some(keyboard) = self.live_input.computer_keyboard.as_mut() {
             keyboard.fail_capture(MidiCaptureFault::RenderFailed);
         }
         self.foreign_arrangement
@@ -303,7 +303,7 @@ impl SessionPlayback {
         &self,
         take_id: u64,
     ) -> Result<Option<MidiCaptureRender<'_>>, Invalid> {
-        if let Some(keyboard) = self.computer_keyboard.as_ref() {
+        if let Some(keyboard) = self.live_input.computer_keyboard.as_ref() {
             keyboard.capture_render(take_id)
         } else {
             self.foreign_arrangement.capture_render(take_id)
@@ -313,7 +313,7 @@ impl SessionPlayback {
         &mut self,
         take_id: u64,
     ) -> Result<MidiCaptureClock, Invalid> {
-        if let Some(keyboard) = self.computer_keyboard.as_mut() {
+        if let Some(keyboard) = self.live_input.computer_keyboard.as_mut() {
             let route = keyboard
                 .capture
                 .as_ref()
@@ -334,7 +334,7 @@ impl SessionPlayback {
         Err(Invalid("midi recording input was not prepared"))
     }
     pub(crate) fn midi_capture_fault(&self, take_id: u64) -> Option<MidiCaptureFault> {
-        if let Some(keyboard) = self.computer_keyboard.as_ref() {
+        if let Some(keyboard) = self.live_input.computer_keyboard.as_ref() {
             keyboard
                 .capture
                 .as_ref()?
@@ -345,7 +345,8 @@ impl SessionPlayback {
         self.foreign_arrangement.capture_fault(take_id)
     }
     pub(crate) fn midi_capture_active(&self) -> bool {
-        self.computer_keyboard
+        self.live_input
+            .computer_keyboard
             .as_ref()
             .is_some_and(|keyboard| keyboard.midi_capture_active())
             || self.foreign_arrangement.midi_capture_active()

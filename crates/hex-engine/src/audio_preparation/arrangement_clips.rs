@@ -11,6 +11,15 @@ use crate::{Clip, ClipMetadata, owned_shared::SharedDeclaration};
 pub use root::ArrangementRootCapacity;
 use std::sync::Arc;
 
+pub(super) struct ArrangementEffectsReservation<'a, 'd> {
+    pub(super) samplers: Option<(
+        &'a crate::native_device_resources::current_sampler::CurrentSamplerMetadata,
+        &'a crate::owned_shared::OwnedShared<crate::shared_analytic::SharedAnalyticContextTable>,
+    )>,
+    pub(super) effects: Option<&'a hex_lattice::NativeDeviceRegistry<'d>>,
+    pub(super) native_input: Option<crate::device_automation::NativeParameterInputTarget>,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ArrangementClipCapacity {
     pub tracks: tracks::ArrangementTrackCapacity,
@@ -175,20 +184,19 @@ impl ArrangementClips {
             },
         })
     }
-    #[allow(clippy::too_many_arguments)] // One selected arm joins the existing constructor inputs.
     pub(super) fn reserve_with_effects(
         &mut self,
         slots: &[SourceSlot],
         inputs: &OwnedAudioInputs,
         project: &hex_project::Project,
         stages: Stages,
-        samplers: Option<(
-            &crate::native_device_resources::current_sampler::CurrentSamplerMetadata,
-            &crate::owned_shared::OwnedShared<crate::shared_analytic::SharedAnalyticContextTable>,
-        )>,
-        effects: Option<&hex_lattice::NativeDeviceRegistry<'_>>,
-        native_input: Option<crate::device_automation::NativeParameterInputTarget>,
+        reservation: ArrangementEffectsReservation<'_, '_>,
     ) -> Result<(), AudioStorageError> {
+        let ArrangementEffectsReservation {
+            samplers,
+            effects,
+            native_input,
+        } = reservation;
         if project
             .tracks()
             .iter()

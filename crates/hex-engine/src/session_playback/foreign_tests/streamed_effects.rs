@@ -192,8 +192,19 @@ fn check_loop_and_successor(chain: Chain) {
     .unwrap();
     let prepare = |project: &hex_project::Project| {
         let revision = PreparedRevision::prepare_with_prepared_audio_sources_device_resources_and_effect_registry(
-            project, &sources, key.generation(), Arc::clone(&sine), None,
-            &transforms, &resources, 64, &cancel, &registry, None,
+            project,
+            &sources,
+            key.generation(),
+            crate::PreparedDeviceResourcesInputs {
+                sine_table: Arc::clone(&sine),
+                previous_session: None,
+                transforms: &transforms,
+                resources: &resources,
+                max_scan_frames: 64,
+                cancel: &cancel,
+            },
+            &registry,
+            None,
         ).unwrap();
         SessionPlayback::new_with_device_resources(Arc::new(revision), &resources).unwrap()
     };

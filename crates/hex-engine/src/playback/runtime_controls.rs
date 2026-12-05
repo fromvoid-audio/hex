@@ -551,7 +551,7 @@ impl Playback {
     pub fn section_loop(&self) -> Option<hex_project::LoopRegion> {
         self.runtime
             .session()
-            .and_then(|runtime| runtime.transient_loop)
+            .and_then(|runtime| runtime.handoff_policy.transient_loop)
     }
 
     /// Configured content-clock law for a control-side automation capture.

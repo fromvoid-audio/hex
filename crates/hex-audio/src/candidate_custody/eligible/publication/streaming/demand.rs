@@ -230,16 +230,19 @@ mod tests {
         )
         .unwrap();
         let compile = |project: &Project| {
+            let transforms = hex_engine::audio_transform::AudioTransformPreparation::default();
             let revision = PreparedRevision::prepare_with_prepared_audio_sources_device_resources_and_effect_registry(
                 project,
                 &sources,
                 key.generation(),
-                Arc::clone(&sine),
-                None,
-                &hex_engine::audio_transform::AudioTransformPreparation::default(),
-                &resources,
-                100_000,
-                &cancel,
+                hex_engine::PreparedDeviceResourcesInputs {
+                    sine_table: Arc::clone(&sine),
+                    previous_session: None,
+                    transforms: &transforms,
+                    resources: &resources,
+                    max_scan_frames: 100_000,
+                    cancel: &cancel,
+                },
                 &registry,
                 None,
             )

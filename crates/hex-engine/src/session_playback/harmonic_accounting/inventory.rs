@@ -396,6 +396,7 @@ pub(super) fn ownership(runtime: &SessionPlayback, proposed: bool) -> Ownership 
         })
         .collect();
     let retained_contexts = runtime
+        .analytic_state
         .retained_contexts
         .iter()
         .flatten()

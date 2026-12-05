@@ -263,18 +263,18 @@ fn compensated_tempo_anchor_preserves_samples_and_clock_inner() {
         );
         assert!(running.playing());
         assert_eq!(running.performance_frame(), 600);
-        running.transient_loop = Some(LoopRegion::new(0, 1000, true).unwrap());
+        running.handoff_policy.transient_loop = Some(LoopRegion::new(0, 1000, true).unwrap());
         assert_eq!(
             relocated.try_inherit_state_with_tempo_anchor(&mut running, &anchor),
             Err(SessionPlaybackError::InvalidCommand)
         );
-        running.transient_loop = None;
-        relocated.transient_loop = Some(LoopRegion::new(0, 1000, true).unwrap());
+        running.handoff_policy.transient_loop = None;
+        relocated.handoff_policy.transient_loop = Some(LoopRegion::new(0, 1000, true).unwrap());
         assert_eq!(
             relocated.try_inherit_state_with_tempo_anchor(&mut running, &anchor),
             Err(SessionPlaybackError::InvalidCommand)
         );
-        relocated.transient_loop = None;
+        relocated.handoff_policy.transient_loop = None;
         running.clocks.playing = false;
         assert_eq!(
             relocated.try_inherit_state_with_tempo_anchor(&mut running, &anchor),
@@ -850,18 +850,19 @@ fn run_prepared_loop_anchor(post_loop: bool) {
                     next.try_inherit_state_with_tempo_anchor(&mut old, &wrong),
                     Err(SessionPlaybackError::InvalidCommand)
                 );
-                old.transient_loop = Some(LoopRegion::new(400, 2400, true).unwrap());
+                old.handoff_policy.transient_loop = Some(LoopRegion::new(400, 2400, true).unwrap());
                 assert_eq!(
                     next.try_inherit_state_with_tempo_anchor(&mut old, &anchor),
                     Err(SessionPlaybackError::InvalidCommand)
                 );
-                old.transient_loop = None;
-                next.transient_loop = Some(LoopRegion::new(400, 2400, true).unwrap());
+                old.handoff_policy.transient_loop = None;
+                next.handoff_policy.transient_loop =
+                    Some(LoopRegion::new(400, 2400, true).unwrap());
                 assert_eq!(
                     next.try_inherit_state_with_tempo_anchor(&mut old, &anchor),
                     Err(SessionPlaybackError::InvalidCommand)
                 );
-                next.transient_loop = None;
+                next.handoff_policy.transient_loop = None;
                 let handoff = next
                     .try_inherit_state_with_tempo_anchor(&mut old, &anchor)
                     .unwrap();

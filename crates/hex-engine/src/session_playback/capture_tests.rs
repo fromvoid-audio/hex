@@ -420,7 +420,7 @@ fn capture_preflight_refuses_duplicate_missing_stale_capacity_without_runtime_mu
         let before = (
             runtime.clocks.performance_frame,
             runtime.clocks.arrangement_frame,
-            runtime.candidate_admission_open,
+            runtime.handoff_policy.candidate_admission_open,
             runtime.route_state.routes.clone(),
         );
         let mut main = [[9.0; 2]; 512];
@@ -438,7 +438,7 @@ fn capture_preflight_refuses_duplicate_missing_stale_capacity_without_runtime_mu
             (
                 runtime.clocks.performance_frame,
                 runtime.clocks.arrangement_frame,
-                runtime.candidate_admission_open,
+                runtime.handoff_policy.candidate_admission_open,
                 runtime.route_state.routes.clone()
             ),
             before
@@ -1124,13 +1124,13 @@ fn capture_bounds_and_handoff_generation_exhaustion_refuse_before_runtime_mutati
         previous.render(&mut [[0.0; 2]; 4]).unwrap();
         let mut candidate = SessionPlayback::new(Arc::clone(&revision)).unwrap();
         if donor_exhausted {
-            previous.capture_epoch = u64::MAX;
+            previous.capture_gain.capture_epoch = u64::MAX;
         } else {
-            candidate.capture_epoch = u64::MAX;
+            candidate.capture_gain.capture_epoch = u64::MAX;
         }
         let before = (
-            previous.capture_epoch,
-            candidate.capture_epoch,
+            previous.capture_gain.capture_epoch,
+            candidate.capture_gain.capture_epoch,
             previous.performance_frame(),
             candidate.performance_frame(),
             previous.route_state.routes.clone(),
@@ -1142,8 +1142,8 @@ fn capture_bounds_and_handoff_generation_exhaustion_refuse_before_runtime_mutati
         );
         assert_eq!(
             (
-                previous.capture_epoch,
-                candidate.capture_epoch,
+                previous.capture_gain.capture_epoch,
+                candidate.capture_gain.capture_epoch,
                 previous.performance_frame(),
                 candidate.performance_frame(),
                 previous.route_state.routes.clone(),
@@ -1365,14 +1365,14 @@ fn owned_stopped_monitor_drains_private_history_and_closes_transactions() {
             Arc::new(crate::computer_keyboard::ComputerKeyboardInput::default()),
         )
         .unwrap();
-        tested.computer_keyboard = Some(Box::new(keyboard));
-        let linear_export = tested.linear_arrangement_export;
-        tested.linear_arrangement_export = false;
+        tested.live_input.computer_keyboard = Some(Box::new(keyboard));
+        let linear_export = tested.handoff_policy.linear_arrangement_export;
+        tested.handoff_policy.linear_arrangement_export = false;
         assert_eq!(
             tested.visit_current_stream_quantum_at(0, 128, Some(true), false, &mut |_| Ok(())),
             Err(crate::playback::StreamQuantumProjectionError::Unsupported)
         );
-        tested.linear_arrangement_export = linear_export;
+        tested.handoff_policy.linear_arrangement_export = linear_export;
         let before = (
             tested.clocks.arrangement_frame,
             tested.clocks.performance_frame,

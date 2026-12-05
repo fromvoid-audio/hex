@@ -2475,14 +2475,14 @@ fn native_insert_case(location: NativeInsertLocation, middle: bool) {
         }
 
         let mut refused = SessionPlayback::new(Arc::clone(&higher_latency)).unwrap();
-        refused.require_continuous_insert = true;
+        refused.handoff_policy.require_continuous_insert = true;
         assert!(matches!(
             refused.try_inherit_state_live_from(&mut old),
             Err(SessionPlaybackError::DeviceInsertNeedsConfirmation)
         ));
 
         let mut candidate = SessionPlayback::new(Arc::clone(&inserted)).unwrap();
-        candidate.require_continuous_insert = true;
+        candidate.handoff_policy.require_continuous_insert = true;
         let result = candidate
             .try_inherit_state_live_from(&mut old)
             .unwrap_or_else(|error| panic!("{location:?} middle={middle} {error:?}"));
@@ -3292,7 +3292,7 @@ fn native_return_removal_without_a_stage_fade_requires_confirmation() {
         )))
         .unwrap();
     let mut candidate = SessionPlayback::new(prepare(editor.project())).unwrap();
-    candidate.require_continuous_insert = true;
+    candidate.handoff_policy.require_continuous_insert = true;
     assert!(matches!(
         candidate.try_inherit_state_live_from(&mut old),
         Err(SessionPlaybackError::DeviceInsertNeedsConfirmation)
@@ -3416,7 +3416,7 @@ fn native_removal_fades_its_stage_and_keeps_the_running_downstream_delay() {
             )))
             .unwrap();
         let mut candidate = SessionPlayback::new(prepare(editor.project())).unwrap();
-        candidate.require_continuous_insert = true;
+        candidate.handoff_policy.require_continuous_insert = true;
         assert_eq!(
             candidate.advance_native_removal_from(&mut old),
             Ok(NativeRemovalProgress::Fading),
@@ -3528,7 +3528,7 @@ fn fading_an_effect_out_of_a_muted_return_preserves_its_surviving_reverb() {
         .execute(Command::from(hex_project::DeviceCommand::RemoveDevice(eq)))
         .unwrap();
     let mut candidate = prepare(editor.project());
-    candidate.require_continuous_insert = true;
+    candidate.handoff_policy.require_continuous_insert = true;
     assert_eq!(
         candidate.advance_native_removal_from(&mut old),
         Ok(NativeRemovalProgress::Fading)
@@ -3604,7 +3604,7 @@ fn cancelling_a_native_removal_restores_the_wet_predecessor() {
         )))
         .unwrap();
     let mut ineligible = SessionPlayback::new(prepare(compound.project())).unwrap();
-    ineligible.require_continuous_insert = true;
+    ineligible.handoff_policy.require_continuous_insert = true;
     assert_eq!(
         ineligible.advance_native_removal_from(&mut old),
         Ok(NativeRemovalProgress::NotApplicable)
@@ -3620,7 +3620,7 @@ fn cancelling_a_native_removal_restores_the_wet_predecessor() {
         )))
         .unwrap();
     let mut candidate = SessionPlayback::new(prepare(editor.project())).unwrap();
-    candidate.require_continuous_insert = true;
+    candidate.handoff_policy.require_continuous_insert = true;
     assert_eq!(
         candidate.advance_native_removal_from(&mut old),
         Ok(NativeRemovalProgress::Fading)
@@ -3693,7 +3693,7 @@ fn confirmed_latency_insert_succeeds_while_detached_return_tail_is_active() {
         .unwrap();
     let after = prepare(editor.project());
     let mut unapproved = SessionPlayback::new(Arc::clone(&after)).unwrap();
-    unapproved.require_continuous_insert = true;
+    unapproved.handoff_policy.require_continuous_insert = true;
     assert!(matches!(
         unapproved.try_inherit_state_live_from(&mut with_tail),
         Err(SessionPlaybackError::DeviceInsertNeedsConfirmation)
@@ -3767,7 +3767,7 @@ fn memoryless_utility_insert_before_existing_device_succeeds_seamlessly_on_track
         editor.execute(insert_cmd).unwrap();
         let after = prepare(editor.project());
         let mut candidate = SessionPlayback::new(after).unwrap();
-        candidate.require_continuous_insert = true;
+        candidate.handoff_policy.require_continuous_insert = true;
         let report = candidate
             .try_inherit_state_live_from(&mut playing)
             .unwrap_or_else(|error| {

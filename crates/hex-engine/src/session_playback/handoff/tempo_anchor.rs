@@ -233,11 +233,13 @@ impl SessionPlayback {
             previous,
             None,
             None,
-            true,
-            false,
-            None,
-            Some(anchor),
-            false,
+            super::preflight::AnchorHandoffOptions {
+                live: true,
+                fenced_restart: false,
+                continuation: None,
+                anchor: Some(anchor),
+                confirmed_insert: false,
+            },
         )
     }
     /// Project the first Arrangement page window, without assuming
@@ -256,8 +258,8 @@ impl SessionPlayback {
         if !anchor.matches_tempo_source(&previous.revision, &self.revision, claimed)
             || !previous.clocks.playing
             || previous.clocks.performance_frame >= anchor.performance_frame
-            || previous.transient_loop.is_some()
-            || self.transient_loop.is_some()
+            || previous.handoff_policy.transient_loop.is_some()
+            || self.handoff_policy.transient_loop.is_some()
             || self.revision.scalar_automation.is_some()
             || previous.revision.scalar_automation.is_some()
             || !ordinary && !previous.supports_closed_stream_demand()
@@ -299,8 +301,8 @@ impl SessionPlayback {
             || !previous.clocks.playing
             || previous.clocks.arrangement_frame != anchor.arrangement_frame
             || previous.clocks.performance_frame != anchor.performance_frame
-            || previous.transient_loop.is_some()
-            || self.transient_loop.is_some()
+            || previous.handoff_policy.transient_loop.is_some()
+            || self.handoff_policy.transient_loop.is_some()
             || match anchor.loop_state {
                 Some(state) => previous.arrangement_loop_state() != state,
                 None => {
@@ -312,10 +314,10 @@ impl SessionPlayback {
             || (previous.compensation.is_none() && self.compensation.is_none())
             || self.midi_capture_active()
             || previous.midi_capture_active()
-            || self.linear_arrangement_export
-            || previous.linear_arrangement_export
-            || self.current_sampler_console
-            || previous.current_sampler_console
+            || self.handoff_policy.linear_arrangement_export
+            || previous.handoff_policy.linear_arrangement_export
+            || self.handoff_policy.current_sampler_console
+            || previous.handoff_policy.current_sampler_console
         {
             return Err(SessionPlaybackError::InvalidCommand);
         }
@@ -335,8 +337,8 @@ impl SessionPlayback {
         if !previous.clocks.playing
             || previous.compensation.is_none()
             || self.compensation.is_none()
-            || previous.transient_loop.is_some()
-            || self.transient_loop.is_some()
+            || previous.handoff_policy.transient_loop.is_some()
+            || self.handoff_policy.transient_loop.is_some()
             || self
                 .route_state
                 .routes

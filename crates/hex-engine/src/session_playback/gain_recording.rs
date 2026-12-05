@@ -425,7 +425,7 @@ pub(super) fn detached_mix(
     frame: u64,
 ) -> crate::PreparedTrackMix {
     if playback.revision.gain_recording_track() == track.canonical_track_id()
-        && let Some(gain) = playback.live_gain.audible()
+        && let Some(gain) = playback.capture_gain.live_gain.audible()
     {
         return track.recording_mix(gain);
     }
@@ -433,9 +433,9 @@ pub(super) fn detached_mix(
         track,
         frame,
         playback.revision.gain_recording_track(),
-        playback.gain_recording_override,
+        playback.capture_gain.gain_recording_override,
     );
-    let recording = playback.gain_recording_override.is_some()
+    let recording = playback.capture_gain.gain_recording_override.is_some()
         && playback.revision.gain_recording_track() == track.canonical_track_id();
     if !track.has_gain_automation()
         && !recording
@@ -463,20 +463,20 @@ impl SessionPlayback {
                 "gain recording override must be finite and within 0..2",
             ));
         }
-        if self.gain_recording_override == Some(gain) {
+        if self.capture_gain.gain_recording_override == Some(gain) {
             return Ok(());
         }
-        self.gain_recording_override = Some(gain);
+        self.capture_gain.gain_recording_override = Some(gain);
         Ok(())
     }
     pub(crate) fn clear_gain_recording_override(&mut self) {
-        self.gain_recording_override = None;
-        self.live_gain = LiveGain::default();
+        self.capture_gain.gain_recording_override = None;
+        self.capture_gain.live_gain = LiveGain::default();
         self.scratch.live_gain = LiveGain::default();
         self.clear_mixer_recording_override();
     }
     pub(crate) fn release_gain_recording_override(&mut self) {
-        self.gain_recording_override = None;
+        self.capture_gain.gain_recording_override = None;
         self.release_mixer_recording_override();
     }
     /// Unarmed mixer recording readiness (Gain, Balance, or Return Send) on any
@@ -501,7 +501,7 @@ impl SessionPlayback {
                 .gain_recording_track()
                 .is_some_and(|id| id.value() == track)
         {
-            self.mixer_recording = LiveMixerState::default();
+            self.capture_gain.mixer_recording = LiveMixerState::default();
             self.scratch.mixer_recording = LiveMixerState::default();
             return self.set_gain_recording_override(track, value);
         }
@@ -512,24 +512,26 @@ impl SessionPlayback {
             .iter()
             .find_map(|t| t.canonical_track_id().filter(|id| id.value() == track))
             .ok_or(Invalid("mixer recording track no longer exists"))?;
-        if self.mixer_recording.track != Some(track_id) || self.mixer_recording.control != control {
-            self.mixer_recording = LiveMixerState {
+        if self.capture_gain.mixer_recording.track != Some(track_id)
+            || self.capture_gain.mixer_recording.control != control
+        {
+            self.capture_gain.mixer_recording = LiveMixerState {
                 track: Some(track_id),
                 control,
                 desired: Some(value),
                 ..LiveMixerState::default()
             };
         } else {
-            self.mixer_recording.desired = Some(value);
+            self.capture_gain.mixer_recording.desired = Some(value);
         }
         Ok(())
     }
     pub(crate) fn clear_mixer_recording_override(&mut self) {
-        self.mixer_recording = LiveMixerState::default();
+        self.capture_gain.mixer_recording = LiveMixerState::default();
         self.scratch.mixer_recording = LiveMixerState::default();
     }
     pub(crate) fn release_mixer_recording_override(&mut self) {
-        self.mixer_recording.desired = None;
+        self.capture_gain.mixer_recording.desired = None;
     }
     /// Arrangement content frame, known Main delivery delay, and loop pass for
     /// any canonical track's Gain, Balance, or Return Send — without requiring
@@ -539,7 +541,7 @@ impl SessionPlayback {
         track: u64,
         control: MixerRecordingControl,
     ) -> Option<(u64, u64, u64)> {
-        if self.linear_arrangement_export {
+        if self.handoff_policy.linear_arrangement_export {
             return None;
         }
         let arrangement = self.revision.arrangement();
@@ -588,7 +590,7 @@ impl SessionPlayback {
         }
     }
     pub(crate) fn gain_recording_clock(&self, track: u64) -> Option<(u64, u64, u64)> {
-        if self.linear_arrangement_export
+        if self.handoff_policy.linear_arrangement_export
             || self
                 .revision
                 .gain_recording_track()
@@ -813,7 +815,7 @@ mod tests {
             .unwrap();
         runtime.render(&mut [[0.0; 2]; 8]).unwrap();
         oracle.render(&mut [[0.0; 2]; 8]).unwrap();
-        let committed = runtime.live_gain;
+        let committed = runtime.capture_gain.live_gain;
         let frame = runtime.clocks.arrangement_frame;
         runtime.clocks.arrangement_frame = u64::MAX - 300;
         let mut output = [[9.0; 2]; 512];
@@ -821,7 +823,7 @@ mod tests {
         assert_eq!(output, [[0.0; 2]; 512]);
         assert_eq!(runtime.clocks.performance_frame, 8);
         assert_eq!(runtime.clocks.arrangement_frame, u64::MAX - 300);
-        assert_eq!(runtime.live_gain, committed);
+        assert_eq!(runtime.capture_gain.live_gain, committed);
         runtime.clocks.arrangement_frame = frame;
         let mut actual = [[0.0; 2]; 16];
         let mut expected = actual;
@@ -830,9 +832,9 @@ mod tests {
         assert_eq!(actual, expected);
         // It is an already accepted control command. Native failure cancellation
         // must explicitly terminate the take; a failed render invents no receipt.
-        assert_eq!(runtime.gain_recording_override, Some(0.8));
+        assert_eq!(runtime.capture_gain.gain_recording_override, Some(0.8));
         runtime.apply(SessionPlaybackCommand::Stop).unwrap();
-        assert_eq!(runtime.gain_recording_override, None);
+        assert_eq!(runtime.capture_gain.gain_recording_override, None);
         assert_eq!(runtime.gain_recording_clock(track.value()), Some((0, 0, 0)));
     }
 

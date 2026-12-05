@@ -294,16 +294,20 @@ pub(super) fn render_mutable_instrument_inner<
     if !has_program && !runtime.has_volume_gain() {
         return runtime
             .process_segment_with_resources(
-                track_id,
-                performance_frame,
-                source_start,
+                crate::mutable_instrument::TrackSegmentSpan {
+                    track: track_id,
+                    performance_start: performance_frame,
+                    source_start,
+                },
                 output,
                 onsets,
-                suppressions,
                 events,
-                Some(&clock),
-                resources,
-                parameter_values,
+                crate::mutable_instrument::SegmentHostInputs {
+                    suppressions,
+                    clock: Some(&clock),
+                    resources,
+                    automation: parameter_values,
+                },
             )
             .map_err(crate::mutable_instrument::MutableInstrumentRuntimeError::render_error);
     }
@@ -416,17 +420,21 @@ pub(super) fn render_mutable_instrument_inner<
     };
     runtime
         .process_segment_with_volume(
-            track_id,
-            performance_frame,
-            source_start,
+            crate::mutable_instrument::TrackSegmentSpan {
+                track: track_id,
+                performance_start: performance_frame,
+                source_start,
+            },
             output,
             onsets,
-            suppressions,
             events,
-            Some(&clock),
-            resources,
+            crate::mutable_instrument::SegmentHostInputs {
+                suppressions,
+                clock: Some(&clock),
+                resources,
+                automation: parameter_values,
+            },
             &mut lookup,
-            parameter_values,
         )
         .map_err(crate::mutable_instrument::MutableInstrumentRuntimeError::render_error)
 }

@@ -686,7 +686,7 @@ fn release_bank_refusal_keeps_fresh_candidate_retryable_after_predecessor_drains
         candidate.try_inherit_state_from(&mut previous),
         Err(SessionPlaybackError::ReleaseBankFull)
     );
-    assert!(candidate.candidate_admission_open);
+    assert!(candidate.handoff_policy.candidate_admission_open);
 
     let mut after_refusal = [[0.0; 2]; 256];
     let mut expected = [[0.0; 2]; 256];
@@ -701,7 +701,7 @@ fn release_bank_refusal_keeps_fresh_candidate_retryable_after_predecessor_drains
     previous.render(&mut drain).unwrap();
     assert_eq!(previous.release_voice_count(), 0);
     candidate.try_inherit_state_from(&mut previous).unwrap();
-    assert!(!candidate.candidate_admission_open);
+    assert!(!candidate.handoff_policy.candidate_admission_open);
     assert_eq!(candidate.performance_frame(), previous.performance_frame());
     assert_eq!(candidate.owner(track), Some(SessionPlaybackOwner::Silence));
 }

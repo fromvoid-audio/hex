@@ -636,7 +636,15 @@ impl MediaBank {
         match (effects, transforms) {
             (Some(effects), Some(transforms)) => effects
                 .prepare_semantic_streamed_revision_with_audio_transforms(
-                    project, &sources, &pitched, self.epoch, table, previous, transforms,
+                    project,
+                    hex_engine::PreparedPitchSources {
+                        sources: &sources,
+                        pitched: &pitched,
+                        expected_generation: self.epoch,
+                    },
+                    table,
+                    previous,
+                    transforms,
                 ),
             (Some(effects), None) => effects.prepare_semantic_streamed_revision(
                 project, &sources, &pitched, self.epoch, table, previous,
@@ -746,12 +754,14 @@ impl MediaBank {
                 return effects.prepare_registered_revision_with_external_inputs(
                     project,
                     &self.resident,
-                    table,
-                    previous,
-                    transforms,
-                    resources,
-                    scan_frames,
-                    cancel,
+                    hex_engine::PreparedDeviceResourcesInputs {
+                        sine_table: table,
+                        previous_session: previous,
+                        transforms,
+                        resources,
+                        max_scan_frames: scan_frames,
+                        cancel,
+                    },
                     native_input,
                     external_inputs,
                 );
@@ -804,33 +814,32 @@ impl MediaBank {
             .filter(|map| !map.is_empty())
             .or(derived_without_catalog.as_ref())
         {
+            let pitch_sources = hex_engine::PreparedPitchSources {
+                sources: &sources,
+                pitched,
+                expected_generation: generation,
+            };
+            let inputs = hex_engine::PreparedDeviceResourcesInputs {
+                sine_table: table,
+                previous_session: previous,
+                transforms,
+                resources,
+                max_scan_frames: scan_frames,
+                cancel,
+            };
             if let Some(effects) = effects {
                 return effects.prepare_registered_pitch_source_revision_with_external_inputs(
                     project,
-                    &sources,
-                    pitched,
-                    generation,
-                    table,
-                    previous,
-                    transforms,
-                    resources,
-                    scan_frames,
-                    cancel,
+                    pitch_sources,
+                    inputs,
                     native_input,
                     external_inputs,
                 );
             }
             return PreparedRevision::prepare_with_prepared_pitch_sources_and_device_resources(
                 project,
-                &sources,
-                pitched,
-                generation,
-                table,
-                previous,
-                transforms,
-                resources,
-                scan_frames,
-                cancel,
+                pitch_sources,
+                inputs,
             );
         }
         if let Some(effects) = effects {
@@ -838,12 +847,14 @@ impl MediaBank {
                 project,
                 &sources,
                 generation,
-                table,
-                previous,
-                transforms,
-                resources,
-                scan_frames,
-                cancel,
+                hex_engine::PreparedDeviceResourcesInputs {
+                    sine_table: table,
+                    previous_session: previous,
+                    transforms,
+                    resources,
+                    max_scan_frames: scan_frames,
+                    cancel,
+                },
                 native_input,
                 external_inputs,
             );

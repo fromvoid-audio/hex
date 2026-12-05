@@ -260,8 +260,14 @@ impl ClaimedAudioCandidateRuntime {
             output.fill([0.0; 2]);
             return Err(crate::Invalid("candidate runtime is not current"));
         };
-        runtime
-            .render_with_live_track_audio(output, track, input, pages, observer, project, foreign)
+        runtime.render_with_live_track_audio(
+            output,
+            crate::audio_candidate::current_sampler::LiveTrackAudioInput { track, input },
+            pages,
+            observer,
+            project,
+            foreign,
+        )
     }
     /// Stage native effects through the original closed runtime and sampler
     /// sources. Success is not output acceptance; the audio owner alone accepts

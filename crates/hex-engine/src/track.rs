@@ -5,8 +5,11 @@ mod mix;
 mod render_audio;
 mod render_instrument;
 
+pub(crate) use config::TrackBuildConfig;
 pub use mix::PreparedTrackMix;
 pub(crate) use mix::TrackSoloSelection;
+pub(crate) use render_audio::AudioRangeMix;
+pub(crate) use render_instrument::TrackInstrumentContext;
 
 use crate::{
     Clip, Invalid, clip_index, gain_envelope, midi_activity, midi_clip_volume, midi_compile,

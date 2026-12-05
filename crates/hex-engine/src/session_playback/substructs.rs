@@ -6,14 +6,17 @@
 //! `SessionPlayback` with four named domain owners.
 
 use super::{
-    CurrentPendingCut, MidiOccurrenceSuppression, MutableInstrumentTail, PendingSceneFollow,
-    PendingSharedChase, PendingSharedLive, PreparedPeriodicSessionTempo, ReleaseEntry,
-    SESSION_TAIL_GROUP_CAPACITY, SessionClockAnchor, TrackRoute, device_removal, gain_recording,
-    route_transitions, track_fader,
+    CurrentPendingCut, MidiOccurrenceSuppression, MutableInstrumentTail, MutableOnsetBuffer,
+    PausedTrackMonitor, PendingSceneFollow, PendingSharedChase, PendingSharedLive,
+    PreparedPeriodicSessionTempo, ReleaseEntry, SESSION_TAIL_GROUP_CAPACITY, SessionClockAnchor,
+    StoppedInputHistory, TrackRoute, analytic_import, browser_audition, device_removal,
+    gain_recording, handoff, meter_capture, multi_output, native_parameter_input, processor_midi,
+    render_work, route_transitions, track_fader,
 };
 use crate::Frame;
 use hex_project::{BeatTime, MAX_TRACKS, TrackId};
 use std::num::NonZeroU64;
+use std::sync::Arc;
 
 /// Retired track/instrument tail chains and per-slot routing metadata drained
 /// across live handoffs and device removals.
@@ -96,4 +99,99 @@ pub(super) struct RouteState {
     pub(super) release_order: u64,
     pub(super) suppressions: Vec<MidiOccurrenceSuppression>,
     pub(super) generation: u64,
+}
+
+/// Live expression, computer-keyboard runtime, paused source monitor, and
+/// constructor-owned current-sampler keyboard bank.
+pub(crate) struct LiveInputState {
+    pub(crate) live_expression: Option<Arc<crate::live_expression::LiveExpressionInput>>,
+    pub(crate) computer_keyboard: Option<Box<crate::computer_keyboard::ComputerKeyboardRuntime>>,
+    pub(crate) paused_source_monitor: Option<Box<PausedTrackMonitor>>,
+    pub(crate) defer_paused_source_monitor: bool,
+    pub(crate) current_sampler_keyboard_epoch: u64,
+    pub(crate) current_sampler_keyboard_revoked: u64,
+    // Nontransferable constructor-owned pairs; no UI input/source owners.
+    pub(crate) current_sampler_keyboards:
+        Vec<Box<crate::computer_keyboard::ComputerKeyboardRuntime>>,
+}
+
+/// Output capture identity/epoch and live gain/mixer recording state.
+pub(super) struct CaptureGainState {
+    pub(super) capture_runtime: u64,
+    pub(super) capture_epoch: u64,
+    pub(super) gain_recording_override: Option<f32>,
+    pub(super) live_gain: gain_recording::LiveGain,
+    pub(super) mixer_recording: gain_recording::LiveMixerState,
+}
+
+/// Live native parameter gesture state and inline transient staging.
+pub(super) struct NativeInputState {
+    // Optional control allocation; the callback mutates Copy contents only.
+    pub(super) native_parameter_state: Option<Box<native_parameter_input::State>>,
+    pub(super) live_native_input: native_parameter_input::InlineTransient,
+}
+
+/// Device metering enablement, per-block render-work sampler, and meter cells.
+pub(super) struct TelemetryState {
+    pub(super) device_metering: bool,
+    pub(super) render_work: render_work::Sampler,
+    pub(super) meter_cells: Vec<meter_capture::Cell>,
+}
+
+/// Analytic continuation slots, shared context leases, mutable onset/event
+/// staging, and harmonic/analytic import planning.
+pub(super) struct AnalyticContinuationState {
+    pub(super) mutable_onsets: MutableOnsetBuffer,
+    pub(super) mutable_events: Vec<hex_lattice::NativeInstrumentEvent>,
+    pub(super) retained_contexts: Vec<Option<Arc<crate::shared_analytic::SharedContextOwner>>>,
+    pub(super) context_lease_plan: Vec<crate::shared_analytic::ContextLeasePlan>,
+    // Fixed MAX_TRACKS slots, allocated on control and indexed by immutable
+    // revision context. Actual capacities are charged in preroll accounting.
+    pub(super) analytic_continuations: Vec<Option<hex_lattice::analytic::AnalyticContinuation>>,
+    pub(super) analytic_import: analytic_import::ImportPlan,
+}
+
+/// Live handoff policy flags, scratch buffer, transient section audition loop,
+/// stopped-input monitor history, and hosted-move/continuation metadata.
+pub(crate) struct HandoffPolicyState {
+    // Preallocated on control to keep live callback handoff planning/commit off
+    // CoreAudio's 512 KB IOThread stack without allocating during publication.
+    pub(super) handoff_scratch: Option<Box<handoff::HandoffScratch>>,
+    /// Graph-local section audition; expires when the source graph is replaced.
+    pub(crate) transient_loop: Option<hex_project::LoopRegion>,
+    // Pause/live activation admits source/FX draining. That intent survives
+    // handoffs, input removal and later Pause even after receiver removal;
+    // Stop/seek/preroll reset it. A stopped seek keeps authored history frozen
+    // until Play or live activation. False therefore permits Main-tail-only
+    // draining without ticking a fresh replacement processor's input clock.
+    pub(super) monitor_source_releases: bool,
+    // Present only for the independently prepared PCM monitor. A validated
+    // rendered block keeps its private processor and delay history live.
+    pub(super) stopped_input: Option<StoppedInputHistory>,
+    pub(super) linear_arrangement_export: bool,
+    pub(super) current_sampler_console: bool,
+    pub(super) candidate_admission_open: bool,
+    pub(crate) require_continuous_insert: bool,
+    pub(crate) hosted_move: Option<crate::playback::HostedMoveRequest>,
+    pub(crate) foreign_continuation: Option<Box<crate::playback::StoredForeignContinuation>>,
+    // Control-side request that the live handoff restart at the cursor rather
+    // than carry voices or detached tails the candidate already represents.
+    pub(super) live_restart: bool,
+}
+
+/// Active native device removal, main-pass delay alignment, and return fades.
+pub(super) struct DeviceTransitionState {
+    pub(super) native_removal: Option<device_removal::PendingNativeRemoval>,
+    pub(super) main_pass_delay: Option<hex_lattice::MainPassDelay>,
+    pub(super) return_fade: Option<device_removal::ReturnFade>,
+}
+
+/// Auxiliary callback routers, browser audition, and stream miss-fade state.
+pub(super) struct AuxRoutingState {
+    pub(super) processor_midi_router: Option<Box<processor_midi::ProcessorMidiState>>,
+    pub(super) multi_output_router: Option<Box<multi_output::MultiOutputState>>,
+    pub(super) browser_audition: browser_audition::BrowserAudition,
+    /// Per-voice streamed page-miss fades, lent to the page view for each
+    /// render; see `crate::stream_miss_fade` for ownership and resets.
+    pub(super) stream_miss_fades: crate::StreamMissFades,
 }

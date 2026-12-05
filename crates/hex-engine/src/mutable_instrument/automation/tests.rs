@@ -194,12 +194,12 @@ fn real_fm4_streams_follow_volume_subdivisions_partitions_and_base_restoration()
                     offset as u64,
                     &mut actual[offset..offset + count],
                     &mut onsets,
-                    &[],
                     &mut events,
-                    None,
-                    &hex_lattice::EMPTY_DEVICE_RESOURCES,
+                    SegmentHostInputs {
+                        automation: Some(&values),
+                        ..Default::default()
+                    },
                     &mut volume,
-                    Some(&values),
                 )
                 .unwrap();
             runtime.commit_block();
@@ -214,12 +214,12 @@ fn real_fm4_streams_follow_volume_subdivisions_partitions_and_base_restoration()
                 512,
                 &mut restored,
                 &mut onsets,
-                &[],
                 &mut events,
+                SegmentHostInputs {
+                    automation: Some(&Base),
+                    ..Default::default()
+                },
                 None,
-                &hex_lattice::EMPTY_DEVICE_RESOURCES,
-                None,
-                Some(&Base),
             )
             .unwrap();
         runtime.commit_block();
@@ -240,12 +240,12 @@ fn refused_values_roll_back_prior_segments_and_oversized_segments_refuse_before_
             0,
             &mut prefix,
             &mut onsets,
-            &[],
             &mut events,
+            SegmentHostInputs {
+                automation: Some(&Values),
+                ..Default::default()
+            },
             None,
-            &hex_lattice::EMPTY_DEVICE_RESOURCES,
-            None,
-            Some(&Values),
         )
         .unwrap();
     let mut untouched = [[0.25; 2]; 16];
@@ -255,12 +255,12 @@ fn refused_values_roll_back_prior_segments_and_oversized_segments_refuse_before_
                 128,
                 &mut untouched,
                 &mut onsets,
-                &[],
                 &mut events,
+                SegmentHostInputs {
+                    automation: Some(&InvalidValues),
+                    ..Default::default()
+                },
                 None,
-                &hex_lattice::EMPTY_DEVICE_RESOURCES,
-                None,
-                Some(&InvalidValues),
             )
             .is_err()
     );
@@ -274,12 +274,12 @@ fn refused_values_roll_back_prior_segments_and_oversized_segments_refuse_before_
             0,
             &mut replay,
             &mut onsets,
-            &[],
             &mut events,
+            SegmentHostInputs {
+                automation: Some(&Values),
+                ..Default::default()
+            },
             None,
-            &hex_lattice::EMPTY_DEVICE_RESOURCES,
-            None,
-            Some(&Values),
         )
         .unwrap();
     assert_eq!(replay, prefix);
@@ -293,12 +293,12 @@ fn refused_values_roll_back_prior_segments_and_oversized_segments_refuse_before_
                 0,
                 &mut oversized,
                 &mut onsets,
-                &[],
                 &mut events,
+                SegmentHostInputs {
+                    automation: Some(&Values),
+                    ..Default::default()
+                },
                 None,
-                &hex_lattice::EMPTY_DEVICE_RESOURCES,
-                None,
-                Some(&Values),
             )
             .is_err()
     );

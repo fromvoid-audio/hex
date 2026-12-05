@@ -113,15 +113,11 @@ fn reversed_stream_matches_resident_pcm_and_page_demands_across_boundaries() {
     track
         .render_additive_captured(
             0,
-            0,
             &mut output,
-            &[],
-            Some(&mut pages),
             &mut captured,
-            &[],
+            Some(&mut pages),
             None,
-            None,
-            None,
+            crate::track::TrackInstrumentContext::default(),
         )
         .unwrap();
     assert_eq!(output, expected[..64]);

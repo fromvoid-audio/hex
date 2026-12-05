@@ -3,6 +3,28 @@
 //! arms, source-bank compilation, and mutable track revision capture.
 use super::*;
 
+pub(crate) struct RegistrySamplerPrepareInputs<'a, 'e, 'i> {
+    pub(crate) sine_table: Arc<SineTable>,
+    pub(crate) previous_session: Option<&'a PreparedSessionInventory>,
+    pub(crate) effects: &'a hex_lattice::NativeDeviceRegistry<'e>,
+    pub(crate) instruments: &'a hex_lattice::NativeInstrumentRegistry<'i>,
+    pub(crate) transforms: &'a crate::audio_transform::AudioTransformPreparation,
+    pub(crate) samplers:
+        Option<&'a dyn crate::native_device_resources::InstrumentResourcePreparation>,
+}
+
+pub(super) struct SourceBankPrepareInputs<'a, 'e, 'i> {
+    pub(super) sine_table: Arc<SineTable>,
+    pub(super) previous_session: Option<&'a PreparedSessionInventory>,
+    pub(super) effects: &'a hex_lattice::NativeDeviceRegistry<'e>,
+    pub(super) instruments: &'a hex_lattice::NativeInstrumentRegistry<'i>,
+    pub(super) transforms: &'a crate::audio_transform::AudioTransformPreparation,
+    pub(super) samplers:
+        Option<&'a dyn crate::native_device_resources::InstrumentResourcePreparation>,
+    pub(super) native_input: Option<crate::device_automation::NativeParameterInputTarget>,
+    pub(super) external_inputs: &'a [crate::device_automation::NativeParameterInputTarget],
+}
+
 /// Prepare the authored and resource-backed graphs independently, then let
 /// the admitted instrument program take sole ownership of its output trim.
 fn assign_prepared_instrument_output_trims(
@@ -158,14 +180,16 @@ impl PreparedRevision {
         let mut prepared = Self::prepare_with_source_bank(
             project,
             sources,
-            sine_table,
-            previous_session,
-            &effects,
-            &instruments,
-            &crate::audio_transform::AudioTransformPreparation::default(),
-            None,
-            live,
-            &targets,
+            SourceBankPrepareInputs {
+                sine_table,
+                previous_session,
+                effects: &effects,
+                instruments: &instruments,
+                transforms: &crate::audio_transform::AudioTransformPreparation::default(),
+                samplers: None,
+                native_input: live,
+                external_inputs: &targets,
+            },
         )?;
         let graph = prepared
             .arrangement
@@ -399,14 +423,16 @@ impl PreparedRevision {
         Self::prepare_with_source_bank(
             project,
             crate::compile::SourceBank::Resident(media),
-            sine_table,
-            previous_session,
-            &effects,
-            &instruments,
-            transforms,
-            None,
-            Some(input),
-            &[],
+            SourceBankPrepareInputs {
+                sine_table,
+                previous_session,
+                effects: &effects,
+                instruments: &instruments,
+                transforms,
+                samplers: None,
+                native_input: Some(input),
+                external_inputs: &[],
+            },
         )
     }
     /// Exact source locator armed during preparation, never a live application ACK.
@@ -502,14 +528,16 @@ impl PreparedRevision {
         Self::prepare_with_source_bank(
             project,
             crate::compile::SourceBank::Resident(media),
-            sine_table,
-            previous_session,
-            &effects,
-            &instruments,
-            transforms,
-            None,
-            None,
-            &external,
+            SourceBankPrepareInputs {
+                sine_table,
+                previous_session,
+                effects: &effects,
+                instruments: &instruments,
+                transforms,
+                samplers: None,
+                native_input: None,
+                external_inputs: &external,
+            },
         )
     }
 
@@ -614,53 +642,61 @@ impl PreparedRevision {
         Self::prepare_with_registries_and_sampler_sources(
             project,
             media,
-            sine_table,
-            previous_session,
-            effects,
-            instruments,
-            transforms,
-            None,
+            RegistrySamplerPrepareInputs {
+                sine_table,
+                previous_session,
+                effects,
+                instruments,
+                transforms,
+                samplers: None,
+            },
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn prepare_with_registries_and_sampler_sources(
         project: &Project,
         media: &BTreeMap<AssetId, crate::Audio>,
-        sine_table: Arc<SineTable>,
-        previous_session: Option<&PreparedSessionInventory>,
-        effects: &hex_lattice::NativeDeviceRegistry<'_>,
-        instruments: &hex_lattice::NativeInstrumentRegistry<'_>,
-        transforms: &crate::audio_transform::AudioTransformPreparation,
-        samplers: Option<&dyn crate::native_device_resources::InstrumentResourcePreparation>,
+        inputs: RegistrySamplerPrepareInputs<'_, '_, '_>,
     ) -> Result<Self, Invalid> {
-        Self::prepare_with_source_bank(
-            project,
-            crate::compile::SourceBank::Resident(media),
+        let RegistrySamplerPrepareInputs {
             sine_table,
             previous_session,
             effects,
             instruments,
             transforms,
             samplers,
-            None,
-            &[],
+        } = inputs;
+        Self::prepare_with_source_bank(
+            project,
+            crate::compile::SourceBank::Resident(media),
+            SourceBankPrepareInputs {
+                sine_table,
+                previous_session,
+                effects,
+                instruments,
+                transforms,
+                samplers,
+                native_input: None,
+                external_inputs: &[],
+            },
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn prepare_with_source_bank<'a>(
         project: &'a Project,
         sources: crate::compile::SourceBank<'a>,
-        sine_table: Arc<SineTable>,
-        previous_session: Option<&PreparedSessionInventory>,
-        effects: &hex_lattice::NativeDeviceRegistry<'_>,
-        instruments: &hex_lattice::NativeInstrumentRegistry<'_>,
-        transforms: &crate::audio_transform::AudioTransformPreparation,
-        samplers: Option<&dyn crate::native_device_resources::InstrumentResourcePreparation>,
-        native_input: Option<crate::device_automation::NativeParameterInputTarget>,
-        external_inputs: &[crate::device_automation::NativeParameterInputTarget],
+        inputs: SourceBankPrepareInputs<'_, '_, '_>,
     ) -> Result<Self, Invalid> {
+        let SourceBankPrepareInputs {
+            sine_table,
+            previous_session,
+            effects,
+            instruments,
+            transforms,
+            samplers,
+            native_input,
+            external_inputs,
+        } = inputs;
         transforms.compile_transaction(|| {
             crate::gain_envelope::validate_project(project)?;
             crate::return_feed_plan::ReturnFeedPlan::validate_admission(project)?;
@@ -698,14 +734,16 @@ impl PreparedRevision {
             let session = PreparedSessionInventory::prepare_with_source_bank_and_instruments(
                 project,
                 sources,
-                sine_table,
-                previous_session,
-                instruments,
-                shared_contexts,
-                source_instruments,
-                samplers,
-                native_input,
-                external_inputs,
+                crate::session_inventory::SessionSourceBankOptions {
+                    sine_table,
+                    previous: previous_session,
+                    instruments,
+                    shared_contexts,
+                    source_instruments,
+                    samplers,
+                    native_input,
+                    external_inputs,
+                },
             )?;
             assign_prepared_instrument_output_trims(&mut arrangement, &session);
             session.validate_shared_source_capacity(project, &arrangement)?;
@@ -838,9 +876,11 @@ impl PreparedRevision {
             .map_err(|_| Invalid("invalid built-in native device registry"))?;
         Self::prepare_with_prepared_pitch_sources_and_effects(
             project,
-            sources,
-            pitched,
-            expected_generation,
+            PreparedPitchSources {
+                sources,
+                pitched,
+                expected_generation,
+            },
             sine_table,
             previous_session,
             None,
@@ -863,9 +903,11 @@ impl PreparedRevision {
             .map_err(|_| Invalid("invalid built-in native device registry"))?;
         Self::prepare_with_prepared_pitch_sources_and_effects(
             project,
-            sources,
-            pitched,
-            expected_generation,
+            PreparedPitchSources {
+                sources,
+                pitched,
+                expected_generation,
+            },
             sine_table,
             previous_session,
             Some(transforms),
@@ -873,17 +915,19 @@ impl PreparedRevision {
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn prepare_with_prepared_pitch_sources_and_effects(
         project: &Project,
-        sources: &BTreeMap<AssetId, PreparedAudioSource>,
-        pitched: &BTreeMap<crate::StreamSourceKey, Arc<crate::StreamedSourceMetadata>>,
-        expected_generation: u64,
+        pitch_sources: PreparedPitchSources<'_>,
         sine_table: Arc<SineTable>,
         previous_session: Option<&PreparedSessionInventory>,
         transforms: Option<&crate::audio_transform::AudioTransformPreparation>,
         effects: &hex_lattice::NativeDeviceRegistry<'_>,
     ) -> Result<Self, Invalid> {
+        let PreparedPitchSources {
+            sources,
+            pitched,
+            expected_generation,
+        } = pitch_sources;
         crate::gain_envelope::validate_project(project)?;
         crate::return_feed_plan::ReturnFeedPlan::validate_admission(project)?;
         let instruments = hex_devices::native_instrument_registry()

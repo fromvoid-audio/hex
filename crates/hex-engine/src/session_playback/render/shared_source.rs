@@ -113,17 +113,26 @@ pub(super) fn shared_source_has_route(
     Ok(false)
 }
 
-#[allow(clippy::too_many_arguments)]
+#[derive(Clone, Copy)]
+pub(super) struct SharedSourceRoutes<'a> {
+    pub(super) routes: &'a [TrackRoute],
+    pub(super) historical_floor: Option<BeatTime>,
+    pub(super) route_floors: &'a [Option<BeatTime>],
+}
+
 pub(super) fn render_source_instrument_chunk<T: crate::prepared_tempo::MidiTempoBreaks>(
     context: RouteSourceContext<'_, T>,
-    routes: &[TrackRoute],
-    historical_floor: Option<BeatTime>,
-    route_floors: &[Option<BeatTime>],
+    shared: SharedSourceRoutes<'_>,
     spans: &mut MidiSpanBuffer,
     performance_frame: u64,
     arrangement_frame: u64,
     output: &mut [Frame],
 ) -> Result<(), SessionPlaybackError> {
+    let SharedSourceRoutes {
+        routes,
+        historical_floor,
+        route_floors,
+    } = shared;
     let routing = context.revision.source_routing();
     if !routing.is_shared(context.index) {
         return render_route_source_chunk::<dyn MediaPages, _>(
@@ -404,12 +413,14 @@ pub(super) fn render_mutable_source_chunk<T: crate::prepared_tempo::MidiTempoBre
                 performance_frame,
                 output,
                 onsets,
-                suppressions,
                 events,
-                Some(&clock),
-                resources,
+                crate::mutable_instrument::SegmentHostInputs {
+                    suppressions,
+                    clock: Some(&clock),
+                    resources,
+                    automation: parameter_values,
+                },
                 None,
-                parameter_values,
             )
             .map_err(crate::mutable_instrument::MutableInstrumentRuntimeError::render_error);
     }
@@ -552,12 +563,14 @@ pub(super) fn render_mutable_source_chunk<T: crate::prepared_tempo::MidiTempoBre
             performance_frame,
             output,
             onsets,
-            suppressions,
             events,
-            Some(&clock),
-            resources,
+            crate::mutable_instrument::SegmentHostInputs {
+                suppressions,
+                clock: Some(&clock),
+                resources,
+                automation: parameter_values,
+            },
             &mut lookup,
-            parameter_values,
         )
         .map_err(crate::mutable_instrument::MutableInstrumentRuntimeError::render_error)
 }
@@ -701,7 +714,7 @@ mod tests {
                         )
                         .unwrap();
                     assert!(keyboard.is_source_input());
-                    playback.computer_keyboard = Some(Box::new(keyboard));
+                    playback.live_input.computer_keyboard = Some(Box::new(keyboard));
                     assert_eq!(playback.mutable_instruments.iter().flatten().count(), 1);
                     playback.apply(SessionPlaybackCommand::Play).unwrap();
                     let mut before = [[0.0; 2]; 8];
@@ -793,7 +806,7 @@ mod tests {
                             62,
                         )
                         .unwrap();
-                    playback.computer_keyboard = Some(Box::new(keyboard));
+                    playback.live_input.computer_keyboard = Some(Box::new(keyboard));
                     let live = input.live_notes().unwrap();
                     let activation = live.current_activation_on_control().unwrap();
                     let on = crate::computer_keyboard::LiveNoteEvent::NoteOn {
@@ -1209,17 +1222,20 @@ mod tests {
                 .unwrap(),
         ];
         let effects = hex_lattice::NativeDeviceRegistry::new(&definitions).unwrap();
+        let transforms = crate::audio_transform::AudioTransformPreparation::default();
         let revision = PreparedRevision::prepare_with_device_resources_and_effect_registry(
             editor.project(),
             &media,
-            Arc::new(crate::SineTable::new()),
-            None,
-            &crate::audio_transform::AudioTransformPreparation::default(),
-            &resources,
-            resources
-                .compiler_scan_work_on_control(editor.project())
-                .unwrap(),
-            &cancel,
+            crate::PreparedDeviceResourcesInputs {
+                sine_table: Arc::new(crate::SineTable::new()),
+                previous_session: None,
+                transforms: &transforms,
+                resources: &resources,
+                max_scan_frames: resources
+                    .compiler_scan_work_on_control(editor.project())
+                    .unwrap(),
+                cancel: &cancel,
+            },
             &effects,
             None,
         )

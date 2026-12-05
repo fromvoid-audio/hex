@@ -1525,12 +1525,14 @@ fn ordinary_mutable_playback(
     let revision = PreparedRevision::prepare_with_registries_and_sampler_sources(
         project,
         &BTreeMap::new(),
-        Arc::new(hex_devices::SineTable::new()),
-        None,
-        &effects,
-        registry,
-        &crate::audio_transform::AudioTransformPreparation::default(),
-        Some(&preparation),
+        crate::prepared_revision::RegistrySamplerPrepareInputs {
+            sine_table: Arc::new(hex_devices::SineTable::new()),
+            previous_session: None,
+            effects: &effects,
+            instruments: registry,
+            transforms: &crate::audio_transform::AudioTransformPreparation::default(),
+            samplers: Some(&preparation),
+        },
     )
     .unwrap();
     assert!(revision.device_handoff_metadata_bytes().unwrap() > 0);

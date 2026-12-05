@@ -29,6 +29,7 @@ pub use timed_transport::{
 mod handoff;
 mod render;
 mod types;
+pub(crate) use render::LiveAudioRenderInputs;
 use render::{ShiftedForeign, remapped_linear_position, with_part_offset, with_shifted_observer};
 pub(crate) use types::StoredForeignContinuation;
 pub use types::{

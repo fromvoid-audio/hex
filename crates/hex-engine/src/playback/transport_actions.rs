@@ -308,7 +308,7 @@ impl Playback {
                 if let Some(runtime) = self.runtime.session_mut() {
                     runtime.cancel_current_sampler_keyboard();
                     runtime.cancel_foreign_keyboard(Some(clock));
-                    if let Some(keyboard) = runtime.computer_keyboard.as_mut() {
+                    if let Some(keyboard) = runtime.live_input.computer_keyboard.as_mut() {
                         keyboard.priority_stop(clock);
                     }
                 }
@@ -467,6 +467,7 @@ impl Playback {
     ) -> Option<crate::midi_capture::MidiCaptureFault> {
         self.runtime
             .session()?
+            .live_input
             .computer_keyboard
             .as_ref()?
             .capture_finish_fault(take_id)

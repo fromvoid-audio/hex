@@ -21,7 +21,7 @@ impl SessionPlayback {
             live_audio,
             pending_monitor_pcm,
         } = inputs;
-        if let Some(state) = self.native_parameter_state.as_deref_mut() {
+        if let Some(state) = self.native_input.native_parameter_state.as_deref_mut() {
             state.application = None;
             state.processing = state.input.filter(|_| self.clocks.playing).map(|input| {
                 crate::native_parameter_input::Processing::new(
@@ -31,8 +31,9 @@ impl SessionPlayback {
                 )
             });
         }
-        self.live_native_input.application = None;
-        self.live_native_input.processing = self
+        self.native_input.live_native_input.application = None;
+        self.native_input.live_native_input.processing = self
+            .native_input
             .live_native_input
             .input
             .filter(|_| self.clocks.playing)
@@ -69,8 +70,8 @@ impl SessionPlayback {
                 && !self.foreign_arrangement.has_started()
                 && !self.foreign_arrangement.has_keyboard()
                 && !self.has_pending_processor_midi_releases()
-                && self.computer_keyboard.is_none()
-                && self.current_sampler_keyboards.is_empty()
+                && self.live_input.computer_keyboard.is_none()
+                && self.live_input.current_sampler_keyboards.is_empty()
                 && !self
                     .return_effect_tails
                     .slots()
@@ -125,10 +126,11 @@ impl SessionPlayback {
         }
         let tail_limit = self.tails.group_limit;
         let selected = self
+            .live_input
             .live_expression
             .as_ref()
             .map(|input| (input.track, input.instrument, input.snapshot()));
-        let source_selected = self.live_expression.as_ref().and_then(|input| {
+        let source_selected = self.live_input.live_expression.as_ref().and_then(|input| {
             input
                 .published_snapshot()
                 .map(|snapshot| (input.track, input.instrument, snapshot))
@@ -178,7 +180,7 @@ impl SessionPlayback {
                 _ => tail.runtime.expression,
             };
         }
-        if let Some(keyboard) = self.computer_keyboard.as_mut() {
+        if let Some(keyboard) = self.live_input.computer_keyboard.as_mut() {
             keyboard.set_expression(selected);
         }
         let mut observer = observer;
@@ -188,17 +190,17 @@ impl SessionPlayback {
             self.fail_midi_capture_render();
             return Err(SessionPlaybackError::DeviceRuntime);
         }
-        if let Some(keyboard) = &mut self.computer_keyboard {
+        if let Some(keyboard) = &mut self.live_input.computer_keyboard {
             keyboard.begin_block();
         }
-        for keyboard in &mut self.current_sampler_keyboards {
+        for keyboard in &mut self.live_input.current_sampler_keyboards {
             keyboard.begin_block();
         }
         self.foreign_arrangement.begin();
-        if let Some(router) = self.processor_midi_router.as_deref_mut() {
+        if let Some(router) = self.aux_routers.processor_midi_router.as_deref_mut() {
             router.begin_block();
         }
-        if let Some(router) = self.multi_output_router.as_deref_mut() {
+        if let Some(router) = self.aux_routers.multi_output_router.as_deref_mut() {
             router.begin_block();
         }
         let main_tails_only = !self.clocks.playing
@@ -207,10 +209,10 @@ impl SessionPlayback {
             && !self.foreign_arrangement.has_keyboard()
             && !self.has_pending_processor_midi_releases()
             && stopped_edit_tails
-            && !self.monitor_source_releases
+            && !self.handoff_policy.monitor_source_releases
             && !self.stopped_input_has_history()
-            && self.computer_keyboard.is_none()
-            && self.current_sampler_keyboards.is_empty()
+            && self.live_input.computer_keyboard.is_none()
+            && self.live_input.current_sampler_keyboards.is_empty()
             && !self
                 .return_effect_tails
                 .slots()
@@ -218,16 +220,16 @@ impl SessionPlayback {
                 .flatten()
                 .any(|tail| tail.output_active && tail.return_id().is_some());
         let ordinary_monitor = !self.clocks.playing && !main_tails_only;
-        let audition_before = self.browser_audition.voices;
+        let audition_before = self.aux_routers.browser_audition.voices;
         let track_count = self.route_state.routes.len();
         self.scratch.track_faders[..track_count]
             .copy_from_slice(&self.route_state.track_faders[..track_count]);
         for fader in &mut self.scratch.track_faders[..track_count] {
             fader.reset_mute_touched();
         }
-        self.scratch.return_fade = self.return_fade;
-        self.scratch.live_gain = self.live_gain;
-        self.scratch.mixer_recording = self.mixer_recording;
+        self.scratch.return_fade = self.device_transitions.return_fade;
+        self.scratch.live_gain = self.capture_gain.live_gain;
+        self.scratch.mixer_recording = self.capture_gain.mixer_recording;
         let result = if self.clocks.playing {
             let mut sinks = RenderSinks {
                 observer: &mut observer,
@@ -253,13 +255,13 @@ impl SessionPlayback {
             )
         };
         if result.is_err() {
-            if let Some(router) = self.processor_midi_router.as_deref_mut() {
+            if let Some(router) = self.aux_routers.processor_midi_router.as_deref_mut() {
                 router.rollback_block();
             }
-            if let Some(router) = self.multi_output_router.as_deref_mut() {
+            if let Some(router) = self.aux_routers.multi_output_router.as_deref_mut() {
                 router.rollback_block();
             }
-            self.browser_audition.voices = audition_before;
+            self.aux_routers.browser_audition.voices = audition_before;
             self.fail_midi_capture_render();
             for chain in self
                 .device_chains
@@ -273,10 +275,10 @@ impl SessionPlayback {
             for chain in self.tails.groups[..tail_limit].iter_mut().flatten() {
                 chain.rollback_block();
             }
-            if let Some(keyboard) = &mut self.computer_keyboard {
+            if let Some(keyboard) = &mut self.live_input.computer_keyboard {
                 keyboard.rollback();
             }
-            for keyboard in &mut self.current_sampler_keyboards {
+            for keyboard in &mut self.live_input.current_sampler_keyboards {
                 keyboard.rollback();
             }
             if let Some(compensation) = self.compensation.as_mut() {
@@ -300,28 +302,28 @@ impl SessionPlayback {
             if let Some(compensation) = self.compensation.as_mut()
                 && compensation.delays.commit_transaction().is_err()
             {
-                if let Some(router) = self.processor_midi_router.as_deref_mut() {
+                if let Some(router) = self.aux_routers.processor_midi_router.as_deref_mut() {
                     router.rollback_block();
                 }
-                if let Some(router) = self.multi_output_router.as_deref_mut() {
+                if let Some(router) = self.aux_routers.multi_output_router.as_deref_mut() {
                     router.rollback_block();
                 }
-                self.browser_audition.voices = audition_before;
+                self.aux_routers.browser_audition.voices = audition_before;
                 self.fail_midi_capture_render();
-                if let Some(keyboard) = &mut self.computer_keyboard {
+                if let Some(keyboard) = &mut self.live_input.computer_keyboard {
                     keyboard.rollback();
                 }
-                for keyboard in &mut self.current_sampler_keyboards {
+                for keyboard in &mut self.live_input.current_sampler_keyboards {
                     keyboard.rollback();
                 }
                 output.fill([0.0; 2]);
                 return Err(SessionPlaybackError::DeviceRuntime);
             }
             self.foreign_arrangement.commit();
-            if let Some(router) = self.processor_midi_router.as_deref_mut() {
+            if let Some(router) = self.aux_routers.processor_midi_router.as_deref_mut() {
                 router.commit_block();
             }
-            if let Some(router) = self.multi_output_router.as_deref_mut() {
+            if let Some(router) = self.aux_routers.multi_output_router.as_deref_mut() {
                 router.commit_block();
             }
             if self.clocks.playing {
@@ -334,9 +336,10 @@ impl SessionPlayback {
             }
             self.route_state.track_faders[..track_count]
                 .copy_from_slice(&self.scratch.track_faders[..track_count]);
-            self.return_fade = self.scratch.return_fade.filter(|fade| fade.fader.active());
-            self.live_gain = self.scratch.live_gain;
-            self.mixer_recording = self.scratch.mixer_recording;
+            self.device_transitions.return_fade =
+                self.scratch.return_fade.filter(|fade| fade.fader.active());
+            self.capture_gain.live_gain = self.scratch.live_gain;
+            self.capture_gain.mixer_recording = self.scratch.mixer_recording;
             if ordinary_monitor {
                 // Main-only draining never staged these source/tail buffers.
                 std::mem::swap(&mut self.route_state.releases, &mut self.scratch.releases);
@@ -345,16 +348,16 @@ impl SessionPlayback {
                         .copy_from_slice(&self.tails.output_scratch[..tail_limit]);
                 }
             }
-            if let Some(keyboard) = &mut self.computer_keyboard {
+            if let Some(keyboard) = &mut self.live_input.computer_keyboard {
                 keyboard.commit();
             }
-            for keyboard in &mut self.current_sampler_keyboards {
+            for keyboard in &mut self.live_input.current_sampler_keyboards {
                 keyboard.commit();
             }
             // The ordinary current context already owns the target endpoint.
             // Retire only after the whole block commits; detached voices retain
             // their own captured transition, and refused blocks keep this state.
-            for transition in &mut self.analytic_continuations {
+            for transition in &mut self.analytic_state.analytic_continuations {
                 if transition.as_ref().is_some_and(|transition| {
                     transition
                         .elapsed_at(self.clocks.performance_frame)
@@ -368,10 +371,11 @@ impl SessionPlayback {
             }
         }
         if result.is_ok() {
-            if let Some(state) = self.native_parameter_state.as_deref_mut() {
+            if let Some(state) = self.native_input.native_parameter_state.as_deref_mut() {
                 state.application = state.processing.as_ref().and_then(|input| input.applied);
             }
-            self.live_native_input.application = self
+            self.native_input.live_native_input.application = self
+                .native_input
                 .live_native_input
                 .processing
                 .as_ref()

@@ -20,6 +20,7 @@ use hex_lattice::{
 use hex_project::{
     AssetId, ClipId, DeviceId, MidiSourceIdentity, Project, SceneId, SessionCellContent, TrackId,
 };
+pub(crate) use prepare::SessionSourceBankOptions;
 use prepare::{arrangement_midi_envelope, clone_string, template_error, work_for};
 use routed_midi::{RoutedMidiPlan, account_template, prepare_clip};
 use std::{collections::BTreeMap, sync::Arc};

@@ -24,13 +24,13 @@ pub(super) struct StreamChunkQuery<'a> {
 }
 
 #[derive(Clone, Copy)]
-struct HandoffPreviewSpec<'a> {
-    maximum_frames: usize,
-    playing: Option<bool>,
-    ordinary: bool,
-    fenced_restart: bool,
-    continuation: Option<&'a hex_lattice::ForeignConfigurationContinuation<'a>>,
-    anchor: Option<&'a handoff::PreparedTempoAnchor>,
+pub(crate) struct HandoffPreviewSpec<'a> {
+    pub(crate) maximum_frames: usize,
+    pub(crate) playing: Option<bool>,
+    pub(crate) ordinary: bool,
+    pub(crate) fenced_restart: bool,
+    pub(crate) continuation: Option<&'a hex_lattice::ForeignConfigurationContinuation<'a>>,
+    pub(crate) anchor: Option<&'a handoff::PreparedTempoAnchor>,
 }
 
 /// The history that will own the planned render frontier. A seek and a fresh
@@ -54,10 +54,10 @@ impl SessionPlayback {
         ordinary: bool,
         visit: &mut impl FnMut(StreamResourceExtent) -> Result<(), Invalid>,
     ) -> Result<StreamChunkWindow, SessionPlaybackError> {
-        if self.linear_arrangement_export
-            || previous.linear_arrangement_export
-            || self.current_sampler_console
-            || previous.current_sampler_console
+        if self.handoff_policy.linear_arrangement_export
+            || previous.handoff_policy.linear_arrangement_export
+            || self.handoff_policy.current_sampler_console
+            || previous.handoff_policy.current_sampler_console
             || self.midi_capture_active()
             || previous.midi_capture_active()
             || (!ordinary
@@ -124,7 +124,7 @@ impl SessionPlayback {
     /// latency carry already rendered PCM, while pages are read at the local
     /// source frontier. Root separately owns and validates the actual endpoint.
     pub(super) fn supports_closed_stream_demand(&self) -> bool {
-        self.computer_keyboard.is_none()
+        self.live_input.computer_keyboard.is_none()
             && self.compensation.as_ref().is_none_or(|runtime| {
                 let graph = &runtime.graph;
                 let independent = graph.independent_main_routes();
@@ -261,38 +261,25 @@ impl SessionPlayback {
     ) -> Result<(StreamChunkWindow, SessionHandoffReport), SessionPlaybackError> {
         self.preview_stream_handoff_with_continuation_and_report(
             previous,
-            maximum_frames,
-            playing,
-            visit,
-            ordinary,
-            fenced_restart,
-            None,
-        )
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn preview_stream_handoff_with_continuation_and_report(
-        &mut self,
-        previous: &mut Self,
-        maximum_frames: usize,
-        playing: Option<bool>,
-        visit: &mut impl FnMut(StreamResourceExtent) -> Result<(), Invalid>,
-        ordinary: bool,
-        fenced_restart: bool,
-        continuation: Option<&hex_lattice::ForeignConfigurationContinuation<'_>>,
-    ) -> Result<(StreamChunkWindow, SessionHandoffReport), SessionPlaybackError> {
-        self.preview_stream_handoff_plan(
-            previous,
             HandoffPreviewSpec {
                 maximum_frames,
                 playing,
                 ordinary,
                 fenced_restart,
-                continuation,
+                continuation: None,
                 anchor: None,
             },
             visit,
         )
+    }
+
+    pub(crate) fn preview_stream_handoff_with_continuation_and_report(
+        &mut self,
+        previous: &mut Self,
+        spec: HandoffPreviewSpec<'_>,
+        visit: &mut impl FnMut(StreamResourceExtent) -> Result<(), Invalid>,
+    ) -> Result<(StreamChunkWindow, SessionHandoffReport), SessionPlaybackError> {
+        self.preview_stream_handoff_plan(previous, spec, visit)
     }
 
     pub(crate) fn preview_tempo_cut(
@@ -333,8 +320,8 @@ impl SessionPlayback {
             continuation,
             anchor,
         } = spec;
-        if self.linear_arrangement_export
-            || previous.linear_arrangement_export
+        if self.handoff_policy.linear_arrangement_export
+            || previous.handoff_policy.linear_arrangement_export
             || (!ordinary
                 && (!self.supports_closed_stream_demand()
                     || !previous.supports_closed_stream_demand()))
@@ -354,11 +341,13 @@ impl SessionPlayback {
                 previous,
                 None,
                 Some(&mut demand),
-                true,
-                fenced_restart,
-                continuation,
-                anchor,
-                false,
+                handoff::preflight::AnchorHandoffOptions {
+                    live: true,
+                    fenced_restart,
+                    continuation,
+                    anchor,
+                    confirmed_insert: false,
+                },
             )
             .map_err(|error| {
                 // Keep a draining endpoint retryable. A frozen predecessor
@@ -390,7 +379,7 @@ impl SessionPlayback {
         visit: &mut impl FnMut(StreamResourceExtent) -> Result<(), Invalid>,
     ) -> Result<StreamChunkWindow, Invalid> {
         self.visit_stream_chunk_in_scope(
-            self.linear_arrangement_export,
+            self.handoff_policy.linear_arrangement_export,
             StreamChunkQuery {
                 routes: &self.route_state.routes,
                 performance_frame: self.clocks.performance_frame,
@@ -768,7 +757,7 @@ impl SessionPlayback {
                 .is_some_and(|runtime| !runtime.committed_is_quiescent())
             || !track.sends().is_empty()
             || track.has_gain_automation()
-            || (self.device_metering && track.instrument_id.is_some());
+            || (self.telemetry.device_metering && track.instrument_id.is_some());
         buffered || track.requires_ordered_processing() || !track.source_mix().muted()
     }
 

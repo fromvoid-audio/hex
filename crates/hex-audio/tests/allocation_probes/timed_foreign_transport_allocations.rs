@@ -290,17 +290,20 @@ fn timed_mixed_stream_and_foreign_replay_does_not_allocate_or_free() {
     let definitions: [&dyn NativeDeviceDefinition; 2] =
         [&definition, &hex_devices::utility::UTILITY_DEFINITION];
     let registry = NativeDeviceRegistry::new(&definitions).unwrap();
+    let transforms = hex_engine::audio_transform::AudioTransformPreparation::default();
     let revision = Arc::new(
         PreparedRevision::prepare_with_prepared_audio_sources_device_resources_and_effect_registry(
             editor.project(),
             &media,
             23,
-            Arc::new(SineTable::new()),
-            None,
-            &hex_engine::audio_transform::AudioTransformPreparation::default(),
-            &resources,
-            100_000,
-            &cancelled,
+            hex_engine::PreparedDeviceResourcesInputs {
+                sine_table: Arc::new(SineTable::new()),
+                previous_session: None,
+                transforms: &transforms,
+                resources: &resources,
+                max_scan_frames: 100_000,
+                cancel: &cancelled,
+            },
             &registry,
             None,
         )

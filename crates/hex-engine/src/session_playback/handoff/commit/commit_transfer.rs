@@ -89,7 +89,7 @@ impl SessionPlayback {
         // All capacity/timing planning is complete. Runtime inheritance below
         // may partially mutate candidate state before returning an error, so it
         // permanently consumes this candidate's single admission opportunity.
-        self.candidate_admission_open = false;
+        self.handoff_policy.candidate_admission_open = false;
 
         for (slot, receiver) in reenabled_release_receivers.iter().copied().enumerate() {
             if let Some(index) = receiver {
@@ -127,11 +127,11 @@ impl SessionPlayback {
                     new_index,
                     &old_clock,
                     &mut self.spans,
-                    &mut self.analytic_import,
+                    &mut self.analytic_state.analytic_import,
                 )? {
                     return Err(SessionPlaybackError::DeviceRuntime);
                 }
-                let plan = &self.analytic_import;
+                let plan = &self.analytic_state.analytic_import;
                 self.mutable_instruments
                     .get_mut(new_index)
                     .and_then(Option::as_mut)
@@ -351,6 +351,7 @@ impl SessionPlayback {
             }
         }
         let faded_instrument_track = self
+            .device_transitions
             .native_removal
             .and_then(|pending| pending.faded_instrument_track(previous));
         for (old_index, _) in previous.route_state.routes.iter().enumerate() {
@@ -699,6 +700,7 @@ impl SessionPlayback {
                 if !track.has_gain_automation() {
                     let gain = track.mix().channel_gain();
                     if self
+                        .device_transitions
                         .native_removal
                         .is_some_and(|pending| pending.faded_track(previous, route.id))
                     {
@@ -720,7 +722,8 @@ impl SessionPlayback {
             }
         }
         std::mem::swap(&mut self.route_state.routes, &mut self.scratch.routes);
-        self.analytic_continuations
+        self.analytic_state
+            .analytic_continuations
             .copy_from_slice(&self.scratch.analytic_continuations);
         std::mem::swap(&mut self.route_state.releases, &mut self.scratch.releases);
         self.route_state.release_order = next_order;
@@ -752,16 +755,17 @@ impl SessionPlayback {
         self.clocks.playing = previous.clocks.playing;
         // Streamed voices continuing the same source position keep their
         // page-miss fade across the replacement (`crate::stream_miss_fade`).
-        self.stream_miss_fades = previous.stream_miss_fades;
+        self.aux_routers.stream_miss_fades = previous.aux_routers.stream_miss_fades;
         // Preparing the first live input can activate a stopped candidate
         // before this donor has ever monitored. Preserve that admission as
         // well as existing release intent when a later edit removes the input.
-        self.monitor_source_releases |= previous.monitor_source_releases;
+        self.handoff_policy.monitor_source_releases |=
+            previous.handoff_policy.monitor_source_releases;
         if previous.stopped_input_has_history() {
-            self.stopped_input = previous.stopped_input;
+            self.handoff_policy.stopped_input = previous.handoff_policy.stopped_input;
         }
-        self.capture_epoch = capture_epoch;
-        previous.capture_epoch = previous_capture_epoch;
+        self.capture_gain.capture_epoch = capture_epoch;
+        previous.capture_gain.capture_epoch = previous_capture_epoch;
         self.clocks.authored_epoch = authored_clock_epoch;
         self.clocks.anchor = candidate_anchor;
         self.clocks.historical_floor = inherited_floor;
@@ -815,13 +819,18 @@ impl SessionPlayback {
             .iter()
             .any(|entry| entry.gate_cutoff_frame().is_some());
         let release_live_input = previous
+            .live_input
             .computer_keyboard
             .as_ref()
             .filter(|keyboard| keyboard.is_source_input())
             .and_then(|old| {
-                let preserved = self.computer_keyboard.as_ref().is_some_and(|new| {
-                    new.requests_preservation_from(old) && new.can_preserve_from(old)
-                });
+                let preserved = self
+                    .live_input
+                    .computer_keyboard
+                    .as_ref()
+                    .is_some_and(|new| {
+                        new.requests_preservation_from(old) && new.can_preserve_from(old)
+                    });
                 (!preserved).then(|| old.source_input_id()).flatten()
             });
         for runtime in self.mutable_instruments.iter_mut().flatten().chain(
@@ -942,29 +951,33 @@ impl SessionPlayback {
         // A cancelled fade may still be ramping back up during an unrelated
         // graph install. Match the stable bus ID and keep the same feed path.
         if self.compensation.is_none() {
-            self.return_fade = previous.return_fade.filter(|fade| {
-                let current = self.revision.arrangement();
-                let old = previous.revision.arrangement();
-                let same_feeds = if old.return_feed_plan.is_empty() {
-                    current.return_feed_plan.is_empty()
-                } else {
-                    current
-                        .return_buses()
-                        .iter()
-                        .map(|bus| bus.id)
-                        .eq(old.return_buses().iter().map(|bus| bus.id))
-                        && current
-                            .return_feed_plan
-                            .edges()
-                            .eq(old.return_feed_plan.edges())
-                };
-                same_feeds && current.return_buses().iter().any(|bus| bus.id == fade.id)
-            });
+            self.device_transitions.return_fade =
+                previous.device_transitions.return_fade.filter(|fade| {
+                    let current = self.revision.arrangement();
+                    let old = previous.revision.arrangement();
+                    let same_feeds = if old.return_feed_plan.is_empty() {
+                        current.return_feed_plan.is_empty()
+                    } else {
+                        current
+                            .return_buses()
+                            .iter()
+                            .map(|bus| bus.id)
+                            .eq(old.return_buses().iter().map(|bus| bus.id))
+                            && current
+                                .return_feed_plan
+                                .edges()
+                                .eq(old.return_feed_plan.edges())
+                    };
+                    same_feeds && current.return_buses().iter().any(|bus| bus.id == fade.id)
+                });
         }
-        adopt_main_pass_delay(&mut self.main_pass_delay, &mut scratch.main_pass_delay);
+        adopt_main_pass_delay(
+            &mut self.device_transitions.main_pass_delay,
+            &mut scratch.main_pass_delay,
+        );
         self.refresh_detached_tail_group_limit();
-        self.native_removal = None;
-        self.hosted_move = None;
+        self.device_transitions.native_removal = None;
+        self.handoff_policy.hosted_move = None;
         Ok(scratch.routes.report)
     }
 }

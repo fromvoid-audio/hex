@@ -58,11 +58,8 @@ fn process_source_input(
             0,
             &mut frames,
             &mut MutableOnsetBuffer::default(),
-            &[],
             &mut Vec::new(),
-            None,
-            &hex_lattice::EMPTY_DEVICE_RESOURCES,
-            None,
+            crate::mutable_instrument::SegmentHostInputs::default(),
             None,
         )
         .unwrap();

@@ -431,7 +431,7 @@ fn isolated_latency_edit_keeps_operator(edit: IsolatedLatencyEdit, approved: boo
             runtime.render(&mut vec![[0.0; 2]; CUT as usize]).unwrap();
         }
         let mut mixed = SessionPlayback::new(Arc::clone(&changed_instrument)).unwrap();
-        mixed.require_continuous_insert = true;
+        mixed.handoff_policy.require_continuous_insert = true;
         assert!(matches!(
             mixed.try_inherit_state_live_from(&mut old),
             Err(SessionPlaybackError::DeviceInsertNeedsConfirmation)
@@ -736,7 +736,7 @@ fn inherit_isolated_latency_edit(
     predecessor: &mut SessionPlayback,
     approved: bool,
 ) {
-    candidate.require_continuous_insert = true;
+    candidate.handoff_policy.require_continuous_insert = true;
     if approved {
         let cut = predecessor.performance_frame();
         assert!(matches!(
@@ -915,7 +915,7 @@ fn silent_latency_addition_case(case: SilentLatencyCase, partition: usize) {
         );
         old.bind_browser_audition_transport(7, 1);
         old.inherit_browser_audition(&reference);
-        assert!(!old.browser_audition.voices.is_empty());
+        assert!(!old.aux_routers.browser_audition.voices.is_empty());
     }
     reference.apply(SessionPlaybackCommand::Play).unwrap();
     for runtime in [&mut old, &mut reference] {
@@ -923,7 +923,7 @@ fn silent_latency_addition_case(case: SilentLatencyCase, partition: usize) {
     }
     if browser_audition {
         assert_eq!(
-            old.browser_audition.voices.is_empty(),
+            old.aux_routers.browser_audition.voices.is_empty(),
             matches!(case, SilentLatencyCase::CompletedBrowserAudition)
         );
     }
@@ -977,7 +977,7 @@ fn silent_latency_addition_case(case: SilentLatencyCase, partition: usize) {
         case,
         SilentLatencyCase::Eligible | SilentLatencyCase::CompletedBrowserAudition
     );
-    candidate.require_continuous_insert = true;
+    candidate.handoff_policy.require_continuous_insert = true;
     if !continuous {
         assert!(matches!(
             candidate.try_inherit_state_live_from(&mut old),
@@ -985,7 +985,7 @@ fn silent_latency_addition_case(case: SilentLatencyCase, partition: usize) {
         ));
         assert_eq!(old.performance_frame(), 6_000);
         assert!(old.playing());
-        candidate.require_continuous_insert = false;
+        candidate.handoff_policy.require_continuous_insert = false;
     }
     candidate.try_inherit_state_live_from(&mut old).unwrap();
     let mut actual = [[0.0; 2]; 512];

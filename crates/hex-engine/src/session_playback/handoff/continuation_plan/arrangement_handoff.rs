@@ -9,19 +9,19 @@ pub(in crate::session_playback::handoff) struct ArrangementInstrumentHandoff<'a>
     pub(in crate::session_playback::handoff) capacity: usize,
     pub(in crate::session_playback::handoff) arrangement_cut: u64,
     pub(in crate::session_playback::handoff) candidate_loop_end: Option<u64>,
+    pub(in crate::session_playback::handoff) arrangement_instrument_changed: &'a [bool; MAX_TRACKS],
+    pub(in crate::session_playback::handoff) track_map: &'a [usize; MAX_TRACKS],
+    pub(in crate::session_playback::handoff) faded_instrument_track: Option<TrackId>,
+    pub(in crate::session_playback::handoff) old_floor:
+        Option<crate::midi_compile::InteractiveOnsetFloor>,
+    pub(in crate::session_playback::handoff) carried_suppression_count: usize,
+    pub(in crate::session_playback::handoff) powered_off_receivers: &'a [bool; MAX_TRACKS],
 }
 
-#[allow(clippy::too_many_arguments)]
 #[inline(never)]
 pub(in crate::session_playback::handoff) fn handoff_arrangement_instrument_changes(
     candidate: ArrangementInstrumentHandoff<'_>,
     previous: &SessionPlayback,
-    arrangement_instrument_changed: &[bool; MAX_TRACKS],
-    track_map: &[usize; MAX_TRACKS],
-    faded_instrument_track: Option<TrackId>,
-    old_floor: Option<crate::midi_compile::InteractiveOnsetFloor>,
-    carried_suppression_count: usize,
-    powered_off_receivers: &[bool; MAX_TRACKS],
     next_order: &mut u64,
 ) -> Result<(), SessionPlaybackError> {
     let ArrangementInstrumentHandoff {
@@ -31,6 +31,12 @@ pub(in crate::session_playback::handoff) fn handoff_arrangement_instrument_chang
         capacity,
         arrangement_cut,
         candidate_loop_end,
+        arrangement_instrument_changed,
+        track_map,
+        faded_instrument_track,
+        old_floor,
+        carried_suppression_count,
+        powered_off_receivers,
     } = candidate;
     for (old_index, _) in previous.route_state.routes.iter().enumerate() {
         let old_route =
@@ -175,7 +181,7 @@ pub(in crate::session_playback::handoff) fn handoff_arrangement_instrument_chang
                                     span.start,
                                     span.gate_end,
                                     span.end,
-                                    sampler.detach(&previous.analytic_continuations),
+                                    sampler.detach(&previous.analytic_state.analytic_continuations),
                                     cut_frame,
                                     previous.clocks.performance_frame,
                                 )
@@ -184,7 +190,7 @@ pub(in crate::session_playback::handoff) fn handoff_arrangement_instrument_chang
                                     span.start,
                                     span.gate_end,
                                     span.end,
-                                    sampler.detach(&previous.analytic_continuations),
+                                    sampler.detach(&previous.analytic_state.analytic_continuations),
                                     cut_frame,
                                     previous.clocks.performance_frame,
                                 )
@@ -261,7 +267,7 @@ pub(in crate::session_playback::handoff) fn handoff_arrangement_instrument_chang
                                     old_track,
                                     previous.clocks.arrangement_frame,
                                     previous.revision.gain_recording_track(),
-                                    previous.live_gain.audible(),
+                                    previous.capture_gain.live_gain.audible(),
                                 ),
                                 clip_gain: match super::super::clip_gain::at_cut(
                                     previous,

@@ -86,15 +86,19 @@ fn pitch_revision_keeps_session_source_raw_and_refuses_mismatched_pages() {
     let prepare = |pitched: &BTreeMap<_, _>| {
         PreparedRevision::prepare_with_prepared_pitch_sources_device_resources_and_effect_registry(
             editor.project(),
-            &sources,
-            pitched,
-            7,
-            Arc::new(SineTable::new()),
-            None,
-            &transforms,
-            &resources,
-            0,
-            &cancel,
+            PreparedPitchSources {
+                sources: &sources,
+                pitched,
+                expected_generation: 7,
+            },
+            PreparedDeviceResourcesInputs {
+                sine_table: Arc::new(SineTable::new()),
+                previous_session: None,
+                transforms: &transforms,
+                resources: &resources,
+                max_scan_frames: 0,
+                cancel: &cancel,
+            },
             &effects,
             None,
         )
@@ -236,14 +240,16 @@ fn fenced_retained_restart_preview_matches_committed_stream_demand() {
             PreparedRevision::prepare_with_source_bank(
                 project,
                 crate::compile::SourceBank::Mixed(&sources, 31),
-                Arc::new(SineTable::new()),
-                None,
-                &effects,
-                &instruments,
-                &crate::audio_transform::AudioTransformPreparation::default(),
-                None,
-                None,
-                &[],
+                prepare::SourceBankPrepareInputs {
+                    sine_table: Arc::new(SineTable::new()),
+                    previous_session: None,
+                    effects: &effects,
+                    instruments: &instruments,
+                    transforms: &crate::audio_transform::AudioTransformPreparation::default(),
+                    samplers: None,
+                    native_input: None,
+                    external_inputs: &[],
+                },
             )
             .unwrap(),
         )
@@ -369,14 +375,16 @@ fn track_limiter_batches_stream_demand_across_loop_without_changing_pcm() {
         PreparedRevision::prepare_with_source_bank(
             f.editor.project(),
             crate::compile::SourceBank::Mixed(&sources, 31),
-            Arc::new(SineTable::new()),
-            None,
-            &effects,
-            &instruments,
-            &crate::audio_transform::AudioTransformPreparation::default(),
-            None,
-            None,
-            &[],
+            prepare::SourceBankPrepareInputs {
+                sine_table: Arc::new(SineTable::new()),
+                previous_session: None,
+                effects: &effects,
+                instruments: &instruments,
+                transforms: &crate::audio_transform::AudioTransformPreparation::default(),
+                samplers: None,
+                native_input: None,
+                external_inputs: &[],
+            },
         )
         .unwrap(),
     );
@@ -586,14 +594,16 @@ fn ordinary_positive_latency_demand_actions_and_handoff_match_resident_without_r
         PreparedRevision::prepare_with_source_bank(
             f.editor.project(),
             crate::compile::SourceBank::Mixed(&sources, 31),
-            Arc::new(SineTable::new()),
-            None,
-            &effects,
-            &instruments,
-            &crate::audio_transform::AudioTransformPreparation::default(),
-            None,
-            None,
-            &[],
+            prepare::SourceBankPrepareInputs {
+                sine_table: Arc::new(SineTable::new()),
+                previous_session: None,
+                effects: &effects,
+                instruments: &instruments,
+                transforms: &crate::audio_transform::AudioTransformPreparation::default(),
+                samplers: None,
+                native_input: None,
+                external_inputs: &[],
+            },
         )
         .unwrap(),
     );
@@ -825,14 +835,16 @@ fn main_only_latency_and_retired_main_history_keep_batched_ordinary_stream_deman
             PreparedRevision::prepare_with_source_bank(
                 project,
                 crate::compile::SourceBank::Mixed(&sources, 31),
-                Arc::new(SineTable::new()),
-                None,
-                &effects,
-                &instruments,
-                &crate::audio_transform::AudioTransformPreparation::default(),
-                None,
-                None,
-                &[],
+                prepare::SourceBankPrepareInputs {
+                    sine_table: Arc::new(SineTable::new()),
+                    previous_session: None,
+                    effects: &effects,
+                    instruments: &instruments,
+                    transforms: &crate::audio_transform::AudioTransformPreparation::default(),
+                    samplers: None,
+                    native_input: None,
+                    external_inputs: &[],
+                },
             )
             .unwrap(),
         )
@@ -992,14 +1004,16 @@ fn closed_group_latency_stream_demand_matches_resident() {
             PreparedRevision::prepare_with_source_bank(
                 f.editor.project(),
                 crate::compile::SourceBank::Mixed(&sources, 41),
-                Arc::new(SineTable::new()),
-                None,
-                &hex_devices::native_registry().unwrap(),
-                &hex_devices::native_instrument_registry().unwrap(),
-                &crate::audio_transform::AudioTransformPreparation::default(),
-                None,
-                None,
-                &[],
+                prepare::SourceBankPrepareInputs {
+                    sine_table: Arc::new(SineTable::new()),
+                    previous_session: None,
+                    effects: &hex_devices::native_registry().unwrap(),
+                    instruments: &hex_devices::native_instrument_registry().unwrap(),
+                    transforms: &crate::audio_transform::AudioTransformPreparation::default(),
+                    samplers: None,
+                    native_input: None,
+                    external_inputs: &[],
+                },
             )
             .unwrap(),
         );
@@ -1327,14 +1341,16 @@ fn feed_stream_demand_matches_resident(topology: FeedTopology, limiter: bool) {
                 PreparedRevision::prepare_with_source_bank(
                     f.editor.project(),
                     crate::compile::SourceBank::Mixed(&sources, 41),
-                    Arc::new(SineTable::new()),
-                    None,
-                    &hex_devices::native_registry().unwrap(),
-                    &hex_devices::native_instrument_registry().unwrap(),
-                    &crate::audio_transform::AudioTransformPreparation::default(),
-                    None,
-                    None,
-                    &[],
+                    prepare::SourceBankPrepareInputs {
+                        sine_table: Arc::new(SineTable::new()),
+                        previous_session: None,
+                        effects: &hex_devices::native_registry().unwrap(),
+                        instruments: &hex_devices::native_instrument_registry().unwrap(),
+                        transforms: &crate::audio_transform::AudioTransformPreparation::default(),
+                        samplers: None,
+                        native_input: None,
+                        external_inputs: &[],
+                    },
                 )
                 .unwrap(),
             );
@@ -1475,14 +1491,16 @@ fn closed_zero_latency_group_demand_matches_render_through_loop_and_seek() {
     let mut revision = PreparedRevision::prepare_with_source_bank(
         &flat,
         crate::compile::SourceBank::Mixed(&sources, 39),
-        Arc::new(SineTable::new()),
-        None,
-        &effects,
-        &instruments,
-        &crate::audio_transform::AudioTransformPreparation::default(),
-        None,
-        None,
-        &[],
+        prepare::SourceBankPrepareInputs {
+            sine_table: Arc::new(SineTable::new()),
+            previous_session: None,
+            effects: &effects,
+            instruments: &instruments,
+            transforms: &crate::audio_transform::AudioTransformPreparation::default(),
+            samplers: None,
+            native_input: None,
+            external_inputs: &[],
+        },
     )
     .unwrap();
     let mut arrangement = revision.arrangement().as_ref().clone();
@@ -1749,14 +1767,16 @@ fn check_streamed_session_lookup_and_miss_semantics(with_resident_sessions: bool
         PreparedRevision::prepare_with_source_bank(
             f.editor.project(),
             crate::compile::SourceBank::Mixed(&sources, 77),
-            Arc::new(SineTable::new()),
-            None,
-            &effects,
-            &instruments,
-            &crate::audio_transform::AudioTransformPreparation::default(),
-            None,
-            None,
-            &[],
+            prepare::SourceBankPrepareInputs {
+                sine_table: Arc::new(SineTable::new()),
+                previous_session: None,
+                effects: &effects,
+                instruments: &instruments,
+                transforms: &crate::audio_transform::AudioTransformPreparation::default(),
+                samplers: None,
+                native_input: None,
+                external_inputs: &[],
+            },
         )
         .unwrap(),
     );
@@ -1885,14 +1905,16 @@ fn closed_latency_demand_matches_resident(upstream: bool) {
         PreparedRevision::prepare_with_source_bank(
             f.editor.project(),
             crate::compile::SourceBank::Mixed(&sources, 39),
-            Arc::new(SineTable::new()),
-            None,
-            &effects,
-            &instruments,
-            &crate::audio_transform::AudioTransformPreparation::default(),
-            None,
-            None,
-            &[],
+            prepare::SourceBankPrepareInputs {
+                sine_table: Arc::new(SineTable::new()),
+                previous_session: None,
+                effects: &effects,
+                instruments: &instruments,
+                transforms: &crate::audio_transform::AudioTransformPreparation::default(),
+                samplers: None,
+                native_input: None,
+                external_inputs: &[],
+            },
         )
         .unwrap(),
     );
@@ -2066,14 +2088,16 @@ fn ordinary_tempo_cut_previews_the_committed_stream_pages_after_a_loop_wrap() {
             PreparedRevision::prepare_with_source_bank(
                 project,
                 crate::compile::SourceBank::Mixed(&sources, 41),
-                Arc::new(SineTable::new()),
-                None,
-                &effects,
-                &instruments,
-                &crate::audio_transform::AudioTransformPreparation::default(),
-                None,
-                None,
-                &[],
+                prepare::SourceBankPrepareInputs {
+                    sine_table: Arc::new(SineTable::new()),
+                    previous_session: None,
+                    effects: &effects,
+                    instruments: &instruments,
+                    transforms: &crate::audio_transform::AudioTransformPreparation::default(),
+                    samplers: None,
+                    native_input: None,
+                    external_inputs: &[],
+                },
             )
             .unwrap(),
         )
@@ -2368,14 +2392,16 @@ fn closed_session_audio_demand_matches_resident(latency_track: Option<usize>, gr
         PreparedRevision::prepare_with_source_bank(
             f.editor.project(),
             crate::compile::SourceBank::Mixed(&sources, 40),
-            Arc::new(SineTable::new()),
-            None,
-            &hex_devices::native_registry().unwrap(),
-            &hex_devices::native_instrument_registry().unwrap(),
-            &crate::audio_transform::AudioTransformPreparation::default(),
-            None,
-            None,
-            &[],
+            prepare::SourceBankPrepareInputs {
+                sine_table: Arc::new(SineTable::new()),
+                previous_session: None,
+                effects: &hex_devices::native_registry().unwrap(),
+                instruments: &hex_devices::native_instrument_registry().unwrap(),
+                transforms: &crate::audio_transform::AudioTransformPreparation::default(),
+                samplers: None,
+                native_input: None,
+                external_inputs: &[],
+            },
         )
         .unwrap(),
     );
@@ -2546,14 +2572,16 @@ fn closed_empty_return_with_or_without_session_audio_accepts_upstream_latency() 
             PreparedRevision::prepare_with_source_bank(
                 f.editor.project(),
                 crate::compile::SourceBank::Mixed(&sources, 39),
-                Arc::new(SineTable::new()),
-                None,
-                &hex_devices::native_registry().unwrap(),
-                &hex_devices::native_instrument_registry().unwrap(),
-                &crate::audio_transform::AudioTransformPreparation::default(),
-                None,
-                None,
-                &[],
+                prepare::SourceBankPrepareInputs {
+                    sine_table: Arc::new(SineTable::new()),
+                    previous_session: None,
+                    effects: &hex_devices::native_registry().unwrap(),
+                    instruments: &hex_devices::native_instrument_registry().unwrap(),
+                    transforms: &crate::audio_transform::AudioTransformPreparation::default(),
+                    samplers: None,
+                    native_input: None,
+                    external_inputs: &[],
+                },
             )
             .unwrap(),
         );
@@ -2595,14 +2623,16 @@ fn closed_unknown_upstream_effect_stream_demand_remains_refused() {
         PreparedRevision::prepare_with_source_bank(
             f.editor.project(),
             crate::compile::SourceBank::Mixed(&sources, 39),
-            Arc::new(SineTable::new()),
-            None,
-            &effects,
-            &hex_devices::native_instrument_registry().unwrap(),
-            &crate::audio_transform::AudioTransformPreparation::default(),
-            None,
-            None,
-            &[],
+            prepare::SourceBankPrepareInputs {
+                sine_table: Arc::new(SineTable::new()),
+                previous_session: None,
+                effects: &effects,
+                instruments: &hex_devices::native_instrument_registry().unwrap(),
+                transforms: &crate::audio_transform::AudioTransformPreparation::default(),
+                samplers: None,
+                native_input: None,
+                external_inputs: &[],
+            },
         )
         .unwrap(),
     );

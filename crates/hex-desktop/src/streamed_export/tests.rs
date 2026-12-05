@@ -95,15 +95,19 @@ fn pitched_and_raw_file_pages_case() {
     let revision = Arc::new(
         hex_engine::PreparedRevision::prepare_with_prepared_pitch_sources_and_device_resources(
             editor.project(),
-            &sources,
-            &catalog,
-            7,
-            Arc::new(hex_engine::SineTable::new()),
-            None,
-            &transforms,
-            &resources,
-            0,
-            &cancelled,
+            hex_engine::PreparedPitchSources {
+                sources: &sources,
+                pitched: &catalog,
+                expected_generation: 7,
+            },
+            hex_engine::PreparedDeviceResourcesInputs {
+                sine_table: Arc::new(hex_engine::SineTable::new()),
+                previous_session: None,
+                transforms: &transforms,
+                resources: &resources,
+                max_scan_frames: 0,
+                cancel: &cancelled,
+            },
         )
         .unwrap(),
     );
@@ -164,15 +168,19 @@ fn pitched_and_raw_file_pages_case() {
     let repeated =
         hex_engine::PreparedRevision::prepare_with_prepared_pitch_sources_and_device_resources(
             repeated.project(),
-            &sources,
-            &catalog,
-            7,
-            Arc::new(hex_engine::SineTable::new()),
-            None,
-            &transforms,
-            &resources,
-            0,
-            &cancelled,
+            hex_engine::PreparedPitchSources {
+                sources: &sources,
+                pitched: &catalog,
+                expected_generation: 7,
+            },
+            hex_engine::PreparedDeviceResourcesInputs {
+                sine_table: Arc::new(hex_engine::SineTable::new()),
+                previous_session: None,
+                transforms: &transforms,
+                resources: &resources,
+                max_scan_frames: 0,
+                cancel: &cancelled,
+            },
         )
         .unwrap();
     let mut saw_pitch = false;
@@ -273,15 +281,19 @@ fn pitched_and_raw_file_pages_case() {
     let repitched =
         hex_engine::PreparedRevision::prepare_with_prepared_pitch_sources_and_device_resources(
             repitch_editor.project(),
-            &sources,
-            &derived_catalog,
-            7,
-            Arc::new(hex_engine::SineTable::new()),
-            None,
-            &transforms,
-            &resources,
-            0,
-            &cancelled,
+            hex_engine::PreparedPitchSources {
+                sources: &sources,
+                pitched: &derived_catalog,
+                expected_generation: 7,
+            },
+            hex_engine::PreparedDeviceResourcesInputs {
+                sine_table: Arc::new(hex_engine::SineTable::new()),
+                previous_session: None,
+                transforms: &transforms,
+                resources: &resources,
+                max_scan_frames: 0,
+                cancel: &cancelled,
+            },
         )
         .unwrap();
     let requirements = [requirement];
@@ -700,15 +712,19 @@ fn history_seek_case(mode: Option<hex_project::WarpMode>) {
     let revision = Arc::new(
         hex_engine::PreparedRevision::prepare_with_prepared_pitch_sources_and_device_resources(
             project,
-            &sources,
-            &derived,
-            1,
-            Arc::new(hex_engine::SineTable::new()),
-            None,
-            &hex_engine::audio_transform::AudioTransformPreparation::default(),
-            &resources,
-            0,
-            &cancelled,
+            hex_engine::PreparedPitchSources {
+                sources: &sources,
+                pitched: &derived,
+                expected_generation: 1,
+            },
+            hex_engine::PreparedDeviceResourcesInputs {
+                sine_table: Arc::new(hex_engine::SineTable::new()),
+                previous_session: None,
+                transforms: &hex_engine::audio_transform::AudioTransformPreparation::default(),
+                resources: &resources,
+                max_scan_frames: 0,
+                cancel: &cancelled,
+            },
         )
         .unwrap(),
     );

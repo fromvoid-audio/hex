@@ -71,7 +71,7 @@ impl BrowserAudition {
 
 impl SessionPlayback {
     pub(crate) fn browser_audition_retained_bytes(&self) -> Option<usize> {
-        self.browser_audition.retained_bytes()
+        self.aux_routers.browser_audition.retained_bytes()
     }
 
     pub(crate) fn arm_browser_audition(
@@ -82,7 +82,7 @@ impl SessionPlayback {
     ) {
         let project = self.revision.arrangement();
         if audition_clip(project, track, start).is_some_and(|clip| !clip.is_streamed()) {
-            self.browser_audition.pending = Some(Pending {
+            self.aux_routers.browser_audition.pending = Some(Pending {
                 track,
                 start,
                 timing,
@@ -90,8 +90,8 @@ impl SessionPlayback {
         }
     }
     pub(crate) fn bind_browser_audition_transport(&mut self, output_identity: u64, epoch: u64) {
-        self.browser_audition.output_identity = output_identity;
-        self.browser_audition.output_epoch = epoch;
+        self.aux_routers.browser_audition.output_identity = output_identity;
+        self.aux_routers.browser_audition.output_epoch = epoch;
     }
 
     /// Called once after the exact successor inherits transport. The frozen
@@ -102,12 +102,12 @@ impl SessionPlayback {
         }
         let project = self.revision.arrangement();
         let old = previous.revision.arrangement();
-        let prior = previous.browser_audition.voices;
+        let prior = previous.aux_routers.browser_audition.voices;
         let mut voices = VoiceState {
             retired_pass: self.clocks.arrangement_loop_pass,
             ..Default::default()
         };
-        if !prior.is_empty() || self.browser_audition.voices.retired_until != 0 {
+        if !prior.is_empty() || self.aux_routers.browser_audition.voices.retired_until != 0 {
             for route in &mut self.route_state.routes {
                 route.retired_browser_start = None;
             }
@@ -159,10 +159,10 @@ impl SessionPlayback {
         };
         voices.active = prior.active.and_then(carry_voice);
         voices.pending = prior.pending.and_then(carry_voice);
-        if let Some(pending) = &self.browser_audition.pending
+        if let Some(pending) = &self.aux_routers.browser_audition.pending
             && pending.timing.matches_transport(
-                self.browser_audition.output_identity,
-                self.browser_audition.output_epoch,
+                self.aux_routers.browser_audition.output_identity,
+                self.aux_routers.browser_audition.output_epoch,
             )
             && let Some(clip) = audition_clip(project, pending.track, pending.start)
         {
@@ -241,7 +241,7 @@ impl SessionPlayback {
                 }
             }
         }
-        self.browser_audition.voices = voices;
+        self.aux_routers.browser_audition.voices = voices;
     }
 }
 

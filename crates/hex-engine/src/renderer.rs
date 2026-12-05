@@ -622,13 +622,13 @@ impl RendererRuntime {
                 // grouping a track into zeroed scratch changes exact PCM sums.
                 track.render_additive_with_suppressions_and_pages(
                     block_start,
-                    block_start,
                     output,
-                    &[],
                     pages.as_deref_mut(),
-                    &[],
-                    volume_timing,
-                    None,
+                    crate::track::TrackInstrumentContext {
+                        performance_frame: block_start,
+                        timing: volume_timing,
+                        ..Default::default()
+                    },
                 )?;
                 continue;
             }
@@ -952,13 +952,15 @@ pub(crate) fn render_track_audio_raw<P: MediaPages + ?Sized>(
     pages: Option<&mut P>,
 ) {
     track.render_audio_range_captured_with_mix(
-        start_frame,
-        end_frame,
+        crate::track::AudioRangeMix {
+            start_frame,
+            end_frame,
+            source_mix: PreparedTrackMix::identity(),
+            excluded: &[],
+        },
         output,
         pages,
         None,
-        PreparedTrackMix::identity(),
-        &[],
     );
 }
 
@@ -994,13 +996,12 @@ pub(crate) fn render_source_generators(
             (start_frame, end_frame),
             output,
             None,
-            0,
-            &[],
             None,
-            &[],
             PreparedTrackMix::identity(),
-            timing,
-            None,
+            crate::track::TrackInstrumentContext {
+                timing,
+                ..Default::default()
+            },
         )?;
     }
     Ok(())

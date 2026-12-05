@@ -10,6 +10,16 @@ pub(super) struct TrackMixOptions {
     pub(super) smoothing: bool,
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct TrackMixChunk<'a> {
+    pub(super) index: usize,
+    pub(super) track: &'a crate::Track,
+    pub(super) sample_rate: u32,
+    pub(super) arrangement_frame: u64,
+    pub(super) frame_offset: usize,
+    pub(super) options: TrackMixOptions,
+}
+
 pub(super) fn advance_track_index_range<T>(
     entries: &[T],
     cursor: &mut usize,
@@ -93,19 +103,21 @@ fn accumulate_scaled_frames(
 }
 
 impl SessionPlayback {
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn mix_rendered_track_chunk(
         &mut self,
-        index: usize,
-        track: &crate::Track,
-        sample_rate: u32,
-        arrangement_frame: u64,
-        frame_offset: usize,
+        chunk: TrackMixChunk<'_>,
         render_output: &mut [Frame],
         output: &mut [Frame],
         capture: &mut Option<&mut dyn CaptureSink>,
-        options: TrackMixOptions,
     ) -> Result<(), SessionPlaybackError> {
+        let TrackMixChunk {
+            index,
+            track,
+            sample_rate,
+            arrangement_frame,
+            frame_offset,
+            options,
+        } = chunk;
         let len = render_output.len();
         if len > 0 && arrangement_frame.checked_add((len - 1) as u64).is_none() {
             return Err(SessionPlaybackError::ArithmeticOverflow);
@@ -117,8 +129,11 @@ impl SessionPlayback {
         let track_id = self.scratch.routes[index].id;
         let recording_track = self.revision.gain_recording_track() == Some(track_id);
         let mixer_recording_track = self.scratch.mixer_recording.affects_track(track_id);
-        let recording_override = self.gain_recording_override.filter(|_| recording_track);
-        let write_back = capture.is_some() || self.device_metering;
+        let recording_override = self
+            .capture_gain
+            .gain_recording_override
+            .filter(|_| recording_track);
+        let write_back = capture.is_some() || self.telemetry.device_metering;
         let static_mix = !recording_track
             && !mixer_recording_track
             && !track.has_gain_automation()

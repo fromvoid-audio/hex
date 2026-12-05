@@ -127,16 +127,18 @@ fn run(
     for &count in partitions {
         runtime.begin_block();
         runtime.process_segment_with_resources(
-            track,
-            offset as u64,
-            offset as u64,
+            TrackSegmentSpan {
+                track,
+                performance_start: offset as u64,
+                source_start: offset as u64,
+            },
             &mut output[offset..offset + count],
             &mut onsets,
-            &[],
             &mut events,
-            None,
-            &resources,
-            None,
+            SegmentHostInputs {
+                resources: &resources,
+                ..Default::default()
+            },
         )?;
         runtime.commit_block();
         offset += count;
@@ -204,17 +206,19 @@ fn stolen_occurrence_receives_no_host_gain_after_the_steal() {
             // A stale gain for the stolen A would be refused by the sampler.
             runtime
                 .process_segment_with_volume(
-                    track,
-                    offset as u64,
-                    offset as u64,
+                    TrackSegmentSpan {
+                        track,
+                        performance_start: offset as u64,
+                        source_start: offset as u64,
+                    },
                     &mut output[offset..offset + count],
                     &mut onsets,
-                    &[],
                     &mut events,
-                    None,
-                    &resources,
+                    SegmentHostInputs {
+                        resources: &resources,
+                        ..Default::default()
+                    },
                     &mut half,
-                    None,
                 )
                 .unwrap_or_else(|error| panic!("{partitions:?} at {offset}: {error:?}"));
             runtime.commit_block();
@@ -285,16 +289,18 @@ fn history_inheritance_preserves_audio_and_refuses_incompatible_source_atomicall
             runtime.begin_block();
             runtime
                 .process_segment_with_resources(
-                    track,
-                    16,
-                    16,
+                    TrackSegmentSpan {
+                        track,
+                        performance_start: 16,
+                        source_start: 16,
+                    },
                     &mut output,
                     &mut onsets,
-                    &[],
                     &mut events,
-                    None,
-                    &resources,
-                    None,
+                    SegmentHostInputs {
+                        resources: &resources,
+                        ..Default::default()
+                    },
                 )
                 .unwrap();
             if commit {

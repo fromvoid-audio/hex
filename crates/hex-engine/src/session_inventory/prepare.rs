@@ -2,6 +2,30 @@
 
 use super::*;
 
+pub(crate) struct SessionSourceBankOptions<'a, 'i> {
+    pub(crate) sine_table: Arc<SineTable>,
+    pub(crate) previous: Option<&'a PreparedSessionInventory>,
+    pub(crate) instruments: &'a hex_lattice::NativeInstrumentRegistry<'i>,
+    pub(crate) shared_contexts: Arc<crate::shared_analytic::SharedAnalyticContextTable>,
+    pub(crate) source_instruments: crate::compile::PreparedSourceInstruments,
+    pub(crate) samplers:
+        Option<&'a dyn crate::native_device_resources::InstrumentResourcePreparation>,
+    pub(crate) native_input: Option<crate::NativeParameterInputTarget>,
+    pub(crate) external_inputs: &'a [crate::NativeParameterInputTarget],
+}
+
+struct ScopedResolverOptions<'a, 'i> {
+    sine_table: Arc<SineTable>,
+    previous: Option<&'a PreparedSessionInventory>,
+    instrument_registry: &'a hex_lattice::NativeInstrumentRegistry<'i>,
+    shared_contexts: Option<Arc<crate::shared_analytic::SharedAnalyticContextTable>>,
+    preprepared_source_instruments: Option<crate::compile::PreparedSourceInstruments>,
+    project_already_validated: bool,
+    samplers: Option<&'a dyn crate::native_device_resources::InstrumentResourcePreparation>,
+    native_input: Option<crate::NativeParameterInputTarget>,
+    external_inputs: &'a [crate::NativeParameterInputTarget],
+}
+
 impl PreparedSessionInventory {
     pub fn prepare(
         project: &Project,
@@ -96,31 +120,25 @@ impl PreparedSessionInventory {
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn prepare_with_source_bank_and_instruments<'a>(
         project: &'a Project,
         sources: crate::compile::SourceBank<'a>,
-        sine_table: Arc<SineTable>,
-        previous: Option<&Self>,
-        instruments: &hex_lattice::NativeInstrumentRegistry<'_>,
-        shared_contexts: Arc<crate::shared_analytic::SharedAnalyticContextTable>,
-        source_instruments: crate::compile::PreparedSourceInstruments,
-        samplers: Option<&dyn crate::native_device_resources::InstrumentResourcePreparation>,
-        native_input: Option<crate::NativeParameterInputTarget>,
-        external_inputs: &[crate::NativeParameterInputTarget],
+        options: SessionSourceBankOptions<'_, '_>,
     ) -> Result<Self, crate::Invalid> {
         Self::prepare_with_resolver_scoped(
             project,
-            sine_table,
-            previous,
-            instruments,
-            Some(shared_contexts),
-            Some(source_instruments),
-            true,
+            ScopedResolverOptions {
+                sine_table: options.sine_table,
+                previous: options.previous,
+                instrument_registry: options.instruments,
+                shared_contexts: Some(options.shared_contexts),
+                preprepared_source_instruments: Some(options.source_instruments),
+                project_already_validated: true,
+                samplers: options.samplers,
+                native_input: options.native_input,
+                external_inputs: options.external_inputs,
+            },
             |asset, rate| sources.resolve(asset, rate),
-            samplers,
-            native_input,
-            external_inputs,
         )
     }
 
@@ -137,36 +155,40 @@ impl PreparedSessionInventory {
     ) -> Result<Self, crate::Invalid> {
         Self::prepare_with_resolver_scoped(
             project,
-            sine_table,
-            previous,
-            instrument_registry,
-            shared_contexts,
-            None,
-            false,
+            ScopedResolverOptions {
+                sine_table,
+                previous,
+                instrument_registry,
+                shared_contexts,
+                preprepared_source_instruments: None,
+                project_already_validated: false,
+                samplers: None,
+                native_input: None,
+                external_inputs: &[],
+            },
             resolve_source,
-            None,
-            None,
-            &[],
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn prepare_with_resolver_scoped<'a>(
         project: &'a Project,
-        sine_table: Arc<SineTable>,
-        previous: Option<&Self>,
-        instrument_registry: &hex_lattice::NativeInstrumentRegistry<'_>,
-        shared_contexts: Option<Arc<crate::shared_analytic::SharedAnalyticContextTable>>,
-        preprepared_source_instruments: Option<crate::compile::PreparedSourceInstruments>,
-        project_already_validated: bool,
+        options: ScopedResolverOptions<'_, '_>,
         mut resolve_source: impl FnMut(
             &'a hex_project::Asset,
             u32,
         ) -> Result<PreparedAudioSourceRef<'a>, crate::Invalid>,
-        samplers: Option<&dyn crate::native_device_resources::InstrumentResourcePreparation>,
-        native_input: Option<crate::NativeParameterInputTarget>,
-        external_inputs: &[crate::NativeParameterInputTarget],
     ) -> Result<Self, crate::Invalid> {
+        let ScopedResolverOptions {
+            sine_table,
+            previous,
+            instrument_registry,
+            shared_contexts,
+            preprepared_source_instruments,
+            project_already_validated,
+            samplers,
+            native_input,
+            external_inputs,
+        } = options;
         if !project_already_validated {
             crate::device_automation::validate_project(project)?;
             crate::gain_envelope::validate_project(project)?;

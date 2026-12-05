@@ -251,7 +251,7 @@ mod tests {
             let mut old = SessionPlayback::new(Arc::clone(old)).unwrap();
             old.apply(SessionPlaybackCommand::Play).unwrap();
             let mut next = SessionPlayback::new(Arc::clone(next)).unwrap();
-            next.require_continuous_insert = true;
+            next.handoff_policy.require_continuous_insert = true;
             assert!(next.direct_audio_track_move_from(&old).is_none());
             assert!(!next.plan_native_removal_from(&old).unwrap());
             assert!(!next.native_removal_pending());
@@ -270,7 +270,7 @@ mod tests {
         next.route_state.routes[1].owner = RouteOwner::Silence;
         assert!(next.direct_audio_track_move_from(&old).is_none());
         next.route_state.routes[1].owner = RouteOwner::Arrangement;
-        next.require_continuous_insert = true;
+        next.handoff_policy.require_continuous_insert = true;
         assert_eq!(
             next.advance_native_removal_from(&mut old).unwrap(),
             super::super::NativeRemovalProgress::Fading
@@ -409,7 +409,7 @@ mod tests {
         old.apply(SessionPlaybackCommand::Play).unwrap();
         old.render(&mut [[0.0; 2]; 32]).unwrap();
         let mut next = SessionPlayback::new(after).unwrap();
-        next.require_continuous_insert = true;
+        next.handoff_policy.require_continuous_insert = true;
         assert!(next.direct_audio_track_move_from(&old).is_some());
         assert_eq!(
             next.advance_native_removal_from(&mut old).unwrap(),

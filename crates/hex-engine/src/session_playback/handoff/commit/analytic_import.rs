@@ -2,22 +2,40 @@
 //! constant-timing publication boundary.
 use super::super::*;
 
+pub(super) struct AnalyticImportTiming<'a> {
+    pub(super) timing_changed: bool,
+    pub(super) old_loop: Option<hex_project::LoopRegion>,
+    pub(super) new_loop: Option<hex_project::LoopRegion>,
+    pub(super) old_clock: &'a SessionTimingView<'a>,
+}
+
+pub(super) struct AnalyticImportOutputs<'a> {
+    pub(super) harmonic_import_old: &'a mut [bool; MAX_TRACKS],
+    pub(super) analytic_imported_old: &'a mut [bool; MAX_TRACKS],
+    pub(super) analytic_import_new_for_old: &'a mut [usize; MAX_TRACKS],
+}
+
 impl SessionPlayback {
     /// Preflight opt-in harmonic-law and analytic voice-seed adoption from
     /// analytic donor tracks into mutable candidate instruments without
     /// mutating either playback runtime.
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn plan_analytic_and_harmonic_imports_into(
         &mut self,
         previous: &Self,
-        timing_changed: bool,
-        old_loop: Option<hex_project::LoopRegion>,
-        new_loop: Option<hex_project::LoopRegion>,
-        old_clock: &SessionTimingView<'_>,
-        harmonic_import_old: &mut [bool; MAX_TRACKS],
-        analytic_imported_old: &mut [bool; MAX_TRACKS],
-        analytic_import_new_for_old: &mut [usize; MAX_TRACKS],
+        timing: AnalyticImportTiming<'_>,
+        outputs: AnalyticImportOutputs<'_>,
     ) -> Result<(), SessionPlaybackError> {
+        let AnalyticImportTiming {
+            timing_changed,
+            old_loop,
+            new_loop,
+            old_clock,
+        } = timing;
+        let AnalyticImportOutputs {
+            harmonic_import_old,
+            analytic_imported_old,
+            analytic_import_new_for_old,
+        } = outputs;
         // Opt-in analytic-to-mutable adoption copies the actual committed
         // source law and phases into an inactive, fully charged candidate.
         // The graph identity/source checks remain independent of provider checks.
@@ -195,9 +213,9 @@ impl SessionPlayback {
                     new_index,
                     old_clock,
                     &mut self.spans,
-                    &mut self.analytic_import,
+                    &mut self.analytic_state.analytic_import,
                 )? {
-                    let plan = &self.analytic_import;
+                    let plan = &self.analytic_state.analytic_import;
                     if runtime.can_import_analytic(&plan.seeds[..plan.len]) {
                         analytic_import_new_for_old[old_index] = new_index;
                         analytic_imported_old[old_index] = true;

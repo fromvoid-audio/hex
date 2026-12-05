@@ -613,19 +613,23 @@ impl SessionPlayback {
                 }
             }
         }
-        self.processor_midi_router = state;
+        self.aux_routers.processor_midi_router = state;
         Ok(())
     }
 
     /// Number of currently held processor-routed notes targeting `destination_track`.
     pub fn processor_midi_held_note_count(&self, destination_track: TrackId) -> usize {
-        self.processor_midi_router.as_deref().map_or(0, |state| {
-            state.router.held_note_count(destination_track.value())
-        })
+        self.aux_routers
+            .processor_midi_router
+            .as_deref()
+            .map_or(0, |state| {
+                state.router.held_note_count(destination_track.value())
+            })
     }
 
     pub(super) fn has_pending_processor_midi_releases(&self) -> bool {
-        self.processor_midi_router
+        self.aux_routers
+            .processor_midi_router
             .as_deref()
             .is_some_and(ProcessorMidiState::has_pending_releases)
     }

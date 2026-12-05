@@ -163,6 +163,7 @@ impl SessionPlayback {
                 return Ok(());
             };
             if previous
+                .analytic_state
                 .analytic_continuations
                 .get(usize::from(index))
                 .copied()

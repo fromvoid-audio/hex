@@ -121,14 +121,14 @@ fn staged_hosted_reorder_fades_only_its_track_and_switches_to_the_fresh_binding(
     for _ in 0..3 {
         verify_bed(&mut before, previous_binding, &mut block);
     }
-    after.require_continuous_insert = true;
-    after.hosted_move = Some(HostedMoveRequest::Reorder(HostedTrackEffectReorder {
+    after.handoff_policy.require_continuous_insert = true;
+    after.handoff_policy.hosted_move = Some(HostedMoveRequest::Reorder(HostedTrackEffectReorder {
         previous_binding: binding,
         ..request
     }));
     assert!(after.advance_native_removal_from(&mut before).is_err());
     assert!(!before.route_state.track_faders[0].active());
-    after.hosted_move = Some(HostedMoveRequest::Reorder(request));
+    after.handoff_policy.hosted_move = Some(HostedMoveRequest::Reorder(request));
     assert_eq!(
         after.advance_native_removal_from(&mut before),
         Ok(NativeRemovalProgress::Fading)
@@ -419,13 +419,14 @@ fn hosted_track_effect_move_with_empty_third_track_cuts_and_undoes_live() {
         .unwrap();
     let (mut after_move, binding2) =
         prepare(project.editor.project(), &project.media, receiver, 1, 2);
-    after_move.require_continuous_insert = true;
-    after_move.hosted_move = Some(HostedMoveRequest::Effect(HostedTrackEffectMove {
-        donor,
-        receiver,
-        device,
-        binding: binding2,
-    }));
+    after_move.handoff_policy.require_continuous_insert = true;
+    after_move.handoff_policy.hosted_move =
+        Some(HostedMoveRequest::Effect(HostedTrackEffectMove {
+            donor,
+            receiver,
+            device,
+            binding: binding2,
+        }));
 
     assert_eq!(
         after_move.advance_native_removal_from(&mut before),
@@ -469,13 +470,14 @@ fn hosted_track_effect_move_with_empty_third_track_cuts_and_undoes_live() {
     // Undo back to donor while playing with the empty third track still present.
     assert!(project.editor.try_undo().unwrap());
     let (mut after_undo, binding3) = prepare(project.editor.project(), &project.media, donor, 0, 3);
-    after_undo.require_continuous_insert = true;
-    after_undo.hosted_move = Some(HostedMoveRequest::Effect(HostedTrackEffectMove {
-        donor: receiver,
-        receiver: donor,
-        device,
-        binding: binding3,
-    }));
+    after_undo.handoff_policy.require_continuous_insert = true;
+    after_undo.handoff_policy.hosted_move =
+        Some(HostedMoveRequest::Effect(HostedTrackEffectMove {
+            donor: receiver,
+            receiver: donor,
+            device,
+            binding: binding3,
+        }));
     assert_eq!(
         after_undo.advance_native_removal_from(&mut after_move),
         Ok(NativeRemovalProgress::Fading)

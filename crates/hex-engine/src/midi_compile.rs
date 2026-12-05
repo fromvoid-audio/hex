@@ -334,6 +334,14 @@ pub(crate) struct SpanNode {
     pub(crate) right: Option<usize>,
 }
 
+struct InstrumentTrackCompileContext<'a> {
+    instrument: Option<&'a dyn PreparedNativeInstrument>,
+    mutable_limits: Option<MutableInstrumentLimits>,
+    shared_context: Option<(u16, &'a crate::shared_analytic::SharedContextOwner)>,
+    shared_contexts: Arc<crate::shared_analytic::SharedAnalyticContextTable>,
+    previews: Option<&'a mut Vec<crate::MidiClipPreview>>,
+}
+
 pub(crate) fn compile_instrument_track(
     project: &Project,
     track: &Track,
@@ -346,11 +354,13 @@ pub(crate) fn compile_instrument_track(
     compile_instrument_track_with_empty_bank(
         project,
         track,
-        instrument,
-        mutable_limits,
-        shared_context,
-        shared_contexts,
-        previews,
+        InstrumentTrackCompileContext {
+            instrument,
+            mutable_limits,
+            shared_context,
+            shared_contexts,
+            previews,
+        },
         crate::midi_note_bank::PreparedMidiNoteBank::empty,
     )
 }
@@ -379,11 +389,13 @@ pub(crate) fn compile_current_sampler_track(
     compile_instrument_track_with_empty_bank(
         project,
         track,
-        Some(&instrument),
-        Some(limits),
-        None,
-        contexts,
-        None,
+        InstrumentTrackCompileContext {
+            instrument: Some(&instrument),
+            mutable_limits: Some(limits),
+            shared_context: None,
+            shared_contexts: contexts,
+            previews: None,
+        },
         || {
             let bank = crate::owned_shared::OwnedShared::new_owned(
                 crate::midi_note_bank::PreparedMidiNoteBank::empty_value(),
@@ -395,17 +407,19 @@ pub(crate) fn compile_current_sampler_track(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 fn compile_instrument_track_with_empty_bank(
     project: &Project,
     track: &Track,
-    instrument: Option<&dyn PreparedNativeInstrument>,
-    mutable_limits: Option<MutableInstrumentLimits>,
-    shared_context: Option<(u16, &crate::shared_analytic::SharedContextOwner)>,
-    shared_contexts: Arc<crate::shared_analytic::SharedAnalyticContextTable>,
-    mut previews: Option<&mut Vec<crate::MidiClipPreview>>,
+    context: InstrumentTrackCompileContext<'_>,
     empty_bank: impl FnOnce() -> Arc<crate::midi_note_bank::PreparedMidiNoteBank>,
 ) -> Result<Option<crate::InstrumentTrack>, Invalid> {
+    let InstrumentTrackCompileContext {
+        instrument,
+        mutable_limits,
+        shared_context,
+        shared_contexts,
+        mut previews,
+    } = context;
     // MIDI clip timing and editor previews are project data even when the
     // selected instrument is absent or bypassed; only note sampling is silent.
     if track.midi_clips().is_empty() {

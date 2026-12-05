@@ -10,6 +10,49 @@ use crate::midi_template::MidiOccurrenceSuppression;
 use hex_lattice::{NativeInstrumentEvent, NativeInstrumentRuntimeError};
 use hex_project::TrackId;
 
+#[derive(Clone, Copy)]
+pub(crate) struct TrackSegmentSpan {
+    pub(crate) track: TrackId,
+    pub(crate) performance_start: u64,
+    pub(crate) source_start: u64,
+}
+
+impl TrackSegmentSpan {
+    pub(super) fn into_segment_span(self) -> SegmentSpan {
+        SegmentSpan {
+            track: Some(self.track),
+            performance_start: self.performance_start,
+            source_start: self.source_start,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct SegmentSpan {
+    pub(super) track: Option<TrackId>,
+    pub(super) performance_start: u64,
+    pub(super) source_start: u64,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct SegmentHostInputs<'a> {
+    pub(crate) suppressions: &'a [MidiOccurrenceSuppression],
+    pub(crate) clock: Option<&'a dyn hex_lattice::NativeInstrumentClock>,
+    pub(crate) resources: &'a dyn hex_lattice::DeviceResources,
+    pub(crate) automation: Option<&'a dyn hex_lattice::NativeParameterAutomation>,
+}
+
+impl Default for SegmentHostInputs<'_> {
+    fn default() -> Self {
+        Self {
+            suppressions: &[],
+            clock: None,
+            resources: &hex_lattice::EMPTY_DEVICE_RESOURCES,
+            automation: None,
+        }
+    }
+}
+
 impl MutableInstrumentTrackRuntime {
     /// Resource, live and parameter owners must not need to interleave with
     /// this track's isolated dry rendering.
@@ -74,8 +117,8 @@ impl MutableInstrumentTrackRuntime {
         }
     }
 
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn process_segment(
         &mut self,
         track: TrackId,
@@ -86,57 +129,31 @@ impl MutableInstrumentTrackRuntime {
         suppressions: &[MidiOccurrenceSuppression],
         events: &mut Vec<NativeInstrumentEvent>,
     ) -> Result<(), MutableInstrumentRuntimeError> {
-        self.process_segment_with_clock(
-            track,
-            performance_start,
-            source_start,
+        self.process_segment_with_resources(
+            TrackSegmentSpan {
+                track,
+                performance_start,
+                source_start,
+            },
             frames,
             onsets,
-            suppressions,
             events,
-            None,
+            SegmentHostInputs {
+                suppressions,
+                ..Default::default()
+            },
         )
     }
 
-    #[allow(clippy::too_many_arguments)] // Existing event segment plus borrowed host clock.
-    pub(crate) fn process_segment_with_clock(
-        &mut self,
-        track: TrackId,
-        performance_start: u64,
-        source_start: u64,
-        frames: &mut [[f32; 2]],
-        onsets: &mut MutableOnsetBuffer,
-        suppressions: &[MidiOccurrenceSuppression],
-        events: &mut Vec<NativeInstrumentEvent>,
-        clock: Option<&dyn hex_lattice::NativeInstrumentClock>,
-    ) -> Result<(), MutableInstrumentRuntimeError> {
-        self.process_segment_with_resources(
-            track,
-            performance_start,
-            source_start,
-            frames,
-            onsets,
-            suppressions,
-            events,
-            clock,
-            &hex_lattice::EMPTY_DEVICE_RESOURCES,
-            None,
-        )
-    }
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn process_segment_with_resources(
         &mut self,
-        track: TrackId,
-        performance_start: u64,
-        source_start: u64,
+        span: TrackSegmentSpan,
         frames: &mut [[f32; 2]],
         onsets: &mut MutableOnsetBuffer,
-        suppressions: &[MidiOccurrenceSuppression],
         events: &mut Vec<NativeInstrumentEvent>,
-        clock: Option<&dyn hex_lattice::NativeInstrumentClock>,
-        resources: &dyn hex_lattice::DeviceResources,
-        automation: Option<&dyn hex_lattice::NativeParameterAutomation>,
+        host: SegmentHostInputs<'_>,
     ) -> Result<(), MutableInstrumentRuntimeError> {
+        let span = span.into_segment_span();
         if self
             .scratch
             .iter()
@@ -149,50 +166,27 @@ impl MutableInstrumentTrackRuntime {
                     .any(|voice| voice.contributor_fade.is_some())
             })
         {
-            return self.process_volume_scope(
-                Some(track),
-                performance_start,
-                source_start,
-                frames,
-                onsets,
-                suppressions,
-                events,
-                clock,
-                resources,
-                None,
-                automation,
-            );
+            return self.process_volume_scope(span, frames, onsets, events, host, None);
         }
-        self.process_segment_inner(
-            Some(track),
-            performance_start,
-            source_start,
-            frames,
-            onsets,
-            suppressions,
-            events,
-            clock,
-            resources,
-            None,
-            automation,
-        )
+        self.process_segment_inner(span, frames, onsets, events, host, None)
     }
 
     /// One source-owned event stream; onsets retain their contributor identities
     /// but use performance-frame offsets in this shared segment.
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn process_source_segment(
         &mut self,
         performance_start: u64,
         frames: &mut [[f32; 2]],
         onsets: &mut MutableOnsetBuffer,
-        suppressions: &[MidiOccurrenceSuppression],
         events: &mut Vec<NativeInstrumentEvent>,
-        clock: Option<&dyn hex_lattice::NativeInstrumentClock>,
-        resources: &dyn hex_lattice::DeviceResources,
+        host: SegmentHostInputs<'_>,
         volume: Option<&mut VolumeLookup<'_>>,
-        automation: Option<&dyn hex_lattice::NativeParameterAutomation>,
     ) -> Result<(), MutableInstrumentRuntimeError> {
+        let span = SegmentSpan {
+            track: None,
+            performance_start,
+            source_start: performance_start,
+        };
         if self
             .scratch
             .iter()
@@ -205,50 +199,31 @@ impl MutableInstrumentTrackRuntime {
                     .any(|voice| voice.contributor_fade.is_some())
             })
         {
-            return self.process_volume_scope(
-                None,
-                performance_start,
-                performance_start,
-                frames,
-                onsets,
-                suppressions,
-                events,
-                clock,
-                resources,
-                volume,
-                automation,
-            );
+            return self.process_volume_scope(span, frames, onsets, events, host, volume);
         }
-        self.process_segment_inner(
-            None,
-            performance_start,
-            performance_start,
-            frames,
-            onsets,
-            suppressions,
-            events,
-            clock,
-            resources,
-            volume,
-            automation,
-        )
+        self.process_segment_inner(span, frames, onsets, events, host, volume)
     }
 
-    #[allow(clippy::too_many_arguments)] // Same bounded segment with a borrowed volume lookup.
     pub(super) fn process_segment_inner(
         &mut self,
-        track: Option<TrackId>,
-        performance_start: u64,
-        source_start: u64,
+        span: SegmentSpan,
         frames: &mut [[f32; 2]],
         onsets: &mut MutableOnsetBuffer,
-        suppressions: &[MidiOccurrenceSuppression],
         events: &mut Vec<NativeInstrumentEvent>,
-        clock: Option<&dyn hex_lattice::NativeInstrumentClock>,
-        resources: &dyn hex_lattice::DeviceResources,
+        host: SegmentHostInputs<'_>,
         volume: Option<&mut VolumeLookup<'_>>,
-        automation: Option<&dyn hex_lattice::NativeParameterAutomation>,
     ) -> Result<(), MutableInstrumentRuntimeError> {
+        let SegmentSpan {
+            track,
+            performance_start,
+            source_start,
+        } = span;
+        let SegmentHostInputs {
+            suppressions,
+            clock,
+            resources,
+            automation,
+        } = host;
         automation::validate_width(automation, frames.len())?;
         let width =
             u64::try_from(frames.len()).map_err(|_| MutableInstrumentRuntimeError::Arithmetic)?;
@@ -387,9 +362,11 @@ impl MutableInstrumentTrackRuntime {
                         .map(|live| &mut live.scratch[..])
                         .unwrap_or(&mut []),
                     events,
-                    performance_start,
-                    source_age,
-                    frames.len(),
+                    volume::SegmentGainWindow {
+                        start: performance_start,
+                        source_age,
+                        frames: frames.len(),
+                    },
                     volume,
                 )?
             } else {

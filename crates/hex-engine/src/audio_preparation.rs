@@ -185,6 +185,14 @@ struct ConstructorResources<'a> {
     effects: Option<&'a hex_lattice::NativeDeviceRegistry<'a>>,
     native_input: Option<crate::device_automation::NativeParameterInputTarget>,
 }
+/// Borrowed effect-registry and optional sampler/parameter-input selections for
+/// in-place control-side preparation.
+#[derive(Clone, Copy)]
+pub(crate) struct EffectRevisionResources<'a> {
+    pub(crate) sampler: Option<(u64, &'a std::sync::atomic::AtomicBool)>,
+    pub(crate) effects: &'a hex_lattice::NativeDeviceRegistry<'a>,
+    pub(crate) native_input: Option<crate::device_automation::NativeParameterInputTarget>,
+}
 struct ReservedStages {
     slots: Vec<SourceSlot>,
     capacity: AudioArrangementCapacity,

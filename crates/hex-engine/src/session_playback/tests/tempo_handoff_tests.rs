@@ -248,7 +248,7 @@ fn paused_keyboard_monitor_uses_the_track_fader_ramp() {
     for runtime in [&mut actual, &mut reference] {
         let input = Arc::new(crate::computer_keyboard::ComputerKeyboardInput::default());
         input.set_key(0, Some((60, 100, 1))).unwrap();
-        runtime.computer_keyboard = Some(Box::new(
+        runtime.live_input.computer_keyboard = Some(Box::new(
             crate::computer_keyboard::ComputerKeyboardRuntime::prepare(
                 &project,
                 project.tracks()[0].id(),
@@ -1648,7 +1648,7 @@ fn reordered_tracks_keep_project_order_and_deleted_arrangement_tail_uses_old_mix
         if let Some(sample) = deleted_tail.voice.sample_at(
             absolute,
             candidate_revision.arrangement().shared_contexts(),
-            &candidate.retained_contexts,
+            &candidate.analytic_state.retained_contexts,
         ) {
             deleted_tail.mix.add_frame(frame, sample);
         }

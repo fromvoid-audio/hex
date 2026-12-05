@@ -33,7 +33,15 @@ impl AudioTransformPreparation {
         let projection = clip.projected_outer_fade(tempo_map)?;
         let fade = OuterPlaybackFade::projected(projection.as_ref(), edit.domain.clock)?;
         self.compile_captured_clip_at_tempo_with_window(
-            tempo_map, clip, edit, asset, source, fade, 0,
+            super::view::ViewCompileTarget {
+                tempo_map,
+                clip,
+                edit,
+                asset,
+            },
+            source,
+            fade,
+            0,
         )
     }
 
@@ -218,10 +226,12 @@ impl AudioTransformPreparation {
                 .map(Some);
         }
         self.compile_captured_clip_at_tempo_with_window(
-            tempo_map,
-            clip,
-            edit,
-            asset,
+            super::view::ViewCompileTarget {
+                tempo_map,
+                clip,
+                edit,
+                asset,
+            },
             PreparedAudioSourceRef::Resident(audio),
             fade,
             window_offset,
@@ -239,21 +249,31 @@ impl AudioTransformPreparation {
         fade: Option<OuterPlaybackFade<'_>>,
     ) -> Result<Option<Clip>, Invalid> {
         self.compile_captured_clip_at_tempo_with_window(
-            tempo_map, clip, edit, asset, source, fade, 0,
+            super::view::ViewCompileTarget {
+                tempo_map,
+                clip,
+                edit,
+                asset,
+            },
+            source,
+            fade,
+            0,
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn compile_captured_clip_at_tempo_with_window(
         &self,
-        tempo_map: &hex_project::TempoMap,
-        clip: &hex_project::Clip,
-        edit: &AudioClipEdit,
-        asset: &Asset,
+        target: super::view::ViewCompileTarget<'_>,
         source: PreparedAudioSourceRef<'_>,
         fade: Option<OuterPlaybackFade<'_>>,
         window_offset: u64,
     ) -> Result<Option<Clip>, Invalid> {
+        let super::view::ViewCompileTarget {
+            tempo_map,
+            clip,
+            edit,
+            asset,
+        } = target;
         if fade.is_some() != (edit.domain.fade_clock == hex_project::AudioClipFadeClock::Outer) {
             return Err(Invalid(
                 "clip source fade differs from its processing clock",
@@ -461,10 +481,12 @@ impl AudioTransformPreparation {
             && let Some(window) = self.resolve_clip_source_window(clip, tempo_map, asset)?
         {
             return self.compile_captured_clip_at_tempo_with_window(
-                tempo_map,
-                clip,
-                edit,
-                asset,
+                super::view::ViewCompileTarget {
+                    tempo_map,
+                    clip,
+                    edit,
+                    asset,
+                },
                 PreparedAudioSourceRef::Resident(window.audio()),
                 fade,
                 window.offset(),

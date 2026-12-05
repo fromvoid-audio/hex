@@ -16,29 +16,39 @@ impl SessionPlayback {
         l: &mut AudioRootStorageLedger<'a>,
     ) -> Result<(), AudioStorageError> {
         let Self {
-            live_expression,
-            computer_keyboard,
-            paused_source_monitor,
-            defer_paused_source_monitor: _,
-            current_sampler_keyboards,
-            current_sampler_keyboard_epoch: _,
-            current_sampler_keyboard_revoked: _,
-            capture_runtime: _,
-            capture_epoch: _,
-            gain_recording_override: _,
-            live_gain: _,
-            mixer_recording: _,
-            native_parameter_state,
-            live_native_input: _,
+            live_input:
+                LiveInputState {
+                    live_expression,
+                    computer_keyboard,
+                    paused_source_monitor,
+                    defer_paused_source_monitor: _,
+                    current_sampler_keyboards,
+                    current_sampler_keyboard_epoch: _,
+                    current_sampler_keyboard_revoked: _,
+                },
+            capture_gain: _,
+            native_input:
+                NativeInputState {
+                    native_parameter_state,
+                    live_native_input: _,
+                },
             compensation,
-            device_metering: _,
-            render_work: _, // inline scalar timing scratch, charged by size_of::<Self>()
+            telemetry:
+                TelemetryState {
+                    device_metering: _,
+                    render_work: _, // inline scalar timing scratch, charged by size_of::<Self>()
+                    meter_cells,
+                },
             revision,
-            transient_loop: _,
-            browser_audition: _,
+            aux_routers:
+                AuxRoutingState {
+                    processor_midi_router,
+                    multi_output_router,
+                    browser_audition: _,
+                    stream_miss_fades: _,
+                },
             midi_admission,
             clocks: _, // inline transport/clock state, charged by size_of::<Self>()
-            stream_miss_fades: _,
             route_state:
                 RouteState {
                     routes,
@@ -74,14 +84,9 @@ impl SessionPlayback {
             return_chains,
             main_chain,
             render_scratch,
-            meter_cells,
             return_effect_tails,
             mutable_instruments,
             foreign_arrangement,
-            processor_midi_router,
-            multi_output_router,
-            mutable_onsets,
-            mutable_events,
             tails:
                 DetachedTailBank {
                     groups: tail_groups,
@@ -98,24 +103,36 @@ impl SessionPlayback {
                     output_scratch: _,
                     group_limit: _,
                 },
-            retained_contexts,
-            context_lease_plan,
-            analytic_continuations,
+            analytic_state:
+                AnalyticContinuationState {
+                    mutable_onsets,
+                    mutable_events,
+                    retained_contexts,
+                    context_lease_plan,
+                    analytic_continuations,
+                    analytic_import,
+                },
             spans,
-            handoff_scratch,
-            analytic_import,
-            monitor_source_releases: _,
-            stopped_input: _,
-            linear_arrangement_export,
-            current_sampler_console: _,
-            candidate_admission_open,
-            live_restart: _,
-            native_removal,
-            main_pass_delay,
-            foreign_continuation,
-            require_continuous_insert: _,
-            hosted_move: _,
-            return_fade: _,
+            handoff_policy:
+                HandoffPolicyState {
+                    handoff_scratch,
+                    transient_loop: _,
+                    monitor_source_releases: _,
+                    stopped_input: _,
+                    linear_arrangement_export,
+                    current_sampler_console: _,
+                    candidate_admission_open,
+                    require_continuous_insert: _,
+                    hosted_move: _,
+                    foreign_continuation,
+                    live_restart: _,
+                },
+            device_transitions:
+                DeviceTransitionState {
+                    native_removal,
+                    main_pass_delay,
+                    return_fade: _,
+                },
         } = self;
         // The closed owner has no source effect lease or backing quote yet.
         if native_removal.is_some()

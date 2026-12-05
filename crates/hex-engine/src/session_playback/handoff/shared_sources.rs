@@ -262,22 +262,41 @@ impl SharedSourceHandoff {
     pub(super) fn handles_new(&self, index: usize) -> bool {
         self.new_for_old.contains(&index) || self.retarget_for_old.contains(&index)
     }
-    #[allow(clippy::too_many_arguments)] // Explicit candidate/donor owners and timing facts.
+}
+
+pub(super) struct SharedSourcePrepareInput<'a> {
+    pub(super) revision: &'a PreparedRevision,
+    pub(super) runtimes: &'a [Option<MutableInstrumentTrackRuntime>],
+    pub(super) routes: &'a [TrackRoute],
+    pub(super) admission: Option<&'a crate::session_inventory::PreparedSessionMidiAdmission>,
+    pub(super) source_voice_envelopes: &'a [u16; MAX_TRACKS],
+    pub(super) looping: bool,
+    pub(super) previous: &'a SessionPlayback,
+    pub(super) timing_changed: bool,
+    pub(super) arrangement_tempo_remap: bool,
+    pub(super) arrangement_loop_continuity: bool,
+    pub(super) retiring_source: Option<usize>,
+}
+
+impl SharedSourceHandoff {
     pub(super) fn prepare_into(
-        revision: &PreparedRevision,
-        runtimes: &[Option<MutableInstrumentTrackRuntime>],
-        routes: &[TrackRoute],
-        admission: Option<&crate::session_inventory::PreparedSessionMidiAdmission>,
-        source_voice_envelopes: &[u16; MAX_TRACKS],
-        looping: bool,
-        previous: &SessionPlayback,
-        timing_changed: bool,
-        arrangement_tempo_remap: bool,
-        arrangement_loop_continuity: bool,
-        retiring_source: Option<usize>,
+        input: SharedSourcePrepareInput<'_>,
         spans: &mut MidiSpanBuffer,
         plan: &mut Self,
     ) -> Result<(), SessionPlaybackError> {
+        let SharedSourcePrepareInput {
+            revision,
+            runtimes,
+            routes,
+            admission,
+            source_voice_envelopes,
+            looping,
+            previous,
+            timing_changed,
+            arrangement_tempo_remap,
+            arrangement_loop_continuity,
+            retiring_source,
+        } = input;
         plan.reset();
         let old_routing = previous.revision.source_routing();
         let new_routing = revision.source_routing();
@@ -316,16 +335,21 @@ impl SharedSourceHandoff {
                 let same_device = old_runtime.expression_identity.is_some()
                     && old_runtime.expression_identity
                         == revision.arrangement().tracks()[new_index].instrument_id;
-                let held_input = previous.computer_keyboard.as_ref().is_some_and(|keyboard| {
-                    keyboard.has_mutable_source_input_voices()
-                        && previous
-                            .route_state
-                            .routes
-                            .iter()
-                            .position(|route| route.id == keyboard.track())
-                            .and_then(|index| old_routing.source(index))
-                            == Some(source)
-                });
+                let held_input =
+                    previous
+                        .live_input
+                        .computer_keyboard
+                        .as_ref()
+                        .is_some_and(|keyboard| {
+                            keyboard.has_mutable_source_input_voices()
+                                && previous
+                                    .route_state
+                                    .routes
+                                    .iter()
+                                    .position(|route| route.id == keyboard.track())
+                                    .and_then(|index| old_routing.source(index))
+                                    == Some(source)
+                        });
                 let precut_analytic = same_device
                     && analytic_source_has_precut(revision, admission, previous, new_index, spans)?;
                 if (shared || same_device || old_runtime.has_committed_live_occurrences())

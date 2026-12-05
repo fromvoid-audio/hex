@@ -100,7 +100,8 @@ impl SessionPlayback {
                     .filter_map(|tail| tail.runtime.resources.as_ref()),
             )
             .chain(
-                self.computer_keyboard
+                self.live_input
+                    .computer_keyboard
                     .iter()
                     .filter_map(|keyboard| keyboard.resources.as_ref()),
             )
@@ -133,6 +134,7 @@ impl SessionPlayback {
         let mut playback = Self::new_with_policy_scoped(revision, false, None)
             .map_err(|_| Error::UnsupportedGraph)?;
         playback
+            .live_input
             .current_sampler_keyboards
             .try_reserve_exact(sources.metadata.configurations().len())
             .map_err(|_| Error::Allocation)?;
@@ -148,7 +150,7 @@ impl SessionPlayback {
                 &resources,
             )
             .map_err(|_| Error::UnsupportedGraph)?;
-            playback.current_sampler_keyboards.push(keyboard);
+            playback.live_input.current_sampler_keyboards.push(keyboard);
         }
         if playback
             .accounted_runtime_storage_bytes()
@@ -171,11 +173,11 @@ impl SessionPlayback {
         {
             return Err(Error::ReservationExceeded);
         }
-        playback.current_sampler_console = true;
+        playback.handoff_policy.current_sampler_console = true;
         Ok(playback)
     }
     pub(crate) fn current_sampler_console_available(&self) -> bool {
-        self.current_sampler_console
+        self.handoff_policy.current_sampler_console
     }
     pub(crate) fn current_sampler_runtime_preflight(
         revision: &PreparedRevision,
@@ -313,29 +315,30 @@ impl SessionPlayback {
         // Exhaustive owning-field match: other buffers belong to the Session
         // container group, not independent transferable device/context groups.
         let Self {
-            live_expression,
-            computer_keyboard,
-            paused_source_monitor: _,
-            defer_paused_source_monitor: _,
-            current_sampler_keyboards: _,
-            current_sampler_keyboard_epoch: _,
-            current_sampler_keyboard_revoked: _,
-            capture_runtime: _,
-            capture_epoch: _,
-            gain_recording_override: _,
-            live_gain: _,
-            mixer_recording: _,
-            native_parameter_state: _,
-            live_native_input: _,
+            live_input:
+                LiveInputState {
+                    live_expression,
+                    computer_keyboard,
+                    paused_source_monitor: _,
+                    defer_paused_source_monitor: _,
+                    current_sampler_keyboards: _,
+                    current_sampler_keyboard_epoch: _,
+                    current_sampler_keyboard_revoked: _,
+                },
+            capture_gain: _,
+            native_input: _,
             compensation,
-            device_metering: _,
-            render_work: _,
+            telemetry: _,
             revision: _,
-            transient_loop: _,
-            browser_audition: _,
+            aux_routers:
+                AuxRoutingState {
+                    processor_midi_router,
+                    multi_output_router,
+                    browser_audition: _,
+                    stream_miss_fades: _,
+                },
             midi_admission: _,
             clocks: _,
-            stream_miss_fades: _,
             route_state: _,
             scratch: _,
             source_effects: _, // retained by the Session container, not separately transferred
@@ -343,14 +346,9 @@ impl SessionPlayback {
             return_chains,
             main_chain,
             render_scratch: _,
-            meter_cells: _,
             return_effect_tails,
             mutable_instruments,
             foreign_arrangement,
-            processor_midi_router,
-            multi_output_router,
-            mutable_onsets: _,
-            mutable_events: _,
             tails:
                 DetachedTailBank {
                     groups: tail_groups,
@@ -367,24 +365,31 @@ impl SessionPlayback {
                     output_scratch: _,
                     group_limit: _,
                 },
-            retained_contexts,
-            context_lease_plan: _,
-            analytic_continuations: _,
+            analytic_state:
+                AnalyticContinuationState {
+                    mutable_onsets: _,
+                    mutable_events: _,
+                    retained_contexts,
+                    context_lease_plan: _,
+                    analytic_continuations: _,
+                    analytic_import: _,
+                },
             spans: _,
-            handoff_scratch: _,
-            analytic_import: _,
-            monitor_source_releases: _,
-            stopped_input: _,
-            linear_arrangement_export: _,
-            current_sampler_console: _,
-            candidate_admission_open: _,
-            require_continuous_insert: _,
-            hosted_move: _,
-            foreign_continuation,
-            live_restart: _,
-            native_removal: _,
-            main_pass_delay: _,
-            return_fade: _,
+            handoff_policy:
+                HandoffPolicyState {
+                    handoff_scratch: _,
+                    transient_loop: _,
+                    monitor_source_releases: _,
+                    stopped_input: _,
+                    linear_arrangement_export: _,
+                    current_sampler_console: _,
+                    candidate_admission_open: _,
+                    require_continuous_insert: _,
+                    hosted_move: _,
+                    foreign_continuation,
+                    live_restart: _,
+                },
+            device_transitions: _,
         } = self;
         // Fresh Main metadata must match before any location is emitted.
         // A real owning transfer can later leave an allocation-free empty
@@ -398,7 +403,7 @@ impl SessionPlayback {
                 .all(|(actual, prepared)| actual.matches_prepared_runtime_storage(prepared));
         let main_present = main_chain.storage_view().entry_capacity_bytes() != Some(0);
         let moved_empty_main =
-            !self.candidate_admission_open && main_chain.is_empty() && !main_present;
+            !self.handoff_policy.candidate_admission_open && main_chain.is_empty() && !main_present;
         if (!main_matches && !moved_empty_main)
             || foreign_continuation.is_some()
             || !foreign_arrangement.is_empty()
@@ -448,7 +453,7 @@ impl SessionPlayback {
         Ok(())
     }
     pub(crate) fn set_device_metering(&mut self, enabled: bool) {
-        self.device_metering = enabled;
+        self.telemetry.device_metering = enabled;
         for chain in self
             .device_chains
             .iter_mut()
@@ -612,9 +617,9 @@ impl SessionPlayback {
                 "this instrument mode does not support controller input",
             ));
         }
-        let previous = self.live_expression.replace(input);
+        let previous = self.live_input.live_expression.replace(input);
         if self.validate_candidate_runtime_storage(0).is_err() {
-            self.live_expression = previous;
+            self.live_input.live_expression = previous;
             return Err(crate::Invalid(
                 "controller input exceeds graph storage budget",
             ));

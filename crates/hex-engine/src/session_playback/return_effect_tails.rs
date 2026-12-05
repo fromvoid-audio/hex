@@ -529,6 +529,38 @@ impl ReturnEffectTailPlan {
         }
         Ok(())
     }
+}
+
+/// Borrowed budget counters accumulated across return-bus and main-chain tail preflight.
+pub(super) struct ReturnTailBudget<'a> {
+    pub(super) processor_count: &'a mut usize,
+    pub(super) runtime_bytes: &'a mut usize,
+    pub(super) entry_count: &'a mut usize,
+}
+
+/// Borrowed revision and policy context for return-bus tail preflight.
+pub(super) struct ReturnTailPreflightContext<'a> {
+    pub(super) old_buses: &'a [ReturnBus],
+    pub(super) old_chains: &'a [NativeRuntimeChain],
+    pub(super) old_tails: &'a ReturnEffectTailBank,
+    pub(super) new_buses: &'a [ReturnBus],
+    pub(super) new_chains: &'a [NativeRuntimeChain],
+    pub(super) sample_rate: u32,
+    pub(super) continuation: Option<&'a hex_lattice::ForeignConfigurationContinuation<'a>>,
+    pub(super) tail_policy: DeviceEditTailPolicy,
+}
+
+/// Borrowed main-chain inputs for main-bus tail preflight.
+pub(super) struct MainTailPreflightContext<'a> {
+    pub(super) old: &'a NativeRuntimeChain,
+    pub(super) current: &'a NativeRuntimeChain,
+    pub(super) pre_main_arrival: u32,
+    pub(super) sample_rate: u32,
+    pub(super) continuation: Option<&'a hex_lattice::ForeignConfigurationContinuation<'a>>,
+    pub(super) tail_policy: DeviceEditTailPolicy,
+}
+
+impl ReturnEffectTailPlan {
     #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     pub(super) fn preflight(
@@ -546,42 +578,51 @@ impl ReturnEffectTailPlan {
     ) -> Result<Self, SessionPlaybackError> {
         let mut plan = Self::empty();
         Self::preflight_into(
-            old_buses,
-            old_chains,
-            old_tails,
-            new_buses,
-            new_chains,
-            sample_rate,
-            processor_count,
-            runtime_bytes,
-            entry_count,
-            continuation,
-            tail_policy,
+            ReturnTailPreflightContext {
+                old_buses,
+                old_chains,
+                old_tails,
+                new_buses,
+                new_chains,
+                sample_rate,
+                continuation,
+                tail_policy,
+            },
+            &mut ReturnTailBudget {
+                processor_count,
+                runtime_bytes,
+                entry_count,
+            },
             &mut plan,
             |_, _| Ok(()),
         )?;
         Ok(plan)
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn preflight_into(
-        old_buses: &[ReturnBus],
-        old_chains: &[NativeRuntimeChain],
-        old_tails: &ReturnEffectTailBank,
-        new_buses: &[ReturnBus],
-        new_chains: &[NativeRuntimeChain],
-        sample_rate: u32,
-        processor_count: &mut usize,
-        runtime_bytes: &mut usize,
-        entry_count: &mut usize,
-        continuation: Option<&hex_lattice::ForeignConfigurationContinuation<'_>>,
-        tail_policy: DeviceEditTailPolicy,
+        ctx: ReturnTailPreflightContext<'_>,
+        budget: &mut ReturnTailBudget<'_>,
         plan: &mut Self,
         mut validate_cut_foreign: impl FnMut(
             &NativeRuntimeChain,
             usize,
         ) -> Result<(), SessionPlaybackError>,
     ) -> Result<(), SessionPlaybackError> {
+        let ReturnTailPreflightContext {
+            old_buses,
+            old_chains,
+            old_tails,
+            new_buses,
+            new_chains,
+            sample_rate,
+            continuation,
+            tail_policy,
+        } = ctx;
+        let ReturnTailBudget {
+            processor_count,
+            runtime_bytes,
+            entry_count,
+        } = budget;
         if old_buses.len() > MAX_RETURN_TRACKS
             || new_buses.len() > MAX_RETURN_TRACKS
             || old_chains.len() != old_buses.len()
@@ -775,23 +816,28 @@ impl ReturnEffectTailPlan {
         Ok(())
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn preflight_main(
         &mut self,
-        old: &NativeRuntimeChain,
-        current: &NativeRuntimeChain,
-        pre_main_arrival: u32,
-        sample_rate: u32,
-        processor_count: &mut usize,
-        runtime_bytes: &mut usize,
-        entry_count: &mut usize,
-        continuation: Option<&hex_lattice::ForeignConfigurationContinuation<'_>>,
-        tail_policy: DeviceEditTailPolicy,
+        ctx: MainTailPreflightContext<'_>,
+        budget: &mut ReturnTailBudget<'_>,
         mut validate_cut_foreign: impl FnMut(
             &NativeRuntimeChain,
             usize,
         ) -> Result<(), SessionPlaybackError>,
     ) -> Result<(), SessionPlaybackError> {
+        let MainTailPreflightContext {
+            old,
+            current,
+            pre_main_arrival,
+            sample_rate,
+            continuation,
+            tail_policy,
+        } = ctx;
+        let ReturnTailBudget {
+            processor_count,
+            runtime_bytes,
+            entry_count,
+        } = budget;
         if tail_policy == DeviceEditTailPolicy::RequireConfirmation {
             self.main_insert_transition = current.native_insert_transition_from(old, continuation);
             if self.main_insert_transition.is_some() {

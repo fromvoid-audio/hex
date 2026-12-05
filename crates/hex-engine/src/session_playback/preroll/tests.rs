@@ -212,12 +212,14 @@ fn prepared_note_chase_resource_and_page_constructors_match_direct_starts() {
             PreparedRevision::prepare_with_registries_and_sampler_sources(
                 project,
                 &std::collections::BTreeMap::new(),
-                Arc::new(crate::SineTable::new()),
-                None,
-                &hex_devices::native_registry().unwrap(),
-                &hex_devices::native_instrument_registry().unwrap(),
-                &crate::audio_transform::AudioTransformPreparation::default(),
-                Some(&compiler),
+                crate::prepared_revision::RegistrySamplerPrepareInputs {
+                    sine_table: Arc::new(crate::SineTable::new()),
+                    previous_session: None,
+                    effects: &hex_devices::native_registry().unwrap(),
+                    instruments: &hex_devices::native_instrument_registry().unwrap(),
+                    transforms: &crate::audio_transform::AudioTransformPreparation::default(),
+                    samplers: Some(&compiler),
+                },
             )
             .unwrap(),
         );
@@ -264,10 +266,21 @@ fn prepared_note_chase_resource_and_page_constructors_match_direct_starts() {
                     expected
                 );
                 let mut pages = NoPrerollPages(0);
-                let mut paged = SessionPlayback::prepare_ordinary_arrangement_preroll_with_pages_and_note_chase(
-                    Arc::clone(&revision), &resources, 512, 0, true, section, note_chase,
-                    &cancelled, &mut pages,
-                ).unwrap();
+                let mut paged =
+                    SessionPlayback::prepare_ordinary_arrangement_preroll_with_pages_and_note_chase(
+                        OrdinaryPrerollRequest {
+                            revision: Arc::clone(&revision),
+                            resources: &resources,
+                            destination_frame: 512,
+                            work_budget_frames: 0,
+                            start_playing: true,
+                            section,
+                        },
+                        note_chase,
+                        &cancelled,
+                        &mut pages,
+                    )
+                    .unwrap();
                 assert_eq!(
                     pages.0, 0,
                     "ordinary preparation must not demand a song prefix"
@@ -292,12 +305,14 @@ fn prepared_note_chase_resource_and_page_constructors_match_direct_starts() {
                     );
                     let mut default_paged =
                         SessionPlayback::prepare_ordinary_arrangement_preroll_with_pages(
-                            Arc::clone(&revision),
-                            &resources,
-                            512,
-                            0,
-                            true,
-                            section,
+                            OrdinaryPrerollRequest {
+                                revision: Arc::clone(&revision),
+                                resources: &resources,
+                                destination_frame: 512,
+                                work_budget_frames: 0,
+                                start_playing: true,
+                                section,
+                            },
                             &cancelled,
                             &mut pages,
                         )
@@ -410,13 +425,15 @@ fn prepared_note_chase_off_refuses_private_scope_before_construction_or_replay()
         let rendered = std::cell::Cell::new(false);
         assert_eq!(
             SessionPlayback::prepare_arrangement_preroll_from_revision_with_policy(
-                revision,
-                512,
-                0,
-                true,
-                0,
-                PrerollRuntimePolicy::Interactive(crate::NoteChase::Off),
-                None,
+                PrerollPolicyRequest {
+                    revision,
+                    destination_frame: 512,
+                    work_budget_frames: 0,
+                    start_playing: true,
+                    storage_budget_bytes: 0,
+                    policy: PrerollRuntimePolicy::Interactive(crate::NoteChase::Off),
+                    resources: None,
+                },
                 || false,
                 |_, _| {
                     rendered.set(true);
@@ -557,13 +574,15 @@ fn history_preserving_refuses_work_storage_loop_and_cancellation_atomically() {
         ] {
             polls.set(0);
             let error = SessionPlayback::prepare_arrangement_preroll_from_revision_with_policy(
-                Arc::clone(&revision),
-                256,
-                256,
-                true,
-                storage,
-                PrerollRuntimePolicy::HistoryPreservingInteractive,
-                None,
+                PrerollPolicyRequest {
+                    revision: Arc::clone(&revision),
+                    destination_frame: 256,
+                    work_budget_frames: 256,
+                    start_playing: true,
+                    storage_budget_bytes: storage,
+                    policy: PrerollRuntimePolicy::HistoryPreservingInteractive,
+                    resources: None,
+                },
                 || {
                     let count = polls.get();
                     polls.set(count + 1);
@@ -576,13 +595,15 @@ fn history_preserving_refuses_work_storage_loop_and_cancellation_atomically() {
         }
         assert_eq!(
             SessionPlayback::prepare_arrangement_preroll_from_revision_with_policy(
-                Arc::clone(&revision),
-                256,
-                256,
-                true,
-                MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES,
-                PrerollRuntimePolicy::HistoryPreservingInteractive,
-                None,
+                PrerollPolicyRequest {
+                    revision: Arc::clone(&revision),
+                    destination_frame: 256,
+                    work_budget_frames: 256,
+                    start_playing: true,
+                    storage_budget_bytes: MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES,
+                    policy: PrerollRuntimePolicy::HistoryPreservingInteractive,
+                    resources: None,
+                },
                 || false,
                 |_, _| Err(ArrangementPrerollError::MediaPreparation(
                     "unavailable media"
@@ -628,12 +649,14 @@ fn history_preserving_requires_the_exact_ordinary_resource_scope() {
             PreparedRevision::prepare_with_registries_and_sampler_sources(
                 &project,
                 &std::collections::BTreeMap::new(),
-                Arc::new(crate::SineTable::new()),
-                None,
-                &hex_devices::native_registry().unwrap(),
-                &hex_devices::native_instrument_registry().unwrap(),
-                &crate::audio_transform::AudioTransformPreparation::default(),
-                Some(&compiler),
+                crate::prepared_revision::RegistrySamplerPrepareInputs {
+                    sine_table: Arc::new(crate::SineTable::new()),
+                    previous_session: None,
+                    effects: &hex_devices::native_registry().unwrap(),
+                    instruments: &hex_devices::native_instrument_registry().unwrap(),
+                    transforms: &crate::audio_transform::AudioTransformPreparation::default(),
+                    samplers: Some(&compiler),
+                },
             )
             .unwrap(),
         );

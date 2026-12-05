@@ -340,12 +340,15 @@ impl StreamPlayback<'_> {
             (Runtime::Ordinary(next, _), Runtime::Ordinary(old, _)) => next
                 .preview_stream_handoff_with_continuation_and_report(
                     old,
-                    maximum_frames,
-                    playing,
+                    crate::session_playback::HandoffPreviewSpec {
+                        maximum_frames,
+                        playing,
+                        ordinary: true,
+                        fenced_restart: false,
+                        continuation: Some(continuation),
+                        anchor: None,
+                    },
                     visit,
-                    true,
-                    false,
-                    Some(continuation),
                 )
                 .map(|(window, _)| window),
             _ => Err(PlaybackHandoffError::RuntimeFenceChanged),

@@ -19,6 +19,7 @@ impl SessionPlayback {
 
     pub(super) fn source_input_receiver(&self) -> Option<usize> {
         let keyboard = self
+            .live_input
             .computer_keyboard
             .as_ref()
             .filter(|keyboard| keyboard.is_source_input())?;
@@ -34,21 +35,37 @@ impl SessionPlayback {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+pub(super) struct SourceLiveInput<'a, 't> {
+    pub(super) revision: &'a PreparedRevision,
+    pub(super) keyboard: Option<&'a mut crate::computer_keyboard::ComputerKeyboardRuntime>,
+    pub(super) source: Option<&'a mut MutableInstrumentTrackRuntime>,
+    pub(super) onsets: &'a mut MutableOnsetBuffer,
+    pub(super) events: &'a mut Vec<hex_lattice::NativeInstrumentEvent>,
+    pub(super) authored: usize,
+    pub(super) performance: u64,
+    pub(super) timing: &'a crate::prepared_tempo::SessionTimingView<'t>,
+    pub(super) playing: bool,
+    pub(super) parameter_values: Option<&'a dyn hex_lattice::NativeParameterAutomation>,
+    pub(super) pending: Option<super::super::PendingSharedLive>,
+}
+
 pub(super) fn render_source_live_input(
-    revision: &PreparedRevision,
-    keyboard: Option<&mut crate::computer_keyboard::ComputerKeyboardRuntime>,
-    source: Option<&mut MutableInstrumentTrackRuntime>,
-    onsets: &mut MutableOnsetBuffer,
-    events: &mut Vec<hex_lattice::NativeInstrumentEvent>,
-    authored: usize,
-    performance: u64,
+    input: SourceLiveInput<'_, '_>,
     output: &mut [Frame],
-    timing: &crate::prepared_tempo::SessionTimingView<'_>,
-    playing: bool,
-    parameter_values: Option<&dyn hex_lattice::NativeParameterAutomation>,
-    pending: Option<super::super::PendingSharedLive>,
 ) -> Result<(), SessionPlaybackError> {
+    let SourceLiveInput {
+        revision,
+        keyboard,
+        source,
+        onsets,
+        events,
+        authored,
+        performance,
+        timing,
+        playing,
+        parameter_values,
+        pending,
+    } = input;
     if source.is_some() && output.len() > 256 {
         return Err(SessionPlaybackError::InvalidCommand);
     }
@@ -125,12 +142,13 @@ pub(super) fn render_source_live_input(
                     performance,
                     output,
                     onsets,
-                    &[],
                     events,
-                    Some(&source_clock),
-                    &hex_lattice::EMPTY_DEVICE_RESOURCES,
+                    crate::mutable_instrument::SegmentHostInputs {
+                        clock: Some(&source_clock),
+                        automation: parameter_values,
+                        ..Default::default()
+                    },
                     None,
-                    parameter_values,
                 )
                 .map_err(|error| error.render_error())?;
         }

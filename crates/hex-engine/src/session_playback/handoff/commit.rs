@@ -1,7 +1,7 @@
 //! Planned handoff admission and runtime state commit.
 use super::*;
 
-mod analytic_import;
+pub(super) mod analytic_import;
 mod chain_and_tail_plan;
 mod commit_transfer;
 mod compensation_plan;
@@ -17,20 +17,24 @@ use chain_and_tail_plan::ChainPlanInput;
 use compensation_plan::CompensationInput;
 use preflight::PreflightInput;
 
+pub(super) struct PlannedHandoffOptions<'a> {
+    pub(super) live: bool,
+    pub(super) restart: Restart,
+    pub(super) source_transfer: Option<&'a crate::source_effect_stage::SourceEffectTransfer>,
+    pub(super) continuation: Option<&'a hex_lattice::ForeignConfigurationContinuation<'a>>,
+    pub(super) anchor: Option<&'a PreparedTempoAnchor>,
+}
+
 impl SessionPlayback {
-    #[allow(clippy::too_many_arguments)] // Keep the handoff's borrow-disjoint inputs explicit.
     pub(super) fn inherit_state_planned_once(
         &mut self,
         previous: &mut Self,
         groups: Option<crate::audio_candidate::groups::Transfer<'_>>,
         demand: Option<&mut super::stream_demand::HandoffDemand<'_>>,
-        live: bool,
-        restart: Restart,
-        source_transfer: Option<&crate::source_effect_stage::SourceEffectTransfer>,
-        continuation: Option<&hex_lattice::ForeignConfigurationContinuation<'_>>,
-        anchor: Option<&PreparedTempoAnchor>,
+        options: PlannedHandoffOptions<'_>,
     ) -> Result<SessionHandoffReport, SessionPlaybackError> {
         let mut scratch = self
+            .handoff_policy
             .handoff_scratch
             .take()
             .ok_or(SessionPlaybackError::DeviceRuntime)?;
@@ -39,30 +43,28 @@ impl SessionPlayback {
             &mut scratch,
             groups,
             demand,
-            live,
-            restart,
-            source_transfer,
-            continuation,
-            anchor,
+            options,
         );
-        self.handoff_scratch = Some(scratch);
+        self.handoff_policy.handoff_scratch = Some(scratch);
         result
     }
 
     #[inline(never)]
-    #[allow(clippy::too_many_arguments)] // Keep the handoff's borrow-disjoint inputs explicit.
     fn inherit_state_planned_with_scratch(
         &mut self,
         previous: &mut Self,
         scratch: &mut HandoffScratch,
         groups: Option<crate::audio_candidate::groups::Transfer<'_>>,
         demand: Option<&mut super::stream_demand::HandoffDemand<'_>>,
-        live: bool,
-        restart: Restart,
-        source_transfer: Option<&crate::source_effect_stage::SourceEffectTransfer>,
-        continuation: Option<&hex_lattice::ForeignConfigurationContinuation<'_>>,
-        anchor: Option<&PreparedTempoAnchor>,
+        options: PlannedHandoffOptions<'_>,
     ) -> Result<SessionHandoffReport, SessionPlaybackError> {
+        let PlannedHandoffOptions {
+            live,
+            restart,
+            source_transfer,
+            continuation,
+            anchor,
+        } = options;
         let preflight = self.preflight_handoff(
             previous,
             PreflightInput {
@@ -117,20 +119,22 @@ mod tests {
         let mut previous = SessionPlayback::new(Arc::clone(&rev)).unwrap();
         previous.play_from(64).unwrap();
         let mut candidate = SessionPlayback::new(rev).unwrap();
-        assert!(candidate.candidate_admission_open);
+        assert!(candidate.handoff_policy.candidate_admission_open);
         candidate
             .inherit_state_planned_once(
                 &mut previous,
                 None,
                 None,
-                false,
-                Restart::None,
-                None,
-                None,
-                None,
+                PlannedHandoffOptions {
+                    live: false,
+                    restart: Restart::None,
+                    source_transfer: None,
+                    continuation: None,
+                    anchor: None,
+                },
             )
             .unwrap();
-        assert!(!candidate.candidate_admission_open);
+        assert!(!candidate.handoff_policy.candidate_admission_open);
         assert_eq!(candidate.arrangement_frame(), 64);
     }
 
@@ -155,11 +159,13 @@ mod tests {
                         &mut previous,
                         None,
                         None,
-                        true,
-                        Restart::None,
-                        None,
-                        None,
-                        None,
+                        PlannedHandoffOptions {
+                            live: true,
+                            restart: Restart::None,
+                            source_transfer: None,
+                            continuation: None,
+                            anchor: None,
+                        },
                     )
                     .unwrap();
                 (candidate, previous)
@@ -167,8 +173,8 @@ mod tests {
             .unwrap()
             .join()
             .unwrap();
-        assert!(!candidate.candidate_admission_open);
+        assert!(!candidate.handoff_policy.candidate_admission_open);
         assert_eq!(candidate.arrangement_frame(), 128);
-        assert!(candidate.handoff_scratch.is_some());
+        assert!(candidate.handoff_policy.handoff_scratch.is_some());
     }
 }

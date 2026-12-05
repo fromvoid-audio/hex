@@ -133,7 +133,7 @@ impl Playback {
     ) -> Result<usize, crate::AudioStorageError> {
         self.runtime
             .session()
-            .and_then(|runtime| runtime.foreign_continuation.as_ref())
+            .and_then(|runtime| runtime.handoff_policy.foreign_continuation.as_ref())
             .map_or(Some(0), |states| states.retained_bytes())
             .ok_or(crate::AudioStorageError::Overflow)
     }
@@ -177,7 +177,7 @@ impl Playback {
                 "foreign continuation requires a fresh ordinary graph",
             ));
         };
-        runtime.foreign_continuation = Some(Box::new(retained));
+        runtime.handoff_policy.foreign_continuation = Some(Box::new(retained));
         Ok(())
     }
     /// Match a retry to the exact graph-owned comparison states. Equal bytes
@@ -191,7 +191,7 @@ impl Playback {
     ) -> bool {
         self.runtime
             .session()
-            .and_then(|runtime| runtime.foreign_continuation.as_ref())
+            .and_then(|runtime| runtime.handoff_policy.foreign_continuation.as_ref())
             .is_some_and(|states| {
                 states.identity == identity
                     && states.binding == binding
@@ -208,6 +208,7 @@ impl Playback {
     ) -> Option<hex_lattice_contract::ForeignProcessorBinding> {
         self.runtime
             .session()?
+            .handoff_policy
             .foreign_continuation
             .as_ref()
             .map(|states| states.binding)
@@ -228,7 +229,7 @@ impl Playback {
         let Some(states) = self
             .runtime
             .session()
-            .and_then(|runtime| runtime.foreign_continuation.as_ref())
+            .and_then(|runtime| runtime.handoff_policy.foreign_continuation.as_ref())
         else {
             return false;
         };
@@ -294,7 +295,7 @@ impl Playback {
     pub fn has_foreign_continuation_states(&self) -> bool {
         self.runtime
             .session()
-            .is_some_and(|runtime| runtime.foreign_continuation.is_some())
+            .is_some_and(|runtime| runtime.handoff_policy.foreign_continuation.is_some())
     }
 
     pub fn contains_device_resource_leases(&self) -> bool {

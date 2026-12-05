@@ -174,6 +174,7 @@ impl SessionPlayback {
                 .return_feed_plan
                 .keeps_feeds_after_removal(&old.return_feed_plan, removed_index)
             || previous
+                .device_transitions
                 .return_fade
                 .is_some_and(|fade| fade.id != removed.id)
             || previous
@@ -233,12 +234,13 @@ impl SessionPlayback {
             || before.master_mix() != after.master_mix()
             || !before.return_feed_plan.is_empty()
             || !after.return_feed_plan.is_empty()
-            || previous.main_pass_delay.is_some()
-            || self.main_pass_delay.is_some()
-            || previous.stopped_input.is_some()
-            || self.stopped_input.is_some()
-            || previous.live_gain.audible().is_some()
+            || previous.device_transitions.main_pass_delay.is_some()
+            || self.device_transitions.main_pass_delay.is_some()
+            || previous.handoff_policy.stopped_input.is_some()
+            || self.handoff_policy.stopped_input.is_some()
+            || previous.capture_gain.live_gain.audible().is_some()
             || previous
+                .device_transitions
                 .return_fade
                 .is_some_and(|fade| fade.id != old_bus.id)
             || previous.route_state.track_faders[..previous.route_state.routes.len()]

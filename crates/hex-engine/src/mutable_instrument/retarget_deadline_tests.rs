@@ -2,10 +2,9 @@
 //! prepared instrument retargets (Pulse #6833).
 use super::*;
 use hex_lattice::{
-    DeviceResources, EMPTY_DEVICE_RESOURCES, InstrumentHistoryRetargetPreparation,
-    MutableInstrumentRuntime, NativeInstrumentEvent, NativeInstrumentOccurrenceGain,
-    NativeInstrumentRuntimeError, PreparedInstrumentHistoryRetarget,
-    PreparedMutableInstrumentRuntime, StereoFrame,
+    DeviceResources, InstrumentHistoryRetargetPreparation, MutableInstrumentRuntime,
+    NativeInstrumentEvent, NativeInstrumentOccurrenceGain, NativeInstrumentRuntimeError,
+    PreparedInstrumentHistoryRetarget, PreparedMutableInstrumentRuntime, StereoFrame,
 };
 use hex_project::{Command, Created, Editor, Project};
 use std::any::Any;
@@ -411,12 +410,9 @@ fn lengthening_release_reconciles_held_and_released_deadlines_through_new_termin
                 0,
                 &mut out,
                 &mut onsets,
-                &[],
                 &mut events,
-                None,
-                &EMPTY_DEVICE_RESOURCES,
+                SegmentHostInputs::default(),
                 Some(&mut lookup),
-                None,
             )
             .unwrap();
         } else {
@@ -471,26 +467,22 @@ fn lengthening_release_reconciles_held_and_released_deadlines_through_new_termin
                     frame,
                     &mut single,
                     &mut onsets,
-                    &[],
                     &mut events,
-                    None,
-                    &EMPTY_DEVICE_RESOURCES,
+                    SegmentHostInputs::default(),
                     Some(&mut lookup),
-                    None,
                 )
                 .unwrap();
             } else {
                 next.process_segment_with_resources(
-                    track,
-                    frame,
-                    frame,
+                    TrackSegmentSpan {
+                        track,
+                        performance_start: frame,
+                        source_start: frame,
+                    },
                     &mut single,
                     &mut onsets,
-                    &[],
                     &mut events,
-                    None,
-                    &EMPTY_DEVICE_RESOURCES,
-                    None,
+                    SegmentHostInputs::default(),
                 )
                 .unwrap();
             }
@@ -562,11 +554,8 @@ fn live_voice_deadlines_reconcile_across_lengthen_shorten_zero_and_repeated_edit
             0,
             &mut block,
             &mut onsets,
-            &[],
             &mut events,
-            None,
-            &EMPTY_DEVICE_RESOURCES,
-            None,
+            SegmentHostInputs::default(),
             None,
         )
         .unwrap();
@@ -625,11 +614,8 @@ fn live_voice_deadlines_reconcile_across_lengthen_shorten_zero_and_repeated_edit
         8,
         &mut tail_block,
         &mut onsets,
-        &[],
         &mut events,
-        None,
-        &EMPTY_DEVICE_RESOURCES,
-        None,
+        SegmentHostInputs::default(),
         None,
     )
     .unwrap();

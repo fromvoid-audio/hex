@@ -12,7 +12,7 @@ pub(super) struct HostedTrackCut {
 
 impl SessionPlayback {
     pub(super) fn direct_hosted_track_cut_from(&self, previous: &Self) -> Option<HostedTrackCut> {
-        let HostedMoveRequest::Instrument(request) = self.hosted_move? else {
+        let HostedMoveRequest::Instrument(request) = self.handoff_policy.hosted_move? else {
             return None;
         };
         if !previous.clocks.playing
@@ -22,10 +22,10 @@ impl SessionPlayback {
             || previous.revision.contains_streamed_sources()
             || self.revision.source_routing().has_shared_sources()
             || previous.revision.source_routing().has_shared_sources()
-            || self.computer_keyboard.is_some()
-            || previous.computer_keyboard.is_some()
-            || self.live_expression.is_some()
-            || previous.live_expression.is_some()
+            || self.live_input.computer_keyboard.is_some()
+            || previous.live_input.computer_keyboard.is_some()
+            || self.live_input.live_expression.is_some()
+            || previous.live_input.live_expression.is_some()
             || !self.route_state.releases.is_empty()
             || !previous.route_state.releases.is_empty()
         {
