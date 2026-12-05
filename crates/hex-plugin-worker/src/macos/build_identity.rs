@@ -168,6 +168,26 @@ const NATIVE_SOURCE_INPUTS: &[(&str, &[u8])] = &[
         "macos_worker_main_lane.hpp",
         include_bytes!("../../native/macos_worker_main_lane.hpp"),
     ),
+    (
+        "macos_editor_frame.hpp",
+        include_bytes!("../../native/macos_editor_frame.hpp"),
+    ),
+    (
+        "macos_instance_wire_framing.hpp",
+        include_bytes!("../../native/macos_instance_wire_framing.hpp"),
+    ),
+    (
+        "macos_host_types.hpp",
+        include_bytes!("../../native/macos_host_types.hpp"),
+    ),
+    (
+        "macos_host_dispatch.hpp",
+        include_bytes!("../../native/macos_host_dispatch.hpp"),
+    ),
+    (
+        "macos_instance_lifecycle.hpp",
+        include_bytes!("../../native/macos_instance_lifecycle.hpp"),
+    ),
 ];
 
 /// Compute the deterministic SHA-256 over the full native macOS VST3 helper
