@@ -12,14 +12,26 @@ use std::{
 // scheduling may delay them and readiness or signals may wake the poll sooner.
 const CHECK_INTERVAL: Duration = Duration::from_millis(10);
 
-// Dense PCM requests with stereo sidechain key and a grouped editor touch are
-// the largest steady-state audio exchange. Reserve only `PCM_BYTES` upfront so
-// steady-state instances stay ~12-20 KiB instead of 16 MiB per lane; rare large
-// control/state-capture frames grow fallibly on demand and shrink back after
-// decode.
-pub(crate) const PCM_BYTES: usize = crate::transport::wire::MAX_DENSE_PACKET_BYTES
+// Steady-state PCM packet reservation covers the larger of:
+// - dense PCM request with stereo sidechain key and grouped editor touch, or
+// - full PCM reply with bounded discrete auxiliary stereo output buses.
+// Both stay below `hex_shm_ring::SLOT_CAPACITY` (16 KiB) so rare large
+// control/state-capture frames still grow fallibly on demand and shrink back.
+const MAX_REQUEST_PCM_BYTES: usize = crate::transport::wire::MAX_DENSE_PACKET_BYTES
     + crate::transport::MAX_FRAMES * 8
     + protocol::EditorTouchPlanSet::WIRE_BYTES;
+const MAX_REPLY_PCM_BYTES: usize = crate::transport::wire::HEADER_BYTES
+    + crate::transport::MAX_FRAMES * 8
+    + crate::transport::MAX_EVENTS * 12
+    + crate::transport::MAX_PARAMETER_POINTS * 16
+    + protocol::MAX_PARAMETER_EDITS * (32 + 24)
+    + 16
+    + protocol::MAX_DISCRETE_AUX_STEREO_BUSES * crate::transport::MAX_FRAMES * 8;
+pub(crate) const PCM_BYTES: usize = if MAX_REQUEST_PCM_BYTES > MAX_REPLY_PCM_BYTES {
+    MAX_REQUEST_PCM_BYTES
+} else {
+    MAX_REPLY_PCM_BYTES
+};
 const _: () = assert!(PCM_BYTES <= protocol::PACKET_LIMIT);
 const _: () = assert!(PCM_BYTES <= hex_shm_ring::SLOT_CAPACITY);
 

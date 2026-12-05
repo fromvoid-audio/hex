@@ -434,6 +434,282 @@ fn negotiated_output_buses_preserve_sdk_slots_names_and_actual_activation() {
 
 #[test]
 #[ignore = "explicit source-bound native instance and original SDK fixtures required"]
+fn discrete_aux_outputs_deliver_unmixed_buses_preserve_inactive_silence_and_fail_closed() {
+    use crate::protocol::{
+        DiscreteAuxOutputBlock, DiscreteAuxOutputConfig, MAX_DISCRETE_AUX_STEREO_BUSES,
+    };
+    use crate::transport::MidiEvent;
+
+    let build = build();
+    let instrument_request = |config: &Configuration, n: u64, note_on: bool| -> Block {
+        let mut block = Block {
+            binding: config.binding,
+            sequence: n,
+            first_frame: n * u64::from(config.quantum),
+            frames: config.quantum,
+            pcm: [[0.0; 2]; 256],
+            events: Events::default(),
+            parameters: crate::transport::Parameters::default(),
+            timing: None,
+            timing_changes: Default::default(),
+        };
+        if note_on {
+            block
+                .events
+                .push(MidiEvent {
+                    frame: 0,
+                    len: 3,
+                    bytes: [0x92, 60, 127],
+                    note_id: None,
+                    is_live: false,
+                })
+                .unwrap();
+        }
+        block
+    };
+
+    // 1. Both float32 (172) and double-only (173) multi-out instruments deliver
+    //    distinct unmixed Main + Bus 1 (mono) + Bus 2 (stereo) signals with
+    //    zero hot-path allocations, and preserve discrete mode across epochs.
+    for variant in [172_u32, 173] {
+        let case = Case::new();
+        let mut preparation = options().preparation;
+        preparation.input_channels = 0;
+        let pending = Pending::prepare(
+            &build,
+            source().with_discrete_aux_outputs(true),
+            preparation,
+            PreparationCancellation::new_on_control().unwrap(),
+            case.setup(variant),
+        )
+        .unwrap();
+        let expected_cfg = DiscreteAuxOutputConfig {
+            aux_bus_count: 2,
+            active_aux_mask: 0b11,
+        };
+        assert_eq!(pending.discrete_aux_outputs_config(), Some(expected_cfg));
+        let mut instance = pending
+            .complete_on_control(Some(options().presentation))
+            .unwrap();
+        assert_eq!(instance.discrete_aux_outputs_config(), Some(expected_cfg));
+
+        let mut aux_outputs = DiscreteAuxOutputBlock::new();
+        for n in 0..3_u64 {
+            let block = instrument_request(instance.configuration(), n, n == 0);
+            let output = if n == 1 {
+                #[cfg(feature = "allocation-probe")]
+                {
+                    let mut reply = None;
+                    let measured = allocation_counter::measure(|| {
+                        let out = instance
+                            .exchange_discrete_on_worker(block, &mut aux_outputs)
+                            .unwrap();
+                        let _b0 = aux_outputs.aux_bus_frames_or_silence(0);
+                        let _b1 = aux_outputs.aux_bus_frames_or_silence(1);
+                        let _oob = aux_outputs.aux_bus_frames_or_silence(99);
+                        reply = Some(out);
+                    });
+                    assert_eq!(
+                        (measured.count_total, measured.bytes_total),
+                        (0, 0),
+                        "discrete aux exchange must allocate zero bytes on hot path"
+                    );
+                    reply.unwrap()
+                }
+                #[cfg(not(feature = "allocation-probe"))]
+                {
+                    instance
+                        .exchange_discrete_on_worker(block, &mut aux_outputs)
+                        .unwrap()
+                }
+            } else {
+                instance
+                    .exchange_discrete_on_worker(block, &mut aux_outputs)
+                    .unwrap()
+            };
+            assert_eq!(aux_outputs.config(), expected_cfg);
+            assert_eq!(aux_outputs.frames(), 8);
+            let main = 0.5_f32 + n as f32 * 0.125;
+            let bus1 = aux_outputs.active_aux_bus_frames(0).unwrap();
+            let bus2 = aux_outputs.active_aux_bus_frames(1).unwrap();
+            assert_eq!(aux_outputs.active_aux_bus_frames(2), None);
+            assert_eq!(aux_outputs.aux_bus_frames_or_silence(2), &[[0.0, 0.0]; 8]);
+            assert_eq!(aux_outputs.aux_bus_frames_or_silence(99), &[[0.0, 0.0]; 8]);
+            for frame in 0..8 {
+                let mono = if (1..=3).contains(&frame) { 0.125 } else { 0.0 };
+                let left_marker = if frame == 1 || frame == 2 { 0.25 } else { 0.0 };
+                let right_marker = if frame == 1 || frame == 3 { -0.5 } else { 0.0 };
+                assert_eq!(
+                    output.pcm[frame],
+                    [main, main],
+                    "variant {variant} block {n} frame {frame}: Main must stay unmixed"
+                );
+                assert_eq!(bus1[frame], [mono, 0.0]);
+                assert_eq!(bus2[frame], [left_marker, right_marker]);
+            }
+        }
+
+        // Preserve discrete mode across quiesce -> resume epoch transition.
+        let quiescent = instance.quiesce_on_control().unwrap();
+        assert_eq!(quiescent.discrete_aux_outputs_config(), Some(expected_cfg));
+        let next_binding = Binding {
+            epoch: 5,
+            ..options().preparation.binding
+        };
+        let mut instance = quiescent
+            .resume_on_control(next_binding, Some(options().presentation))
+            .unwrap();
+        assert_eq!(instance.discrete_aux_outputs_config(), Some(expected_cfg));
+        let block = instrument_request(instance.configuration(), 3, false);
+        let output = instance
+            .with_discrete_aux_outputs_on_worker(&mut aux_outputs)
+            .exchange_timed_on_worker(block)
+            .unwrap();
+        assert!(output.sdk_process_ns.is_some());
+        assert_eq!(output.block.pcm[1], [0.875, 0.875]);
+        assert_eq!(aux_outputs.aux_bus_frames_or_silence(0)[1], [0.125, 0.0]);
+        assert_eq!(aux_outputs.aux_bus_frames_or_silence(1)[1], [0.25, -0.5]);
+
+        // Legacy non-discrete exchange on a discrete instance fails closed (never downmixes).
+        let legacy_block = instrument_request(instance.configuration(), 4, false);
+        assert!(instance.exchange_on_worker(legacy_block).is_err());
+        let retired = instance.cancel_and_reap_on_control().unwrap();
+        assert!(!retired.status.success());
+    }
+
+    // 2. Inactive auxiliary buses (variant 128) stay silent without shifting indices.
+    {
+        let case = Case::new();
+        let mut preparation = options().preparation;
+        preparation.input_channels = 0;
+        let mut instance = Pending::prepare(
+            &build,
+            source().with_discrete_aux_outputs(true),
+            preparation,
+            PreparationCancellation::new_on_control().unwrap(),
+            case.setup(128),
+        )
+        .unwrap()
+        .complete_on_control(Some(options().presentation))
+        .unwrap();
+        assert_eq!(
+            instance.discrete_aux_outputs_config(),
+            Some(DiscreteAuxOutputConfig {
+                aux_bus_count: 2,
+                active_aux_mask: 0,
+            })
+        );
+        let mut aux_outputs = DiscreteAuxOutputBlock::new();
+        let output = instance
+            .exchange_discrete_on_worker(
+                instrument_request(instance.configuration(), 0, true),
+                &mut aux_outputs,
+            )
+            .unwrap();
+        assert_eq!(output.pcm[1], [0.5, 0.5]);
+        assert_eq!(aux_outputs.active_aux_bus_frames(0), None);
+        assert_eq!(aux_outputs.active_aux_bus_frames(1), None);
+        assert_eq!(aux_outputs.aux_bus_frames_or_silence(0), &[[0.0, 0.0]; 8]);
+        assert_eq!(aux_outputs.aux_bus_frames_or_silence(1), &[[0.0, 0.0]; 8]);
+        assert!(instance.stop_and_reap_on_control().unwrap().status.success());
+    }
+
+    // 3. Legacy default mode (not opted in) keeps existing single-stereo downmix
+    //    and refuses discrete exchange calls.
+    {
+        let case = Case::new();
+        let mut preparation = options().preparation;
+        preparation.input_channels = 0;
+        let mut instance = Pending::prepare(
+            &build,
+            source(),
+            preparation,
+            PreparationCancellation::new_on_control().unwrap(),
+            case.setup(172),
+        )
+        .unwrap()
+        .complete_on_control(Some(options().presentation))
+        .unwrap();
+        assert_eq!(instance.discrete_aux_outputs_config(), None);
+        let output = instance
+            .exchange_on_worker(instrument_request(instance.configuration(), 0, true))
+            .unwrap();
+        // Legacy fold sums Main (0.5) + mono Bus 1 (0.125) + stereo Bus 2 (0.25 / -0.5).
+        assert_eq!(output.pcm[1], [0.5 + 0.125 + 0.25, 0.5 + 0.125 - 0.5]);
+        let mut aux_outputs = DiscreteAuxOutputBlock::new();
+        assert!(
+            instance
+                .exchange_discrete_on_worker(
+                    instrument_request(instance.configuration(), 1, false),
+                    &mut aux_outputs,
+                )
+                .is_err()
+        );
+        let _ = instance.cancel_and_reap_on_control().unwrap();
+    }
+
+    // 4. Oversized auxiliary bus count refuses cleanly before SDK activation.
+    assert!(
+        source()
+            .with_discrete_aux_output_limit((MAX_DISCRETE_AUX_STEREO_BUSES + 1) as u8)
+            .is_err()
+    );
+    {
+        let case = Case::new();
+        let mut preparation = options().preparation;
+        preparation.input_channels = 0;
+        let err = match Pending::prepare(
+            &build,
+            source().with_discrete_aux_output_limit(1).unwrap(),
+            preparation,
+            PreparationCancellation::new_on_control().unwrap(),
+            case.setup(172),
+        ) {
+            Ok(_) => panic!("2 auxiliary buses must refuse when discrete limit is 1"),
+            Err(err) => err,
+        };
+        assert!(
+            matches!(
+                &err,
+                Error::Preparation { cause, .. } if matches!(cause.as_ref(), Error::Worker(20))
+            ),
+            "expected SetupTopology refusal before activation, got {err:?}"
+        );
+        let obs = case.observation().unwrap();
+        assert_eq!(
+            (obs[5], obs[6], obs[7], obs[8], obs[10]),
+            (0, 0, 0, 0, 0),
+            "oversized discrete auxiliary bus count must refuse before arrangement, setup, activation, or processing: {obs:?}"
+        );
+    }
+
+    // 5. Unreadable output bus inventory (variant 179) refuses cleanly when discrete aux opted in.
+    {
+        let case = Case::new();
+        let mut preparation = options().preparation;
+        preparation.input_channels = 0;
+        let err = match Pending::prepare(
+            &build,
+            source().with_discrete_aux_outputs(true),
+            preparation,
+            PreparationCancellation::new_on_control().unwrap(),
+            case.setup(179),
+        ) {
+            Ok(_) => panic!("unreadable bus inventory must refuse discrete auxiliary opt-in"),
+            Err(err) => err,
+        };
+        assert!(
+            matches!(
+                &err,
+                Error::Preparation { cause, .. } if matches!(cause.as_ref(), Error::Protocol(_))
+            ),
+            "unexpected error {err:?}"
+        );
+    }
+}
+
+#[test]
+#[ignore = "explicit source-bound native instance and original SDK fixtures required"]
 fn independent_processor_note_output_preserves_slices_pcm_and_capacity() {
     use crate::transport::{ProcessTiming, SegmentTiming, channel};
     for (variant, split) in [

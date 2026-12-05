@@ -504,7 +504,7 @@ int main(int argc,char** argv) {
             setup.input_channels=config->inputs;setup.output_channels=config->outputs;
             setup.input_enabled=config->inputs!=0;
             setup.process_mode=process_mode;
-            const auto configured=instance.configure(setup,restoration.report_output_buses);
+            const auto configured=instance.configure(setup,restoration.report_output_buses,restoration.discrete_aux_limit);
             if(configured!=hex_instance::ConfigurationResult::Prepared) {
                 failure=setup_failure(configured);throw Refusal{};
             }
@@ -550,6 +550,22 @@ int main(int argc,char** argv) {
             instance.finish_startup_latency_observation_on_control();
             const auto hello=ready_body(*config,state,*latency,*tail,*presentation,supplied,restoration.restored(),
                                         instance.event_input_channels());
+            const bool discrete_aux_enabled=restoration.discrete_aux_limit.has_value();
+            const int32 discrete_aux_bus_count=discrete_aux_enabled?(instance.output_bus_count()-1):0;
+            const uint8_t discrete_aux_active_mask=discrete_aux_enabled
+                ? static_cast<uint8_t>(instance.active_aux_outputs_mask()>>1)
+                : 0;
+            if(discrete_aux_enabled && (discrete_aux_bus_count<0 ||
+                discrete_aux_bus_count>static_cast<int32>(*restoration.discrete_aux_limit)))
+                throw Refusal{};
+            const size_t discrete_aux_capacity=static_cast<size_t>(discrete_aux_bus_count)*static_cast<size_t>(config->maximum);
+            std::unique_ptr<std::array<Sample32,2>[]> discrete_aux_storage;
+            std::unique_ptr<std::array<Sample32,2>[]> discrete_aux_slice_storage;
+            if(discrete_aux_capacity) {
+                discrete_aux_storage.reset(new(std::nothrow) std::array<Sample32,2>[discrete_aux_capacity]{});
+                discrete_aux_slice_storage.reset(new(std::nothrow) std::array<Sample32,2>[discrete_aux_capacity]{});
+                if(!discrete_aux_storage || !discrete_aux_slice_storage) throw Refusal{};
+            }
             struct FeedbackOrigin { uint64 sequence=0; bool editor_input=false; };
             std::unique_ptr<hex_instance::ProcessingParameterSnapshot> processing_parameters_storage(
                 new(std::nothrow) hex_instance::ProcessingParameterSnapshot{});
@@ -1338,6 +1354,11 @@ int main(int argc,char** argv) {
                             continue;
                         }
                         if(received!=1) { worker_retiring.store(true,std::memory_order_release);worker_failure.store(ProtocolFailure);break; }
+                        if(packet.request_discrete_aux!=discrete_aux_enabled) {
+                            worker_retiring.store(true,std::memory_order_release);
+                            worker_failure.store(ProtocolFailure);
+                            break;
+                        }
                         deadline.enter();
                         bool valid=true;output_right.fill(0);input.silenceFlags=input_silence;output.silenceFlags=0;
                         bool nonzero_input=false;
@@ -1499,8 +1520,27 @@ int main(int argc,char** argv) {
 #endif
                             const float* slice_aux_left=packet.has_sidechain?aux_left.data()+first:nullptr;
                             const float* slice_aux_right=packet.has_sidechain?aux_right.data()+first:nullptr;
+                            const bool multi_slice=packet.timing_change_count!=0;
+                            hex_instance::AuxiliaryOutputBlock discrete_target{};
+                            hex_instance::AuxiliaryOutputBlock* discrete_ptr=nullptr;
+                            if(discrete_aux_enabled) {
+                                discrete_target.frames=discrete_aux_capacity
+                                    ? (multi_slice?discrete_aux_slice_storage.get():discrete_aux_storage.get())
+                                    : nullptr;
+                                discrete_target.capacity=discrete_aux_capacity;
+                                discrete_ptr=&discrete_target;
+                            }
                             const bool processed=instance.process(window,packet.observe_sdk_timing?&packet.sdk_process_ns:nullptr,
-                                slice_aux_left,slice_aux_right,packet.observe_thread_cpu?&packet.sdk_thread_cpu_ns:nullptr);
+                                slice_aux_left,slice_aux_right,packet.observe_thread_cpu?&packet.sdk_thread_cpu_ns:nullptr,
+                                discrete_ptr);
+                            if(processed && discrete_aux_enabled && multi_slice && discrete_aux_bus_count>0) {
+                                for(int32 bus=0;bus<discrete_aux_bus_count;++bus) {
+                                    std::copy_n(
+                                        discrete_aux_slice_storage.get()+static_cast<size_t>(bus)*static_cast<size_t>(width),
+                                        static_cast<size_t>(width),
+                                        discrete_aux_storage.get()+static_cast<size_t>(bus)*static_cast<size_t>(packet.frames)+first);
+                                }
+                            }
 #if defined(HEX_ORIGINAL_SLICE_CLOCK_OBSERVATION)
                             slice_clock.end(observed_slice,processed);
 #endif
@@ -1566,6 +1606,11 @@ int main(int argc,char** argv) {
                         }
                         for(size_t n=0;n<applying_edit_count;++n) complete_edit(applying_edits[n]);
                         flush_pending_feedback_to_main();
+                        if(discrete_aux_enabled) {
+                            packet.reply_discrete_aux_bus_count=static_cast<uint8_t>(discrete_aux_bus_count);
+                            packet.reply_discrete_aux_active_mask=discrete_aux_active_mask;
+                            packet.reply_discrete_aux_frames=discrete_aux_storage.get();
+                        }
                         blocks_atomic.store(blocks+1,std::memory_order_release);
                         if(!packet.write(channel,active_shm)) { worker_failure.store(Cancelled);break; }
                         deadline.pcm_replied();
@@ -1879,9 +1924,11 @@ int main(int argc,char** argv) {
                                 error(channel,&*config,Restore);std::_Exit(Restore);
                             }
                             const bool keep_output_buses=restoration.report_output_buses;
+                            const auto keep_discrete_aux_limit=restoration.discrete_aux_limit;
                             auto next_restoration=std::move(*pending_restore);
                             pending_restore.reset();
                             next_restoration.report_output_buses=keep_output_buses;
+                            next_restoration.discrete_aux_limit=keep_discrete_aux_limit;
                             parameter_feedback={};
                             if(!instance.restore_quiescent_state_on_control(next_restoration.state)) {
                                 error(channel,&*config,Restore);std::_Exit(Restore);

@@ -229,6 +229,11 @@ impl Prepared {
     }
 }
 impl Quiescent {
+    /// Negotiated discrete auxiliary stereo output layout preserved across epochs.
+    pub fn discrete_aux_outputs_config(&self) -> Option<protocol::DiscreteAuxOutputConfig> {
+        self.instance.discrete_aux_outputs_config()
+    }
+
     /// Settle the opted-in latency request before the owner computes its next
     /// compensation layout. Bound repeated SDK invalidations on control.
     pub fn settle_latency_retained_on_control(

@@ -13,8 +13,10 @@ mod parameter_page;
 pub(crate) use editor_pcm::pcm_packet_extent;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub(crate) use editor_pcm::{
-    EDITOR_GROUP_TOUCH_BIT, EDITOR_PCM_BIT, EDITOR_TOUCH_BIT, SDK_THREAD_CPU_BIT, SDK_TIMING_BIT,
-    SIDECHAIN_PCM_BIT, editor_group_touch_pcm, editor_pcm, editor_touch_pcm, timed_pcm,
+    DISCRETE_AUX_OUTPUTS_BIT, EDITOR_GROUP_TOUCH_BIT, EDITOR_PCM_BIT, EDITOR_TOUCH_BIT,
+    SDK_THREAD_CPU_BIT, SDK_TIMING_BIT, SIDECHAIN_PCM_BIT,
+    editor_group_touch_pcm_with_discrete_aux, editor_pcm_with_discrete_aux,
+    editor_touch_pcm_with_discrete_aux, timed_pcm_with_discrete_aux,
 };
 pub use edits::{
     EditorPcm, EditorPerform, EditorPerforms, EditorRestoration, EditorRestorations,
@@ -22,6 +24,9 @@ pub use edits::{
     ParameterEditKind, ParameterEdits, RecoveryEdits, edit_request, idle_editor_edit_request,
     parameter_edits, parameter_edits_at_least, recovery_edit_request, recovery_edits,
     recovery_edits_at_least,
+};
+pub use output_buses::{
+    DiscreteAuxOutputBlock, DiscreteAuxOutputConfig, MAX_DISCRETE_AUX_STEREO_BUSES,
 };
 pub use parameter_page::{
     ControllerParameter, ControllerRequest, EditorAdmissionState, EditorSealState,
@@ -53,6 +58,7 @@ pub(crate) fn control_limit(magic: &[u8]) -> usize {
         b"HXVICF03" => return CONFIG_LIMIT,
         b"HXVIMD03" => return PARAMETER_PAGE_LIMIT,
         b"HXVIST02" | b"HXVIST03" => 39,
+        b"HXVIST04" => 40,
         b"HXVIOB01" => return output_buses::BODY_LIMIT,
         b"HXVIFA05" => 146,
         b"HXVIQF04" => 162,
@@ -118,6 +124,29 @@ impl Configuration {
     #[cfg(any(test, all(target_os = "macos", target_arch = "aarch64")))]
     pub(crate) fn startup_with_output_buses(&self) -> Result<Vec<u8>> {
         self.startup_request_with_magic(*b"HXVIST03")
+    }
+    #[cfg(any(test, all(target_os = "macos", target_arch = "aarch64")))]
+    pub(crate) fn startup_with_discrete_aux_outputs(
+        &self,
+        max_discrete_aux_buses: u8,
+    ) -> Result<Vec<u8>> {
+        self.validate()?;
+        if usize::from(max_discrete_aux_buses) > MAX_DISCRETE_AUX_STEREO_BUSES {
+            return Err(Error::Protocol(
+                "discrete auxiliary output bus limit exceeds bound",
+            ));
+        }
+        let mut out = control_prefix(
+            *b"HXVIST04",
+            40 + self
+                .restore
+                .as_ref()
+                .map_or(0, |state| state.payload().len()),
+        )?;
+        stamp(&mut out, self.binding);
+        out.push(max_discrete_aux_buses);
+        self.append_restore_ack(&mut out);
+        finish_control(out)
     }
     fn startup_request_with_magic(&self, magic: [u8; 8]) -> Result<Vec<u8>> {
         self.validate()?;

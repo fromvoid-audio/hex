@@ -14,6 +14,7 @@ pub struct Source {
     pub(super) grouped_editor_callbacks: bool,
     pub(super) transport_space: bool,
     pub(super) live_deadline: bool,
+    pub(super) discrete_aux_output_limit: Option<u8>,
 }
 impl Source {
     pub fn inspect_on_control(path: &Path, executable: &str, class: ClassId) -> Result<Self> {
@@ -71,6 +72,7 @@ impl Source {
             grouped_editor_callbacks: false,
             transport_space: false,
             live_deadline: false,
+            discrete_aux_output_limit: None,
         })
     }
     /// Explicit opt-in on the exact inspected source before the SDK creates
@@ -88,6 +90,27 @@ impl Source {
     pub fn with_live_audio_deadline(mut self, requested: bool) -> Self {
         self.live_deadline = requested;
         self
+    }
+    /// Opt this source into discrete auxiliary stereo output bus transport
+    /// instead of folding active auxiliary outputs into Main. Instances that
+    /// expose more than `MAX_DISCRETE_AUX_STEREO_BUSES` auxiliary buses refuse
+    /// cleanly before SDK activation.
+    pub fn with_discrete_aux_outputs(mut self, requested: bool) -> Self {
+        self.discrete_aux_output_limit =
+            requested.then_some(protocol::MAX_DISCRETE_AUX_STEREO_BUSES as u8);
+        self
+    }
+    /// Opt this source into discrete auxiliary stereo output bus transport with
+    /// an explicit bounded maximum auxiliary bus count (`<= MAX_DISCRETE_AUX_STEREO_BUSES`).
+    /// Fails closed before spawning if `max_aux_buses` exceeds the wire/SHM bound.
+    pub fn with_discrete_aux_output_limit(mut self, max_aux_buses: u8) -> Result<Self> {
+        if usize::from(max_aux_buses) > protocol::MAX_DISCRETE_AUX_STEREO_BUSES {
+            return Err(Error::Protocol(
+                "discrete auxiliary output bus limit exceeds bound",
+            ));
+        }
+        self.discrete_aux_output_limit = Some(max_aux_buses);
+        Ok(self)
     }
     pub fn identity(&self) -> Identity {
         self.identity

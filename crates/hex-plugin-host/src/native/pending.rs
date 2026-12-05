@@ -55,6 +55,7 @@ pub struct Pending {
     pub(super) config: Configuration,
     pub(super) facts: Facts,
     output_buses: Option<Box<[hex_plugin_state::buses::BusDescriptor]>>,
+    discrete_aux_outputs: Option<protocol::DiscreteAuxOutputConfig>,
     pub(super) limits: Limits,
     pub(super) packet: Packet,
     pub(super) source: Source,
@@ -201,6 +202,13 @@ impl Pending {
             .limits
             .validate()
             .map_err(PreparationFailure::before_native)?;
+        if let Some(limit) = source.discrete_aux_output_limit
+            && usize::from(limit) > protocol::MAX_DISCRETE_AUX_STEREO_BUSES
+        {
+            return Err(PreparationFailure::before_native(Error::Protocol(
+                "discrete auxiliary output bus limit exceeds bound",
+            )));
+        }
         let config = Configuration {
             binding: options.binding,
             identity: source.identity,
@@ -350,11 +358,13 @@ impl Pending {
             pending
                 .channel
                 .send(&request, until, &mut || token.check())?;
+            let startup_frame = match source.discrete_aux_output_limit {
+                Some(limit) => config.startup_with_discrete_aux_outputs(limit)?,
+                None => config.startup_with_output_buses()?,
+            };
             pending
                 .channel
-                .send(&config.startup_with_output_buses()?, until, &mut || {
-                    token.check()
-                })?;
+                .send(&startup_frame, until, &mut || token.check())?;
             let shm = pending
                 .channel
                 .create_and_send_shm_fd(until, &mut || token.check())?;
@@ -387,6 +397,17 @@ impl Pending {
                 ));
             }
             let output_buses = protocol::output_buses::decode(packet.body()?, &config)?;
+            let discrete_aux_outputs = match source.discrete_aux_output_limit {
+                Some(limit) => {
+                    let buses = output_buses.as_deref().ok_or(Error::Protocol(
+                        "discrete auxiliary outputs require readable output bus inventory",
+                    ))?;
+                    Some(protocol::DiscreteAuxOutputConfig::from_negotiated_outputs(
+                        buses, limit,
+                    )?)
+                }
+                None => None,
+            };
             packet.shrink_to_pcm();
             if let Some((started, timings)) = instance_started.zip(timings.as_deref_mut()) {
                 timings.instance_to_facts = Some(started.elapsed());
@@ -396,9 +417,9 @@ impl Pending {
                 None => {}
                 Some(_) => return Err(Error::Custody("prepared worker already exited".into())),
             }
-            Ok((facts, output_buses))
+            Ok((facts, output_buses, discrete_aux_outputs))
         })();
-        let (facts, output_buses) = match prepared {
+        let (facts, output_buses, discrete_aux_outputs) = match prepared {
             Ok(facts) => facts,
             Err(cause) => {
                 return Err(PreparationFailure::native(
@@ -415,6 +436,7 @@ impl Pending {
             config,
             facts,
             output_buses,
+            discrete_aux_outputs,
             limits: options.limits,
             packet,
             source,
@@ -426,6 +448,10 @@ impl Pending {
     /// None means the helper could not identify every descriptor. These facts do not route audio.
     pub fn negotiated_audio_outputs(&self) -> Option<&[hex_plugin_state::buses::BusDescriptor]> {
         self.output_buses.as_deref()
+    }
+    /// Negotiated discrete auxiliary stereo output layout when opted in on `Source`.
+    pub fn discrete_aux_outputs_config(&self) -> Option<protocol::DiscreteAuxOutputConfig> {
+        self.discrete_aux_outputs
     }
     pub fn facts(&self) -> Facts {
         self.facts
@@ -545,6 +571,7 @@ impl Pending {
             config: self.config,
             ready,
             output_buses: self.output_buses,
+            discrete_aux_outputs: self.discrete_aux_outputs,
             limits: self.limits,
             sequence: 0,
             packet: self.packet,
