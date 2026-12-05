@@ -39,7 +39,7 @@ impl SpectrumTargetRequest {
         if self.activation_floor == 0 {
             return Err(TargetError::InvalidActivationFloor);
         }
-        if !(8_000..=192_000).contains(&self.sample_rate_hz) {
+        if !hex_lattice_contract::is_supported_device_sample_rate(self.sample_rate_hz) {
             return Err(TargetError::UnsupportedSampleRate(self.sample_rate_hz));
         }
         Ok(())

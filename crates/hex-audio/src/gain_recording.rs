@@ -38,7 +38,7 @@ impl Target {
             && self.recording_epoch != 0
             && self.transport_epoch != 0
             && self.gesture_serial != 0
-            && (8000..=192000).contains(&self.sample_rate)
+            && hex_lattice_contract::is_supported_device_sample_rate(self.sample_rate)
     }
 }
 

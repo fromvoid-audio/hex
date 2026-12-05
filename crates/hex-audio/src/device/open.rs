@@ -113,7 +113,7 @@ pub(crate) fn open_prepared_with_selection(
     }
 
     let (capture, mut spectrum, spectrum_reaper, spectrum_error) =
-        if (8_000..=192_000).contains(&config.sample_rate) {
+        if hex_lattice_contract::is_supported_device_sample_rate(config.sample_rate) {
             let initial = SpectrumStamp {
                 target: SpectrumTargetId(0),
                 generation: 0,
@@ -135,8 +135,10 @@ pub(crate) fn open_prepared_with_selection(
                 None,
                 None,
                 Some(format!(
-                    "spectrum analysis unavailable at {} hz; supported range is 8000..=192000 hz",
-                    config.sample_rate
+                    "spectrum analysis unavailable at {} hz; supported range is {}..={} hz",
+                    config.sample_rate,
+                    hex_lattice_contract::MIN_DEVICE_SAMPLE_RATE,
+                    hex_lattice_contract::MAX_DEVICE_SAMPLE_RATE,
                 )),
             )
         };

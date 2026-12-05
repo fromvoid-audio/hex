@@ -206,7 +206,7 @@ fn run_from<S: Source, W: Output>(
     frame_limit: u64,
     first: (u64, u32),
 ) -> io::Result<ResultTake<S::Stamp>> {
-    if !(8_000..=192_000).contains(&rate) {
+    if !hex_lattice_contract::is_supported_device_sample_rate(rate) {
         source.stop();
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,

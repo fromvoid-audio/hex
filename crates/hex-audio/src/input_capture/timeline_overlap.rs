@@ -89,7 +89,9 @@ pub fn timeline_overlap(
     input: InputTiming,
     output: OutputWindow,
 ) -> Result<Option<TimelineOverlap>, ClockOverlapError> {
-    if !(8_000..=192_000).contains(&input_rate) || !(8_000..=192_000).contains(&output_rate) {
+    if !hex_lattice_contract::is_supported_device_sample_rate(input_rate)
+        || !hex_lattice_contract::is_supported_device_sample_rate(output_rate)
+    {
         return Err(ClockOverlapError::InvalidRate);
     }
     if input_rate != output_rate {

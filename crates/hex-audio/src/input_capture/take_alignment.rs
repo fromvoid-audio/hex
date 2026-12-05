@@ -163,7 +163,9 @@ fn align_take(
         _ => return Err(TakeAlignmentError::OutputNotStopped),
     }
     let rate = take.sample_rate;
-    if !(8_000..=192_000).contains(&rate) || !(8_000..=192_000).contains(&output.sample_rate()) {
+    if !hex_lattice_contract::is_supported_device_sample_rate(rate)
+        || !hex_lattice_contract::is_supported_device_sample_rate(output.sample_rate())
+    {
         return Err(TakeAlignmentError::InvalidRate);
     }
     if rate != output.sample_rate() {

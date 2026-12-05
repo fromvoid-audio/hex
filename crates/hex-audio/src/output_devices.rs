@@ -141,7 +141,7 @@ pub fn probe_output_devices_on_control() -> Result<OutputDevicesSnapshot, String
         }
         let nominal_sample_rate_hz = default_cfg.sample_rate();
         if !supported_sample_rates.contains(&nominal_sample_rate_hz)
-            && (8_000..=192_000).contains(&nominal_sample_rate_hz)
+            && hex_lattice_contract::is_supported_device_sample_rate(nominal_sample_rate_hz)
         {
             supported_sample_rates.push(nominal_sample_rate_hz);
             supported_sample_rates.sort_unstable();

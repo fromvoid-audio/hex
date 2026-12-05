@@ -117,7 +117,7 @@ pub(crate) fn negotiate_stream_rate(
         Some(project_hz)
             if project_hz != device_hz
                 && backend_converts
-                && (8_000..=192_000).contains(&project_hz) =>
+                && hex_lattice_contract::is_supported_device_sample_rate(project_hz) =>
         {
             Ok(project_hz)
         }

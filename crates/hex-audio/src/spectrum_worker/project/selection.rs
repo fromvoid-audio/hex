@@ -44,7 +44,7 @@ impl ProjectSelection {
             || tracks.contains(&0)
             || !tracks.windows(2).all(|p| p[0] < p[1])
             || floor == 0
-            || !(8_000..=192_000).contains(&rate)
+            || !hex_lattice_contract::is_supported_device_sample_rate(rate)
         {
             return Err("invalid project spectrum selection");
         }
@@ -160,7 +160,7 @@ impl ProjectSelectionMailbox {
             || tracks.contains(&0)
             || !tracks.windows(2).all(|p| p[0] < p[1])
             || floor == 0
-            || !(8_000..=192_000).contains(&rate)
+            || !hex_lattice_contract::is_supported_device_sample_rate(rate)
         {
             return Err("invalid project spectrum selection");
         }

@@ -139,7 +139,7 @@ struct SvfLowpass {
 
 impl SvfLowpass {
     fn new(cutoff_hz: f32, sample_rate: u32) -> Self {
-        let fs = (sample_rate.max(8_000)) as f32;
+        let fs = sample_rate.max(hex_lattice_contract::MIN_DEVICE_SAMPLE_RATE) as f32;
         let fc = cutoff_hz.clamp(10.0, fs * 0.42);
         let g = (std::f32::consts::PI * fc / fs).tan();
         let k = std::f32::consts::SQRT_2;
