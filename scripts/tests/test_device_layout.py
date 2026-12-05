@@ -166,6 +166,13 @@ mod tests {
             helper.write_text("fn skin() { let _ = ControlStyle { surface: color }; }")
             errors = guard.analyze(root, gallery=False)
             self.assertTrue(any("source_controls.rs" in error and "theme/device.rs" in error for error in errors), errors)
+            helper.unlink()
+
+            # Hardcoded rgba(0x...) outside device_panel/ under editor/ fails too.
+            lane = root / guard.UI / "editor/track_lane_canvas.rs"
+            lane.write_text("fn fade() { window.paint_path(path, rgba(0x000000e0)); }")
+            errors = guard.analyze(root, gallery=False)
+            self.assertTrue(any("track_lane_canvas.rs" in error and "rgba(0x...)" in error for error in errors), errors)
 
 
 if __name__ == "__main__":

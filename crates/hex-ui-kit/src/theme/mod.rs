@@ -30,8 +30,8 @@ pub use device::{
     device_style, oscillator_identity_color,
 };
 pub use elements::{
-    CLIP_FADE_SHADE, ClipHeaderRamp, ClipWaveformBackground, ElementColors, FadeHandleState,
-    FadeHandleStyle, SECTION_FOCUS_BACKGROUND_TINT_OPACITY, SECTION_FOCUS_HATCH,
+    CLIP_FADE_SHADE, CLIP_FADE_STROKE, ClipHeaderRamp, ClipWaveformBackground, ElementColors,
+    FadeHandleState, FadeHandleStyle, SECTION_FOCUS_BACKGROUND_TINT_OPACITY, SECTION_FOCUS_HATCH,
     SECTION_MARKER_ONLY_OUTLINE_DEVICE_PX, SectionFocusHatch, arrangement_clip_activity_body_fill,
     arrangement_clip_body_fill, clip_activity_fill, clip_activity_outline, clip_detail_opacity,
     clip_fill, clip_waveform_ink, element_colors, fade_handle_style, section_colors,

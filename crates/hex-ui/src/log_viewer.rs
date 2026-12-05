@@ -476,42 +476,7 @@ fn filtered_copy_status(copy: &FilteredCopy, actual: Option<&str>) -> &'static s
 }
 
 fn list_sessions(active: &Path) -> std::io::Result<Vec<PathBuf>> {
-    let Some(directory) = active.parent() else {
-        return Ok(vec![active.to_owned()]);
-    };
-    let mut sessions = Vec::new();
-    for entry in std::fs::read_dir(directory)? {
-        let entry = entry?;
-        if !entry.file_type()?.is_file() {
-            continue;
-        }
-        let name = entry.file_name();
-        let Some((stamp, pid)) = name
-            .to_str()
-            .and_then(|name| name.strip_prefix("session-"))
-            .and_then(|name| name.strip_suffix(".log"))
-            .and_then(|name| name.split_once('-'))
-        else {
-            continue;
-        };
-        if !pid.is_empty()
-            && stamp.bytes().all(|b| b.is_ascii_digit())
-            && pid.bytes().all(|b| b.is_ascii_digit())
-        {
-            if let Ok(stamp) = stamp.parse::<u128>() {
-                sessions.push((stamp, entry.path()));
-            }
-            if sessions.len() > 1_000 {
-                return Err(std::io::Error::other("too many sessions"));
-            }
-        }
-    }
-    sessions.sort_by_key(|(stamp, _)| *stamp);
-    let mut paths: Vec<_> = sessions.into_iter().map(|(_, path)| path).collect();
-    if !paths.iter().any(|path| path == active) {
-        paths.push(active.to_owned());
-    }
-    Ok(paths)
+    hex_diagnostics::reader::list_session_logs(active)
 }
 
 /// Recorded classification only: message words never imply a severity. The

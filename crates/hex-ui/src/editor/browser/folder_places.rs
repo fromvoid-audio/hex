@@ -72,13 +72,7 @@ impl EditorView {
                 .spawn(async move {
                     #[cfg(test)]
                     let gate = test_environment.before_folder_validation().await;
-                    let result = std::fs::metadata(&path).and_then(|metadata| {
-                        if metadata.is_dir() {
-                            Ok(())
-                        } else {
-                            Err(std::io::Error::other("not a directory"))
-                        }
-                    });
+                    let result = hex_preferences::validate_directory_place(&path);
                     #[cfg(test)]
                     if let Some(gate) = gate {
                         gate.did_validate(result.is_ok(), test_environment.root().is_dir());
