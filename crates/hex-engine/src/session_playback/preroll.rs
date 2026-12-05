@@ -680,6 +680,11 @@ impl SessionPlayback {
             self.paused_source_monitor
                 .as_deref()
                 .map_or(Some(0), PausedTrackMonitor::runtime_storage_bytes)?,
+        )?
+        .checked_add(
+            self.processor_midi_router
+                .as_deref()
+                .map_or(Some(0), processor_midi::ProcessorMidiState::storage_bytes)?,
         )
     }
 }

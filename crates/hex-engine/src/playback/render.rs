@@ -1062,7 +1062,21 @@ impl hex_lattice::foreign::ForeignProcessors for ShiftedForeign<'_> {
         node: hex_lattice::foreign::ForeignProcessorNode<'_>,
         out: &mut hex_lattice::foreign::ForeignOutputEvents,
     ) -> Result<usize, hex_lattice_contract::DeviceContractError> {
-        self.inner.drain_output_notes(node, out)
+        if self.offset == 0 {
+            return self.inner.drain_output_notes(node, out);
+        }
+        let mut raw = hex_lattice::foreign::ForeignOutputEvents::new();
+        let _ = self.inner.drain_output_notes(node, &mut raw)?;
+        let shift = u16::try_from(self.offset).unwrap_or(u16::MAX);
+        let mut pushed = 0;
+        for mut note in raw.as_slice().iter().copied() {
+            note.frame = note.frame.saturating_sub(shift);
+            if !out.push(note) {
+                return Err(hex_lattice_contract::DeviceContractError::RuntimeBudgetExceeded);
+            }
+            pushed += 1;
+        }
+        Ok(pushed)
     }
     fn committed_tail_is_drained(
         &self,

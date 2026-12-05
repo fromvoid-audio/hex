@@ -78,6 +78,7 @@ impl SessionPlayback {
             return_effect_tails,
             mutable_instruments,
             foreign_arrangement,
+            processor_midi_router,
             mutable_onsets,
             mutable_events,
             tails:
@@ -120,6 +121,7 @@ impl SessionPlayback {
             || main_pass_delay.is_some()
             || !source_effects.is_empty()
             || !foreign_arrangement.is_empty()
+            || processor_midi_router.is_some()
             || midi_admission.is_some()
             || live_expression.is_some()
             || computer_keyboard.is_some()

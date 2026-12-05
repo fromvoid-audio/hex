@@ -943,6 +943,7 @@ impl SessionPlayback {
             return_effect_tails,
             mutable_instruments,
             foreign_arrangement,
+            processor_midi_router: None,
             mutable_onsets: MutableOnsetBuffer::default(),
             mutable_events,
             tails: DetachedTailBank {

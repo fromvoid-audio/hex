@@ -86,6 +86,27 @@ impl Playback {
         }
     }
 
+    /// Install a validated [`crate::processor_midi_routing::ProcessorMidiRouteTable`]
+    /// on control before live rendering so hosted VST3 MIDI output events route
+    /// cleanly to target tracks without callback allocations.
+    pub fn install_processor_midi_routes_on_control(
+        &mut self,
+        table: &crate::processor_midi_routing::ProcessorMidiRouteTable,
+    ) -> Result<(), Invalid> {
+        self.runtime
+            .session_mut()
+            .ok_or(Invalid("processor midi routing requires session playback"))?
+            .install_processor_midi_routes_on_control(table)
+            .map_err(|error| Invalid(error.diagnostic_message()))
+    }
+
+    /// Count currently held processor-routed MIDI notes targeting `destination_track`.
+    pub fn processor_midi_held_note_count(&self, destination_track: hex_project::TrackId) -> usize {
+        self.runtime.session().map_or(0, |runtime| {
+            runtime.processor_midi_held_note_count(destination_track)
+        })
+    }
+
     pub fn native_parameter_input_target(&self) -> Option<crate::NativeParameterInputTarget> {
         self.runtime.session()?.native_parameter_input_target()
     }

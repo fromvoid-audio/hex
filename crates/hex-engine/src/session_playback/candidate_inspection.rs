@@ -347,6 +347,7 @@ impl SessionPlayback {
             return_effect_tails,
             mutable_instruments,
             foreign_arrangement,
+            processor_midi_router,
             mutable_onsets: _,
             mutable_events: _,
             tails:
@@ -400,6 +401,7 @@ impl SessionPlayback {
         if (!main_matches && !moved_empty_main)
             || foreign_continuation.is_some()
             || !foreign_arrangement.is_empty()
+            || processor_midi_router.is_some()
             || live_expression.is_some()
             || computer_keyboard.is_some()
         {

@@ -51,9 +51,9 @@ pub enum ProcessorMidiRoutingError {
     Foreign(DeviceContractError),
 }
 
-impl fmt::Display for ProcessorMidiRoutingError {
-    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        out.write_str(match self {
+impl ProcessorMidiRoutingError {
+    pub const fn message(self) -> &'static str {
+        match self {
             Self::SelfRoute => "processor midi output cannot route to its own track",
             Self::DuplicateRoute => "duplicate processor midi output route",
             Self::TooManyRoutes => "processor midi output route count exceeds capacity",
@@ -63,7 +63,13 @@ impl fmt::Display for ProcessorMidiRoutingError {
             Self::OutputBufferOverflow => "processor midi destination output buffer overflowed",
             Self::MalformedSnapshot => "processor midi route snapshot is malformed",
             Self::Foreign(_) => "foreign processor midi output unavailable",
-        })
+        }
+    }
+}
+
+impl fmt::Display for ProcessorMidiRoutingError {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        out.write_str(self.message())
     }
 }
 
@@ -229,6 +235,8 @@ struct RouteSlot {
     route: ProcessorMidiRoute,
     held: [Option<HeldNote>; MAX_ACTIVE_ROUTED_NOTES],
     held_count: usize,
+    rollback_held: [Option<HeldNote>; MAX_ACTIVE_ROUTED_NOTES],
+    rollback_held_count: usize,
     pending: ForeignOutputEvents,
 }
 
@@ -238,6 +246,8 @@ impl RouteSlot {
             route,
             held: [None; MAX_ACTIVE_ROUTED_NOTES],
             held_count: 0,
+            rollback_held: [None; MAX_ACTIVE_ROUTED_NOTES],
+            rollback_held_count: 0,
             pending: ForeignOutputEvents::new(),
         }
     }
@@ -323,20 +333,28 @@ impl RouteSlot {
                 let Some(idx) = self.find_held_index(note.channel, note.pitch, note.note_id) else {
                     return Ok(());
                 };
-                self.remove_held(idx);
-                if !self.pending.push(note) {
+                let mut release = note;
+                if let Some(prev) = self.remove_held(idx)
+                    && release.note_id.is_none()
+                {
+                    release.note_id = prev.note_id;
+                }
+                if !self.pending.push(release) {
                     return Err(ProcessorMidiRoutingError::OutputBufferOverflow);
                 }
             }
             ForeignNoteKind::PolyPressure => {
                 // Orphan policy: drop per-note pressure when no matching note is held.
-                if self
-                    .find_held_index(note.channel, note.pitch, note.note_id)
-                    .is_none()
-                {
+                let Some(idx) = self.find_held_index(note.channel, note.pitch, note.note_id) else {
                     return Ok(());
+                };
+                let mut pressure = note;
+                if pressure.note_id.is_none()
+                    && let Some(prev) = self.held.get(idx).copied().flatten()
+                {
+                    pressure.note_id = prev.note_id;
                 }
-                if !self.pending.push(note) {
+                if !self.pending.push(pressure) {
                     return Err(ProcessorMidiRoutingError::OutputBufferOverflow);
                 }
             }
@@ -376,6 +394,32 @@ impl RouteSlot {
         }
         Ok(flushed)
     }
+
+    /// Flush as many held notes as fit into `self.pending` as frame-0 Note-Off
+    /// events without overflowing. Returns `true` when additional held notes
+    /// remain to be flushed in a subsequent block.
+    fn flush_releases_to_pending_bounded(&mut self) -> bool {
+        for slot in &mut self.held {
+            let Some(held) = *slot else {
+                continue;
+            };
+            let release = ForeignNote {
+                frame: 0,
+                channel: held.channel,
+                pitch: held.pitch,
+                kind: ForeignNoteKind::Off,
+                value: 0,
+                note_id: held.note_id,
+                is_live: false,
+            };
+            if !self.pending.push(release) {
+                return true;
+            }
+            *slot = None;
+            self.held_count = self.held_count.saturating_sub(1);
+        }
+        false
+    }
 }
 
 /// Control-prepared, allocation-free processor MIDI output router.
@@ -395,12 +439,68 @@ impl ProcessorMidiRouter {
     }
 
     /// Clear per-block pending buffers at the start of each physical callback
-    /// while retaining held-note ledgers across blocks.
+    /// while retaining held-note ledgers across blocks and snapshotting them
+    /// for allocation-free transactional rollback.
     pub fn begin_block(&mut self) {
         self.scratch.clear();
         for slot in &mut self.slots {
+            slot.rollback_held = slot.held;
+            slot.rollback_held_count = slot.held_count;
             slot.pending.clear();
         }
+    }
+
+    /// Restore the held-note ledgers captured by [`Self::begin_block`] and
+    /// discard any speculative pending events on callback refusal.
+    pub fn rollback_block(&mut self) {
+        self.scratch.clear();
+        for slot in &mut self.slots {
+            slot.held = slot.rollback_held;
+            slot.held_count = slot.rollback_held_count;
+            slot.pending.clear();
+        }
+    }
+
+    /// Stage deterministic frame-0 Note-Off releases into each slot's pending
+    /// buffer without overflowing capacity. Returns `true` if any slot still
+    /// retains held notes to flush on the next block.
+    pub fn flush_all_releases_to_pending_bounded(&mut self) -> bool {
+        let mut remaining = false;
+        for slot in &mut self.slots {
+            remaining |= slot.flush_releases_to_pending_bounded();
+        }
+        remaining
+    }
+
+    /// True if at least one prepared route is enabled.
+    pub fn has_enabled_routes(&self) -> bool {
+        self.slots.iter().any(|slot| slot.route.enabled)
+    }
+
+    /// True if at least one enabled route listens to `source`.
+    pub fn has_enabled_source(&self, source: ProcessorMidiSource) -> bool {
+        self.slots
+            .iter()
+            .any(|slot| slot.route.enabled && slot.route.source == source)
+    }
+
+    /// True if at least one enabled route targets `destination_track`.
+    pub fn has_enabled_destination(&self, destination_track: u64) -> bool {
+        self.slots
+            .iter()
+            .any(|slot| slot.route.enabled && slot.route.destination_track == destination_track)
+    }
+
+    /// Total number of currently held routed notes across all routes.
+    pub fn total_held_notes(&self) -> usize {
+        self.slots.iter().map(|slot| slot.held_count).sum()
+    }
+
+    /// Approximate heap storage owned by this router for runtime budget accounting.
+    pub(crate) fn storage_bytes(&self) -> Option<usize> {
+        self.slots
+            .capacity()
+            .checked_mul(std::mem::size_of::<RouteSlot>())
     }
 
     /// Drain emitted MIDI events directly from a `ForeignProcessors` endpoint

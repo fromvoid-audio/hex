@@ -162,6 +162,13 @@ impl SignalGraph {
     pub(crate) fn stage_has_key(&self, node: usize) -> bool {
         self.key_stages.get(node).and_then(|stage| *stage).is_some()
     }
+    /// Source track index feeding `node`'s sidechain key input, if any.
+    pub(crate) fn key_source_track(&self, node: usize) -> Option<usize> {
+        self.key_stages
+            .get(node)
+            .and_then(|stage| *stage)
+            .map(|stage| stage.source_track)
+    }
     /// Stable ID lookup is prepared off callback; the returned slot belongs to
     /// this exact immutable graph and its matching Arrangement track inventory.
     pub(crate) fn track_index(&self, id: TrackId) -> Option<usize> {
