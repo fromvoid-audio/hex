@@ -1,0 +1,253 @@
+//! Callback rendering entry points and audible position publication.
+mod project;
+
+use super::CaptureRenderParts;
+use crate::prepared::*;
+
+struct StreamedBlockContext<'a> {
+    domain_pages: &'a mut [Option<crate::candidate_custody::DomainEnvelope>; 2],
+    wave_pool: &'a mut Option<crate::worker_pool::AudioWorkerPool>,
+    pending_play: bool,
+    stream_prefix: u64,
+}
+
+struct StreamedBlockTaps<'a, 'b, 'c> {
+    node: Option<&'a mut hex_engine::NodeSignalObserver<'b>>,
+    project: Option<&'a mut hex_engine::ProjectOutputTap<'b, 'c>>,
+    foreign: Option<&'a mut dyn hex_lattice::foreign::ForeignProcessors>,
+}
+
+impl Callback {
+    pub fn render(&mut self, output: &mut [Frame]) -> Result<(), Invalid> {
+        let _rt_guard = hex_lattice_contract::enter_realtime_callback();
+        let block = self.scheduled_transport();
+        let result = self.render_inner(output, block);
+        self.release_current_quantum_pins();
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        if result.is_ok()
+            && let Some((_, before, true)) = block
+            && let Some((_, after, false)) = self.scheduled_transport()
+            && let Ok(frame) = usize::try_from(after.saturating_sub(before))
+            && frame < output.len()
+            && self
+                .custody
+                .active()
+                .and_then(ActivePublication::current)
+                .is_some_and(|active| active.playback.device_insert_held())
+        {
+            self.plugins
+                .native_sources_mut()
+                .end_staging_at_rendered_prefix(frame);
+        }
+        if self.custody.transport_fade().is_some() && !self.transport_fade_pending() {
+            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+            if result.is_ok()
+                && self.transport_fade_is_pause()
+                && let Some((_, before, true)) = block
+                && let Some((_, after, false)) = self.scheduled_transport()
+                && let Ok(frame) = usize::try_from(after.saturating_sub(before))
+                && frame < output.len()
+            {
+                self.plugins
+                    .native_sources_mut()
+                    .end_staging_at_rendered_prefix(frame);
+            }
+            self.settle_transport_fade();
+        }
+        if let Ok(outcome) = &result
+            && !outcome.audible_recorded
+        {
+            self.record_audible_run(outcome.start, output.len());
+        }
+        if result.is_ok() {
+            self.flush_session_route_transitions();
+        }
+        self.publish_audible_position();
+        self.flush_stream_outcomes();
+        result.map(|_| ())
+    }
+
+    pub(in crate::prepared) fn record_audible_run(
+        &mut self,
+        block: Option<(u64, u64, bool)>,
+        frames: usize,
+    ) {
+        if let Some((position, performance, true)) = block
+            && frames != 0
+        {
+            // A declicked Pause/Stop can end inside the block; only the frames
+            // its performance clock advanced were played (#4151).
+            let frames = match self.scheduled_transport() {
+                Some((_, after, false)) => usize::try_from(after.saturating_sub(performance))
+                    .map_or(frames, |played| played.min(frames)),
+                _ => frames,
+            };
+            if frames > 0 {
+                let region = self
+                    .custody
+                    .active()
+                    .and_then(ActivePublication::current)
+                    .and_then(|active| active.playback.audible_timing().1);
+                self.transport
+                    .audible_clock_mut()
+                    .push(position, performance, frames, region);
+            }
+        }
+    }
+
+    /// Scheduled position, performance frame and playing state of the current graph.
+    pub(in crate::prepared) fn scheduled_transport(&self) -> Option<(u64, u64, bool)> {
+        self.custody
+            .active()
+            .and_then(ActivePublication::current)
+            .map(|active| {
+                (
+                    active.playback.position(),
+                    active.playback.performance_frame(),
+                    active.playback.playing(),
+                )
+            })
+    }
+
+    pub(in crate::prepared) fn publish_audible_position(&self) {
+        if let Some(active) = self.custody.active().and_then(ActivePublication::current) {
+            let playback = &active.playback;
+            let (latency, _) = playback.audible_timing();
+            self.transport.status().audible_position.store(
+                self.transport.audible_clock().audible(
+                    playback.position(),
+                    playback.performance_frame(),
+                    latency,
+                ),
+                Relaxed,
+            );
+        }
+    }
+    /// Returns whether a split seek recorded its own suffix and the clock used
+    /// for ordinary bookkeeping, adjusted for a pre-render streamed section.
+    pub(in crate::prepared) fn render_inner(
+        &mut self,
+        output: &mut [Frame],
+        initial: Option<(u64, u64, bool)>,
+    ) -> Result<RenderOutcome, Invalid> {
+        if self.transport.status().device_fault.load(Acquire) {
+            if !self.transport.status().closing.load(Acquire)
+                && !self.transport.device_fault_fenced_in_block()
+            {
+                self.fence_device_fault();
+            }
+            output.fill([0.0; 2]);
+            return Ok(RenderOutcome {
+                audible_recorded: false,
+                start: initial,
+            });
+        }
+        let yield_successor = self.custody.yield_stream_successor_once();
+        let scheduled_revision = self.custody.deferred().and_then(|deferred| match deferred {
+            DeferredPublication::Ordinary(next) => matches!(
+                next.policy,
+                PublicationPolicy::InstallQuantizedSeekWhenReady { .. }
+                    | PublicationPolicy::InheritAtTempoCut(_)
+            )
+            .then_some(next.revision),
+            DeferredPublication::Eligible(next) => {
+                next.tempo_cut().is_some().then_some(next.revision())
+            }
+        });
+        if !output.is_empty() {
+            self.custody.set_yield_stream_successor_once(false);
+        }
+        if !yield_successor && !self.transport.status().closing.load(Acquire) {
+            match self.custody.deferred() {
+                Some(DeferredPublication::Ordinary(next)) if next.streams.is_some() => {
+                    self.advance_ordinary_publication(Some(output.len()));
+                }
+                Some(DeferredPublication::Eligible(next)) if next.streaming_enabled() => {
+                    self.advance_eligible_publication(Some(output.len()));
+                }
+                _ => {}
+            }
+        }
+        if !output.is_empty() {
+            self.prepare_midi_recording_quantum(output.len());
+        }
+        // A replacement may clear the fault above. Until then, no failed graph
+        // or its device chain is rendered, including while transport is stopped.
+        // Take and live-input quanta still run so a racing take or gesture
+        // receives its `OutputFailed` terminal instead of waiting on silence.
+        let rate = self.transport.rate();
+        if self.transport.status().render_fault.load(Acquire) {
+            self.reject_paused_monitors(input_monitor::MonitorStatus::OutputFault);
+            self.capture
+                .sample_recording_mut()
+                .end(crate::sample_recording::End::OutputFailed);
+            // Service retirement even though this block cannot supply PCM.
+            self.capture.rolling_recorder_mut().begin(0, None, rate);
+            if !output.is_empty() {
+                self.prepare_gain_recording_quantum();
+                self.prepare_native_parameter_quantum();
+            }
+            output.fill([0.0; 2]);
+            return Ok(RenderOutcome {
+                audible_recorded: false,
+                start: initial,
+            });
+        }
+        let rolling_generation = self
+            .custody
+            .active()
+            .and_then(ActivePublication::current)
+            .map(|active| active.control_context_generation);
+        if self.plugins.output_transport().is_some() {
+            self.reject_paused_monitors(input_monitor::MonitorStatus::Unsupported);
+            self.capture
+                .sample_recording_mut()
+                .end(crate::sample_recording::End::UnsupportedOutput);
+            // Service retirement even though this block cannot supply PCM.
+            self.capture.rolling_recorder_mut().begin(0, None, rate);
+        } else {
+            self.capture.sample_recording_mut().begin(output.len());
+            self.capture
+                .rolling_recorder_mut()
+                .begin(output.len(), rolling_generation, rate);
+        }
+        if !yield_successor {
+            self.prewarm_cold_device_fade(output.len());
+        }
+        // A ready streamed section can install above, before any frames
+        // render. Only that transition replaces the original block start.
+        let render_start = if scheduled_revision.is_some_and(|revision| {
+            self.custody
+                .active()
+                .and_then(ActivePublication::current)
+                .is_some_and(|active| active.revision == revision)
+        }) {
+            self.scheduled_transport()
+        } else {
+            initial
+        };
+        let scheduled = if self.transport.status().closing.load(Acquire) {
+            section_launch::ScheduledCutRender::NotHandled
+        } else {
+            self.render_scheduled_cut(output)?
+        };
+        if matches!(scheduled, section_launch::ScheduledCutRender::NotHandled) {
+            self.render_project(output, 0)?;
+        }
+        if self.capture.rolling_recorder().wants_main() {
+            self.capture.rolling_recorder_mut().observe_main(output);
+        }
+        self.capture.rolling_recorder_mut().finish(
+            !self.transport.status().closing.load(Acquire)
+                && !self.transport.status().render_fault.load(Acquire),
+        );
+        self.report_sampler_keyboard_rejection();
+        if !self.transport.status().closing.load(Acquire) {
+            self.capture.sample_preview_mut().mix(output);
+        }
+        Ok(RenderOutcome {
+            audible_recorded: matches!(scheduled, section_launch::ScheduledCutRender::Switched),
+            start: render_start,
+        })
+    }
+}
