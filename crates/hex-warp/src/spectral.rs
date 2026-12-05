@@ -14,6 +14,32 @@ pub(crate) fn window_size(sample_rate: u32) -> usize {
     ((sample_rate as usize * 8 / 100).next_power_of_two()).clamp(512, 8_192)
 }
 
+/// Validate Complex / ComplexPro mode parameters shared by resident and sequential engines.
+pub(crate) fn parse_spectral_mode(
+    mode: Mode,
+    sample_rate: u32,
+) -> Result<Option<(f64, u16)>, Error> {
+    let pro = match mode {
+        Mode::Complex => None,
+        Mode::ComplexPro { formants, envelope }
+            if formants <= 100 && (32..=512).contains(&envelope) =>
+        {
+            Some((f64::from(formants) / 100.0, envelope))
+        }
+        _ => return Err(Error::Invalid("invalid sequential spectral mode")),
+    };
+    if !(8_000..=192_000).contains(&sample_rate) {
+        return Err(Error::Invalid("invalid sequential spectral sample rate"));
+    }
+    Ok(pro)
+}
+
+/// Overlap ring capacity shared by resident and sequential STFT synthesis.
+#[inline]
+pub(crate) fn spectral_ring_len(n: usize, hop: usize) -> usize {
+    n * 2 + hop + 4
+}
+
 #[inline(always)]
 fn wrap(phase: f64) -> f64 {
     const PI: f64 = std::f64::consts::PI;
@@ -438,13 +464,14 @@ pub(super) fn render(
         .checked_mul(112)
         .and_then(|n| n.checked_add(bank_bytes(work.resampler)))
         .ok_or(Error::ScratchLimit)?;
-    let mut accumulator = Accumulator::new(request.output_frames, n * 2 + hop + 4, work, bytes)?;
+    let mut accumulator = Accumulator::new(
+        request.output_frames,
+        spectral_ring_len(n, hop),
+        work,
+        bytes,
+    )?;
     let bank = Bandlimited::new(1.0, work)?;
-    let pro = if let Mode::ComplexPro { formants, envelope } = request.mode {
-        Some((f64::from(formants) / 100.0, envelope))
-    } else {
-        None
-    };
+    let pro = parse_spectral_mode(request.mode, request.input.sample_rate)?;
     let mut vocoder = SpectralVocoder::new(request.input.sample_rate, pitch, pro)?;
     let mut center = -(half as i128);
     let mut previous_center = None;

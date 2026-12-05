@@ -1,21 +1,21 @@
 //! One native traversal per logical segment, then exact intentional silence.
 use super::*;
-pub(super) struct Baseline {
-    pub(super) fitted: [f64; 2],
-    pub(super) endpoint: [f64; 2],
+pub(crate) struct Baseline {
+    pub(crate) fitted: [f64; 2],
+    pub(crate) endpoint: [f64; 2],
 }
 /// One-sided endpoint estimate, never sampling the arriving attack. A locally
 /// predictable background uses its endpoint; incoherent noise uses its local
 /// mean so a random last sample does not become a new decaying low-frequency
-/// pulse. The predictability decision and time window are shared by stereo.
-pub(super) fn restart_baseline(
-    input: Input<'_>,
-    bank: &Bandlimited,
+/// pulse. The predictability decision and time window are shared by stereo
+/// and reused identically by both resident and sequential Beats engines.
+pub(crate) fn restart_baseline_with<E>(
+    sample_rate: u32,
     start: i128,
     end: i128,
     pitch: f64,
-    work: &mut Work<'_>,
-) -> Result<Baseline, Error> {
+    mut sample_at: impl FnMut(f64) -> Result<[f64; 2], E>,
+) -> Result<Baseline, E> {
     if end <= start {
         return Ok(Baseline {
             fitted: [0.0; 2],
@@ -23,8 +23,7 @@ pub(super) fn restart_baseline(
         });
     }
     let available = (((end - start) as f64 / pitch).floor() as usize).max(1);
-    let count = ((input.sample_rate / 2_000).max(2) as usize).min(available);
-    work.check(count as u64 * 64)?;
+    let count = ((sample_rate / 2_000).max(2) as usize).min(available);
     let center = (count - 1) as f64 * 0.5;
     let mut sum = [0.0; 2];
     let mut square = [0.0; 2];
@@ -35,12 +34,7 @@ pub(super) fn restart_baseline(
     let mut endpoint = [0.0; 2];
     for i in 0..count {
         let t = i as f64 - center;
-        let sample = bank.sample_segment(
-            input,
-            end as f64 - (count - i) as f64 * pitch,
-            start,
-            end - 1,
-        );
+        let sample = sample_at(end as f64 - (count - i) as f64 * pitch)?;
         endpoint = sample;
         denominator += t * t;
         for c in 0..2 {
@@ -75,6 +69,28 @@ pub(super) fn restart_baseline(
         } else {
             sum.map(|s| s / count as f64)
         },
+    })
+}
+
+pub(super) fn restart_baseline(
+    input: Input<'_>,
+    bank: &Bandlimited,
+    start: i128,
+    end: i128,
+    pitch: f64,
+    work: &mut Work<'_>,
+) -> Result<Baseline, Error> {
+    if end <= start {
+        return Ok(Baseline {
+            fitted: [0.0; 2],
+            endpoint: [0.0; 2],
+        });
+    }
+    let available = (((end - start) as f64 / pitch).floor() as usize).max(1);
+    let count = ((input.sample_rate / 2_000).max(2) as usize).min(available);
+    work.check(count as u64 * 64)?;
+    restart_baseline_with(input.sample_rate, start, end, pitch, |pos| {
+        Ok(bank.sample_segment(input, pos, start, end - 1))
     })
 }
 

@@ -95,18 +95,7 @@ impl SequentialSpectral {
         config: SequentialSpectralConfig,
         cancel: &mut dyn FnMut() -> bool,
     ) -> Result<Self, Error> {
-        let pro = match config.mode {
-            Mode::Complex => None,
-            Mode::ComplexPro { formants, envelope }
-                if formants <= 100 && (32..=512).contains(&envelope) =>
-            {
-                Some((f64::from(formants) / 100.0, envelope))
-            }
-            _ => return Err(Error::Invalid("invalid sequential spectral mode")),
-        };
-        if !(8_000..=192_000).contains(&config.sample_rate) {
-            return Err(Error::Invalid("invalid sequential spectral sample rate"));
-        }
+        let pro = crate::spectral::parse_spectral_mode(config.mode, config.sample_rate)?;
         config
             .map
             .validate_stretch(config.mode, config.pitch_cents)?;
@@ -132,7 +121,7 @@ impl SequentialSpectral {
         work.check(0)?;
         let bank = Bandlimited::new(1.0, &mut work)?;
         let vocoder = SpectralVocoder::new(config.sample_rate, pitch, pro)?;
-        let ring = vocoder.n * 2 + vocoder.hop + 4;
+        let ring = crate::spectral::spectral_ring_len(vocoder.n, vocoder.hop);
         let max_source_frames = vocoder.n + V2_MAX_TAPS + 4;
         let overlap = GranularOverlap::new(total, ring)?;
         let center = -(vocoder.half as i128);
