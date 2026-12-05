@@ -323,56 +323,75 @@ struct WorkerLoop {
     pub(super) core: WorkerLoopCore,
 }
 
-/// Persistent session, playback, gesture, and pending-lane state owned by [`WorkerLoop`].
-struct WorkerLoopCore {
-    pub(super) session: Session,
-    pub(super) history_capacity: usize,
-    pub(super) document_intent: Arc<std::sync::atomic::AtomicU64>,
-    pub(super) export_lane: ExportLane,
-    pub(super) recovery: Option<PathBuf>,
-    pub(super) resident_seek: Option<resident_seek::Lane>,
-    pub(super) revision: u64,
-    pub(super) unsaved: bool,
-    pub(super) range_clipboard: Option<ArrangementClipboard>,
-    pub(super) automation_locked: Arc<AtomicBool>,
-    pub(super) track_clipboard: Option<Arc<hex_project::TrackClipboard>>,
-    pub(super) device_clipboard: Option<Arc<hex_project::DeviceClipboard>>,
-    pub(super) media_base: Option<PathBuf>,
-    pub(super) document: Option<DocumentHandle>,
-    pub(super) journal: Option<hex_storage::Journal>,
-    pub(super) recovery_tracker: recovery::RecoveryTracker,
-    pub(super) midi_preview: Arc<hex_engine::MidiArrangementPreview>,
-    pub(super) project_generation: u64,
-    pub(super) state: Arc<ViewState>,
-    pub(super) keyboard_activation: Option<(
+/// Persistent document, revision, clipboard, and recovery state owned by [`WorkerLoopCore`].
+struct CoreDocumentState {
+    session: Session,
+    history_capacity: usize,
+    document_intent: Arc<std::sync::atomic::AtomicU64>,
+    revision: u64,
+    unsaved: bool,
+    project_generation: u64,
+    state: Arc<ViewState>,
+    document: Option<DocumentHandle>,
+    media_base: Option<PathBuf>,
+    recovery: Option<PathBuf>,
+    journal: Option<hex_storage::Journal>,
+    recovery_tracker: recovery::RecoveryTracker,
+    range_clipboard: Option<ArrangementClipboard>,
+    track_clipboard: Option<Arc<hex_project::TrackClipboard>>,
+    device_clipboard: Option<Arc<hex_project::DeviceClipboard>>,
+    automation_locked: Arc<AtomicBool>,
+    pending_recovery_notifications: Vec<recovery::CompletedCheckpoint>,
+}
+
+/// Persistent audio compilation, resident playback, live-input, and audition state owned by [`WorkerLoopCore`].
+struct CoreMediaState {
+    midi_preview: Arc<hex_engine::MidiArrangementPreview>,
+    resident_seek: Option<resident_seek::Lane>,
+    compiled: Option<(u64, Arc<PreparedRevision>)>,
+    current_sources: Option<hex_engine::native_device_resources::ControlSamplerSources>,
+    resident_snapshot: Option<resident_audio::Snapshot>,
+    resident_preview: Option<resident_preview::Preview>,
+    keyboard_activation: Option<(
         u64,
         u64,
         hex_project::TrackId,
         Arc<hex_live_input::ComputerKeyboardInput>,
     )>,
-    pub(super) keyboard_tuning_hint:
-        Option<hex_engine::live_keyboard_runtime::ComputerKeyboardTuningHint>,
-    pub(super) audition_activation: Option<Arc<hex_engine::tuning_audition::TuningAuditionInput>>,
-    pub(super) live_expression: Option<Arc<hex_engine::live_expression::LiveExpressionInput>>,
-    pub(super) compiled: Option<(u64, Arc<PreparedRevision>)>,
-    pub(super) current_sources: Option<hex_engine::native_device_resources::ControlSamplerSources>,
-    pub(super) resident_snapshot: Option<resident_audio::Snapshot>,
-    pub(super) resident_preview: Option<resident_preview::Preview>,
-    pub(super) clip_audition_lane: clip_audition::Lane,
-    pub(super) verified_clip_audition_lane: clip_audition::VerifiedLane,
-    pub(super) verified_gain_lane: clip_audition::VerifiedGainLane,
-    pub(super) verified_play_start_lane: clip_audition::VerifiedPlayStartLane,
-    pub(super) device_gesture: GestureMachine,
-    pub(super) tuning_gesture: TuningGestureMachine,
-    pub(super) pending_sampler_parameter: Option<SamplerEdit>,
-    pub(super) pending_plugin_effect: Option<plugin_effect::Pending>,
-    pub(super) pending_device_insert: Option<resident_audio::device_insert::Pending>,
-    pub(super) pending_stopped_restore: Option<hex_engine::AudioSourceContext>,
-    pub(super) native_automation_take: native_automation_recording::Lane,
-    pub(super) plugin_recording: plugin_recording::State,
-    pub(super) recording_barrier: recording_barrier::State,
-    pub(super) pending_recovery_notifications: Vec<recovery::CompletedCheckpoint>,
-    pub(super) pending_export_events: PendingExportEvents,
+    keyboard_tuning_hint: Option<hex_engine::live_keyboard_runtime::ComputerKeyboardTuningHint>,
+    audition_activation: Option<Arc<hex_engine::tuning_audition::TuningAuditionInput>>,
+    live_expression: Option<Arc<hex_engine::live_expression::LiveExpressionInput>>,
+    clip_audition_lane: clip_audition::Lane,
+    verified_clip_audition_lane: clip_audition::VerifiedLane,
+    verified_gain_lane: clip_audition::VerifiedGainLane,
+    verified_play_start_lane: clip_audition::VerifiedPlayStartLane,
+}
+
+/// Persistent device/tuning gesture and pending device-operation state owned by [`WorkerLoopCore`].
+struct CoreDeviceState {
+    device_gesture: GestureMachine,
+    tuning_gesture: TuningGestureMachine,
+    pending_sampler_parameter: Option<SamplerEdit>,
+    pending_plugin_effect: Option<plugin_effect::Pending>,
+    pending_device_insert: Option<resident_audio::device_insert::Pending>,
+    pending_stopped_restore: Option<hex_engine::AudioSourceContext>,
+}
+
+/// Persistent asynchronous export and recording lane state owned by [`WorkerLoopCore`].
+struct CoreLaneState {
+    export_lane: ExportLane,
+    native_automation_take: native_automation_recording::Lane,
+    plugin_recording: plugin_recording::State,
+    recording_barrier: recording_barrier::State,
+    pending_export_events: PendingExportEvents,
+}
+
+/// Persistent session, playback, gesture, and pending-lane state owned by [`WorkerLoop`].
+struct WorkerLoopCore {
+    doc: CoreDocumentState,
+    media: CoreMediaState,
+    devices: CoreDeviceState,
+    lanes: CoreLaneState,
 }
 
 /// Per-request metadata carried across admission, source resolution, barrier, dispatch, and publication.
@@ -460,6 +479,7 @@ pub(super) fn run_worker(init: WorkerInit) {
     worker.flush_recovery_on_exit();
     if worker
         .core
+        .lanes
         .pending_export_events
         .flush(&worker.export_events)
     {

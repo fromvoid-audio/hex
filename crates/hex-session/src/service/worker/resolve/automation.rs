@@ -9,18 +9,31 @@ impl WorkerLoop {
     ) -> Option<Result<Command, String>> {
         let Self { events, core, .. } = self;
         let WorkerLoopCore {
-            session,
-            recovery,
-            revision,
-            media_base,
-            project_generation,
-            device_gesture,
-            tuning_gesture,
-            pending_sampler_parameter,
-            native_automation_take,
-            plugin_recording,
-            resident_snapshot,
-            ..
+            doc:
+                CoreDocumentState {
+                    session,
+                    recovery,
+                    revision,
+                    media_base,
+                    project_generation,
+                    ..
+                },
+            media: CoreMediaState {
+                resident_snapshot, ..
+            },
+            devices:
+                CoreDeviceState {
+                    device_gesture,
+                    tuning_gesture,
+                    pending_sampler_parameter,
+                    ..
+                },
+            lanes:
+                CoreLaneState {
+                    native_automation_take,
+                    plugin_recording,
+                    ..
+                },
         } = core;
         let revision = *revision;
         let project_generation = *project_generation;
