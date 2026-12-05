@@ -71,6 +71,17 @@ impl StartupFailure {
     }
 }
 
+impl From<hex_native_audio::native_audio::BackendStartupError> for StartupFailure {
+    fn from(error: hex_native_audio::native_audio::BackendStartupError) -> Self {
+        use hex_native_audio::native_audio::BackendStartupError;
+        match error {
+            BackendStartupError::AudioPolicy(msg) => Self::new(Stage::AudioPolicy, msg),
+            BackendStartupError::RecoveryLocation(msg) => Self::new(Stage::RecoveryLocation, msg),
+            BackendStartupError::Session(msg) => Self::new(Stage::Session, msg),
+        }
+    }
+}
+
 impl std::fmt::Display for StartupFailure {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(formatter, "{}; {}", self.error, self.stage.recovery())

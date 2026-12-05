@@ -1,27 +1,19 @@
 //! # Purpose
-//! Provide the native desktop audio host-adapter library boundary (`native_audio`,
-//! `audio_policy`, `native_sources`, `streamed_export`, and `startup_failure`) so
-//! the `hex-desktop` binary (`main.rs`) remains a thin application composition root.
+//! Provide the desktop shell library boundary (`startup_failure` and the
+//! re-exported `native_audio` backend facade) so the `hex-desktop` binary
+//! (`main.rs`) remains a thin application composition root.
 //!
 //! # Dependencies
-//! Uses hex-ui/GPUI, hex-session, hex-audio, hex-engine, hex-stream, hex-media,
-//! hex-diagnostics, hex-report, hex-midi and hex-mts at their existing boundaries.
-//! Injects hex-export with independently verified control-worker stream pages for
-//! offline output. Reads hex-plugin-catalog's copied source metadata at
-//! hex-preferences' existing application-support location; neither grants native
-//! source admission.
+//! Uses `hex-native-audio` for the native audio host-adapter boundary, plus
+//! `hex-ui`/GPUI, `hex-audio`, `hex-diagnostics`, `hex-report`, `hex-midi`,
+//! and `hex-mts` in the desktop binary. Uses `fs2`, `sha2`, `serde_json`, and
+//! `nix` on control workers for local update custody, receipt identity, and
+//! bounded owned-helper cancellation; none is used by an audio callback.
 //!
 //! # Does not own
-//! Does not implement project edits, codecs, musical DSP, window/menu chrome,
-//! update supervision, or process entry-point startup. Native source/publication
-//! adapters retain exact document and output identity; UI clients never acquire
-//! source owners.
+//! Does not implement project edits, codecs, musical DSP, native audio source
+//! or publication adapters (`hex-native-audio`), or window/menu widgets
+//! (`hex-ui`).
 
-mod audio_policy;
-mod granular_sources;
-pub mod native_audio;
-mod native_sources;
+pub use hex_native_audio::native_audio;
 pub mod startup_failure;
-mod streamed_export;
-#[cfg(test)]
-pub(crate) mod test_temp;

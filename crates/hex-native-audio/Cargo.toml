@@ -1,0 +1,40 @@
+[package]
+name = "hex-native-audio"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[features]
+# Constructor/adapter integration only; no physical device is opened by fixtures.
+allocation-probe = ["hex-audio/allocation-probe"]
+# Explicit signed recording-failure fixtures only.
+recording-fault-test-support = ["hex-session/recording-fault-test-support"]
+
+[dependencies]
+hex-audio = { path = "../hex-audio" }
+hex-diagnostics = { path = "../hex-diagnostics" }
+hex-engine = { path = "../hex-engine" }
+hex-export = { path = "../hex-export" }
+hex-media = { path = "../hex-media" }
+hex-plugin-catalog = { path = "../hex-plugin-catalog" }
+hex-preferences = { path = "../hex-preferences" }
+hex-session = { path = "../hex-session" }
+hex-stream = { path = "../hex-stream" }
+hex-ui = { path = "../hex-ui" }
+
+[dev-dependencies]
+allocation-counter = "=0.8.1"
+hex-audio = { path = "../hex-audio", features = ["stream-test-support"] }
+hex-devices = { path = "../hex-devices" }
+hex-engine = { path = "../hex-engine", features = ["instrument-test-support"] }
+hex-live-input = { path = "../hex-live-input" }
+hex-midi = { path = "../hex-midi" }
+hex-plugin-state = { path = "../hex-plugin-state" }
+hex-project = { path = "../hex-project" }
+hex-session = { path = "../hex-session", features = ["recovery-checkpoint-test-support"] }
+hex-storage = { path = "../hex-storage" }
+hex-tuning = { path = "../hex-tuning" }
+
+[lints]
+workspace = true

@@ -4,18 +4,18 @@
 //! source and reservation as the application without loading the UI test binary.
 //! Their unrelated entry points are unused in this executable.
 #[allow(dead_code)]
-#[path = "../src/audio_policy.rs"]
+#[path = "../../hex-native-audio/src/audio_policy.rs"]
 mod audio_policy;
 #[allow(dead_code)]
-#[path = "../src/granular_sources.rs"]
+#[path = "../../hex-native-audio/src/granular_sources.rs"]
 mod granular_sources;
 #[path = "stream_export_boundary/long_stretch.rs"]
 mod long_stretch;
 #[allow(dead_code)]
-#[path = "../src/streamed_export.rs"]
+#[path = "../../hex-native-audio/src/streamed_export.rs"]
 mod streamed_export;
 #[allow(dead_code)]
-#[path = "../src/test_temp.rs"]
+#[path = "../../hex-native-audio/src/test_temp.rs"]
 mod test_temp;
 use audio_policy::AudioPolicy;
 use hex_session::{

@@ -2626,6 +2626,7 @@ dependencies = [
  "hex-media",
  "hex-midi",
  "hex-mts",
+ "hex-native-audio",
  "hex-plugin-catalog",
  "hex-plugin-state",
  "hex-preferences",
@@ -2759,6 +2760,30 @@ version = "0.1.1"
 dependencies = [
  "hex-tuning",
  "mts-esp-master-adapter",
+]
+
+[[package]]
+name = "hex-native-audio"
+version = "0.1.1"
+dependencies = [
+ "allocation-counter",
+ "hex-audio",
+ "hex-devices",
+ "hex-diagnostics",
+ "hex-engine",
+ "hex-export",
+ "hex-live-input",
+ "hex-media",
+ "hex-midi",
+ "hex-plugin-catalog",
+ "hex-plugin-state",
+ "hex-preferences",
+ "hex-project",
+ "hex-session",
+ "hex-storage",
+ "hex-stream",
+ "hex-tuning",
+ "hex-ui",
 ]
 
 [[package]]

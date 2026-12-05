@@ -57,9 +57,13 @@ ALLOWED = {
     # Concrete catalog/pair custody and control disposal, never an engine->stream edge.
     'hex-audio': {'hex-live-input', 'hex-engine', 'hex-stream', 'hex-plugin-host', 'hex-plugin-state', 'hex-plugin-worker', 'hex-lattice', 'hex-lattice-contract'},
     'hex-ui': {'hex-devices', 'hex-plugin-catalog', 'hex-mts', 'hex-tuning', 'hex-midi', 'hex-live-input', 'hex-diagnostics', 'hex-report', 'hex-engine', 'hex-audio', 'hex-session', 'hex-project', 'hex-library', 'hex-preferences', 'hex-lattice-contract', 'hex-ui-model', 'hex-ui-kit', 'hex-widgets'},
-    # Desktop injects the Session sink and binds neutral source facts to actual
-    # audio/stream constructor custody; Session has no device/stream edge.
-    'hex-desktop': {'hex-mts', 'hex-midi', 'hex-live-input', 'hex-diagnostics', 'hex-report', 'hex-ui', 'hex-audio', 'hex-engine', 'hex-session', 'hex-stream', 'hex-media', 'hex-export', 'hex-plugin-catalog', 'hex-preferences'},
+    # Native desktop audio host-adapter boundary: injects the Session sink and
+    # binds neutral source facts to actual audio/stream/export constructor custody;
+    # no GPUI, update supervision, or crash-report transport.
+    'hex-native-audio': {'hex-diagnostics', 'hex-ui', 'hex-audio', 'hex-engine', 'hex-session', 'hex-stream', 'hex-media', 'hex-export', 'hex-plugin-catalog', 'hex-preferences'},
+    # Thin desktop shell: composes the GPUI app, native audio backend, MIDI/MTS
+    # workers, update supervision, and crash-report worker.
+    'hex-desktop': {'hex-native-audio', 'hex-mts', 'hex-midi', 'hex-diagnostics', 'hex-report', 'hex-ui', 'hex-audio'},
     'hex-cli': {'hex-devices', 'hex-engine', 'hex-project', 'hex-media', 'hex-storage', 'hex-export'},
 }
 # These narrow test-only edges exercise canonical publication and prepared
@@ -72,7 +76,9 @@ DEV_ALLOWED = {
     'hex-engine': {'hex-tuning'},
     'hex-session': {'hex-tuning'},
     # Actual Session -> native adapter fixtures, never a production editor model.
-    'hex-desktop': {'hex-devices', 'hex-project', 'hex-tuning', 'hex-storage', 'hex-plugin-state'},
+    'hex-native-audio': {'hex-devices', 'hex-live-input', 'hex-midi', 'hex-project', 'hex-tuning', 'hex-storage', 'hex-plugin-state'},
+    # Rendered GPUI UI, stream-export, and opt-in VST3 integration fixtures.
+    'hex-desktop': {'hex-devices', 'hex-engine', 'hex-export', 'hex-live-input', 'hex-media', 'hex-plugin-catalog', 'hex-preferences', 'hex-project', 'hex-session', 'hex-stream', 'hex-tuning', 'hex-storage', 'hex-plugin-state'},
     'hex-stream': {'hex-devices'},
     # Actual provider/pair callback allocation probes; never a production edge.
     'hex-audio': {'hex-project', 'hex-storage', 'hex-lattice-contract', 'hex-lattice', 'hex-media', 'hex-tuning', 'hex-devices', 'hex-device-packages', 'hex-plugin-worker', 'hex-plugin-state'},
@@ -122,7 +128,7 @@ for name, package in packages.items():
         target = dep['name']
         if target == 'rustix' and 'process' in dep.get('features', []) and name not in {'hex-plugin-scan', 'hex-clap-scan', 'hex-scan-supervisor'}:
             errors.append(f'{name}: rustix process APIs belong only to the scanner supervisor')
-        if target == 'allocation-counter' and (name not in {'hex-audio', 'hex-stream', 'hex-desktop', 'hex-plugin-host'} or dep['kind'] != 'dev'):
+        if target == 'allocation-counter' and (name not in {'hex-audio', 'hex-stream', 'hex-native-audio', 'hex-desktop', 'hex-plugin-host'} or dep['kind'] != 'dev'):
             errors.append(f'{name}: allocation-counter is allowed only for audio/stream/desktop/copied-host dev probes')
         allowed = ALLOWED[name]
         if dep['kind'] == 'dev':

@@ -211,6 +211,7 @@ fn main() -> ExitCode {
                     .map_err(StartupFailure::at(Stage::Editor))
             } else {
                 native_audio::backend(audio_diagnostics, log_handle.as_ref().ok().cloned())
+                    .map_err(StartupFailure::from)
                     .and_then(|backend| {
                         hex_ui::open_editor_backend(cx, backend)
                             .map_err(StartupFailure::at(Stage::Editor))
