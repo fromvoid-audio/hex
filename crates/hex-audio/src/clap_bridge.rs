@@ -1305,6 +1305,7 @@ impl ClapBridgeCallback {
         buffers: ClapBlockBuffers<'_>,
         transport_event: TransportEvent,
     ) -> ClapBlockOutcome {
+        let _rt_guard = hex_lattice_contract::enter_realtime_callback();
         self.poll_live_replacement();
         self.active.reclaim_recycled_slots();
         buffers.out_events.clear();
@@ -1458,6 +1459,7 @@ impl ClapBridgeCallback {
         out_right: &mut [f32],
         out_events: &mut ClapBridgeOutputEvents,
     ) -> ClapBlockOutcome {
+        let _rt_guard = hex_lattice_contract::enter_realtime_callback();
         self.poll_live_replacement();
         self.active.reclaim_recycled_slots();
         out_events.clear();

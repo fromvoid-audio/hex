@@ -331,6 +331,7 @@ fn build<T: SizedSample + FromSample<f32>>(
     device.build_output_stream(
         *config,
         move |data: &mut [T], _| {
+            let _rt_guard = hex_lattice_contract::enter_realtime_callback();
             let start = Instant::now();
             let stopping = stop.swap(false, Relaxed);
             apply_controls(&mut engine, &mut commands, stopping);

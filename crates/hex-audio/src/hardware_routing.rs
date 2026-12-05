@@ -1641,6 +1641,7 @@ impl HardwareLoopbackCallback {
         out_left: &mut [f32],
         out_right: &mut [f32],
     ) -> HardwareBlockOutcome {
+        let _rt_guard = hex_lattice_contract::enter_realtime_callback();
         let frames = in_left
             .len()
             .min(in_right.len())
@@ -1851,6 +1852,7 @@ impl HardwareLoopbackCallback {
         out_right: &mut [f32],
         out_midi_cleanup: &mut [HardwareMidiMessage],
     ) -> HardwareBlockOutcome {
+        let _rt_guard = hex_lattice_contract::enter_realtime_callback();
         let frames = out_left
             .len()
             .min(out_right.len())
