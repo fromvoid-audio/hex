@@ -1210,3 +1210,138 @@ fn gain_capability_declaration_must_match_actual_twins() {
         Err(NativeInstrumentRuntimeError::IncompatibleTwins)
     ));
 }
+
+#[test]
+fn in_place_opaque_runtime_preserves_state_across_commits_without_cloning() {
+    struct OpaqueInPlace {
+        active: bool,
+        step: u32,
+        copies: Arc<AtomicUsize>,
+    }
+    impl MutableInstrumentRuntime for OpaqueInPlace {
+        fn preflight_events(
+            &self,
+            _events: &[NativeInstrumentEvent],
+            _frame_count: usize,
+            _resources: &dyn crate::DeviceResources,
+        ) -> Result<(), NativeInstrumentRuntimeError> {
+            Ok(())
+        }
+        fn process_block(
+            &mut self,
+            events: &[NativeInstrumentEvent],
+            frames: &mut [StereoFrame],
+            _resources: &dyn crate::DeviceResources,
+        ) {
+            for ev in events {
+                match ev {
+                    NativeInstrumentEvent::NoteOn { .. } => self.active = true,
+                    NativeInstrumentEvent::NoteOff { .. } => self.active = false,
+                    _ => {}
+                }
+            }
+            for frame in frames {
+                if self.active {
+                    self.step += 1;
+                    let value = self.step as f32;
+                    *frame = [value, value];
+                }
+            }
+        }
+        fn reset(&mut self) {
+            self.active = false;
+            self.step = 0;
+        }
+        fn is_quiescent(&self) -> bool {
+            !self.active
+        }
+        fn can_copy_history_from(&self, _previous: &dyn MutableInstrumentRuntime) -> bool {
+            false
+        }
+        fn supports_speculative_clone(&self) -> bool {
+            false
+        }
+        fn copy_history_from(&mut self, _previous: &dyn MutableInstrumentRuntime) {
+            self.copies.fetch_add(1, Ordering::Relaxed);
+        }
+        fn fixed_storage_bytes(&self) -> usize {
+            std::mem::size_of::<Self>()
+        }
+        fn as_any(&self) -> &dyn Any {
+            self
+        }
+    }
+    struct OpaqueFactory(Arc<AtomicUsize>);
+    impl PreparedMutableInstrumentRuntime for OpaqueFactory {
+        fn runtime_version(&self) -> u32 {
+            1
+        }
+        fn declared_twin_bytes(&self) -> usize {
+            std::mem::size_of::<OpaqueInPlace>()
+        }
+        fn max_events_per_block(&self) -> usize {
+            8
+        }
+        fn max_active_occurrences(&self) -> usize {
+            2
+        }
+        fn max_release_tail_frames(&self) -> u64 {
+            8
+        }
+        fn create_runtime(&self) -> Box<dyn MutableInstrumentRuntime> {
+            Box::new(OpaqueInPlace {
+                active: false,
+                step: 0,
+                copies: Arc::clone(&self.0),
+            })
+        }
+        fn as_any(&self) -> &dyn Any {
+            self
+        }
+    }
+
+    let copies = Arc::new(AtomicUsize::new(0));
+    let factory = OpaqueFactory(Arc::clone(&copies));
+    let mut pair = NativeInstrumentRuntimePair::new(&factory, TEST_LIMITS).unwrap();
+    let other = NativeInstrumentRuntimePair::new(&factory, TEST_LIMITS).unwrap();
+    assert!(!pair.can_inherit_from(&other));
+
+    let mut block1 = [[0.0; 2]; 4];
+    pair.begin_block();
+    pair.process_block(
+        &[NativeInstrumentEvent::NoteOn {
+            frame_offset: 0,
+            occurrence_id: 1,
+            pitch: 60,
+            velocity: 100,
+        }],
+        &mut block1,
+        &crate::EMPTY_DEVICE_RESOURCES,
+    )
+    .unwrap();
+    pair.commit_block();
+    assert_eq!(block1, [[1.0; 2], [2.0; 2], [3.0; 2], [4.0; 2]]);
+
+    // Block 2 must continue on the same live instance instead of swapping to a silent twin.
+    let mut block2 = [[0.0; 2]; 4];
+    pair.begin_block();
+    // Invalid preflight must fail without advancing primary state.
+    assert!(
+        pair.process_block(
+            &[NativeInstrumentEvent::NoteOn {
+                frame_offset: 99,
+                occurrence_id: 2,
+                pitch: 60,
+                velocity: 100,
+            }],
+            &mut block2,
+            &crate::EMPTY_DEVICE_RESOURCES,
+        )
+        .is_err()
+    );
+    pair.process_block(&[], &mut block2, &crate::EMPTY_DEVICE_RESOURCES)
+        .unwrap();
+    pair.commit_block();
+    assert_eq!(block2, [[5.0; 2], [6.0; 2], [7.0; 2], [8.0; 2]]);
+    assert_eq!(copies.load(Ordering::Relaxed), 0);
+}

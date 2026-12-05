@@ -17,6 +17,7 @@ pub struct NativeInstrumentRuntimePair {
     pub(super) max_release_tail_frames: u64,
     pub(super) primary: Box<dyn MutableInstrumentRuntime>,
     pub(super) scratch: Box<dyn MutableInstrumentRuntime>,
+    pub(super) in_place: bool,
     pub(super) block_started: bool,
 }
 
@@ -66,8 +67,11 @@ impl NativeInstrumentRuntimePair {
             return Err(NativeInstrumentRuntimeError::IncompatibleTwins);
         }
         automation::validate_target_views(primary.as_ref(), scratch.as_ref(), descriptors)?;
-        if !primary.can_copy_history_from(scratch.as_ref())
-            || !scratch.can_copy_history_from(primary.as_ref())
+        let in_place = !primary.supports_speculative_clone();
+        if scratch.supports_speculative_clone() == in_place
+            || (!in_place
+                && (!primary.can_copy_history_from(scratch.as_ref())
+                    || !scratch.can_copy_history_from(primary.as_ref())))
             || primary.supports_active_occurrence_ids() != active_occurrence_ids
             || scratch.supports_active_occurrence_ids() != active_occurrence_ids
             || primary.supports_occurrence_gain() != occurrence_gain
@@ -96,6 +100,7 @@ impl NativeInstrumentRuntimePair {
             max_release_tail_frames,
             primary,
             scratch,
+            in_place,
             block_started: false,
         })
     }
@@ -111,12 +116,31 @@ impl NativeInstrumentRuntimePair {
         self.note_pressure
     }
 
-    /// Observe scratch while a speculative block is open, otherwise committed
-    /// primary (also after rollback). This never opens/closes a block or changes
-    /// history/PCM. The provider receives at most `max_active_occurrences` slots.
-    /// Success returns a validated strictly ascending nonzero unique prefix;
-    /// callers must ignore every output entry on error, including partial writes.
-    /// Empty live state succeeds with zero entries even in an empty caller buffer.
+    #[inline]
+    pub(super) fn active_runtime(&self) -> &dyn MutableInstrumentRuntime {
+        if self.in_place {
+            self.primary.as_ref()
+        } else {
+            self.scratch.as_ref()
+        }
+    }
+
+    #[inline]
+    pub(super) fn active_runtime_mut(&mut self) -> &mut dyn MutableInstrumentRuntime {
+        if self.in_place {
+            self.primary.as_mut()
+        } else {
+            self.scratch.as_mut()
+        }
+    }
+
+    /// Observe scratch while a speculative block is open (or `primary` for
+    /// in-place opaque runtimes), otherwise committed primary. This never
+    /// opens/closes a block or changes history/PCM. The provider receives at
+    /// most `max_active_occurrences` slots. Success returns a validated
+    /// strictly ascending nonzero unique prefix; callers must ignore every
+    /// output entry on error, including partial writes. Empty live state
+    /// succeeds with zero entries even in an empty caller buffer.
     pub fn active_occurrence_ids(
         &self,
         output: &mut [u64],
@@ -126,9 +150,9 @@ impl NativeInstrumentRuntimePair {
         }
         let capacity = output.len().min(self.max_active_occurrences);
         let runtime = if self.block_started {
-            &self.scratch
+            self.active_runtime()
         } else {
-            &self.primary
+            self.primary.as_ref()
         };
         let count = runtime.active_occurrence_ids(&mut output[..capacity])?;
         if count > capacity {
@@ -177,7 +201,7 @@ impl NativeInstrumentRuntimePair {
     /// This is used only to preflight a route boundary before rendering its
     /// next source segment; it never observes or mutates committed history.
     pub fn speculative_is_quiescent(&self) -> bool {
-        self.block_started && self.scratch.is_quiescent()
+        self.block_started && self.active_runtime().is_quiescent()
     }
 
     /// Whether committed history is available for a control-side checkpoint.
@@ -210,9 +234,13 @@ impl NativeInstrumentRuntimePair {
             .then_some((primary, scratch))
     }
 
-    /// Begin a speculative block by restoring scratch from committed primary.
+    /// Begin a speculative block by restoring scratch from committed primary
+    /// (or opening the in-place block for opaque runtimes that cannot clone
+    /// state on the audio thread).
     pub fn begin_block(&mut self) {
-        self.scratch.copy_history_from(self.primary.as_ref());
+        if !self.in_place {
+            self.scratch.copy_history_from(self.primary.as_ref());
+        }
         self.block_started = true;
     }
 
@@ -235,8 +263,11 @@ impl NativeInstrumentRuntimePair {
         )?;
         self.primary
             .preflight_events(events, frame_count, _resources)?;
-        self.scratch
-            .preflight_events(events, frame_count, _resources)
+        if !self.in_place {
+            self.scratch
+                .preflight_events(events, frame_count, _resources)?;
+        }
+        Ok(())
     }
 
     /// Validate and process one block/segment. Generic ordering and payload
@@ -252,7 +283,7 @@ impl NativeInstrumentRuntimePair {
     }
 
     /// Clock-aware transactional segment. All clock/event preflight completes
-    /// before the scratch runtime or PCM is changed.
+    /// before the active runtime or PCM is changed.
     pub fn process_block_with_clock(
         &mut self,
         events: &[NativeInstrumentEvent],
@@ -269,20 +300,19 @@ impl NativeInstrumentRuntimePair {
             self.max_events_per_block,
             self.note_pressure,
         )?;
-        self.scratch
-            .preflight_events(events, frames.len(), _resources)?;
-        self.scratch
-            .preflight_clock(clock, frames.len(), _resources)?;
-        self.scratch
-            .process_block_with_clock(events, frames, clock, _resources);
+        let active = self.active_runtime_mut();
+        active.preflight_events(events, frames.len(), _resources)?;
+        active.preflight_clock(clock, frames.len(), _resources)?;
+        active.process_block_with_clock(events, frames, clock, _resources);
         Ok(())
     }
 
     /// Transactional per-occurrence gain segment. The original ramp span and
     /// slice offset preserve arbitrary block partitions. Work is bounded by the
     /// declared active occurrences plus block events (including new onsets).
-    /// The primary remains the block's committed baseline; all segment preflight
-    /// uses current scratch history, as with ordinary clock/event processing.
+    /// The primary remains the block's committed baseline for cloning twins;
+    /// all segment preflight uses current active history, as with ordinary
+    /// clock/event processing.
     pub fn process_block_with_clock_and_occurrence_gains(
         &mut self,
         events: &[NativeInstrumentEvent],
@@ -311,12 +341,11 @@ impl NativeInstrumentRuntimePair {
             self.max_events_per_block,
             self.note_pressure,
         )?;
-        self.scratch
-            .preflight_events(events, frames.len(), resources)?;
-        self.scratch
-            .preflight_clock(clock, frames.len(), resources)?;
-        self.scratch.preflight_occurrence_gains(events, gains)?;
-        self.scratch
+        let active = self.active_runtime_mut();
+        active.preflight_events(events, frames.len(), resources)?;
+        active.preflight_clock(clock, frames.len(), resources)?;
+        active.preflight_occurrence_gains(events, gains)?;
+        active
             .process_block_with_clock_and_occurrence_gains(events, frames, clock, gains, resources);
         Ok(())
     }
@@ -325,22 +354,27 @@ impl NativeInstrumentRuntimePair {
     /// succeeds. Calling without `begin_block` is a harmless no-op.
     pub fn commit_block(&mut self) {
         if self.block_started {
-            std::mem::swap(&mut self.primary, &mut self.scratch);
+            if !self.in_place {
+                std::mem::swap(&mut self.primary, &mut self.scratch);
+            }
             self.block_started = false;
         }
     }
 
     /// Abandon speculative history after a later render stage fails. The next
-    /// `begin_block` refreshes scratch from the unchanged committed primary.
+    /// `begin_block` refreshes scratch from the unchanged committed primary
+    /// for cloning twins.
     pub fn rollback_block(&mut self) {
         self.block_started = false;
     }
 
-    /// Hard-reset both twins. This API intentionally defines no chase/replay;
+    /// Hard-reset runtime state. This API intentionally defines no chase/replay;
     /// discontinuity policy remains the caller's responsibility.
     pub fn reset(&mut self) {
         self.primary.reset();
-        self.scratch.reset();
+        if !self.in_place {
+            self.scratch.reset();
+        }
         self.block_started = false;
     }
 
@@ -350,6 +384,8 @@ impl NativeInstrumentRuntimePair {
     pub fn can_inherit_from(&self, previous: &Self) -> bool {
         !self.block_started
             && !previous.block_started
+            && !self.in_place
+            && !previous.in_place
             && self.runtime_version == previous.runtime_version
             && self.note_pressure == previous.note_pressure
             && self

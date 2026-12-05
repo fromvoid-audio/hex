@@ -827,10 +827,25 @@ int32_t hex_device_abi_v1_entry(uint32_t requested_abi_version, HexAbiVtableV1* 
     pair.commit_block();
     assert!((buf[0][0] - 0.5).abs() < 1e-6);
 
+    // Block 2 after commit must continue sounding on the live C instance (no
+    // alternating-block silence) while still making zero RT get_state/set_state calls.
+    let mut block2 = [[0.0f32; 2]; 16];
     pair.begin_block();
-    pair.process_block(&[], &mut buf, &EMPTY_DEVICE_RESOURCES)
+    pair.process_block(&[], &mut block2, &EMPTY_DEVICE_RESOURCES)
+        .unwrap();
+    pair.commit_block();
+    assert!(
+        (block2[0][0] - 0.5).abs() < 1e-6 && (block2[15][1] - 0.5).abs() < 1e-6,
+        "block 2 after commit_block must remain sounding, got {:?}",
+        block2[0]
+    );
+
+    let mut block3 = [[0.0f32; 2]; 16];
+    pair.begin_block();
+    pair.process_block(&[], &mut block3, &EMPTY_DEVICE_RESOURCES)
         .unwrap();
     pair.rollback_block();
+    assert!((block3[0][0] - 0.5).abs() < 1e-6);
 
     pair.reset();
     assert!(pair.committed_is_quiescent());
