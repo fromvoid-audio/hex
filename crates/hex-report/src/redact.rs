@@ -59,6 +59,7 @@ impl RedactionContext {
             .ok()
             .or_else(|| env::var("HOST").ok())
             .or_else(|| env::var("COMPUTERNAME").ok())
+            .or_else(os_hostname)
             .filter(|v| v.len() >= 2);
         Self {
             home_dir,
@@ -68,23 +69,36 @@ impl RedactionContext {
     }
 }
 
+fn os_hostname() -> Option<String> {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        let uname = rustix::system::uname();
+        let host = uname.nodename().to_string_lossy().trim().to_owned();
+        (!host.is_empty()).then_some(host)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        None
+    }
+}
+
 /// Deterministically scrub sensitive paths, identifiers, and tokens from `input`.
 pub fn redact_text(input: &str, ctx: &RedactionContext) -> String {
     let mut text = input.to_owned();
 
     // 1. Scrub exact $HOME paths (and common macOS/Linux user-home patterns) -> ~
     if let Some(home) = &ctx.home_dir {
-        text = text.replace(home.as_str(), "~");
+        text = replace_path_prefix_case_insensitive(&text, home.as_str(), "~");
         // Also handle escaped backslashes/JSON strings if any
         if home.contains('\\') {
             let escaped = home.replace('\\', "\\\\");
-            text = text.replace(&escaped, "~");
+            text = replace_path_prefix_case_insensitive(&text, &escaped, "~");
         }
     }
     if let Some(user) = &ctx.username {
         for prefix in ["/Users/", "/home/"] {
             let needle = format!("{prefix}{user}");
-            text = text.replace(&needle, "~");
+            text = replace_path_prefix_case_insensitive(&text, &needle, "~");
         }
     }
 
@@ -151,6 +165,10 @@ pub fn redact_envelope(envelope: &ReportEnvelope, ctx: &RedactionContext) -> Rep
         .log_gz_base64
         .as_deref()
         .and_then(|encoded| redact_gzip_base64(encoded, ctx, MAX_UNZIPPED_REDACT_BYTES));
+    if out.log_gz_base64.is_none() {
+        out.log_line_count = 0;
+        out.log_clipped_segments = false;
+    }
     out
 }
 
@@ -348,6 +366,37 @@ fn scrub_bearer_tokens(input: String) -> String {
     out
 }
 
+fn replace_path_prefix_case_insensitive(input: &str, needle: &str, replacement: &str) -> String {
+    if needle.is_empty() || needle.len() > input.len() {
+        return input.to_owned();
+    }
+    let bytes = input.as_bytes();
+    let needle_len = needle.len();
+    let mut out = String::with_capacity(input.len());
+    let mut copied = 0;
+    for (start, _) in input.char_indices() {
+        if start < copied {
+            continue;
+        }
+        let end = start + needle_len;
+        if end > input.len() || !input.is_char_boundary(end) {
+            continue;
+        }
+        if input[start..end].eq_ignore_ascii_case(needle)
+            && (end == bytes.len() || !is_ident_char(bytes[end]))
+        {
+            out.push_str(&input[copied..start]);
+            out.push_str(replacement);
+            copied = end;
+        }
+    }
+    if copied == 0 {
+        return input.to_owned();
+    }
+    out.push_str(&input[copied..]);
+    out
+}
+
 fn scrub_authorization_headers(input: &str) -> String {
     const HEADER: &str = "Authorization:";
     let mut out = String::with_capacity(input.len());
@@ -357,13 +406,20 @@ fn scrub_authorization_headers(input: &str) -> String {
             out.push('\n');
         }
         first = false;
-        let trimmed = line.trim_start();
-        if trimmed
-            .get(..HEADER.len())
-            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(HEADER))
-        {
-            let leading = line.len() - trimmed.len();
-            out.push_str(&line[..leading]);
+        let bytes = line.as_bytes();
+        let mut found = None;
+        for (start, _) in line.match_indices(['a', 'A']) {
+            let end = start + HEADER.len();
+            if end <= bytes.len()
+                && bytes[start..end].eq_ignore_ascii_case(HEADER.as_bytes())
+                && (start == 0 || !is_ident_char(bytes[start - 1]))
+            {
+                found = Some(start);
+                break;
+            }
+        }
+        if let Some(start) = found {
+            out.push_str(&line[..start]);
             out.push_str("Authorization: [redacted]");
         } else {
             out.push_str(line);
@@ -556,5 +612,58 @@ mod tests {
         assert!(preview.contains("48000 hz"));
         assert!(preview.contains("~/file"));
         assert!(!preview.contains("plsr_topsecret"));
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn os_hostname_fallback_resolves_non_empty_name() {
+        let host = os_hostname();
+        assert!(
+            host.as_deref().is_some_and(|h| !h.is_empty()),
+            "expected uname nodename fallback on unix"
+        );
+    }
+
+    #[test]
+    fn scrubs_mid_line_authorization_headers_and_case_insensitive_user_homes() {
+        let ctx = RedactionContext::new(
+            Some("/Users/Alice".into()),
+            Some("Alice".into()),
+            Some("studio-mac".into()),
+        );
+        let raw = concat!(
+            "http error: Authorization: Basic dXNlcjpwYXNz\n",
+            "headers={authorization: Token abc123}\n",
+            "MyAuthorization: harmless\n",
+            "opened /users/alice/song.hex and /USERS/ALICE/clip.wav and /Users/alice_other/keep.wav\n",
+        );
+        let scrubbed = redact_text(raw, &ctx);
+        assert!(scrubbed.contains("http error: Authorization: [redacted]\n"));
+        assert!(scrubbed.contains("headers={Authorization: [redacted]\n"));
+        assert!(scrubbed.contains("MyAuthorization: harmless\n"));
+        assert!(!scrubbed.contains("dXNlcjpwYXNz"));
+        assert!(!scrubbed.contains("abc123"));
+        assert!(scrubbed.contains("opened ~/song.hex and ~/clip.wav"));
+        assert!(scrubbed.contains("/Users/alice_other/keep.wav"));
+    }
+
+    #[test]
+    fn redact_envelope_zeros_log_metadata_when_attachment_is_dropped() {
+        let mut env = ReportEnvelope::with_request_id(
+            "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee".into(),
+            2,
+            ReportKind::Bug,
+            "corrupt attachment".into(),
+            RuntimeSnapshot::default(),
+            None,
+        );
+        env.log_gz_base64 = Some("not-valid-base64-or-gzip!!!".into());
+        env.log_line_count = 42;
+        env.log_clipped_segments = true;
+
+        let redacted = redact_envelope(&env, &RedactionContext::default());
+        assert!(redacted.log_gz_base64.is_none());
+        assert_eq!(redacted.log_line_count, 0);
+        assert!(!redacted.log_clipped_segments);
     }
 }

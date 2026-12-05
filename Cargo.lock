@@ -2834,6 +2834,7 @@ dependencies = [
  "base64",
  "flate2",
  "hex-diagnostics",
+ "rustix 1.1.5",
  "serde",
  "serde_json",
  "tempfile",

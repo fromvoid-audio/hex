@@ -133,6 +133,10 @@ for name, package in packages.items():
                 and not (name == 'hex-library' and target == 'rustix'
                          and dep['kind'] is None and set(dep.get('features', [])) == {'fs'}
                          and dep.get('target') == 'cfg(any(target_os = "linux", target_os = "macos"))')
+                # Report intake config/outbox reads use O_NOFOLLOW and redaction reads OS uname hostname.
+                and not (name == 'hex-report' and target == 'rustix'
+                         and dep['kind'] is None and set(dep.get('features', [])) == {'fs', 'system'}
+                         and dep.get('target') == 'cfg(any(target_os = "linux", target_os = "macos"))')
                 # Dense live disk workers may request QoS once after preparation.
                 and not (name == 'hex-stream' and target == 'qos-threads'
                          and dep['kind'] is None and dep.get('target')

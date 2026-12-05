@@ -10,14 +10,16 @@ use crate::{
 };
 use std::{
     fmt,
-    io::{self, Write},
+    io::{self, Read, Write},
     path::PathBuf,
-    process::{Command, Stdio},
+    process::{Child, Command, ExitStatus, Stdio},
 };
 
 const DEFAULT_TIMEOUT_SECS: u64 = 15;
 const DEFAULT_CONNECT_TIMEOUT_SECS: u64 = 5;
 const DEFAULT_CURL_PATH: &str = "/usr/bin/curl";
+const MAX_CURL_STDOUT_BYTES: usize = 256 * 1024;
+const MAX_CURL_STDERR_BYTES: usize = 16 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TransportError {
@@ -91,8 +93,65 @@ fn write_body_file(bytes: &[u8]) -> io::Result<tempfile::TempPath> {
     Ok(file.into_temp_path())
 }
 
-fn escape_curl_config_value(value: &str) -> String {
-    value.replace('\\', "\\\\").replace('"', "\\\"")
+fn escape_curl_config_value(value: &str) -> Result<String, TransportError> {
+    if value.chars().any(char::is_control) {
+        return Err(TransportError::Io(
+            "curl config value contains forbidden control characters".into(),
+        ));
+    }
+    Ok(value.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
+enum BoundedRead {
+    Complete(Vec<u8>),
+    Exceeded,
+}
+
+fn read_bounded_pipe<R: Read>(pipe: Option<R>, max_bytes: usize) -> io::Result<BoundedRead> {
+    let Some(mut reader) = pipe else {
+        return Ok(BoundedRead::Complete(Vec::new()));
+    };
+    let mut buf = Vec::new();
+    let limit = (max_bytes as u64).saturating_add(1);
+    reader.by_ref().take(limit).read_to_end(&mut buf)?;
+    if buf.len() > max_bytes {
+        return Ok(BoundedRead::Exceeded);
+    }
+    Ok(BoundedRead::Complete(buf))
+}
+
+struct ChildReapGuard(Option<Child>);
+
+impl ChildReapGuard {
+    fn new(child: Child) -> Self {
+        Self(Some(child))
+    }
+
+    fn child_mut(&mut self) -> Option<&mut Child> {
+        self.0.as_mut()
+    }
+
+    fn kill_only(&mut self) {
+        if let Some(child) = self.0.as_mut() {
+            let _ = child.kill();
+        }
+    }
+
+    fn wait(mut self) -> io::Result<ExitStatus> {
+        match self.0.take() {
+            Some(mut child) => child.wait(),
+            None => Err(io::Error::other("child process already reaped")),
+        }
+    }
+}
+
+impl Drop for ChildReapGuard {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.0.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
 }
 
 impl ReportTransport for CurlTransport {
@@ -107,6 +166,9 @@ impl ReportTransport for CurlTransport {
             .ok_or_else(|| TransportError::Io("temp body path is not valid utf-8".into()))?;
 
         let endpoint = self.config.endpoint_url();
+        let escaped_endpoint = escape_curl_config_value(&endpoint)?;
+        let escaped_token = escape_curl_config_value(self.config.token())?;
+        let escaped_body_path = escape_curl_config_value(body_path_str)?;
         let connect_timeout = self.timeout_secs.min(DEFAULT_CONNECT_TIMEOUT_SECS);
         let curl_config = format!(
             "silent\n\
@@ -120,33 +182,66 @@ impl ReportTransport for CurlTransport {
              header = \"Authorization: Bearer {}\"\n\
              data-binary = \"@{}\"\n\
              write-out = \"\\n%{{http_code}}\"\n",
-            self.timeout_secs,
-            connect_timeout,
-            escape_curl_config_value(&endpoint),
-            escape_curl_config_value(self.config.token()),
-            escape_curl_config_value(body_path_str),
+            self.timeout_secs, connect_timeout, escaped_endpoint, escaped_token, escaped_body_path,
         );
 
-        let mut child = Command::new(&self.curl_path)
+        let child = Command::new(&self.curl_path)
             .args(["--config", "-"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
             .map_err(|error| TransportError::Io(format!("could not spawn curl: {error}")))?;
+        let mut guard = ChildReapGuard::new(child);
 
-        if let Some(mut stdin) = child.stdin.take() {
+        if let Some(mut stdin) = guard.child_mut().and_then(|c| c.stdin.take()) {
             stdin.write_all(curl_config.as_bytes()).map_err(|error| {
                 TransportError::Io(format!("could not write curl config: {error}"))
             })?;
         }
 
-        let output = child
-            .wait_with_output()
+        let stdout_pipe = guard.child_mut().and_then(|c| c.stdout.take());
+        let stderr_pipe = guard.child_mut().and_then(|c| c.stderr.take());
+        let (stdout_res, stderr_res) = std::thread::scope(|scope| {
+            let stderr_handle =
+                scope.spawn(move || read_bounded_pipe(stderr_pipe, MAX_CURL_STDERR_BYTES));
+            let stdout_res = read_bounded_pipe(stdout_pipe, MAX_CURL_STDOUT_BYTES);
+            if matches!(&stdout_res, Ok(BoundedRead::Exceeded) | Err(_)) {
+                guard.kill_only();
+            }
+            let stderr_res = stderr_handle
+                .join()
+                .unwrap_or_else(|_| Err(io::Error::other("curl stderr reader thread panicked")));
+            (stdout_res, stderr_res)
+        });
+
+        let stdout_bytes = match stdout_res
+            .map_err(|error| TransportError::Io(format!("could not read curl stdout: {error}")))?
+        {
+            BoundedRead::Complete(bytes) => bytes,
+            BoundedRead::Exceeded => {
+                return Err(TransportError::InvalidResponse(
+                    "curl response exceeded 256 KiB size limit".into(),
+                ));
+            }
+        };
+        let stderr_bytes = match stderr_res
+            .map_err(|error| TransportError::Io(format!("could not read curl stderr: {error}")))?
+        {
+            BoundedRead::Complete(bytes) => bytes,
+            BoundedRead::Exceeded => {
+                return Err(TransportError::Network(
+                    "curl stderr exceeded 16 KiB size limit".into(),
+                ));
+            }
+        };
+
+        let status_exit = guard
+            .wait()
             .map_err(|error| TransportError::Io(format!("could not await curl: {error}")))?;
 
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr);
+        if !status_exit.success() {
+            let stderr = String::from_utf8_lossy(&stderr_bytes);
             let sanitized = stderr
                 .replace(self.config.token(), "[redacted]")
                 .trim()
@@ -154,13 +249,13 @@ impl ReportTransport for CurlTransport {
                 .take(256)
                 .collect::<String>();
             return Err(TransportError::Network(if sanitized.is_empty() {
-                format!("curl exited with {}", output.status)
+                format!("curl exited with {status_exit}")
             } else {
                 sanitized
             }));
         }
 
-        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stdout = String::from_utf8_lossy(&stdout_bytes);
         let (body_part, status_part) = stdout
             .rsplit_once('\n')
             .ok_or_else(|| TransportError::InvalidResponse("missing http status trailer".into()))?;
@@ -407,5 +502,58 @@ mod tests {
             other => panic!("expected HttpStatus, got {other:?}"),
         }
         assert!(!err.to_string().contains("plsr_unit_test_secret"));
+    }
+
+    #[test]
+    fn escape_curl_config_value_rejects_control_characters() {
+        assert_eq!(
+            escape_curl_config_value(r#"safe\path"quote"#).unwrap(),
+            r#"safe\\path\"quote"#
+        );
+        for bad in ["line1\nurl = evil", "line1\rline2", "nul\0byte"] {
+            assert!(
+                matches!(escape_curl_config_value(bad), Err(TransportError::Io(_))),
+                "expected control char rejection for {bad:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn curl_transport_rejects_oversized_response_body() {
+        let oversized = "x".repeat(MAX_CURL_STDOUT_BYTES + 1024);
+        let (base_url, server) = spawn_mock_server("200 OK", oversized);
+        let cfg = IntakeConfig::new(base_url, 2, "plsr_unit_test_secret").unwrap();
+        let transport = CurlTransport::new(cfg).with_timeout_secs(5);
+        let err = transport.submit(&sample_envelope()).unwrap_err();
+        let _ = server.join();
+        assert!(
+            matches!(err, TransportError::InvalidResponse(ref msg) if msg.contains("256 KiB")),
+            "expected oversized InvalidResponse, got {err:?}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn child_reap_guard_kills_and_reaps_child_on_drop() {
+        let child = Command::new("/bin/sleep")
+            .arg("60")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        drop(ChildReapGuard::new(child));
+        // If the child were still alive or an unreaped zombie, `kill -0 <pid>` would succeed.
+        let status = Command::new("/bin/kill")
+            .args(["-0", &pid.to_string()])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .unwrap();
+        assert!(
+            !status.success(),
+            "child pid {pid} was not killed and reaped on guard drop"
+        );
     }
 }
