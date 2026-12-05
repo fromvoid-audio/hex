@@ -21,6 +21,114 @@ RAW = re.compile(r'(?:br|r)(#*)"')
 QUOTED = re.compile(r'''(?:b)?"(?:\\.|[^"\\])*"|(?:b)?'(?:\\.|[^'\\\n])' ''', re.X)
 WORD = re.compile(r"[A-Za-z_][A-Za-z_0-9]*|0x[0-9a-fA-F_]+|[0-9]+|::")
 STYLE_FIELDS = {"background", "surface", "raised", "rail", "border", "text", "muted", "accent", "focus_marker", "dial_rail", "hover", "font_size", "header_background", "header_text"}
+COLOR_CONSTRUCTORS = {"rgb", "rgba", "hsla"}
+COLOR_STRUCT_LITERALS = {"Rgba", "Hsla"}
+STYLE_STRUCT_LITERALS = {"ControlStyle", "DeviceFrameStyle", "ActionStyle", "StyleRefinement"}
+
+
+def is_test_only_panel_file(relative_to_panel: Path) -> bool:
+    """True for unit/UI test modules and fixtures under device_panel/."""
+    parts = relative_to_panel.parts
+    name = relative_to_panel.name
+    return (
+        "tests" in parts
+        or name == "tests.rs"
+        or name.endswith(("_tests.rs", "_test.rs", "_fixture.rs"))
+    )
+
+
+def strip_cfg_test_items(stream: list[Token]) -> list[Token]:
+    """Omit inline `#[cfg(test)]` items when scanning production helpers."""
+    result: list[Token] = []
+    i = 0
+    n = len(stream)
+    while i < n:
+        if (
+            i + 6 < n
+            and stream[i].text == "#"
+            and stream[i + 1].text == "["
+            and stream[i + 2].text == "cfg"
+            and stream[i + 3].text == "("
+            and stream[i + 4].text == "test"
+            and stream[i + 5].text == ")"
+            and stream[i + 6].text == "]"
+        ):
+            j = i + 7
+            while j < n and stream[j].text == "#":
+                j += 1
+                if j < n and stream[j].text == "[":
+                    depth = 1
+                    j += 1
+                    while j < n and depth:
+                        depth += (stream[j].text == "[") - (stream[j].text == "]")
+                        j += 1
+            while j < n and stream[j].text not in {"{", ";"}:
+                j += 1
+            if j < n and stream[j].text == ";":
+                i = j + 1
+                continue
+            if j < n and stream[j].text == "{":
+                depth = 1
+                j += 1
+                while j < n and depth:
+                    depth += (stream[j].text == "{") - (stream[j].text == "}")
+                    j += 1
+                i = j
+                continue
+        result.append(stream[i])
+        i += 1
+    return result
+
+
+def is_return_type_position(stream: list[Token], index: int) -> bool:
+    type_start = index
+    while type_start >= 2 and stream[type_start - 1].text == "::":
+        type_start -= 2
+    return type_start > 0 and stream[type_start - 1].text == ">"
+
+
+def hardcoded_color_call_errors(stream: list[Token], label: str) -> list[str]:
+    """Flag hardcoded non-theme rgb(...)/rgba(...)/hsla(...) literals and Rgba/Hsla structs."""
+    errors: list[str] = []
+    n = len(stream)
+    for index, token in enumerate(stream):
+        following = stream[index + 1].text if index + 1 < n else ""
+        previous = stream[index - 1].text if index else ""
+        if token.text in COLOR_CONSTRUCTORS and following == "(" and previous != "fn":
+            depth = 1
+            j = index + 2
+            arg_tokens: list[Token] = []
+            while j < n and depth:
+                t = stream[j].text
+                if t == "(":
+                    depth += 1
+                elif t == ")":
+                    depth -= 1
+                    if depth == 0:
+                        break
+                arg_tokens.append(stream[j])
+                j += 1
+            if any(t.text.startswith("0x") or t.text[:1].isdigit() for t in arg_tokens):
+                errors.append(
+                    f"{label}:{token.line}: hardcoded non-theme {token.text}(...) color literal; use a semantic theme role"
+                )
+        if token.text in COLOR_STRUCT_LITERALS and following == "{" and not is_return_type_position(stream, index):
+            errors.append(
+                f"{label}:{token.line}: hardcoded non-theme {token.text} color literal; use a semantic theme role"
+            )
+    return errors
+
+
+def subdirectory_style_errors(stream: list[Token], label: str) -> list[str]:
+    """Check non-panel device_panel/ files and subdirectories for hardcoded colors and style structs."""
+    prod_stream = strip_cfg_test_items(stream)
+    errors = hardcoded_color_call_errors(prod_stream, label)
+    n = len(prod_stream)
+    for index, token in enumerate(prod_stream):
+        following = prod_stream[index + 1].text if index + 1 < n else ""
+        if token.text in STYLE_STRUCT_LITERALS and following == "{" and not is_return_type_position(prod_stream, index):
+            errors.append(f"{label}:{token.line}: resolve device styles in theme/device.rs")
+    return errors
 
 
 @dataclass(frozen=True)
@@ -100,16 +208,13 @@ def chrome_errors(stream: list[Token], label: str, *, paint: bool = True) -> lis
             or token.text.startswith(("rounded", "border_l", "border_r", "border_t", "border_b"))
         ):
             errors.append(f"{label}:{token.line}: device chrome must come from hex-widgets ({token.text})")
-        type_start = index
-        while type_start >= 2 and stream[type_start - 1].text == "::":
-            type_start -= 2
-        return_type = type_start > 0 and stream[type_start - 1].text == ">"
-        if token.text in {"ControlStyle", "DeviceFrameStyle", "ActionStyle", "StyleRefinement"} and following == "{" and not return_type:
+        if token.text in STYLE_STRUCT_LITERALS and following == "{" and not is_return_type_position(stream, index):
             errors.append(f"{label}:{token.line}: resolve device styles in theme/device.rs")
         if token.text.startswith("0x"):
             errors.append(f"{label}:{token.line}: device-local color literal; use a semantic theme role")
         if previous == "." and token.text in STYLE_FIELDS and following == "=":
             errors.append(f"{label}:{token.line}: style field overrides belong in theme/device.rs ({token.text})")
+    errors.extend(hardcoded_color_call_errors(stream, label))
     return errors
 
 
@@ -223,6 +328,22 @@ def analyze(root: Path, *, gallery: bool = True) -> list[str]:
     errors.extend(require_calls(composition, ("hex_widgets::device_body", "theme::device_style"), str(UI_KIT / "device_composition.rs")))
     preview = PANEL / "operator_panel/preview.rs"
     errors.extend(chrome_errors(read(preview), str(preview)))
+
+    # Scan all remaining production files across device_panel/ and its
+    # subdirectories so hardcoded rgba(...)/rgb(...)/hsla(...) literals or
+    # local style structs cannot hide outside top-level *_panel.rs files.
+    strict_checked = set(ENTRY_POINTS) | set(SPLIT_PANEL_BODIES.values()) | {preview}
+    strict_checked.update(p.relative_to(root) for p in paths)
+    panel_dir = root / PANEL
+    if panel_dir.is_dir():
+        for absolute in sorted(panel_dir.rglob("*.rs")):
+            rel_to_panel = absolute.relative_to(panel_dir)
+            if is_test_only_panel_file(rel_to_panel):
+                continue
+            rel = absolute.relative_to(root)
+            if rel in strict_checked:
+                continue
+            errors.extend(subdirectory_style_errors(read(rel), str(rel)))
 
     if gallery:
         # The sandbox target must import the production owner crate, not a local copy or #[path] shim.

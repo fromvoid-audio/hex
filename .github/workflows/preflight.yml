@@ -1,0 +1,41 @@
+name: Preflight Guards
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  preflight-guards:
+    name: Policy, Style & Boundary Guards
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run architecture, style, layout, and patch provenance guards
+        run: |
+          python3 scripts/check-architecture.py
+          python3 scripts/check-ui-style.py
+          python3 scripts/check-device-layout.py
+          python3 scripts/check-gpui-patch.py
+          python3 scripts/check-cpal-patch.py
+          python3 scripts/check-dependency-patches.py
+          python3 scripts/check-xattr-compat.py --provenance-only
+
+      - name: Run guard unit tests
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_architecture.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_device_layout.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_ui_style_*.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_gpui_patch.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_dependency_patches.py' -v
