@@ -71,6 +71,8 @@ impl SvfSection {
     /// Step a stereo pair of single-stage TPT SVF sections in lockstep `[L, R]`
     /// form, matching two independent [`Self::process_outputs_precomputed`]
     /// calls bit-for-bit while keeping both channels in 2-wide SIMD lanes.
+    /// Non-finite inputs or intermediate states are cleared to `0.0` so a single
+    /// NaN/Inf never poisons the integrators.
     /// Returns `(low, band, high)`.
     #[inline(always)]
     pub fn step_stereo_outputs_precomputed(
@@ -81,26 +83,51 @@ impl SvfSection {
         k: f64,
         norm: f64,
     ) -> ([f64; 2], [f64; 2], [f64; 2]) {
+        #[inline(always)]
+        fn finite_or_zero(value: f64) -> f64 {
+            if value.is_finite() { value } else { 0.0 }
+        }
+        #[inline(always)]
+        fn clean_state(value: f64) -> f64 {
+            if value.is_finite() {
+                flush_quiet(value)
+            } else {
+                0.0
+            }
+        }
+        let in0 = finite_or_zero(input[0]);
+        let in1 = finite_or_zero(input[1]);
+        let st1_0 = finite_or_zero(s1[0]);
+        let st1_1 = finite_or_zero(s1[1]);
+        let st2_0 = finite_or_zero(s2[0]);
+        let st2_1 = finite_or_zero(s2[1]);
         let kg = k + g;
         let high = [
-            (input[0] - kg * s1[0] - s2[0]) * norm,
-            (input[1] - kg * s1[1] - s2[1]) * norm,
+            finite_or_zero((in0 - kg * st1_0 - st2_0) * norm),
+            finite_or_zero((in1 - kg * st1_1 - st2_1) * norm),
         ];
-        let band = [g * high[0] + s1[0], g * high[1] + s1[1]];
-        let low = [g * band[0] + s2[0], g * band[1] + s2[1]];
+        let band = [
+            finite_or_zero(g * high[0] + st1_0),
+            finite_or_zero(g * high[1] + st1_1),
+        ];
+        let low = [
+            finite_or_zero(g * band[0] + st2_0),
+            finite_or_zero(g * band[1] + st2_1),
+        ];
         *s1 = [
-            flush_quiet(g * high[0] + band[0]),
-            flush_quiet(g * high[1] + band[1]),
+            clean_state(g * high[0] + band[0]),
+            clean_state(g * high[1] + band[1]),
         ];
         *s2 = [
-            flush_quiet(g * band[0] + low[0]),
-            flush_quiet(g * band[1] + low[1]),
+            clean_state(g * band[0] + low[0]),
+            clean_state(g * band[1] + low[1]),
         ];
         (low, band, high)
     }
 
     /// Process one sample with prewarped cutoff `g = tan(pi * fc / fs)` and
-    /// damping `k = 1 / Q`, flushing subnormal integrator states via [`flush_quiet`].
+    /// damping `k = 1 / Q`, flushing subnormal integrator states via [`flush_quiet`]
+    /// and clearing non-finite inputs/states so integrators never poison.
     #[inline]
     pub fn process_outputs(&mut self, input: f64, g: f64, k: f64) -> SvfOutputs {
         let norm = 1.0 / (1.0 + g * (g + k));
@@ -108,6 +135,8 @@ impl SvfSection {
     }
 
     /// Process one sample with precomputed `norm = 1 / (1 + g * (g + k))`.
+    /// Non-finite inputs or intermediate states are cleared to `0.0` so a single
+    /// NaN/Inf never poisons the integrators.
     #[inline]
     pub fn process_outputs_precomputed(
         &mut self,
@@ -116,11 +145,25 @@ impl SvfSection {
         k: f64,
         norm: f64,
     ) -> SvfOutputs {
-        let [s1, s2] = self.state;
-        let high = (input - (k + g) * s1 - s2) * norm;
-        let band = g * high + s1;
-        let low = g * band + s2;
-        self.state = [flush_quiet(g * high + band), flush_quiet(g * band + low)];
+        #[inline(always)]
+        fn finite_or_zero(value: f64) -> f64 {
+            if value.is_finite() { value } else { 0.0 }
+        }
+        #[inline(always)]
+        fn clean_state(value: f64) -> f64 {
+            if value.is_finite() {
+                flush_quiet(value)
+            } else {
+                0.0
+            }
+        }
+        let x = finite_or_zero(input);
+        let s1 = finite_or_zero(self.state[0]);
+        let s2 = finite_or_zero(self.state[1]);
+        let high = finite_or_zero((x - (k + g) * s1 - s2) * norm);
+        let band = finite_or_zero(g * high + s1);
+        let low = finite_or_zero(g * band + s2);
+        self.state = [clean_state(g * high + band), clean_state(g * band + low)];
         SvfOutputs { low, band, high }
     }
 }
@@ -1221,6 +1264,42 @@ mod tests {
                 })
             });
             assert!(any_out_of_range, "edge={edge:?} should exceed bit bounds");
+        }
+    }
+
+    #[test]
+    fn svf_section_guards_against_nan_and_inf_state_poisoning() {
+        let g = (std::f64::consts::PI * 1_000.0 / 48_000.0).tan();
+        let k = 1.0 / 0.707;
+        let norm = 1.0 / (1.0 + g * (g + k));
+
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let mut section = SvfSection::new();
+            let _ = section.process_outputs(0.5, g, k);
+            let bad_out = section.process_outputs(bad, g, k);
+            assert!(
+                bad_out.low.is_finite() && bad_out.band.is_finite() && bad_out.high.is_finite()
+            );
+            assert!(section.state().iter().all(|s| s.is_finite()));
+            // Subsequent finite input recovers cleanly with non-zero finite output.
+            let next = section.process_outputs(0.25, g, k);
+            assert!(next.low.is_finite() && next.band.is_finite() && next.high.is_finite());
+            assert!(next.low.abs() > 0.0);
+
+            // Stereo lockstep path also protects integrators against NaN/Inf.
+            let mut s1 = [0.1, f64::NAN];
+            let mut s2 = [f64::INFINITY, -0.1];
+            let (low, band, high) = SvfSection::step_stereo_outputs_precomputed(
+                [bad, 0.5],
+                &mut s1,
+                &mut s2,
+                g,
+                k,
+                norm,
+            );
+            for arr in [low, band, high, s1, s2] {
+                assert!(arr.iter().all(|v| v.is_finite()), "bad={bad} arr={arr:?}");
+            }
         }
     }
 }

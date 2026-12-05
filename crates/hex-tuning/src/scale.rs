@@ -374,7 +374,19 @@ impl Scale {
         true
     }
 
+    /// Maximum finite frequency returned by [`Self::frequency`], chosen so
+    /// downstream `f32` conversions never overflow to infinity even for
+    /// out-of-MIDI-range keys (`key > 127`) on extreme small-degree / wide-period scales.
+    pub const MAX_KEY_FREQUENCY_HZ: f64 = f32::MAX as f64;
+
     /// Return the absolute frequency assigned to one MIDI key.
+    ///
+    /// For every valid scale (`3..=48` degrees, `600..=2400` cent period,
+    /// `10..=20_000` Hz root), MIDI keys `0..=127` stay well below
+    /// [`Self::MAX_KEY_FREQUENCY_HZ`] (`~1.5e30 Hz < f32::MAX`). Extreme
+    /// upper keys beyond standard MIDI range are clamped to
+    /// [`Self::MAX_KEY_FREQUENCY_HZ`] so the result is always finite in both
+    /// `f64` and `f32`.
     pub fn frequency(&self, key: u8) -> f64 {
         let offset = i32::from(key) - i32::from(self.root_key);
         let position = self.root_degree as i32 + offset;
@@ -382,7 +394,12 @@ impl Scale {
         let degree = position.rem_euclid(self.count as i32) as usize;
         let cents = f64::from(self.cents[degree] - self.cents[self.root_degree])
             + f64::from(period) * f64::from(self.period_cents);
-        self.root_hz * 2.0_f64.powf(cents / 1200.0)
+        let hz = self.root_hz * 2.0_f64.powf(cents / 1200.0);
+        if !hz.is_finite() || hz > Self::MAX_KEY_FREQUENCY_HZ {
+            Self::MAX_KEY_FREQUENCY_HZ
+        } else {
+            hz
+        }
     }
 
     /// Build the full single-channel MTS-ESP tuning table.
@@ -825,5 +842,27 @@ mod tests {
         let decoded_just = crate::preset::decode(&encoded_just).unwrap();
         assert_eq!(decoded_just.scale, clean_just);
         assert!(decoded_just.scale.cents()[7..].iter().all(|&c| c == 0.0));
+    }
+
+    #[test]
+    fn extreme_upper_key_frequency_is_bounded_against_f32_overflow() {
+        let mut extreme = Scale::equal(3);
+        extreme.set_period(2400.0);
+        assert!(extreme.set_reference(0, 20_000.0, 0).is_ok());
+        assert!(extreme.valid());
+
+        // All standard MIDI keys stay strictly positive, monotonic, and f32-finite.
+        let table = extreme.frequencies();
+        for key in 0..128 {
+            assert!(table[key].is_finite() && table[key] > 0.0);
+            assert!((table[key] as f32).is_finite());
+            if key > 0 {
+                assert!(table[key] > table[key - 1]);
+            }
+        }
+        // Out-of-MIDI-range key 255 would reach ~3e55 Hz without the upper bound.
+        let top = extreme.frequency(u8::MAX);
+        assert_eq!(top, Scale::MAX_KEY_FREQUENCY_HZ);
+        assert!(top.is_finite() && (top as f32).is_finite());
     }
 }

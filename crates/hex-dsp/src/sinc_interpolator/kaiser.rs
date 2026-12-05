@@ -33,9 +33,18 @@ pub struct KaiserSincBank {
 static KAISER_BANK: OnceLock<KaiserSincBank> = OnceLock::new();
 
 impl KaiserSincBank {
-    /// Warm and borrow the static multi-rate Kaiser-sinc bank on control.
-    pub fn shared() -> &'static Self {
+    /// Explicitly initialize (on first call) and borrow the static multi-rate
+    /// Kaiser-sinc bank on the control thread. Allocates ~0.5 MB on first call;
+    /// never invoke from an audio callback.
+    pub fn warm() -> &'static Self {
         KAISER_BANK.get_or_init(Self::build)
+    }
+
+    /// Lock-free, allocation-free borrow of the pre-warmed static bank.
+    /// Returns `None` if [`Self::warm`] has not been called on control yet.
+    #[inline]
+    pub fn try_shared() -> Option<&'static Self> {
+        KAISER_BANK.get()
     }
 
     fn build() -> Self {

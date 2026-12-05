@@ -413,32 +413,69 @@ impl BiquadCoefficients {
         self.a2 += (target.a2 - self.a2) / divisor;
     }
 
-    /// Process one sample through Transposed Direct Form II using [`flush_quiet`].
+    /// Process one sample through Transposed Direct Form II using [`flush_quiet`],
+    /// guarding state against NaN/Inf poisoning.
     #[inline]
     pub fn process_tdf2(self, input: f64, state: &mut [f64; 2]) -> f64 {
-        let output = self.b0 * input + state[0];
-        state[0] = flush_quiet((self.b1 * input + state[1]) - self.a1 * output);
-        state[1] = flush_quiet(self.b2 * input - self.a2 * output);
+        let x = if input.is_finite() { input } else { 0.0 };
+        let z0 = if state[0].is_finite() { state[0] } else { 0.0 };
+        let z1 = if state[1].is_finite() { state[1] } else { 0.0 };
+        let raw_out = self.b0 * x + z0;
+        let output = if raw_out.is_finite() { raw_out } else { 0.0 };
+        let next0 = (self.b1 * x + z1) - self.a1 * output;
+        let next1 = self.b2 * x - self.a2 * output;
+        state[0] = if next0.is_finite() {
+            flush_quiet(next0)
+        } else {
+            0.0
+        };
+        state[1] = if next1.is_finite() {
+            flush_quiet(next1)
+        } else {
+            0.0
+        };
         flush_quiet(output)
     }
 
-    /// Process one sample through Transposed Direct Form II with a caller-specified floor.
+    /// Process one sample through Transposed Direct Form II with a caller-specified floor,
+    /// guarding state against NaN/Inf poisoning.
     #[inline]
     pub fn process_tdf2_with_floor(self, input: f64, state: &mut [f64; 2], floor: f64) -> f64 {
-        let output = self.b0 * input + state[0];
-        state[0] = flush_below(self.b1 * input - self.a1 * output + state[1], floor);
-        state[1] = flush_below(self.b2 * input - self.a2 * output, floor);
+        let x = if input.is_finite() { input } else { 0.0 };
+        let z0 = if state[0].is_finite() { state[0] } else { 0.0 };
+        let z1 = if state[1].is_finite() { state[1] } else { 0.0 };
+        let raw_out = self.b0 * x + z0;
+        let output = if raw_out.is_finite() { raw_out } else { 0.0 };
+        let next0 = self.b1 * x - self.a1 * output + z1;
+        let next1 = self.b2 * x - self.a2 * output;
+        state[0] = if next0.is_finite() {
+            flush_below(next0, floor)
+        } else {
+            0.0
+        };
+        state[1] = if next1.is_finite() {
+            flush_below(next1, floor)
+        } else {
+            0.0
+        };
         flush_below(output, floor)
     }
 
     /// Process one sample through Transposed Direct Form II, clearing both state
-    /// elements together via [`flush_quiet_pair`] to avoid high-pass limit cycles.
+    /// elements together via [`flush_quiet_pair`] to avoid high-pass limit cycles
+    /// while guarding state against NaN/Inf poisoning.
     #[inline]
     pub fn process_tdf2_paired_flush(self, input: f64, state: &mut [f64; 2]) -> f64 {
-        let output = self.b0 * input + state[0];
+        let x = if input.is_finite() { input } else { 0.0 };
+        let z0 = if state[0].is_finite() { state[0] } else { 0.0 };
+        let z1 = if state[1].is_finite() { state[1] } else { 0.0 };
+        let raw_out = self.b0 * x + z0;
+        let output = if raw_out.is_finite() { raw_out } else { 0.0 };
+        let next0 = self.b1 * x - self.a1 * output + z1;
+        let next1 = self.b2 * x - self.a2 * output;
         *state = [
-            self.b1 * input - self.a1 * output + state[1],
-            self.b2 * input - self.a2 * output,
+            if next0.is_finite() { next0 } else { 0.0 },
+            if next1.is_finite() { next1 } else { 0.0 },
         ];
         flush_quiet_pair(state);
         output
@@ -753,5 +790,35 @@ mod tests {
         let mut coeffs = initial;
         coeffs.step_toward(target, 1.0);
         assert_eq!(coeffs, target);
+    }
+
+    #[test]
+    fn biquad_tdf2_variants_guard_against_nan_and_inf_state_poisoning() {
+        let coeffs = BiquadCoefficients::low_pass(1_000.0, 48_000.0, 0.707).unwrap();
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let mut b1 = Biquad::new(coeffs);
+            let _ = b1.process(0.5);
+            let o1 = b1.process(bad);
+            assert!(o1.is_finite(), "process({bad})={o1}");
+            assert!(b1.state().iter().all(|s| s.is_finite()));
+            let r1 = b1.process(0.25);
+            assert!(r1.is_finite() && r1.abs() > 0.0);
+
+            let mut state = [0.0_f64; 2];
+            let _ = coeffs.process_tdf2_with_floor(0.5, &mut state, 1e-18);
+            let o2 = coeffs.process_tdf2_with_floor(bad, &mut state, 1e-18);
+            assert!(o2.is_finite(), "process_tdf2_with_floor({bad})={o2}");
+            assert!(state.iter().all(|s| s.is_finite()));
+            let r2 = coeffs.process_tdf2_with_floor(0.25, &mut state, 1e-18);
+            assert!(r2.is_finite() && r2.abs() > 0.0);
+
+            let mut b3 = Biquad::new(coeffs);
+            let _ = b3.process_paired_flush(0.5);
+            let o3 = b3.process_paired_flush(bad);
+            assert!(o3.is_finite(), "process_paired_flush({bad})={o3}");
+            assert!(b3.state().iter().all(|s| s.is_finite()));
+            let r3 = b3.process_paired_flush(0.25);
+            assert!(r3.is_finite() && r3.abs() > 0.0);
+        }
     }
 }

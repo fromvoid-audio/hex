@@ -1,8 +1,19 @@
 use super::*;
 
 #[test]
+fn kaiser_sinc_bank_warm_and_try_shared_contract() {
+    // An uninitialized OnceLock<KaiserSincBank> yields None before warm and the
+    // exact same static reference after warm; global try_shared() reflects warm().
+    let cell: std::sync::OnceLock<KaiserSincBank> = std::sync::OnceLock::new();
+    assert!(cell.get().is_none());
+    let warmed = KaiserSincBank::warm();
+    let borrowed = KaiserSincBank::try_shared().expect("try_shared must succeed after warm()");
+    assert!(std::ptr::eq(warmed, borrowed));
+}
+
+#[test]
 fn kaiser_sinc_bank_dc_unity_and_stereo_block_interpolation() {
-    let bank = KaiserSincBank::shared();
+    let bank = KaiserSincBank::warm();
     assert!(KaiserSincKernel::for_rate_with_bank(1.0, bank).is_none());
     let kernel = KaiserSincKernel::for_rate_with_bank(2.0, bank).unwrap();
     let src_l = [1.0_f32; 128];
@@ -50,7 +61,7 @@ fn blackman_and_kaiser_guards_handle_short_slices_and_invalid_positions() {
     assert_eq!(bank.true_peak_lane_f32(&[]), 0.0);
     assert_eq!(bank.true_peak_lane_f32(&short_f32), 0.0);
 
-    let kaiser = KaiserSincKernel::for_rate_with_bank(2.0, KaiserSincBank::shared()).unwrap();
+    let kaiser = KaiserSincKernel::for_rate_with_bank(2.0, KaiserSincBank::warm()).unwrap();
     let src = [1.0_f32; 64];
     let mut out_l = [99.0_f32; 8];
     let mut out_r = [99.0_f32; 8];

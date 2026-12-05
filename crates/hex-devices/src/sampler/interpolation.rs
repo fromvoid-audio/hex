@@ -17,7 +17,7 @@ pub(super) use hex_dsp::{KaiserSincBank as Bank, SincTaps as Taps};
 
 /// Build or borrow the static polyphase bank on control before any voice renders.
 pub(super) fn warm() -> &'static Bank {
-    Bank::shared()
+    Bank::warm()
 }
 
 /// Per-voice kernel: the rate class chosen on control from the voice step,

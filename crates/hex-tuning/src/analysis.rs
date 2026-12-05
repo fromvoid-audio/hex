@@ -124,15 +124,25 @@ fn degree_frequency(scale: Scale, degree: usize) -> f64 {
     scale.root_hz() * 2.0_f64.powf(interval / 1200.0)
 }
 
+fn partial_weight_divisors() -> &'static [[f64; 8]; 8] {
+    static DIVISORS: OnceLock<[[f64; 8]; 8]> = OnceLock::new();
+    DIVISORS.get_or_init(|| {
+        std::array::from_fn(|a| {
+            std::array::from_fn(|b| f64::from(((a + 1) * (b + 1)) as u32).powf(1.15))
+        })
+    })
+}
+
 fn roughness(a: f64, b: f64) -> f32 {
+    let divisors = partial_weight_divisors();
     let mut energy = 0.0;
-    for partial_a in 1..=8 {
-        for partial_b in 1..=8 {
-            let f1 = a * f64::from(partial_a);
-            let f2 = b * f64::from(partial_b);
+    for (idx_a, row) in divisors.iter().enumerate() {
+        let f1 = a * f64::from((idx_a + 1) as u32);
+        for (idx_b, &divisor) in row.iter().enumerate() {
+            let f2 = b * f64::from((idx_b + 1) as u32);
             let x = (f2 - f1).abs() * (0.24 / (0.021 * f1.min(f2) + 19.0));
             let interaction = ((-3.5 * x).exp() - (-5.75 * x).exp()).max(0.0);
-            energy += interaction / f64::from(partial_a * partial_b).powf(1.15);
+            energy += interaction / divisor;
         }
     }
     (energy / 0.18).clamp(0.0, 1.0) as f32
@@ -266,6 +276,31 @@ mod tests {
                     && a != seven.root_degree()
                     && b != seven.root_degree()
             );
+        }
+    }
+
+    #[test]
+    fn precomputed_partial_weights_match_direct_powf_bit_for_bit() {
+        let reference = |a: f64, b: f64| -> f32 {
+            let mut energy = 0.0;
+            for partial_a in 1..=8_u32 {
+                for partial_b in 1..=8_u32 {
+                    let f1 = a * f64::from(partial_a);
+                    let f2 = b * f64::from(partial_b);
+                    let x = (f2 - f1).abs() * (0.24 / (0.021 * f1.min(f2) + 19.0));
+                    let interaction = ((-3.5 * x).exp() - (-5.75 * x).exp()).max(0.0);
+                    energy += interaction / f64::from(partial_a * partial_b).powf(1.15);
+                }
+            }
+            (energy / 0.18).clamp(0.0, 1.0) as f32
+        };
+        for &(a, b) in &[
+            (261.625565, 277.18263),
+            (261.625565, 391.995436),
+            (440.0, 880.0),
+            (55.0, 58.27047),
+        ] {
+            assert_eq!(roughness(a, b).to_bits(), reference(a, b).to_bits());
         }
     }
 }
