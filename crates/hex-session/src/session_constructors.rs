@@ -1,6 +1,19 @@
 //! Session construction from new, loaded, and prepared projects with resident/overview accounting.
 use crate::*;
 
+/// Complete inputs for [`Session::from_reconstructed_sources`].
+pub(crate) struct ReconstructedSessionSpec<'a> {
+    pub(crate) project: Project,
+    pub(crate) history_capacity: usize,
+    pub(crate) max_resident_frames: u64,
+    pub(crate) prepared_assets: Vec<(AssetId, PreparedImport)>,
+    pub(crate) sine_table: Arc<hex_devices::SineTable>,
+    pub(crate) native: Option<ResidentNativeReservation>,
+    pub(crate) originals: native_assets::ReconstructedOriginalSources<'a>,
+    pub(crate) files: Option<audio_sources::ReconstructedFileSources>,
+    pub(crate) mode: DocumentAudioMode,
+}
+
 impl Session {
     pub fn new(
         sample_rate: u32,
@@ -221,7 +234,7 @@ impl Session {
         native: Option<ResidentNativeReservation>,
         originals: native_assets::ReconstructedOriginalSources<'_>,
     ) -> Result<Self, SessionError> {
-        Self::from_prepared_with_original_and_file_sources(
+        Self::from_reconstructed_sources(ReconstructedSessionSpec {
             project,
             history_capacity,
             max_resident_frames,
@@ -229,25 +242,27 @@ impl Session {
             sine_table,
             native,
             originals,
-            None,
-            DocumentAudioMode::Resident,
-        )
+            files: None,
+            mode: DocumentAudioMode::Resident,
+        })
     }
 
     /// Assemble one recovery candidate from authenticated original banks,
     /// bounded resident derivatives and independently verified ordinary files.
-    #[allow(clippy::too_many_arguments)] // Explicit original/file source custody is not interchangeable.
-    pub(crate) fn from_prepared_with_original_and_file_sources(
-        project: Project,
-        history_capacity: usize,
-        max_resident_frames: u64,
-        prepared_assets: Vec<(AssetId, PreparedImport)>,
-        sine_table: Arc<hex_devices::SineTable>,
-        native: Option<ResidentNativeReservation>,
-        originals: native_assets::ReconstructedOriginalSources<'_>,
-        files: Option<audio_sources::ReconstructedFileSources>,
-        mode: DocumentAudioMode,
+    pub(crate) fn from_reconstructed_sources(
+        spec: ReconstructedSessionSpec<'_>,
     ) -> Result<Self, SessionError> {
+        let ReconstructedSessionSpec {
+            project,
+            history_capacity,
+            max_resident_frames,
+            prepared_assets,
+            sine_table,
+            native,
+            originals,
+            files,
+            mode,
+        } = spec;
         let native_assets::ReconstructedOriginalSources {
             assets: native_assets,
             overview_budget,

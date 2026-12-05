@@ -11,14 +11,11 @@
 //! per-file resident caps and remaining resident frame budget, or verified as a
 //! streamed `VerifiedAudioFile` (with single-pass waveform extraction and
 //! analysis caching) on the same worker thread when it overflows resident limits.
-use crate::{
-    DocumentAudioMode, PreparedImport, Session, SourcePlanReservation, VerifiedAudioFile,
-    resident_import::{IMPORT_FILE_LIMIT, IMPORT_FRAME_LIMIT},
-};
+use super::media::{BounceMediaContext, prepare_bounce_media};
+use crate::{PreparedImport, Session, VerifiedAudioFile};
 use hex_project::{BounceFile, BounceTarget, BounceTrack, Project};
 use std::{
     collections::VecDeque,
-    fs,
     path::{Path, PathBuf},
     sync::{
         Condvar, Mutex,
@@ -74,74 +71,14 @@ pub(crate) fn worker_count_for(items: usize) -> usize {
     budget.clamp(1, MAX_PARALLEL_BOUNCE_WORKERS).min(items)
 }
 
-/// Prepare media for one newly rendered float32 WAV: resident PCM if it fits
-/// per-file caps and the remaining resident frame budget; otherwise verified
-/// streamed `VerifiedAudioFile` when the session has a source reservation.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn prepare_bounce_media(
-    path: &Path,
-    frames: u64,
-    sample_rate: u32,
-    audio_mode: DocumentAudioMode,
-    source_reservation: Option<SourcePlanReservation>,
-    dense: bool,
-    remaining_resident_frames: &AtomicU64,
-    cancelled: &(impl Fn() -> bool + Sync),
-) -> Result<PreparedBounceMedia, String> {
-    if cancelled() {
-        return Err("bounce cancelled".into());
-    }
-    let file_bytes = fs::metadata(path)
-        .map_err(|e| format!("could not inspect rendered bounce wav: {e}"))?
-        .len();
-    let fits_resident_file = audio_mode == DocumentAudioMode::Resident
-        && file_bytes <= IMPORT_FILE_LIMIT as u64
-        && frames <= IMPORT_FRAME_LIMIT as u64;
-    if fits_resident_file && try_reserve_resident_frames(remaining_resident_frames, frames) {
-        let decoded = hex_media::decode_wav_file(
-            path,
-            hex_media::Limits::new(IMPORT_FILE_LIMIT, IMPORT_FRAME_LIMIT),
-        )
-        .map_err(|e| e.to_string())?;
-        let prepared = PreparedImport::new(decoded).map_err(|e| e.to_string())?;
-        let actual = prepared.retained_pcm_frames().map_err(|e| e.to_string())?;
-        let extra = actual.saturating_sub(frames);
-        if extra == 0 || try_reserve_resident_frames(remaining_resident_frames, extra) {
-            return Ok(PreparedBounceMedia::Resident(prepared));
-        }
-        // Decoded Vec capacity exceeded remaining resident headroom: refund and
-        // spill this output into a content-verified streamed source instead.
-        remaining_resident_frames.fetch_add(frames, Ordering::AcqRel);
-        drop(prepared);
-    }
-    if let Some(reservation) = source_reservation {
-        let want_waveform = audio_mode == DocumentAudioMode::Resident;
-        let source = VerifiedAudioFile::inspect_with_waveform_and_peaks(
-            path.to_path_buf(),
-            sample_rate,
-            None,
-            reservation.reader,
-            want_waveform,
-            dense,
-            cancelled,
-            |_, _| {},
-            &mut |_: &hex_media::waveform::PeakBuilder| {},
-        )
-        .map_err(|e| e.to_string())?;
-        if let Some(dir) = hex_storage::wav_analysis::cache_directory() {
-            let _ = source.publish_analysis(&dir, cancelled);
-        }
-        return Ok(PreparedBounceMedia::Verified(source));
-    }
-    Err("bounce exceeds resident frame limit".into())
-}
-
-fn try_reserve_resident_frames(remaining: &AtomicU64, frames: u64) -> bool {
-    remaining
-        .fetch_update(Ordering::AcqRel, Ordering::Acquire, |available| {
-            available.checked_sub(frames)
-        })
-        .is_ok()
+/// Static plan and cancellation configuration for [`run_bounce_plan`].
+pub(crate) struct BouncePlanSpec<'a> {
+    pub(crate) target: &'a BounceTarget,
+    pub(crate) in_place: bool,
+    pub(crate) plan: &'a [BounceTrack],
+    pub(crate) paths: &'a [PathBuf],
+    pub(crate) control: &'a hex_export::ExportControl,
+    pub(crate) resident_frame_budget: Option<u64>,
 }
 
 struct WorkerTask<'a, R> {
@@ -164,15 +101,9 @@ struct WorkerDone {
 /// Render and prepare every planned bounce item across a bounded worker pool,
 /// returning outputs in canonical `plan` order. Every published path (even from
 /// partial runs that fail or cancel) is appended to `published` for cleanup.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn run_bounce_plan<R: Send>(
     session: &Session,
-    target: &BounceTarget,
-    in_place: bool,
-    plan: &[BounceTrack],
-    paths: &[PathBuf],
-    control: &hex_export::ExportControl,
-    resident_frame_budget: Option<u64>,
+    spec: BouncePlanSpec<'_>,
     published: &mut Vec<PathBuf>,
     mut prepare: impl FnMut(
         &Session,
@@ -193,6 +124,14 @@ pub(crate) fn run_bounce_plan<R: Send>(
          + Sync
      ),
 ) -> Result<(Vec<PreparedBounceMedia>, Vec<BounceFile>), String> {
+    let BouncePlanSpec {
+        target,
+        in_place,
+        plan,
+        paths,
+        control,
+        resident_frame_budget,
+    } = spec;
     let tails = target.includes_tails();
     let sample_rate = session.project().sample_rate();
     let audio_mode = session.audio_mode();
@@ -211,6 +150,13 @@ pub(crate) fn run_bounce_plan<R: Send>(
     let remaining_resident_frames = AtomicU64::new(initial_resident_budget);
     // Keep dense playback caching aligned with verified_import's 48-file ceiling.
     let dense = session.verified_sources.len().saturating_add(plan.len()) >= 48;
+    let media_context = BounceMediaContext {
+        sample_rate,
+        audio_mode,
+        source_reservation,
+        dense,
+        remaining_resident_frames: &remaining_resident_frames,
+    };
     let shutdown = &session.shutdown;
     let cancelled = || control.is_cancelled() || shutdown.load(Ordering::Acquire);
 
@@ -253,16 +199,7 @@ pub(crate) fn run_bounce_plan<R: Send>(
                 .map_err(PrepareBounceError::into_message)?;
             let frames = render(path, work.runtime, &source, item, tails, &item_control)?;
             published.push(path.clone());
-            let media = prepare_bounce_media(
-                path,
-                frames,
-                sample_rate,
-                audio_mode,
-                source_reservation,
-                dense,
-                &remaining_resident_frames,
-                &cancelled,
-            )?;
+            let media = prepare_bounce_media(path, frames, &media_context, &cancelled)?;
             item_control.finish_bounce_item();
             media_out.push(media);
             files_out.push(BounceFile {
@@ -304,7 +241,7 @@ pub(crate) fn run_bounce_plan<R: Send>(
             let queue = &queue;
             let cvar = &cvar;
             let done_tx = done_tx.clone();
-            let remaining_resident_frames = &remaining_resident_frames;
+            let media_context = &media_context;
             let worker_cancelled = &worker_cancelled;
             let spawn_result = thread::Builder::new()
                 .name(format!("hex-bounce-{worker_idx}"))
@@ -342,11 +279,7 @@ pub(crate) fn run_bounce_plan<R: Send>(
                                 let media_result = prepare_bounce_media(
                                     &path,
                                     frames,
-                                    sample_rate,
-                                    audio_mode,
-                                    source_reservation,
-                                    dense,
-                                    remaining_resident_frames,
+                                    media_context,
                                     worker_cancelled,
                                 );
                                 match media_result {

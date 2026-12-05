@@ -239,15 +239,17 @@ pub(in crate::service) fn open_document_with_file_backing(
     prepare_document_media(old, events, current, admission, |allowance, admission| {
         recovery::open_source_with_file_backing(
             old,
-            history_capacity,
             source,
             relinks,
-            mode,
-            reservation,
-            old.native_reservation,
-            allowance,
-            admission,
-            force_file_backed,
+            recovery::OpenSourceOptions {
+                history_capacity,
+                mode,
+                reservation,
+                native: old.native_reservation,
+                frame_allowance: allowance,
+                admission,
+                force_file_backed,
+            },
         )
     })
 }
@@ -539,12 +541,14 @@ pub(in crate::service) fn import_file(
         if let Some(source) = decode.plan(session, &path, Some(allowance))? {
             let expected = session.project().clone();
             let mut accepted = None;
-            let (_, prepared) = session.import_verified_batch_revision(
-                vec![source],
-                destination,
-                &expected,
-                current.as_ref().map(|snapshot| snapshot.prepared.as_ref()),
-                options,
+            let (_, prepared) = session.import_verified_batch_with(
+                crate::verified_import::VerifiedBatchImport {
+                    sources: vec![source],
+                    destination,
+                    expected: &expected,
+                    previous: current.as_ref().map(|snapshot| snapshot.prepared.as_ref()),
+                    options,
+                },
                 || Ok(()),
                 |input, admit| {
                     let snapshot =
@@ -562,12 +566,14 @@ pub(in crate::service) fn import_file(
     };
     let expected = session.project().clone();
     let mut accepted = None;
-    let (_, prepared) = session.import_prepared_batch_revision_using(
-        vec![prepared],
-        destination,
-        &expected,
-        current.as_ref().map(|snapshot| snapshot.prepared.as_ref()),
-        options,
+    let (_, prepared) = session.import_prepared_batch_with(
+        crate::import_batch::PreparedBatchImport {
+            prepared: vec![prepared],
+            destination,
+            expected_project: &expected,
+            previous: current.as_ref().map(|snapshot| snapshot.prepared.as_ref()),
+            options,
+        },
         || Ok(()),
         |input, admit| {
             let snapshot =

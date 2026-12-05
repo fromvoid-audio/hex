@@ -710,12 +710,14 @@ impl AudioBatchImport {
         // after its single compile, immediately before history/media commit.
         let mut admissions = 0;
         let mut admission_error = None;
-        let result = session.import_prepared_batch_revision_using(
-            prepared,
-            self.destination,
-            &self.project,
-            previous,
-            self.options,
+        let result = session.import_prepared_batch_with(
+            crate::import_batch::PreparedBatchImport {
+                prepared,
+                destination: self.destination,
+                expected_project: &self.project,
+                previous,
+                options: self.options,
+            },
             || {
                 if let Err(error) = self.check(current) {
                     admission_error = Some(error);
@@ -872,11 +874,13 @@ impl AudioBatchImport {
             };
             self.control.publish(6, index + 1, index);
             let waveform = session.audio_mode() == crate::DocumentAudioMode::Resident;
-            let inspected = session.verify_with_peaks(
-                path,
-                &sources,
-                None,
-                None,
+            let inspected = session.verify_audio_with_peaks(
+                crate::verified_import::VerifyAudioRequest {
+                    path,
+                    pending: &sources,
+                    conversion: None,
+                    previous: None,
+                },
                 || self.control.check_open().is_err(),
                 |phase, done, total| {
                     self.control
@@ -929,12 +933,14 @@ impl AudioBatchImport {
         self.control.publish(4, self.paths.len(), self.paths.len());
         let mut admissions = 0;
         let mut admission_error = None;
-        let result = session.import_verified_batch_revision(
-            sources,
-            self.destination,
-            &self.project,
-            previous,
-            self.options,
+        let result = session.import_verified_batch_with(
+            crate::verified_import::VerifiedBatchImport {
+                sources,
+                destination: self.destination,
+                expected: &self.project,
+                previous,
+                options: self.options,
+            },
             || {
                 if let Err(error) = self.check(current) {
                     admission_error = Some(error);

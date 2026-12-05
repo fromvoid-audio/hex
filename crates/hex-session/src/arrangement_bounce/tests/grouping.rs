@@ -425,10 +425,12 @@ fn grouping_final_preparation_failure_removes_unpublished_render_and_preserves_c
     let resident = s.resident_frames;
     let mut rendered = None;
     let result: Result<(), String> = s.bounce_arrangement_using(
-        target,
-        true,
-        &folder.0,
-        &hex_export::ExportControl::default(),
+        BounceJobSpec {
+            target,
+            in_place: true,
+            directory: &folder.0,
+            control: &hex_export::ExportControl::default(),
+        },
         |session, project, _| {
             let waveforms =
                 std::cell::RefCell::new(session.audio_clip_waveforms().map_err(|e| e.to_string())?);
@@ -460,16 +462,18 @@ fn grouping_final_preparation_failure_removes_unpublished_render_and_preserves_c
         },
         |session, prepared, files| {
             session
-                .adopt_arrangement_bounce_using(
-                    captured,
-                    true,
-                    hex_project::BounceAdoption::NewTracks,
-                    files,
-                    prepared
-                        .into_iter()
-                        .map(PreparedBounceMedia::Resident)
-                        .collect(),
-                    None,
+                .adopt_arrangement_bounce_with(
+                    BounceAdoptionInput {
+                        target: captured,
+                        in_place: true,
+                        adoption: hex_project::BounceAdoption::NewTracks,
+                        files,
+                        prepared: prepared
+                            .into_iter()
+                            .map(PreparedBounceMedia::Resident)
+                            .collect(),
+                        previous: None,
+                    },
                     |_| Err::<(), _>(SessionError::Invalid("injected final refusal")),
                 )
                 .map(|_| ())

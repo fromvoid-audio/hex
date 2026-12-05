@@ -161,20 +161,35 @@ impl BounceRevision {
     }
 }
 
+/// Complete input for rendering one isolated bounce item to disk.
+pub(crate) struct BounceRenderInput<'a> {
+    pub(crate) path: &'a Path,
+    pub(crate) revision: BounceRevision,
+    pub(crate) isolated_project: Option<&'a Project>,
+    pub(crate) resources: Option<&'a PreparedDeviceResources>,
+    pub(crate) start: u64,
+    pub(crate) frames: u64,
+    pub(crate) include_tails: bool,
+    pub(crate) control: &'a hex_export::ExportControl,
+    pub(crate) bouncer: Option<StreamedBouncer>,
+}
+
 /// Render one bounce item, through the host bouncer when it has streamed sources.
-#[allow(clippy::too_many_arguments)] // The exact bounce render contract plus its optional host.
-pub(crate) fn render(
-    path: &Path,
-    revision: BounceRevision,
-    isolated_project: Option<&Project>,
-    resources: Option<&PreparedDeviceResources>,
-    start: u64,
-    frames: u64,
-    include_tails: bool,
-    control: &hex_export::ExportControl,
-    bouncer: Option<StreamedBouncer>,
+pub(crate) fn render_item(
+    input: BounceRenderInput<'_>,
     foreign: Option<&mut dyn ForeignBounceRenderer>,
 ) -> Result<u64, String> {
+    let BounceRenderInput {
+        path,
+        revision,
+        isolated_project,
+        resources,
+        start,
+        frames,
+        include_tails,
+        control,
+        bouncer,
+    } = input;
     if revision
         .prepared
         .arrangement_stream_sources()

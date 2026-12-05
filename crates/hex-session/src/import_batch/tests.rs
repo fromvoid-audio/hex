@@ -748,15 +748,17 @@ fn final_admission_refusal_preserves_exact_current_waveform_owners() {
         let pending = media(48_000, 12_000, -4096);
         let rejected_pcm = pending.audio.clone();
         let mut calls = 0;
-        let refused = s.import_prepared_batch_revision_using(
-            vec![pending],
-            empty_destination(),
-            &before,
-            None,
-            AudioImportOptions {
-                warp,
-                new_track_gain: Some(0.25),
-                ..Default::default()
+        let refused = s.import_prepared_batch_with(
+            PreparedBatchImport {
+                prepared: vec![pending],
+                destination: empty_destination(),
+                expected_project: &before,
+                previous: None,
+                options: AudioImportOptions {
+                    warp,
+                    new_track_gain: Some(0.25),
+                    ..Default::default()
+                },
             },
             || {
                 calls += 1;
@@ -816,18 +818,20 @@ fn sequence_in_gap_creates_one_track_with_converted_contiguous_members() {
     let mut s = session();
     let before = track(&mut s);
     let original = s.project().clone();
-    s.import_prepared_batch_revision_using(
-        vec![media(24_000, 3, 8192), media(48_000, 7, -4096)],
-        AudioBatchDestination::NewTracks {
-            before_track: Some(before),
-            start: 19,
-        },
-        &original,
-        None,
-        AudioImportOptions {
-            sequence_on_new_track: true,
-            new_track_gain: Some(0.25),
-            ..Default::default()
+    s.import_prepared_batch_with(
+        PreparedBatchImport {
+            prepared: vec![media(24_000, 3, 8192), media(48_000, 7, -4096)],
+            destination: AudioBatchDestination::NewTracks {
+                before_track: Some(before),
+                start: 19,
+            },
+            expected_project: &original,
+            previous: None,
+            options: AudioImportOptions {
+                sequence_on_new_track: true,
+                new_track_gain: Some(0.25),
+                ..Default::default()
+            },
         },
         || Ok(()),
         prepare_asset_free,

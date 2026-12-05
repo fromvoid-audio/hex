@@ -662,11 +662,13 @@ mod tests {
         // Single-pass path (builds manifest + finite proof + waveform + playback cache in one read).
         let single_pass = VerifiedAudioFile::inspect_with_waveform_inner(
             wav_path.clone(),
-            44_100,
-            None,
-            limits,
-            true,
-            true,
+            VerifiedAudioInspectOptions {
+                project_rate: 44_100,
+                conversion: None,
+                limits,
+                prepare_waveform: true,
+                dense: true,
+            },
             || false,
             |_, _| {},
         )
@@ -729,11 +731,13 @@ mod tests {
         );
         let mut high_res = VerifiedAudioFile::inspect_with_waveform_inner(
             wav_path.clone(),
-            48_000,
-            None,
-            limits,
-            true,
-            false,
+            VerifiedAudioInspectOptions {
+                project_rate: 48_000,
+                conversion: None,
+                limits,
+                prepare_waveform: true,
+                dense: false,
+            },
             || false,
             |_, _| {},
         )
@@ -807,11 +811,13 @@ mod tests {
         );
         let mut source = VerifiedAudioFile::inspect_with_waveform_inner(
             wav_path.clone(),
-            48_000,
-            None,
-            limits,
-            true,
-            false,
+            VerifiedAudioInspectOptions {
+                project_rate: 48_000,
+                conversion: None,
+                limits,
+                prepare_waveform: true,
+                dense: false,
+            },
             || false,
             |_, _| {},
         )

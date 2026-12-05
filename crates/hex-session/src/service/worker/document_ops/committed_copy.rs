@@ -52,7 +52,7 @@ pub(super) fn save(
     let cancellation = RequestCancellation::new(
         Arc::clone(&worker.doc.session.shutdown),
         Arc::clone(&worker.doc.document_intent),
-        ctx.outcome.request_document_intent,
+        ctx.meta.request_document_intent,
     );
     if cancellation.is_cancelled() {
         return Err("project changed · copy cancelled".into());

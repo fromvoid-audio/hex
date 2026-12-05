@@ -131,13 +131,15 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                     .and_then(|audio| audio.query_plugin_parameters(query))
             };
             if let Err(reason) = result {
-                ctx.outcome.plugin_parameters = Some(PluginParameterResult {
-                    query,
-                    source: None,
-                    total: 0,
-                    descriptor_signature: None,
-                    rows: Err(reason),
-                });
+                ctx.outcome.payload = OutcomePayload::PluginQuery(PluginQueryOutcome::Parameters(
+                    PluginParameterResult {
+                        query,
+                        source: None,
+                        total: 0,
+                        descriptor_signature: None,
+                        rows: Err(reason),
+                    },
+                ));
             }
         }
 
@@ -180,7 +182,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                     Ok(Some(outcome)) => {
                         if let Some(prepared) = outcome.prepared {
                             ctx.worker.doc.unsaved = true;
-                            ctx.outcome.replacement_revision = Some(prepared);
+                            ctx.outcome.canonical.replacement_revision = Some(prepared);
                         }
                         ctx.outcome.error = outcome.receipt_failure;
                     }
@@ -191,12 +193,16 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
         }
 
         Request::ContinuePluginParameters => {
-            ctx.outcome.plugin_parameters = ctx
+            if let Some(result) = ctx
                 .worker
                 .io
                 .events
                 .sampler_edit_audio()
-                .and_then(|audio| audio.take_plugin_parameters());
+                .and_then(|audio| audio.take_plugin_parameters())
+            {
+                ctx.outcome.payload =
+                    OutcomePayload::PluginQuery(PluginQueryOutcome::Parameters(result));
+            }
         }
 
         Request::QueryPluginParameterConversion(query) => {
@@ -220,22 +226,24 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                     .and_then(|audio| audio.query_plugin_parameter_conversion(query.clone()))
             };
             if let Err(reason) = result {
-                ctx.outcome.plugin_parameter_conversion = Some(PluginParameterConversionResult {
-                    query,
-                    value: Err(reason),
-                });
+                ctx.outcome.payload = OutcomePayload::PluginQuery(
+                    PluginQueryOutcome::ParameterConversion(PluginParameterConversionResult {
+                        query,
+                        value: Err(reason),
+                    }),
+                );
             }
         }
 
         Request::ContinuePluginParameterConversion => {
-            ctx.outcome.plugin_parameter_conversion = ctx
+            if let Some(mut result) = ctx
                 .worker
                 .io
                 .events
                 .sampler_edit_audio()
-                .and_then(|audio| audio.take_plugin_parameter_conversion());
-            if let Some(result) = &mut ctx.outcome.plugin_parameter_conversion
-                && (result.query.context.project_generation != ctx.worker.doc.project_generation
+                .and_then(|audio| audio.take_plugin_parameter_conversion())
+            {
+                if result.query.context.project_generation != ctx.worker.doc.project_generation
                     || result.query.context.editor_revision != ctx.worker.doc.revision
                     || !ctx
                         .worker
@@ -243,9 +251,12 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                         .session
                         .project()
                         .device(result.query.device)
-                        .is_some_and(|device| device.state().type_id().as_str() == Ok("hex.vst3")))
-            {
-                result.value = Err("vst3 parameter target changed".into());
+                        .is_some_and(|device| device.state().type_id().as_str() == Ok("hex.vst3"))
+                {
+                    result.value = Err("vst3 parameter target changed".into());
+                }
+                ctx.outcome.payload =
+                    OutcomePayload::PluginQuery(PluginQueryOutcome::ParameterConversion(result));
             }
         }
 
@@ -255,6 +266,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                     Err(reason) => ctx.outcome.error = Some(reason),
                     Ok(pending) if ctx.worker.devices.pending_plugin_effect.is_some() => {
                         ctx.outcome
+                            .async_lanes
                             .plugin_effect_complete
                             .push(pending.finish(ctx.worker.io.events.sampler_edit_audio(), false));
                         ctx.outcome.error = Some("another vst3 effect is still preparing".into());
@@ -265,6 +277,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                             || ctx.worker.devices.tuning_gesture.snapshot().is_some() =>
                     {
                         ctx.outcome
+                            .async_lanes
                             .plugin_effect_complete
                             .push(pending.finish(ctx.worker.io.events.sampler_edit_audio(), false));
                         ctx.outcome.error = Some(
@@ -341,16 +354,21 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                                         .session
                                         .stage_verified_graph_edit(
                                             command,
-                                            &ctx.worker.doc.state,
-                                            ctx.worker
-                                                .media
-                                                .compiled
-                                                .as_ref()
-                                                .map(|(_, p)| p.as_ref()),
-                                            sink,
-                                            ctx.outcome.request_document_intent,
-                                            None,
-                                            Some(Arc::clone(&pending.insertion.control)),
+                                            resident_audio::device_insert::VerifiedGraphEditRequest {
+                                                state: &ctx.worker.doc.state,
+                                                previous: ctx
+                                                    .worker
+                                                    .media
+                                                    .compiled
+                                                    .as_ref()
+                                                    .map(|(_, p)| p.as_ref()),
+                                                sink,
+                                                document_intent: ctx.meta.request_document_intent,
+                                                gesture: None,
+                                                proposal_control: Some(Arc::clone(
+                                                    &pending.insertion.control,
+                                                )),
+                                            },
                                         )
                                         .map_err(|error| error.to_string())?;
                                     return Ok(None);
@@ -362,13 +380,19 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                                         .session
                                         .stage_resident_device_insert(
                                             command,
-                                            context,
-                                            sink,
-                                            admission,
-                                            ctx.worker.media.resident_snapshot.as_ref(),
-                                            Some(&pending.insertion.control),
-                                            None,
-                                            ctx.outcome.request_document_intent,
+                                            resident_audio::device_insert::ResidentDeviceInsertRequest {
+                                                context,
+                                                sink,
+                                                admission,
+                                                current: ctx
+                                                    .worker
+                                                    .media
+                                                    .resident_snapshot
+                                                    .as_ref(),
+                                                plugin: Some(&pending.insertion.control),
+                                                proposal_control: None,
+                                                document_intent: ctx.meta.request_document_intent,
+                                            },
                                         )
                                         .map_err(|e| e.to_string())?;
                                     return Ok(None);
@@ -407,10 +431,10 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                                             pending.insertion.destination,
                                             PluginEffectDestination::NewTrack { .. }
                                         ) {
-                                            ctx.outcome.created = Some(new);
+                                            ctx.outcome.canonical.created = Some(new);
                                         }
                                         ctx.worker.doc.unsaved = true;
-                                        ctx.outcome.replacement_revision =
+                                        ctx.outcome.canonical.replacement_revision =
                                             Some(Arc::clone(&snapshot.prepared));
                                         ctx.worker.media.resident_snapshot = Some(snapshot);
                                         ctx.outcome.status =
@@ -419,7 +443,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                                     Ok(None) => {}
                                     Err(reason) => ctx.outcome.error = Some(reason),
                                 }
-                                ctx.outcome.plugin_effect_complete.push(
+                                ctx.outcome.async_lanes.plugin_effect_complete.push(
                                     pending.finish(
                                         ctx.worker.io.events.sampler_edit_audio(),
                                         accepted,

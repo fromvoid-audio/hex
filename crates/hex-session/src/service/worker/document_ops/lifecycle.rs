@@ -13,7 +13,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) {
         } if captured != ctx.worker.doc.project_generation
             || super::super::reconcile_barrier_revision(
                 captured_revision,
-                ctx.outcome.revision_before_request,
+                ctx.meta.revision_before_request,
                 ctx.worker.doc.revision,
             ) != ctx.worker.doc.revision =>
         {
@@ -21,7 +21,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) {
         }
 
         Request::ChangeProjectSampleRate { .. } | Request::Undo | Request::Redo
-            if ctx.outcome.rate_transition.is_some() =>
+            if ctx.meta.rate_transition.is_some() =>
         {
             let admission = ctx.worker.io.export_lane.admission_with_resident_owners(
                 ctx.worker.media.compiled.as_ref().map(|(_, p)| {
@@ -33,7 +33,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) {
                 ctx.worker.media.resident_seek.as_ref(),
                 ctx.worker.media.resident_preview.as_ref(),
             );
-            if let Some(transition) = ctx.outcome.rate_transition.take() {
+            if let Some(transition) = ctx.meta.rate_transition.take() {
                 let cancellation = RequestCancellation::new(
                     Arc::clone(&ctx.worker.doc.session.shutdown),
                     Arc::clone(&ctx.worker.doc.document_intent),
@@ -41,17 +41,19 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) {
                 );
                 match project_rate::replace(
                     &mut ctx.worker.doc.session,
-                    transition,
-                    ctx.worker.doc.history_capacity,
-                    ctx.worker.doc.media_base.as_deref(),
-                    hex_engine::AudioSourceContext {
-                        project_generation: ctx.worker.doc.project_generation,
-                        editor_revision: ctx.worker.doc.revision,
+                    project_rate::RateReplaceContext {
+                        transition,
+                        history_capacity: ctx.worker.doc.history_capacity,
+                        media_base: ctx.worker.doc.media_base.as_deref(),
+                        context: hex_engine::AudioSourceContext {
+                            project_generation: ctx.worker.doc.project_generation,
+                            editor_revision: ctx.worker.doc.revision,
+                        },
+                        cancellation: &cancellation,
+                        current: ctx.worker.media.resident_snapshot.as_ref(),
+                        admission,
                     },
-                    &cancellation,
                     &mut ctx.worker.io.events,
-                    ctx.worker.media.resident_snapshot.as_ref(),
-                    admission,
                 ) {
                     Ok(Some(prepared)) => {
                         resident_audio::adopt_document_snapshot(
@@ -59,9 +61,9 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) {
                             prepared.resident,
                         );
                         ctx.worker.doc.unsaved = true;
-                        ctx.outcome.project_replaced = true;
-                        ctx.outcome.replacement_revision = Some(prepared.prepared);
-                        ctx.outcome.replacement_sources = Some(prepared.sources);
+                        ctx.outcome.canonical.project_replaced = true;
+                        ctx.outcome.canonical.replacement_revision = Some(prepared.prepared);
+                        ctx.outcome.canonical.replacement_sources = Some(prepared.sources);
                         ctx.outcome.status = Some("project sample rate updated".into());
                     }
                     Ok(None) => {
@@ -164,7 +166,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) {
             match result {
                 Ok(prepared) => {
                     ctx.worker.doc.unsaved = true;
-                    ctx.outcome.replacement_revision = Some(prepared);
+                    ctx.outcome.canonical.replacement_revision = Some(prepared);
                     ctx.outcome.status = Some(format!("relinked {count} files"));
                 }
                 Err(reason) => ctx.outcome.error = Some(reason.to_string()),
@@ -224,7 +226,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) {
             match result {
                 Ok(Some(prepared)) => {
                     ctx.worker.doc.unsaved = true;
-                    ctx.outcome.replacement_revision = Some(prepared);
+                    ctx.outcome.canonical.replacement_revision = Some(prepared);
                     ctx.outcome.status = Some("bounce history committed".into());
                 }
                 Ok(None) => ctx.outcome.status = Some("no history change".into()),
@@ -266,7 +268,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) {
             ) {
                 Ok(Some(prepared)) => {
                     ctx.worker.doc.unsaved = true;
-                    ctx.outcome.replacement_revision = Some(prepared);
+                    ctx.outcome.canonical.replacement_revision = Some(prepared);
                     ctx.outcome.status = Some("section history committed".into());
                 }
                 Ok(None) => ctx.outcome.status = Some("no history change".into()),
@@ -308,7 +310,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) {
             ) {
                 Ok(Some(prepared)) => {
                     ctx.worker.doc.unsaved = true;
-                    ctx.outcome.replacement_revision = Some(prepared);
+                    ctx.outcome.canonical.replacement_revision = Some(prepared);
                     ctx.outcome.status = Some("section history committed".into());
                 }
                 Ok(None) => ctx.outcome.status = Some("no history change".into()),
@@ -350,7 +352,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) {
                         sink,
                         admission,
                         ctx.worker.media.resident_snapshot.as_ref(),
-                        ctx.outcome.request_document_intent,
+                        ctx.meta.request_document_intent,
                     )?;
                     if pending_history.is_some() {
                         return Ok(None);
@@ -369,7 +371,8 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) {
             match result {
                 Ok(Some(snapshot)) => {
                     ctx.worker.doc.unsaved = true;
-                    ctx.outcome.replacement_revision = Some(Arc::clone(&snapshot.prepared));
+                    ctx.outcome.canonical.replacement_revision =
+                        Some(Arc::clone(&snapshot.prepared));
                     ctx.worker.media.resident_snapshot = Some(snapshot);
                     ctx.outcome.status = Some("history committed".into());
                 }
@@ -413,7 +416,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) {
                             .as_ref()
                             .map(|(_, prepared)| prepared.as_ref()),
                         sink,
-                        ctx.outcome.request_document_intent,
+                        ctx.meta.request_document_intent,
                     )
                 });
             match result {
@@ -442,7 +445,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) {
                         .as_ref()
                         .map(|(_, prepared)| prepared.as_ref()),
                     sink,
-                    ctx.outcome.request_document_intent,
+                    ctx.meta.request_document_intent,
                 )
             } else {
                 Ok(None)
@@ -468,11 +471,15 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) {
                                 source,
                                 target,
                                 prepared,
-                                ctx.worker.doc.project_generation,
-                                ctx.worker.doc.revision,
-                                ctx.worker.media.keyboard_activation.as_ref(),
-                                ctx.worker.media.keyboard_tuning_hint.as_ref(),
-                                ctx.worker.media.audition_activation.as_ref(),
+                                hex_engine::AudioSourceContext {
+                                    project_generation: ctx.worker.doc.project_generation,
+                                    editor_revision: ctx.worker.doc.revision,
+                                },
+                                TuningInputState {
+                                    activation: ctx.worker.media.keyboard_activation.as_ref(),
+                                    hint: ctx.worker.media.keyboard_tuning_hint.as_ref(),
+                                    audition: ctx.worker.media.audition_activation.as_ref(),
+                                },
                                 false,
                             )
                         };
@@ -500,11 +507,12 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) {
                         Ok(Some(outcome)) => {
                             ctx.worker.doc.unsaved = true;
                             if outcome.metadata_only {
-                                ctx.outcome.comparison_changed = true;
+                                ctx.outcome.canonical.comparison_changed = true;
                             } else {
-                                ctx.outcome.replacement_revision = Some(outcome.prepared);
+                                ctx.outcome.canonical.replacement_revision = Some(outcome.prepared);
                             }
-                            ctx.outcome.tuning_input_publication = outcome.completed.flatten();
+                            ctx.outcome.playback.tuning_input_publication =
+                                outcome.completed.flatten();
                             ctx.outcome.status = Some(
                                 if redo {
                                     "redo committed"

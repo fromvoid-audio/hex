@@ -226,15 +226,17 @@ impl EditorView {
                 return;
             };
             (
-                MidiTakeBinding::capture_session_clip_with_overdub(
-                    &state.project,
-                    track,
-                    clip,
-                    origin,
-                    snapshot.clock_anchor,
-                    performance_frame,
-                    grid,
-                    overdub,
+                MidiTakeBinding::capture_session_clip_with(
+                    hex_session::midi_recording::SessionClipCapture {
+                        project: &state.project,
+                        track,
+                        clip,
+                        origin,
+                        clock_anchor: snapshot.clock_anchor,
+                        current_performance_frame: performance_frame,
+                        input_grid: grid,
+                        overdub,
+                    },
                 ),
                 performance_frame,
             )

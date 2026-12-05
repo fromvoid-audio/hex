@@ -510,21 +510,25 @@ fn resident_sampler_console_bounce_case(whole_track: bool) {
     let mut current = Some(snapshot);
     let bounce = |session: &mut Session, sink: &mut FenceSink, current: &mut Option<Snapshot>| {
         if whole_track {
+            let control = hex_export::ExportControl::default();
+            let cancellation = crate::service::RequestCancellation::new(
+                Arc::new(AtomicBool::new(false)),
+                Arc::new(std::sync::atomic::AtomicU64::new(0)),
+                0,
+            );
             super::super::bounce::bounce_arrangement(
                 session,
-                hex_project::BounceTarget::Track(track),
-                true,
-                hex_project::BounceAdoption::NewTracks,
-                files.source().parent().unwrap(),
-                &hex_export::ExportControl::default(),
-                &crate::service::RequestCancellation::new(
-                    Arc::new(AtomicBool::new(false)),
-                    Arc::new(std::sync::atomic::AtomicU64::new(0)),
-                    0,
-                ),
-                context(bounce_revision),
+                super::super::bounce::ResidentBounceContext {
+                    target: hex_project::BounceTarget::Track(track),
+                    in_place: true,
+                    adoption: hex_project::BounceAdoption::NewTracks,
+                    directory: files.source().parent().unwrap(),
+                    control: &control,
+                    cancellation: &cancellation,
+                    context: context(bounce_revision),
+                    admission: sampler_export::Admission::default(),
+                },
                 sink,
-                sampler_export::Admission::default(),
                 current,
             )
         } else {
@@ -701,21 +705,24 @@ fn resident_multi_track_bounce_spills_when_admission_headroom_is_tight() {
     }
 
     let control = hex_export::ExportControl::default();
+    let cancellation = crate::service::RequestCancellation::new(
+        Arc::new(AtomicBool::new(false)),
+        Arc::new(std::sync::atomic::AtomicU64::new(0)),
+        0,
+    );
     let result = super::super::bounce::bounce_arrangement(
         &mut session,
-        hex_project::BounceTarget::Tracks(tracks.clone()),
-        true,
-        hex_project::BounceAdoption::NewTracks,
-        files.source().parent().unwrap(),
-        &control,
-        &crate::service::RequestCancellation::new(
-            Arc::new(AtomicBool::new(false)),
-            Arc::new(std::sync::atomic::AtomicU64::new(0)),
-            0,
-        ),
-        ctx(rev),
+        super::super::bounce::ResidentBounceContext {
+            target: hex_project::BounceTarget::Tracks(tracks.clone()),
+            in_place: true,
+            adoption: hex_project::BounceAdoption::NewTracks,
+            directory: files.source().parent().unwrap(),
+            control: &control,
+            cancellation: &cancellation,
+            context: ctx(rev),
+            admission: sampler_export::Admission::default(),
+        },
         &mut sink,
-        sampler_export::Admission::default(),
         &mut current,
     );
     assert!(

@@ -52,18 +52,31 @@ pub(super) fn history_needs_replacement(session: &Session, redo: bool) -> bool {
         .unwrap_or(false)
 }
 
-#[allow(clippy::too_many_arguments)]
+/// Borrowed worker/control inputs for [`replace`].
+pub(super) struct RateReplaceContext<'a> {
+    pub(super) transition: Transition,
+    pub(super) history_capacity: usize,
+    pub(super) media_base: Option<&'a Path>,
+    pub(super) context: AudioSourceContext,
+    pub(super) cancellation: &'a RequestCancellation,
+    pub(super) current: Option<&'a resident_audio::Snapshot>,
+    pub(super) admission: sampler_export::Admission<'a>,
+}
+
 pub(super) fn replace(
     session: &mut Session,
-    transition: Transition,
-    history_capacity: usize,
-    media_base: Option<&Path>,
-    context: AudioSourceContext,
-    cancellation: &RequestCancellation,
+    request: RateReplaceContext<'_>,
     events: &mut WorkerEvents,
-    current: Option<&resident_audio::Snapshot>,
-    admission: sampler_export::Admission<'_>,
 ) -> Result<Option<resident_audio::PreparedDocumentReplacement>, String> {
+    let RateReplaceContext {
+        transition,
+        history_capacity,
+        media_base,
+        context,
+        cancellation,
+        current,
+        admission,
+    } = request;
     let selected = match transition {
         Transition::Apply(ProjectSampleRate::FollowInterface) => Some((
             events
@@ -112,15 +125,17 @@ pub(super) fn replace(
                 |allowance, admission| {
                     super::recovery::prepare_project_with_file_backing(
                         session,
-                        history_capacity,
                         target.clone(),
                         media_base.unwrap_or_else(|| Path::new(".")),
-                        session.audio_mode(),
-                        session.source_plan_reservation(),
-                        session.native_reservation,
-                        allowance,
-                        admission,
-                        force_file_backed,
+                        super::recovery::OpenSourceOptions {
+                            history_capacity,
+                            mode: session.audio_mode(),
+                            reservation: session.source_plan_reservation(),
+                            native: session.native_reservation,
+                            frame_allowance: allowance,
+                            admission,
+                            force_file_backed,
+                        },
                     )
                 },
             )

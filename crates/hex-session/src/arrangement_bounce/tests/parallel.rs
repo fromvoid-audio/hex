@@ -276,12 +276,14 @@ fn parallel_bounce_backpressure_throttles_concurrency_and_still_succeeds() {
     let captured = target.clone();
     let control = hex_export::ExportControl::default();
     session
-        .bounce_arrangement_parallel_using(
-            target,
-            true,
-            &folder.0,
-            &control,
-            None,
+        .bounce_arrangement_parallel_with_spec(
+            ParallelBounceSpec {
+                target,
+                in_place: true,
+                directory: &folder.0,
+                control: &control,
+                resident_frame_budget: None,
+            },
             |session, project, _, _, in_flight_bytes| {
                 // Simulate tight capacity: only 1 item may be in flight at a time.
                 if in_flight_bytes > 0 {
@@ -324,13 +326,15 @@ fn parallel_bounce_backpressure_throttles_concurrency_and_still_succeeds() {
             },
             |session, prepared, files| {
                 session
-                    .adopt_arrangement_bounce_using(
-                        captured,
-                        true,
-                        hex_project::BounceAdoption::NewTracks,
-                        files,
-                        prepared,
-                        None,
+                    .adopt_arrangement_bounce_with(
+                        BounceAdoptionInput {
+                            target: captured,
+                            in_place: true,
+                            adoption: hex_project::BounceAdoption::NewTracks,
+                            files,
+                            prepared,
+                            previous: None,
+                        },
                         |input| crate::import_batch::prepare_asset_free(input, &mut || Ok(())),
                     )
                     .map(|_| ())
@@ -371,12 +375,14 @@ fn parallel_bounce_cancellation_cleans_up_published_files_and_preserves_project(
     let rendered = AtomicUsize::new(0);
     let control = hex_export::ExportControl::default();
     let target = BounceTarget::Tracks(tracks);
-    let result: Result<(), String> = session.bounce_arrangement_parallel_using(
-        target,
-        true,
-        &folder.0,
-        &control,
-        None,
+    let result: Result<(), String> = session.bounce_arrangement_parallel_with_spec(
+        ParallelBounceSpec {
+            target,
+            in_place: true,
+            directory: &folder.0,
+            control: &control,
+            resident_frame_budget: None,
+        },
         |session, project, _, _, _| {
             let waveforms = std::cell::RefCell::new(
                 session
@@ -445,12 +451,14 @@ fn parallel_bounce_honors_explicit_resident_frame_budget_and_spills_to_verified(
     let captured = target.clone();
     let control = hex_export::ExportControl::default();
     session
-        .bounce_arrangement_parallel_using(
-            target,
-            true,
-            &folder.0,
-            &control,
-            Some(0),
+        .bounce_arrangement_parallel_with_spec(
+            ParallelBounceSpec {
+                target,
+                in_place: true,
+                directory: &folder.0,
+                control: &control,
+                resident_frame_budget: Some(0),
+            },
             |session, project, _, _, _| {
                 let waveforms = std::cell::RefCell::new(
                     session
@@ -486,13 +494,15 @@ fn parallel_bounce_honors_explicit_resident_frame_budget_and_spills_to_verified(
             },
             |session, prepared, files| {
                 session
-                    .adopt_arrangement_bounce_using(
-                        captured,
-                        true,
-                        hex_project::BounceAdoption::NewTracks,
-                        files,
-                        prepared,
-                        None,
+                    .adopt_arrangement_bounce_with(
+                        BounceAdoptionInput {
+                            target: captured,
+                            in_place: true,
+                            adoption: hex_project::BounceAdoption::NewTracks,
+                            files,
+                            prepared,
+                            previous: None,
+                        },
                         |input| crate::import_batch::prepare_asset_free(input, &mut || Ok(())),
                     )
                     .map(|_| ())

@@ -33,7 +33,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
             let cancellation = RequestCancellation::new(
                 Arc::clone(&ctx.worker.doc.session.shutdown),
                 Arc::clone(&ctx.worker.doc.document_intent),
-                ctx.outcome.request_document_intent,
+                ctx.meta.request_document_intent,
             );
             match plugin_state_save::capture_tracks_for_clipboard(
                 ctx.worker.doc.session.project(),
@@ -106,7 +106,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                             &ctx.worker.doc.state.project,
                         ) {
                             ctx.worker.doc.unsaved = true;
-                            ctx.outcome.replacement_revision = Some(prepared);
+                            ctx.outcome.canonical.replacement_revision = Some(prepared);
                         }
                         ctx.outcome.status = Some("clips cut".into());
                     }
@@ -165,7 +165,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                                 &ctx.worker.doc.state.project,
                             ) {
                                 ctx.worker.doc.unsaved = true;
-                                ctx.outcome.replacement_revision = Some(prepared);
+                                ctx.outcome.canonical.replacement_revision = Some(prepared);
                             }
                             ctx.outcome.status = Some("time selection cut".into());
                         }
@@ -238,11 +238,11 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                             &ctx.worker.doc.state.project,
                         ) {
                             ctx.worker.doc.unsaved = true;
-                            ctx.outcome.replacement_revision = Some(prepared);
+                            ctx.outcome.canonical.replacement_revision = Some(prepared);
                             if matches!(clipboard, ArrangementClipboard::Clips(_))
                                 && result != hex_project::Created::None
                             {
-                                ctx.outcome.created = Some(result);
+                                ctx.outcome.canonical.created = Some(result);
                             }
                             ctx.outcome.status = Some(
                                 match clipboard {
@@ -312,10 +312,10 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                             &ctx.worker.doc.state.project,
                         ) {
                             ctx.worker.doc.unsaved = true;
-                            ctx.outcome.replacement_revision = Some(prepared);
+                            ctx.outcome.canonical.replacement_revision = Some(prepared);
                         }
                         if matches!(clipboard, ArrangementClipboard::Clips(_)) {
-                            ctx.outcome.created = Some(result);
+                            ctx.outcome.canonical.created = Some(result);
                         }
                         ctx.outcome.status = Some("time selection inserted".into());
                     }
@@ -379,18 +379,20 @@ fn handle_paste(
             project_generation: ctx.worker.doc.project_generation,
             editor_revision: ctx.worker.doc.revision.saturating_add(1),
         },
-        &mut ctx.worker.io.events,
+        resident_audio::ResidentWorkerContext {
+            events: &mut ctx.worker.io.events,
+            admission: ctx.worker.io.export_lane.admission_with_resident_owners(
+                ctx.worker.media.compiled.as_ref().map(|(_, prepared)| {
+                    hex_engine::native_device_resources::ControlSamplerSelection {
+                        sources: ctx.worker.media.current_sources.as_ref(),
+                        prepared: Some(prepared),
+                    }
+                }),
+                ctx.worker.media.resident_seek.as_ref(),
+                ctx.worker.media.resident_preview.as_ref(),
+            ),
+        },
         &mut ctx.worker.media.resident_snapshot,
-        ctx.worker.io.export_lane.admission_with_resident_owners(
-            ctx.worker.media.compiled.as_ref().map(|(_, prepared)| {
-                hex_engine::native_device_resources::ControlSamplerSelection {
-                    sources: ctx.worker.media.current_sources.as_ref(),
-                    prepared: Some(prepared),
-                }
-            }),
-            ctx.worker.media.resident_seek.as_ref(),
-            ctx.worker.media.resident_preview.as_ref(),
-        ),
     ) {
         Ok((result, prepared)) => {
             if !Arc::ptr_eq(
@@ -398,11 +400,11 @@ fn handle_paste(
                 &ctx.worker.doc.state.project,
             ) {
                 ctx.worker.doc.unsaved = true;
-                ctx.outcome.replacement_revision = Some(prepared);
+                ctx.outcome.canonical.replacement_revision = Some(prepared);
             }
             // Clip pastes report the clips they created.
             if matches!(clipboard, ArrangementClipboard::Clips(_)) {
-                ctx.outcome.created = Some(result);
+                ctx.outcome.canonical.created = Some(result);
             }
             ctx.outcome.status = Some(
                 match clipboard {

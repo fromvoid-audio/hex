@@ -548,7 +548,6 @@ pub(in crate::service) fn execute_command(
 
 /// Same as [`execute_command`], optionally arming live onset audition on the
 /// newly pasted resident audio clip during playback (`'v'` paste-in-place).
-#[allow(clippy::too_many_arguments)] // Mirrors execute_command plus optional paste audition timing.
 pub(in crate::service) fn execute_paste_command(
     session: &mut Session,
     command: Command,
@@ -559,10 +558,10 @@ pub(in crate::service) fn execute_paste_command(
     )>,
     previous: Option<&PreparedRevision>,
     context: hex_engine::AudioSourceContext,
-    events: &mut WorkerEvents,
+    worker: ResidentWorkerContext<'_>,
     resident: &mut Option<Snapshot>,
-    admission: sampler_export::Admission<'_>,
 ) -> Result<(Created, Arc<PreparedRevision>), SessionError> {
+    let ResidentWorkerContext { events, admission } = worker;
     let Some((track, frame, timing)) = audition else {
         return execute_command(
             session, command, previous, context, events, resident, admission,
@@ -603,17 +602,16 @@ pub(in crate::service) fn execute_paste_command(
 
 /// Same as [`execute_command`], staging any verified preset/default original
 /// audio files inside the same canonical/resident transaction.
-#[allow(clippy::too_many_arguments)] // Mirrors execute_command plus the staged original batch.
 pub(in crate::service) fn execute_command_with_originals(
     session: &mut Session,
     command: Command,
     originals: Vec<(hex_project::AssetId, hex_media::DecodedAudio)>,
     previous: Option<&PreparedRevision>,
     context: hex_engine::AudioSourceContext,
-    events: &mut WorkerEvents,
+    worker: ResidentWorkerContext<'_>,
     resident: &mut Option<Snapshot>,
-    admission: sampler_export::Admission<'_>,
 ) -> Result<(Created, Arc<PreparedRevision>), SessionError> {
+    let ResidentWorkerContext { events, admission } = worker;
     if originals.is_empty() {
         return execute_command(
             session, command, previous, context, events, resident, admission,

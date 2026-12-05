@@ -19,8 +19,8 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                         .as_ref()?
                         .independent_eq_gesture(ctx.worker.doc.session.project(), active.target)
                 });
-            ctx.outcome.gesture_request = true;
-            ctx.outcome.gesture_protocol_ack = true;
+            ctx.outcome.playback.gesture_request = true;
+            ctx.outcome.playback.gesture_protocol_ack = true;
             let mut deferred = false;
             let is_begin = matches!(
                 gesture,
@@ -222,11 +222,11 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
             if deferred {
                 ctx.outcome.request_complete = false;
                 ctx.worker.io.plugin_recording.defer(gesture);
-                ctx.outcome.gesture_protocol_ack = false;
-                ctx.outcome.gesture_request = false;
+                ctx.outcome.playback.gesture_protocol_ack = false;
+                ctx.outcome.playback.gesture_request = false;
             } else {
                 ctx.worker.io.plugin_recording.attempt(gesture);
-                ctx.outcome.gesture_ack = Some(outcome.ack);
+                ctx.outcome.playback.gesture_ack = Some(outcome.ack);
             }
             if let Some(prepared) = outcome.playback {
                 if native_terminal_accepted && !outcome.canonical_changed {
@@ -235,7 +235,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                 }
                 if outcome.canonical_changed {
                     ctx.worker.doc.unsaved = true;
-                    ctx.outcome.replacement_revision = Some(prepared);
+                    ctx.outcome.canonical.replacement_revision = Some(prepared);
                 } else if matches!(
                     gesture,
                     GestureRequest::Change { .. }
@@ -244,10 +244,10 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                         | GestureRequest::ChangeSnapshot { .. }
                         | GestureRequest::ChangeEqCreation { .. }
                 ) {
-                    ctx.outcome.preview_prepared = Some(prepared);
-                    ctx.outcome.preview_project = outcome.preview_project;
+                    ctx.outcome.playback.preview_prepared = Some(prepared);
+                    ctx.outcome.playback.preview_project = outcome.preview_project;
                 } else {
-                    ctx.outcome.restore_prepared = Some(prepared);
+                    ctx.outcome.playback.restore_prepared = Some(prepared);
                 }
             }
         }
@@ -341,7 +341,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                                 );
                             }
                             ctx.worker.doc.unsaved = true;
-                            ctx.outcome.replacement_revision = Some(prepared);
+                            ctx.outcome.canonical.replacement_revision = Some(prepared);
                             ctx.outcome.status = Some(
                                 if ctx.worker.io.events.resident_publication_enabled()
                                     && ctx.worker.doc.session.audio_mode()

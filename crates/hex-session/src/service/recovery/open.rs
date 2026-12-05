@@ -65,6 +65,17 @@ fn validate_sampler_source_identity(project: &Project) -> Result<bool, String> {
     Ok(private_sampler)
 }
 
+/// Shared reservation, audio mode, and admission inputs for project open/rebuild.
+pub(in crate::service) struct OpenSourceOptions<'a> {
+    pub(in crate::service) history_capacity: usize,
+    pub(in crate::service) mode: DocumentAudioMode,
+    pub(in crate::service) reservation: Option<SourcePlanReservation>,
+    pub(in crate::service) native: Option<crate::ResidentNativeReservation>,
+    pub(in crate::service) frame_allowance: u64,
+    pub(in crate::service) admission: sampler_export::Admission<'a>,
+    pub(in crate::service) force_file_backed: bool,
+}
+
 #[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(in crate::service) fn open_source_with_limits(
@@ -80,30 +91,25 @@ pub(in crate::service) fn open_source_with_limits(
 ) -> Result<OpenCandidate, String> {
     open_source_with_file_backing(
         current,
-        history_capacity,
         source,
         relinks,
-        mode,
-        reservation,
-        native,
-        frame_allowance,
-        admission,
-        false,
+        OpenSourceOptions {
+            history_capacity,
+            mode,
+            reservation,
+            native,
+            frame_allowance,
+            admission,
+            force_file_backed: false,
+        },
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(in crate::service) fn open_source_with_file_backing(
     current: &Session,
-    history_capacity: usize,
     source: &ProjectSource,
     relinks: &BTreeMap<hex_project::AssetId, PathBuf>,
-    mode: DocumentAudioMode,
-    reservation: Option<SourcePlanReservation>,
-    native: Option<crate::ResidentNativeReservation>,
-    frame_allowance: u64,
-    admission: sampler_export::Admission<'_>,
-    force_file_backed: bool,
+    options: OpenSourceOptions<'_>,
 ) -> Result<OpenCandidate, String> {
     let (mut project, project_dir, document) = read_source(source)?;
     let dirty = document.is_none() || !relinks.is_empty();
@@ -121,18 +127,7 @@ pub(in crate::service) fn open_source_with_file_backing(
     // boundary repeats this check because other callers enter it directly.
     let _private_sampler = validate_sampler_source_identity(&project)?;
     project = with_missing_media_offline(project, &project_dir, relinks)?;
-    let session = prepare_project_with_file_backing(
-        current,
-        history_capacity,
-        project,
-        &project_dir,
-        mode,
-        reservation,
-        native,
-        frame_allowance,
-        admission,
-        force_file_backed,
-    )?;
+    let session = prepare_project_with_file_backing(current, project, &project_dir, options)?;
     Ok((session, project_dir, document, dirty))
 }
 
@@ -153,31 +148,35 @@ pub(in crate::service) fn prepare_project(
 ) -> Result<Session, String> {
     prepare_project_with_file_backing(
         current,
-        history_capacity,
         project,
         project_dir,
+        OpenSourceOptions {
+            history_capacity,
+            mode,
+            reservation,
+            native,
+            frame_allowance,
+            admission,
+            force_file_backed: false,
+        },
+    )
+}
+
+pub(in crate::service) fn prepare_project_with_file_backing(
+    current: &Session,
+    project: Project,
+    project_dir: &Path,
+    options: OpenSourceOptions<'_>,
+) -> Result<Session, String> {
+    let OpenSourceOptions {
+        history_capacity,
         mode,
         reservation,
         native,
         frame_allowance,
         admission,
-        false,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(in crate::service) fn prepare_project_with_file_backing(
-    current: &Session,
-    history_capacity: usize,
-    project: Project,
-    project_dir: &Path,
-    mode: DocumentAudioMode,
-    reservation: Option<SourcePlanReservation>,
-    native: Option<crate::ResidentNativeReservation>,
-    frame_allowance: u64,
-    admission: sampler_export::Admission<'_>,
-    force_file_backed: bool,
-) -> Result<Session, String> {
+        force_file_backed,
+    } = options;
     let private_sampler = validate_sampler_source_identity(&project)?;
     let has_originals = project.assets().any(|a| a.original_source().is_some());
     if (has_originals || private_sampler) && native.is_none() {
@@ -549,21 +548,21 @@ pub(in crate::service) fn prepare_project_with_file_backing(
         None
     };
     let mut session = if has_originals || files.is_some() {
-        Session::from_prepared_with_original_and_file_sources(
+        Session::from_reconstructed_sources(crate::session_constructors::ReconstructedSessionSpec {
             project,
             history_capacity,
-            current.max_resident_frames(),
+            max_resident_frames: current.max_resident_frames(),
             prepared_assets,
-            current.sine_table(),
+            sine_table: current.sine_table(),
             native,
-            crate::native_assets::ReconstructedOriginalSources {
+            originals: crate::native_assets::ReconstructedOriginalSources {
                 assets: originals,
                 overview_budget: current.overview_budget.clone(),
                 cancel: &current.shutdown,
             },
             files,
             mode,
-        )
+        })
     } else {
         Session::from_prepared_with_native_limits_in_overview_domain(
             project,

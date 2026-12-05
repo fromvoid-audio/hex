@@ -15,6 +15,8 @@ impl WorkerLoop {
 
     fn finalize_request_and_build_outcome(&mut self, exec: RequestExecution) -> PendingDelivery {
         let RequestMeta {
+            request_document_intent,
+            revision_before_request,
             save_correlation,
             defaults_directory: _,
             recording_barrier_completion: _,
@@ -22,12 +24,16 @@ impl WorkerLoop {
             retiring_editor_replacement_failure: _,
             repeated_device_insert: _,
             loading_track_catalog: _,
+            replacing_catalog_instrument: _,
+            time_range_copy,
             track_switch_request,
             midi_note_update,
             locator_add,
             arrangement_paste,
             arrangement_duplicate,
             seek_intent,
+            rate_transition: _,
+            private_sampler: _,
             plugin_parameter_observation,
             bounce_complete,
             import_decode,
@@ -36,64 +42,45 @@ impl WorkerLoop {
             failed_plugin_adoption,
             comparison_binding,
             sampler_load_complete,
+            pending_unit_originals: _,
         } = exec.meta;
         let RequestOutcome {
-            request_document_intent,
-            device_insert_proposal,
-            device_insert_proposal_accepted,
-            replacing_catalog_instrument: _,
-            time_range_copy,
-            seek_submitted,
-            request_complete,
-            mut plugin_effect_complete,
-            device_insert_confirmation,
-            device_insert_complete,
-            plugin_parameters,
-            plugin_parameter_conversion,
-            sampler_edit_complete,
-            midi_take_complete,
-            computer_keyboard_complete,
-            tuning_audition_complete,
-            live_expression_complete,
-            live_expression_note_only,
-            mut computer_keyboard_playback,
-            tuning_input_publication,
-            audio_batch_complete,
-            audio_batch_failure,
-            rate_transition: _,
-            open_complete,
-            save_complete,
-            save_confirmation_required,
-            project_replaced,
-            replacement_revision,
-            installed_verified_source,
-            replacement_sources,
-            comparison_changed,
-            mut created,
-            revision_before_request,
-            duplicate_complete,
-            restore_complete,
-            mut stopped_playback_restore_complete,
-            mut restore_prepared,
             mut status,
             mut error,
-            resident_edit_source_unavailable,
-            mut export_completion,
-            mut export_job,
-            mut gesture_ack,
-            mut tuning_gesture_ack,
-            tuning_gesture_request,
-            tuning_library,
-            gesture_protocol_ack,
-            gesture_request,
-            mut preview_prepared,
-            mut preview_project,
-            cut_clipboard,
-            cut_device_clipboard,
-            failed_plugin_adoption: _,
-            failed_plugin_publication_confirmed,
-            private_sampler: _,
-            pending_unit_originals: _,
+            request_complete,
+            canonical:
+                CanonicalOutcome {
+                    replacement_revision,
+                    replacement_sources,
+                    installed_verified_source,
+                    comparison_changed,
+                    project_replaced,
+                    mut created,
+                    cut_clipboard,
+                    cut_device_clipboard,
+                    failed_plugin_publication_confirmed,
+                    resident_edit_source_unavailable,
+                },
+            playback:
+                PlaybackPreviewOutcome {
+                    mut gesture_ack,
+                    gesture_request,
+                    mut tuning_gesture_ack,
+                    tuning_gesture_request,
+                    gesture_protocol_ack,
+                    mut preview_prepared,
+                    mut preview_project,
+                    mut restore_prepared,
+                    live_input_playback: mut computer_keyboard_playback,
+                    tuning_input_publication,
+                },
+            async_lanes:
+                AsyncLaneCompletions {
+                    mut plugin_effect_complete,
+                    sampler_edit_complete,
+                    mut stopped_playback_restore_complete,
+                },
+            mut payload,
         } = exec.outcome;
 
         let (
@@ -706,6 +693,10 @@ impl WorkerLoop {
         // Ordinary gesture publications already carry the prepared live-keyboard
         // input and tuning hint, so keep that specialized preview intact.
         let prefer_rebased_preview = canonical_changed && playback_uses_preview;
+        let seek_submitted = matches!(
+            payload,
+            OutcomePayload::LiveInput(LiveInputOutcome::SeekSubmitted)
+        );
         if let Some(intent) = seek_intent.as_ref().filter(|_| !seek_submitted)
             && let Some(seek) = resident_seek.as_mut()
         {
@@ -777,6 +768,16 @@ impl WorkerLoop {
                 }
             }
         }
+        let (mut export_job, mut export_completion) = match std::mem::take(&mut payload) {
+            OutcomePayload::Document(DocumentOutcome::ExportJob(job)) => (Some(*job), None),
+            OutcomePayload::Document(DocumentOutcome::ExportCompletion(event)) => {
+                (None, Some(event))
+            }
+            other => {
+                payload = other;
+                (None, None)
+            }
+        };
         if let Some(job) = export_job.as_mut() {
             let streamed = job.streamed.is_some();
             let verified_only = session.audio_mode() == DocumentAudioMode::VerifiedStreaming;
@@ -989,7 +990,7 @@ impl WorkerLoop {
                 },
             );
         }
-        let outcome = events.capture_outcome(Event {
+        let mut event = Event {
             state: Arc::clone(state),
             playback,
             status,
@@ -1000,41 +1001,35 @@ impl WorkerLoop {
             sampler_load_complete,
             sampler_edit_complete,
             plugin_effect_complete,
-            device_insert_proposal_complete: device_insert_proposal.map(|control| {
-                PluginEffectCompletion::finish(control, device_insert_proposal_accepted)
-            }),
-            device_insert_confirmation,
-            device_insert_complete,
+            device_insert_proposal_complete: None,
+            device_insert_confirmation: None,
+            device_insert_complete: None,
             plugin_parameter_observation,
-            plugin_parameters,
-            plugin_parameter_conversion,
-            computer_keyboard_complete,
-            midi_take_complete,
+            plugin_parameters: None,
+            plugin_parameter_conversion: None,
+            computer_keyboard_complete: None,
+            midi_take_complete: None,
             device_automation_take_complete,
-            tuning_audition_complete,
-            live_expression_complete,
-            live_expression_note_only,
+            tuning_audition_complete: None,
+            live_expression_complete: None,
+            live_expression_note_only: None,
             bounce_complete,
-            audio_batch_complete,
-            audio_batch_failure,
+            audio_batch_complete: None,
+            audio_batch_failure: None,
             import_truncation,
-            save_complete,
-            save_correlation: if save_complete {
-                save_correlation
-            } else {
-                None
-            },
-            save_confirmation_required,
+            save_complete: false,
+            save_correlation: None,
+            save_confirmation_required: false,
             document_format_upgrade_required: document
                 .as_ref()
                 .is_some_and(|handle| handle.token.requires_format_upgrade()),
-            open_complete,
+            open_complete: false,
             project_replaced,
             stopped_playback_restore_complete,
             stopped_playback_restore_cancelled,
             created,
-            duplicate_complete,
-            restore_complete,
+            duplicate_complete: false,
+            restore_complete: None,
             device_preview,
             gesture_ack,
             gesture_protocol_ack,
@@ -1044,8 +1039,10 @@ impl WorkerLoop {
             tuning_gesture_ack,
             tuning_gesture_request,
             active_tuning_gesture: tuning_gesture.snapshot(),
-            tuning_library,
-        });
+            tuning_library: None,
+        };
+        apply_outcome_payload(&mut event, payload, save_correlation);
+        let outcome = events.capture_outcome(event);
         PendingDelivery {
             outcome,
             export_job,
@@ -1069,7 +1066,7 @@ impl WorkerLoop {
             sent_export |= self
                 .core
                 .pending_export_events
-                .push_and_flush(event, &self.export_events);
+                .push_and_flush(*event, &self.export_events);
         }
         if let Some(event) = export_completion {
             sent_export |= self
@@ -1082,5 +1079,71 @@ impl WorkerLoop {
             self.events.wake_ui();
         }
         true
+    }
+}
+
+fn apply_outcome_payload(
+    event: &mut Event,
+    payload: OutcomePayload,
+    save_correlation: Option<SaveCorrelation>,
+) {
+    match payload {
+        OutcomePayload::None => {}
+        OutcomePayload::DeviceInsert(insert) => {
+            event.device_insert_proposal_complete = insert
+                .proposal
+                .map(|control| PluginEffectCompletion::finish(control, insert.proposal_accepted));
+            event.device_insert_confirmation = insert.confirmation;
+            event.device_insert_complete = insert.complete;
+        }
+        OutcomePayload::PluginQuery(PluginQueryOutcome::Parameters(result)) => {
+            event.plugin_parameters = Some(result);
+        }
+        OutcomePayload::PluginQuery(PluginQueryOutcome::ParameterConversion(result)) => {
+            event.plugin_parameter_conversion = Some(result);
+        }
+        OutcomePayload::Clip(ClipOutcome::MidiTake(completion)) => {
+            event.midi_take_complete = Some(completion);
+        }
+        OutcomePayload::Clip(ClipOutcome::AudioBatch { complete, failure }) => {
+            event.audio_batch_complete = complete;
+            event.audio_batch_failure = failure;
+        }
+        OutcomePayload::Clip(ClipOutcome::DuplicateComplete) => {
+            event.duplicate_complete = true;
+        }
+        OutcomePayload::LiveInput(LiveInputOutcome::SeekSubmitted) => {}
+        OutcomePayload::LiveInput(LiveInputOutcome::ComputerKeyboard { request_id }) => {
+            event.computer_keyboard_complete = Some(request_id);
+        }
+        OutcomePayload::LiveInput(LiveInputOutcome::TuningAudition(input)) => {
+            event.tuning_audition_complete = Some(input);
+        }
+        OutcomePayload::LiveInput(LiveInputOutcome::LiveExpression { input, note_only }) => {
+            if note_only {
+                event.live_expression_note_only = Some(input);
+            } else {
+                event.live_expression_complete = Some(input);
+            }
+        }
+        OutcomePayload::LiveInput(LiveInputOutcome::RestorePlayback { generation }) => {
+            event.restore_complete = Some(generation);
+        }
+        OutcomePayload::Document(DocumentOutcome::OpenComplete) => {
+            event.open_complete = true;
+        }
+        OutcomePayload::Document(DocumentOutcome::Save {
+            confirmation_required,
+        }) => {
+            event.save_complete = true;
+            event.save_correlation = save_correlation;
+            event.save_confirmation_required = confirmation_required;
+        }
+        OutcomePayload::Document(
+            DocumentOutcome::ExportJob(_) | DocumentOutcome::ExportCompletion(_),
+        ) => {}
+        OutcomePayload::Document(DocumentOutcome::TuningLibrary(result)) => {
+            event.tuning_library = Some(result);
+        }
     }
 }

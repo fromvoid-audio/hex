@@ -101,20 +101,32 @@ pub struct SessionPerformanceBinding {
     frozen_sources: BTreeMap<ClipId, FrozenSessionSource>,
 }
 
+/// Frozen output, audio-revision, control-generation, and transport-epoch
+/// envelope for one captured Session performance.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SessionPerformanceEnvelope {
+    pub output_identity: u64,
+    pub audio_revision: u64,
+    pub control_generation: u64,
+    pub transport_epoch: u64,
+}
+
 impl SessionPerformanceBinding {
     /// Freeze the current canonical project revision, affected track IDs,
     /// initial route owners, and referenced Session clip sources.
-    #[allow(clippy::too_many_arguments)]
     pub fn capture(
         session: &Session,
-        output_identity: u64,
-        audio_revision: u64,
-        control_generation: u64,
-        transport_epoch: u64,
+        envelope: SessionPerformanceEnvelope,
         tracks: &[TrackId],
         start_frame: u64,
         initial_routes: &[(TrackId, AppliedSessionRouteTarget)],
     ) -> Result<Self, SessionPerformanceError> {
+        let SessionPerformanceEnvelope {
+            output_identity,
+            audio_revision,
+            control_generation,
+            transport_epoch,
+        } = envelope;
         if output_identity == 0 || audio_revision == 0 || transport_epoch == 0 {
             return Err(SessionPerformanceError::InvalidBinding(
                 "output identity, audio revision, and transport epoch must be nonzero",

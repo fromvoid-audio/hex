@@ -1185,7 +1185,7 @@ impl EditorView {
         #[cfg(test)]
         LAST_SEEK_RETIREMENT.set(Some((identity.0, identity.1, handback.is_ok())));
         if let Err(result) = handback {
-            self.audio_pub.retired_seek_result = Some(result);
+            self.audio_pub.retired_seek_result = Some(*result);
             false
         } else {
             true
@@ -1295,7 +1295,7 @@ impl Drop for EditorView {
             // without blocking or adding another owner slot. Rust will drop
             // the field after this method, so do not claim worker-side
             // destruction in that unreachable-by-contract case.
-            self.audio_pub.retired_seek_result = Some(result);
+            self.audio_pub.retired_seek_result = Some(*result);
         }
     }
 }

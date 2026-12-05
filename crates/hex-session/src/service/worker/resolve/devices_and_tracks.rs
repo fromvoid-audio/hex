@@ -95,7 +95,7 @@ impl WorkerLoop {
                             let cancellation = RequestCancellation::new(
                                 Arc::clone(&session.shutdown),
                                 Arc::clone(document_intent),
-                                exec.outcome.request_document_intent,
+                                exec.meta.request_document_intent,
                             );
                             let captured = plugin_state_save::capture_devices_for_clipboard(
                                 session.project(),
@@ -109,7 +109,7 @@ impl WorkerLoop {
                                 events.sampler_edit_audio(),
                                 "device cut cancelled",
                             )?;
-                            exec.outcome.cut_device_clipboard = Some(Arc::new(captured));
+                            exec.outcome.canonical.cut_device_clipboard = Some(Arc::new(captured));
                             Ok(Command::from(hex_project::DeviceCommand::RemoveDevices {
                                 owner: *owner,
                                 selected: selected.clone(),
@@ -139,7 +139,7 @@ impl WorkerLoop {
                             let cancellation = RequestCancellation::new(
                                 Arc::clone(&session.shutdown),
                                 Arc::clone(document_intent),
-                                exec.outcome.request_document_intent,
+                                exec.meta.request_document_intent,
                             );
                             let clipboard = plugin_state_save::capture_devices_for_clipboard(
                                 session.project(),
@@ -183,7 +183,7 @@ impl WorkerLoop {
                             let cancellation = RequestCancellation::new(
                                 Arc::clone(&session.shutdown),
                                 Arc::clone(document_intent),
-                                exec.outcome.request_document_intent,
+                                exec.meta.request_document_intent,
                             );
                             let captured = plugin_state_save::capture_tracks_for_clipboard(
                                 session.project(),
@@ -197,7 +197,7 @@ impl WorkerLoop {
                                 events.sampler_edit_audio(),
                                 "track cut cancelled",
                             )?;
-                            exec.outcome.cut_clipboard = Some(Arc::new(captured));
+                            exec.outcome.canonical.cut_clipboard = Some(Arc::new(captured));
                             Ok(Command::from(hex_project::TrackCommand::RemoveTracks(
                                 tracks.ids().to_vec(),
                             )))
@@ -232,7 +232,7 @@ impl WorkerLoop {
                             let cancellation = RequestCancellation::new(
                                 Arc::clone(&session.shutdown),
                                 Arc::clone(document_intent),
-                                exec.outcome.request_document_intent,
+                                exec.meta.request_document_intent,
                             );
                             let clipboard = plugin_state_save::capture_tracks_for_clipboard(
                                 project,
@@ -371,7 +371,7 @@ impl WorkerLoop {
                             )
                         })
                         .map(|prepared| {
-                            exec.outcome.pending_unit_originals = prepared.originals;
+                            exec.meta.pending_unit_originals = prepared.originals;
                             prepared.command
                         })
                 },
@@ -402,7 +402,7 @@ impl WorkerLoop {
                         device_defaults::initialize(session, command, *class, defaults_root)
                     })
                     .map(|prepared| {
-                        exec.outcome.pending_unit_originals = prepared.originals;
+                        exec.meta.pending_unit_originals = prepared.originals;
                         prepared.command
                     })
                 },
@@ -451,7 +451,7 @@ impl WorkerLoop {
                         )
                     })
                     .map(|prepared| {
-                        exec.outcome.pending_unit_originals = prepared.originals;
+                        exec.meta.pending_unit_originals = prepared.originals;
                         prepared.command
                     })
                 },
@@ -480,7 +480,7 @@ impl WorkerLoop {
                         defaults_root,
                     )
                     .map(|prepared| {
-                        exec.outcome.pending_unit_originals = prepared.originals;
+                        exec.meta.pending_unit_originals = prepared.originals;
                         prepared.command
                     })
                 },

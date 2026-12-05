@@ -222,15 +222,15 @@ fn bounce(
     streamed: Option<StreamedBouncer>,
 ) -> Result<Vec<hex_engine::Frame>, String> {
     let before: Vec<AssetId> = session.project().assets().map(|a| a.id()).collect();
-    session.bounce_arrangement_adopting_with(
+    session.bounce_arrangement_with_options(BounceArrangementOptions {
         target,
         in_place,
-        hex_project::BounceAdoption::NewTracks,
-        folder,
-        &ExportControl::default(),
-        None,
+        adoption: hex_project::BounceAdoption::NewTracks,
+        directory: folder,
+        control: &ExportControl::default(),
+        previous: None,
         streamed,
-    )?;
+    })?;
     let added: Vec<AssetId> = session
         .project()
         .assets()

@@ -32,7 +32,8 @@ pub(crate) use export_worker::{
     matches_reserved_paths, run_export_worker_with_recovery,
 };
 pub(crate) use live_input::{
-    TuningInputPublication, compile, native_playback, prepare_tuning_input_publication,
+    TuningInputPublication, TuningInputState, compile, native_playback,
+    prepare_tuning_input_publication,
 };
 
 /// A same-request gesture barrier may have committed a live parameter or tuning
@@ -128,72 +129,177 @@ pub(super) struct WorkerState<'a> {
     pub(super) io: WorkerIoState<'a>,
 }
 
-/// Per-request outcome, acknowledgement, and publication scratch fields.
-pub(super) struct RequestOutcome {
-    pub(super) request_document_intent: u64,
-    pub(super) device_insert_proposal: Option<Arc<PluginEffectControl>>,
-    pub(super) device_insert_proposal_accepted: bool,
-    pub(super) replacing_catalog_instrument: bool,
-    pub(super) time_range_copy: bool,
-    pub(super) seek_submitted: bool,
-    pub(super) request_complete: bool,
-    pub(super) plugin_effect_complete: Vec<PluginEffectCompletion>,
-    pub(super) device_insert_confirmation: Option<DeviceInsertConfirmation>,
-    pub(super) device_insert_complete: Option<DeviceInsertCompletion>,
-    pub(super) plugin_parameters: Option<PluginParameterResult>,
-    pub(super) plugin_parameter_conversion: Option<PluginParameterConversionResult>,
-    pub(super) sampler_edit_complete: Option<u64>,
-    pub(super) midi_take_complete: Option<MidiTakeCompletion>,
-    pub(super) computer_keyboard_complete: Option<u64>,
-    pub(super) tuning_audition_complete:
-        Option<Arc<hex_engine::tuning_audition::TuningAuditionInput>>,
-    pub(super) live_expression_complete:
-        Option<Arc<hex_engine::live_expression::LiveExpressionInput>>,
-    pub(super) live_expression_note_only:
-        Option<Arc<hex_engine::live_expression::LiveExpressionInput>>,
-    pub(super) computer_keyboard_playback: Option<Playback>,
-    pub(super) tuning_input_publication: Option<TuningInputPublication>,
-    pub(super) audio_batch_complete: Option<Arc<AudioBatchControl>>,
-    pub(super) audio_batch_failure: Option<AudioBatchMemberFailure>,
-    pub(super) rate_transition: Option<project_rate::Transition>,
-    pub(super) open_complete: bool,
-    pub(super) save_complete: bool,
-    pub(super) save_confirmation_required: bool,
-    pub(super) project_replaced: bool,
+/// Canonical project revision, created-item selection, and cut-clipboard outputs
+/// shared by any mutating request family.
+#[derive(Default)]
+pub(super) struct CanonicalOutcome {
     pub(super) replacement_revision: Option<Arc<PreparedRevision>>,
-    pub(super) installed_verified_source: Option<Arc<CanonicalAudioSourceSnapshot>>,
     pub(super) replacement_sources:
         Option<Option<hex_engine::native_device_resources::ControlSamplerSources>>,
+    pub(super) installed_verified_source: Option<Arc<CanonicalAudioSourceSnapshot>>,
     pub(super) comparison_changed: bool,
+    pub(super) project_replaced: bool,
     pub(super) created: Option<Created>,
-    pub(super) revision_before_request: u64,
-    pub(super) duplicate_complete: bool,
-    pub(super) restore_complete: Option<u64>,
-    pub(super) stopped_playback_restore_complete: bool,
-    pub(super) restore_prepared: Option<Arc<PreparedRevision>>,
-    pub(super) status: Option<String>,
-    pub(super) error: Option<String>,
-    pub(super) resident_edit_source_unavailable: Option<hex_engine::AudioSourceContext>,
-    pub(super) export_completion: Option<ExportEvent>,
-    pub(super) export_job: Option<ExportJob>,
-    pub(super) gesture_ack: Option<GestureAck>,
-    pub(super) tuning_gesture_ack: Option<TuningGestureAck>,
-    pub(super) tuning_gesture_request: bool,
-    pub(super) tuning_library: Option<TuningLibraryResult>,
-    pub(super) gesture_protocol_ack: bool,
-    pub(super) gesture_request: bool,
-    pub(super) preview_prepared: Option<Arc<PreparedRevision>>,
-    pub(super) preview_project: Option<Arc<Project>>,
     pub(super) cut_clipboard: Option<Arc<hex_project::TrackClipboard>>,
     pub(super) cut_device_clipboard: Option<Arc<hex_project::DeviceClipboard>>,
-    pub(super) failed_plugin_adoption: bool,
     pub(super) failed_plugin_publication_confirmed: bool,
-    pub(super) private_sampler: bool,
-    pub(super) pending_unit_originals: Vec<(hex_project::AssetId, hex_media::DecodedAudio)>,
+    pub(super) resident_edit_source_unavailable: Option<hex_engine::AudioSourceContext>,
+}
+
+/// Gesture protocol acknowledgements, preview artifacts, and non-canonical
+/// playback restoration that can run during admission barriers, dispatch, or
+/// post-dispatch gesture rebase alongside any domain request.
+#[derive(Default)]
+pub(super) struct PlaybackPreviewOutcome {
+    pub(super) gesture_ack: Option<GestureAck>,
+    pub(super) gesture_request: bool,
+    pub(super) tuning_gesture_ack: Option<TuningGestureAck>,
+    pub(super) tuning_gesture_request: bool,
+    pub(super) gesture_protocol_ack: bool,
+    pub(super) preview_prepared: Option<Arc<PreparedRevision>>,
+    pub(super) preview_project: Option<Arc<Project>>,
+    pub(super) restore_prepared: Option<Arc<PreparedRevision>>,
+    pub(super) live_input_playback: Option<Playback>,
+    pub(super) tuning_input_publication: Option<TuningInputPublication>,
+}
+
+/// Asynchronous background-lane completions that may fire during admission,
+/// dispatch, or post-dispatch cleanup alongside another request family.
+#[derive(Default)]
+pub(super) struct AsyncLaneCompletions {
+    pub(super) plugin_effect_complete: Vec<PluginEffectCompletion>,
+    pub(super) sampler_edit_complete: Option<u64>,
+    pub(super) stopped_playback_restore_complete: bool,
+}
+
+/// Builtin/staged device-insert proposal, confirmation, and completion fields.
+#[derive(Default)]
+pub(super) struct DeviceInsertOutcomePayload {
+    pub(super) proposal: Option<Arc<PluginEffectControl>>,
+    pub(super) proposal_accepted: bool,
+    pub(super) confirmation: Option<DeviceInsertConfirmation>,
+    pub(super) complete: Option<DeviceInsertCompletion>,
+}
+
+/// Read-only plugin parameter query and conversion results.
+pub(super) enum PluginQueryOutcome {
+    Parameters(PluginParameterResult),
+    ParameterConversion(PluginParameterConversionResult),
+}
+
+/// Clip, MIDI take, audio batch, and clip-duplicate receipts.
+pub(super) enum ClipOutcome {
+    MidiTake(MidiTakeCompletion),
+    AudioBatch {
+        complete: Option<Arc<AudioBatchControl>>,
+        failure: Option<AudioBatchMemberFailure>,
+    },
+    DuplicateComplete,
+}
+
+/// Live-input, resident seek, and playback-restore receipts.
+pub(super) enum LiveInputOutcome {
+    SeekSubmitted,
+    ComputerKeyboard {
+        request_id: u64,
+    },
+    TuningAudition(Arc<hex_engine::tuning_audition::TuningAuditionInput>),
+    LiveExpression {
+        input: Arc<hex_engine::live_expression::LiveExpressionInput>,
+        note_only: bool,
+    },
+    RestorePlayback {
+        generation: u64,
+    },
+}
+
+/// Document lifecycle, save, export, and tuning-library receipts.
+pub(super) enum DocumentOutcome {
+    OpenComplete,
+    Save { confirmation_required: bool },
+    ExportJob(Box<ExportJob>),
+    ExportCompletion(ExportEvent),
+    TuningLibrary(TuningLibraryResult),
+}
+
+/// Request-family-specific typed outcome payload. Mutually exclusive across
+/// request families; cross-cutting canonical commits, gesture/preview state,
+/// and async lane completions live beside this payload on [`RequestOutcome`].
+#[derive(Default)]
+pub(super) enum OutcomePayload {
+    #[default]
+    None,
+    DeviceInsert(DeviceInsertOutcomePayload),
+    PluginQuery(PluginQueryOutcome),
+    Clip(ClipOutcome),
+    LiveInput(LiveInputOutcome),
+    Document(DocumentOutcome),
+}
+
+/// Per-request outcome, acknowledgement, and publication fields grouped by
+/// lifecycle owner and request family.
+#[derive(Default)]
+pub(super) struct RequestOutcome {
+    pub(super) status: Option<String>,
+    pub(super) error: Option<String>,
+    pub(super) request_complete: bool,
+    pub(super) canonical: CanonicalOutcome,
+    pub(super) playback: PlaybackPreviewOutcome,
+    pub(super) async_lanes: AsyncLaneCompletions,
+    pub(super) payload: OutcomePayload,
+}
+
+impl RequestOutcome {
+    pub(super) fn new(request_complete: bool) -> Self {
+        Self {
+            request_complete,
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn with_device_insert(
+        &mut self,
+        update: impl FnOnce(&mut DeviceInsertOutcomePayload),
+    ) {
+        let mut insert = match std::mem::take(&mut self.payload) {
+            OutcomePayload::DeviceInsert(existing) => existing,
+            _ => DeviceInsertOutcomePayload::default(),
+        };
+        update(&mut insert);
+        self.payload = OutcomePayload::DeviceInsert(insert);
+    }
+
+    pub(super) fn device_insert_proposal(&self) -> Option<&Arc<PluginEffectControl>> {
+        match &self.payload {
+            OutcomePayload::DeviceInsert(insert) => insert.proposal.as_ref(),
+            _ => None,
+        }
+    }
+
+    pub(super) fn take_device_insert_proposal(&mut self) -> Option<Arc<PluginEffectControl>> {
+        match &mut self.payload {
+            OutcomePayload::DeviceInsert(insert) => insert.proposal.take(),
+            _ => None,
+        }
+    }
+
+    pub(super) fn midi_take_mut(&mut self) -> Option<&mut MidiTakeCompletion> {
+        match &mut self.payload {
+            OutcomePayload::Clip(ClipOutcome::MidiTake(completion)) => Some(completion),
+            _ => None,
+        }
+    }
+
+    pub(super) fn audio_batch_control(&self) -> Option<&Arc<AudioBatchControl>> {
+        match &self.payload {
+            OutcomePayload::Clip(ClipOutcome::AudioBatch { complete, .. }) => complete.as_ref(),
+            _ => None,
+        }
+    }
 }
 
 pub(super) struct WorkerDispatch<'a> {
-    pub(super) track_switch_request: bool,
+    pub(super) meta: &'a mut RequestMeta,
     pub(super) worker: WorkerState<'a>,
     pub(super) outcome: RequestOutcome,
 }
@@ -270,7 +376,9 @@ struct WorkerLoopCore {
 }
 
 /// Per-request metadata carried across admission, source resolution, barrier, dispatch, and publication.
-struct RequestMeta {
+pub(super) struct RequestMeta {
+    pub(super) request_document_intent: u64,
+    pub(super) revision_before_request: u64,
     pub(super) save_correlation: Option<SaveCorrelation>,
     pub(super) defaults_directory: Option<Arc<PathBuf>>,
     pub(super) recording_barrier_completion: Option<recording_barrier::Completion>,
@@ -278,12 +386,16 @@ struct RequestMeta {
     pub(super) retiring_editor_replacement_failure: Option<&'static str>,
     pub(super) repeated_device_insert: bool,
     pub(super) loading_track_catalog: bool,
+    pub(super) replacing_catalog_instrument: bool,
+    pub(super) time_range_copy: bool,
     pub(super) track_switch_request: bool,
     pub(super) midi_note_update: bool,
     pub(super) locator_add: bool,
     pub(super) arrangement_paste: bool,
     pub(super) arrangement_duplicate: bool,
     pub(super) seek_intent: Option<ResidentArrangementSeekIntent>,
+    pub(super) rate_transition: Option<project_rate::Transition>,
+    pub(super) private_sampler: bool,
     pub(super) plugin_parameter_observation: bool,
     pub(super) bounce_complete: Option<hex_export::ExportControl>,
     pub(super) import_decode: truncated_import::ImportDecode,
@@ -293,6 +405,7 @@ struct RequestMeta {
     pub(super) failed_plugin_adoption: Option<plugin_recording::RecoveryAdoption>,
     pub(super) comparison_binding: Option<ComparisonAudioBinding>,
     pub(super) sampler_load_complete: Option<SamplerLoadCompletion>,
+    pub(super) pending_unit_originals: Vec<(hex_project::AssetId, hex_media::DecodedAudio)>,
 }
 
 /// Combined per-request metadata and mutable outcome scratch.

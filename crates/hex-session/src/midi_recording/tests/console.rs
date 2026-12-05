@@ -93,16 +93,16 @@ fn console_midi_take_maps_linear_and_looping_passes_quantizes_overwrites_and_rep
     // Expression must not change the Console overwrite policy.
     for overdub in [true, false] {
         let mut e = Editor::new(editor.project().clone(), 8).unwrap();
-        let binding = MidiTakeBinding::capture_session_clip_with_overdub(
-            e.project(),
+        let binding = MidiTakeBinding::capture_session_clip_with(SessionClipCapture {
+            project: e.project(),
             track,
             clip,
             origin,
-            anchor,
-            8000,
-            hex_project::ResolvedInputGrid::off(),
+            clock_anchor: anchor,
+            current_performance_frame: 8000,
+            input_grid: hex_project::ResolvedInputGrid::off(),
             overdub,
-        )
+        })
         .unwrap();
         let original = e.project().midi_source(clip).unwrap().notes().to_vec();
         let recorded = RecordedMidiNote {

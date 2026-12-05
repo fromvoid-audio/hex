@@ -480,21 +480,23 @@ impl WorkerLoop {
         let revision = *revision;
         let project_generation = *project_generation;
         events.next_request_with_control_poll(
-            requests,
-            document_intent,
-            recording_barrier,
-            session.native_reservation.is_some()
-                || recovery_tracker.has_pending()
-                || !pending_recovery_notifications.is_empty()
-                || !pending_export_events.is_empty(),
-            pending_plugin_effect.as_ref(),
-            device_gesture.snapshot().is_some(),
-            tuning_gesture.snapshot().is_some(),
-            pending_device_insert.as_ref(),
-            *pending_stopped_restore,
-            hex_engine::AudioSourceContext {
-                project_generation,
-                editor_revision: revision,
+            audio_sink::ControlPollContext {
+                requests,
+                document_intent,
+                recording_barrier,
+                bounded: session.native_reservation.is_some()
+                    || recovery_tracker.has_pending()
+                    || !pending_recovery_notifications.is_empty()
+                    || !pending_export_events.is_empty(),
+                plugin_effect: pending_plugin_effect.as_ref(),
+                device_gesture_active: device_gesture.snapshot().is_some(),
+                tuning_gesture_active: tuning_gesture.snapshot().is_some(),
+                device_insert: pending_device_insert.as_ref(),
+                stopped_restore: *pending_stopped_restore,
+                context: hex_engine::AudioSourceContext {
+                    project_generation,
+                    editor_revision: revision,
+                },
             },
             |mut audio, audition| {
                 if audition {
@@ -542,15 +544,16 @@ impl WorkerLoop {
                             sink,
                             verified_available,
                         );
-                        let clip_pending = clip_audition_lane.drive(
-                            clip_audition,
+                        let clip_pending = clip_audition_lane
+                            .drive(clip_audition::AuditionDriveContext {
+                            mailbox: clip_audition,
                             session,
-                            state.canonical_audio_source.as_ref(),
+                            canonical_source: state.canonical_audio_source.as_ref(),
                             context,
-                            resident_snapshot,
-                            resident_preview,
+                            current: resident_snapshot,
+                            preview: resident_preview,
                             sink,
-                            export_lane.admission_with_resident_owners(
+                            admission: export_lane.admission_with_resident_owners(
                                 compiled.as_ref().map(|(_, prepared)| {
                                     hex_engine::native_device_resources::ControlSamplerSelection {
                                         sources: current_sources.as_ref(),
@@ -560,9 +563,9 @@ impl WorkerLoop {
                                 resident_seek.as_ref(),
                                 None,
                             ),
-                            Some(worker_diagnostics.as_ref()),
+                            diagnostics: Some(worker_diagnostics.as_ref()),
                             available,
-                        );
+                        });
                         let pause_snapshot = resident_snapshot.as_ref().filter(|snapshot| {
                             available
                                 && resident_preview.is_none()

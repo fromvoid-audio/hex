@@ -33,7 +33,7 @@ pub use types::{
 pub(super) use types::{requires_plugin_profile, sole_hosted_return};
 #[cfg(test)]
 use worker_events::poll_interval;
-pub(super) use worker_events::{ControlPoll, PendingOutcome, WorkerEvents};
+pub(super) use worker_events::{ControlPoll, ControlPollContext, PendingOutcome, WorkerEvents};
 
 /// A single worker-owned desktop adapter. Initialization and every method run
 /// on the existing Session worker, including while the UI event queue is full.

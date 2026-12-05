@@ -212,11 +212,13 @@ impl BackgroundAudioRead {
                 };
                 let mut source = VerifiedAudioFile::inspect_with_waveform_and_peaks(
                     path,
-                    job.project.sample_rate(),
-                    None,
-                    limits,
-                    waveform,
-                    dense,
+                    crate::audio_sources::VerifiedAudioInspectOptions {
+                        project_rate: job.project.sample_rate(),
+                        conversion: None,
+                        limits,
+                        prepare_waveform: waveform,
+                        dense,
+                    },
                     cancel,
                     |done, total| {
                         job.control.report_work(
