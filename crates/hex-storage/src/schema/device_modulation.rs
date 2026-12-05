@@ -430,6 +430,10 @@ pub(crate) fn contains_note_counter(project: &Project) -> bool {
     contains_source(project, hex_lattice_contract::modulator::NOTE_COUNTER)
 }
 
+pub(crate) fn contains_note_snapshots(project: &Project) -> bool {
+    contains_source(project, hex_lattice_contract::modulator::NOTE_SNAPSHOTS)
+}
+
 pub(crate) fn contains_mix(project: &Project) -> bool {
     contains_source(project, hex_lattice_contract::modulator::MIX)
 }
@@ -646,6 +650,11 @@ pub(crate) fn decode(bytes: &[u8], version: u32) -> Result<Project, StorageError
     if !contains(&project) {
         return Err(StorageError::Invalid(
             "modulation inventory must be nonempty",
+        ));
+    }
+    if contains_note_snapshots(&project) {
+        return Err(StorageError::Invalid(
+            "note snapshots modulators require schema 138 or newer",
         ));
     }
     if version == crate::OPERATOR_MODULATION_SCHEMA_VERSION {

@@ -56,6 +56,7 @@ pub(in crate::editor) fn apply(
             if matches!(
                 kind,
                 SourceKind::NoteCounter
+                    | SourceKind::NoteSnapshots
                     | SourceKind::Ramp
                     | SourceKind::AhdRelease
                     | SourceKind::Adsr
@@ -106,6 +107,36 @@ pub(in crate::editor) fn apply(
                         .clamp(1, 128);
                 }
                 CounterEdit::TogglePolarity => settings.bipolar = !settings.bipolar,
+            }
+            source.state = settings.encode().map_err(unsupported)?;
+        }
+        Edit::NoteSnapshots(id, edit) => {
+            const GLIDE_STEPS_MICROS: [u32; 10] = [
+                0, 5_000, 10_000, 25_000, 50_000, 100_000, 250_000, 500_000, 1_000_000, 2_000_000,
+            ];
+            let source = find_source(&mut sources, id)?;
+            let mut settings =
+                note_snapshots::Settings::decode(&source.state).map_err(unsupported)?;
+            match edit {
+                NoteSnapshotsEdit::Glide { longer } => {
+                    settings.glide_micros = if longer {
+                        GLIDE_STEPS_MICROS
+                            .iter()
+                            .copied()
+                            .find(|&step| step > settings.glide_micros)
+                            .unwrap_or(note_snapshots::MAX_GLIDE_MICROS)
+                    } else {
+                        GLIDE_STEPS_MICROS
+                            .iter()
+                            .copied()
+                            .rev()
+                            .find(|&step| step < settings.glide_micros)
+                            .unwrap_or(0)
+                    };
+                }
+                NoteSnapshotsEdit::RemoveNote(pitch) => {
+                    settings.remove_note(pitch);
+                }
             }
             source.state = settings.encode().map_err(unsupported)?;
         }
@@ -451,8 +482,12 @@ pub(in crate::editor) fn apply(
         }
         Edit::Range(id) => {
             let route = find_route(&mut routes, id)?;
-            if is_button_source(&sources, route.source) {
-                return Err(Invalid("button assignments use the original on/off values"));
+            if is_button_source(&sources, route.source)
+                || sources
+                    .iter()
+                    .any(|s| s.id == route.source && s.state.type_id() == note_snapshots::TYPE_ID)
+            {
+                return Err(Invalid("this modulator uses identity range transfer"));
             }
             route.range = if route.range == ModulationRange::default() {
                 unipolar_range()?

@@ -68,6 +68,16 @@ impl ComputerKeyboard {
         self.physical.iter().copied().flatten()
     }
 
+    /// Most recently pressed physically held note pitch (last-note-wins).
+    pub(in crate::editor) fn latest_held_pitch(&self) -> Option<u8> {
+        self.physical
+            .iter()
+            .zip(self.tokens)
+            .filter_map(|(note, token)| note.map(|held| (token, held.pitch)))
+            .max_by_key(|&(token, _)| token)
+            .map(|(_, pitch)| pitch)
+    }
+
     pub(in crate::editor) fn physical_through(&self) -> u64 {
         self.next_token
     }

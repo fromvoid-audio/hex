@@ -281,7 +281,7 @@ fn modulation_panel_omits_note_sources_from_an_effect_without_events(cx: &mut Te
             .all(|item| {
                 !matches!(
                     item.label,
-                    "note counter" | "ramp" | "ahd on release" | "adsr"
+                    "note counter" | "note snapshots" | "ramp" | "ahd on release" | "adsr"
                 )
             })
     }));

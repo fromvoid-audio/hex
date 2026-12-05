@@ -358,6 +358,13 @@ pub(crate) const SCHEMA_FEATURES: &[SchemaFeature] = &[
         present: crate::schema::device_modulation::contains_note_pressure,
     },
     SchemaFeature {
+        capability: "note_snapshots_modulator",
+        schema_version: crate::NOTE_SNAPSHOTS_MODULATOR_SCHEMA_VERSION,
+        post_112_wrapper: false,
+        legacy_refusal: "older schema cannot save note-snapshots modulation",
+        present: crate::schema::device_modulation::contains_note_snapshots,
+    },
+    SchemaFeature {
         capability: "operator_modulation",
         schema_version: crate::OPERATOR_MODULATION_SCHEMA_VERSION,
         post_112_wrapper: false,
@@ -565,6 +572,7 @@ pub(crate) const SUPPORTED_CAPABILITIES: &[&str] = &[
     "native_source_effect_touch",
     "note_counter_modulator",
     "note_pressure_modulator",
+    "note_snapshots_modulator",
     "operator_modulation",
     "outer_clip_fades",
     "ramp_modulator",

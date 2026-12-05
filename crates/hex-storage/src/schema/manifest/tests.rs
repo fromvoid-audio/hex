@@ -1808,6 +1808,84 @@ fn schema_136_round_trips_fade_endpoint_floors_migrates_legacy_and_refuses_downg
 }
 
 #[test]
+fn schema_138_round_trips_note_snapshots_modulator_and_refuses_downgrade() {
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+    let Created::Track(track) = editor
+        .execute(Command::AddMidiTrack {
+            name: "keys".into(),
+        })
+        .unwrap()
+    else {
+        panic!("midi track");
+    };
+    let state = hex_lattice_contract::NativeDeviceState::new(
+        hex_lattice_contract::DeviceTypeId::from_static("hex.instrument.fm4"),
+        1,
+        vec![],
+    )
+    .unwrap();
+    let Created::Device(instrument) = editor
+        .execute(Command::InsertInstrument { track, state })
+        .unwrap()
+    else {
+        panic!("instrument");
+    };
+    let source_id = hex_project::ModulationSourceId::new(editor.project().next_identity()).unwrap();
+    let mut payload = Vec::new();
+    payload.extend_from_slice(&25_000u32.to_le_bytes()); // glide_micros = 25 ms
+    payload.push(1u8); // 1 note snapshot
+    payload.push(60u8); // C3
+    payload.extend_from_slice(&16_384i16.to_le_bytes()); // channel 1 offset
+    for _ in 1..8 {
+        payload.extend_from_slice(&0i16.to_le_bytes());
+    }
+    let mod_state = hex_lattice_contract::NativeDeviceState::new(
+        hex_lattice_contract::modulator::NOTE_SNAPSHOTS,
+        1,
+        payload,
+    )
+    .unwrap();
+    let modulation = hex_project::DeviceModulation::new(
+        vec![hex_project::Modulator {
+            id: source_id,
+            color: hex_project::ElementColor::TRACK_CHOICES[0],
+            enabled: true,
+            state: mod_state,
+        }],
+        Vec::new(),
+    )
+    .unwrap();
+    editor
+        .execute(Command::ReplaceDeviceModulation {
+            device: instrument,
+            modulation,
+        })
+        .unwrap();
+
+    let project = editor.project().clone();
+    assert_eq!(
+        crate::schema_version_for(&project),
+        crate::NOTE_SNAPSHOTS_MODULATOR_SCHEMA_VERSION
+    );
+    let encoded = crate::encode(&project).unwrap();
+    let json: Value = serde_json::from_slice(&encoded).unwrap();
+    assert_eq!(
+        json["version"],
+        crate::NOTE_SNAPSHOTS_MODULATOR_SCHEMA_VERSION
+    );
+    let caps = json["capabilities"].as_array().unwrap();
+    assert!(caps.iter().any(|cap| cap == "note_snapshots_modulator"));
+
+    let decoded = crate::decode(&encoded).unwrap();
+    assert_eq!(decoded, project);
+
+    // Schema 137 must refuse schema-138 note_snapshots_modulator cleanly.
+    let mut downgraded = json.clone();
+    downgraded["version"] = serde_json::json!(crate::TRACK_MARK_TYPES_SCHEMA_VERSION);
+    assert!(crate::decode(&serde_json::to_vec(&downgraded).unwrap()).is_err());
+}
+
+#[test]
 #[ignore = "memory footprint probe for unified schema 126"]
 fn bench_memory_unified_schema126() {
     let project = build_rich_multi_feature_project();

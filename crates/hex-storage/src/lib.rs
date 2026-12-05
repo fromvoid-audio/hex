@@ -93,7 +93,12 @@ pub const RETAINED_RECEIVER_SCHEMA_VERSION: u32 = 68;
 /// Schema69 stores the Compressor's authored stereo sidechain source.
 pub const SIDECHAIN_SCHEMA_VERSION: u32 = 69;
 /// Newest schema this build opens; anything above it is refused as newer.
-pub const NEWEST_SCHEMA_VERSION: u32 = TRACK_MARK_TYPES_SCHEMA_VERSION;
+pub const NEWEST_SCHEMA_VERSION: u32 = NOTE_SNAPSHOTS_MODULATOR_SCHEMA_VERSION;
+/// Schema138 persists note-triggered parameter snapshot modulators
+/// (`note_snapshots_modulator` capability) on top of the unified capability
+/// manifest layout. Older schema137 readers refuse schema138 cleanly, and
+/// projects without note-snapshot modulators keep their oldest compatible schema.
+pub const NOTE_SNAPSHOTS_MODULATOR_SCHEMA_VERSION: u32 = 138;
 /// Schema137 persists project-defined visual mark types (`track_mark_types`
 /// capability) and binds each track focal range to a `MarkTypeId` on top of
 /// the unified capability manifest layout. Older schema136 readers refuse
@@ -982,6 +987,7 @@ fn decode_impl_within(
             | TRACK_FOCAL_RANGES_SCHEMA_VERSION
             | FADE_ENDPOINT_FLOORS_SCHEMA_VERSION
             | TRACK_MARK_TYPES_SCHEMA_VERSION
+            | NOTE_SNAPSHOTS_MODULATOR_SCHEMA_VERSION
     ) && !inside_envelope
     {
         return schema::manifest::decode(bytes);

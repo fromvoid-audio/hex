@@ -14,8 +14,8 @@ use hex_engine::{
     buttons_modulator as buttons, follower_modulator as follower, lfo_modulator as lfo,
     macro_four_modulator as macro_four, macro_modulator as manual, math_modulator as math,
     mix_modulator as mix, note_counter_modulator as note_counter,
-    note_pressure_modulator as pressure, ramp_modulator as ramp, random_modulator as random,
-    steps_modulator as steps,
+    note_pressure_modulator as pressure, note_snapshots_modulator as note_snapshots,
+    ramp_modulator as ramp, random_modulator as random, steps_modulator as steps,
 };
 use hex_lattice_contract::{ParameterId, ParameterModulation};
 use hex_project::{
@@ -40,6 +40,7 @@ enum SourceKind {
     Buttons,
     Mix,
     NoteCounter,
+    NoteSnapshots,
     Ramp,
     AhdRelease,
     Adsr,
@@ -47,7 +48,7 @@ enum SourceKind {
 }
 
 impl SourceKind {
-    const ALL: [Self; 16] = [
+    const ALL: [Self; 17] = [
         Self::Lfo,
         Self::Follower,
         Self::Macro,
@@ -60,6 +61,7 @@ impl SourceKind {
         Self::Buttons,
         Self::Mix,
         Self::NoteCounter,
+        Self::NoteSnapshots,
         Self::Ramp,
         Self::AhdRelease,
         Self::Adsr,
@@ -80,6 +82,7 @@ impl SourceKind {
             Self::Buttons => "buttons",
             Self::Mix => "mix",
             Self::NoteCounter => "note counter",
+            Self::NoteSnapshots => "note snapshots",
             Self::Ramp => "ramp",
             Self::AhdRelease => "ahd on release",
             Self::Adsr => "adsr",
@@ -92,6 +95,7 @@ impl SourceKind {
             Self::NotePressure => 0,
             Self::MacroFour => macro_four::VALUE_PARAMETERS.len(),
             Self::Buttons => buttons::OUTPUT_COUNT,
+            Self::NoteSnapshots => note_snapshots::OUTPUT_COUNT,
             _ => 1,
         }
     }
@@ -110,6 +114,7 @@ impl SourceKind {
             Self::Buttons => buttons::Settings::default().encode(),
             Self::Mix => mix::Settings::default().encode(),
             Self::NoteCounter => note_counter::Settings::default().encode(),
+            Self::NoteSnapshots => note_snapshots::Settings::default().encode(),
             Self::Ramp => ramp::Settings::default().encode(),
             Self::AhdRelease => ahd_release::Settings::default().encode(),
             Self::Adsr => adsr::Settings::default().encode(),
@@ -150,6 +155,7 @@ impl MappingOutput {
                     macro_four::output_for_parameter(parameter) == Some(self.output)
                 }),
                 buttons::TYPE_ID => buttons::index_for_output(self.output).is_some(),
+                note_snapshots::TYPE_ID => note_snapshots::index_for_output(self.output).is_some(),
                 _ => self.output == ModulationOutputId::MAIN,
             }
     }
@@ -248,6 +254,12 @@ enum CounterEdit {
 }
 
 #[derive(Clone, Copy)]
+enum NoteSnapshotsEdit {
+    Glide { longer: bool },
+    RemoveNote(u8),
+}
+
+#[derive(Clone, Copy)]
 enum RampEdit {
     Duration { longer: bool },
     Curve(ramp::Curve),
@@ -319,6 +331,7 @@ enum Edit {
     ToggleButton(ModulationSourceId),
     ToggleButtons(MappingOutput),
     NoteCounter(ModulationSourceId, CounterEdit),
+    NoteSnapshots(ModulationSourceId, NoteSnapshotsEdit),
     Ramp(ModulationSourceId, RampEdit),
     AhdRelease(ModulationSourceId, AhdEdit),
     Adsr(ModulationSourceId, AdsrEdit),
@@ -425,6 +438,7 @@ fn open_add_menu(
             SourceKind::Follower | SourceKind::AudioRate => allow_audio_input,
             SourceKind::NotePressure => allow_note_pressure,
             SourceKind::NoteCounter
+            | SourceKind::NoteSnapshots
             | SourceKind::Ramp
             | SourceKind::AhdRelease
             | SourceKind::Adsr => allow_note_events,
@@ -472,6 +486,7 @@ impl HostGainStages {
 }
 
 mod apply;
+pub(super) mod note_snapshot_capture;
 mod overlays;
 mod panel;
 mod source_card;

@@ -1243,3 +1243,205 @@ fn modulation_panel_edits_shared_source_effect_on_receiver_and_contributor(
         .expect("same source effect on receiver");
     editor.read_with(cx, |view, _| assert_eq!(sources(view), 2));
 }
+
+#[gpui::test]
+fn note_snapshots_live_keyboard_mapping_captures_relative_offsets_preserves_base_and_roundtrips(
+    cx: &mut TestAppContext,
+) {
+    use hex_devices::fm4::device::{FM4_DEFINITION, parameter as fm4};
+    use hex_engine::note_snapshots_modulator as note_snapshots;
+    use hex_lattice_contract::{NativeDeviceMetadata, ParameterValue};
+    use hex_project::{DeviceAutomationTarget, ModulationDestination, TrackDeviceSlot};
+
+    let service = Service::new(48_000, 16, 8_000_000).unwrap();
+    receive_service_event(&service);
+    let base_state = FM4_DEFINITION
+        .patch_parameter(
+            &FM4_DEFINITION.default_state().unwrap(),
+            fm4::carrier(1),
+            ParameterValue::Float(0.5),
+        )
+        .unwrap();
+    service
+        .submit(Request::Edit(Command::InsertTrackWithDevice {
+            name: "fm4".into(),
+            before_track: None,
+            slot: TrackDeviceSlot::Instrument,
+            state: base_state.clone(),
+        }))
+        .unwrap();
+    let event = receive_service_event(&service);
+    let Some(Created::Track(track)) = event.created else {
+        panic!("fm4 track: {:?}", event.error);
+    };
+    let device = event
+        .state
+        .project
+        .track(track)
+        .unwrap()
+        .instrument()
+        .unwrap()
+        .id();
+
+    let (handle, editor) = actor_editor_window(cx, service, event.state, track);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(1500.0), px(700.0)));
+    visual.run_until_parked();
+
+    let bank = |view: &EditorView| {
+        view.state
+            .as_ref()
+            .unwrap()
+            .project
+            .device(device)
+            .unwrap()
+            .modulation()
+            .clone()
+    };
+
+    // Open modulator strip and add `note snapshots` from the instrument menu.
+    click_modulator_control(&mut visual, "device-modulator-toggle".into(), false);
+    click_modulator_control(
+        &mut visual,
+        format!("add-modulator-{}", device.value()),
+        true,
+    );
+    let menu_index = editor.read_with(cx, |view, _| {
+        view.context_menu
+            .as_ref()
+            .unwrap()
+            .items
+            .iter()
+            .position(|item| item.label == "note snapshots")
+            .expect("note snapshots in instrument modulator menu")
+    });
+    for _ in 0..menu_index {
+        visual.simulate_keystrokes("down");
+    }
+    visual.simulate_keystrokes("enter");
+    visual.run_until_parked();
+    pump_until(&editor, cx, |view| bank(view).sources().len() == 1);
+    visual.run_until_parked();
+
+    let source_id = editor.read_with(cx, |view, _| bank(view).sources()[0].id);
+
+    // Enter Note Mapping Mode via the UI button.
+    click_modulator_control(
+        &mut visual,
+        format!("note snapshots-{}-map-notes", source_id.value()),
+        true,
+    );
+    assert_eq!(
+        editor.read_with(cx, |view, _| view.device_panel.note_snapshot_mapping),
+        Some((device, source_id))
+    );
+
+    // Hold C3 ('a' with default base_pitch = 60) on ComputerKeyboard and commit
+    // a parameter move to 1.0 (on carrier 0.0..=2.0) -> captures +0.25 normalized
+    // offset without modifying base 0.50.
+    editor.update(cx, |view, cx| {
+        view.computer_keyboard.enabled = true;
+        assert!(view.computer_keyboard.key_down("a", false));
+        let lease = super::super::gesture_adapter::NumericGestureLease::default();
+        super::super::gesture_adapter::dispatch_bound_numeric_gesture(
+            view,
+            hex_session::device_gesture::GestureTarget::DeviceParameter {
+                device,
+                parameter: fm4::carrier(1),
+            },
+            &lease,
+            hex_widgets::NumericEventPhase::Commit,
+            ParameterValue::Float(1.0),
+        )
+        .unwrap();
+        cx.notify();
+    });
+    pump_until(&editor, cx, |view| bank(view).routes().len() == 1);
+    visual.run_until_parked();
+
+    editor.read_with(cx, |view, _| {
+        let dev = view.state.as_ref().unwrap().project.device(device).unwrap();
+        // Base preset parameter MUST remain untouched!
+        assert_eq!(dev.state(), &base_state);
+        let bank = dev.modulation();
+        assert_eq!(bank.routes().len(), 1);
+        assert_eq!(bank.routes()[0].source, source_id);
+        assert_eq!(bank.routes()[0].amount.get(), 1.0);
+        assert_eq!(
+            bank.routes()[0].destination,
+            ModulationDestination::Device {
+                device_type: dev.state().type_id(),
+                target: DeviceAutomationTarget::Parameter(fm4::carrier(1)),
+                vst3_class: None,
+            }
+        );
+        let settings = note_snapshots::Settings::decode(&bank.sources()[0].state).unwrap();
+        assert_eq!(settings.snapshots.len(), 1);
+        assert!((settings.offset_for(60, 0).unwrap() - 0.25).abs() < 1e-3);
+    });
+
+    // Release C3 (if still held), hold E3 ('d' = MIDI 64), and capture -0.25 normalized offset (target 0.0).
+    editor.update(cx, |view, cx| {
+        let _ = view.computer_keyboard.key_up("a");
+        assert!(view.computer_keyboard.key_down("d", false));
+        let lease = super::super::gesture_adapter::NumericGestureLease::default();
+        super::super::gesture_adapter::dispatch_bound_numeric_gesture(
+            view,
+            hex_session::device_gesture::GestureTarget::DeviceParameter {
+                device,
+                parameter: fm4::carrier(1),
+            },
+            &lease,
+            hex_widgets::NumericEventPhase::Commit,
+            ParameterValue::Float(0.0),
+        )
+        .unwrap();
+        cx.notify();
+    });
+    pump_until(&editor, cx, |view| {
+        note_snapshots::Settings::decode(&bank(view).sources()[0].state)
+            .is_ok_and(|s| s.snapshots.len() == 2)
+    });
+    visual.run_until_parked();
+
+    // Increase glide time via UI control (0 -> 5 ms).
+    click_modulator_control(
+        &mut visual,
+        format!("note snapshots-{}-glide-more", source_id.value()),
+        true,
+    );
+    pump_until(&editor, cx, |view| {
+        note_snapshots::Settings::decode(&bank(view).sources()[0].state)
+            .is_ok_and(|s| s.glide_micros == 5_000)
+    });
+    visual.run_until_parked();
+
+    // Verify schema 138 save/reopen preserves both snapshots, glide, route, and untouched base.
+    let before_remove = editor.read_with(cx, |view, _| {
+        let project = &view.state.as_ref().unwrap().project;
+        assert_eq!(project.device(device).unwrap().state(), &base_state);
+        let settings = note_snapshots::Settings::decode(&bank(view).sources()[0].state).unwrap();
+        assert!((settings.offset_for(60, 0).unwrap() - 0.25).abs() < 1e-3);
+        assert!((settings.offset_for(64, 0).unwrap() + 0.25).abs() < 1e-3);
+        assert_eq!(settings.glide_micros, 5_000);
+        let reopened = hex_storage::decode(&hex_storage::encode(project).unwrap()).unwrap();
+        assert_eq!(reopened.device(device).unwrap().modulation(), &bank(view));
+        bank(view)
+    });
+
+    // Remove note 60 (C3) via UI chip, then Undo and Redo.
+    click_modulator_control(
+        &mut visual,
+        format!("note snapshots-{}-note-60-remove", source_id.value()),
+        true,
+    );
+    pump_until(&editor, cx, |view| {
+        note_snapshots::Settings::decode(&bank(view).sources()[0].state)
+            .is_ok_and(|s| s.snapshots.len() == 1 && s.snapshots[0].pitch == 64)
+    });
+    let after_remove = editor.read_with(cx, |view, _| bank(view));
+    editor.update(cx, |view, _| assert!(view.enqueue(Request::Undo)));
+    pump_until(&editor, cx, |view| bank(view) == before_remove);
+    editor.update(cx, |view, _| assert!(view.enqueue(Request::Redo)));
+    pump_until(&editor, cx, |view| bank(view) == after_remove);
+}

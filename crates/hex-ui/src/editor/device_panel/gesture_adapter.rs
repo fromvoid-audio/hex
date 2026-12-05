@@ -186,6 +186,19 @@ pub(in crate::editor) fn dispatch_bound_numeric_gesture(
     phase: NumericEventPhase,
     value: ParameterValue,
 ) -> Result<(), &'static str> {
+    if let GestureTarget::DeviceParameter { device, parameter } = target
+        && super::modulators::note_snapshot_capture::is_active_for(view, device)
+    {
+        if phase == NumericEventPhase::Commit {
+            super::modulators::note_snapshot_capture::capture_native_parameter(
+                view, device, parameter, value,
+            )?;
+        }
+        if matches!(phase, NumericEventPhase::Commit | NumericEventPhase::Cancel) {
+            lease.set(None);
+        }
+        return Ok(());
+    }
     if phase == NumericEventPhase::Begin {
         if let Some(key) = view.begin_native_automation_touch(target, value)? {
             lease.set(Some(NumericGestureKey::NativeAutomation(key)));
@@ -245,6 +258,18 @@ pub(super) fn commit_bound_numeric_edit(
     lease: &NumericGestureLease,
     finalized: &NumericControlFinalValue,
 ) -> Result<(), &'static str> {
+    if let GestureTarget::DeviceParameter { device, parameter } = target
+        && super::modulators::note_snapshot_capture::is_active_for(view, device)
+    {
+        super::modulators::note_snapshot_capture::capture_native_parameter(
+            view,
+            device,
+            parameter,
+            ParameterValue::Float(finalized.value as f32),
+        )?;
+        lease.set(None);
+        return Ok(());
+    }
     if owns_native_automation(view, target, lease) {
         view.update_native_automation_touch(
             NumericEventPhase::Commit,

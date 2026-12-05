@@ -21,7 +21,10 @@ pub(super) fn append_source_route_rows(
         let Some(label) = route_destination_label(ctx, view, view_data, route) else {
             continue;
         };
-        let label = if matches!(kind, SourceKind::MacroFour | SourceKind::Buttons) {
+        let label = if matches!(
+            kind,
+            SourceKind::MacroFour | SourceKind::Buttons | SourceKind::NoteSnapshots
+        ) {
             format!("{} → {label}", route.output.value())
         } else {
             label
@@ -53,9 +56,11 @@ pub(super) fn append_source_route_rows(
                     Edit::Adjust(route.id, 0.05),
                 ))
                 .children(
-                    (!manual_button::uses_identity_range(source.state.type_id())).then(|| {
-                        ctx.button(cx, key("range"), theme::text(range), Edit::Range(route.id))
-                    }),
+                    (!manual_button::uses_identity_range(source.state.type_id())
+                        && source.state.type_id() != note_snapshots::TYPE_ID)
+                        .then(|| {
+                            ctx.button(cx, key("range"), theme::text(range), Edit::Range(route.id))
+                        }),
                 )
                 .child(ctx.button(
                     cx,

@@ -89,6 +89,17 @@ pub(super) fn slot_preview_and_value(
             kind.label().to_owned(),
             0.5,
         ),
+        SourceKind::NoteSnapshots => {
+            let count =
+                note_snapshots::Settings::decode(&source.state).map_or(0, |s| s.snapshots.len());
+            (
+                hex_widgets::HostSlotPreview::Level(
+                    (count as f32 / note_snapshots::MAX_NOTES as f32).clamp(0.0, 1.0),
+                ),
+                format!("{count} notes"),
+                0.0,
+            )
+        }
     }
 }
 
@@ -106,6 +117,7 @@ pub(super) fn slot_source_kind(source: &hex_project::Modulator) -> Option<Source
         buttons::TYPE_ID => Some(SourceKind::Buttons),
         mix::TYPE_ID => Some(SourceKind::Mix),
         note_counter::TYPE_ID => Some(SourceKind::NoteCounter),
+        note_snapshots::TYPE_ID => Some(SourceKind::NoteSnapshots),
         ramp::TYPE_ID => Some(SourceKind::Ramp),
         ahd_release::TYPE_ID => Some(SourceKind::AhdRelease),
         adsr::TYPE_ID => Some(SourceKind::Adsr),
