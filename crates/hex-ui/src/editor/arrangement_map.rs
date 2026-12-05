@@ -46,8 +46,8 @@ pub(super) fn view(
 ) -> Div {
     let data = view.state.as_ref().map(|state| {
         let focus = view.arrangement_focus_ranges();
-        let revealed = view.arrangement_revealed_track();
-        let cache = if focus.is_empty() && revealed.is_none() {
+        let revealed = view.arrangement_extra_visible_tracks();
+        let cache = if focus.is_empty() && revealed.is_empty() {
             &view.timeline_caches.arrangement_map_cache
         } else {
             &view.timeline_caches.focused_arrangement_map_cache
@@ -58,7 +58,7 @@ pub(super) fn view(
             state.revision,
             &state.project,
             &focus,
-            revealed,
+            &revealed,
         ))
     });
     paint_layer(data, viewport, None, coverage)

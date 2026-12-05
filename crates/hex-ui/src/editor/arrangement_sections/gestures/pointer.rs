@@ -493,9 +493,6 @@ impl EditorView {
         self.timeline_nav.sections.selection = id.into_iter().collect();
         self.timeline_nav.sections.anchor = id;
         self.selected_track = None;
-        self.timeline_nav
-            .arrangement_focus
-            .observe_active_track(None);
         self.selected_clip = None;
         self.audio_detail.detail_context = None;
         self.session_grid.focused_return = None;
@@ -519,9 +516,6 @@ impl EditorView {
             revision,
         });
         self.selected_track = None;
-        self.timeline_nav
-            .arrangement_focus
-            .observe_active_track(None);
         self.selected_clip = None;
         self.audio_detail.detail_context = None;
         self.session_grid.focused_return = None;

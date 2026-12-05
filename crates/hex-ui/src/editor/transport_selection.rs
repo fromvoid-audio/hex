@@ -47,9 +47,6 @@ impl EditorView {
         self.midi_editor.hit_cycle = None;
         self.focus_track_details(window);
         self.selected_track = Some(track);
-        self.timeline_nav
-            .arrangement_focus
-            .observe_active_track(Some(track));
         if let Some(state) = self.state.as_ref() {
             self.tracks.gain_lane.change_owner(track, &state.project);
         }
@@ -581,9 +578,6 @@ impl EditorView {
         self.retire_clip_detail_state_for(clip);
         self.audio_detail.detail_context = None;
         self.selected_track = Some(track);
-        self.timeline_nav
-            .arrangement_focus
-            .observe_active_track(Some(track));
         self.selected_clip = Some(clip);
         self.interaction.clip_selection.only(track, clip);
     }

@@ -305,9 +305,6 @@ impl EditorView {
             self.interaction.time_selection_project_scope = false;
             self.selected_clip = None;
             self.selected_track = None;
-            self.timeline_nav
-                .arrangement_focus
-                .observe_active_track(None);
             self.session_grid.focused_return = None;
             self.device_panel.main_selected = None;
             self.audio_detail.detail_context = None;
@@ -359,9 +356,6 @@ impl EditorView {
         });
         self.selected_clip = None;
         self.selected_track = None;
-        self.timeline_nav
-            .arrangement_focus
-            .observe_active_track(None);
         self.session_grid.focused_return = None;
         self.device_panel.main_selected = None;
         self.audio_detail.detail_context = None;

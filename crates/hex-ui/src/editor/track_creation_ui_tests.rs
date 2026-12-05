@@ -85,7 +85,7 @@ fn focus(editor: &Entity<EditorView>, visual: &mut VisualTestContext, selected: 
 }
 
 #[gpui::test]
-fn section_focus_keeps_new_active_track_through_authoring_then_filters_on_selection(
+fn section_focus_keeps_new_tracks_sticky_across_selection_until_filled_or_swept(
     cx: &mut TestAppContext,
 ) {
     let (mut visual, editor, _environment, _) = fixture(cx);
@@ -146,7 +146,9 @@ fn section_focus_keeps_new_active_track_through_authoring_then_filters_on_select
         });
     });
     visual.run_until_parked();
-    // Empty, out-of-section and in-section content use the same creation path.
+    // Create three tracks in sequence: empty, out-of-section clip, and in-section clip.
+    // All three remain sticky across selection changes until Smart Q sweeps the unmatched two.
+    let mut created_tracks = Vec::new();
     for content_start in [None, Some(4), Some(0)] {
         focus(&editor, &mut visual, Some(original));
         visual.simulate_keystrokes("t");
@@ -157,10 +159,11 @@ fn section_focus_keeps_new_active_track_through_authoring_then_filters_on_select
             assert_ne!(created, original);
             assert!(
                 v.arrangement_track_visible(created),
-                "new active track is hidden"
+                "new track must stay visible under section focus"
             );
             created
         });
+        created_tracks.push(created);
         let header: &'static str =
             Box::leak(format!("arrangement-track-header-{}", created.value()).into_boxed_str());
         assert!(visual.debug_bounds(header).is_some());
@@ -173,7 +176,6 @@ fn section_focus_keeps_new_active_track_through_authoring_then_filters_on_select
             ))));
         });
         pump(&editor, &mut visual);
-        // Keyboard focus in a track's authoring editor is not a change of active track.
         visual.update(|window, cx| {
             editor.update(cx, |v, cx| {
                 v.midi_editor.focus.focus(window);
@@ -182,21 +184,6 @@ fn section_focus_keeps_new_active_track_through_authoring_then_filters_on_select
         });
         visual.run_until_parked();
         assert!(visual.debug_bounds(header).is_some());
-        if content_start.is_none() {
-            visual.update(|window, cx| {
-                editor.update(cx, |v, cx| {
-                    v.select_track(original, window);
-                    v.select_track(created, window);
-                    cx.notify();
-                });
-            });
-            visual.run_until_parked();
-            assert!(
-                visual.debug_bounds(header).is_none(),
-                "reselection before repaint cannot revive the exception"
-            );
-            continue;
-        }
         if let Some(start) = content_start {
             editor.update(&mut visual, |v, _| {
                 assert!(v.enqueue(Request::Edit(Command::from(
@@ -213,6 +200,7 @@ fn section_focus_keeps_new_active_track_through_authoring_then_filters_on_select
                 assert!(v.arrangement_clip_visible(v.selected_clip.unwrap()));
             });
         }
+        // Moving selection away keeps earlier empty/out-of-section tracks visible.
         visual.update(|window, cx| {
             editor.update(cx, |v, cx| {
                 v.select_track(original, window);
@@ -220,11 +208,35 @@ fn section_focus_keeps_new_active_track_through_authoring_then_filters_on_select
             });
         });
         visual.run_until_parked();
-        assert_eq!(
-            visual.debug_bounds(header).is_some(),
-            content_start == Some(0)
-        );
+        for &track in &created_tracks {
+            let selector: &'static str =
+                Box::leak(format!("arrangement-track-header-{}", track.value()).into_boxed_str());
+            assert!(
+                visual.debug_bounds(selector).is_some(),
+                "created tracks must stay sticky across track selection changes"
+            );
+        }
     }
+
+    // Track 2 (clip inside focused section) self-cleaned; tracks 0 & 1 remain sweepable.
+    editor.read_with(&visual, |v, _| {
+        assert_eq!(v.arrangement_focus_sweepable_count(), 2);
+        assert!(!v.arrangement_retained_tracks().contains(&created_tracks[2]));
+    });
+    assert!(visual.debug_bounds("section-focus-dirty-dot").is_some());
+
+    // Smart Q sweeps the two unmatched tracks while keeping the in-section track and focus active.
+    focus(&editor, &mut visual, Some(original));
+    visual.simulate_keystrokes("q");
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("section-focus-dirty-dot").is_none());
+    editor.read_with(&visual, |v, _| {
+        assert!(v.timeline_nav.arrangement_focus.projection.enabled);
+        assert!(!v.arrangement_track_visible(created_tracks[0]));
+        assert!(!v.arrangement_track_visible(created_tracks[1]));
+        assert!(v.arrangement_track_visible(created_tracks[2]));
+        assert_eq!(v.arrangement_focus_sweepable_count(), 0);
+    });
 }
 
 #[gpui::test]

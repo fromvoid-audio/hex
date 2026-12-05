@@ -133,9 +133,6 @@ impl super::EditorView {
                 .select(&state.project, track, false, false)
         {
             self.selected_track = Some(track);
-            self.timeline_nav
-                .arrangement_focus
-                .observe_active_track(Some(track));
             self.update_track_selection_status();
         }
     }
@@ -170,9 +167,6 @@ impl super::EditorView {
         self.tracks.selection.ids = ids;
         self.tracks.selection.anchor = Some(anchor);
         self.selected_track = Some(end);
-        self.timeline_nav
-            .arrangement_focus
-            .observe_active_track(Some(end));
         self.update_track_selection_status();
     }
 
