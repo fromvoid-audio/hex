@@ -18,55 +18,16 @@ use hex_lattice_contract::package_abi::{
     AbiDescriptor, AbiNoteEvent, AbiParamEvent, AbiParameterDescriptor, AbiResourceDescriptor,
     AbiStatus,
 };
-use std::cell::Cell;
+pub use hex_lattice_contract::realtime_guard::{
+    RealtimeCallbackGuard, enter_realtime_callback, is_in_realtime_callback,
+    realtime_drop_violations,
+};
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
-
-thread_local! {
-    static REALTIME_CALLBACK_DEPTH: Cell<u32> = const { Cell::new(0) };
-}
-
-static REALTIME_DROP_VIOLATIONS: AtomicU64 = AtomicU64::new(0);
-
-/// RAII scope marking the current thread as executing an audio callback.
-///
-/// While active on the current thread, dropping a [`PackageInstance`] or the
-/// final [`PackageModule`] lease records a violation in
-/// [`realtime_drop_violations`] and suppresses blocking C `destroy`/`dlclose`
-/// calls so the audio callback cannot free heap memory or take the dynamic
-/// loader lock.
-pub struct RealtimeCallbackGuard {
-    _not_send: std::marker::PhantomData<*mut ()>,
-}
-
-/// Enter a realtime callback scope on the current thread. Nestable.
-pub fn enter_realtime_callback() -> RealtimeCallbackGuard {
-    REALTIME_CALLBACK_DEPTH.with(|depth| depth.set(depth.get().saturating_add(1)));
-    RealtimeCallbackGuard {
-        _not_send: std::marker::PhantomData,
-    }
-}
-
-impl Drop for RealtimeCallbackGuard {
-    fn drop(&mut self) {
-        REALTIME_CALLBACK_DEPTH.with(|depth| depth.set(depth.get().saturating_sub(1)));
-    }
-}
-
-/// Returns `true` if the current thread is inside [`enter_realtime_callback`].
-pub fn is_in_realtime_callback() -> bool {
-    REALTIME_CALLBACK_DEPTH.with(|depth| depth.get() > 0)
-}
-
-/// Monotonic count of [`PackageInstance`] / module lease drops that occurred
-/// inside an active [`enter_realtime_callback`] scope instead of on control.
-pub fn realtime_drop_violations() -> u64 {
-    REALTIME_DROP_VIOLATIONS.load(Ordering::Relaxed)
-}
 
 #[cfg(unix)]
+#[inline]
 pub(crate) fn record_realtime_drop_violation() {
-    REALTIME_DROP_VIOLATIONS.fetch_add(1, Ordering::Relaxed);
+    hex_lattice_contract::record_realtime_drop_violation();
 }
 
 /// Read-only original-rate PCM borrowed strictly for one `process_with_resources`

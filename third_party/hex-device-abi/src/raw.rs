@@ -809,7 +809,7 @@ mod tests {
         let before_violations = crate::realtime_drop_violations();
         let before_destroys = DESTROY_CALLS.load(Ordering::SeqCst);
         {
-            let _rt = crate::enter_realtime_callback();
+            let _rt = hex_lattice_contract::enter_realtime_callback();
             assert!(crate::is_in_realtime_callback());
             let rt_instance = RawPackageInstance {
                 lease: Arc::clone(&dummy_lease),
