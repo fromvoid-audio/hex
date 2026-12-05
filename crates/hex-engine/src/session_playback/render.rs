@@ -16,6 +16,50 @@ mod source_live;
 mod tests;
 #[cfg(test)]
 mod wave_tests;
+#[cfg(test)]
+impl SessionPlayback {
+    pub(super) fn render_with_foreign_and_wave_for_test(
+        &mut self,
+        output: &mut [Frame],
+        foreign: &mut dyn hex_lattice::foreign::ForeignProcessors,
+        wave: &mut dyn crate::wave_executor::WaveExecutor,
+    ) -> Result<(), SessionPlaybackError> {
+        self.render_internal_with_foreign_and_wave::<dyn MediaPages>(
+            output,
+            None,
+            dispatch::RenderHost {
+                observer: None,
+                capture: None,
+                foreign,
+                wave: Some(wave),
+            },
+            None,
+        )
+    }
+
+    pub(super) fn prepare_resident_sources_for_test(
+        &mut self,
+        frames: usize,
+        eligible: &mut [bool; MAX_TRACKS],
+        instruments: &mut [bool; MAX_TRACKS],
+    ) -> Result<(), SessionPlaybackError> {
+        self.prepare_resident_sources::<dyn MediaPages>(
+            compensated::ResidentSourceWindow {
+                performance_frame: 0,
+                arrangement_frame: 0,
+                frames,
+                mutable_loop_pass: None,
+                interactive_onset_floor: None,
+                chase_at_start: false,
+            },
+            None,
+            eligible,
+            instruments,
+            None,
+        )
+    }
+}
+
 use super::capture::CaptureSink;
 use super::return_effect_tails::MainTailClock;
 use super::{commands::transition_captures, *};

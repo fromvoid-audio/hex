@@ -157,6 +157,10 @@ impl SessionPlayback {
             )
             || self.scratch.mixer_recording.is_active()
             || self.return_effect_tails.slots().iter().any(Option::is_some)
+            || self
+                .processor_midi_router
+                .as_deref()
+                .is_some_and(|pm| pm.has_pending_releases())
             || !self.can_block_compensated_route(WAVE_MAX_FRAMES)
         {
             return Ok(None);
@@ -219,6 +223,10 @@ impl SessionPlayback {
                 ) || track.instrument_position() != 0
                     || track.foreign_instrument.is_some()
                     || self.source_effects.has_chain(index)
+                    || self
+                        .processor_midi_router
+                        .as_deref()
+                        .is_some_and(|pm| pm.participates_in_routing(index))
                     || t_graph.devices.is_empty()
                     || t_graph.devices.len() > MAX_WAVE_STAGES
                     || self.device_chains[index]

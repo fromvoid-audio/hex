@@ -675,3 +675,372 @@ fn rejects_combined_audio_and_processor_midi_cycle_and_playing_install() {
         Err(SessionPlaybackError::InvalidCommand)
     );
 }
+
+struct CountingWave {
+    inner: crate::wave_executor::SerialWaveExecutor,
+    workers: usize,
+    waves_started: usize,
+    tasks_pushed: usize,
+    tasks_reclaimed: usize,
+    waves_finished: usize,
+}
+
+impl CountingWave {
+    fn new(workers: usize) -> Self {
+        Self {
+            inner: crate::wave_executor::SerialWaveExecutor::with_max_frames(
+                crate::wave_executor::MAX_WAVE_TASKS,
+                crate::wave_executor::WAVE_MAX_FRAMES,
+            ),
+            workers,
+            waves_started: 0,
+            tasks_pushed: 0,
+            tasks_reclaimed: 0,
+            waves_finished: 0,
+        }
+    }
+}
+
+impl crate::wave_executor::WaveExecutor for CountingWave {
+    fn worker_count(&self) -> usize {
+        self.workers
+    }
+
+    fn min_parallel_tasks(&self) -> usize {
+        2
+    }
+
+    fn max_wave_frames(&self) -> usize {
+        self.inner.max_wave_frames()
+    }
+
+    fn prepare_clock(&mut self) -> Option<&mut crate::wave_executor::WaveClockWindow> {
+        let clock = self.inner.prepare_clock()?;
+        self.waves_started += 1;
+        Some(clock)
+    }
+
+    fn push_task(
+        &mut self,
+        owner_index: usize,
+        chain: hex_lattice::NativeRuntimeChain,
+        audio: &[crate::Frame],
+        frame_offset: usize,
+        stage_start: usize,
+        stage_end: usize,
+        compensated: bool,
+        stage_arrivals: &[crate::wave_executor::WaveStageArrival],
+    ) -> Result<usize, hex_lattice::NativeRuntimeChain> {
+        let slot = self.inner.push_task(
+            owner_index,
+            chain,
+            audio,
+            frame_offset,
+            stage_start,
+            stage_end,
+            compensated,
+            stage_arrivals,
+        )?;
+        self.tasks_pushed += 1;
+        Ok(slot)
+    }
+
+    fn execute_staged(&mut self) {
+        self.inner.execute_staged();
+    }
+
+    fn reclaim_task(
+        &mut self,
+        slot: usize,
+        audio_out: &mut [crate::Frame],
+    ) -> (
+        usize,
+        hex_lattice::NativeRuntimeChain,
+        Option<DeviceContractError>,
+    ) {
+        self.tasks_reclaimed += 1;
+        self.inner.reclaim_task(slot, audio_out)
+    }
+
+    fn finish_wave(&mut self) {
+        self.waves_finished += 1;
+        self.inner.finish_wave();
+    }
+}
+
+const TEST_NATIVE_GAIN: DeviceTypeId = DeviceTypeId::from_static("hex.test.gain");
+
+struct TestNativeGainDefinition;
+
+impl NativeDeviceMetadata for TestNativeGainDefinition {
+    fn type_id(&self) -> DeviceTypeId {
+        TEST_NATIVE_GAIN
+    }
+
+    fn state_version(&self) -> u32 {
+        1
+    }
+
+    fn descriptors(&self) -> &'static [ParameterDescriptor] {
+        &[]
+    }
+
+    fn default_state(&self) -> Result<NativeDeviceState, DeviceContractError> {
+        NativeDeviceState::new(TEST_NATIVE_GAIN, 1, Vec::new())
+    }
+
+    fn migrate_state(
+        &self,
+        state: &NativeDeviceState,
+    ) -> Result<NativeDeviceState, DeviceContractError> {
+        Ok(state.clone())
+    }
+
+    fn read_parameter(
+        &self,
+        _: &NativeDeviceState,
+        _: ParameterId,
+    ) -> Result<ParameterValue, DeviceContractError> {
+        Err(DeviceContractError::UnknownParameter)
+    }
+
+    fn patch_parameter(
+        &self,
+        _: &NativeDeviceState,
+        _: ParameterId,
+        _: ParameterValue,
+    ) -> Result<NativeDeviceState, DeviceContractError> {
+        Err(DeviceContractError::UnknownParameter)
+    }
+}
+
+impl NativeDeviceDefinition for TestNativeGainDefinition {
+    fn prepare_matrix(&self, _: &NativeDeviceState) -> Result<StereoMatrix, DeviceContractError> {
+        StereoMatrix::new([[0.5, 0.0], [0.0, 0.5]])
+            .map_err(|_| DeviceContractError::InvalidParameterValue)
+    }
+}
+
+fn prepare_revision_with_media(
+    project: &Project,
+    media: &BTreeMap<hex_project::AssetId, crate::Audio>,
+) -> Arc<PreparedRevision> {
+    let inst_def = MultiVst3Definition::instrument();
+    let fx_def = MultiVst3Definition::effect();
+    let gain_def = TestNativeGainDefinition;
+    let effects_defs: [&dyn NativeDeviceDefinition; 3] = [&inst_def, &fx_def, &gain_def];
+    let effects = NativeDeviceRegistry::new(&effects_defs).unwrap();
+    let instruments = hex_devices::native_instrument_registry().unwrap();
+    Arc::new(
+        PreparedRevision::prepare_with_registries(
+            project,
+            media,
+            Arc::new(SineTable::new()),
+            None,
+            &effects,
+            &instruments,
+        )
+        .unwrap(),
+    )
+}
+
+fn add_unrelated_audio_track(editor: &mut Editor, name: &str, with_native_effect: bool) -> TrackId {
+    let Created::Imported { track, .. } = editor
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
+            name: name.into(),
+            path: format!("{name}.wav").into(),
+            sample_rate: 48_000,
+            frames: 512,
+        }))
+        .unwrap()
+    else {
+        panic!("expected imported track");
+    };
+    if with_native_effect {
+        let state = NativeDeviceState::new(TEST_NATIVE_GAIN, 1, Vec::new()).unwrap();
+        editor
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+                track,
+                before: None,
+                state,
+            }))
+            .unwrap();
+    }
+    track
+}
+
+#[test]
+fn routed_midi_preserves_parallel_waves_for_unrelated_tracks_and_bit_identical_output() {
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 32).unwrap();
+    let (src_track, src_device) = add_vst3_instrument_track(&mut editor, "midi-source");
+    let (dest_track, _dest_device) = add_vst3_instrument_track(&mut editor, "midi-dest");
+    let _unrelated_a = add_unrelated_audio_track(&mut editor, "audio-a", true);
+    let _unrelated_b = add_unrelated_audio_track(&mut editor, "audio-b", true);
+
+    let mut media = BTreeMap::new();
+    for asset in editor.project().assets() {
+        let value = if asset.path().to_string_lossy().contains("audio-a") {
+            0.25_f32
+        } else {
+            0.125_f32
+        };
+        media.insert(
+            asset.id(),
+            crate::Audio::new(48_000, vec![[value, -value * 0.5]; 512]).unwrap(),
+        );
+    }
+
+    let revision = prepare_revision_with_media(editor.project(), &media);
+
+    let table = ProcessorMidiRouteTable::default()
+        .with_route(
+            ProcessorMidiSource {
+                track_id: src_track.value(),
+                device_id: src_device,
+            },
+            dest_track.value(),
+            true,
+        )
+        .unwrap();
+
+    let build_playback = || {
+        let mut playback = SessionPlayback::new(Arc::clone(&revision)).unwrap();
+        playback
+            .install_processor_midi_routes_on_control(&table)
+            .unwrap();
+        playback.apply(SessionPlaybackCommand::Play).unwrap();
+        playback
+    };
+
+    let build_endpoint = || {
+        let mut endpoint = RoutingForeignEndpoint::default();
+        endpoint.schedule_output(src_device, 4, note(4, 64, ForeignNoteKind::On, 96, Some(7)));
+        endpoint.schedule_output(
+            src_device,
+            24,
+            note(24, 64, ForeignNoteKind::Off, 0, Some(7)),
+        );
+        endpoint
+    };
+
+    // Warm up the compensation stamp ring (horizon = 8 frames) so the steady-state
+    // compensated block renderer (and its parallel wave executor) is active.
+    let mut serial_playback = build_playback();
+    let mut serial_endpoint = RoutingForeignEndpoint::default();
+    let mut warmup = [[0.0_f32; 2]; 16];
+    serial_playback
+        .render_with_foreign_processors(&mut warmup, None, None, None, &mut serial_endpoint)
+        .unwrap();
+    let mut serial_endpoint = build_endpoint();
+    let mut serial_out = [[0.0_f32; 2]; 128];
+    serial_playback
+        .render_with_foreign_processors(&mut serial_out, None, None, None, &mut serial_endpoint)
+        .unwrap();
+
+    // Candidate: parallel WaveExecutor enabled alongside routed MIDI processor.
+    let mut parallel_playback = build_playback();
+    let mut parallel_endpoint = RoutingForeignEndpoint::default();
+    let mut wave = CountingWave::new(4);
+    let mut warmup_p = [[0.0_f32; 2]; 16];
+    parallel_playback
+        .render_with_foreign_and_wave_for_test(&mut warmup_p, &mut parallel_endpoint, &mut wave)
+        .unwrap();
+    let mut parallel_endpoint = build_endpoint();
+    let mut parallel_out = [[0.0_f32; 2]; 128];
+    parallel_playback
+        .render_with_foreign_and_wave_for_test(&mut parallel_out, &mut parallel_endpoint, &mut wave)
+        .unwrap();
+
+    assert!(
+        wave.waves_started >= 1
+            && wave.tasks_pushed >= 2
+            && wave.tasks_reclaimed == wave.tasks_pushed,
+        "unrelated tracks must still execute in parallel waves when processor MIDI routing is active: started={}, pushed={}, reclaimed={}",
+        wave.waves_started,
+        wave.tasks_pushed,
+        wave.tasks_reclaimed
+    );
+    assert_eq!(
+        parallel_out, serial_out,
+        "parallel-wave rendering with routed MIDI processors must be bit-identical to serial rendering"
+    );
+    assert_eq!(
+        parallel_endpoint.received_for_track(dest_track.value()),
+        serial_endpoint.received_for_track(dest_track.value()),
+        "destination track must receive identical routed MIDI events"
+    );
+    assert_eq!(
+        parallel_endpoint
+            .received_for_track(dest_track.value())
+            .len(),
+        2
+    );
+}
+
+#[test]
+fn routed_midi_keeps_unrelated_tracks_resident_source_eligible_with_bit_identical_output() {
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 32).unwrap();
+    let (src_track, src_device) = add_vst3_instrument_track(&mut editor, "midi-source");
+    let (dest_track, _dest_device) = add_vst3_instrument_track(&mut editor, "midi-dest");
+    let unrelated = add_unrelated_audio_track(&mut editor, "audio-resident", false);
+
+    let mut media = BTreeMap::new();
+    for asset in editor.project().assets() {
+        media.insert(
+            asset.id(),
+            crate::Audio::new(48_000, vec![[0.3_f32, -0.15_f32]; 512]).unwrap(),
+        );
+    }
+
+    let revision = prepare_revision_with_media(editor.project(), &media);
+
+    let table = ProcessorMidiRouteTable::default()
+        .with_route(
+            ProcessorMidiSource {
+                track_id: src_track.value(),
+                device_id: src_device,
+            },
+            dest_track.value(),
+            true,
+        )
+        .unwrap();
+
+    let mut playback = SessionPlayback::new(Arc::clone(&revision)).unwrap();
+    playback
+        .install_processor_midi_routes_on_control(&table)
+        .unwrap();
+    playback.apply(SessionPlaybackCommand::Play).unwrap();
+
+    let mut eligible = [false; super::MAX_TRACKS];
+    let mut instruments = [false; super::MAX_TRACKS];
+    playback
+        .prepare_resident_sources_for_test(32, &mut eligible, &mut instruments)
+        .unwrap();
+
+    let src_idx = playback
+        .scratch
+        .routes
+        .iter()
+        .position(|r| r.id == src_track)
+        .unwrap();
+    let dest_idx = playback
+        .scratch
+        .routes
+        .iter()
+        .position(|r| r.id == dest_track)
+        .unwrap();
+    let unrelated_idx = playback
+        .scratch
+        .routes
+        .iter()
+        .position(|r| r.id == unrelated)
+        .unwrap();
+    assert!(
+        !eligible[src_idx] && !eligible[dest_idx],
+        "routed MIDI source and destination tracks must stay on the per-frame route"
+    );
+    assert!(
+        eligible[unrelated_idx],
+        "unrelated resident audio tracks must remain eligible for resident-source batching"
+    );
+}

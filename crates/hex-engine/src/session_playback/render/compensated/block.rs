@@ -157,13 +157,19 @@ impl SessionPlayback {
             self.periodic_tempo(),
             self.clocks.anchor,
         );
-        let wave_count = self
-            .compensation
-            .as_ref()
-            .ok_or(SessionPlaybackError::DeviceRuntime)?
-            .graph
-            .owner_waves()
-            .len();
+        let use_pm_waves = self.processor_midi_router.is_some();
+        let wave_count = if use_pm_waves {
+            self.processor_midi_router
+                .as_deref()
+                .map_or(0, |state| state.owner_waves.len())
+        } else {
+            self.compensation
+                .as_ref()
+                .ok_or(SessionPlaybackError::DeviceRuntime)?
+                .graph
+                .owner_waves()
+                .len()
+        };
         let mut has_group_input = [false; MAX_TRACKS];
         if let Some(compensation) = self.compensation.as_ref()
             && compensation.graph.has_group_outputs()
@@ -197,154 +203,120 @@ impl SessionPlayback {
         if let Some(mo) = self.multi_output_router.as_deref_mut() {
             mo.begin_chunk();
         }
-        let has_processor_midi = self.processor_midi_router.is_some();
-        if has_processor_midi {
-            let owner_count = self
-                .processor_midi_router
-                .as_deref()
-                .map_or(0, |state| state.owner_order.len());
-            for order in 0..owner_count {
-                let owner = self
-                    .processor_midi_router
-                    .as_deref()
-                    .and_then(|state| state.owner_order.get(order).copied())
-                    .ok_or(SessionPlaybackError::DeviceRuntime)?;
-                match owner {
-                    crate::signal_graph::Owner::Track(index) => {
-                        self.render_compensated_track_inline(
-                            index,
-                            &ctx,
-                            scratch,
-                            pages.as_deref_mut(),
-                            observer,
-                            capture,
-                            inputs,
-                            foreign,
-                            external,
-                            &mut return_written_mask,
-                        )?;
-                    }
-                    crate::signal_graph::Owner::Return(index) => {
-                        self.render_compensated_return_inline(
-                            index,
-                            &ctx,
-                            scratch,
-                            observer,
-                            capture,
-                            foreign,
-                            external,
-                            &mut return_written_mask,
-                        )?;
-                    }
-                }
-            }
-        } else {
-            let parallel_wave_allowed = wave.as_deref().is_some_and(|exec| exec.worker_count() > 0);
+        let parallel_wave_allowed = wave.as_deref().is_some_and(|exec| exec.worker_count() > 0);
 
-            for wave_index in 0..wave_count {
-                let full_wave = self
-                    .compensation
+        for wave_index in 0..wave_count {
+            let full_wave = if use_pm_waves {
+                self.processor_midi_router
+                    .as_deref()
+                    .and_then(|state| state.owner_waves.get(wave_index).copied())
+                    .ok_or(SessionPlaybackError::DeviceRuntime)?
+            } else {
+                self.compensation
                     .as_ref()
                     .ok_or(SessionPlaybackError::DeviceRuntime)?
                     .graph
-                    .owner_waves()[wave_index];
-                // Chunk waves exceeding MAX_WAVE_TASKS (128) into independent sub-waves
-                // so 129..=256 track mixes execute in parallel instead of collapsing serially.
-                let mut sub_start = full_wave.start;
-                while sub_start < full_wave.end {
-                    let sub_end =
-                        (sub_start + crate::wave_executor::MAX_WAVE_TASKS).min(full_wave.end);
-                    let owner_wave = crate::signal_graph::OwnerWave {
-                        start: sub_start,
-                        end: sub_end,
-                    };
-                    let staged = if parallel_wave_allowed {
-                        self.try_execute_parallel_wave(
-                            owner_wave,
+                    .owner_waves()[wave_index]
+            };
+            // Chunk waves exceeding MAX_WAVE_TASKS (128) into independent sub-waves
+            // so 129..=256 track mixes execute in parallel instead of collapsing serially.
+            let mut sub_start = full_wave.start;
+            while sub_start < full_wave.end {
+                let sub_end = (sub_start + crate::wave_executor::MAX_WAVE_TASKS).min(full_wave.end);
+                let owner_wave = crate::signal_graph::OwnerWave {
+                    start: sub_start,
+                    end: sub_end,
+                };
+                let staged = if parallel_wave_allowed {
+                    self.try_execute_parallel_wave(
+                        owner_wave,
+                        &ctx,
+                        scratch,
+                        pages.as_deref_mut(),
+                        observer,
+                        wave,
+                        inputs,
+                        external,
+                        &mut return_written_mask,
+                    )?
+                } else {
+                    parallel_wave::StagedWave::none()
+                };
+
+                let wave_len = owner_wave.end - owner_wave.start;
+                let mut wave_err: Option<SessionPlaybackError> = None;
+                for local in 0..wave_len {
+                    let order = owner_wave.start + local;
+                    if staged.used_parallel
+                        && let Some(slot) = staged.slots[local]
+                        && let Some(owner) = staged.owners[local]
+                    {
+                        self.reclaim_parallel_wave_owner(
+                            slot,
+                            owner,
                             &ctx,
                             scratch,
-                            pages.as_deref_mut(),
-                            observer,
+                            capture,
                             wave,
-                            inputs,
-                            external,
+                            &mut wave_err,
                             &mut return_written_mask,
-                        )?
+                        );
+                        continue;
+                    }
+                    if wave_err.is_some() {
+                        continue;
+                    }
+                    let Some(owner) = (if use_pm_waves {
+                        self.processor_midi_router
+                            .as_deref()
+                            .and_then(|state| state.owner_order.get(order).copied())
                     } else {
-                        parallel_wave::StagedWave::none()
-                    };
-
-                    let wave_len = owner_wave.end - owner_wave.start;
-                    let mut wave_err: Option<SessionPlaybackError> = None;
-                    for local in 0..wave_len {
-                        let order = owner_wave.start + local;
-                        if staged.used_parallel
-                            && let Some(slot) = staged.slots[local]
-                            && let Some(owner) = staged.owners[local]
-                        {
-                            self.reclaim_parallel_wave_owner(
-                                slot,
-                                owner,
-                                &ctx,
-                                scratch,
-                                capture,
-                                wave,
-                                &mut wave_err,
-                                &mut return_written_mask,
-                            );
-                            continue;
-                        }
-                        if wave_err.is_some() {
-                            continue;
-                        }
-                        let Some(owner) = self
-                            .compensation
+                        self.compensation
                             .as_ref()
                             .map(|c| c.graph.owner_order[order])
-                        else {
-                            wave_err = Some(SessionPlaybackError::DeviceRuntime);
-                            continue;
-                        };
-                        let inline_res = match owner {
-                            crate::signal_graph::Owner::Track(index) => self
-                                .render_compensated_track_inline(
-                                    index,
-                                    &ctx,
-                                    scratch,
-                                    pages.as_deref_mut(),
-                                    observer,
-                                    capture,
-                                    inputs,
-                                    foreign,
-                                    external,
-                                    &mut return_written_mask,
-                                ),
-                            crate::signal_graph::Owner::Return(index) => self
-                                .render_compensated_return_inline(
-                                    index,
-                                    &ctx,
-                                    scratch,
-                                    observer,
-                                    capture,
-                                    foreign,
-                                    external,
-                                    &mut return_written_mask,
-                                ),
-                        };
-                        if let Err(err) = inline_res {
-                            wave_err = Some(err);
-                        }
+                    }) else {
+                        wave_err = Some(SessionPlaybackError::DeviceRuntime);
+                        continue;
+                    };
+                    let inline_res = match owner {
+                        crate::signal_graph::Owner::Track(index) => self
+                            .render_compensated_track_inline(
+                                index,
+                                &ctx,
+                                scratch,
+                                pages.as_deref_mut(),
+                                observer,
+                                capture,
+                                inputs,
+                                foreign,
+                                external,
+                                &mut return_written_mask,
+                            ),
+                        crate::signal_graph::Owner::Return(index) => self
+                            .render_compensated_return_inline(
+                                index,
+                                &ctx,
+                                scratch,
+                                observer,
+                                capture,
+                                foreign,
+                                external,
+                                &mut return_written_mask,
+                            ),
+                    };
+                    if let Err(err) = inline_res {
+                        wave_err = Some(err);
                     }
-                    if staged.used_parallel
-                        && let Some(exec) = wave.as_deref_mut()
-                    {
-                        exec.finish_wave();
-                    }
-                    if let Some(err) = wave_err {
-                        return Err(err);
-                    }
-                    sub_start = sub_end;
                 }
+                if staged.used_parallel
+                    && let Some(exec) = wave.as_deref_mut()
+                {
+                    exec.finish_wave();
+                }
+                if let Some(err) = wave_err {
+                    return Err(err);
+                }
+                sub_start = sub_end;
             }
         }
 

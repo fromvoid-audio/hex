@@ -406,8 +406,13 @@ impl SessionPlayback {
             self.scratch.resident_sources[index][..frames].fill([0.0; 2]);
             if live_track == Some(route.id)
                 || !self.browser_audition.voices.for_track(&route).is_empty()
+                || self
+                    .processor_midi_router
+                    .as_deref()
+                    .is_some_and(|pm| pm.participates_in_routing(index))
             {
-                // The ordinary per-frame route consumes the live clip clock.
+                // The ordinary per-frame route consumes the live clip clock
+                // or exchanges processor-emitted MIDI in merged graph order.
                 self.render_work.finish(work_start);
                 continue;
             }

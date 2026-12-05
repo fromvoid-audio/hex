@@ -98,12 +98,22 @@ impl SessionPlayback {
                     true
                 };
             for (local, is_eligible) in eligible.iter_mut().enumerate().take(wave_len) {
-                let owner = compensation.graph.owner_order[owner_wave.start + local];
+                let owner = if let Some(pm) = self.processor_midi_router.as_deref() {
+                    *pm.owner_order
+                        .get(owner_wave.start + local)
+                        .ok_or(SessionPlaybackError::DeviceRuntime)?
+                } else {
+                    compensation.graph.owner_order[owner_wave.start + local]
+                };
                 match owner {
                     crate::signal_graph::Owner::Track(index) => {
                         if !precompute.track_static_eligible(index)
                             || ctx.source_input_receiver == Some(index)
                             || self.source_effects.has_chain(index)
+                            || self
+                                .processor_midi_router
+                                .as_deref()
+                                .is_some_and(|pm| pm.participates_in_routing(index))
                         {
                             continue;
                         }
@@ -215,11 +225,13 @@ impl SessionPlayback {
             if !is_eligible {
                 continue;
             }
-            let Some(owner) = self
-                .compensation
-                .as_ref()
-                .map(|c| c.graph.owner_order[owner_wave.start + local])
-            else {
+            let Some(owner) = (if let Some(pm) = self.processor_midi_router.as_deref() {
+                pm.owner_order.get(owner_wave.start + local).copied()
+            } else {
+                self.compensation
+                    .as_ref()
+                    .map(|c| c.graph.owner_order[owner_wave.start + local])
+            }) else {
                 prep_err = Some(SessionPlaybackError::DeviceRuntime);
                 break;
             };
