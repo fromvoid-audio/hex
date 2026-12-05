@@ -389,7 +389,7 @@ impl Project {
             crate::edit::new_track(self, name, TrackKind::Group, destination.parent_group)?;
         group.color = color;
         let id = group.id();
-        for (index, mut track) in std::mem::take(&mut self.tracks).into_iter().enumerate() {
+        for (index, mut track) in std::mem::take(&mut *self.tracks).into_iter().enumerate() {
             if flags
                 .get(index)
                 .copied()
@@ -420,7 +420,7 @@ impl Project {
                 .ok_or(Invalid("group insertion exceeds inventory"))?;
             kept.insert(index, track);
         }
-        self.tracks = kept;
+        self.tracks = kept.into();
         Ok(Created::Track(id))
     }
 
@@ -469,7 +469,7 @@ impl Project {
         moved
             .try_reserve_exact(self.tracks.len())
             .map_err(|_| Invalid("could not reserve reordered tracks"))?;
-        for (index, mut track) in std::mem::take(&mut self.tracks).into_iter().enumerate() {
+        for (index, mut track) in std::mem::take(&mut *self.tracks).into_iter().enumerate() {
             if flags
                 .get(index)
                 .copied()
@@ -495,7 +495,7 @@ impl Project {
                 .ok_or(Invalid("track insertion exceeds inventory"))?;
             kept.insert(index, track);
         }
-        self.tracks = kept;
+        self.tracks = kept.into();
         Ok(Created::None)
     }
 

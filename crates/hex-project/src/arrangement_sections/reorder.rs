@@ -516,7 +516,7 @@ fn reorder_preview(
             Ok((Some(frame_permutation.map(frame)?), None))
         })?;
     project.next_id = next_id;
-    project.tracks = tracks;
+    project.tracks = tracks.into();
     project.tempo_map = new_tempo;
     project.meter_map = new_meter;
     project.loop_region = loop_region;

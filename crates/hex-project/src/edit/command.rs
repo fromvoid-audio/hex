@@ -324,20 +324,27 @@ impl Command {
         current
     }
 
-    /// Mutably inspect the underlying command inside any `WithLockedAutomation` wrapper.
-    pub(crate) fn unwrap_locked_mut(&mut self) -> &mut Self {
-        let mut current = self;
-        while matches!(
-            current.as_automation(),
-            Some(AutomationCommand::WithLockedAutomation(_))
-        ) {
-            let Some(AutomationCommand::WithLockedAutomation(inner)) = current.as_automation_mut()
-            else {
-                unreachable!()
+    /// Unwrap any `WithLockedAutomation` wrappers by value without panicking.
+    pub(crate) fn into_unlocked(mut self) -> Self {
+        loop {
+            self = match self {
+                Self::Automation(inner_auto) => match *inner_auto {
+                    AutomationCommand::WithLockedAutomation(inner) => *inner,
+                    other => return Self::Automation(Box::new(other)),
+                },
+                other => return other,
             };
-            current = inner;
         }
-        current
+    }
+
+    /// Mutably inspect the underlying command inside any `WithLockedAutomation` wrapper.
+    pub(crate) fn with_unlocked_mut<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        if let Self::Automation(inner_auto) = self
+            && let AutomationCommand::WithLockedAutomation(inner) = inner_auto.as_mut()
+        {
+            return inner.with_unlocked_mut(f);
+        }
+        f(self)
     }
 
     /// Structural section edits use fenced resident preparation/publication.

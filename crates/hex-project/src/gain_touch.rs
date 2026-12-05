@@ -30,7 +30,7 @@ impl GainTouchContext {
         {
             return Err(Invalid("gain touch context identities must be nonzero"));
         }
-        if !(8000..=192000).contains(&self.sample_rate) {
+        if !hex_lattice_contract::is_supported_device_sample_rate(self.sample_rate) {
             return Err(Invalid(
                 "gain touch context sample rate must be 8000..192000 hz",
             ));

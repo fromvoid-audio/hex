@@ -50,7 +50,7 @@ impl TempoMap {
     }
 
     pub fn new(sample_rate: u32, points: Vec<TempoPoint>) -> Result<Self, Invalid> {
-        if !(8_000..=192_000).contains(&sample_rate) {
+        if !hex_lattice_contract::is_supported_device_sample_rate(sample_rate) {
             return Err(Invalid("tempo map sample rate must be 8000..192000 hz"));
         }
         if points.is_empty() || points.len() > MAX_TEMPO_POINTS {

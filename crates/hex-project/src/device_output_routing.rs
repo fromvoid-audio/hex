@@ -210,7 +210,7 @@ impl Project {
                 destination,
             });
         }
-        self.device_output_routes = adopted;
+        self.device_output_routes = adopted.into();
         self.validate_playback_routing()
     }
 
