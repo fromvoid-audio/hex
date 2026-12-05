@@ -579,3 +579,71 @@ fn param_wrapped_state_rejects_raw_state_exceeding_u16_max() {
         Err(DeviceContractError::MalformedState)
     );
 }
+
+#[test]
+fn expressive_channel_events_note_timbre_and_reset_pass_without_faulting() {
+    use hex_lattice::NativeInstrumentExpression;
+    use std::num::NonZeroU64;
+
+    let tmp = TempDir::new("expressive_events");
+    let exp_dylib = compile_fixture(&tmp, "expressive_sine", "expressive_sine_v1.c");
+    let exp_def =
+        InstalledPackageInstrument::load_on_control(&exp_dylib, "hex.factory", [0x33; 32]).unwrap();
+    let instruments_slice: [&dyn NativeInstrumentDefinition; 1] = [&exp_def];
+    let inst_reg = NativeInstrumentRegistry::new(&instruments_slice).unwrap();
+    let exp_id = DeviceTypeId::new("hex.pkg.expressive_sine").unwrap();
+
+    let tuning = TuningTable::default();
+    let ctx = DevicePreparationContext {
+        sample_rate: 48_000,
+        tuning: &tuning,
+        resources: &EMPTY_DEVICE_RESOURCES,
+    };
+    let state = inst_reg.default_state(exp_id).unwrap();
+    let prepared = inst_reg.prepare_instrument(&state, &ctx).unwrap();
+    let factory = prepared.prepare_mutable_runtime().unwrap().unwrap();
+    let mut rt = factory.create_runtime();
+
+    // Send NoteOn (pitch 60 > 15), channel-wide PitchBend (0xFF), channel-wide
+    // ChannelPressure (0xFF), and per-note NoteTimbre (CC74 with channel = pitch 60).
+    let occ = NonZeroU64::new(1).unwrap();
+    let events = [
+        NativeInstrumentEvent::NoteOn {
+            frame_offset: 0,
+            occurrence_id: 1,
+            pitch: 60,
+            velocity: 100,
+        },
+        NativeInstrumentEvent::PitchBend {
+            frame_offset: 4,
+            value: 12_000,
+        },
+        NativeInstrumentEvent::Expression {
+            frame_offset: 8,
+            expression: NativeInstrumentExpression::ChannelPressure(96),
+        },
+        NativeInstrumentEvent::NoteTimbre {
+            frame_offset: 12,
+            occurrence_id: occ,
+            value: 80,
+        },
+    ];
+    let mut buf = [[0.0f32; 2]; 64];
+    rt.process_block(&events, &mut buf, &EMPTY_DEVICE_RESOURCES);
+    assert!(
+        buf[16..]
+            .iter()
+            .any(|&[l, r]| l.abs() > 1e-4 || r.abs() > 1e-4),
+        "expressive events must render audible output without faulting the ABI instance"
+    );
+
+    // `reset()` sends NOTE_EVENT_OFF + NOTE_EVENT_ALL_NOTES_OFF (0xFF) and must
+    // silence active voices cleanly without faulting.
+    rt.reset();
+    let mut after_reset = [[0.0f32; 2]; 32];
+    rt.process_block(&[], &mut after_reset, &EMPTY_DEVICE_RESOURCES);
+    assert!(
+        after_reset.iter().all(|&f| f == [0.0, 0.0]),
+        "reset() must deliver all-notes-off and silence active voices"
+    );
+}
