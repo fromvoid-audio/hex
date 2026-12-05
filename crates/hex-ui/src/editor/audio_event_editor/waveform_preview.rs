@@ -54,14 +54,13 @@ impl Source {
         if prepared.is_none() && (clip_data.audio_edit().is_some() || original.is_none()) {
             return None;
         }
-        // Clipboard coordinates are relative to the event root. A cropped or
-        // repeated Arrangement window can contain different samples at the same offset.
-        let prepared = prepared.map(|view| {
-            view.preview_root
-                .as_ref()
-                .filter(|_| matches!(root.domain.clock, hex_project::AudioDomainClock::Frames(_)))
-                .map_or(&view.waveform, |root| &root.waveform)
-        });
+        // Clipboard coordinates are relative to the event root. A cropped,
+        // phased, repeated, or directed Arrangement window can contain
+        // different samples at the same offset.
+        let prepared = match prepared {
+            Some(view) => Some(prepared_event_root_waveform(clip_data, view)?),
+            None => None,
+        };
         let boundary = bin_boundaries(frames, count);
         let mut bins = Vec::with_capacity(count);
         for i in 0..count {
@@ -210,5 +209,112 @@ fn clipboard_frame_translation_preserves_uneven_peak_bins() {
     assert_eq!(
         preview.waveform.peaks_for_frames(4_096, 4_097).unwrap()[0].max,
         0.
+    );
+}
+
+#[test]
+fn musical_clipboard_capture_uses_unshifted_preview_root_after_play_start() {
+    use hex_project::{
+        AudioViewResizeOperation, Command, Created, Editor, Project, WarpMode, default_audio_warp,
+    };
+    use hex_session::service::{AudioClipWaveform, AudioPreviewWaveform, ViewState};
+    use std::collections::BTreeMap;
+
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
+    let Created::Imported { clip, .. } = editor
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
+            name: "warped".into(),
+            path: "warped.wav".into(),
+            sample_rate: 48_000,
+            frames: 4_096,
+        }))
+        .unwrap()
+    else {
+        panic!("expected audio")
+    };
+    let settings = default_audio_warp(
+        editor.project().clip(clip).unwrap(),
+        editor.project().tempo_map(),
+        WarpMode::RePitch,
+    )
+    .unwrap();
+    editor
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
+            clip,
+            settings: Some(settings),
+        }))
+        .unwrap();
+    let root = editor.project().clip(clip).unwrap().audio_event_root();
+    let half = root.view_start + (root.view_end - root.view_start) / 2;
+    editor
+        .execute(Command::from(
+            hex_project::ClipCommand::ResizeAudioClipView {
+                clip,
+                operation: AudioViewResizeOperation::PlayStart { position: half },
+            },
+        ))
+        .unwrap();
+    let root = editor.project().clip(clip).unwrap().audio_event_root();
+    let root_frames = root
+        .projected_domain(editor.project().tempo_map())
+        .unwrap()
+        .1 as usize;
+    let outer = Arc::new(
+        CachedWaveform::from_peaks(
+            root_frames,
+            vec![[hex_session::CachedPeak { min: 0.0, max: 0.0 }; 2]; root_frames],
+        )
+        .unwrap(),
+    );
+    let forward = Arc::new(
+        CachedWaveform::from_peaks(
+            root_frames,
+            vec![
+                [hex_session::CachedPeak {
+                    min: -0.75,
+                    max: 0.75
+                }; 2];
+                root_frames
+            ],
+        )
+        .unwrap(),
+    );
+    let mut audio_clip_waveforms = BTreeMap::new();
+    audio_clip_waveforms.insert(
+        clip,
+        AudioClipWaveform {
+            waveform: outer,
+            offset: 0,
+            length: root_frames as u64,
+            preview_root: Some(AudioPreviewWaveform {
+                waveform: forward,
+                origin: 0,
+            }),
+            neutral_musical: None,
+            event_source: None,
+            event_sources: None,
+        },
+    );
+    let state = ViewState {
+        project: Arc::new(editor.project().clone()),
+        canonical_audio_source: None,
+        comparison_audio: None,
+        waveforms: Arc::new(BTreeMap::new()),
+        source_overviews: Default::default(),
+        audio_clip_waveforms: Arc::new(audio_clip_waveforms),
+        midi_preview: Arc::new(hex_engine::MidiArrangementPreview::default()),
+        gain_preview: Ok(Arc::new(hex_engine::GainAutomationPreview::default())),
+        timeline_frames: root_frames as u64,
+        can_undo: true,
+        can_redo: false,
+        revision: 1,
+        unsaved: false,
+        document_path: None,
+    };
+    let captured = Source::capture(clip, &root, &state, root.view_start, half)
+        .expect("clipboard captures forward preview root for musical clip");
+    assert!(
+        (captured.waveform.peaks_for_frames(0, 16).unwrap()[0].max - 0.75).abs() < 1e-6,
+        "clipboard capture must read unshifted preview_root rather than shifted outer waveform"
     );
 }
