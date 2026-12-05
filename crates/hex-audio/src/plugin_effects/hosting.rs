@@ -14,6 +14,30 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// Parameters for preparing one private offline VST3 effect on control.
+pub struct OfflineEffectRequest<'a> {
+    pub selection: EffectSelection<'a>,
+    pub owner: ProcessorChainOwner,
+    pub device_id: u64,
+    pub sample_rate: u32,
+    pub profile: PluginProfile,
+    pub state: &'a NativeDeviceState,
+    pub authored: Option<&'a AuthoredSelection>,
+    pub bypassed: bool,
+}
+
+/// Parameters for beginning one user-selected live VST3 effect on control.
+pub struct BeginEffectRequest<'a> {
+    pub selection: EffectSelection<'a>,
+    pub owner: ProcessorChainOwner,
+    pub device_id: u64,
+    pub graph: u64,
+    pub sample_rate: u32,
+    pub profile: PluginProfile,
+    pub restore: Option<NativeDeviceState>,
+    pub timings: Option<&'a mut EffectStartupTimings>,
+}
+
 /// Borrowed explicit catalog choice. Hashes identify the selected bytes rather
 /// than permission or authenticity. Compare both hashes before native spawn;
 /// Root revalidates the original inputs again before admission.
@@ -148,18 +172,20 @@ impl Hosting {
     }
     /// Hold a real private offline source at zero PCM while its sole graph is
     /// compiled. Completion applies graph timing and constructs the final pair.
-    #[allow(clippy::too_many_arguments)]
     pub fn prepare_offline_effect_on_control(
         &self,
-        selection: EffectSelection<'_>,
-        owner: ProcessorChainOwner,
-        device_id: u64,
-        sample_rate: u32,
-        profile: PluginProfile,
-        state: &NativeDeviceState,
-        authored: Option<&AuthoredSelection>,
-        bypassed: bool,
+        request: OfflineEffectRequest<'_>,
     ) -> Result<OfflineEffectPreparation, String> {
+        let OfflineEffectRequest {
+            selection,
+            owner,
+            device_id,
+            sample_rate,
+            profile,
+            state,
+            authored,
+            bypassed,
+        } = request;
         let effect = self.prepare_offline_processor_on_control(OfflineProcessorRequest {
             selection,
             owner,
@@ -294,19 +320,21 @@ impl Hosting {
     /// Quantum comes from that output, never the UI. Root allocates the actual
     /// binding/cancellation for the captured owner/planned canonical device.
     /// Timing optionally fills a fresh control-side observation for new sources.
-    #[allow(clippy::too_many_arguments)] // Complete selected source and destination.
     pub fn begin_on_control(
         &self,
         output: &mut PublicationControl,
-        selection: EffectSelection<'_>,
-        owner: ProcessorChainOwner,
-        device_id: u64,
-        graph: u64,
-        sample_rate: u32,
-        profile: PluginProfile,
-        restore: Option<NativeDeviceState>,
-        mut timings: Option<&mut EffectStartupTimings>,
+        request: BeginEffectRequest<'_>,
     ) -> Result<Binding, crate::prepared::NativeControlError> {
+        let BeginEffectRequest {
+            selection,
+            owner,
+            device_id,
+            graph,
+            sample_rate,
+            profile,
+            restore,
+            mut timings,
+        } = request;
         use crate::prepared::NativeControlError;
         let quantum = output.plugin_callback_quantum_on_control().ok_or_else(|| {
             NativeControlError::failed("vst3 hosting requires the plugin output profile")

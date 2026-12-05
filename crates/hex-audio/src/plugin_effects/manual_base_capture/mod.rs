@@ -2,7 +2,8 @@
 //! original Root source supplies immutable identity and configuration facts.
 //! A second Root cell owns the scratch child through exact disposal recovery.
 use super::{
-    Binding, EffectSourceMetadata, Hosting, NativeDeviceState, PluginProfile, state_approval,
+    BeginEffectRequest, Binding, EffectSourceMetadata, Hosting, NativeDeviceState, PluginProfile,
+    state_approval,
 };
 use crate::{
     NativeSourcePreparationProgress as Progress,

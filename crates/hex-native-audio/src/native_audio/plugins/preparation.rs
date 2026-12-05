@@ -176,20 +176,22 @@ impl Plugins {
                 .ok_or("qualified vst3 helper unavailable")?
                 .begin_on_control(
                     control,
-                    EffectSelection {
-                        module: &selection.module,
-                        executable: &selection.executable,
-                        cid: selection.cid,
-                        executable_sha256: &selection.executable_sha256,
-                        info_sha256: &selection.info_sha256,
+                    hex_audio::plugin_effects::BeginEffectRequest {
+                        selection: EffectSelection {
+                            module: &selection.module,
+                            executable: &selection.executable,
+                            cid: selection.cid,
+                            executable_sha256: &selection.executable_sha256,
+                            info_sha256: &selection.info_sha256,
+                        },
+                        owner,
+                        device_id: input.device_id,
+                        graph,
+                        sample_rate: output.sample_rate,
+                        profile: hosting_profile(input.insertion.destination),
+                        restore: None,
+                        timings: timing.as_mut().map(|(_, timings)| timings),
                     },
-                    owner,
-                    input.device_id,
-                    graph,
-                    output.sample_rate,
-                    hosting_profile(input.insertion.destination),
-                    None,
-                    timing.as_mut().map(|(_, timings)| timings),
                 );
             let binding = match begin {
                 Ok(binding) => binding,

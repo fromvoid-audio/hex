@@ -778,7 +778,7 @@ fn admitted_stopped_edit_survives_source_revocation_and_racing_close() {
                 root.close();
             }
         }) {
-            Ok(StoppedEditProgress::Completed(batch)) => break batch,
+            Ok(StoppedEditProgress::Completed(batch)) => break *batch,
             Ok(StoppedEditProgress::Pending)
             | Err(NativeControlError::PreparationBusy | NativeControlError::EditObservationBusy) => {
             }

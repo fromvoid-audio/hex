@@ -191,20 +191,22 @@ fn source_for_profile_with_authored_mode(
     let binding = hosting
         .begin_on_control(
             control,
-            crate::plugin_effects::EffectSelection {
-                module: &path,
-                executable: "Contents/MacOS/fixture",
-                cid: identity_bytes.class.bytes(),
-                executable_sha256: &executable_digest,
-                info_sha256: &info_digest,
+            crate::plugin_effects::BeginEffectRequest {
+                selection: crate::plugin_effects::EffectSelection {
+                    module: &path,
+                    executable: "Contents/MacOS/fixture",
+                    cid: identity_bytes.class.bytes(),
+                    executable_sha256: &executable_digest,
+                    info_sha256: &info_digest,
+                },
+                owner: identity.owner(),
+                device_id: identity.device_id(),
+                graph: 12,
+                sample_rate: rate,
+                profile: mode,
+                restore,
+                timings: None,
             },
-            identity.owner(),
-            identity.device_id(),
-            12,
-            rate,
-            mode,
-            restore,
-            None,
         )
         .unwrap();
     hosting
@@ -308,14 +310,16 @@ fn actual_selected_effect_revalidation_refuses_changed_metadata_before_root_rese
             hosting
                 .begin_on_control(
                     &mut control,
-                    selected,
-                    hex_engine::ProcessorChainOwner::Main,
-                    3,
-                    12,
-                    48_000,
-                    crate::plugin_effects::PluginProfile::Effect,
-                    None,
-                    None,
+                    crate::plugin_effects::BeginEffectRequest {
+                        selection: selected,
+                        owner: hex_engine::ProcessorChainOwner::Main,
+                        device_id: 3,
+                        graph: 12,
+                        sample_rate: 48_000,
+                        profile: crate::plugin_effects::PluginProfile::Effect,
+                        restore: None,
+                        timings: None,
+                    },
                 )
                 .is_err()
         );

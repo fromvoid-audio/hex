@@ -110,14 +110,16 @@ impl ManualBaseCapture {
                 if let Some(cold) = self.cold_fallback.take() {
                     match cold.hosting.begin_on_control(
                         output,
-                        cold.metadata.selection(),
-                        cold.owner,
-                        cold.device_id,
-                        cold.graph,
-                        cold.rate,
-                        cold.profile,
-                        Some(cold.state),
-                        None,
+                        BeginEffectRequest {
+                            selection: cold.metadata.selection(),
+                            owner: cold.owner,
+                            device_id: cold.device_id,
+                            graph: cold.graph,
+                            sample_rate: cold.rate,
+                            profile: cold.profile,
+                            restore: Some(cold.state),
+                            timings: None,
+                        },
                     ) {
                         Ok(scratch) => {
                             self.binding = scratch;

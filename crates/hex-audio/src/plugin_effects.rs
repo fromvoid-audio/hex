@@ -47,7 +47,10 @@ pub use hex_plugin_host::native::StartupTimings as EffectStartupTimings;
 pub use hex_plugin_host::protocol::{
     Presentation as EffectPresentationReceipt, PresentationPlan as EffectPresentationPlan,
 };
-pub use hosting::{EffectPresentation, EffectSelection, Hosting, PluginProfile};
+pub use hosting::{
+    BeginEffectRequest, EffectPresentation, EffectSelection, Hosting, OfflineEffectRequest,
+    PluginProfile,
+};
 pub(crate) use manual_base_capture::BaseCaptureSource;
 pub use manual_base_capture::{ManualBaseCapture, ManualBaseCaptureError};
 mod canonical_bases;

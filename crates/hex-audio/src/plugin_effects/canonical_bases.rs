@@ -254,14 +254,16 @@ impl Hosting {
         } else {
             let scratch = self.begin_on_control(
                 output,
-                original.metadata.selection(),
-                original.identity.owner(),
-                original.identity.device_id(),
-                binding.graph,
-                rate,
-                original.profile,
-                Some(canonical.clone()),
-                None,
+                BeginEffectRequest {
+                    selection: original.metadata.selection(),
+                    owner: original.identity.owner(),
+                    device_id: original.identity.device_id(),
+                    graph: binding.graph,
+                    sample_rate: rate,
+                    profile: original.profile,
+                    restore: Some(canonical.clone()),
+                    timings: None,
+                },
             )?;
             (scratch, false, None, Phase::Prepare)
         };
@@ -376,14 +378,16 @@ impl CanonicalBasesCapture {
                 {
                     match cold.hosting.begin_on_control(
                         output,
-                        cold.metadata.selection(),
-                        cold.owner,
-                        cold.device_id,
-                        cold.graph,
-                        cold.rate,
-                        cold.profile,
-                        Some(canonical.clone()),
-                        None,
+                        BeginEffectRequest {
+                            selection: cold.metadata.selection(),
+                            owner: cold.owner,
+                            device_id: cold.device_id,
+                            graph: cold.graph,
+                            sample_rate: cold.rate,
+                            profile: cold.profile,
+                            restore: Some(canonical.clone()),
+                            timings: None,
+                        },
                     ) {
                         Ok(scratch) => {
                             self.scratch = scratch;

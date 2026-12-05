@@ -32,6 +32,19 @@ pub enum RollingWriteError {
     },
 }
 
+/// Test-only construction parts for [`RollingWorker::from_test_parts`].
+#[cfg(any(test, feature = "worker-test-support"))]
+pub struct RollingWorkerTestParts {
+    pub generation: u64,
+    pub source: RollingSource,
+    pub sample_rate: u32,
+    pub history: Arc<Mutex<RollingHistory>>,
+    pub buffered_frames: usize,
+    pub epoch: u64,
+    pub stop: Arc<AtomicBool>,
+    pub wake: Arc<(Mutex<bool>, Condvar)>,
+}
+
 /// Bounded worker handle draining callback packets into a 60-second RAM circular buffer.
 pub struct RollingWorker {
     generation: u64,
@@ -235,27 +248,17 @@ impl RollingWorker {
     }
 
     #[cfg(any(test, feature = "worker-test-support"))]
-    #[allow(clippy::too_many_arguments)]
-    pub fn from_test_parts(
-        generation: u64,
-        source: RollingSource,
-        sample_rate: u32,
-        history: Arc<Mutex<RollingHistory>>,
-        buffered_frames: usize,
-        epoch: u64,
-        stop: Arc<AtomicBool>,
-        wake: Arc<(Mutex<bool>, Condvar)>,
-    ) -> Self {
+    pub fn from_test_parts(parts: RollingWorkerTestParts) -> Self {
         Self {
-            generation,
-            source,
-            sample_rate,
-            history,
-            buffered_frames: Arc::new(AtomicUsize::new(buffered_frames)),
-            epoch,
-            buffered_epoch: Arc::new(AtomicU64::new(epoch)),
-            stop,
-            wake,
+            generation: parts.generation,
+            source: parts.source,
+            sample_rate: parts.sample_rate,
+            history: parts.history,
+            buffered_frames: Arc::new(AtomicUsize::new(parts.buffered_frames)),
+            epoch: parts.epoch,
+            buffered_epoch: Arc::new(AtomicU64::new(parts.epoch)),
+            stop: parts.stop,
+            wake: parts.wake,
             exited: Arc::new((Mutex::new(true), Condvar::new())),
             handle: None,
         }

@@ -139,14 +139,16 @@ impl PausedEffects {
             let metadata = control.native_source_metadata(original)?;
             let binding = host.begin_on_control(
                 control,
-                metadata.selection(),
-                node.owner,
-                node.device_id,
-                original.graph,
-                node.sample_rate,
-                PluginProfile::Effect,
-                Some(state.clone()),
-                None,
+                hex_audio::plugin_effects::BeginEffectRequest {
+                    selection: metadata.selection(),
+                    owner: node.owner,
+                    device_id: node.device_id,
+                    graph: original.graph,
+                    sample_rate: node.sample_rate,
+                    profile: PluginProfile::Effect,
+                    restore: Some(state.clone()),
+                    timings: None,
+                },
             )?;
             plugins.paused_monitor_sources.push(binding);
             self.preparing = Some(binding);
