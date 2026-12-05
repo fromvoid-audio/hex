@@ -611,6 +611,13 @@ pub enum Request {
         clip: hex_project::ClipId,
         to_audio: bool,
     },
+    /// Scan selected Arrangement audio clips for audible silence and remove
+    /// silent regions/clips in one atomic, undoable edit. Stale targets refuse.
+    RemoveClipSilence {
+        project_generation: u64,
+        revision: u64,
+        clips: Vec<hex_project::ClipId>,
+    },
     CopyTimeRange(hex_project::TimeRange),
     CopyClips(Vec<hex_project::ClipId>),
     CutClips(Vec<hex_project::ClipId>),

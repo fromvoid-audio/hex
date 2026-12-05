@@ -176,6 +176,7 @@ impl EditorView {
                 | Request::SetDeviceParameter { .. }
                 | Request::BounceArrangement { .. }
                 | Request::ConvertClip { .. }
+                | Request::RemoveClipSilence { .. }
                 | Request::Undo
                 | Request::Redo
                 | Request::TuningLibrary {
@@ -639,6 +640,7 @@ impl EditorView {
                 | Request::ChangeProjectSampleRate { .. }
                 | Request::BounceArrangement { .. }
                 | Request::ConvertClip { .. }
+                | Request::RemoveClipSilence { .. }
                 | Request::Undo
                 | Request::SamplerEdit(hex_session::service::SamplerEdit::History(_))
                 | Request::SamplerEdit(hex_session::service::SamplerEdit::Midi(_))

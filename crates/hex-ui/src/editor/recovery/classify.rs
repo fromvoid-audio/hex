@@ -122,7 +122,8 @@ pub(in crate::editor) fn is_graph_republishing_edit(request: &Request) -> bool {
         | Request::ImportToSession { .. }
         | Request::ChangeProjectSampleRate { .. }
         | Request::BounceArrangement { .. }
-        | Request::ConvertClip { .. } => true,
+        | Request::ConvertClip { .. }
+        | Request::RemoveClipSilence { .. } => true,
 
         // Clipboard Copy is read-only; Cut/Paste/Duplicate mutate the graph.
         Request::DeviceClipboard { action, .. } => {
@@ -438,6 +439,11 @@ pub(super) fn request_is_current_for_recovery(
             ..
         }
         | Request::ConvertClip {
+            project_generation,
+            revision,
+            ..
+        }
+        | Request::RemoveClipSilence {
             project_generation,
             revision,
             ..

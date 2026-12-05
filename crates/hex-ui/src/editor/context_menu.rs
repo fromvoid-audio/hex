@@ -65,6 +65,11 @@ pub(super) enum EditorContextAction {
         revision: u64,
         tracks: hex_project::TrackSelectionIds,
     },
+    RemoveClipSilence {
+        generation: u64,
+        revision: u64,
+        clips: Vec<ClipId>,
+    },
     TrackClipboard {
         generation: u64,
         revision: u64,

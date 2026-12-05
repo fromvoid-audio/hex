@@ -24,6 +24,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
         | Request::GainLane { .. }
         | Request::BounceArrangement { .. }
         | Request::ConvertClip { .. }
+        | Request::RemoveClipSilence { .. }
         | Request::EditArrangementSection { .. } => audio_clip_ops::handle(ctx, request),
 
         Request::PaintMidiClip(_) | Request::CommitMidiTake { .. } | Request::Edit(_) => {

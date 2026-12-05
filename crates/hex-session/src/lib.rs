@@ -70,6 +70,7 @@ pub mod import_batch_decode;
 mod import_reuse;
 pub mod package_ingress;
 mod recovered_source;
+pub mod remove_silence;
 mod resident_import;
 pub use recovered_source::{RecoveredSource, RecoverySourceError, recover_wav_to_new_source};
 pub mod service;

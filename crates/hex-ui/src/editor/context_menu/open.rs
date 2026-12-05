@@ -219,6 +219,29 @@ impl EditorView {
                 },
             });
         }
+        if self.mode == super::super::EditorMode::Arrangement {
+            let selected = self.selected_clip_ids();
+            let fallback_tracks = after_track.and_then(|id| self.track_membership(Some(id)));
+            let silence_clips = track_menu_remove_silence_targets(
+                &state.project,
+                &selected,
+                fallback_tracks.as_ref().map(|tracks| tracks.ids()),
+            );
+            if !silence_clips.is_empty()
+                && let Some(menu) = &mut self.interaction.context_menu
+            {
+                menu.items.push(MenuItem {
+                    label: "remove silence",
+                    swatch: None,
+                    checked: false,
+                    action: EditorContextAction::RemoveClipSilence {
+                        generation,
+                        revision,
+                        clips: silence_clips,
+                    },
+                });
+            }
+        }
         if let Some(track) = after_track {
             if let Some(menu) = &mut self.interaction.context_menu {
                 menu.items.push(MenuItem {
@@ -415,6 +438,25 @@ impl EditorView {
                         }),
                     }));
             }
+            if self.mode == super::super::EditorMode::Arrangement {
+                let selected = self.selected_clip_ids();
+                let silence_clips =
+                    clip_menu_remove_silence_targets(&state.project, clip, &selected);
+                if !silence_clips.is_empty()
+                    && let Some(menu) = &mut self.interaction.context_menu
+                {
+                    menu.items.push(MenuItem {
+                        label: "remove silence",
+                        swatch: None,
+                        checked: false,
+                        action: EditorContextAction::RemoveClipSilence {
+                            generation,
+                            revision,
+                            clips: silence_clips,
+                        },
+                    });
+                }
+            }
         }
         if self.mode == super::super::EditorMode::Arrangement {
             self.append_adaptive_grid_choices();
@@ -508,5 +550,173 @@ impl EditorView {
             window.focus(menu.previous_focus.as_ref().unwrap_or(&self.focus));
             cx.notify();
         }
+    }
+}
+
+/// Resolve Arrangement audio clips targeted by "remove silence" from a track
+/// header or arrangement-lane context menu. Prefers any currently selected
+/// Arrangement audio clips; otherwise falls back to all Arrangement audio clips
+/// on the targeted track(s).
+pub(super) fn track_menu_remove_silence_targets(
+    project: &hex_project::Project,
+    selected_clips: &[ClipId],
+    fallback_tracks: Option<&[TrackId]>,
+) -> Vec<ClipId> {
+    let selected_audio: Vec<ClipId> = selected_clips
+        .iter()
+        .copied()
+        .filter(|id| project.clip(*id).is_some())
+        .take(hex_project::MAX_CLIPS)
+        .collect();
+    if !selected_audio.is_empty() {
+        return selected_audio;
+    }
+    let Some(tracks) = fallback_tracks else {
+        return Vec::new();
+    };
+    tracks
+        .iter()
+        .filter_map(|id| project.track(*id))
+        .flat_map(|track| track.clips().iter().map(|clip| clip.id()))
+        .take(hex_project::MAX_CLIPS)
+        .collect()
+}
+
+/// Resolve Arrangement audio clips targeted by "remove silence" from a clip
+/// context menu. Returns empty for MIDI/session clips; targets all selected
+/// Arrangement audio clips when the clicked clip is part of the selection, or
+/// only the clicked clip otherwise.
+pub(super) fn clip_menu_remove_silence_targets(
+    project: &hex_project::Project,
+    clicked_clip: ClipId,
+    selected_clips: &[ClipId],
+) -> Vec<ClipId> {
+    if project.clip(clicked_clip).is_none() {
+        return Vec::new();
+    }
+    if selected_clips.contains(&clicked_clip) {
+        selected_clips
+            .iter()
+            .copied()
+            .filter(|id| project.clip(*id).is_some())
+            .take(hex_project::MAX_CLIPS)
+            .collect()
+    } else {
+        vec![clicked_clip]
+    }
+}
+
+#[cfg(test)]
+mod unit_tests {
+    use super::*;
+    use hex_project::{
+        BeatTime, ClipCommand, Command, Created, Editor, MidiCommand, Project, TrackCommand,
+    };
+    use std::path::PathBuf;
+
+    #[test]
+    fn remove_silence_target_resolution_handles_multi_select_track_fallback_and_midi() {
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+        let Created::Track(t1) = editor
+            .execute(Command::from(TrackCommand::AddTrack { name: "a1".into() }))
+            .unwrap()
+        else {
+            panic!("t1")
+        };
+        let Created::Track(t2) = editor
+            .execute(Command::from(TrackCommand::AddTrack { name: "a2".into() }))
+            .unwrap()
+        else {
+            panic!("t2")
+        };
+        let Created::Asset(asset) = editor
+            .execute(Command::from(ClipCommand::AddAsset {
+                path: PathBuf::from("stem.wav"),
+                sample_rate: 48_000,
+                frames: 96_000,
+            }))
+            .unwrap()
+        else {
+            panic!("asset")
+        };
+        let Created::Clip(a1) = editor
+            .execute(Command::from(ClipCommand::PlaceClip {
+                track: t1,
+                asset,
+                start: 0,
+                duration: 24_000,
+                source_offset: 0,
+                source_length: 24_000,
+                looping: false,
+            }))
+            .unwrap()
+        else {
+            panic!("a1")
+        };
+        let Created::Clip(a2) = editor
+            .execute(Command::from(ClipCommand::PlaceClip {
+                track: t1,
+                asset,
+                start: 24_000,
+                duration: 24_000,
+                source_offset: 24_000,
+                source_length: 24_000,
+                looping: false,
+            }))
+            .unwrap()
+        else {
+            panic!("a2")
+        };
+        let Created::Clip(a3) = editor
+            .execute(Command::from(ClipCommand::PlaceClip {
+                track: t2,
+                asset,
+                start: 0,
+                duration: 24_000,
+                source_offset: 0,
+                source_length: 24_000,
+                looping: false,
+            }))
+            .unwrap()
+        else {
+            panic!("a3")
+        };
+        let Created::Clip(midi) = editor
+            .execute(Command::from(MidiCommand::PlaceMidiClip {
+                track: t2,
+                start: BeatTime::from_quarters(4).unwrap(),
+                length: BeatTime::from_quarters(4).unwrap(),
+            }))
+            .unwrap()
+        else {
+            panic!("midi")
+        };
+        let project = editor.project();
+
+        // Multi-clip audio selection across tracks filters out MIDI and keeps audio clips.
+        assert_eq!(
+            track_menu_remove_silence_targets(project, &[a1, a3, midi], Some(&[t1])),
+            vec![a1, a3]
+        );
+        // Empty selection on a track header falls back to all Arrangement audio clips on that track.
+        assert_eq!(
+            track_menu_remove_silence_targets(project, &[], Some(&[t1])),
+            vec![a1, a2]
+        );
+        // Empty selection on empty arrangement lane offers no targets.
+        assert!(track_menu_remove_silence_targets(project, &[], None).is_empty());
+
+        // Clip context menu on a selected audio clip operates on the full audio selection.
+        assert_eq!(
+            clip_menu_remove_silence_targets(project, a1, &[a1, a3, midi]),
+            vec![a1, a3]
+        );
+        // Clip context menu on an unselected audio clip targets only that clip.
+        assert_eq!(
+            clip_menu_remove_silence_targets(project, a2, &[a1, a3]),
+            vec![a2]
+        );
+        // Clip context menu on a MIDI clip never offers remove silence.
+        assert!(clip_menu_remove_silence_targets(project, midi, &[a1, midi]).is_empty());
     }
 }
