@@ -608,6 +608,9 @@ pub(in crate::editor) fn render_track(
         first_device,
         visible_chain_bounds,
     );
+    if geometry.is_empty() && proposed.is_none() {
+        panel = panel.child(device_add::empty_chain_section(view, cx));
+    }
     if sample_drop && track.instrument().is_none() {
         let line = sample_insertion_marker();
         panel = panel.child(line);

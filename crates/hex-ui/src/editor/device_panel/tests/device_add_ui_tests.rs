@@ -224,3 +224,76 @@ fn meter_add_inserts_at_middle_and_end_with_one_undo_in_all_owners(cx: &mut Test
         assert_eq!(view.state.as_ref().unwrap().project.snapshot(), before);
     });
 }
+
+#[gpui::test]
+fn empty_chain_section_inserts_first_device_and_hides_once_populated_in_all_owners(
+    cx: &mut TestAppContext,
+) {
+    let (service, _, track, _, _, _) = actor_utility_fixture();
+    service
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "empty".into(),
+            },
+        )))
+        .unwrap();
+    let empty_track = match receive_service_event(&service).created {
+        Some(Created::Track(id)) => id,
+        other => panic!("expected track, got {other:?}"),
+    };
+    service
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddReturnTrack {
+                name: "return".into(),
+            },
+        )))
+        .unwrap();
+    let state = receive_service_event(&service).state;
+    let return_id = state.project.return_tracks()[0].id();
+    let (handle, editor) = actor_editor_window(cx, service, state, track);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(1800.0), px(800.0)));
+
+    // Non-empty track must not render the empty-chain section.
+    focus_owner(&editor, &mut visual, DevicePanelOwner::Track(track));
+    assert!(visual.debug_bounds("device-chain-empty-section").is_none());
+
+    for owner in [
+        DevicePanelOwner::Track(empty_track),
+        DevicePanelOwner::Main,
+        DevicePanelOwner::Return(return_id),
+    ] {
+        focus_owner(&editor, &mut visual, owner);
+        let section = visual
+            .debug_bounds("device-chain-empty-section")
+            .expect("empty chain must show the first-device section");
+        let button = visual
+            .debug_bounds("device-chain-empty-add")
+            .expect("empty chain section must contain the + button");
+        assert_eq!(section.size.height, px(DEVICE_FRAME_HEIGHT));
+        assert!(button.left() >= section.left() && button.right() <= section.right());
+
+        click(&mut visual, "device-chain-empty-add".into());
+        editor.update(&mut visual, |view, _| {
+            view.project_generation += 1;
+            assert_eq!(device_add::before(view, owner), None);
+            view.project_generation -= 1;
+        });
+        editor.read_with(&visual, |view, _| {
+            assert!(view.device_panel.add_menu_open);
+            assert_eq!(device_add::before(view, owner), Some(None));
+        });
+
+        click(&mut visual, catalog_entry(owner));
+        pump(&editor, &mut visual);
+        editor.read_with(&visual, |view, _| {
+            let state = view.state.as_ref().unwrap();
+            assert_eq!(chain_ids(&state.project, owner).len(), 1);
+            assert!(!view.device_panel.add_menu_open);
+        });
+        assert!(
+            visual.debug_bounds("device-chain-empty-section").is_none(),
+            "empty-chain section must disappear once the first device exists"
+        );
+    }
+}
