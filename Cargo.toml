@@ -20,7 +20,7 @@ all = "warn"
 [patch.crates-io]
 gpui = { path = "third_party/gpui" }
 
-# Pinned Core Audio route-probe repair; see third_party/cpal/HEX-PATCHES.md.
+# Pinned Core Audio bounded-output, timing, and RT-safety hooks; see third_party/cpal/HEX-PATCHES.md.
 cpal = { path = "third_party/cpal" }
 
 # Pinned future-compatibility repairs; see third_party/block/HEX-PATCHES.md and third_party/proc-macro-error2/HEX-PATCHES.md.

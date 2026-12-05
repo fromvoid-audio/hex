@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import re
 
-POLICY_VERSION = 55
+POLICY_VERSION = 56
 UI_PACKAGES = {"hex-ui", "hex-widgets"}
 # Opaque state reaches storage through runtime type IDs, not a Cargo dependency.
 # Changes here must be reviewed with the real registration/codec consumers.
@@ -37,10 +37,11 @@ TOOLING = {
     "scripts/test_shards.py", "scripts/python_shards.py",
 }
 TOOLING_PREFIXES = ("scripts/hex_ci/",)
-# Excluded Hex-authored FFI/SHM crates that sit outside the Cargo workspace
-# to keep workspace-wide `unsafe_code = "forbid"` intact. Changes inside these
-# crates or their owning adapter crates trigger explicit manifest-path tests.
-EXCLUDED_FFI_CRATES: dict[str, dict[str, str]] = {
+# Excluded Hex-authored FFI/SHM crates and patched vendored dependencies that sit
+# outside the Cargo workspace to keep workspace-wide `unsafe_code = "forbid"`
+# intact. Changes inside these crates (or owning adapter crates when
+# `trigger_on_owner` is enabled) trigger explicit manifest/third-party checks.
+EXCLUDED_FFI_CRATES: dict[str, dict[str, object]] = {
     "mts-esp-master": {
         "prefix": "third_party/mts-esp-master/",
         "manifest": "third_party/mts-esp-master/Cargo.toml",
@@ -59,7 +60,32 @@ EXCLUDED_FFI_CRATES: dict[str, dict[str, str]] = {
         "owner": "hex-device-packages",
         "step_id": "hex-device-abi-tests",
     },
+    "cpal": {
+        "prefix": "third_party/cpal/",
+        "manifest": "third_party/cpal/Cargo.toml",
+        "owner": "hex-audio",
+        "step_id": "third-party-cpal-checks",
+        "check_crate": "cpal",
+        "trigger_on_owner": False,
+    },
+    "gpui": {
+        "prefix": "third_party/gpui/",
+        "manifest": "third_party/gpui/Cargo.toml",
+        "owner": "hex-ui-kit",
+        "owners": ("hex-ui-kit", "hex-widgets", "hex-ui", "hex-sandbox", "hex-desktop"),
+        "step_id": "third-party-gpui-checks",
+        "check_crate": "gpui",
+        "trigger_on_owner": False,
+    },
 }
+
+
+def excluded_crate_owners(info: dict[str, object]) -> tuple[str, ...]:
+    """Return the workspace owner crate(s) for an excluded third_party entry."""
+    owners = info.get("owners")
+    if owners is not None:
+        return tuple(str(name) for name in owners)
+    return (str(info["owner"]),)
 
 
 # Reviewed test-only features that add APIs/tests without changing default behavior,

@@ -615,7 +615,7 @@ fn coordinate(
     // retained output history. These are pre-recording frames: the UI is not
     // told recording has begun until the WAV header is written below.
     #[cfg(target_os = "macos")]
-    let same_clock = input.source().0.cpal_id().0 == cpal::HostId::CoreAudio
+    let same_clock = input.source().0.cpal_id().host() == cpal::HostId::CoreAudio
         && index.packet(0).is_some_and(|packet| {
             packet.clock.origin == crate::sample_recording::OutputClockOrigin::CoreAudioHostTime
         });

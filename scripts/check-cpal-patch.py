@@ -85,11 +85,13 @@ def main() -> int:
         errors.append("hex-patches.diff")
     if not errors:
         errors.extend(verify_cumulative_patch(root, manifest))
+    if manifest.get("version") != "0.18.2":
+        errors.append(f"unexpected cpal version: {manifest.get('version')}")
     if errors:
         print(f"cpal provenance mismatch: {errors}", file=sys.stderr)
         return 1
     changed = sum(d["original"] != d["current"] for d in expected.values())
-    print(f"cpal 0.17.3 provenance verified: {len(expected)} files, {changed} source deltas")
+    print(f"cpal {manifest['version']} provenance verified: {len(expected)} files, {changed} source deltas")
     return 0
 
 

@@ -862,8 +862,17 @@ def boundary_steps(plan: dict) -> tuple[Step, ...]:
                                "--lib", "--bins", "--locked", "--features", ",".join(consumer_lint_features),
                                "--", "-D", "warnings")))
     for crate_key in boundary.get("excluded_ffi_crates", ()):
-        step_id = _ci_plan().EXCLUDED_FFI_CRATES[crate_key]["step_id"]
-        steps.append(next(s for s in _full_steps() if s.step_id == step_id))
+        info = _ci_plan().EXCLUDED_FFI_CRATES[crate_key]
+        step_id = str(info["step_id"])
+        check_crate = info.get("check_crate")
+        if check_crate:
+            steps.append(Step(
+                step_id,
+                ("python3", "scripts/check-third-party.py", "--crate", str(check_crate)),
+                uses_cargo_target=True,
+            ))
+        else:
+            steps.append(next(s for s in _full_steps() if s.step_id == step_id))
     desktop_compiled = any(
         runs_rust_tests(step.argv)
         and not ({"--doc", "--lib", "--test", "--example", "--bench"} & set(step.argv))

@@ -222,7 +222,7 @@ impl CoordinatedOutcome {
             return Err(ArrangementTakeError::InconsistentInput);
         }
         #[cfg(target_os = "macos")]
-        let input_is_coreaudio = input.input_device.cpal_id().0 == cpal::HostId::CoreAudio;
+        let input_is_coreaudio = input.input_device.cpal_id().host() == cpal::HostId::CoreAudio;
         #[cfg(not(target_os = "macos"))]
         let input_is_coreaudio = false;
         if !input_is_coreaudio

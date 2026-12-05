@@ -16,15 +16,12 @@ fn frame_ns(frames: u64, rate: u32) -> u128 {
 }
 fn instant(nanos: u128) -> cpal::StreamInstant {
     cpal::StreamInstant::new(
-        i64::try_from(nanos / 1_000_000_000).unwrap(),
+        u64::try_from(nanos / 1_000_000_000).unwrap(),
         u32::try_from(nanos % 1_000_000_000).unwrap(),
     )
 }
 fn as_ns(instant: cpal::StreamInstant) -> u128 {
-    instant
-        .duration_since(&cpal::StreamInstant::new(0, 0))
-        .unwrap()
-        .as_nanos()
+    instant.duration_since(cpal::StreamInstant::ZERO).as_nanos()
 }
 fn marker_time(clock: OutputClock, local_frame: usize, rate: u32) -> Option<u128> {
     (clock.origin == OutputClockOrigin::CoreAudioHostTime).then(|| {

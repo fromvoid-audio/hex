@@ -296,7 +296,7 @@ fn run_worker(
     output: WriterOutput<cpal::StreamInstant>,
 ) -> Result<(), String> {
     let host = cpal::default_host();
-    if id.cpal_id().0 != host.id() {
+    if id.cpal_id().host() != host.id() {
         return Err("audio input belongs to a different host".into());
     }
     let mut selected = None;
@@ -358,13 +358,16 @@ fn run_worker(
     };
     let stream = device
         .build_input_stream(
-            &stream_config,
+            stream_config,
             move |samples: &[f32], info: &cpal::InputCallbackInfo| {
                 if let Some(writer) = data.owner_mut() {
                     writer.submit(samples, info.timestamp().capture);
                 }
             },
-            move |_error| {
+            move |error: cpal::Error| {
+                if error.kind() == cpal::ErrorKind::Xrun {
+                    return;
+                }
                 if let Some(state) = errors.owner_ref() {
                     state.fail(DEVICE_FAILED);
                 }

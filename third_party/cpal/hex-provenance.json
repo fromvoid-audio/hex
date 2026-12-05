@@ -1,273 +1,329 @@
 {
-  "archive_sha256": "d8942da362c0f0d895d7cac616263f2f9424edc5687364dfd1d25ef7eba506d7",
+  "archive_sha256": "6f02e8d0327b42d3e2e4ab2119af397344eb9fc54a34bf0ddeaa1277af8681f1",
   "files": {
     ".cargo_vcs_info.json": {
-      "current": "0bb00f17ac0d0898ff3088aa00aebd58ff4ffae59604c182958198f5aefe6175",
-      "original": "0bb00f17ac0d0898ff3088aa00aebd58ff4ffae59604c182958198f5aefe6175"
+      "current": "c9e2982757d50228a3de2bdc496a331d4359ee44e5fd694b1a15a38cb80a56ff",
+      "original": "c9e2982757d50228a3de2bdc496a331d4359ee44e5fd694b1a15a38cb80a56ff"
     },
     ".github/actions/determine-msrv/action.yml": {
-      "current": "71aa721acfccbd9a42e5f611184e58960410b7f14d5453fa2fd86d13a261e2cc",
-      "original": "71aa721acfccbd9a42e5f611184e58960410b7f14d5453fa2fd86d13a261e2cc"
+      "current": "841831f68938334a753033bb1b7ad9f85d64b3f2632e0c3c08e5f8ed522187d7",
+      "original": "841831f68938334a753033bb1b7ad9f85d64b3f2632e0c3c08e5f8ed522187d7"
     },
     ".github/actions/setup-asio/action.yml": {
       "current": "1449b48b8a7cbe7c9525577f96c4da2b082ba2650cd92944e779cc68aef57e23",
       "original": "1449b48b8a7cbe7c9525577f96c4da2b082ba2650cd92944e779cc68aef57e23"
     },
     ".github/workflows/platforms.yml": {
-      "current": "86291a95ae7dff9a0ffc2e7c79bc13fc8cc9c4cd87c1d5bfaa6596577a39113f",
-      "original": "86291a95ae7dff9a0ffc2e7c79bc13fc8cc9c4cd87c1d5bfaa6596577a39113f"
+      "current": "e325c8a782ab2d1a279b3159cc73ecfa2a2734195e2bf67b6003b56574585077",
+      "original": "e325c8a782ab2d1a279b3159cc73ecfa2a2734195e2bf67b6003b56574585077"
     },
     ".github/workflows/quality.yml": {
-      "current": "1b67c8adab47ddb5d5e8dd78f3a3b035ae63f372b4c953231bf922b4899049c7",
-      "original": "1b67c8adab47ddb5d5e8dd78f3a3b035ae63f372b4c953231bf922b4899049c7"
+      "current": "e9b8437d234b4cf2340c9ae3721175a86edf6192df31e6ffe7a36ce715ff3fa4",
+      "original": "e9b8437d234b4cf2340c9ae3721175a86edf6192df31e6ffe7a36ce715ff3fa4"
     },
     ".github/workflows/sanitizers.yml": {
       "current": "8f2e81fdfa4a063335cf5f1e7e5f64914a5db770195b82e5d2684d18cf1b2e38",
       "original": "8f2e81fdfa4a063335cf5f1e7e5f64914a5db770195b82e5d2684d18cf1b2e38"
     },
     ".gitignore": {
-      "current": "aea853438203f8cb787dfdeb1ea8ed1c2276913e7dd435d2126b685ba327d8af",
-      "original": "aea853438203f8cb787dfdeb1ea8ed1c2276913e7dd435d2126b685ba327d8af"
+      "current": "c922e38cb8301a1edfccd41c869bf92688ed656cf8f36539ebad845d361cb0d2",
+      "original": "c922e38cb8301a1edfccd41c869bf92688ed656cf8f36539ebad845d361cb0d2"
     },
     "CHANGELOG.md": {
-      "current": "d43bc0d90202925ef891da6cc313314bc39c95d79d2bd7da227cfa36ee799a48",
-      "original": "d43bc0d90202925ef891da6cc313314bc39c95d79d2bd7da227cfa36ee799a48"
+      "current": "aed701504812c37c6ffe674e522ac385af0c25648747e4e9de3be4b36d67e7cf",
+      "original": "aed701504812c37c6ffe674e522ac385af0c25648747e4e9de3be4b36d67e7cf"
+    },
+    "CODE_OF_CONDUCT.md": {
+      "current": "bf85f492201123d08703d59b70560c896b161b6f45265f385808ab8b2186d038",
+      "original": "bf85f492201123d08703d59b70560c896b161b6f45265f385808ab8b2186d038"
+    },
+    "CONTRIBUTING.md": {
+      "current": "cc13d9e30d58119ba0cc86fa5462fd2b82bc0968b6d022b276e3c88031f846f3",
+      "original": "cc13d9e30d58119ba0cc86fa5462fd2b82bc0968b6d022b276e3c88031f846f3"
     },
     "Cargo.lock": {
-      "current": "6a0e4997f2e756e14fe6625b5b3b670ccc42bb6712f088d435caf3c784909ae2",
-      "original": "6a0e4997f2e756e14fe6625b5b3b670ccc42bb6712f088d435caf3c784909ae2"
+      "current": "fd326c05edf7a1117e1ca18f167737c72abbe75b0f2169946ca042ec3aa3a47e",
+      "original": "fd326c05edf7a1117e1ca18f167737c72abbe75b0f2169946ca042ec3aa3a47e"
     },
     "Cargo.toml": {
-      "current": "b356ad487418771557b9051659df2155c8a213ed674fd9a35c0850c9930511b1",
-      "original": "b356ad487418771557b9051659df2155c8a213ed674fd9a35c0850c9930511b1"
+      "current": "3d12cc7e5a8744461a2173c5cd8ac5b61e6067ace219cb3fd45a31894830198b",
+      "original": "3d12cc7e5a8744461a2173c5cd8ac5b61e6067ace219cb3fd45a31894830198b"
     },
     "Cargo.toml.orig": {
-      "current": "c98729ec34f33bdafc7c65bcaaef2c0f64d3d662b04297d63746e7da6a843c77",
-      "original": "c98729ec34f33bdafc7c65bcaaef2c0f64d3d662b04297d63746e7da6a843c77"
+      "current": "09cf65ef4c78a12ce619ef55c3e5235b2d310cc30995044d7779b8525e77fdf2",
+      "original": "09cf65ef4c78a12ce619ef55c3e5235b2d310cc30995044d7779b8525e77fdf2"
     },
     "Cross.toml": {
-      "current": "06047f85f2ce79b66f10ef06afeb5bce9314d333a005f75cd95844576c2907e7",
-      "original": "06047f85f2ce79b66f10ef06afeb5bce9314d333a005f75cd95844576c2907e7"
+      "current": "765ade505530dff6fda5103fb8b460071797ddaa6d0c995c54402fdba08d1c03",
+      "original": "765ade505530dff6fda5103fb8b460071797ddaa6d0c995c54402fdba08d1c03"
     },
     "Dockerfile": {
-      "current": "0350002d32dd1567bbfe866ca278e838bea1b8386db694e5fe3310dbc10a7dbf",
-      "original": "0350002d32dd1567bbfe866ca278e838bea1b8386db694e5fe3310dbc10a7dbf"
+      "current": "bdc181d3831c762287a9bdc85ba5f137687daab26a031e1272e41c60de195c40",
+      "original": "bdc181d3831c762287a9bdc85ba5f137687daab26a031e1272e41c60de195c40"
     },
     "LICENSE": {
       "current": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
       "original": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
     },
     "README.md": {
-      "current": "f738f60bea4083c6f09624c64d5330729a23023d12f92703614c6d801702878b",
-      "original": "f738f60bea4083c6f09624c64d5330729a23023d12f92703614c6d801702878b"
+      "current": "9505abe063ab8411949099be28bb79b8e02e88d1281db84b87bbf1e7b0fa0599",
+      "original": "9505abe063ab8411949099be28bb79b8e02e88d1281db84b87bbf1e7b0fa0599"
+    },
+    "SECURITY.md": {
+      "current": "2746eb40616bd4a89b1fc0f569e463a816e428fae8284315de0f4c74b268c582",
+      "original": "2746eb40616bd4a89b1fc0f569e463a816e428fae8284315de0f4c74b268c582"
     },
     "UPGRADING.md": {
-      "current": "4c69b1137f666f26ecf752aef0f61f276a1f1ba021319922de496cbce6aa1516",
-      "original": "4c69b1137f666f26ecf752aef0f61f276a1f1ba021319922de496cbce6aa1516"
+      "current": "691e960d04e4119428b51137d53dff7095d7236c69e31caf142e722382992e95",
+      "original": "691e960d04e4119428b51137d53dff7095d7236c69e31caf142e722382992e95"
     },
     "build.rs": {
       "current": "b0651bd72ccfff6bf04371dfa899738f75866cdd1a134217a52611ff9dffb46e",
       "original": "b0651bd72ccfff6bf04371dfa899738f75866cdd1a134217a52611ff9dffb46e"
     },
     "examples/beep.rs": {
-      "current": "9b02b9149568ac5a8cd197cd4d3be06a304381164278df306b89b4e374f6ad76",
-      "original": "9b02b9149568ac5a8cd197cd4d3be06a304381164278df306b89b4e374f6ad76"
+      "current": "b0b1ee952ef70ba28c2627865d7d202da44fa9c37626a98a49acba355bd688d1",
+      "original": "b0b1ee952ef70ba28c2627865d7d202da44fa9c37626a98a49acba355bd688d1"
     },
     "examples/custom.rs": {
-      "current": "1784b7a382844e95e1202eadaf17de74b3050a115bf8561e9acbe22a461cba42",
-      "original": "1784b7a382844e95e1202eadaf17de74b3050a115bf8561e9acbe22a461cba42"
+      "current": "8a0ced204e4782564cf01943d33bd753d363d4b1568934fd3cf058efe787d387",
+      "original": "8a0ced204e4782564cf01943d33bd753d363d4b1568934fd3cf058efe787d387"
     },
     "examples/enumerate.rs": {
       "current": "4019366e0d38dfbf0f3b9aee012d034777e40f39fbbdf6bb26c8d8a158cdc2a9",
       "original": "4019366e0d38dfbf0f3b9aee012d034777e40f39fbbdf6bb26c8d8a158cdc2a9"
     },
     "examples/feedback.rs": {
-      "current": "7a5b1082cc6080b3e3587d12847a5507bfff81aeb29058ad3d74415e72ce8c86",
-      "original": "7a5b1082cc6080b3e3587d12847a5507bfff81aeb29058ad3d74415e72ce8c86"
+      "current": "4085a2d52a2e0d3eab96012864e563c5527ada168cd1db1a4858d33f3aa75df8",
+      "original": "4085a2d52a2e0d3eab96012864e563c5527ada168cd1db1a4858d33f3aa75df8"
     },
     "examples/record_wav.rs": {
-      "current": "77d18a6e7b5c2a7cffd1a4d5f58a1c22bea1a60152cd8e076d0ab9934b46c996",
-      "original": "77d18a6e7b5c2a7cffd1a4d5f58a1c22bea1a60152cd8e076d0ab9934b46c996"
+      "current": "2a3519d2c6abf9c82ad4b8154613e29d6dee62f1dd5bdec69307ecdf55295f76",
+      "original": "2a3519d2c6abf9c82ad4b8154613e29d6dee62f1dd5bdec69307ecdf55295f76"
     },
     "examples/synth_tones.rs": {
-      "current": "bb26a4979b9634ed2b1a59d50e70a3f28d41845c889ebf73236a1f8fbf8ddaf2",
-      "original": "bb26a4979b9634ed2b1a59d50e70a3f28d41845c889ebf73236a1f8fbf8ddaf2"
+      "current": "7193719771a0f0c1a288ef611148138f9cb8bde8ec1b4a4eefdc8fca829294f9",
+      "original": "7193719771a0f0c1a288ef611148138f9cb8bde8ec1b4a4eefdc8fca829294f9"
     },
     "rustfmt.toml": {
       "current": "f1a22634bbffec62822faa208b352d302c19c2f70e29e57613b9df18d7c2fc36",
       "original": "f1a22634bbffec62822faa208b352d302c19c2f70e29e57613b9df18d7c2fc36"
     },
     "src/device_description.rs": {
-      "current": "e93158372ab8cc5330cdd2e2b84b7de4d31f6790d25fb010d1610ab3363d48be",
-      "original": "e93158372ab8cc5330cdd2e2b84b7de4d31f6790d25fb010d1610ab3363d48be"
+      "current": "179e70a7fbf88d2aa2bfead1efe5f4523f5486c61289a2cf177559cbcee7de07",
+      "original": "179e70a7fbf88d2aa2bfead1efe5f4523f5486c61289a2cf177559cbcee7de07"
     },
     "src/error.rs": {
-      "current": "a10d178e8ccb723f32594c0757dff107ee9ffdee7d84f2b957be55338427fa6d",
-      "original": "a10d178e8ccb723f32594c0757dff107ee9ffdee7d84f2b957be55338427fa6d"
+      "current": "617b9c04d71d31973d18e80ffb245a2ba68f859512506286a6ed190405e584e8",
+      "original": "617b9c04d71d31973d18e80ffb245a2ba68f859512506286a6ed190405e584e8"
     },
     "src/host/aaudio/convert.rs": {
-      "current": "c572f95d41a56b54c38e3fda4a464c918351048b2869c15a45030a6db04d9b81",
-      "original": "c572f95d41a56b54c38e3fda4a464c918351048b2869c15a45030a6db04d9b81"
+      "current": "785c948b3ad2837161fef4c192c7f3cf8818c664f5dbeec49e9e6cf630636484",
+      "original": "785c948b3ad2837161fef4c192c7f3cf8818c664f5dbeec49e9e6cf630636484"
     },
     "src/host/aaudio/java_interface.rs": {
       "current": "a3939e7715b16504b02e65393a13dc0e553257777e20b8a49feda3f0dc0a67f9",
       "original": "a3939e7715b16504b02e65393a13dc0e553257777e20b8a49feda3f0dc0a67f9"
     },
     "src/host/aaudio/java_interface/audio_features.rs": {
-      "current": "aa45d6355b7024ca2f8950ffa33db38ba41498a5a3331fa6ed57812f4fd970c8",
-      "original": "aa45d6355b7024ca2f8950ffa33db38ba41498a5a3331fa6ed57812f4fd970c8"
+      "current": "5b0f3229f3c0621d35d15a69c355636ce5feea525d26f0a88eced64b181b6c9b",
+      "original": "5b0f3229f3c0621d35d15a69c355636ce5feea525d26f0a88eced64b181b6c9b"
     },
     "src/host/aaudio/java_interface/audio_manager.rs": {
-      "current": "618088bc7e5e3f79573470ce360ffb9119255d08c85f6e46ad3f4f5c5ac6fb33",
-      "original": "618088bc7e5e3f79573470ce360ffb9119255d08c85f6e46ad3f4f5c5ac6fb33"
+      "current": "92cba29e41cb42c3aa2ac3cd403c8ec7d498bac656ba5110af70e865869579d2",
+      "original": "92cba29e41cb42c3aa2ac3cd403c8ec7d498bac656ba5110af70e865869579d2"
     },
     "src/host/aaudio/java_interface/definitions.rs": {
-      "current": "334e44a0444b09efc2a51c391bbbb5ebbbd4ba785feaa99619e7aff577161dbc",
-      "original": "334e44a0444b09efc2a51c391bbbb5ebbbd4ba785feaa99619e7aff577161dbc"
+      "current": "4fd2097e12efa8feaeb3f15de260720180035d724eb6eaaba9429d133f035d09",
+      "original": "4fd2097e12efa8feaeb3f15de260720180035d724eb6eaaba9429d133f035d09"
     },
     "src/host/aaudio/java_interface/devices_info.rs": {
-      "current": "81a0d750c8732d39f0edeef04acc0121c896257a345e8fd0f21e10d1c4d0cd07",
-      "original": "81a0d750c8732d39f0edeef04acc0121c896257a345e8fd0f21e10d1c4d0cd07"
+      "current": "1ca88b73c4766478892e3ee9bf0ea3705b25e65bfb52d6db785c5c40facb99f8",
+      "original": "1ca88b73c4766478892e3ee9bf0ea3705b25e65bfb52d6db785c5c40facb99f8"
     },
     "src/host/aaudio/java_interface/utils.rs": {
-      "current": "4cc088cfa62338deaa1d898dd8cc38d2c5b87b241d78b8ca02025fa82c826e94",
-      "original": "4cc088cfa62338deaa1d898dd8cc38d2c5b87b241d78b8ca02025fa82c826e94"
+      "current": "1a16553bd31f6ec7d1dfbfa92f342f12ffa363df8e2ffc9320434a84ded3ee70",
+      "original": "1a16553bd31f6ec7d1dfbfa92f342f12ffa363df8e2ffc9320434a84ded3ee70"
     },
     "src/host/aaudio/mod.rs": {
-      "current": "53aed2d052930d3b6bff1bcf883b90b203f6404c6b4ce8b105827928706f2e9e",
-      "original": "53aed2d052930d3b6bff1bcf883b90b203f6404c6b4ce8b105827928706f2e9e"
+      "current": "e5e0d82fcb74ce22ff9b47e22e4724d608af2ec7075559bb3dfd0569b558c26d",
+      "original": "e5e0d82fcb74ce22ff9b47e22e4724d608af2ec7075559bb3dfd0569b558c26d"
     },
     "src/host/alsa/enumerate.rs": {
-      "current": "d8f5ecfc20509e7ff9b3a80720ffb71d28a2df9131eaa101f29c0b5f3e1e37f7",
-      "original": "d8f5ecfc20509e7ff9b3a80720ffb71d28a2df9131eaa101f29c0b5f3e1e37f7"
+      "current": "9dd91b8c570096d71cad2646ae58c5a3ebd925c0c887fd1d667e930db3f2ae03",
+      "original": "9dd91b8c570096d71cad2646ae58c5a3ebd925c0c887fd1d667e930db3f2ae03"
     },
     "src/host/alsa/mod.rs": {
-      "current": "3cc36cb9bf877fbaa9a1336f1cbd77b6a4af594a65a90defee6258e1bfd4d2a7",
-      "original": "3cc36cb9bf877fbaa9a1336f1cbd77b6a4af594a65a90defee6258e1bfd4d2a7"
+      "current": "ece7cc31f84d9460934bef283c8d1d16b3a9ca59f29a0d8181db6cecb832857b",
+      "original": "ece7cc31f84d9460934bef283c8d1d16b3a9ca59f29a0d8181db6cecb832857b"
     },
     "src/host/asio/device.rs": {
-      "current": "1e29d8b68437eb34e041da02f049ea438026f7c5729b7f43cc9c9d89454c47bd",
-      "original": "1e29d8b68437eb34e041da02f049ea438026f7c5729b7f43cc9c9d89454c47bd"
+      "current": "5d2652131543bc75925ee8c94c8c2f16893cd67ee2343b545a9da8594ff2e787",
+      "original": "5d2652131543bc75925ee8c94c8c2f16893cd67ee2343b545a9da8594ff2e787"
     },
     "src/host/asio/mod.rs": {
-      "current": "2e27f4100dac308668342678fe66707d2c25eb925e3d646ca6ebf663a132d313",
-      "original": "2e27f4100dac308668342678fe66707d2c25eb925e3d646ca6ebf663a132d313"
+      "current": "e6428042aedda7089267654ab4d28e977185714b330214a139bcea659e69e039",
+      "original": "e6428042aedda7089267654ab4d28e977185714b330214a139bcea659e69e039"
     },
     "src/host/asio/stream.rs": {
-      "current": "0e2338e53a5416ad623f99fa114d8676c5def4bfc5490b5cbc021fbc655ba4fe",
-      "original": "0e2338e53a5416ad623f99fa114d8676c5def4bfc5490b5cbc021fbc655ba4fe"
+      "current": "9de00dee3a8e3596a722c86f261d1ed50d8618bdcc97d62bfbc7f1f42db2922a",
+      "original": "9de00dee3a8e3596a722c86f261d1ed50d8618bdcc97d62bfbc7f1f42db2922a"
     },
     "src/host/audioworklet/dependent_module.rs": {
       "current": "89e15745966f11d82545d8c5dd174fcb9ace4a8bab9061810e1ebd7a5713d872",
       "original": "89e15745966f11d82545d8c5dd174fcb9ace4a8bab9061810e1ebd7a5713d872"
     },
     "src/host/audioworklet/mod.rs": {
-      "current": "c9863cc0e720cdc6f1b375e5bd97f503450b0530a7b48c946ed090d2ed839ad8",
-      "original": "c9863cc0e720cdc6f1b375e5bd97f503450b0530a7b48c946ed090d2ed839ad8"
+      "current": "0fa818fb1e1f39f323005fa8c5a8d107876ad202dc1a36b5d3cf4c163c4e3264",
+      "original": "0fa818fb1e1f39f323005fa8c5a8d107876ad202dc1a36b5d3cf4c163c4e3264"
     },
     "src/host/audioworklet/worklet.js": {
       "current": "2bd5268eca0a6bcf688bb35eb865bbb4d3d8539d59f50f8e72996ac5ce76e276",
       "original": "2bd5268eca0a6bcf688bb35eb865bbb4d3d8539d59f50f8e72996ac5ce76e276"
     },
+    "src/host/com.rs": {
+      "current": "3603777ef1ba05e785976c8f40ecd5c3ecd6f23f5432328924c16b5ce477246a",
+      "original": "3603777ef1ba05e785976c8f40ecd5c3ecd6f23f5432328924c16b5ce477246a"
+    },
     "src/host/coreaudio/ios/enumerate.rs": {
-      "current": "e9ea3c056bd9022177c4086478f655cfbf2a4aa07d50087baea14f2ef153d520",
-      "original": "e9ea3c056bd9022177c4086478f655cfbf2a4aa07d50087baea14f2ef153d520"
+      "current": "22c7ee6be74139da516881fd149bd70d538ef94babeb8d0284885f21698a4a0f",
+      "original": "22c7ee6be74139da516881fd149bd70d538ef94babeb8d0284885f21698a4a0f"
     },
     "src/host/coreaudio/ios/mod.rs": {
-      "current": "e64c7f14f833251c8a884f5d379b03395723833f4ebc0a57999590dd2c456043",
-      "original": "e64c7f14f833251c8a884f5d379b03395723833f4ebc0a57999590dd2c456043"
+      "current": "9cd978a05c99821d6d2d2c640041eec355c54cfb41867d1628256ca0cc185bf5",
+      "original": "9cd978a05c99821d6d2d2c640041eec355c54cfb41867d1628256ca0cc185bf5"
+    },
+    "src/host/coreaudio/ios/session_event_manager.rs": {
+      "current": "d9a686b9d17ba6161b86e5d0a58df2eeef6d016cb9b369f606b19fa80d11d0c0",
+      "original": "d9a686b9d17ba6161b86e5d0a58df2eeef6d016cb9b369f606b19fa80d11d0c0"
     },
     "src/host/coreaudio/macos/device.rs": {
-      "current": "8831f3b50f486e68d1a32a7c2b0ccf92582f399c04f7aef5ec6f601e421cb0ed",
-      "original": "d5ccdc81b1c2fabb138d60362b3175bbd134b96897856db37231118dcf9ab70b"
+      "current": "07ac64b7acdd6eb4642cf25516c81da53556a820084ed34506d432149e07a026",
+      "original": "ce2ef6ebf1beb54f357053b3e655ce8940fca76de4584fb089650047996aca77"
     },
     "src/host/coreaudio/macos/enumerate.rs": {
-      "current": "0f681f9719f277cee18cffe4359c403cbf708116f08586019279e26b91309365",
-      "original": "0f681f9719f277cee18cffe4359c403cbf708116f08586019279e26b91309365"
+      "current": "75e2dab7e84135db5b7db59073695d7981ed8dac2db1d20495aea1de5ca61ec6",
+      "original": "75e2dab7e84135db5b7db59073695d7981ed8dac2db1d20495aea1de5ca61ec6"
     },
     "src/host/coreaudio/macos/loopback.rs": {
-      "current": "dfe0ec57041759e4f41e56f85426716e7d8ce49c127d9f07f95873e5fef5fe80",
-      "original": "dfe0ec57041759e4f41e56f85426716e7d8ce49c127d9f07f95873e5fef5fe80"
+      "current": "29da4b60b376f742a4c7c211bbd8aed7f292fd78b6cfb5045e0f21e676328aa2",
+      "original": "29da4b60b376f742a4c7c211bbd8aed7f292fd78b6cfb5045e0f21e676328aa2"
     },
     "src/host/coreaudio/macos/mod.rs": {
-      "current": "54a9a7d5ca4f85a07cead215fe15bba886eaf4a6e2ac853b103b3045c05c028c",
-      "original": "70cc0279ecfbef07bc5f26b64e700845deb8f38f6d0fee6baf3461f6c0063699"
+      "current": "f8f5912ff0c038925e359de2e5f9a6e26e146a3f9d16e50d9669e1273a4743a5",
+      "original": "8ac0856b57aa6bf54695b0048de3aef38e512fea1783c0dc61a0dff78d71e8b0"
     },
     "src/host/coreaudio/macos/property_listener.rs": {
-      "current": "5f469b72e20ec808d038b31ef731eb49882eac69bef42f461859524401d49e30",
-      "original": "5f469b72e20ec808d038b31ef731eb49882eac69bef42f461859524401d49e30"
+      "current": "d3166160385a01e14c671df35e8697e23d3dca146f410f86ef42c762249465bf",
+      "original": "d3166160385a01e14c671df35e8697e23d3dca146f410f86ef42c762249465bf"
     },
     "src/host/coreaudio/mod.rs": {
-      "current": "72d8f6d8a3cbfe3eacf13b7de0a61eaad9f228d317a60d6ec62ed3547b0fb13a",
-      "original": "3aaa9a3ce18a676e545419cbfd88c097a23a3671cbf090a2edf529f3f3861903"
+      "current": "5bd60e90f5b762681d339935b1c5ceb7c99b8e11b19544764ba7bdbda6e741ec",
+      "original": "39fe3f1a779d0c6055a58e34e4a5bdc7260f6e521f91827aaa1f6224d83889ee"
     },
     "src/host/custom/mod.rs": {
-      "current": "4b69c20a67a9fbf86c03268526252f2bcd19711a06b07846075f48dbcdad5685",
-      "original": "4b69c20a67a9fbf86c03268526252f2bcd19711a06b07846075f48dbcdad5685"
+      "current": "67211bfa74f16cb8faf556c1f86c2321ae6e6fad86e9063018fa7801857acd51",
+      "original": "67211bfa74f16cb8faf556c1f86c2321ae6e6fad86e9063018fa7801857acd51"
     },
-    "src/host/emscripten/mod.rs": {
-      "current": "ab388ae32f877f52179884f748a4acc3b7f0f7ffc7a81fe29fb091fbf2b45728",
-      "original": "ab388ae32f877f52179884f748a4acc3b7f0f7ffc7a81fe29fb091fbf2b45728"
+    "src/host/equilibrium.rs": {
+      "current": "95b8c0aaede9b9c9f21cef81d4a8e00800fddcbfd5b83b7fd4c0bc5fdc631548",
+      "original": "95b8c0aaede9b9c9f21cef81d4a8e00800fddcbfd5b83b7fd4c0bc5fdc631548"
+    },
+    "src/host/error_emit.rs": {
+      "current": "1887ab0240f49f56b82d5ef9fa0a76366ee7bdaca882e129bb6d4eeabb131ca8",
+      "original": "1887ab0240f49f56b82d5ef9fa0a76366ee7bdaca882e129bb6d4eeabb131ca8"
     },
     "src/host/jack/device.rs": {
-      "current": "239bdeabe6fdd2f346cdfa3be93e495d10ca2da48f2d48c20a82814a77e7f68e",
-      "original": "239bdeabe6fdd2f346cdfa3be93e495d10ca2da48f2d48c20a82814a77e7f68e"
+      "current": "3256be634cdebb2b5bd2b7ac9690f06359ee4fda6f86844897994dbe3eba0095",
+      "original": "3256be634cdebb2b5bd2b7ac9690f06359ee4fda6f86844897994dbe3eba0095"
     },
     "src/host/jack/mod.rs": {
-      "current": "e5e0f6c47e25b86e73f46091d8acd48ae0d00b755c4173bbdd0ecb05eb3b7293",
-      "original": "e5e0f6c47e25b86e73f46091d8acd48ae0d00b755c4173bbdd0ecb05eb3b7293"
+      "current": "a05f1ce8106c0cb2ec5c5f127255c6023f6c69e76ce548ab901f9986d9cd4119",
+      "original": "a05f1ce8106c0cb2ec5c5f127255c6023f6c69e76ce548ab901f9986d9cd4119"
     },
     "src/host/jack/stream.rs": {
-      "current": "3390c8bd0571a8b3a4e73aaba379c2756d33a57ff6a412425257d42dba349cba",
-      "original": "3390c8bd0571a8b3a4e73aaba379c2756d33a57ff6a412425257d42dba349cba"
+      "current": "b280d526ae96ea664c74bf027f882728509f1cd80e63b60211e65664088b4ab6",
+      "original": "b280d526ae96ea664c74bf027f882728509f1cd80e63b60211e65664088b4ab6"
+    },
+    "src/host/latch.rs": {
+      "current": "7d0e53518905f45338ca0c4fed3c1bc9507822da2fffe2d248ae1212b7fdf77e",
+      "original": "7d0e53518905f45338ca0c4fed3c1bc9507822da2fffe2d248ae1212b7fdf77e"
     },
     "src/host/mod.rs": {
-      "current": "7202e24692730071a3d5d1dac9ed4479bb9a7c9a234239e42e4edb0b4e83f3a8",
-      "original": "7202e24692730071a3d5d1dac9ed4479bb9a7c9a234239e42e4edb0b4e83f3a8"
+      "current": "991e359261b4d3dc5fcb8804fa5a0b1cb24faa3a78af2d49a9c8cd27aef845ef",
+      "original": "991e359261b4d3dc5fcb8804fa5a0b1cb24faa3a78af2d49a9c8cd27aef845ef"
     },
     "src/host/null/mod.rs": {
-      "current": "638ee4c566939a278d5727e1b8c0ecfc0928f7ea23289be41b8abf8a45ccc23d",
-      "original": "638ee4c566939a278d5727e1b8c0ecfc0928f7ea23289be41b8abf8a45ccc23d"
+      "current": "5ecb8100a752c692cd1eee33248e9c0315581f21bb994d873a6024b0509bf655",
+      "original": "5ecb8100a752c692cd1eee33248e9c0315581f21bb994d873a6024b0509bf655"
     },
-    "src/host/wasapi/com.rs": {
-      "current": "3b1651d3bacbff5627fcc2b00a9f4f4213451174e37c3763faab64fb2a671481",
-      "original": "3b1651d3bacbff5627fcc2b00a9f4f4213451174e37c3763faab64fb2a671481"
+    "src/host/pipewire/device.rs": {
+      "current": "18fd3b5089137963bc79b840ced91c4919c8156da6c1504f2e10385250f3916e",
+      "original": "18fd3b5089137963bc79b840ced91c4919c8156da6c1504f2e10385250f3916e"
+    },
+    "src/host/pipewire/mod.rs": {
+      "current": "cbfa0e0b29b956ab323721cb248ff89858fe1b7dd98a2dd4f34ca557a364781c",
+      "original": "cbfa0e0b29b956ab323721cb248ff89858fe1b7dd98a2dd4f34ca557a364781c"
+    },
+    "src/host/pipewire/rt_promote.rs": {
+      "current": "38f1115a04f86aceebaa3c7fcd871b2686cb31e50d96642d3a607e15a1566f35",
+      "original": "38f1115a04f86aceebaa3c7fcd871b2686cb31e50d96642d3a607e15a1566f35"
+    },
+    "src/host/pipewire/stream.rs": {
+      "current": "c73850d82b15a16b6ceb64f28dff5471337600706b32d629fe2d179aca136a2a",
+      "original": "c73850d82b15a16b6ceb64f28dff5471337600706b32d629fe2d179aca136a2a"
+    },
+    "src/host/pipewire/utils.rs": {
+      "current": "cf2018e81b7f3ec0f530afd97d880229211e6dc8f59fc7416985418b2c14ccfd",
+      "original": "cf2018e81b7f3ec0f530afd97d880229211e6dc8f59fc7416985418b2c14ccfd"
+    },
+    "src/host/pulseaudio/mod.rs": {
+      "current": "f83a8d377a8a293dd288746ed0d749941b85eab53ee212c1a69ae9dadddecda6",
+      "original": "f83a8d377a8a293dd288746ed0d749941b85eab53ee212c1a69ae9dadddecda6"
+    },
+    "src/host/pulseaudio/stream.rs": {
+      "current": "aa2b727ed1dbaeec4bb1cf2d6af32050081cf5a15e7b92627760b44d31434788",
+      "original": "aa2b727ed1dbaeec4bb1cf2d6af32050081cf5a15e7b92627760b44d31434788"
     },
     "src/host/wasapi/device.rs": {
-      "current": "e4fe740444dff19db8596407008a27fd43afdc532470d70121445652a110ffa1",
-      "original": "e4fe740444dff19db8596407008a27fd43afdc532470d70121445652a110ffa1"
+      "current": "4dff40589b4d9786e38571213e83bc479a5b45a1a45ae3d32249a91f99d725e7",
+      "original": "4dff40589b4d9786e38571213e83bc479a5b45a1a45ae3d32249a91f99d725e7"
     },
     "src/host/wasapi/mod.rs": {
-      "current": "2363c08f6814f616e71aeb40030ee1c582a394d8c741bf79cd0ddc8c5a2f5120",
-      "original": "2363c08f6814f616e71aeb40030ee1c582a394d8c741bf79cd0ddc8c5a2f5120"
+      "current": "3974057cb38364b50a2a6ec7971ab228dcef2feaa8ce52e34fb1d81fc9b6ef90",
+      "original": "3974057cb38364b50a2a6ec7971ab228dcef2feaa8ce52e34fb1d81fc9b6ef90"
     },
     "src/host/wasapi/stream.rs": {
-      "current": "0172166f16e5683101eda2908dd3ab81f63668869e1214190b4f4b34e9de72ba",
-      "original": "0172166f16e5683101eda2908dd3ab81f63668869e1214190b4f4b34e9de72ba"
+      "current": "b7ac0295e968dad15c095e8ab71a06004545e1be555ca69660fe2af9b2fd930d",
+      "original": "b7ac0295e968dad15c095e8ab71a06004545e1be555ca69660fe2af9b2fd930d"
     },
     "src/host/webaudio/mod.rs": {
-      "current": "233b979966ca504157acd49d0d4c391e9081ec4395fcda1821dd81522d84f557",
-      "original": "233b979966ca504157acd49d0d4c391e9081ec4395fcda1821dd81522d84f557"
+      "current": "0fe91407f2a5f0cfd6faca1b0071774afa6adcb2996e358dbb8470b7640aaa86",
+      "original": "0fe91407f2a5f0cfd6faca1b0071774afa6adcb2996e358dbb8470b7640aaa86"
     },
     "src/lib.rs": {
-      "current": "69d27906578940be1652b310c4b1d314549095d461502ac80a53de1803b3e491",
-      "original": "69d27906578940be1652b310c4b1d314549095d461502ac80a53de1803b3e491"
+      "current": "e06bda3f0c18387d769efc784e2cbb94a10f583fe07666dbdd05fecf61c47689",
+      "original": "e06bda3f0c18387d769efc784e2cbb94a10f583fe07666dbdd05fecf61c47689"
     },
     "src/platform/mod.rs": {
-      "current": "827e49a1eedcf232b8d2816e0b4cda903592b8608fc5d8bdf1050a42fd329037",
-      "original": "5c122a047d4a31a1606a066323aa2d483cd35b9fe348078e9e3678f645a86991"
+      "current": "a3d4d7e8dcc1156029d9a4fee852f9dd9bda164e90db472ed989460a35b6926e",
+      "original": "5dc2cc165a5a2b77ede9027051befa030b192e10a0d09249f4c4bb44f311cfcf"
     },
-    "src/samples_formats.rs": {
-      "current": "cd2f8658bf0d7f80b2b886dc4d5cd48ce10372ca9077bf24f4d5c2b4a7d9b2bd",
-      "original": "cd2f8658bf0d7f80b2b886dc4d5cd48ce10372ca9077bf24f4d5c2b4a7d9b2bd"
+    "src/sample_format.rs": {
+      "current": "f14cd5438ef5d492b668af8ae15b6ceabf3cd62cb0389d23c254d57c0203dda4",
+      "original": "f14cd5438ef5d492b668af8ae15b6ceabf3cd62cb0389d23c254d57c0203dda4"
+    },
+    "src/timestamp.rs": {
+      "current": "1d3fcb3f334fabefb338928ea48770d720cf9700d5c88c867f5a2cb344622136",
+      "original": "1d3fcb3f334fabefb338928ea48770d720cf9700d5c88c867f5a2cb344622136"
     },
     "src/traits.rs": {
-      "current": "377913a1fcd3d15a55c3f255f3de92b4c7c931b2280fab82e9017a8a5fd980a4",
-      "original": "377913a1fcd3d15a55c3f255f3de92b4c7c931b2280fab82e9017a8a5fd980a4"
+      "current": "d592e67eb85f1036c5b9fcaf63c90239c28a12bacb36e0f36d0d616819aa9521",
+      "original": "d592e67eb85f1036c5b9fcaf63c90239c28a12bacb36e0f36d0d616819aa9521"
     }
   },
   "package": "cpal",
-  "patch_sha256": "4a8a01d0ddf94f0111d396bff5db3d0e96000941ecb99c426e64bc2a32cf670f",
-  "upstream_vcs": "fd3b945bffcaa493fa7cb5ceddf9db1f9330fd30",
-  "version": "0.17.3"
+  "patch_sha256": "1f1a7b39327cd8e2c9378d9acf5a9f1649a3d8473818c892b6bb1459630dbbbe",
+  "upstream_vcs": "e1612d5d98152f8dc2a62e1b51ef7cbf4f7f26b7",
+  "version": "0.18.2"
 }
