@@ -1,17 +1,19 @@
 //! # Purpose
 //! Own native GPUI display, focus/selection and validated editor intent; desktop injects device
-//! output.
+//! output through the GPUI-free `hex-editor-backend` contract re-exported here.
 //!
 //! # Dependencies
-//! Uses hex-session/project/engine/audio contracts, hex-widgets, GPUI and the bounded library,
+//! Uses `hex-editor-backend`, `hex-ui-kit`, `hex-ui-model`, `hex-widgets`, GPUI,
+//! `hex-session`/`hex-project`/`hex-engine`/`hex-audio` contracts, and the bounded library,
 //! preferences, tuning, MIDI, MTS, diagnostics, report and plugin-catalog services.
-//! fastrand supplies transient browser result ranks on the UI thread.
+//! `fastrand` supplies transient browser result ranks on the UI thread.
 //! Test-only storage access verifies complete control-side EQ upgrade round trips.
 //!
 //! # Does not own
-//! Does not own a second editable project, construct DSP or access files/audio devices from
-//! rendering. Render app-owned text through theme::text with bundled Ioskeley Mono; preserve
-//! original user data and path casing.
+//! Does not own the GPUI-free editor backend boundary (`hex-editor-backend`), a second editable
+//! project, DSP construction, or direct file/audio-device I/O from rendering. Render app-owned
+//! text through `theme::text` with bundled Ioskeley Mono; preserve original user data and path
+//! casing.
 pub use hex_ui_kit::{
     assets, context_menu, device_composition, output_meter, section_hit, section_input,
     section_surface, theme,
