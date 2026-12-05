@@ -86,7 +86,7 @@ fn keyboard_paste_uses_exact_cursor_from_header_or_lower_body_through_exact_ack(
                 .pending
                 .as_ref()
                 .expect("typed section paste pending");
-            assert!(matches!((pending.command).as_section(), Some(hex_project::SectionCommand::PasteArrangementSection { at, .. }) if at == BeatTime::from_quarters(cursor).unwrap()));
+            assert!(matches!((pending.command).as_section(), Some(hex_project::SectionCommand::PasteArrangementSection { at, .. }) if *at == BeatTime::from_quarters(cursor).unwrap()));
             let copy_index = pending
                 .display
                 .markers
@@ -197,7 +197,7 @@ fn cut_commits_on_ack_pastes_repeatedly_and_survives_unrelated_edits(cx: &mut Te
     visual.run_until_parked();
     editor.read_with(&visual, |view, _| {
         let pending = view.timeline_nav.sections.pending.as_ref().expect("pending cut");
-        assert!(matches!((pending.command).as_section(), Some(hex_project::SectionCommand::DeleteArrangementSection(id)) if id == ids[0]));
+        assert!(matches!((pending.command).as_section(), Some(hex_project::SectionCommand::DeleteArrangementSection(id)) if *id == ids[0]));
         assert!(
             view.timeline_nav.sections.clipboard.is_none(),
             "clipboard commits only after canonical deletion succeeds"
@@ -350,9 +350,8 @@ fn section_and_empty_lane_menus_cut_copy_paste_and_project_replacement_clears_cl
     visual.simulate_mouse_up(paste_item, MouseButton::Left, Modifiers::default());
     visual.run_until_parked();
     editor.read_with(&visual, |view, _| {
-        assert!(matches!(
-            view.timeline_nav.sections.pending.as_ref().map(|p| &p.command),
-            Some(Command::PasteArrangementSection { at, .. })
+        assert!(matches!((view.timeline_nav.sections.pending.as_ref().map(|p| &p.command)).as_ref().and_then(|c| c.as_section()),
+            Some(hex_project::SectionCommand::PasteArrangementSection { at, .. })
                 if *at == BeatTime::from_quarters(10).unwrap()
         ));
     });

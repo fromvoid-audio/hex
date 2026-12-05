@@ -384,7 +384,7 @@ mod tests {
             .unwrap();
         visual.simulate_mouse_down(bounds.center(), MouseButton::Left, Modifiers::default());
         visual.simulate_mouse_up(bounds.center(), MouseButton::Left, Modifiers::default());
-        entity.update(&mut visual, |view, _| { assert!(matches!(view.test_probes.last_enqueued_edit, Some(Command::SetAudioFeed { source: RoutingOwner::Track(actual), destination: target, gain }) if actual == source && target == destination && (gain - 0.6).abs() < 0.00001)); });
+        entity.update(&mut visual, |view, _| { assert!(matches!((view.test_probes.last_enqueued_edit).as_ref().and_then(|c| c.as_routing()).cloned(), Some(hex_project::RoutingCommand::SetAudioFeed { source: RoutingOwner::Track(actual), destination: target, gain }) if actual == source && target == destination && (gain - 0.6).abs() < 0.00001)); });
     }
     #[gpui::test]
     fn selecting_local_midi_restores_the_destination_authored_source(cx: &mut TestAppContext) {
@@ -394,6 +394,6 @@ mod tests {
         let bounds = visual.debug_bounds("midi-route-0").unwrap();
         visual.simulate_mouse_down(bounds.center(), MouseButton::Left, Modifiers::default());
         visual.simulate_mouse_up(bounds.center(), MouseButton::Left, Modifiers::default());
-        entity.update(&mut visual, |view, _| { assert!(matches!(view.test_probes.last_enqueued_edit, Some(Command::SetMidiSource { destination: target, source: None }) if target == destination)); });
+        entity.update(&mut visual, |view, _| { assert!(matches!((view.test_probes.last_enqueued_edit).as_ref().and_then(|c| c.as_routing()).cloned(), Some(hex_project::RoutingCommand::SetMidiSource { destination: target, source: None }) if target == destination)); });
     }
 }

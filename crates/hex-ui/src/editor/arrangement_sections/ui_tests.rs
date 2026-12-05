@@ -828,8 +828,10 @@ fn g_merge_case(cx: &mut TestAppContext, focused: bool, leftward: bool) {
     editor.read_with(cx, |v, _| {
         assert!(
             matches!(
-                v.timeline_nav.sections.pending.as_ref().map(|p| &p.command),
-                Some(Command::MergeArrangementSections(_))
+                (v.timeline_nav.sections.pending.as_ref().map(|p| &p.command))
+                    .as_ref()
+                    .and_then(|c| c.as_section()),
+                Some(hex_project::SectionCommand::MergeArrangementSections(_))
             ),
             "error={:?} status={:?} track={:?} clip={:?} time={:?} main={:?}",
             v.error,
@@ -1224,8 +1226,12 @@ fn section_autoplay_click_dispatches_stateless_loop_and_toggle_off_cancels(
             .as_ref()
             .expect("live reorder capture");
         assert!(matches!(
-            gesture.command,
-            Some(Command::ReorderSectionAfter { .. }) | Some(Command::ReorderSectionBefore { .. })
+            (gesture.command)
+                .as_ref()
+                .and_then(|c| c.as_section())
+                .cloned(),
+            Some(hex_project::SectionCommand::ReorderSectionAfter { .. })
+                | Some(hex_project::SectionCommand::ReorderSectionBefore { .. })
         ));
         assert!(view.error.is_none(), "{:?}", view.error);
         assert_eq!(view.state.as_ref().unwrap().project, source);
@@ -1243,8 +1249,9 @@ fn section_autoplay_click_dispatches_stateless_loop_and_toggle_off_cancels(
         .expect("explicit section launch")
         .center();
     let selected = editor.read_with(cx, |view, _| view.timeline_nav.sections.selected);
-    visual
-        .update(|window, cx| editor.read(cx).sections.launch_focus.borrow()[&ids[0]].focus(window));
+    visual.update(|window, cx| {
+        editor.read(cx).timeline_nav.sections.launch_focus.borrow()[&ids[0]].focus(window)
+    });
     visual.simulate_keystrokes("enter");
     editor.read_with(cx, |view, _| {
         let pending = view

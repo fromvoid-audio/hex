@@ -416,9 +416,10 @@ fn live_midi_recording_paints_completed_and_held_notes_on_arrangement_lane(
             }
         }
         let target = MidiTakeBinding::capture(project, track, clip_id).unwrap();
-        let Some(Command::AddMidiNotes { notes, .. }) =
+        let Some(hex_project::MidiCommand::AddMidiNotes { notes, .. }) =
             hex_session::midi_recording::finish_take(project, &target, preview.completed, 19_200)
                 .unwrap()
+                .and_then(|cmd| cmd.as_midi().cloned())
         else {
             panic!("add notes")
         };
@@ -602,7 +603,9 @@ fn overdub_with_selected_clip_stays_open_ended_across_subsequent_clip_boundary(
         )
         .unwrap()
         .unwrap();
-        let Command::PlaceMidiClipWithNotes { notes, .. } = cmd else {
+        let Some(hex_project::MidiCommand::PlaceMidiClipWithNotes { notes, .. }) =
+            cmd.as_midi().cloned()
+        else {
             panic!("expected merged clip command across clip1 and clip2");
         };
         let held_note = notes

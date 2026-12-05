@@ -57,9 +57,9 @@ fn selected_clip_warp_toggle_is_visible_and_dispatches_transient_beats(cx: &mut 
         visual.simulate_mouse_up(toggle.center(), MouseButton::Left, Modifiers::default());
         editor.read_with(cx, |view, _| {
             if enabled {
-                assert!(matches!(&view.test_probes.last_enqueued_edit, Some(Command::SetAudioClipWarp { clip: id, settings: None }) if *id == clip));
+                assert!(matches!(view.test_probes.last_enqueued_edit.as_ref().and_then(|c| c.as_clip()), Some(hex_project::ClipCommand::SetAudioClipWarp { clip: id, settings: None }) if *id == clip));
             } else {
-                assert!(matches!(&view.test_probes.last_enqueued_edit, Some(Command::SetAudioClipWarp { clip: id, settings: Some(settings) }) if *id == clip && settings.mode == modes()[0]));
+                assert!(matches!(view.test_probes.last_enqueued_edit.as_ref().and_then(|c| c.as_clip()), Some(hex_project::ClipCommand::SetAudioClipWarp { clip: id, settings: Some(settings) }) if *id == clip && settings.mode == modes()[0]));
             }
         });
     }
@@ -135,10 +135,12 @@ fn assert_mode_choice(cx: &mut TestAppContext, requested: usize) {
     visual.simulate_mouse_down(bounds.center(), MouseButton::Left, Modifiers::default());
     visual.simulate_mouse_up(bounds.center(), MouseButton::Left, Modifiers::default());
     editor.read_with(cx, |view, _| {
-        assert!(matches!(&view.test_probes.last_enqueued_edit,
-        Some(Command::SetAudioClipWarp{clip:id,settings:Some(settings)})
+        assert!(
+            matches!(view.test_probes.last_enqueued_edit.as_ref().and_then(|c| c.as_clip()),
+        Some(hex_project::ClipCommand::SetAudioClipWarp{clip:id,settings:Some(settings)})
         if *id == clip && if requested == 0 { matches!(settings.mode,WarpMode::Beats{decay:60,..}) }
-            else { settings.mode == modes()[requested] }))
+            else { settings.mode == modes()[requested] })
+        )
     });
 }
 
@@ -210,8 +212,8 @@ fn selected_clip_beats_controls_are_visible_and_dispatch_existing_loop_envelope_
         visual.simulate_mouse_down(bounds.center(), MouseButton::Left, Modifiers::default());
         visual.simulate_mouse_up(bounds.center(), MouseButton::Left, Modifiers::default());
         editor.read_with(cx, |view, _| {
-            assert!(matches!(&view.test_probes.last_enqueued_edit,
-                Some(Command::SetAudioClipWarp { clip: id, settings: Some(settings) })
+            assert!(matches!(view.test_probes.last_enqueued_edit.as_ref().and_then(|c| c.as_clip()),
+                Some(hex_project::ClipCommand::SetAudioClipWarp { clip: id, settings: Some(settings) })
                 if *id == clip && matches!(settings.mode, WarpMode::Beats { tail, decay, .. } if tail == expected_tail && decay == expected_decay)));
         });
     }
@@ -238,13 +240,14 @@ fn selected_clip_beats_controls_are_visible_and_dispatch_existing_loop_envelope_
     visual.simulate_keystrokes("enter");
     visual.run_until_parked();
     editor.read_with(cx, |view, _| {
-        assert!(matches!(
-            &view.test_probes.last_enqueued_edit,
-            Some(Command::SetAudioClipWarp {
-                clip: id,
-                settings: Some(settings),
-            }) if *id == clip && matches!(settings.mode, WarpMode::Beats { decay: 85, .. })
-        ));
+        assert!(
+            matches!(view.test_probes.last_enqueued_edit.as_ref().and_then(|c| c.as_clip()),
+                Some(hex_project::ClipCommand::SetAudioClipWarp {
+                    clip: id,
+                    settings: Some(settings),
+                }) if *id == clip && matches!(settings.mode, WarpMode::Beats { decay: 85, .. })
+            )
+        );
     });
 }
 
@@ -320,9 +323,8 @@ fn texture_and_complex_pro_warp_controls_render_as_visible_filled_sliders(cx: &m
     visual.simulate_keystrokes("enter");
     visual.run_until_parked();
     editor.read_with(cx, |view, _| {
-        assert!(matches!(
-            &view.test_probes.last_enqueued_edit,
-            Some(Command::SetAudioClipWarp {
+        assert!(matches!(view.test_probes.last_enqueued_edit.as_ref().and_then(|c| c.as_clip()),
+            Some(hex_project::ClipCommand::SetAudioClipWarp {
                 clip: id,
                 settings: Some(settings),
             }) if *id == clip && matches!(settings.mode, WarpMode::Texture { grain_ms: 120, .. })

@@ -241,6 +241,8 @@ use visibility::Projection as State;
 #[test]
 fn projection_uses_cached_section_union_and_half_open_boundaries() {
     let f = model();
+    #[cfg(feature = "ui-test-support")]
+    let _ = f.asset;
     let mut state = State::default();
     assert!(state.rebuild(1, 1, f.model.project(), &f.sections[..1], &[]));
     assert!(!state.generation_changed(1));
@@ -432,6 +434,8 @@ fn sticky_retention_accumulates_new_tracks_self_cleans_sweeps_and_resets_on_scop
 #[test]
 fn armed_tracks_match_strictly_then_stay_sticky_on_disarm_until_swept() {
     let f = model();
+    #[cfg(feature = "ui-test-support")]
+    let _ = f.asset;
     let mut state = State::default();
     state.enabled = true;
     // Track 0 has no clip in section 0, so arming it includes it cleanly (sweepable == 0).

@@ -636,7 +636,7 @@ mod tests {
         visual.run_until_parked();
         visual.simulate_input("Chorus");
         visual.simulate_keystrokes("enter");
-        editor.read_with(cx, |v, _| assert!(matches!(&v.test_probes.last_enqueued_edit, Some(Command::RenameClip {clip: id, name}) if *id==clip && name=="Chorus")));
+        editor.read_with(cx, |v, _| assert!(matches!(v.test_probes.last_enqueued_edit.as_ref().and_then(|c| c.as_clip()), Some(hex_project::ClipCommand::RenameClip {clip: id, name}) if *id==clip && name=="Chorus")));
     }
 
     #[gpui::test]

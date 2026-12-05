@@ -192,7 +192,7 @@ fn clip_right_click_toggles_flavor_without_track_insertion(cx: &mut TestAppConte
         visual.simulate_keystrokes("enter");
         editor.read_with(cx, |view, _| {
             assert!(view.interaction.context_menu.is_none());
-            assert!(matches!(view.test_probes.last_enqueued_edit, Some(Command::SetClipFlavor { clip: id, flavor: ClipFlavor::Accent }) if id == clip));
+            assert!(matches!((view.test_probes.last_enqueued_edit).as_ref().and_then(|c| c.as_clip()).cloned(), Some(hex_project::ClipCommand::SetClipFlavor { clip: id, flavor: ClipFlavor::Accent }) if id == clip));
             assert_eq!(view.state.as_ref().unwrap().project.track(track).unwrap().color(), original_color);
         });
     }
@@ -409,7 +409,7 @@ fn track_header_offers_eight_non_blue_swatches_and_stale_clip_action_is_ignored(
     visual.simulate_mouse_down(click, MouseButton::Left, Modifiers::default());
     visual.simulate_mouse_up(click, MouseButton::Left, Modifiers::default());
     editor.read_with(cx, |view, _| {
-        assert!(matches!(view.test_probes.last_enqueued_edit, Some(Command::SetTrackColor { track: id, color: ElementColor::Cyan }) if id == track));
+        assert!(matches!((view.test_probes.last_enqueued_edit).as_ref().and_then(|c| c.as_track()).cloned(), Some(hex_project::TrackCommand::SetTrackColor { track: id, color: ElementColor::Cyan }) if id == track));
     });
     visual.update(|window, cx| {
         editor.update(cx, |view, cx| {
@@ -456,7 +456,7 @@ fn right_click_track_inserts_below_clicked_track(cx: &mut TestAppContext) {
     visual.simulate_mouse_up(click, MouseButton::Left, Modifiers::default());
     editor.read_with(cx, |view, _| {
         assert!(view.interaction.context_menu.is_none());
-        assert!(matches!(view.test_probes.last_enqueued_edit, Some(Command::InsertDefaultTrackWithGain { before_track: Some(anchor), .. }) if anchor == target));
+        assert!(matches!((view.test_probes.last_enqueued_edit).as_ref().and_then(|c| c.as_track()).cloned(), Some(hex_project::TrackCommand::InsertDefaultTrackWithGain { before_track: Some(anchor), .. }) if anchor == target));
     });
 }
 
@@ -499,8 +499,11 @@ fn menu_escape_outside_click_and_enter_do_not_leak_to_editor(cx: &mut TestAppCon
     editor.read_with(cx, |view, _| {
         assert!(view.interaction.context_menu.is_none());
         assert!(matches!(
-            view.test_probes.last_enqueued_edit,
-            Some(Command::InsertDefaultTrackWithGain {
+            (view.test_probes.last_enqueued_edit)
+                .as_ref()
+                .and_then(|c| c.as_track())
+                .cloned(),
+            Some(hex_project::TrackCommand::InsertDefaultTrackWithGain {
                 before_track: None,
                 ..
             })

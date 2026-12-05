@@ -188,11 +188,11 @@ fn queued_draw_batch_matches_only_its_exact_variant_and_survives_earlier_termina
         assert_eq!(v.pending_requests.len(), 1);
         let command = v.test_probes.last_enqueued_edit.clone().unwrap();
         assert!(v.pending_midi_drag_matches(&Request::Edit(command.clone())));
-        let Command::EditMidiNotes {
+        let Some(hex_project::MidiCommand::EditMidiNotes {
             clip: c,
             remove,
             mut insert,
-        } = command
+        }) = command.as_midi().cloned()
         else {
             panic!("ordinary draw batch");
         };

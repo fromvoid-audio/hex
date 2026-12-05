@@ -77,7 +77,7 @@ fn pitch_release_keeps_its_draft_until_accepted_or_refused_ack(cx: &mut TestAppC
             assert!(v.audio_detail.clip_controls.has_pending());
             let value=v.audio_detail.clip_controls.numbers[&Field::Pitch].entity.read(cx).value();
             assert_ne!(value,0.);
-            assert!(matches!(v.test_probes.last_enqueued_edit,Some(Command::SetAudioClipPitch {clip:id,cents}) if id==clip && f64::from(cents)==value));
+            assert!(matches!((v.test_probes.last_enqueued_edit).as_ref().and_then(|c| c.as_clip()).cloned(),Some(hex_project::ClipCommand::SetAudioClipPitch {clip:id,cents}) if id==clip && f64::from(cents)==value));
             (v.test_probes.last_enqueued_edit.clone().unwrap(),value)
         });
         for _ in 0..2 {

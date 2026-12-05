@@ -24,10 +24,10 @@ fn arrangement_nudge_uses_selected_grid_instead_of_legacy_free_step(cx: &mut Tes
         visual.simulate_keystrokes("right");
         editor.read_with(cx, |view, _| {
             if midi {
-                assert!(matches!(view.test_probes.last_enqueued_edit,
-                    Some(Command::MoveMidiClip { start, .. }) if start == BeatTime::from_raw(BeatTime::ONE.raw()*5/4)));
+                assert!(matches!((view.test_probes.last_enqueued_edit).as_ref().and_then(|c| c.as_midi()).cloned(),
+                    Some(hex_project::MidiCommand::MoveMidiClip { start, .. }) if start == BeatTime::from_raw(BeatTime::ONE.raw()*5/4)));
             } else {
-                assert!(matches!(view.test_probes.last_enqueued_edit, Some(Command::MoveClip { start: 6000, .. })), "request={:?} bounds={:?} epoch={} layout={} pending={} mode={:?}", view.test_probes.last_enqueued_edit, view.timeline_caches.arrangement_bounds, view.timeline_caches.arrangement_bounds_epoch, view.timeline_caches.drag_layout_generation, view.edit_pending(), view.mode);
+                assert!(matches!((view.test_probes.last_enqueued_edit).as_ref().and_then(|c| c.as_clip()).cloned(), Some(hex_project::ClipCommand::MoveClip { start: 6000, .. })), "request={:?} bounds={:?} epoch={} layout={} pending={} mode={:?}", view.test_probes.last_enqueued_edit, view.timeline_caches.arrangement_bounds, view.timeline_caches.arrangement_bounds_epoch, view.timeline_caches.drag_layout_generation, view.edit_pending(), view.mode);
             }
         });
     }
@@ -58,8 +58,11 @@ fn arrangement_nudge_free_modifier_and_busy_refusal_preserve_legacy_commands(
                 assert!(view.test_probes.last_enqueued_edit.is_none());
             } else {
                 assert!(matches!(
-                    view.test_probes.last_enqueued_edit,
-                    Some(Command::NudgeClip { frames: 12000, .. })
+                    (view.test_probes.last_enqueued_edit)
+                        .as_ref()
+                        .and_then(|c| c.as_clip())
+                        .cloned(),
+                    Some(hex_project::ClipCommand::NudgeClip { frames: 12000, .. })
                 ));
             }
         });

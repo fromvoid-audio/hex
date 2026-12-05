@@ -5,15 +5,13 @@ use gpui::{
     TestAppContext, VisualTestContext, point,
 };
 use hex_engine::PreparedRevision;
-use hex_engine::native_device_resources::{DeviceResourceAdmission, PreparedDeviceResources};
-use hex_engine::playback::Playback;
+use hex_engine::native_device_resources::DeviceResourceAdmission;
 use hex_project::{Command, Project};
 use hex_session::service::{
     CanonicalAudioSourceSnapshot, DeviceInsertAudioReceipt, DeviceInsertAudioState,
     ResidentEffectPreparation, ResidentPublicationAcceptance, ResidentPublicationFailure,
-    ResidentPublicationInputs, ResidentPublicationMetadata, ResidentPublicationPolicy,
-    ResidentPublicationReadiness, ResidentPublicationRefusal, ResidentRuntimeLoop, Service,
-    WorkerAudioSink,
+    ResidentPublicationPolicy, ResidentPublicationReadiness, ResidentPublicationRefusal,
+    ResidentRuntimeLoop, Service, WorkerAudioSink,
 };
 use std::sync::{
     Arc, Mutex,

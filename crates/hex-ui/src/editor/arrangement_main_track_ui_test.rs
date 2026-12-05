@@ -601,9 +601,8 @@ fn main_selection_handle_option_drag_copies_the_project_rectangle(cx: &mut TestA
     });
     visual.simulate_mouse_up(destination, MouseButton::Left, option);
     editor.read_with(cx, |view, _| {
-        assert!(matches!(
-            view.test_probes.last_enqueued_edit.as_ref(),
-            Some(Command::CopyTimeRangeTo { range, track, .. })
+        assert!(matches!((view.test_probes.last_enqueued_edit.as_ref()).as_ref().and_then(|c| c.as_clip()),
+            Some(hex_project::ClipCommand::CopyTimeRangeTo { range, track, .. })
                 if range.tracks() == track_ids && *track == track_ids[0]
         ));
     });

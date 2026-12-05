@@ -291,6 +291,15 @@ mod ui_tests {
             )
         });
         visual.simulate_keystrokes("enter");
-        editor.read_with(cx, |view, _| assert!(matches!(view.test_probes.last_enqueued_edit, Some(hex_project::Command::SetAudioClipSampleBpm { clip: id, tempo }) if id == clip && tempo.micro_bpm() == 60_000_000)));
+        editor.read_with(cx, |view, _| {
+            assert!(matches!(
+                view.test_probes
+                    .last_enqueued_edit
+                    .as_ref()
+                    .and_then(hex_project::Command::as_clip),
+                Some(hex_project::ClipCommand::SetAudioClipSampleBpm { clip: id, tempo })
+                    if *id == clip && tempo.micro_bpm() == 60_000_000
+            ))
+        });
     }
 }

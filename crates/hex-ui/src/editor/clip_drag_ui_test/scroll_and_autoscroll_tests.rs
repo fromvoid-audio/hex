@@ -186,13 +186,19 @@ fn rendered_move_cancel_and_stale_controls_restore_source(cx: &mut TestAppContex
                 assert_eq!(p.clip_name(clip), Some("independent edit"));
                 if control == 3 {
                     assert!(matches!(
-                        v.test_probes.last_enqueued_edit,
-                        Some(Command::RenameClip { .. })
+                        (v.test_probes.last_enqueued_edit)
+                            .as_ref()
+                            .and_then(|c| c.as_clip())
+                            .cloned(),
+                        Some(hex_project::ClipCommand::RenameClip { .. })
                     ));
                 } else {
                     assert!(matches!(
-                        v.test_probes.last_enqueued_edit,
-                        Some(Command::MoveClipWithOverwrite { .. })
+                        (v.test_probes.last_enqueued_edit)
+                            .as_ref()
+                            .and_then(|c| c.as_clip())
+                            .cloned(),
+                        Some(hex_project::ClipCommand::MoveClipWithOverwrite { .. })
                     ));
                 }
             }
@@ -249,7 +255,7 @@ fn alias_drag_preview_and_release_follow_live_modifiers_for_audio_and_midi(
         visual.simulate_mouse_up(release, MouseButton::Left, alias);
         visual.run_until_parked();
         editor.read_with(cx, |view, _| {
-            assert!(matches!(view.test_probes.last_enqueued_edit.as_ref(), Some(Command::DuplicateAliasClipsAt { clips, anchor, track, .. }) if clips == &[clip] && *anchor == clip && *track == target));
+            assert!(matches!((view.test_probes.last_enqueued_edit.as_ref()).as_ref().and_then(|c| c.as_clip()), Some(hex_project::ClipCommand::DuplicateAliasClipsAt { clips, anchor, track, .. }) if clips == &[clip] && *anchor == clip && *track == target));
             assert!(view.interaction.pending_clip_move.is_some(), "preview remains in custody until the worker reply");
         });
         assert!(visual.debug_bounds("clip-alias-drag-indicator").is_some());

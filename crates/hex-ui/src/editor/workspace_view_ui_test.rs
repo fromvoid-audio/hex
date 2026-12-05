@@ -302,7 +302,7 @@ fn workspace_review_tab_preserves_held_clip_paint_until_release_or_escape(cx: &m
                 assert!(
                     matches!((command).as_midi(), Some(hex_project::MidiCommand::PlaceMidiClipWithOverwrite {
                     track: target, length, ..
-                }) if target == track && length.raw() > 0)
+                }) if *target == track && length.raw() > 0)
                 );
                 let mut canonical = hex_project::Editor::new(project.clone(), 8).unwrap();
                 let hex_project::Created::Clip(clip) = canonical.execute(command).unwrap() else {

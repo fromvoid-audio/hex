@@ -758,7 +758,7 @@ mod tests {
         visual.simulate_keystrokes("enter");
         let command = editor.read_with(&visual,|view,_| {
             assert!(view.tracks.name.edit.is_none());
-            assert!(matches!(&view.test_probes.last_enqueued_edit,Some(Command::RenameTrack {track:id,name}) if *id==track && name=="Verse S 🎹"));
+            assert!(matches!(view.test_probes.last_enqueued_edit.as_ref().and_then(|c| c.as_track()),Some(hex_project::TrackCommand::RenameTrack {track:id,name}) if *id==track && name=="Verse S 🎹"));
             view.test_probes.last_enqueued_edit.clone().unwrap()
         });
         let mut canonical = hex_project::Editor::new(original.clone(), 8).unwrap();

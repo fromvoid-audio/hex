@@ -562,9 +562,8 @@ mod ui_tests {
         // Pressing `e` splits clips across all tracks at the placed global cursor.
         visual.simulate_keystrokes("e");
         editor.update(&mut visual, |view, _| {
-            assert!(matches!(
-                view.test_probes.last_enqueued_edit.as_ref(),
-                Some(Command::SplitTracksAtFrame { tracks: split_tracks, frame })
+            assert!(matches!((view.test_probes.last_enqueued_edit.as_ref()).as_ref().and_then(|c| c.as_clip()),
+                Some(hex_project::ClipCommand::SplitTracksAtFrame { tracks: split_tracks, frame })
                     if split_tracks == &tracks && *frame == expected_snapped
             ));
             view.test_probes.last_enqueued_edit = None;

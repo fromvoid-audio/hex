@@ -93,9 +93,8 @@ fn delete_mixed_clips(cx: &mut TestAppContext, key: &str) {
         visual.simulate_keystrokes(key);
         editor.read_with(&visual, |v, _| {
             assert!(
-                matches!(
-                    &v.test_probes.last_enqueued_edit,
-                    Some(Command::EditClips { clips, edit: ClipEdit::Delete })
+                matches!(v.test_probes.last_enqueued_edit.as_ref().and_then(|c| c.as_clip()),
+                    Some(hex_project::ClipCommand::EditClips { clips, edit: ClipEdit::Delete })
                         if clips == &expected_ids
                 ),
                 "one atomic selection intent"

@@ -262,11 +262,16 @@ fn project_tempo_blur_commits_valid_text_and_invalid_blur_releases_editor_shortc
         });
         visual.update(|window, cx| editor.update(cx, |view, _| view.focus.focus(window)));
         visual.run_until_parked();
-        editor.read_with(cx, |view, _| {
-            match expected {
-                Some(micro) => assert!(matches!(view.test_probes.last_enqueued_edit, Some(hex_project::Command::SetProjectTempo { tempo }) if tempo.micro_bpm() == micro)),
-                None => assert!(view.test_probes.last_enqueued_edit.is_none()),
-            }
+        editor.read_with(cx, |view, _| match expected {
+            Some(micro) => assert!(matches!(
+                view.test_probes
+                    .last_enqueued_edit
+                    .as_ref()
+                    .and_then(hex_project::Command::as_track),
+                Some(hex_project::TrackCommand::SetProjectTempo { tempo })
+                    if tempo.micro_bpm() == micro
+            )),
+            None => assert!(view.test_probes.last_enqueued_edit.is_none()),
         });
         if expected.is_none() {
             visual.simulate_keystrokes("m");

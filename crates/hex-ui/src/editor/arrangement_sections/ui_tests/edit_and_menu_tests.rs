@@ -276,10 +276,10 @@ fn section_keys_during_a_pending_edit_queue_one_follow_up_or_refuse_visibly(
             let queued = v.timeline_nav.sections.queued.as_ref().map(|q| &q.command);
             match keys {
                 "backspace" => assert!(
-                    matches!(queued, Some(Command::DeleteArrangementSection(id)) if *id == ids[0])
+                    matches!((queued).as_ref().and_then(|c| c.as_section()), Some(hex_project::SectionCommand::DeleteArrangementSection(id)) if *id == ids[0])
                 ),
                 "backspace cmd-d" => assert!(
-                    matches!(queued, Some(Command::DuplicateArrangementSection(id)) if *id == ids[0])
+                    matches!((queued).as_ref().and_then(|c| c.as_section()), Some(hex_project::SectionCommand::DuplicateArrangementSection(id)) if *id == ids[0])
                 ),
                 _ => {
                     assert!(queued.is_none());
@@ -328,8 +328,10 @@ fn section_keys_during_a_pending_edit_queue_one_follow_up_or_refuse_visibly(
     visual.simulate_keystrokes("g");
     editor.read_with(cx, |v, _| {
         assert!(matches!(
-            v.timeline_nav.sections.queued.as_ref().map(|q| &q.command),
-            Some(Command::MergeArrangementSections(_))
+            (v.timeline_nav.sections.queued.as_ref().map(|q| &q.command))
+                .as_ref()
+                .and_then(|c| c.as_section()),
+            Some(hex_project::SectionCommand::MergeArrangementSections(_))
         ));
     });
     settle(&editor, &mut visual);
@@ -513,8 +515,10 @@ fn g_merges_a_selected_span_outside_strict_section_focus_and_explains_empty(
     editor.read_with(cx, |v, _| {
         assert!(
             matches!(
-                v.timeline_nav.sections.pending.as_ref().map(|p| &p.command),
-                Some(Command::MergeArrangementSections(_))
+                (v.timeline_nav.sections.pending.as_ref().map(|p| &p.command))
+                    .as_ref()
+                    .and_then(|c| c.as_section()),
+                Some(hex_project::SectionCommand::MergeArrangementSections(_))
             ),
             "{:?}",
             v.error
@@ -573,8 +577,11 @@ fn off_target_clip_release_does_not_block_section_loop_scope(cx: &mut TestAppCon
     editor.read_with(cx, |v, _| {
         assert_eq!(v.error, None);
         assert!(matches!(
-            v.test_probes.last_enqueued_edit,
-            Some(Command::SetLoopRegion { .. })
+            (v.test_probes.last_enqueued_edit)
+                .as_ref()
+                .and_then(|c| c.as_track())
+                .cloned(),
+            Some(hex_project::TrackCommand::SetLoopRegion { .. })
         ));
     });
 }

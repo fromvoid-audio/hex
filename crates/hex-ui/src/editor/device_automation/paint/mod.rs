@@ -11,9 +11,11 @@ use crate::editor::viewport::Viewport;
 use crate::theme;
 use gpui::{Bounds, Div, MouseButton, MouseDownEvent, canvas, div, prelude::*, px, rgb};
 
-pub(in crate::editor) use geometry::{SNAP_HOVER_RADIUS, paint_snap_feedback};
 #[cfg(test)]
-pub(super) use geometry::{curve_insertion, curve_segment_hit, point_position, pointer_value};
+pub(super) use geometry::point_position;
+pub(in crate::editor) use geometry::{SNAP_HOVER_RADIUS, paint_snap_feedback};
+#[cfg(all(test, not(feature = "ui-test-support")))]
+pub(super) use geometry::{curve_insertion, curve_segment_hit, pointer_value};
 use plot::plot;
 pub(in crate::editor) use windows::reconcile_visible_windows;
 use windows::store_visible_window;

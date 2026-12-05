@@ -1084,7 +1084,7 @@ mod ui_tests {
                 && view.state.as_ref().unwrap().project.return_tracks()[0].name() == "delay bus"
         });
         editor.read_with(cx, |view, _| {
-            assert!(matches!(view.test_probes.last_enqueued_edit.as_ref(), Some(Command::RenameReturnTrack { return_track, name }) if *return_track == id && name == "delay bus"));
+            assert!(matches!((view.test_probes.last_enqueued_edit.as_ref()).as_ref().and_then(|c| c.as_track()), Some(hex_project::TrackCommand::RenameReturnTrack { return_track, name }) if *return_track == id && name == "delay bus"));
             assert_eq!(view.state.as_ref().unwrap().project.tracks().iter().map(|t| (t.id(), t.name().to_owned())).collect::<Vec<_>>(), tracks);
         });
         editor.update(cx, |view, _| assert!(view.enqueue(Request::Undo)));

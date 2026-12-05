@@ -3,7 +3,7 @@ use super::clip_drag_ui_test::audio_project;
 use super::{EditorView, test_environment::Environment};
 use gpui::AppContext;
 use gpui::{TestAppContext, VisualTestContext};
-use hex_project::{Command, Created, Editor};
+use hex_project::{Created, Editor};
 use std::sync::Arc;
 
 // Only this private fixture: the caller and real filesystem jobs share one owner.
@@ -79,8 +79,11 @@ fn t_uses_existing_insert_track_and_one_canonical_undo(cx: &mut TestAppContext) 
     visual.simulate_keystrokes("t");
     let command = editor.read_with(&visual, |view, _| {
         assert!(matches!(
-            &view.test_probes.last_enqueued_edit,
-            Some(Command::InsertDefaultTrackWithGain {
+            view.test_probes
+                .last_enqueued_edit
+                .as_ref()
+                .and_then(|c| c.as_track()),
+            Some(hex_project::TrackCommand::InsertDefaultTrackWithGain {
                 before_track: None,
                 ..
             })

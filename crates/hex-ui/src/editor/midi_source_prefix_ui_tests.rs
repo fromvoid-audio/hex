@@ -174,11 +174,11 @@ fn negative_moves_keep_released_geometry_and_translate_origin_only_on_success(
             assert!(v.midi_editor.pending_drag.is_some());
             let command = v.test_probes.last_enqueued_edit.clone().unwrap();
             assert!(v.pending_midi_drag_matches(&Request::Edit(command.clone())));
-            let Command::UpdateMidiNotesWithSourcePrefix {
+            let Some(hex_project::MidiCommand::UpdateMidiNotesWithSourcePrefix {
                 clip,
                 prefix,
                 notes,
-            } = command
+            }) = command.as_midi().cloned()
             else {
                 panic!("prefix command")
             };

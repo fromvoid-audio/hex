@@ -2168,10 +2168,12 @@ fn warped_event_fade_workflow(cx: &mut TestAppContext, fixture: WarpedFadeFixtur
     assert!(length > 96_000, "fixture must use Q32.32 beats");
     if !matches!(fixture, WarpedFadeFixture::SharedRepeat) {
         editor.update(&mut visual, |v, _| {
-            assert!(v.enqueue(Request::Edit(Command::SetTempoPoint {
-                beat: hex_project::BeatTime::from_raw(length / 2),
-                tempo: hex_project::Tempo::new(240_000_000).unwrap(),
-            })));
+            assert!(v.enqueue(Request::Edit(Command::from(
+                hex_project::TrackCommand::SetTempoPoint {
+                    beat: hex_project::BeatTime::from_raw(length / 2),
+                    tempo: hex_project::Tempo::new(240_000_000).unwrap(),
+                },
+            ))));
         });
         pump(&editor, &mut visual);
     }
@@ -2293,11 +2295,13 @@ fn warped_event_fade_workflow(cx: &mut TestAppContext, fixture: WarpedFadeFixtur
         }
         if matches!(fixture, WarpedFadeFixture::ReversedTempoRepeat) {
             editor.update(&mut visual, |v, _| {
-                assert!(v.enqueue(Request::Edit(Command::TrimClipEdge {
-                    clip,
-                    edge: hex_project::TrimEdge::Left,
-                    frame: 4_000,
-                })));
+                assert!(v.enqueue(Request::Edit(Command::from(
+                    hex_project::ClipCommand::TrimClipEdge {
+                        clip,
+                        edge: hex_project::TrimEdge::Left,
+                        frame: 4_000,
+                    },
+                ))));
             });
             pump(&editor, &mut visual);
         }
@@ -2504,8 +2508,11 @@ fn event_fade_single_sample_can_author_both_ends_after_zoom(cx: &mut TestAppCont
     editor.read_with(&visual, |v, _| {
         assert!(
             matches!(
-                v.test_probes.last_enqueued_edit,
-                Some(Command::EditAudioEvents {
+                (v.test_probes.last_enqueued_edit)
+                    .as_ref()
+                    .and_then(|c| c.as_clip())
+                    .cloned(),
+                Some(hex_project::ClipCommand::EditAudioEvents {
                     operation: AudioEventEdit::SetFade {
                         event: 1,
                         fade: Some(_)
@@ -3303,8 +3310,8 @@ fn cmd_alt_f_fits_the_focused_event_selection_and_cmd_f_always_searches(cx: &mut
     visual.update(|window, cx| editor.read(cx).audio_detail.focus.focus(window));
     visual.run_until_parked();
     visual.simulate_keystrokes("cmd-alt-f");
-    editor.read_with(&visual, |v, _| assert!(matches!(v.test_probes.last_enqueued_edit,
-        Some(Command::CreateAudioEventFades { clip: id, start: a, end: b }) if id == clip && (a,b) == (start,end))));
+    editor.read_with(&visual, |v, _| assert!(matches!((v.test_probes.last_enqueued_edit).as_ref().and_then(|c| c.as_clip()).cloned(),
+        Some(hex_project::ClipCommand::CreateAudioEventFades { clip: id, start: a, end: b }) if id == clip && (a,b) == (start,end))));
     for _ in 0..3 {
         repaint(&mut visual, &editor);
         editor.read_with(&visual, |v, _| {

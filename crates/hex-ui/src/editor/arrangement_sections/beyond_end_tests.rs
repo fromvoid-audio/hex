@@ -32,8 +32,8 @@ fn beyond_end_move_and_copy_keep_gap_selection_music_and_exact_pending_ack(
         let appearance = editor.read_with(cx, |v, _| {
             let g = v.timeline_nav.sections.gesture.as_ref().unwrap();
             assert_eq!(v.state.as_ref().unwrap().project.snapshot(), before);
-            assert!(matches!(&g.command,
-                Some(Command::AppendArrangementSectionCopy { start, .. } | Command::MoveArrangementSectionBeyondEnd { start, .. }) if *start == beat(14)));
+            assert!(matches!(g.command.as_ref().and_then(|c| c.as_section()),
+                Some(hex_project::SectionCommand::AppendArrangementSectionCopy { start, .. } | hex_project::SectionCommand::MoveArrangementSectionBeyondEnd { start, .. }) if *start == beat(14)));
             assert_eq!(copied_section_source(g.command.as_ref().unwrap()).is_some(), copy);
             g.gap_appearance.clone().unwrap()
         });
@@ -176,7 +176,7 @@ fn beyond_end_move_obeys_grid_inversion_and_marker_only_latch(cx: &mut TestAppCo
     visual.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
     visual.simulate_mouse_move(to, MouseButton::Left, Modifiers::default());
     editor.read_with(cx, |v, _| {
-        assert!(matches!(v.timeline_nav.sections.gesture.as_ref().unwrap().command, Some(Command::MoveArrangementSectionBeyondEnd { start, .. }) if start == beat(14)));
+        assert!(matches!((v.timeline_nav.sections.gesture.as_ref().unwrap().command).as_ref().and_then(|c| c.as_section()), Some(hex_project::SectionCommand::MoveArrangementSectionBeyondEnd { start, .. }) if *start == beat(14)));
     });
     visual.simulate_modifiers_change(Modifiers {
         platform: true,
@@ -185,7 +185,7 @@ fn beyond_end_move_obeys_grid_inversion_and_marker_only_latch(cx: &mut TestAppCo
     editor.read_with(cx, |v, _| {
         let expected = v.section_pointer(f32::from(to.x), f32::from(to.y), true).unwrap();
         assert_ne!(expected, beat(14));
-        assert!(matches!(v.timeline_nav.sections.gesture.as_ref().unwrap().command, Some(Command::MoveArrangementSectionBeyondEnd { start, .. }) if start == expected));
+        assert!(matches!((v.timeline_nav.sections.gesture.as_ref().unwrap().command).as_ref().and_then(|c| c.as_section()), Some(hex_project::SectionCommand::MoveArrangementSectionBeyondEnd { start, .. }) if *start == expected));
     });
     visual.simulate_modifiers_change(Modifiers {
         platform: true,
@@ -197,8 +197,8 @@ fn beyond_end_move_obeys_grid_inversion_and_marker_only_latch(cx: &mut TestAppCo
         let g = v.timeline_nav.sections.gesture.as_ref().unwrap();
         assert!(matches!(g.mode, Mode::Move(_)));
         assert!(matches!(
-            g.command,
-            Some(Command::MoveArrangementSectionMarker { .. })
+            (g.command).as_ref().and_then(|c| c.as_section()).cloned(),
+            Some(hex_project::SectionCommand::MoveArrangementSectionMarker { .. })
         ));
         assert_eq!(
             g.display.markers.len(),

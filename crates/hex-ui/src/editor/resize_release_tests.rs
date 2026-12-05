@@ -285,9 +285,9 @@ fn check_audio_release(cx: &mut TestAppContext, edge: TrimEdge, stretch: bool) {
         queued.1
     );
     assert!(if stretch {
-        matches!(queued.1,Some(Command::StretchAudioClipEdge{clip:id,edge:requested,..})if id==clip&&requested==edge)
+        matches!((queued.1).as_ref().and_then(|c| c.as_clip()).cloned(),Some(hex_project::ClipCommand::StretchAudioClipEdge{clip:id,edge:requested,..})if id==clip&&requested==edge)
     } else {
-        matches!(queued.1,Some(Command::TrimClipEdge{clip:id,edge:requested,..})if id==clip&&requested==edge)
+        matches!((queued.1).as_ref().and_then(|c| c.as_clip()).cloned(),Some(hex_project::ClipCommand::TrimClipEdge{clip:id,edge:requested,..})if id==clip&&requested==edge)
     });
     assert_eq!(
         actual, desired,
@@ -1367,15 +1367,15 @@ fn captured_release_cases(
         if let Some((expected, command_frame)) = &desired_audio {
             assert_eq!(p.clip(clip), Some(expected), "captured audio release midi={midi} outside={outside}");
             assert!(if stretch {
-                matches!(v.test_probes.last_enqueued_edit, Some(Command::StretchAudioClipEdge { clip: id, edge: actual, frame }) if id == clip && actual == edge && frame == *command_frame)
+                matches!((v.test_probes.last_enqueued_edit).as_ref().and_then(|c| c.as_clip()).cloned(), Some(hex_project::ClipCommand::StretchAudioClipEdge { clip: id, edge: actual, frame }) if id == clip && actual == edge && frame == *command_frame)
             } else {
-                matches!(v.test_probes.last_enqueued_edit, Some(Command::TrimClipEdge { clip: id, edge: actual, frame }) if id == clip && actual == edge && frame == *command_frame)
+                matches!((v.test_probes.last_enqueued_edit).as_ref().and_then(|c| c.as_clip()).cloned(), Some(hex_project::ClipCommand::TrimClipEdge { clip: id, edge: actual, frame }) if id == clip && actual == edge && frame == *command_frame)
             });
         }
         if let Some(expected) = desired_midi {
             let actual = p.midi_clip(clip).unwrap();
             assert_eq!((actual.start(), actual.length(), actual.source_start()), (expected.start(), expected.length(), expected.source_start()), "captured MIDI release outside={outside}");
-            assert!(matches!(v.test_probes.last_enqueued_edit, Some(Command::TrimMidiClipEdge { clip: id, .. }) if id == clip));
+            assert!(matches!((v.test_probes.last_enqueued_edit).as_ref().and_then(|c| c.as_midi()).cloned(), Some(hex_project::MidiCommand::TrimMidiClipEdge { clip: id, .. }) if id == clip));
         }
         assert_eq!(p.track(other), Some(&other_before));
         assert!(

@@ -59,8 +59,11 @@ fn keyboard_single_and_group_move_grow_extent_once_and_reverse_without_shrinking
         visual.simulate_keystrokes("right");
         editor.read_with(&visual, |v, _| {
             assert!(matches!(
-                v.test_probes.last_enqueued_edit,
-                Some(Command::UpdateMidiNotesWithSourceExtent { .. })
+                (v.test_probes.last_enqueued_edit)
+                    .as_ref()
+                    .and_then(|c| c.as_midi())
+                    .cloned(),
+                Some(hex_project::MidiCommand::UpdateMidiNotesWithSourceExtent { .. })
             ));
             assert_eq!(
                 v.state.as_ref().unwrap().project.midi_source(clip).unwrap(),
@@ -176,8 +179,11 @@ fn lengthen_single_and_group_notes_past_source_end_grows_source_and_undoes_atomi
         editor.read_with(&visual, |v, _| {
             assert!(v.error.is_none(), "{:?}", v.error);
             assert!(matches!(
-                v.test_probes.last_enqueued_edit,
-                Some(Command::UpdateMidiNotesWithSourceExtent { .. })
+                (v.test_probes.last_enqueued_edit)
+                    .as_ref()
+                    .and_then(|c| c.as_midi())
+                    .cloned(),
+                Some(hex_project::MidiCommand::UpdateMidiNotesWithSourceExtent { .. })
             ));
         });
         pump(&editor, &mut visual);

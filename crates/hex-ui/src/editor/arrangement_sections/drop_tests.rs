@@ -28,7 +28,7 @@ fn replacement_body_drop_freezes_one_indicator_selection_and_music_until_exact_a
         assert!(visual.debug_bounds("section-drop-insertion").is_none());
         editor.read_with(cx,|v,_|{
             let g=v.timeline_nav.sections.gesture.as_ref().unwrap();
-            assert!(matches!(g.command,Some(Command::ReplaceArrangementSection{source,target,copy:mode})if source==ids[source_index]&&target==ids[1-source_index]&&mode==copy));
+            assert!(matches!((g.command).as_ref().and_then(|c| c.as_section()).cloned(),Some(hex_project::SectionCommand::ReplaceArrangementSection{source,target,copy:mode})if source==ids[source_index]&&target==ids[1-source_index]&&mode==copy));
             assert_eq!(v.state.as_ref().unwrap().project.snapshot(),before);
         });
         let cue = visual.debug_bounds("section-drop-replace").unwrap();

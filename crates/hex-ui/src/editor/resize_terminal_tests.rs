@@ -167,10 +167,15 @@ fn arrangement_resize_source_refusal_keeps_the_preview_for_exactly_one_retry(
         let mut retry = None;
         assert!(view.trim_request_complete(&refused, &mut retry).is_none());
         let retry = retry.expect("the first source refusal retains the exact edit");
-        assert!(
-            matches!(&retry, Request::Edit(Command::ResizeAudioClipView { clip, operation: op })
-            if *clip == f.clip && *op == operation)
-        );
+        assert!(matches!(
+            &retry,
+            Request::Edit(cmd)
+                if matches!(
+                    cmd.as_clip(),
+                    Some(hex_project::ClipCommand::ResizeAudioClipView { clip, operation: op })
+                        if *clip == f.clip && *op == operation
+                )
+        ));
         assert_eq!(
             view.audio_trim_display(f.track, Some(f.clip))
                 .unwrap()

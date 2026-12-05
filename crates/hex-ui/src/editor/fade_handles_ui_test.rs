@@ -520,11 +520,11 @@ fn lower_handles_noop_return_to_origin_and_release_modifier_use_one_trim(cx: &mu
             let command = editor.read_with(&visual, |view, _| {
                 view.test_probes.last_enqueued_edit.clone().unwrap()
             });
-            let Command::TrimClipFadeEdge {
+            let Some(hex_project::ClipCommand::TrimClipFadeEdge {
                 frame,
                 edge: TrimEdge::Left,
                 ..
-            } = command
+            }) = command.as_clip().cloned()
             else {
                 panic!("one trim-and-fade command");
             };
@@ -1746,8 +1746,11 @@ fn fade_capture_stays_visible_when_dragging_into_the_header(cx: &mut TestAppCont
     editor.read_with(cx, |view, _| {
         assert!(view.interaction.active_fade_drag.is_none());
         assert!(matches!(
-            view.test_probes.last_enqueued_edit,
-            Some(Command::SetClipFadeEnvelope { .. })
+            (view.test_probes.last_enqueued_edit)
+                .as_ref()
+                .and_then(|c| c.as_clip())
+                .cloned(),
+            Some(hex_project::ClipCommand::SetClipFadeEnvelope { .. })
         ));
         assert!(view.interaction.active_clip_drag.is_none());
     });
@@ -2239,11 +2242,12 @@ fn shift_fine_fade_drag_stays_continuous_without_a_drag_tooltip(cx: &mut TestApp
     visual.run_until_parked();
     editor.read_with(&visual, |v, _| {
         assert!(v.interaction.active_fade_drag.is_none());
-        assert!(matches!(
-            v.test_probes.last_enqueued_edit,
-            Some(Command::SetClipFadeEnvelope { clip: c, fade })
-                if c == clip && fade.fade_in() == fine_in
-        ));
+        assert!(
+            matches!((v.test_probes.last_enqueued_edit).as_ref().and_then(|c| c.as_clip()).cloned(),
+                Some(hex_project::ClipCommand::SetClipFadeEnvelope { clip: c, fade })
+                    if c == clip && fade.fade_in() == fine_in
+            )
+        );
     });
 }
 
@@ -2452,13 +2456,20 @@ fn opt_drag_unlocks_bottom_fade_handle_vertically_without_trimming_and_double_cl
     // Releasing Opt slightly before mouse-up must still commit the lifted floor.
     visual.simulate_mouse_up(dragged, MouseButton::Left, Modifiers::default());
     visual.run_until_parked();
-    let committed_fade = editor.read_with(&visual, |v, _| match v.test_probes.last_enqueued_edit {
-        Some(Command::from(hex_project::ClipCommand::SetClipFadeEnvelope { clip: id, fade }))
-            if id == clip =>
+    let committed_fade = editor.read_with(&visual, |v, _| {
+        match v
+            .test_probes
+            .last_enqueued_edit
+            .as_ref()
+            .and_then(Command::as_clip)
         {
-            fade
+            Some(hex_project::ClipCommand::SetClipFadeEnvelope { clip: id, fade })
+                if *id == clip =>
+            {
+                *fade
+            }
+            other => panic!("expected SetClipFadeEnvelope, got {other:?}"),
         }
-        ref other => panic!("expected SetClipFadeEnvelope, got {other:?}"),
     });
     assert_eq!(committed_fade.in_floor(), lifted_floor);
 
@@ -2488,13 +2499,20 @@ fn opt_drag_unlocks_bottom_fade_handle_vertically_without_trimming_and_double_cl
         first_mouse: false,
     });
     visual2.run_until_parked();
-    editor2.read_with(&visual2, |v, _| match v.test_probes.last_enqueued_edit {
-        Some(Command::from(hex_project::ClipCommand::SetClipFadeEnvelope { clip: id, fade }))
-            if id == clip =>
+    editor2.read_with(&visual2, |v, _| {
+        match v
+            .test_probes
+            .last_enqueued_edit
+            .as_ref()
+            .and_then(Command::as_clip)
         {
-            assert_eq!(fade.in_floor(), 0, "double-click must re-lock floor to 0");
+            Some(hex_project::ClipCommand::SetClipFadeEnvelope { clip: id, fade })
+                if *id == clip =>
+            {
+                assert_eq!(fade.in_floor(), 0, "double-click must re-lock floor to 0");
+            }
+            other => panic!("expected reset SetClipFadeEnvelope, got {other:?}"),
         }
-        ref other => panic!("expected reset SetClipFadeEnvelope, got {other:?}"),
     });
 }
 

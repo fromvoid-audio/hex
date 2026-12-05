@@ -137,8 +137,8 @@ fn isolated_section_trailing_handle_owns_its_exact_endpoint(cx: &mut TestAppCont
     visual.simulate_mouse_down(down, MouseButton::Left, Modifiers::default());
     visual.simulate_mouse_move(to, MouseButton::Left, Modifiers::default());
     editor.read_with(&visual,|view,_| {
-        assert!(matches!(view.timeline_nav.sections.gesture.as_ref().and_then(|gesture| gesture.command.as_ref()),
-            Some(Command::ResizeArrangementSectionEdge{section,edge:hex_project::TrimEdge::Right,boundary})
+        assert!(matches!((view.timeline_nav.sections.gesture.as_ref().and_then(|gesture| gesture.command.as_ref())).as_ref().and_then(|c| c.as_section()),
+            Some(hex_project::SectionCommand::ResizeArrangementSectionEdge{section,edge:hex_project::TrimEdge::Right,boundary})
             if *section==ids[0] && *boundary==BeatTime::from_quarters(5).unwrap()));
     });
 }
@@ -246,7 +246,7 @@ fn reorder_pending_keeps_completed_frames_until_its_exact_terminal(cx: &mut Test
     editor.update(cx, |v, _| {
         let g = v.timeline_nav.sections.gesture.take().unwrap();
         let command = g.command.unwrap();
-        assert!(matches!((command).as_section(), Some(hex_project::SectionCommand::ReorderSectionBefore { section, before }) if section == ids[1] && before == ids[0]));
+        assert!(matches!((command).as_section(), Some(hex_project::SectionCommand::ReorderSectionBefore { section, before }) if *section == ids[1] && *before == ids[0]));
         let mut receipt = Receipt::new(v.project_generation);
         assert!(receipt.submitted(2));
         v.timeline_nav.sections.pending = Some(Pending {
@@ -990,9 +990,19 @@ fn command_snap_changes_live_without_entering_marker_mode(cx: &mut TestAppContex
             ..Modifiers::default()
         });
         editor.read_with(cx, |v, _| {
-            let Some(Command::ResizeArrangementSectionEdge {
-                section, boundary, ..
-            }) = &v.timeline_nav.sections.gesture.as_ref().unwrap().command
+            let Some(hex_project::SectionCommand::ResizeArrangementSectionEdge {
+                section,
+                boundary,
+                ..
+            }) = v
+                .timeline_nav
+                .sections
+                .gesture
+                .as_ref()
+                .unwrap()
+                .command
+                .as_ref()
+                .and_then(Command::as_section)
             else {
                 panic!("command must invert snapping without selecting marker editing");
             };
@@ -1043,15 +1053,17 @@ fn control_alias_inverts_snap_and_option_command_selects_marker_resize(cx: &mut 
                     .command
                     .as_ref()
                     .unwrap();
-                let value = match command {
-                    Command::ResizeArrangementSectionMarker {
+                let value = match command.as_section() {
+                    Some(hex_project::SectionCommand::ResizeArrangementSectionMarker {
                         section,
                         boundary: end,
                         ..
-                    } if marker_only && *section == ids[0] => *end,
-                    Command::ResizeArrangementSectionEdge {
-                        section, boundary, ..
-                    } if !marker_only && *section == ids[0] => *boundary,
+                    }) if marker_only && *section == ids[0] => *end,
+                    Some(hex_project::SectionCommand::ResizeArrangementSectionEdge {
+                        section,
+                        boundary,
+                        ..
+                    }) if !marker_only && *section == ids[0] => *boundary,
                     other => panic!("wrong modifier mode: {other:?}"),
                 };
                 if free {
@@ -1099,20 +1111,20 @@ fn shared_seam_drags_publish_both_edges_atomically_and_option_command_preserves_
                 .command
                 .as_ref()
                 .unwrap();
-            match command {
-                Command::ResizeArrangementSectionMarker {
+            match command.as_section() {
+                Some(hex_project::SectionCommand::ResizeArrangementSectionMarker {
                     section,
                     edge: hex_project::TrimEdge::Right,
                     boundary,
-                } if marker_only
+                }) if marker_only
                     && *section == ids[0]
                     && *boundary == BeatTime::from_quarters(5).unwrap() => {}
-                Command::ResizeArrangementSectionBoundary {
+                Some(hex_project::SectionCommand::ResizeArrangementSectionBoundary {
                     left,
                     right,
                     boundary,
                     marker_only: false,
-                } if !marker_only
+                }) if !marker_only
                     && *left == ids[0]
                     && *right == ids[1]
                     && *boundary == BeatTime::from_quarters(5).unwrap() => {}

@@ -996,8 +996,8 @@ fn command_f_commits_clip_name_draft_then_routes_typing_to_browser(cx: &mut Test
     cx.simulate_input(handle, "mix");
     editor.read_with(cx, |view, cx| {
         assert!(view.interaction.clip_name_edit.is_none());
-        assert!(matches!(&view.test_probes.last_enqueued_edit,
-            Some(Command::RenameClip { clip: target, name }) if *target == clip && name == "verse"));
+        assert!(matches!(view.test_probes.last_enqueued_edit.as_ref().and_then(|c| c.as_clip()),
+            Some(hex_project::ClipCommand::RenameClip { clip: target, name }) if *target == clip && name == "verse"));
         assert_eq!(view.browser.search.read(cx).text(), "mix");
         assert_eq!(view.browser.section, BrowserSection::All);
     });

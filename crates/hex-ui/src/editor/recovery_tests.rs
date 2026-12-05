@@ -1,15 +1,11 @@
 use super::*;
 use crate::{EditorAudioEvent, EditorPublicationState, editor_backend::EditorAudio};
 use hex_audio::prepared::{AdmittedPublishError, PublicationPolicy};
-use hex_engine::{
-    PreparedPlaybackObservation, native_device_resources::DeviceResourceAdmission,
-    playback::Playback,
-};
+use hex_engine::{native_device_resources::DeviceResourceAdmission, playback::Playback};
 use hex_project::{BeatTime, Command, Created};
 use hex_session::service::{
     CanonicalAudioSourceSnapshot, Request, ResidentPublicationAcceptance,
-    ResidentPublicationMetadata, ResidentPublicationPolicy, ResidentPublicationRefusal, Service,
-    WorkerAudioSink,
+    ResidentPublicationPolicy, ResidentPublicationRefusal, Service, WorkerAudioSink,
 };
 use std::sync::{
     Arc, Mutex,
@@ -185,7 +181,8 @@ fn stop_renews_current_resident_vst3_playback_before_an_edit(cx: &mut gpui::Test
         ))));
         assert!(matches!(
             view.pending_requests.back(),
-            Some(Request::Edit(Command::RemoveDevice(id))) if *id == device
+            Some(Request::Edit(cmd))
+                if matches!(cmd.as_device(), Some(hex_project::DeviceCommand::RemoveDevice(id)) if *id == device)
         ));
     });
     drop(backend);
@@ -402,9 +399,9 @@ fn graph_edit_recovery(cx: &mut gpui::TestAppContext, edit: EditFixture, outcome
                 edit,
                 EditFixture::TimeDuplicate | EditFixture::InFlightTimeDuplicate
             ) {
-                Request::Edit(Command::AddMidiTrack {
+                Request::Edit(Command::from(hex_project::MidiCommand::AddMidiTrack {
                     name: "target".into(),
-                })
+                }))
             } else {
                 add_track("target")
             },
@@ -452,11 +449,13 @@ fn graph_edit_recovery(cx: &mut gpui::TestAppContext, edit: EditFixture, outcome
         EditFixture::TimeDuplicate | EditFixture::InFlightTimeDuplicate
     ) {
         service
-            .submit(Request::Edit(Command::PlaceMidiClip {
-                track: target,
-                start: BeatTime::ZERO,
-                length: BeatTime::from_raw(4 << 32),
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::MidiCommand::PlaceMidiClip {
+                    track: target,
+                    start: BeatTime::ZERO,
+                    length: BeatTime::from_raw(4 << 32),
+                },
+            )))
             .unwrap();
         let event = next(&service);
         let state = Arc::clone(&event.state);

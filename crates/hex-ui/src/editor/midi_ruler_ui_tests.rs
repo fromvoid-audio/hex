@@ -368,8 +368,11 @@ fn one_shot_marker_drag_moves_the_arrangement_region_and_keeps_notes_at_their_so
             "material before the marker is outside"
         );
         assert!(matches!(
-            v.test_probes.last_enqueued_edit,
-            Some(Command::ResizeMidiClipView {
+            (v.test_probes.last_enqueued_edit)
+                .as_ref()
+                .and_then(|c| c.as_midi())
+                .cloned(),
+            Some(hex_project::MidiCommand::ResizeMidiClipView {
                 operation: hex_project::MidiViewResizeOperation::PlayStart { .. },
                 ..
             })

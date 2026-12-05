@@ -373,8 +373,10 @@ fn adaptive_grid_menu_choice_renders_the_same_landmark_used_by_keyboard_edit(
         );
         visual.simulate_keystrokes("right");
         editor.read_with(cx, |view, _| {
-            assert!(matches!(view.test_probes.last_enqueued_edit,
-            Some(hex_project::Command::MoveClip {start,..}) if start==next))
+            assert!(matches!(
+                view.test_probes.last_enqueued_edit.as_ref().and_then(hex_project::Command::as_clip),
+                Some(hex_project::ClipCommand::MoveClip { start, .. }) if *start == next
+            ))
         });
     }
 }
@@ -606,7 +608,10 @@ fn plus_minus_adjust_adaptive_density_with_clamped_limits_and_visible_snap_landm
         });
         visual.simulate_keystrokes("right");
         editor.read_with(&visual, |view, _| {
-            assert!(matches!(view.test_probes.last_enqueued_edit, Some(hex_project::Command::MoveClip { start, .. }) if start == next));
+            assert!(matches!(
+                view.test_probes.last_enqueued_edit.as_ref().and_then(hex_project::Command::as_clip),
+                Some(hex_project::ClipCommand::MoveClip { start, .. }) if *start == next
+            ));
         });
     }
 }
@@ -670,7 +675,10 @@ fn plus_minus_preserve_text_numeric_piano_and_session_input_and_command_zoom(
         if target == 1 {
             visual.simulate_keystrokes("enter");
             editor.read_with(&visual, |view, _| {
-                assert!(matches!(&view.test_probes.last_enqueued_edit, Some(hex_project::Command::RenameClip { name, .. }) if name == "+-"));
+                assert!(matches!(
+                    view.test_probes.last_enqueued_edit.as_ref().and_then(hex_project::Command::as_clip),
+                    Some(hex_project::ClipCommand::RenameClip { name, .. }) if name == "+-"
+                ));
             });
         } else if target == 2 {
             editor.update(&mut visual, |view, cx| {

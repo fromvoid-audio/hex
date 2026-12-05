@@ -132,9 +132,8 @@ fn plain_audio_top_edge_drag_moves_the_clip_without_changing_gain(cx: &mut TestA
     visual.simulate_mouse_up(up, MouseButton::Left, Modifiers::default());
     editor.read_with(&visual, |view, _| {
         assert!(
-            matches!(
-                view.test_probes.last_enqueued_edit,
-                Some(Command::MoveClipWithOverwrite { clip: moved, track: target, start })
+            matches!((view.test_probes.last_enqueued_edit).as_ref().and_then(|c| c.as_clip()).cloned(),
+                Some(hex_project::ClipCommand::MoveClipWithOverwrite { clip: moved, track: target, start })
                     if moved == clip && target == track && start > 0
             ),
             "unexpected release: {:?}, {:?}",
@@ -188,7 +187,7 @@ fn audio_top_edge_gain_changes_only_gain_and_releases_one_command(cx: &mut TestA
         v.test_probes.last_enqueued_edit.clone().unwrap()
     });
     assert!(
-        matches!((command).as_clip(), Some(hex_project::ClipCommand::SetAudioClipGain { clip: id, millidb: -6_000 }) if id == clip)
+        matches!((command).as_clip(), Some(hex_project::ClipCommand::SetAudioClipGain { clip: id, millidb: -6_000 }) if *id == clip)
     );
     let mut canonical = hex_project::Editor::new(
         editor.read_with(&visual, |v, _| (*v.state.as_ref().unwrap().project).clone()),
@@ -434,10 +433,18 @@ fn audio_gain_shift_segments_bounds_and_noop_use_the_actual_handle(cx: &mut Test
         }
         visual.simulate_mouse_up(up, MouseButton::Left, Modifiers::default());
         editor.read_with(&visual, |v, _| {
-            let got = v.test_probes.last_enqueued_edit.as_ref().map(|c| match c {
-                Command::SetAudioClipGain { clip: id, millidb } if *id == clip => *millidb,
-                _ => panic!("unexpected command {c:?}"),
-            });
+            let got = v
+                .test_probes
+                .last_enqueued_edit
+                .as_ref()
+                .map(|c| match c.as_clip() {
+                    Some(hex_project::ClipCommand::SetAudioClipGain { clip: id, millidb })
+                        if *id == clip =>
+                    {
+                        *millidb
+                    }
+                    _ => panic!("unexpected command {c:?}"),
+                });
             assert_eq!(got, expected);
         });
     }
@@ -497,8 +504,11 @@ fn audio_gain_cancellation_and_existing_tools_keep_their_input_priority(cx: &mut
             assert!(v.displayed_clip_gain(clip).is_none(), "{context}");
             assert!(
                 !matches!(
-                    v.test_probes.last_enqueued_edit,
-                    Some(Command::SetAudioClipGain { .. })
+                    (v.test_probes.last_enqueued_edit)
+                        .as_ref()
+                        .and_then(|c| c.as_clip())
+                        .cloned(),
+                    Some(hex_project::ClipCommand::SetAudioClipGain { .. })
                 ),
                 "{context}"
             );
@@ -575,7 +585,7 @@ fn momentary_tools_preserve_a_gain_drag_already_in_custody(cx: &mut TestAppConte
         let up = point(up.x, up.y + px(10.0));
         visual.simulate_mouse_move(up, MouseButton::Left, Modifiers::default());
         visual.simulate_mouse_up(up, MouseButton::Left, Modifiers::default());
-        editor.read_with(&visual, |v, _| assert!(matches!(v.test_probes.last_enqueued_edit, Some(Command::SetAudioClipGain { clip: id, millidb: -3_000 }) if id == clip)));
+        editor.read_with(&visual, |v, _| assert!(matches!((v.test_probes.last_enqueued_edit).as_ref().and_then(|c| c.as_clip()).cloned(), Some(hex_project::ClipCommand::SetAudioClipGain { clip: id, millidb: -3_000 }) if id == clip)));
     }
 }
 
@@ -647,8 +657,8 @@ fn selected_audio_gain_preserves_offsets_and_owns_the_expanded_command_receipt(
     visual.run_until_parked();
     assert!(visual.debug_bounds(label).is_none());
     visual.simulate_mouse_up(up, MouseButton::Left, Modifiers::default());
-    editor.read_with(&visual, |v, _| assert!(matches!(&v.test_probes.last_enqueued_edit,
-        Some(Command::EditClips { clips, edit: hex_project::ClipEdit::GainBy { millidb: -6_000 } }) if clips == &[first, second])));
+    editor.read_with(&visual, |v, _| assert!(matches!(v.test_probes.last_enqueued_edit.as_ref().and_then(|c| c.as_clip()),
+        Some(hex_project::ClipCommand::EditClips { clips, edit: hex_project::ClipEdit::GainBy { millidb: -6_000 } }) if clips == &[first, second])));
     let event = terminal(&editor, &mut visual);
     assert!(event.error.is_none(), "{:?}", event.error);
     assert_eq!(
