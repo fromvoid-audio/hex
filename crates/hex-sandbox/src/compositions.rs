@@ -147,7 +147,11 @@ impl Gallery {
                     );
                 device_composition::utility(input, output)
             }
-            Entry::Saturator => device_composition::stacked_plot(
+            Entry::Saturator
+            | Entry::Filter
+            | Entry::Overdrive
+            | Entry::Reverb
+            | Entry::Shifter => device_composition::stacked_plot(
                 fixture.selector(0, 120.0),
                 graph(fixture),
                 caption("normalized fixture curve"),
@@ -159,6 +163,35 @@ impl Gallery {
                     .child(fixture.number(1))
                     .child(fixture.number(2)),
             ),
+            Entry::Sampler => {
+                let rail = device_composition::dense_rail(
+                    device_composition::rail_column()
+                        .w(px(64.0))
+                        .child(fixture.number(0))
+                        .child(fixture.number(1))
+                        .child(fixture.number(2)),
+                )
+                .w(px(64.0))
+                .flex_shrink_0();
+                let toolbar = device_layout(DeviceLayout::Row)
+                    .h(px(16.0))
+                    .items_center()
+                    .gap(px(4.0))
+                    .child(fixture.selector(0, 84.0))
+                    .child(fixture.toggle(0, 32.0))
+                    .child(fixture.toggle(1, 32.0));
+                let controls = device_composition::control_row()
+                    .h(px(52.0))
+                    .flex_shrink_0()
+                    .justify_between()
+                    .child(fixture.number(3))
+                    .child(fixture.number(4))
+                    .child(fixture.number(5));
+                device_composition::split_body(
+                    rail,
+                    device_composition::plot_column(toolbar, graph(fixture), controls),
+                )
+            }
             Entry::Eq => eq::body(fixture),
             Entry::Eq8 => {
                 let mut bands = device_composition::rail_column()
@@ -226,13 +259,15 @@ impl Gallery {
                     ),
                 )
             }
-            Entry::Gate => device_composition::paired_rails(
+            Entry::Gate | Entry::Delay | Entry::Chorus => device_composition::paired_rails(
                 device_composition::rail_column().children((0..3).map(|i| fixture.number(i))),
                 device_composition::rail_column().children((3..6).map(|i| fixture.number(i))),
             ),
-            Entry::AutoPan => device_composition::centered_rails(device_composition::dense_rail(
-                device_composition::rail_column().children((0..3).map(|i| fixture.number(i))),
-            )),
+            Entry::AutoPan | Entry::Limiter => {
+                device_composition::centered_rails(device_composition::dense_rail(
+                    device_composition::rail_column().children((0..3).map(|i| fixture.number(i))),
+                ))
+            }
             Entry::Instrument | Entry::Effect => {
                 div().w_full().h(px(device_composition::BODY_HEIGHT)).child(
                     device_composition::wrapped_body(

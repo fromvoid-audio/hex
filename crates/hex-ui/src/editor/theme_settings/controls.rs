@@ -163,7 +163,7 @@ impl EditorView {
         }
         let valid = theme::colors_are_legible(self.settings.theme.draft);
         if valid {
-            theme::apply_preferences(self.settings.theme.draft);
+            theme::apply_preferences_in(cx, self.settings.theme.draft);
         }
         self.settings.theme.error =
             (!valid).then(|| "text needs 4.5:1 contrast; accent colors need 3:1 contrast".into());
@@ -279,7 +279,7 @@ impl EditorView {
         self.settings.theme.role_hues.insert(role, event.hsv.hue);
         let valid = theme::colors_are_legible(self.settings.theme.draft);
         if valid {
-            theme::apply_preferences(self.settings.theme.draft);
+            theme::apply_preferences_in(cx, self.settings.theme.draft);
         }
         self.settings.theme.error =
             (!valid).then(|| "text needs 4.5:1 contrast; accent colors need 3:1 contrast".into());
@@ -334,7 +334,7 @@ impl EditorView {
         let colors = self.settings.theme.draft;
         let valid = theme::colors_are_legible(colors);
         if valid {
-            theme::apply_preferences(colors);
+            theme::apply_preferences_in(cx, colors);
         }
         self.sync_theme_controls(cx);
         self.settings.theme.error =

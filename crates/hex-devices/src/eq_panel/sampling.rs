@@ -1,5 +1,6 @@
 //! Control-side authored response sampling; no live/audio ownership.
-use super::EqState;
+use super::axes;
+use crate::eq::EqState;
 
 // Same 256-query limit as the registered response API and shared graph. All
 // 64 authored bands retain a center and two shoulder samples, even at capacity.
@@ -46,7 +47,7 @@ pub fn curves(
             .zip(&response)
             .map(|(frequency, m)| {
                 [
-                    super::axes::x(*frequency, rate),
+                    axes::x(*frequency, rate),
                     ((m[channel].max(0.00001).log10() * 20.0 + 24.0) / 48.0).clamp(0.0, 1.0),
                 ]
             })

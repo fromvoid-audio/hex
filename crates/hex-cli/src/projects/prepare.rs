@@ -22,7 +22,10 @@ use std::{
     error::Error,
     io,
     path::Path,
-    sync::{Arc, atomic::AtomicBool},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 /// Bounded limits for resident device assets (e.g. Sampler) and transformed clips.
@@ -41,7 +44,13 @@ pub(super) struct PreparedCliProject {
     pub(super) pages: CliExportPages,
 }
 
-pub(super) fn load_and_prepare_project(input: &Path) -> Result<PreparedCliProject, Box<dyn Error>> {
+pub(super) fn load_and_prepare_project(
+    input: &Path,
+    cancel: &AtomicBool,
+) -> Result<PreparedCliProject, Box<dyn Error>> {
+    if cancel.load(Ordering::Acquire) {
+        return Err(Box::new(hex_export::ExportError::Cancelled));
+    }
     let project = hex_storage::load(input)?;
     let project_dir = project_base_dir(input);
 
@@ -102,6 +111,9 @@ pub(super) fn load_and_prepare_project(input: &Path) -> Result<PreparedCliProjec
     let mut resident_frames = 0_u64;
 
     for asset_id in timeline_assets {
+        if cancel.load(Ordering::Acquire) {
+            return Err(Box::new(hex_export::ExportError::Cancelled));
+        }
         let asset = project.asset(asset_id).ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -222,12 +234,14 @@ pub(super) fn load_and_prepare_project(input: &Path) -> Result<PreparedCliProjec
 
     // 4. Decode and admit device-referenced audio assets into ResidentDeviceAssets
     // and prepare PreparedDeviceResources for Sampler and other native devices.
-    let cancel = AtomicBool::new(false);
     let mut resident_device_assets = ResidentDeviceAssets::default();
     let mut total_device_scan_frames = 0_u64;
     if !device_asset_ids.is_empty() {
         let mut owned_sources = Vec::with_capacity(device_asset_ids.len());
         for asset_id in device_asset_ids {
+            if cancel.load(Ordering::Acquire) {
+                return Err(Box::new(hex_export::ExportError::Cancelled));
+            }
             let asset = project.asset(asset_id).ok_or_else(|| {
                 io::Error::new(
                     io::ErrorKind::InvalidData,
@@ -285,14 +299,19 @@ pub(super) fn load_and_prepare_project(input: &Path) -> Result<PreparedCliProjec
                 0,
                 reservation,
                 total_device_scan_frames.max(1),
-                &cancel,
+                cancel,
                 |_| Ok::<_, hex_engine::native_device_resources::ResourcePreparationError>(()),
             )
             .map_err(|err| {
-                io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    format!("could not admit device-referenced media assets: {err:?}"),
-                )
+                if cancel.load(Ordering::Acquire) {
+                    Box::new(hex_export::ExportError::Cancelled) as Box<dyn Error>
+                } else {
+                    io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!("could not admit device-referenced media assets: {err:?}"),
+                    )
+                    .into()
+                }
             })?;
     }
 
@@ -300,13 +319,18 @@ pub(super) fn load_and_prepare_project(input: &Path) -> Result<PreparedCliProjec
         &resident_device_assets,
         &project,
         DEVICE_RESOURCE_METADATA_BYTES,
-        &cancel,
+        cancel,
     )
     .map_err(|err| {
-        io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("could not prepare device resources: {err:?}"),
-        )
+        if cancel.load(Ordering::Acquire) {
+            Box::new(hex_export::ExportError::Cancelled) as Box<dyn Error>
+        } else {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("could not prepare device resources: {err:?}"),
+            )
+            .into()
+        }
     })?;
 
     // Compiler preparation scans each device's referenced sources across
@@ -331,8 +355,15 @@ pub(super) fn load_and_prepare_project(input: &Path) -> Result<PreparedCliProjec
             &transforms,
             &device_resources,
             compiler_scan_frames,
-            &cancel,
-        )?,
+            cancel,
+        )
+        .map_err(|err| {
+            if cancel.load(Ordering::Acquire) {
+                Box::new(hex_export::ExportError::Cancelled) as Box<dyn Error>
+            } else {
+                Box::new(err) as Box<dyn Error>
+            }
+        })?,
     );
 
     Ok(PreparedCliProject {

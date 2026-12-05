@@ -66,7 +66,7 @@ pub(super) fn operator_row(
         .map(|d| d.state().clone());
     let fm_summary = device_state
         .as_ref()
-        .and_then(|state| hex_ui_kit::device_previews::native_operator_fm_summary(state).ok());
+        .and_then(|state| hex_devices::device_previews::native_operator_fm_summary(state).ok());
     let primary = shell_control(
         view,
         cx,
@@ -80,7 +80,7 @@ pub(super) fn operator_row(
     let primary_overlay = armed_fm_source.and_then(|src| {
         let state = device_state.as_ref()?;
         if src == operator
-            || hex_ui_kit::device_previews::native_operator_can_map_fm_edge(state, src, operator)
+            || hex_devices::device_previews::native_operator_can_map_fm_edge(state, src, operator)
                 .is_err()
         {
             return None;
@@ -88,7 +88,7 @@ pub(super) fn operator_row(
         let existing_turns = fm_summary.map_or(0.0, |s| s.matrix[src][operator]);
         let mapped = existing_turns != 0.0;
         let mod_depth =
-            hex_ui_kit::device_previews::native_operator_mod_depth_from_turns(existing_turns);
+            hex_devices::device_previews::native_operator_mod_depth_from_turns(existing_turns);
         let accent = theme::oscillator_identity_color(src)
             .unwrap_or_else(|| theme::color(theme::PaletteRole::Primary));
         let owner = context::Owner::capture(view, device);
@@ -114,15 +114,15 @@ pub(super) fn operator_row(
                 };
                 let next = if event.modifiers().shift && mapped {
                     let next_depth = if mod_depth >= 0.99 {
-                        hex_ui_kit::device_previews::NATIVE_OPERATOR_DEFAULT_FM_DEPTH_TURNS
+                        hex_devices::device_previews::NATIVE_OPERATOR_DEFAULT_FM_DEPTH_TURNS
                     } else {
                         (mod_depth + 0.25).min(1.0)
                     };
-                    hex_ui_kit::device_previews::native_operator_set_fm_edge_depth(
+                    hex_devices::device_previews::native_operator_set_fm_edge_depth(
                         &current, src, operator, next_depth,
                     )
                 } else {
-                    hex_ui_kit::device_previews::native_operator_toggle_fm_edge(
+                    hex_devices::device_previews::native_operator_toggle_fm_edge(
                         &current, src, operator,
                     )
                 };
@@ -285,7 +285,7 @@ fn operator_fm_handle(
     cx: &mut Context<EditorView>,
     device: DeviceId,
     operator: usize,
-    fm_summary: Option<hex_ui_kit::device_previews::OperatorFmSummary>,
+    fm_summary: Option<hex_devices::device_previews::OperatorFmSummary>,
     armed_fm_source: Option<usize>,
 ) -> Stateful<Div> {
     let owner = context::Owner::capture(view, device);

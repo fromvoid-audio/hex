@@ -130,7 +130,7 @@ fn compressor_shared_panel_fits_and_drag_commits_one_undoable_edit(cx: &mut Test
         assert_eq!(
             compressor_panel::cached_curve(view, device),
             Some(
-                &hex_ui_kit::device_previews::native_compressor_transfer_curve(&expected)
+                &hex_devices::device_previews::native_compressor_transfer_curve(&expected)
                     .expect("draft curve")
             )
         );
@@ -282,7 +282,7 @@ fn compressor_preview_uses_unacknowledged_draft_and_retires_on_owner_change(
         assert_eq!(
             compressor_panel::cached_curve(view, device),
             Some(
-                &hex_ui_kit::device_previews::native_compressor_transfer_curve(&expected)
+                &hex_devices::device_previews::native_compressor_transfer_curve(&expected)
                     .expect("draft preview")
             )
         );
@@ -419,7 +419,7 @@ fn compressor_mix_track_and_return_real_gesture_cancel_history_and_save_open(
             assert_eq!(
                 compressor_panel::cached_curve(view, device),
                 Some(
-                    &hex_ui_kit::device_previews::native_compressor_transfer_curve(&expected)
+                    &hex_devices::device_previews::native_compressor_transfer_curve(&expected)
                         .unwrap()
                 )
             );
@@ -650,7 +650,7 @@ fn compressor_mode_menu_track_return_cancel_commit_preview_history_and_reopen(
             assert_eq!(
                 compressor_panel::cached_curve(view, device),
                 Some(
-                    &hex_ui_kit::device_previews::native_compressor_transfer_curve(changed_state)
+                    &hex_devices::device_previews::native_compressor_transfer_curve(changed_state)
                         .unwrap()
                 )
             );

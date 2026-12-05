@@ -8,7 +8,7 @@ use gpui::{
     LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ShapedLine,
     SharedString, Style, Window, actions, canvas, div, prelude::*, px, relative, rgb,
 };
-use std::{cell::Cell, ops::Range, rc::Rc};
+use std::{cell::Cell, rc::Rc};
 
 actions!(
     hex_widgets_numeric,

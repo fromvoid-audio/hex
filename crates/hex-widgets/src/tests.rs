@@ -868,8 +868,8 @@ fn rendered_knob_reset_emits_one_complete_default_gesture(cx: &mut TestAppContex
                 "reset must release the old press"
             );
             assert_eq!(control.display_text(), "0.00");
-            assert_eq!(control.selected, 0..0);
-            assert!(control.marked.is_none());
+            assert_eq!(control.edit.selected(), 0..0);
+            assert!(control.edit.marked().is_none());
         });
         // Continuing to hold/move after the double-click must not revive the
         // first click's press or open a second gesture.
@@ -1169,7 +1169,10 @@ fn numeric_arrow_keys_preserve_invalid_composition_disabled_and_cancelled_drafts
     visual.simulate_keystrokes("up shift-down");
     control.read_with(cx, |c, _| {
         assert_eq!(c.display_text(), "0.5");
-        assert!(c.marked.is_some(), "composition retains input custody");
+        assert!(
+            c.edit.marked().is_some(),
+            "composition retains input custody"
+        );
         assert_eq!(c.value(), 0.0);
     });
     visual.simulate_keystrokes("escape");
@@ -1227,7 +1230,7 @@ fn owner_finish_edit_commits_valid_text_once_and_preserves_invalid_text(cx: &mut
     control.read_with(cx, |control, _| {
         assert!(control.is_editing());
         assert!(control.invalid_text);
-        assert_eq!(control.text, "invalid");
+        assert_eq!(control.display_text(), "invalid");
         assert_eq!(control.value(), 0.5);
     });
     assert_eq!(phases.borrow().len(), 3, "invalid text emits no edit");
@@ -1323,7 +1326,7 @@ fn oversized_numeric_input_is_refused_without_replacing_current_text(cx: &mut Te
     control.read_with(cx, |control, _| {
         assert!(control.is_editing());
         assert!(control.invalid_text);
-        assert_eq!(control.text, "0.00");
+        assert_eq!(control.display_text(), "0.00");
         assert_eq!(control.value(), 0.0);
     });
 }
@@ -1356,7 +1359,7 @@ fn marked_input_ranges_round_trip_through_utf16_for_multibyte_text(cx: &mut Test
             );
         });
     });
-    control.read_with(cx, |control, _| assert_eq!(control.text, "02µ0"));
+    control.read_with(cx, |control, _| assert_eq!(control.display_text(), "02µ0"));
     let (marked, selected) = visual.update(|window, app| {
         control.update(app, |control, cx| {
             let marked = gpui::EntityInputHandler::marked_text_range(control, window, cx);
@@ -2626,10 +2629,11 @@ fn numeric_text_double_click_toggles_without_replacing_draft_or_emitting_value_e
         }
         control.read_with(visual, |control, _| {
             assert_eq!(
-                control.text, "0.625",
+                control.display_text(),
+                "0.625",
                 "text selection must not reformat raw uncommitted draft"
             );
-            assert_eq!(control.selected, expected);
+            assert_eq!(control.edit.selected(), expected);
             assert!(control.is_editing());
             assert_eq!(control.value(), 0.0);
         });
@@ -2658,12 +2662,14 @@ fn numeric_text_double_click_toggles_without_replacing_draft_or_emitting_value_e
     visual.simulate_mouse_move(end, MouseButton::Left, Modifiers::default());
     visual.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
     control.read_with(visual, |control, _| {
-        assert_eq!(control.selected, 1..3);
-        assert_eq!(control.text, "0.625");
+        assert_eq!(control.edit.selected(), 1..3);
+        assert_eq!(control.display_text(), "0.625");
         assert_eq!(control.value(), 0.0);
     });
     visual.simulate_mouse_move(start, None, Modifiers::default());
-    control.read_with(visual, |control, _| assert_eq!(control.selected, 1..3));
+    control.read_with(visual, |control, _| {
+        assert_eq!(control.edit.selected(), 1..3)
+    });
     assert!(events.borrow().is_empty());
     // Invalid composition remains raw text and selection-only, never a value edit.
     visual.update(|window, cx| {
@@ -2698,7 +2704,7 @@ fn numeric_text_double_click_toggles_without_replacing_draft_or_emitting_value_e
     }
     visual.update(|window, cx| {
         control.update(cx, |control, cx| {
-            assert_eq!(control.text, "İA🎛");
+            assert_eq!(control.display_text(), "İA🎛");
             assert_eq!(
                 control
                     .selected_text_range(false, window, cx)
@@ -2731,9 +2737,9 @@ fn numeric_text_double_click_toggles_without_replacing_draft_or_emitting_value_e
         Modifiers::default(),
     );
     control.read_with(visual, |control, _| {
-        assert_eq!(control.text, "1");
+        assert_eq!(control.display_text(), "1");
         assert_eq!(
-            control.selected,
+            control.edit.selected(),
             1..1,
             "IME replacement must invalidate held pointer anchor"
         );

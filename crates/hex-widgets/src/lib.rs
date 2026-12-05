@@ -77,6 +77,7 @@ pub use splitter::{
 };
 mod style;
 mod text_case;
+mod text_edit_core;
 mod text_grapheme;
 mod text_utf16;
 mod time_position_marker;
@@ -146,6 +147,8 @@ pub use text_input::{
 
 mod marquee;
 pub use marquee::{MARQUEE_DRAG_THRESHOLD, Marquee, MarqueeMode};
+mod modal_backdrop;
+pub use modal_backdrop::modal_backdrop;
 
 mod level_meter;
 mod meter_clip;

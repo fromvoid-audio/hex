@@ -6,10 +6,10 @@ use super::{
 };
 use crate::theme;
 use gpui::{Context, Div, ElementId, Stateful, div, prelude::*, px, rgb};
+use hex_devices::device_previews::ShifterLfoPreview;
+use hex_devices::device_view::{NativeDeviceClass, NativeDeviceView};
 use hex_lattice_contract::{ParameterId, ParameterValue};
 use hex_project::DeviceId;
-use hex_ui_kit::device_previews::ShifterLfoPreview;
-use hex_ui_kit::device_view::{NativeDeviceClass, NativeDeviceView};
 
 pub(super) const FRAME_WIDTH: f32 = crate::device_composition::SHIFTER_FRAME_WIDTH;
 
@@ -144,7 +144,7 @@ pub(super) fn preview(
                 .map_err(|e| e.to_string())?;
             }
         }
-        hex_ui_kit::device_previews::native_shifter_lfo_preview(&draft).map_err(|e| e.to_string())
+        hex_devices::device_previews::native_shifter_lfo_preview(&draft).map_err(|e| e.to_string())
     })();
     view.device_panel.shifter_previews.insert(
         device,

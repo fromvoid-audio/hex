@@ -6,8 +6,8 @@
 //! surface/hit/input primitives.
 //!
 //! # Dependencies
-//! Uses pinned `gpui`, `hex-widgets`, `hex-devices` (EQ state/node types),
-//! `hex-preferences`, `hex-project`, `hex-text`, and `hex-ui-model`.
+//! Uses pinned `gpui`, `hex-widgets`, `hex-preferences`, `hex-project`,
+//! `hex-text`, and `hex-ui-model`. Never depends on DSP or device crates.
 //!
 //! # Does not own
 //! Does not own audio playback, DSP, session workers, storage I/O, project
@@ -16,8 +16,6 @@
 pub mod assets;
 pub mod context_menu;
 pub mod device_composition;
-pub mod device_previews;
-pub use hex_devices::device_view;
 pub mod eq_panel;
 pub mod output_meter;
 pub mod section_hit;
