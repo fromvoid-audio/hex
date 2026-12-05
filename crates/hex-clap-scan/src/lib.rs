@@ -21,6 +21,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
 };
+pub mod containment_macos;
 pub mod macho_identity;
 pub mod receipt_macos;
 pub mod user_folder;
