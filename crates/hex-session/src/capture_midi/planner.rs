@@ -3,8 +3,14 @@
 use super::{
     CaptureMidiPlan, CaptureTarget, CapturedNoteBatch, CapturedPhrase, CapturedPhraseNote,
     MIN_NOTE_DURATION_NS,
-    overdub::{build_overdub_or_place_command, place_clip_command, reserve_notes},
-    tempo::{capture_length, estimate_from_onsets, project_is_empty, seconds_to_beat_raw},
+    overdub::{
+        build_overdub_or_place_command, place_clip_command, place_clip_with_source_window_command,
+        reserve_notes,
+    },
+    tempo::{
+        bar_length_beats, capture_length, estimate_from_onsets, project_is_empty,
+        seconds_to_beat_raw,
+    },
 };
 use hex_project::{
     BeatTime, Command, MidiExpressiveNoteInsert, MidiNoteInsert, NoteExpression,
@@ -246,59 +252,120 @@ pub fn build_capture_midi(
         };
     }
 
-    // Playing Arrangement capture: project onto exact played timeline beats with bar-aligned clip bounds.
+    // Playing Arrangement capture: unwrap continuous chronological history across
+    // loop passes so passes never overdub or land in future bars, quantize the
+    // visible clip to the latest bar behind the playhead, and preserve earlier
+    // history before `source_start` for left-edge extension.
     let CaptureTarget::Arrangement { overdub, .. } = target else {
         return Err("unsupported capture target");
     };
     let tempo_map = project.tempo_map();
-    let mut projected: Vec<(BeatTime, BeatTime, &CapturedPhraseNote)> = Vec::new();
-    projected
-        .try_reserve_exact(phrase.notes.len())
-        .map_err(|_| "could not reserve captured midi notes")?;
-    let mut min_beat_raw = u64::MAX;
-    let mut max_beat_raw = 0_u64;
-    for note in &phrase.notes {
-        let start_beat = tempo_map
-            .frame_to_beat(note.start_frame)
-            .map_err(|_| "captured midi note start cannot be projected")?;
-        let end_beat = tempo_map
-            .frame_to_beat(note.end_frame)
-            .map_err(|_| "captured midi note end cannot be projected")?;
-        let end_raw = end_beat.raw().max(start_beat.raw().saturating_add(1));
-        min_beat_raw = min_beat_raw.min(start_beat.raw());
-        max_beat_raw = max_beat_raw.max(end_raw);
-        projected.push((start_beat, BeatTime::from_raw(end_raw), note));
-    }
+    let unwrapped = unwrap_timeline_notes(project, phrase)?;
+    let latest_onset_raw = unwrapped
+        .iter()
+        .map(|n| n.unwrapped_start)
+        .max()
+        .and_then(|v| u64::try_from(v).ok())
+        .ok_or("captured midi start cannot be projected")?;
 
     let first_pos = project
         .meter_map()
-        .position(BeatTime::from_raw(min_beat_raw))
+        .position(BeatTime::from_raw(latest_onset_raw))
         .map_err(|_| "captured midi start cannot be mapped to bar")?;
     let clip_start = first_pos.bar_start();
+    let clip_start_i128 = i128::from(clip_start.raw());
 
-    let last_pos = project
-        .meter_map()
-        .position(BeatTime::from_raw(max_beat_raw.saturating_sub(1)))
-        .map_err(|_| "captured midi end cannot be mapped to bar")?;
-    let clip_end_raw = last_pos
-        .bar_end()
-        .map(BeatTime::raw)
-        .unwrap_or(max_beat_raw)
-        .max(max_beat_raw);
+    let mut last_inside = latest_onset_raw;
+    let mut required_end = latest_onset_raw;
+    let mut last_end = latest_onset_raw.saturating_add(1);
+    for u in &unwrapped {
+        if u.unwrapped_end <= clip_start_i128 {
+            continue;
+        }
+        let end_raw = u64::try_from(u.unwrapped_end)
+            .map_err(|_| "captured midi note end cannot be projected")?;
+        last_end = last_end.max(end_raw);
+        if u.unwrapped_start >= clip_start_i128 {
+            let start_raw = u.unwrapped_start as u64;
+            last_inside = last_inside.max(start_raw);
+            let dur_raw = end_raw.saturating_sub(start_raw).max(1);
+            let note_span_ns = u.note.end_ns.saturating_sub(u.note.start_ns).max(1);
+            let mut previous = u.note.expression;
+            for &(ts, value) in &u.note.expression_samples {
+                if value != previous {
+                    if ts < u.note.end_ns {
+                        let offset = timeline_sample_offset(
+                            tempo_map,
+                            u.raw_start,
+                            u.raw_end,
+                            u.note,
+                            dur_raw,
+                            note_span_ns,
+                            ts,
+                        )?;
+                        last_inside = last_inside.max(start_raw.saturating_add(offset));
+                    } else {
+                        required_end = required_end.max(end_raw);
+                    }
+                    previous = value;
+                }
+            }
+        }
+    }
+    let last_required = last_inside.max(required_end.saturating_sub(1));
+    let (clip_end_raw, bar_count) =
+        resolve_timeline_clip_end(project, clip_start, first_pos, last_required, last_end)?;
     let clip_length_raw = clip_end_raw
         .checked_sub(clip_start.raw())
         .filter(|d| *d > 0)
         .ok_or("captured midi clip has no positive length")?;
     let clip_length = BeatTime::from_raw(clip_length_raw);
 
-    let bar_count = last_pos.bar() - first_pos.bar() + 1;
-    let batch = build_timeline_notes(tempo_map, &projected, clip_start.raw(), clip_end_raw)?;
-    let note_count = projected.len();
+    let visible_count = unwrapped
+        .iter()
+        .filter(|u| u.unwrapped_start >= clip_start_i128)
+        .count();
+    let has_overlap = overdub
+        && track.midi_clips().iter().any(|c| {
+            c.start()
+                .raw()
+                .checked_add(c.length().raw())
+                .is_some_and(|c_end| c.start().raw() < clip_end_raw && c_end > clip_start.raw())
+        });
 
-    let clip_cmd = if overdub {
+    let clip_cmd = if has_overlap {
+        let visible: Vec<_> = unwrapped
+            .iter()
+            .filter(|u| u.unwrapped_start >= clip_start_i128)
+            .copied()
+            .collect();
+        let batch = build_timeline_notes(tempo_map, &visible, clip_start_i128, clip_length_raw)?;
         build_overdub_or_place_command(project, phrase.track, clip_start, clip_end_raw, batch)?
     } else {
-        place_clip_command(phrase.track, clip_start, clip_length, batch)
+        let min_beat = unwrapped
+            .iter()
+            .map(|u| u.unwrapped_start)
+            .min()
+            .unwrap_or(clip_start_i128)
+            .min(clip_start_i128);
+        let source_origin = timeline_source_origin(project, min_beat)?;
+        let source_start_raw = u64::try_from(clip_start_i128 - source_origin)
+            .map_err(|_| "captured midi source start overflow")?;
+        let source_length_raw = u64::try_from(i128::from(clip_end_raw) - source_origin)
+            .map_err(|_| "captured midi source length overflow")?;
+        let batch = build_timeline_notes(tempo_map, &unwrapped, source_origin, source_length_raw)?;
+        if source_start_raw == 0 && source_length_raw == clip_length_raw {
+            place_clip_command(phrase.track, clip_start, clip_length, batch)
+        } else {
+            place_clip_with_source_window_command(
+                phrase.track,
+                clip_start,
+                clip_length,
+                BeatTime::from_raw(source_length_raw),
+                BeatTime::from_raw(source_start_raw),
+                batch,
+            )
+        }
     };
 
     Ok(CaptureMidiPlan::Arrangement {
@@ -306,9 +373,195 @@ pub fn build_capture_midi(
         commands: vec![clip_cmd],
         detected_tempo_bpm: None,
         start_playback: false,
-        note_count,
+        note_count: visible_count,
         bar_count,
     })
+}
+
+#[derive(Clone, Copy)]
+struct UnwrappedTimelineNote<'a> {
+    raw_start: BeatTime,
+    raw_end: BeatTime,
+    unwrapped_start: i128,
+    unwrapped_end: i128,
+    note: &'a CapturedPhraseNote,
+}
+
+fn unwrap_timeline_notes<'a>(
+    project: &Project,
+    phrase: &'a CapturedPhrase,
+) -> Result<Vec<UnwrappedTimelineNote<'a>>, &'static str> {
+    let tempo_map = project.tempo_map();
+    let mut order: Vec<usize> = (0..phrase.notes.len()).collect();
+    if !phrase
+        .notes
+        .windows(2)
+        .all(|pair| pair[0].start_ns <= pair[1].start_ns)
+    {
+        order.sort_by_key(|&idx| (phrase.notes[idx].start_ns, idx));
+    }
+
+    let loop_geom = project.loop_region().and_then(|region| {
+        let start_frame = region.start();
+        let end_frame = region.end();
+        let len_frames = end_frame.checked_sub(start_frame).filter(|&l| l > 0)?;
+        let start_beat = tempo_map.frame_to_beat(start_frame).ok()?;
+        let end_beat = tempo_map.frame_to_beat(end_frame).ok()?;
+        let len_beats = end_beat
+            .raw()
+            .checked_sub(start_beat.raw())
+            .filter(|&l| l > 0)?;
+        Some((start_frame, end_frame, len_frames, len_beats))
+    });
+    let base_tol =
+        u128::from(phrase.sample_rate) * u128::from(super::MAX_INTERPOLATION_NS) / 1_000_000_000;
+    let tolerance = loop_geom.map_or(base_tol, |(_, _, len_frames, _)| {
+        base_tol.min(u128::from(len_frames / 3).max(1))
+    });
+
+    let mut out = Vec::new();
+    out.try_reserve_exact(order.len())
+        .map_err(|_| "could not reserve captured midi notes")?;
+
+    let last_note = &phrase.notes[*order.last().ok_or("no recent midi notes to capture")?];
+    let project_note = |note: &'a CapturedPhraseNote,
+                        pass_shift_raw: i128|
+     -> Result<UnwrappedTimelineNote<'a>, &'static str> {
+        let raw_start = tempo_map
+            .frame_to_beat(note.start_frame)
+            .map_err(|_| "captured midi note start cannot be projected")?;
+        let raw_end = tempo_map
+            .frame_to_beat(note.end_frame)
+            .map_err(|_| "captured midi note end cannot be projected")?;
+        let end_raw = raw_end.raw().max(raw_start.raw().saturating_add(1));
+        let dur_raw = end_raw.saturating_sub(raw_start.raw()).max(1);
+        let unwrapped_start = i128::from(raw_start.raw())
+            .checked_sub(pass_shift_raw)
+            .ok_or("captured midi beat underflow")?;
+        let unwrapped_end = unwrapped_start
+            .checked_add(i128::from(dur_raw))
+            .ok_or("captured midi beat overflow")?;
+        Ok(UnwrappedTimelineNote {
+            raw_start,
+            raw_end: BeatTime::from_raw(end_raw),
+            unwrapped_start,
+            unwrapped_end,
+            note,
+        })
+    };
+
+    let mut pass_shift_raw = 0_i128;
+    out.push(project_note(last_note, 0)?);
+    let mut next_note = last_note;
+
+    for &idx in order[..order.len() - 1].iter().rev() {
+        let prev_note = &phrase.notes[idx];
+        let dt_ns = next_note.start_ns.saturating_sub(prev_note.start_ns);
+        let dt_frames = crate::capture_history::elapsed_frames(dt_ns, phrase.sample_rate);
+        let dt_frames_i128 =
+            i128::try_from(dt_frames).map_err(|_| "captured midi time overflow")?;
+        let signed_frame_diff =
+            i128::from(next_note.start_frame) - i128::from(prev_note.start_frame);
+
+        if signed_frame_diff.abs_diff(dt_frames_i128) <= tolerance {
+            // Same continuous linear pass.
+        } else if let Some((loop_start, loop_end, loop_len_frames, loop_len_beats)) = loop_geom
+            && prev_note.start_frame < loop_end
+            && next_note.start_frame >= loop_start
+        {
+            let diff = dt_frames_i128 - signed_frame_diff;
+            let len_f = i128::from(loop_len_frames);
+            let wraps = if diff > 0 {
+                (diff + len_f / 2) / len_f
+            } else {
+                0
+            };
+            let matches_wrap = wraps >= 1
+                && wraps
+                    .checked_mul(len_f)
+                    .and_then(|w| w.checked_add(signed_frame_diff))
+                    .is_some_and(|expected| expected.abs_diff(dt_frames_i128) <= tolerance);
+            if !matches_wrap {
+                break;
+            }
+            let shift_delta = wraps
+                .checked_mul(i128::from(loop_len_beats))
+                .ok_or("captured midi loop shift overflow")?;
+            pass_shift_raw = pass_shift_raw
+                .checked_add(shift_delta)
+                .ok_or("captured midi loop shift overflow")?;
+        } else {
+            // Discontinuous seek or transport restart outside a loop wrap.
+            break;
+        }
+
+        out.push(project_note(prev_note, pass_shift_raw)?);
+        next_note = prev_note;
+    }
+
+    out.reverse();
+    Ok(out)
+}
+
+fn within_tail_tolerance(last_end: u64, boundary: u64, next_bar_len: u64) -> bool {
+    last_end <= boundary
+        || u128::from(last_end.saturating_sub(boundary)) * 100 <= u128::from(next_bar_len) * 18
+}
+
+fn resolve_timeline_clip_end(
+    project: &Project,
+    clip_start: BeatTime,
+    first_pos: hex_project::MeterPosition,
+    last_required: u64,
+    last_end: u64,
+) -> Result<(u64, u64), &'static str> {
+    let meter_map = project.meter_map();
+    let bar1_end = first_pos
+        .bar_end()
+        .map(BeatTime::raw)
+        .unwrap_or(last_end)
+        .max(clip_start.raw().saturating_add(1));
+    if last_required < bar1_end {
+        let next_bar_len = meter_map
+            .position(BeatTime::from_raw(bar1_end))
+            .ok()
+            .and_then(|pos| pos.bar_end().map(|end| end.raw().saturating_sub(bar1_end)))
+            .filter(|&len| len > 0)
+            .unwrap_or_else(|| bar_length_beats(project, BeatTime::from_raw(bar1_end)).raw());
+        if within_tail_tolerance(last_end, bar1_end, next_bar_len) {
+            return Ok((bar1_end, 1));
+        }
+    }
+
+    let last_pos = meter_map
+        .position(BeatTime::from_raw(last_end.saturating_sub(1)))
+        .map_err(|_| "captured midi end cannot be mapped to bar")?;
+    let last_bar_start = last_pos.bar_start().raw();
+    let last_bar_end = last_pos
+        .bar_end()
+        .map(BeatTime::raw)
+        .unwrap_or(last_end)
+        .max(last_end);
+    let last_bar_len = last_bar_end.saturating_sub(last_bar_start).max(1);
+    if last_bar_start > clip_start.raw()
+        && last_required < last_bar_start
+        && within_tail_tolerance(last_end, last_bar_start, last_bar_len)
+    {
+        return Ok((last_bar_start, last_pos.bar() - first_pos.bar()));
+    }
+    Ok((last_bar_end, last_pos.bar() - first_pos.bar() + 1))
+}
+
+fn timeline_source_origin(project: &Project, min_beat: i128) -> Result<i128, &'static str> {
+    if min_beat >= 0 {
+        let pos = project
+            .meter_map()
+            .position(BeatTime::from_raw(min_beat as u64))
+            .map_err(|_| "captured midi source start cannot be mapped to bar")?;
+        return Ok(i128::from(pos.bar_start().raw()));
+    }
+    let bar_raw = i128::from(bar_length_beats(project, BeatTime::ZERO).raw().max(1));
+    Ok(min_beat.div_euclid(bar_raw) * bar_raw)
 }
 
 fn note_has_expression(note: &CapturedPhraseNote) -> bool {
@@ -375,30 +628,55 @@ fn build_free_time_notes(
 
 fn build_timeline_notes(
     tempo: &TempoMap,
-    projected: &[(BeatTime, BeatTime, &CapturedPhraseNote)],
-    clip_start_raw: u64,
-    clip_end_raw: u64,
+    projected: &[UnwrappedTimelineNote<'_>],
+    origin: i128,
+    length_raw: u64,
 ) -> Result<CapturedNoteBatch, &'static str> {
-    let any_expr = projected.iter().any(|(_, _, n)| note_has_expression(n));
-    let clip_len_raw = clip_end_raw.saturating_sub(clip_start_raw).max(1);
+    let any_expr = projected.iter().any(|u| note_has_expression(u.note));
+    let span_raw = length_raw.max(1);
 
     let mut out = reserve_notes(projected.len(), any_expr)?;
-    for &(start_b, end_b, n) in projected {
-        let rel_start = start_b
-            .raw()
-            .saturating_sub(clip_start_raw)
-            .min(clip_len_raw.saturating_sub(1));
-        let rel_end = end_b
-            .raw()
-            .saturating_sub(clip_start_raw)
+    for u in projected {
+        let rel_start = u64::try_from((u.unwrapped_start - origin).max(0))
+            .map_err(|_| "captured midi note start overflow")?
+            .min(span_raw.saturating_sub(1));
+        let rel_end = u64::try_from((u.unwrapped_end - origin).max(0))
+            .map_err(|_| "captured midi note end overflow")?
             .max(rel_start.saturating_add(1))
-            .min(clip_len_raw);
+            .min(span_raw);
         let dur_raw = rel_end.saturating_sub(rel_start).max(1);
-        push_note(&mut out, n, rel_start, dur_raw, || {
-            timeline_expression(tempo, start_b, end_b, n, dur_raw)
+        push_note(&mut out, u.note, rel_start, dur_raw, || {
+            timeline_expression(tempo, u.raw_start, u.raw_end, u.note, dur_raw)
         })?;
     }
     Ok(out)
+}
+
+fn timeline_sample_offset(
+    tempo: &TempoMap,
+    start_b: BeatTime,
+    end_b: BeatTime,
+    n: &CapturedPhraseNote,
+    dur_raw: u64,
+    note_span_ns: u64,
+    ts: u64,
+) -> Result<u64, &'static str> {
+    // Across tempo changes a fraction of elapsed time is not the
+    // same fraction of the note's beat length.
+    let crosses_tempo = tempo.points().partition_point(|p| p.beat() <= start_b)
+        < tempo.points().partition_point(|p| p.beat() < end_b);
+    let elapsed = ts.saturating_sub(n.start_ns).min(note_span_ns);
+    if !crosses_tempo {
+        let frac = elapsed as f64 / note_span_ns as f64;
+        return Ok((frac * dur_raw as f64).round() as u64);
+    }
+    let frames = n.end_frame.saturating_sub(n.start_frame);
+    let delta = (u128::from(frames) * u128::from(elapsed) + u128::from(note_span_ns / 2))
+        / u128::from(note_span_ns);
+    tempo
+        .frame_to_beat(n.start_frame + delta as u64)
+        .map(|beat| beat.raw().saturating_sub(start_b.raw()))
+        .map_err(|e| e.0)
 }
 
 fn timeline_expression(
@@ -409,23 +687,8 @@ fn timeline_expression(
     dur_raw: u64,
 ) -> Result<Vec<NoteExpressionPoint>, &'static str> {
     let note_span_ns = n.end_ns.saturating_sub(n.start_ns).max(1);
-    // Across tempo changes a fraction of elapsed time is not the
-    // same fraction of the note's beat length.
-    let crosses_tempo = tempo.points().partition_point(|p| p.beat() <= start_b)
-        < tempo.points().partition_point(|p| p.beat() < end_b);
     build_expr_points(n, dur_raw, |ts| {
-        let elapsed = ts.saturating_sub(n.start_ns).min(note_span_ns);
-        if !crosses_tempo {
-            let frac = elapsed as f64 / note_span_ns as f64;
-            return Ok((frac * dur_raw as f64).round() as u64);
-        }
-        let frames = n.end_frame.saturating_sub(n.start_frame);
-        let delta = (u128::from(frames) * u128::from(elapsed) + u128::from(note_span_ns / 2))
-            / u128::from(note_span_ns);
-        tempo
-            .frame_to_beat(n.start_frame + delta as u64)
-            .map(|beat| beat.raw().saturating_sub(start_b.raw()))
-            .map_err(|e| e.0)
+        timeline_sample_offset(tempo, start_b, end_b, n, dur_raw, note_span_ns, ts)
     })
 }
 

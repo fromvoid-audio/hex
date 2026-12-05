@@ -1,5 +1,6 @@
 mod expression;
 mod history;
+mod looping;
 mod overdubbing;
 mod timing;
 

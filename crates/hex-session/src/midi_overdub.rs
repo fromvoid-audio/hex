@@ -272,6 +272,24 @@ pub(super) fn place_clip_command(
     }
 }
 
+pub(super) fn place_clip_with_source_window_command(
+    track: TrackId,
+    start: BeatTime,
+    length: BeatTime,
+    source_length: BeatTime,
+    source_start: BeatTime,
+    notes: CapturedNoteBatch,
+) -> Command {
+    Command::from(hex_project::MidiCommand::PlaceMidiClipWithSourceWindow {
+        track,
+        start,
+        length,
+        source_length,
+        source_start,
+        notes,
+    })
+}
+
 pub(super) fn extend_clip_command(
     clip: hex_project::ClipId,
     length: BeatTime,

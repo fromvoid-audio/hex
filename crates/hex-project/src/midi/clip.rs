@@ -207,15 +207,18 @@ impl MidiSource {
         )
     }
     pub(crate) fn defaults(length: BeatTime) -> Self {
+        Self::with_window(length, BeatTime::ZERO)
+    }
+    pub(crate) fn with_window(source_length: BeatTime, source_start: BeatTime) -> Self {
         Self {
             content: Arc::new(MidiContent {
-                source_length: length,
+                source_length,
                 notes: Vec::new(),
                 expression_lanes: Vec::new(),
             }),
-            source_start: BeatTime::ZERO,
-            loop_start: BeatTime::ZERO,
-            loop_end: length,
+            source_start,
+            loop_start: source_start,
+            loop_end: source_length,
             looping: false,
             one_shot_boundary: MidiOneShotBoundary::SourceEnd,
         }

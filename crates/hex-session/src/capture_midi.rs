@@ -10,9 +10,13 @@
 //!   tempo (`60..=180 BPM` with chord onset clustering and octave folding), snaps the
 //!   clip to whole bars at bar 1, sets the Arrangement loop region, and requests
 //!   immediate looped playback.
-//! - If played while transport was **playing**, aligns notes onto their exact played
-//!   Arrangement timeline beats with bar-aligned clip boundaries, merging overlapping
-//!   clips when Overdub is enabled or replacing the covered range when Overdub is off.
+//! - If played while transport was **playing**, unwraps continuous chronological
+//!   history across any Arrangement loop passes without overdubbing passes on top
+//!   of each other or capturing notes into future bars, quantizes the visible
+//!   clip to the latest bar behind the playhead, and retains earlier captured
+//!   history before `source_start` so extending the clip's left edge reveals it
+//!   until the buffer runs out. When Overdub is enabled over an existing clip,
+//!   merges only the visible window onto that clip.
 //! - Supports both Arrangement and Console/Session capture targets.
 
 use hex_project::{BeatTime, Command, NoteExpression, SceneId, TrackId};

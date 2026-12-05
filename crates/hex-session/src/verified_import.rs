@@ -92,6 +92,7 @@ impl Session {
                         Some(
                             MidiCommand::PlaceMidiClipWithNotes { .. }
                                 | MidiCommand::PlaceMidiClipWithExpressiveNotes { .. }
+                                | MidiCommand::PlaceMidiClipWithSourceWindow { .. }
                         )
                     ) || matches!(
                         cmd.as_clip(),
@@ -126,6 +127,7 @@ impl Session {
                     | MidiCommand::PlaceMidiClipWithOverwrite { .. }
                     | MidiCommand::PlaceMidiClipWithNotes { .. }
                     | MidiCommand::PlaceMidiClipWithExpressiveNotes { .. }
+                    | MidiCommand::PlaceMidiClipWithSourceWindow { .. }
             ),
             Command::Clip(clip) => matches!(
                 clip.as_ref(),
