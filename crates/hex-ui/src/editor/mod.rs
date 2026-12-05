@@ -428,6 +428,7 @@ actions!(
     [
         ToggleFullscreen,
         TogglePlay,
+        ToggleMetronome,
         ToggleTrackLatency,
         ToggleBrowser,
         ToggleTrackPerformance,

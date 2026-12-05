@@ -676,6 +676,7 @@ shortcuts apply when the corresponding workspace or panel has focus and no text/
 | export audio / stems | `command+shift+e` |
 | undo / redo | `command+z` / `command+shift+z` |
 | play or pause / stop or cancel | `space` / `escape` |
+| toggle metronome | `§` |
 | switch workspace (arrangement ↔ console) | `tab` / `shift+tab` |
 | toggle computer midi keyboard | `m` |
 | toggle browser | `command+option+b` |
