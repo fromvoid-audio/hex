@@ -305,8 +305,11 @@ impl ChainCustody {
                                 owner,
                                 ProcessorChainOwner::Main | ProcessorChainOwner::Return(_)
                             )
-                            && migrated.type_id()
-                                == hex_lattice_contract::DeviceTypeId::from_static("hex.vst3")
+                            && matches!(
+                                migrated.type_id(),
+                                hex_lattice_contract::VST3_DEVICE_TYPE_ID
+                                    | hex_lattice_contract::CLAP_DEVICE_TYPE_ID
+                            )
                             && device.automation().is_empty()
                             && device.modulation().sources().is_empty()
                             && device.modulation().routes().is_empty() =>

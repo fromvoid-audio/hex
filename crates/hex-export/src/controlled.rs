@@ -1,4 +1,6 @@
 //! Control-worker rendering through one canonical linear Arrangement owner.
+#[cfg(test)]
+mod clap_parity_tests;
 mod control;
 mod foreign;
 #[cfg(test)]

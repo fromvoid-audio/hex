@@ -707,6 +707,8 @@ pub use session_playback::{
 };
 
 #[cfg(test)]
+mod clap_offline_tests;
+#[cfg(test)]
 mod main_chain_review_tests;
 
 #[cfg(test)]

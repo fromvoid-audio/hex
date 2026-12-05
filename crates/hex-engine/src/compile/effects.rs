@@ -1,9 +1,15 @@
 //! Effect-chain and source-effect suffix compilation for tracks, Return buses,
 //! and Main.
 
-use super::is_vst3_instrument;
 use crate::{Invalid, Project, serial_effect_power::EffectPower};
 use std::sync::Arc;
+
+fn is_foreign_effect_type(type_id: hex_lattice_contract::DeviceTypeId) -> bool {
+    matches!(
+        type_id,
+        hex_lattice_contract::VST3_DEVICE_TYPE_ID | hex_lattice_contract::CLAP_DEVICE_TYPE_ID
+    )
+}
 
 pub(crate) struct CompiledEffectPlan {
     pub(crate) fused: Option<hex_lattice::StereoMatrix>,
@@ -191,7 +197,10 @@ fn prepare_source_effect_suffix_with_input(
         ));
     }
     let suffix = source.post_instrument_effects();
-    if suffix.iter().any(is_vst3_instrument) {
+    if suffix
+        .iter()
+        .any(|device| is_foreign_effect_type(device.state().type_id()))
+    {
         return Err(Invalid("foreign source effects are not supported"));
     }
     if source.receiver().is_none() && suffix.iter().any(|device| !device.automation().is_empty()) {
@@ -240,10 +249,10 @@ pub(crate) fn compile_effect_devices(
         let (device, bypassed) = entry?;
         let authored = hex_lattice::ProcessorInstanceIdentity::new(owner, device.id().value())
             .map_err(|_| Invalid("invalid prepared device identity"))?;
-        let identity = if device.state().type_id() == hex_lattice_contract::VST3_DEVICE_TYPE_ID {
+        let identity = if is_foreign_effect_type(device.state().type_id()) {
             registry
                 .retained_foreign_effect_identity(authored, device.state(), context)
-                .map_err(|_| Invalid("vst3 effect route could not retain its original source"))?
+                .map_err(|_| Invalid("foreign effect route could not retain its original source"))?
         } else {
             authored
         };
@@ -309,11 +318,8 @@ pub(crate) fn compile_effect_devices(
             (Some(plan), Some(hex_lattice::PreparedProcessorFactory::Foreign(facts))) => {
                 plan.prepare_foreign(device, identity, registry, *facts, sample_rate)?
             }
-            (Some(_), None)
-                if prepared_state.state().type_id()
-                    == hex_lattice_contract::VST3_DEVICE_TYPE_ID =>
-            {
-                // Unavailable admitted VST3 metadata keeps its authored bank in
+            (Some(_), None) if is_foreign_effect_type(prepared_state.state().type_id()) => {
+                // Unavailable admitted foreign effect metadata keeps its authored bank in
                 // the document for later restoration without a runtime lane.
                 None
             }

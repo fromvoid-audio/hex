@@ -192,8 +192,11 @@ impl SessionPlayback {
             .device_chain
             .iter()
             .all(|device| {
-                device.device_type != hex_lattice_contract::VST3_DEVICE_TYPE_ID
-                    && device.foreign_processor().is_none()
+                !matches!(
+                    device.device_type,
+                    hex_lattice_contract::VST3_DEVICE_TYPE_ID
+                        | hex_lattice_contract::CLAP_DEVICE_TYPE_ID
+                ) && device.foreign_processor().is_none()
                     && device.algorithmic_latency_frames() == Some(0)
             })
             .then_some(removed.id)
@@ -257,8 +260,12 @@ impl SessionPlayback {
             || old_bus.gain != new_bus.gain
             || old_bus.matrix != new_bus.matrix
             || old_dev.device_id != new_dev.device_id
-            || old_dev.device_type != hex_lattice_contract::VST3_DEVICE_TYPE_ID
-            || new_dev.device_type != hex_lattice_contract::VST3_DEVICE_TYPE_ID
+            || old_dev.device_type != new_dev.device_type
+            || !matches!(
+                old_dev.device_type,
+                hex_lattice_contract::VST3_DEVICE_TYPE_ID
+                    | hex_lattice_contract::CLAP_DEVICE_TYPE_ID
+            )
             || !old_dev.bypassed
             || old_dev.foreign_processor().is_some()
             || old_dev.algorithmic_latency_frames() != Some(0)
@@ -297,7 +304,11 @@ impl SessionPlayback {
             let same_chain = left.device_chain.len() == right.device_chain.len()
                 && left.device_chain.iter().all(|dev| {
                     dev.foreign_processor().is_none()
-                        && dev.device_type != hex_lattice_contract::VST3_DEVICE_TYPE_ID
+                        && !matches!(
+                            dev.device_type,
+                            hex_lattice_contract::VST3_DEVICE_TYPE_ID
+                                | hex_lattice_contract::CLAP_DEVICE_TYPE_ID
+                        )
                 })
                 && self
                     .device_chains
