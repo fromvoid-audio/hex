@@ -908,7 +908,7 @@ fn drop_actual_arrangement_midi(
     visual.simulate_mouse_up(target, MouseButton::Left, Modifiers::default());
     let submitted = editor.read_with(&visual, |view, _| {
         assert!(view.interaction.active_clip_drag.is_none(), "drop retires the visible clip ghost");
-        matches!(view.test_probes.last_enqueued_edit, Some(Command::CopyArrangementMidiToSession { source: id, scene: target }) if id == source && target == scene)
+        matches!((view.test_probes.last_enqueued_edit).as_ref().and_then(|c| c.as_clip()).cloned(), Some(hex_project::ClipCommand::CopyArrangementMidiToSession { source: id, scene: target }) if id == source && target == scene)
     });
     assert!(
         !visual.update(|_, app| app.has_active_drag()),

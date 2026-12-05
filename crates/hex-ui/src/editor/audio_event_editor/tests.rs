@@ -429,7 +429,7 @@ fn slash_toggles_the_focused_selected_audio_event_and_paints_it_inactive(cx: &mu
     visual.simulate_keystrokes("/");
     visual.run_until_parked();
     editor.read_with(&visual, |view, _| {
-        assert!(matches!(&view.test_probes.last_enqueued_edit, Some(Command::EditAudioEvents { clip: id, operation: AudioEventEdit::SetActive { events, active: false } }) if *id == clip && events == &[1]));
+        assert!(matches!(view.test_probes.last_enqueued_edit.as_ref().and_then(|c| c.as_clip()), Some(hex_project::ClipCommand::EditAudioEvents { clip: id, operation: AudioEventEdit::SetActive { events, active: false } }) if *id == clip && events == &[1]));
     });
     assert!(visual.debug_bounds("audio-event-1-inactive").is_some());
 }
@@ -472,17 +472,18 @@ fn slash_mutes_and_unmutes_selected_time_range_and_preserves_selection(cx: &mut 
     visual.simulate_keystrokes("/");
     visual.run_until_parked();
     editor.read_with(&visual, |view, _| {
-        assert!(matches!(
-            &view.test_probes.last_enqueued_edit,
-            Some(Command::EditAudioEvents {
-                clip: id,
-                operation: AudioEventEdit::SetRangeActive {
-                    start,
-                    end,
-                    active: false,
-                },
-            }) if *id == clip && (*start, *end) == range
-        ));
+        assert!(
+            matches!(view.test_probes.last_enqueued_edit.as_ref().and_then(|c| c.as_clip()),
+                Some(hex_project::ClipCommand::EditAudioEvents {
+                    clip: id,
+                    operation: AudioEventEdit::SetRangeActive {
+                        start,
+                        end,
+                        active: false,
+                    },
+                }) if *id == clip && (*start, *end) == range
+            )
+        );
         assert_eq!(view.audio_detail.event.range, Some(range));
     });
     super::workflow_tests::pump(&editor, &mut visual);
@@ -805,7 +806,7 @@ fn x_deletes_the_focused_audio_event_range(cx: &mut TestAppContext) {
         view.persistence.close_prompt_open = false
     });
     visual.simulate_keystrokes("x");
-    editor.read_with(&visual, |view, _| assert!(matches!(view.test_probes.last_enqueued_edit, Some(Command::EditAudioEvents { clip: id, operation: AudioEventEdit::Delete { start, end } }) if id == clip && (start, end) == range)));
+    editor.read_with(&visual, |view, _| assert!(matches!((view.test_probes.last_enqueued_edit).as_ref().and_then(|c| c.as_clip()).cloned(), Some(hex_project::ClipCommand::EditAudioEvents { clip: id, operation: AudioEventEdit::Delete { start, end } }) if id == clip && (start, end) == range)));
 }
 
 #[gpui::test]
@@ -840,7 +841,7 @@ fn event_ruler_selection_grid_and_shortcuts_stay_inside_clip_editor(cx: &mut Tes
         assert_eq!(view.timeline_nav.snap_grid, SnapGrid::Adaptive);
     });
     visual.simulate_keystrokes("e");
-    editor.read_with(cx,|view,_|assert!(matches!(view.test_probes.last_enqueued_edit,Some(Command::EditAudioEvents{clip:id,operation:AudioEventEdit::SplitRange{start:_,end}}) if id==clip && end==cursor)));
+    editor.read_with(cx,|view,_|assert!(matches!((view.test_probes.last_enqueued_edit).as_ref().and_then(|c| c.as_clip()).cloned(),Some(hex_project::ClipCommand::EditAudioEvents{clip:id,operation:AudioEventEdit::SplitRange{start:_,end}}) if id==clip && end==cursor)));
 }
 
 #[gpui::test]
@@ -1118,8 +1119,8 @@ fn event_move_preview_and_release_use_snapped_inner_coordinates(cx: &mut TestApp
     });
     visual.simulate_mouse_up(up, MouseButton::Left, Modifiers::default());
     editor.read_with(cx, |view, _| {
-        assert!(matches!(view.test_probes.last_enqueued_edit,
-            Some(Command::EditAudioEvents { clip: id, operation: AudioEventEdit::Place { event: 1, start: 36000 } }) if id == clip));
+        assert!(matches!((view.test_probes.last_enqueued_edit).as_ref().and_then(|c| c.as_clip()).cloned(),
+            Some(hex_project::ClipCommand::EditAudioEvents { clip: id, operation: AudioEventEdit::Place { event: 1, start: 36000 } }) if id == clip));
     });
 }
 
@@ -1415,8 +1416,11 @@ fn cropped_legacy_range_moves_stay_bounded_and_free_event_nudge_uses_canonical_p
         view.event_nudge(true, false, false);
         assert!(
             matches!(
-                view.test_probes.last_enqueued_edit,
-                Some(Command::EditAudioEvents {
+                (view.test_probes.last_enqueued_edit)
+                    .as_ref()
+                    .and_then(|c| c.as_clip())
+                    .cloned(),
+                Some(hex_project::ClipCommand::EditAudioEvents {
                     operation: AudioEventEdit::Place { start: 48001, .. },
                     ..
                 })
@@ -1758,8 +1762,11 @@ fn outer_trim_clamps_stale_cursor_range_and_hidden_selection(cx: &mut TestAppCon
         view.event_paste(false);
         assert!(
             matches!(
-                view.test_probes.last_enqueued_edit,
-                Some(Command::EditAudioEvents {
+                (view.test_probes.last_enqueued_edit)
+                    .as_ref()
+                    .and_then(|c| c.as_clip())
+                    .cloned(),
+                Some(hex_project::ClipCommand::EditAudioEvents {
                     operation: AudioEventEdit::Paste { at: 48000, .. },
                     ..
                 })
@@ -1832,8 +1839,11 @@ fn duplicate_and_clipboard_paste_refuse_beyond_visible_child(cx: &mut TestAppCon
         view.event_paste(false);
         assert!(
             matches!(
-                view.test_probes.last_enqueued_edit,
-                Some(Command::EditAudioEvents {
+                (view.test_probes.last_enqueued_edit)
+                    .as_ref()
+                    .and_then(|c| c.as_clip())
+                    .cloned(),
+                Some(hex_project::ClipCommand::EditAudioEvents {
                     operation: AudioEventEdit::Paste {
                         at: 24000,
                         length: 24000,

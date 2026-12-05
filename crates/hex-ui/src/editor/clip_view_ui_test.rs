@@ -88,9 +88,8 @@ fn audio_event_lower_body_paints_and_repaints_while_upper_rail_moves_range(
     drag(&mut visual, at(0.5, 0.1), at(0.6, 0.1));
     editor.read_with(cx, |view, _| {
         assert!(
-            matches!(
-                view.test_probes.last_enqueued_edit,
-                Some(Command::EditAudioEvents {
+            matches!((view.test_probes.last_enqueued_edit).as_ref().and_then(|c| c.as_clip()).cloned(),
+                Some(hex_project::ClipCommand::EditAudioEvents {
                     clip: id,
                     operation: hex_project::AudioEventEdit::PlaceRange { start, end, destination },
                 }) if id == clip && start < end && i128::from(destination) > i128::from(start)
@@ -143,7 +142,7 @@ fn audio_event_lower_body_preserves_reserved_leading_and_trailing_trims(cx: &mut
         visual.simulate_mouse_down(down, MouseButton::Left, Modifiers::default());
         visual.simulate_mouse_move(up, MouseButton::Left, Modifiers::default());
         visual.simulate_mouse_up(up, MouseButton::Left, Modifiers::default());
-        editor.read_with(cx, |view, _| assert!(matches!(view.test_probes.last_enqueued_edit, Some(Command::EditAudioEvents {
+        editor.read_with(cx, |view, _| assert!(matches!((view.test_probes.last_enqueued_edit).as_ref().and_then(|c| c.as_clip()).cloned(), Some(hex_project::ClipCommand::EditAudioEvents {
             clip: id, operation: hex_project::AudioEventEdit::Trim { event, start, end },
         }) if id == clip && event == original.id && if leading { start > original.start && end == original.end } else { start == original.start && end < original.end })));
     }
@@ -238,8 +237,14 @@ fn midi_clip_view_toggle_preserves_selection_and_moves_focus_out_of_hidden_roll(
     editor.read_with(cx, |view, _| {
         assert_eq!(view.midi_editor.selection.primary(), Some(note));
         assert!(!matches!(
-            view.test_probes.last_enqueued_edit,
-            Some(Command::UpdateMidiNote { .. } | Command::UpdateMidiNotes { .. })
+            (view.test_probes.last_enqueued_edit)
+                .as_ref()
+                .and_then(|c| c.as_midi())
+                .cloned(),
+            Some(
+                hex_project::MidiCommand::UpdateMidiNote { .. }
+                    | hex_project::MidiCommand::UpdateMidiNotes { .. }
+            )
         ));
     });
 
@@ -782,9 +787,8 @@ fn native_device_panel_renders_registered_controls_and_routes_chain_actions(
     visual.simulate_mouse_up(click_point, MouseButton::Left, Modifiers::default());
     visual.run_until_parked();
     editor.read_with(cx, |view, _| {
-        assert!(matches!(
-            view.test_probes.last_enqueued_edit,
-            Some(Command::ToggleDeviceBypass { device }) if device == device_id
+        assert!(matches!((view.test_probes.last_enqueued_edit).as_ref().and_then(|c| c.as_device()).cloned(),
+            Some(hex_project::DeviceCommand::ToggleDeviceBypass { device }) if device == device_id
         ));
     });
 
@@ -825,9 +829,8 @@ fn native_device_panel_renders_registered_controls_and_routes_chain_actions(
         "removed device frame must not remain in rendered debug bounds"
     );
     editor.read_with(cx, |view, _| {
-        assert!(matches!(
-            view.test_probes.last_enqueued_edit,
-            Some(Command::RemoveDevice(device)) if device == device_id
+        assert!(matches!((view.test_probes.last_enqueued_edit).as_ref().and_then(|c| c.as_device()).cloned(),
+            Some(hex_project::DeviceCommand::RemoveDevice(device)) if device == device_id
         ));
     });
 
@@ -902,9 +905,8 @@ fn audio_detail_dispatches_canonical_edits_and_rejects_stale_or_pending_clicks(
     visual.simulate_mouse_up(point, MouseButton::Left, Modifiers::default());
     visual.simulate_keystrokes("up enter");
     editor.read_with(cx, |view, _| {
-        assert!(matches!(
-            view.test_probes.last_enqueued_edit,
-            Some(Command::MoveClip { clip: actual, track: actual_track, start })
+        assert!(matches!((view.test_probes.last_enqueued_edit).as_ref().and_then(|c| c.as_clip()).cloned(),
+            Some(hex_project::ClipCommand::MoveClip { clip: actual, track: actual_track, start })
                 if actual == clip && actual_track == track && start == 48
         ));
     });
@@ -980,7 +982,7 @@ fn audio_gain_dispatches_real_clip_edit_and_rejects_stale_revision(cx: &mut Test
     visual.simulate_mouse_up(click, MouseButton::Left, Modifiers::default());
     visual.simulate_keystrokes("up enter");
     editor.read_with(cx, |view, _| {
-        assert!(matches!(view.test_probes.last_enqueued_edit, Some(Command::SetAudioClipGain { clip: id, millidb: 1_000 }) if id == clip));
+        assert!(matches!((view.test_probes.last_enqueued_edit).as_ref().and_then(|c| c.as_clip()).cloned(), Some(hex_project::ClipCommand::SetAudioClipGain { clip: id, millidb: 1_000 }) if id == clip));
     });
     editor.update(cx, |view, _| {
         view.test_probes.last_enqueued_edit = None;

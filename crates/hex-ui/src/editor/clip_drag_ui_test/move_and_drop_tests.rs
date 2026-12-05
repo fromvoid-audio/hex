@@ -190,8 +190,11 @@ fn new_track_clip_drop_refuses_unavailable_defaults_without_blocking_existing_tr
         visual.simulate_mouse_up(target, MouseButton::Left, Modifiers::default());
         editor.read_with(&visual, |view, _| {
             assert!(matches!(
-                view.test_probes.last_enqueued_edit,
-                Some(Command::MoveClipWithOverwrite { .. })
+                (view.test_probes.last_enqueued_edit)
+                    .as_ref()
+                    .and_then(|c| c.as_clip())
+                    .cloned(),
+                Some(hex_project::ClipCommand::MoveClipWithOverwrite { .. })
             ));
         });
     }
@@ -277,7 +280,7 @@ fn linked_clip_new_track_drop_captures_gain_and_retains_link(cx: &mut TestAppCon
         visual.run_until_parked();
         visual.simulate_mouse_up(target, MouseButton::Left, modifiers);
         editor.read_with(&visual, |view, _| {
-            assert!(matches!(view.test_probes.last_enqueued_edit.as_ref(), Some(Command::DuplicateAliasClipToNewTrack { initial_gain: Some(gain), .. }) if *gain == 0.5));
+            assert!(matches!((view.test_probes.last_enqueued_edit.as_ref()).as_ref().and_then(|c| c.as_clip()), Some(hex_project::ClipCommand::DuplicateAliasClipToNewTrack { initial_gain: Some(gain), .. }) if *gain == 0.5));
             assert!(view.interaction.pending_clip_move.is_some());
         });
         editor.update(&mut visual, |view, _| {
@@ -408,9 +411,8 @@ fn rendered_audio_clip_drag_starts_previews_and_commits_a_move(cx: &mut TestAppC
     visual.simulate_mouse_up(release, MouseButton::Left, Modifiers::default());
     editor.read_with(cx, |view, _| {
         assert!(
-            matches!(
-                view.test_probes.last_enqueued_edit.as_ref(),
-                Some(Command::MoveClipWithOverwrite {
+            matches!((view.test_probes.last_enqueued_edit.as_ref()).as_ref().and_then(|c| c.as_clip()),
+                Some(hex_project::ClipCommand::MoveClipWithOverwrite {
                     clip: requested_clip,
                     track: requested_track,
                     ..
@@ -504,9 +506,8 @@ fn option_drag_copies_audio_clip_and_modifier_changes_apply_without_pointer_moti
 
     visual.simulate_mouse_up(target, MouseButton::Left, option);
     editor.read_with(cx, |view, _| {
-        assert!(matches!(
-            view.test_probes.last_enqueued_edit.as_ref(),
-            Some(Command::CopyClipTo { clip: copied, track, .. })
+        assert!(matches!((view.test_probes.last_enqueued_edit.as_ref()).as_ref().and_then(|c| c.as_clip()),
+            Some(hex_project::ClipCommand::CopyClipTo { clip: copied, track, .. })
                 if *copied == clip && *track == target_track
         ));
     });
@@ -528,9 +529,8 @@ fn audio_clip_drop_uses_option_state_at_release_even_without_modifier_event(
     };
     visual.simulate_mouse_up(release, MouseButton::Left, option);
     editor.read_with(cx, |view, _| {
-        assert!(matches!(
-            view.test_probes.last_enqueued_edit.as_ref(),
-            Some(Command::CopyClipTo { clip: copied, track, .. })
+        assert!(matches!((view.test_probes.last_enqueued_edit.as_ref()).as_ref().and_then(|c| c.as_clip()),
+            Some(hex_project::ClipCommand::CopyClipTo { clip: copied, track, .. })
                 if *copied == clip && *track == target_track
         ));
     });
@@ -633,9 +633,8 @@ fn command_modifier_bypasses_adaptive_snap_while_drag_is_held_and_on_release(
     // The release event's modifier wins even when no final mouse move arrives.
     visual.simulate_mouse_up(target, MouseButton::Left, command);
     editor.read_with(cx, |view, _| {
-        assert!(matches!(
-            view.test_probes.last_enqueued_edit.as_ref(),
-            Some(Command::MoveClipWithOverwrite { clip: moved, track, start })
+        assert!(matches!((view.test_probes.last_enqueued_edit.as_ref()).as_ref().and_then(|c| c.as_clip()),
+            Some(hex_project::ClipCommand::MoveClipWithOverwrite { clip: moved, track, start })
                 if *moved == clip && *track == target_track && *start == free_start
         ));
     });
@@ -721,9 +720,8 @@ fn command_modifier_temporarily_bypasses_beat_anchored_midi_drag_snap(cx: &mut T
     );
     visual.simulate_mouse_up(target, MouseButton::Left, command);
     editor.read_with(cx, |view, _| {
-        assert!(matches!(
-            view.test_probes.last_enqueued_edit.as_ref(),
-            Some(Command::MoveMidiClipWithOverwrite { clip: moved, track, start })
+        assert!(matches!((view.test_probes.last_enqueued_edit.as_ref()).as_ref().and_then(|c| c.as_midi()),
+            Some(hex_project::MidiCommand::MoveMidiClipWithOverwrite { clip: moved, track, start })
                 if *moved == clip && *track == target_track && *start == free_start
         ));
     });
@@ -918,9 +916,8 @@ fn rendered_midi_drag_moves_between_rows_and_remains_pickable(cx: &mut TestAppCo
         .expect("beat-anchored destination");
     visual.simulate_mouse_up(release, MouseButton::Left, Modifiers::default());
     editor.read_with(cx, |view, _| {
-        assert!(matches!(
-            view.test_probes.last_enqueued_edit.as_ref(),
-            Some(Command::MoveMidiClipWithOverwrite {
+        assert!(matches!((view.test_probes.last_enqueued_edit.as_ref()).as_ref().and_then(|c| c.as_midi()),
+            Some(hex_project::MidiCommand::MoveMidiClipWithOverwrite {
                 clip: requested_clip,
                 track: requested_track,
                 start,

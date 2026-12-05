@@ -158,9 +158,11 @@ fn open_worker(
     let mut current = receive(&service, &mut backend).state;
     for command in commands {
         let request = if matches!(
-            command,
-            hex_project::Command::AddArrangementSection { .. }
-                | hex_project::Command::RemoveArrangementSection(_)
+            command.as_section(),
+            Some(
+                hex_project::SectionCommand::AddArrangementSection { .. }
+                    | hex_project::SectionCommand::RemoveArrangementSection(_)
+            )
         ) {
             Request::EditArrangementSection {
                 project_generation: 0,

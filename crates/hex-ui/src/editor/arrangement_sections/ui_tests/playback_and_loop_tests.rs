@@ -439,8 +439,10 @@ fn menu_merge_click_over_the_lane_merges_and_undo_restores(cx: &mut TestAppConte
     let event = editor.update(cx, |v, _| {
         assert!(v.interaction.context_menu.is_none());
         assert!(matches!(
-            v.timeline_nav.sections.pending.as_ref().map(|p| &p.command),
-            Some(Command::MergeArrangementSections(_))
+            (v.timeline_nav.sections.pending.as_ref().map(|p| &p.command))
+                .as_ref()
+                .and_then(|c| c.as_section()),
+            Some(hex_project::SectionCommand::MergeArrangementSections(_))
         ));
         next(&v.service)
     });

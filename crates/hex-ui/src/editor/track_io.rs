@@ -1201,9 +1201,8 @@ mod tests {
             Modifiers::default(),
         );
         entity.update(&mut visual, |view, _| {
-            assert!(matches!(
-                view.test_probes.last_enqueued_edit,
-                Some(Command::SetTrackOutput {
+            assert!(matches!((view.test_probes.last_enqueued_edit).as_ref().and_then(|c| c.as_routing()).cloned(),
+                Some(hex_project::RoutingCommand::SetTrackOutput {
                     track,
                     destination: TrackOutputDestination::Track(target),
                 }) if track == src && target == bus
@@ -1219,9 +1218,8 @@ mod tests {
         visual.simulate_mouse_down(mon_bounds.center(), MouseButton::Left, Modifiers::default());
         visual.simulate_mouse_up(mon_bounds.center(), MouseButton::Left, Modifiers::default());
         entity.update(&mut visual, |view, _| {
-            assert!(matches!(
-                view.test_probes.last_enqueued_edit,
-                Some(Command::SetTrackInputMonitoring {
+            assert!(matches!((view.test_probes.last_enqueued_edit).as_ref().and_then(|c| c.as_routing()).cloned(),
+                Some(hex_project::RoutingCommand::SetTrackInputMonitoring {
                     track,
                     mode: InputMonitoring::In,
                 }) if track == bus
@@ -1289,9 +1287,8 @@ mod tests {
         visual.simulate_mouse_up(dst_input.center(), MouseButton::Left, Modifiers::default());
         visual.run_until_parked();
         entity.update(&mut visual, |view, _| {
-            assert!(matches!(
-                view.test_probes.last_enqueued_edit,
-                Some(Command::AssignTrackAudioInput {
+            assert!(matches!((view.test_probes.last_enqueued_edit).as_ref().and_then(|c| c.as_routing()).cloned(),
+                Some(hex_project::RoutingCommand::AssignTrackAudioInput {
                     destination,
                     source: Some(RoutingOwner::Track(source)),
                 }) if destination == audio_bus && source == audio_src
@@ -1301,9 +1298,12 @@ mod tests {
 
         // MIDI vs audio drop compatibility and cycle/self/stale refusal checks.
         assert!(matches!(
-            evaluate_track_header_input_drop(editor.project(), audio_src, synth),
-            Ok(Command::SetMidiSource { destination, source: Some(source) })
-                if destination == synth && source == audio_src
+            evaluate_track_header_input_drop(editor.project(), audio_src, synth)
+                .ok()
+                .as_ref()
+                .and_then(Command::as_routing),
+            Some(hex_project::RoutingCommand::SetMidiSource { destination, source: Some(source) })
+                if *destination == synth && *source == audio_src
         ));
         assert!(evaluate_track_header_input_drop(editor.project(), audio_src, audio_src).is_err());
 

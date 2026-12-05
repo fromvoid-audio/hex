@@ -166,10 +166,10 @@ fn midi_recording_captures_input_quantization_before_worker_preparation(
         )
         .unwrap()
         .unwrap();
-        let Command::AddMidiNotes {
+        let Some(hex_project::MidiCommand::AddMidiNotes {
             clip: target,
             notes,
-        } = command
+        }) = command.as_midi().cloned()
         else {
             panic!("take")
         };

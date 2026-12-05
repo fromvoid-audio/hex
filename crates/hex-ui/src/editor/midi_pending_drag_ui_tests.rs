@@ -247,7 +247,10 @@ fn released_note_move_copy_and_both_resize_edges_keep_geometry_through_real_term
                 assert!(v.pending_midi_drag_matches(&Request::Edit(command.clone())));
                 assert!(!v.pending_midi_drag_matches(&Request::Undo));
                 if beyond_source {
-                    let Command::UpdateMidiNotesWithSourceExtent { clip, mut notes } = command
+                    let Some(hex_project::MidiCommand::UpdateMidiNotesWithSourceExtent {
+                        clip,
+                        mut notes,
+                    }) = command.as_midi().cloned()
                     else {
                         panic!("out-of-source move must grow canonical source extent");
                     };
@@ -258,14 +261,14 @@ fn released_note_move_copy_and_both_resize_edges_keep_geometry_through_real_term
                     ))));
                     return;
                 }
-                let Command::UpdateMidiNote {
+                let Some(hex_project::MidiCommand::UpdateMidiNote {
                     note,
                     start,
                     duration,
                     pitch,
                     channel,
                     velocity,
-                } = command
+                }) = command.as_midi().cloned()
                 else {
                     panic!("single move");
                 };

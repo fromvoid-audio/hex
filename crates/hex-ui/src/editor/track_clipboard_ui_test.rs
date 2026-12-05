@@ -259,8 +259,11 @@ fn g_groups_focused_track_headers_with_undo_and_redo(cx: &mut TestAppContext) {
     visual.simulate_keystrokes("g");
     editor.read_with(&visual, |view, _| {
         assert!(matches!(
-            view.test_probes.last_enqueued_edit,
-            Some(hex_project::Command::GroupTracks { .. })
+            view.test_probes
+                .last_enqueued_edit
+                .as_ref()
+                .and_then(hex_project::Command::as_track),
+            Some(hex_project::TrackCommand::GroupTracks { .. })
         ));
     });
     receive(&mut visual, &editor);
@@ -319,8 +322,11 @@ fn g_groups_session_track_headers(cx: &mut TestAppContext) {
     visual.simulate_keystrokes("g");
     editor.read_with(&visual, |view, _| {
         assert!(matches!(
-            view.test_probes.last_enqueued_edit,
-            Some(hex_project::Command::GroupTracks { .. })
+            view.test_probes
+                .last_enqueued_edit
+                .as_ref()
+                .and_then(hex_project::Command::as_track),
+            Some(hex_project::TrackCommand::GroupTracks { .. })
         ));
     });
     receive(&mut visual, &editor);
@@ -351,8 +357,11 @@ fn g_groups_a_single_track_in_arrangement_and_console(cx: &mut TestAppContext) {
         visual.simulate_keystrokes("g");
         editor.read_with(&visual, |view, _| {
             assert!(matches!(
-                &view.test_probes.last_enqueued_edit,
-                Some(hex_project::Command::GroupTracks { tracks, .. }) if tracks.ids() == &ids[..1]
+                view.test_probes
+                    .last_enqueued_edit
+                    .as_ref()
+                    .and_then(hex_project::Command::as_track),
+                Some(hex_project::TrackCommand::GroupTracks { tracks, .. }) if tracks.ids() == &ids[..1]
             ));
         });
         receive(&mut visual, &editor);
@@ -390,8 +399,11 @@ fn g_does_not_group_during_track_name_edit(cx: &mut TestAppContext) {
         assert!(view.tracks.name.is_editing());
         assert_eq!(view.state.as_ref().unwrap().project.snapshot(), before);
         assert!(!matches!(
-            view.test_probes.last_enqueued_edit,
-            Some(hex_project::Command::GroupTracks { .. })
+            view.test_probes
+                .last_enqueued_edit
+                .as_ref()
+                .and_then(hex_project::Command::as_track),
+            Some(hex_project::TrackCommand::GroupTracks { .. })
         ));
     });
 }

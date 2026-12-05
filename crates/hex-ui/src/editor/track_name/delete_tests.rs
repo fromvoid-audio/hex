@@ -256,7 +256,7 @@ fn header_backspace_respects_clip_rename_browser_and_empty_selection(cx: &mut Te
     visual.simulate_keystrokes("backspace");
     editor.read_with(&visual, |view, _| {
         assert!(
-            matches!(view.test_probes.last_enqueued_edit,Some(Command::RemoveClip(id)) if id==clip),
+            matches!((view.test_probes.last_enqueued_edit).as_ref().and_then(|c| c.as_clip()).cloned(),Some(hex_project::ClipCommand::RemoveClip(id)) if id==clip),
             "clip focus keeps clip deletion"
         );
     });

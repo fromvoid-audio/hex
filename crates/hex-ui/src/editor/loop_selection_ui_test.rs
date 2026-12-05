@@ -262,8 +262,11 @@ fn loop_keys_toggle_matching_or_absent_selection_and_compare_exact_frames(cx: &m
         editor.read_with(&visual, |v, _| {
             assert!(
                 matches!(
-                    v.test_probes.last_enqueued_edit,
-                    Some(Command::SetLoopRegion {
+                    (v.test_probes.last_enqueued_edit)
+                        .as_ref()
+                        .and_then(|c| c.as_track())
+                        .cloned(),
+                    Some(hex_project::TrackCommand::SetLoopRegion {
                         start: 1,
                         end: 48_000,
                         enabled: true

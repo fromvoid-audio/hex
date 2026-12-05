@@ -612,7 +612,7 @@ fn clicked_audio_cursor_is_visible_and_e_uses_it_offline(cx: &mut TestAppContext
     });
     visual.simulate_keystrokes("e");
     editor.read_with(cx, |view, _| {
-        assert!(matches!(view.test_probes.last_enqueued_edit, Some(Command::SplitClip { clip: id, frame: position }) if id == clip && position == frame));
+        assert!(matches!((view.test_probes.last_enqueued_edit).as_ref().and_then(|c| c.as_clip()).cloned(), Some(hex_project::ClipCommand::SplitClip { clip: id, frame: position }) if id == clip && position == frame));
     });
 }
 
@@ -672,7 +672,7 @@ fn command_click_is_free_and_e_routes_midi_split(cx: &mut TestAppContext) {
     });
     visual.simulate_keystrokes("e");
     editor.read_with(cx, |view, _| {
-        assert!(matches!(view.test_probes.last_enqueued_edit, Some(Command::SplitMidiClip { clip: id, beat: position }) if id == clip && position == beat));
+        assert!(matches!((view.test_probes.last_enqueued_edit).as_ref().and_then(|c| c.as_midi()).cloned(), Some(hex_project::MidiCommand::SplitMidiClip { clip: id, beat: position }) if id == clip && position == beat));
     });
 }
 
@@ -1088,9 +1088,8 @@ fn selected_time_range_drag_shows_and_dispatches_a_contiguous_move(cx: &mut Test
     assert_eq!(preview.origin.y, target.origin.y);
     visual.simulate_mouse_up(destination, MouseButton::Left, Modifiers::default());
     editor.read_with(cx, |view, _| {
-        assert!(matches!(
-            view.test_probes.last_enqueued_edit,
-            Some(Command::MoveTimeRange { track, .. }) if track == ids[1]
+        assert!(matches!((view.test_probes.last_enqueued_edit).as_ref().and_then(|c| c.as_clip()).cloned(),
+            Some(hex_project::ClipCommand::MoveTimeRange { track, .. }) if track == ids[1]
         ));
         assert!(
             view.normalized_time_selection().is_some(),
@@ -1179,9 +1178,8 @@ fn option_drag_copies_time_range_and_keeps_source_preview_visible(cx: &mut TestA
     });
     visual.simulate_mouse_up(destination, MouseButton::Left, option);
     editor.read_with(cx, |view, _| {
-        assert!(matches!(
-            view.test_probes.last_enqueued_edit.as_ref(),
-            Some(Command::CopyTimeRangeTo { range, track, .. })
+        assert!(matches!((view.test_probes.last_enqueued_edit.as_ref()).as_ref().and_then(|c| c.as_clip()),
+            Some(hex_project::ClipCommand::CopyTimeRangeTo { range, track, .. })
                 if range.tracks() == [source] && *track == target_track
         ));
     });
@@ -2050,8 +2048,11 @@ fn selection_handle_and_reselect_zones_own_gestures_over_selected_clips(cx: &mut
         editor.read_with(cx, |view, _| {
             if moving {
                 assert!(matches!(
-                    view.test_probes.last_enqueued_edit,
-                    Some(Command::MoveTimeRange { .. })
+                    (view.test_probes.last_enqueued_edit)
+                        .as_ref()
+                        .and_then(|c| c.as_clip())
+                        .cloned(),
+                    Some(hex_project::ClipCommand::MoveTimeRange { .. })
                 ));
             } else {
                 assert!(view.test_probes.last_enqueued_edit.is_none());
@@ -2995,7 +2996,7 @@ fn transport_split_vector_dispatches_the_edit_cursor_command(cx: &mut TestAppCon
     );
     visual.update(|window, cx| window.dispatch_action(Box::new(super::SplitClip), cx));
     editor.read_with(cx, |view, _| {
-        assert!(matches!(view.test_probes.last_enqueued_edit, Some(Command::SplitClip { clip: id, frame: position }) if id == clip && position == frame));
+        assert!(matches!((view.test_probes.last_enqueued_edit).as_ref().and_then(|c| c.as_clip()).cloned(), Some(hex_project::ClipCommand::SplitClip { clip: id, frame: position }) if id == clip && position == frame));
     });
 }
 

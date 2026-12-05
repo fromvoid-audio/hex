@@ -376,20 +376,21 @@ fn brush_mode_drag_paints_with_delayed_ack_no_flicker_and_click_erases_or_repain
     let enqueued = editor.read_with(&visual, |view, _| {
         view.test_probes.last_enqueued_edit.clone()
     });
-    let Some(
-        ref command @ Command::ToggleTrackFocalRange {
-            ref tracks,
-            start,
-            end,
-            mark_type: FocalMarkTarget::Starter(0),
-        },
-    ) = enqueued
+    let Some(command) = enqueued else {
+        panic!("expected ToggleTrackFocalRange for brush drag, got None");
+    };
+    let Some(hex_project::TrackCommand::ToggleTrackFocalRange {
+        tracks,
+        start,
+        end,
+        mark_type: FocalMarkTarget::Starter(0),
+    }) = command.as_track()
     else {
-        panic!("expected ToggleTrackFocalRange for brush drag, got {enqueued:?}");
+        panic!("expected ToggleTrackFocalRange for brush drag, got {command:?}");
     };
     assert_eq!(tracks, &[synth, drums]);
-    assert_eq!(start, BeatTime::from_quarters(4).unwrap());
-    assert_eq!(end, BeatTime::from_quarters(8).unwrap());
+    assert_eq!(*start, BeatTime::from_quarters(4).unwrap());
+    assert_eq!(*end, BeatTime::from_quarters(8).unwrap());
     let command = command.clone();
     assert!(
         editor.read_with(&visual, |view, _| view.interaction.edit_cursor.is_none()),
@@ -497,9 +498,15 @@ fn brush_mode_drag_paints_with_delayed_ack_no_flicker_and_click_erases_or_repain
     let erased = editor.read_with(&visual, |view, _| {
         view.test_probes.last_enqueued_edit.clone()
     });
-    let Some(erase_cmd @ Command::RemoveTrackFocalRange { track, start, end }) = erased else {
-        panic!("clicking same-type mark in brush mode must enqueue removal, got {erased:?}");
+    let Some(erase_cmd) = erased else {
+        panic!("clicking same-type mark in brush mode must enqueue removal, got None");
     };
+    let Some(hex_project::TrackCommand::RemoveTrackFocalRange { track, start, end }) =
+        erase_cmd.as_track()
+    else {
+        panic!("clicking same-type mark in brush mode must enqueue removal, got {erase_cmd:?}");
+    };
+    let (track, start, end) = (*track, *start, *end);
     assert_eq!(track, synth);
     assert_eq!(start, BeatTime::from_quarters(4).unwrap());
     assert_eq!(end, BeatTime::from_quarters(8).unwrap());
@@ -551,9 +558,8 @@ fn brush_mode_drag_paints_with_delayed_ack_no_flicker_and_click_erases_or_repain
         view.test_probes.last_enqueued_edit.clone()
     });
     assert!(
-        matches!(
-            repainted,
-            Some(Command::ToggleTrackFocalRange {
+        matches!((repainted).as_ref().and_then(|c| c.as_track()).cloned(),
+            Some(hex_project::TrackCommand::ToggleTrackFocalRange {
                 ref tracks,
                 start,
                 end,
@@ -587,9 +593,8 @@ fn brush_mode_drag_paints_with_delayed_ack_no_flicker_and_click_erases_or_repain
         view.test_probes.last_enqueued_edit.clone()
     });
     assert!(
-        matches!(
-            alt_erased,
-            Some(Command::RemoveTrackFocalRange { track, start, end })
+        matches!((alt_erased).as_ref().and_then(|c| c.as_track()).cloned(),
+            Some(hex_project::TrackCommand::RemoveTrackFocalRange { track, start, end })
                 if track == drums
                     && start == BeatTime::from_quarters(4).unwrap()
                     && end == BeatTime::from_quarters(8).unwrap()
@@ -616,9 +621,8 @@ fn brush_mode_drag_paints_with_delayed_ack_no_flicker_and_click_erases_or_repain
         view.test_probes.last_enqueued_edit.clone()
     });
     assert!(
-        matches!(
-            single_cell,
-            Some(Command::ToggleTrackFocalRange {
+        matches!((single_cell).as_ref().and_then(|c| c.as_track()).cloned(),
+            Some(hex_project::TrackCommand::ToggleTrackFocalRange {
                 ref tracks,
                 start,
                 end,
@@ -715,9 +719,8 @@ fn right_click_toolbar_toggle_opens_mark_type_editor_modal_for_add_rename_recolo
         view.test_probes.last_enqueued_edit.clone()
     });
     assert!(
-        matches!(
-            added,
-            Some(Command::AddMarkType {
+        matches!((added).as_ref().and_then(|c| c.as_track()).cloned(),
+            Some(hex_project::TrackCommand::AddMarkType {
                 ref name,
                 color: ElementColor::Cyan,
             }) if name == "groove"
@@ -755,9 +758,8 @@ fn right_click_toolbar_toggle_opens_mark_type_editor_modal_for_add_rename_recolo
         view.test_probes.last_enqueued_edit.clone()
     });
     assert!(
-        matches!(
-            updated,
-            Some(Command::UpdateMarkType {
+        matches!((updated).as_ref().and_then(|c| c.as_track()).cloned(),
+            Some(hex_project::TrackCommand::UpdateMarkType {
                 mark_type,
                 ref name,
                 color: ElementColor::Rose,
@@ -776,7 +778,7 @@ fn right_click_toolbar_toggle_opens_mark_type_editor_modal_for_add_rename_recolo
         view.test_probes.last_enqueued_edit.clone()
     });
     assert!(
-        matches!(removed, Some(Command::RemoveMarkType(id)) if id == first_id),
+        matches!((removed).as_ref().and_then(|c| c.as_track()).cloned(), Some(hex_project::TrackCommand::RemoveMarkType(id)) if id == first_id),
         "expected RemoveMarkType(first_id), got {removed:?}"
     );
 

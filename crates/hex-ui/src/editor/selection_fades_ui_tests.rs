@@ -71,7 +71,7 @@ fn actual_cmd_f_uses_arranger_range_before_browser_search_and_one_undo(cx: &mut 
     assert!(range.end() > 4_000 && range.end() < 12_000);
     visual.simulate_keystrokes("cmd-alt-f");
     editor.read_with(&visual, |v, _| {
-        assert!(matches!(&v.test_probes.last_enqueued_edit, Some(Command::CreateArrangementFades { range: queued }) if queued == &range), "Command-Option-F must dispatch the canonical fade intent");
+        assert!(matches!(v.test_probes.last_enqueued_edit.as_ref().and_then(|c| c.as_clip()), Some(hex_project::ClipCommand::CreateArrangementFades { range: queued }) if queued == &range), "Command-Option-F must dispatch the canonical fade intent");
         assert_eq!(v.state.as_ref().unwrap().project.snapshot(), before);
     });
     pump(&editor, &mut visual);

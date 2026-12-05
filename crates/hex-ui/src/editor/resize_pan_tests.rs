@@ -762,8 +762,8 @@ fn check_inward_last_valid_step(cx: &mut TestAppContext, midi: bool, left: bool,
     if let Some((_, frame)) = &desired {
         editor.read_with(&visual, |v, _| {
             let expected_edge = if left { hex_project::TrimEdge::Left } else { hex_project::TrimEdge::Right };
-            assert!(matches!(v.test_probes.last_enqueued_edit.as_ref(),
-                Some(Command::StretchAudioClipEdge { clip: submitted, edge, frame: submitted_frame })
+            assert!(matches!((v.test_probes.last_enqueued_edit.as_ref()).as_ref().and_then(|c| c.as_clip()),
+                Some(hex_project::ClipCommand::StretchAudioClipEdge { clip: submitted, edge, frame: submitted_frame })
                 if *submitted == clip && *edge == expected_edge && *submitted_frame == *frame
             ), "release must submit the exact retained command frame: {:?}", v.test_probes.last_enqueued_edit);
         });
@@ -901,8 +901,8 @@ fn check_actual_terminal_then_growth(cx: &mut TestAppContext, midi: bool, refuse
     visual.simulate_mouse_up(release, MouseButton::Left, modifiers);
     if let Some(frame) = retained_command_frame {
         editor.read_with(&visual, |v, _| {
-            assert!(matches!(v.test_probes.last_enqueued_edit.as_ref(),
-                Some(Command::StretchAudioClipEdge { clip: submitted, edge: hex_project::TrimEdge::Right, frame: submitted_frame })
+            assert!(matches!((v.test_probes.last_enqueued_edit.as_ref()).as_ref().and_then(|c| c.as_clip()),
+                Some(hex_project::ClipCommand::StretchAudioClipEdge { clip: submitted, edge: hex_project::TrimEdge::Right, frame: submitted_frame })
                 if *submitted == clip && *submitted_frame == frame
             ));
             assert!(v.interaction.pending_trim.is_some(), "own accepted command retains PendingTrim until its actual worker terminal");

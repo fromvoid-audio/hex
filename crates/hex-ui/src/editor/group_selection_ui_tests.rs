@@ -242,8 +242,11 @@ fn g_respects_text_midi_and_computer_keyboard_focus(cx: &mut TestAppContext) {
     editor.read_with(&visual, |view, _| {
         assert_eq!(view.state.as_ref().unwrap().project.snapshot(), before);
         assert!(!matches!(
-            view.test_probes.last_enqueued_edit,
-            Some(Command::GroupClips(_))
+            (view.test_probes.last_enqueued_edit)
+                .as_ref()
+                .and_then(|c| c.as_clip())
+                .cloned(),
+            Some(hex_project::ClipCommand::GroupClips(_))
         ));
     });
 
@@ -252,8 +255,11 @@ fn g_respects_text_midi_and_computer_keyboard_focus(cx: &mut TestAppContext) {
     editor.read_with(&visual, |view, _| {
         assert_eq!(view.state.as_ref().unwrap().project.snapshot(), before);
         assert!(!matches!(
-            view.test_probes.last_enqueued_edit,
-            Some(Command::GroupClips(_))
+            (view.test_probes.last_enqueued_edit)
+                .as_ref()
+                .and_then(|c| c.as_clip())
+                .cloned(),
+            Some(hex_project::ClipCommand::GroupClips(_))
         ));
     });
 }

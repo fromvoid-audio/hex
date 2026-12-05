@@ -3382,7 +3382,7 @@ fn utility_panel_matches_compact_geometry_and_uses_shared_mode_popup(cx: &mut Te
                 .parameters
                 .iter()
                 .filter(|parameter| matches!(
-                    parameter.descriptor.label,
+                    parameter.descriptor.label.as_str(),
                     "width" | "mid-side" | "mid-side balance"
                 ))
                 .all(|parameter| !parameter.enabled)

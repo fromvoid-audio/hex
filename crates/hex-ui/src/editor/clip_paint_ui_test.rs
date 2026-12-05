@@ -64,8 +64,8 @@ fn clip_paint_double_click_hold_previews_then_commits_once(cx: &mut TestAppConte
                 .expect("release edit")
         });
         assert!(
-            matches!((command).as_midi(), Some(hex_project::MidiCommand::PlaceMidiClipWithOverwrite { track: id, start, length }) if id == track && start == BeatTime::from_quarters(4).unwrap()
-                && length == BeatTime::from_quarters(4).unwrap())
+            matches!((command).as_midi(), Some(hex_project::MidiCommand::PlaceMidiClipWithOverwrite { track: id, start, length }) if *id == track && *start == BeatTime::from_quarters(4).unwrap()
+                && *length == BeatTime::from_quarters(4).unwrap())
         );
         let Created::Clip(clip) = canonical.execute(command).expect("apply") else {
             panic!("clip");
@@ -128,7 +128,7 @@ fn clip_paint_minimum_length(cx: &mut TestAppContext) {
         let y = lane.top + 22.0;
         assert!(view.begin_clip_paint(x, y, false));
         assert!(view.finish_clip_paint(x, y, false));
-        assert!(matches!(view.test_probes.last_enqueued_edit, Some(Command::PlaceMidiClipWithOverwrite { length, .. }) if length == BeatTime::ONE));
+        assert!(matches!((view.test_probes.last_enqueued_edit).as_ref().and_then(|c| c.as_midi()).cloned(), Some(hex_project::MidiCommand::PlaceMidiClipWithOverwrite { length, .. }) if length == BeatTime::ONE));
     });
 }
 
@@ -151,7 +151,7 @@ fn clip_paint_free_drag_uses_pointer_beats(cx: &mut TestAppContext) {
             let end = state.project.tempo_map().frame_to_beat(super::seek::pointer_to_frame(end_x, lane.left, lane.width, viewport).unwrap()).unwrap();
             assert!(view.begin_clip_paint(x, y, false));
             assert!(view.finish_clip_paint(end_x, y, false));
-            assert!(matches!(view.test_probes.last_enqueued_edit, Some(Command::PlaceMidiClipWithOverwrite { start: actual, length, .. }) if actual == start.min(end) && length.raw() == end.raw().abs_diff(start.raw())));
+            assert!(matches!((view.test_probes.last_enqueued_edit).as_ref().and_then(|c| c.as_midi()).cloned(), Some(hex_project::MidiCommand::PlaceMidiClipWithOverwrite { start: actual, length, .. }) if actual == start.min(end) && length.raw() == end.raw().abs_diff(start.raw())));
         });
     }
 }
@@ -295,7 +295,7 @@ fn clip_review_header_selects_while_pending_and_when_leaving_rename(cx: &mut Tes
             assert!(view.interaction.active_clip_drag.is_none());
             if renaming {
                 assert!(view.interaction.clip_name_edit.is_none());
-                assert!(matches!(view.test_probes.last_enqueued_edit, Some(Command::RenameClip { clip: id, .. }) if id == clip));
+                assert!(matches!((view.test_probes.last_enqueued_edit).as_ref().and_then(|c| c.as_clip()).cloned(), Some(hex_project::ClipCommand::RenameClip { clip: id, .. }) if id == clip));
             }
         });
     }

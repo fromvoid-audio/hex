@@ -389,8 +389,11 @@ fn single_and_group_trailing_resize_grow_source_length_and_undo_atomically(
         visual.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
         editor.read_with(&visual, |v, _| {
             assert!(matches!(
-                v.test_probes.last_enqueued_edit,
-                Some(Command::UpdateMidiNotesWithSourceExtent { .. })
+                (v.test_probes.last_enqueued_edit)
+                    .as_ref()
+                    .and_then(|c| c.as_midi())
+                    .cloned(),
+                Some(hex_project::MidiCommand::UpdateMidiNotesWithSourceExtent { .. })
             ));
         });
         pump(&editor, &mut visual);

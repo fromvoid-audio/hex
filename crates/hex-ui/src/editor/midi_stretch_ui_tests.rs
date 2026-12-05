@@ -110,7 +110,7 @@ fn midi_shift_stretch_both_edges_projects_notes_through_release_ack_and_one_undo
                 assert!(v.midi_editor.active_trim_drag.is_none());
                 assert!(v.interaction.pending_trim.is_some());
                 assert_eq!(v.worker_requests_pending, 1);
-                assert!(matches!(v.test_probes.last_enqueued_edit, Some(Command::StretchMidiClipEdge {clip:id,edge:which,..}) if id == clip && which == edge));
+                assert!(matches!((v.test_probes.last_enqueued_edit).as_ref().and_then(|c| c.as_midi()).cloned(), Some(hex_project::MidiCommand::StretchMidiClipEdge {clip:id,edge:which,..}) if id == clip && which == edge));
                 assert_eq!(v.state.as_ref().unwrap().project.snapshot(), before);
             });
             pump(&editor, &mut visual);
@@ -341,8 +341,11 @@ fn midi_shift_stretch_escape_focus_and_real_document_replacement_retire_without_
                 v.midi_editor.active_trim_drag.is_none() && v.interaction.pending_trim.is_none()
             );
             assert!(!matches!(
-                v.test_probes.last_enqueued_edit,
-                Some(Command::StretchMidiClipEdge { .. })
+                (v.test_probes.last_enqueued_edit)
+                    .as_ref()
+                    .and_then(|c| c.as_midi())
+                    .cloned(),
+                Some(hex_project::MidiCommand::StretchMidiClipEdge { .. })
             ));
             assert_eq!(v.state.as_ref().unwrap().project.snapshot(), expected);
         });

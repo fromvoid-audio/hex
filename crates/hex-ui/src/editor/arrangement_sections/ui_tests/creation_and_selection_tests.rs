@@ -262,9 +262,9 @@ fn option_drag_copies_sections_with_live_modifiers_and_acknowledged_selection(
         );
         editor.read_with(cx, |view, _| {
             assert!(
-                matches!(view.timeline_nav.sections.gesture.as_ref().unwrap().command,
-                Some(Command::DuplicateArrangementSectionAt { section, target, after: true })
-                if section == ids[0] && target == ids[1])
+                matches!((view.timeline_nav.sections.gesture.as_ref().unwrap().command).as_ref().and_then(|c| c.as_section()),
+                Some(hex_project::SectionCommand::DuplicateArrangementSectionAt { section, target, after: true })
+                if *section == ids[0] && *target == ids[1])
             );
             assert_eq!(view.state.as_ref().unwrap().project, before);
         });
@@ -277,8 +277,10 @@ fn option_drag_copies_sections_with_live_modifiers_and_acknowledged_selection(
         );
         editor.read_with(cx, |view, _| {
             assert!(matches!(
-                view.timeline_nav.sections.gesture.as_ref().unwrap().command,
-                Some(Command::ReorderSectionAfter { .. })
+                (view.timeline_nav.sections.gesture.as_ref().unwrap().command)
+                    .as_ref()
+                    .and_then(|c| c.as_section()),
+                Some(hex_project::SectionCommand::ReorderSectionAfter { .. })
             ))
         });
         visual.simulate_modifiers_change(copy);
@@ -478,8 +480,10 @@ fn option_command_drag_replaces_overlapped_markers_and_retains_preview_until_act
     );
     editor.read_with(cx, |view, _| {
         assert!(matches!(
-            view.timeline_nav.sections.gesture.as_ref().unwrap().command,
-            Some(Command::MoveArrangementSectionMarker { .. })
+            (view.timeline_nav.sections.gesture.as_ref().unwrap().command)
+                .as_ref()
+                .and_then(|c| c.as_section()),
+            Some(hex_project::SectionCommand::MoveArrangementSectionMarker { .. })
         ));
         let display = &view.timeline_nav.sections.gesture.as_ref().unwrap().display;
         let moved = display
@@ -594,8 +598,10 @@ fn option_command_resize_live_modifier_carves_both_edges_and_commits_outside_lan
         visual.run_until_parked();
         editor.read_with(cx, |v, _| {
             assert!(matches!(
-                v.timeline_nav.sections.gesture.as_ref().unwrap().command,
-                Some(Command::ResizeArrangementSectionMarker { .. })
+                (v.timeline_nav.sections.gesture.as_ref().unwrap().command)
+                    .as_ref()
+                    .and_then(|c| c.as_section()),
+                Some(hex_project::SectionCommand::ResizeArrangementSectionMarker { .. })
             ))
         });
         let preview = [bounds(&mut visual, 0), bounds(&mut visual, 1)];
@@ -684,8 +690,15 @@ fn option_command_move_latches_marker_mode_and_preserves_control_snap_inversion(
             },
         );
         editor.read_with(cx, |view, _| {
-            let Some(Command::MoveArrangementSectionMarker { section, start }) =
-                &view.timeline_nav.sections.gesture.as_ref().unwrap().command
+            let Some(hex_project::SectionCommand::MoveArrangementSectionMarker { section, start }) =
+                view.timeline_nav
+                    .sections
+                    .gesture
+                    .as_ref()
+                    .unwrap()
+                    .command
+                    .as_ref()
+                    .and_then(Command::as_section)
             else {
                 panic!("expected latched marker move")
             };
@@ -735,8 +748,8 @@ fn paint_empty_section_lane_at_every_height(cx: &mut TestAppContext) {
         visual.run_until_parked();
         editor.read_with(cx, |v, _| {
             assert!(
-                matches!(v.timeline_nav.sections.gesture.as_ref().and_then(|g| g.command.as_ref()),
-                Some(Command::AddArrangementSection { start, end, .. })
+                matches!((v.timeline_nav.sections.gesture.as_ref().and_then(|g| g.command.as_ref())).as_ref().and_then(|c| c.as_section()),
+                Some(hex_project::SectionCommand::AddArrangementSection { start, end, .. })
                 if *start == BeatTime::from_quarters(5).unwrap()
                     && *end == BeatTime::from_quarters(7).unwrap()),
                 "height {fraction}"
@@ -820,8 +833,10 @@ fn paint_and_resize_main_sections_preview_without_project_writes(cx: &mut TestAp
     editor.read_with(cx, |v, _| {
         assert_eq!(v.state.as_ref().unwrap().project, original);
         assert!(matches!(
-            v.timeline_nav.sections.gesture.as_ref().unwrap().command,
-            Some(Command::AddArrangementSection { .. })
+            (v.timeline_nav.sections.gesture.as_ref().unwrap().command)
+                .as_ref()
+                .and_then(|c| c.as_section()),
+            Some(hex_project::SectionCommand::AddArrangementSection { .. })
         ));
         assert!(v.interaction.time_selection_gesture.is_none());
     });
@@ -855,10 +870,9 @@ fn paint_and_resize_main_sections_preview_without_project_writes(cx: &mut TestAp
     );
     visual.run_until_parked();
     editor.read_with(cx, |v, _| {
-        assert!(matches!(
-            v.timeline_nav.sections.gesture.as_ref().unwrap().command,
-            Some(Command::ResizeArrangementSectionMarker { section, boundary: end, .. })
-                if section == ids[0] && end == BeatTime::from_quarters(6).unwrap()
+        assert!(matches!((v.timeline_nav.sections.gesture.as_ref().unwrap().command).as_ref().and_then(|c| c.as_section()),
+            Some(hex_project::SectionCommand::ResizeArrangementSectionMarker { section, boundary: end, .. })
+                if *section == ids[0] && *end == BeatTime::from_quarters(6).unwrap()
         ));
         assert_eq!(v.state.as_ref().unwrap().project, original);
     });
@@ -883,10 +897,9 @@ fn paint_and_resize_main_sections_preview_without_project_writes(cx: &mut TestAp
     visual.simulate_mouse_move(destination, MouseButton::Left, alt);
     visual.run_until_parked();
     editor.read_with(cx, |v, _| {
-        assert!(matches!(
-            v.timeline_nav.sections.gesture.as_ref().unwrap().command,
-            Some(Command::MoveArrangementSectionMarker { section, start })
-                if section == ids[0] && start == BeatTime::ONE
+        assert!(matches!((v.timeline_nav.sections.gesture.as_ref().unwrap().command).as_ref().and_then(|c| c.as_section()),
+            Some(hex_project::SectionCommand::MoveArrangementSectionMarker { section, start })
+                if *section == ids[0] && *start == BeatTime::ONE
         ));
         assert_eq!(v.state.as_ref().unwrap().project, original);
     });
@@ -993,8 +1006,8 @@ fn selected_sections_l_uses_outer_bounds_and_one_history_edit(cx: &mut TestAppCo
         }
         editor.read_with(cx, |v, _| {
             assert!(
-                matches!(v.test_probes.last_enqueued_edit,
-            Some(Command::SetLoopRegion { start: a, end: b, enabled: true }) if (a,b)==(start,end)),
+                matches!((v.test_probes.last_enqueued_edit).as_ref().and_then(|c| c.as_track()).cloned(),
+            Some(hex_project::TrackCommand::SetLoopRegion { start: a, end: b, enabled: true }) if (a,b)==(start,end)),
                 "selected sections must dispatch a loop request"
             )
         });
@@ -1069,8 +1082,11 @@ fn lost_section_button_records_cancel_and_allows_loop_before_late_release(cx: &m
     crate::editor::section_launch::test_tap_loop_key(&mut visual);
     editor.read_with(cx, |v, _| {
         assert!(matches!(
-            v.test_probes.last_enqueued_edit,
-            Some(Command::SetLoopRegion { .. })
+            (v.test_probes.last_enqueued_edit)
+                .as_ref()
+                .and_then(|c| c.as_track())
+                .cloned(),
+            Some(hex_project::TrackCommand::SetLoopRegion { .. })
         ))
     });
     editor.update(cx, |view, cx| {
@@ -1182,8 +1198,11 @@ fn selected_sections_loop_resolves_current_tempo_and_respects_input_custody(
     crate::editor::section_launch::test_tap_loop_key(&mut visual);
     editor.read_with(cx, |v, _| {
         assert!(matches!(
-            v.test_probes.last_enqueued_edit,
-            Some(Command::SetLoopRegion {
+            (v.test_probes.last_enqueued_edit)
+                .as_ref()
+                .and_then(|c| c.as_track())
+                .cloned(),
+            Some(hex_project::TrackCommand::SetLoopRegion {
                 start: 288_000,
                 end: 480_000,
                 enabled: true
@@ -1294,8 +1313,10 @@ fn content_resize_release_retains_preview_and_command_resize_only_moves_marker(
     visual.run_until_parked();
     editor.read_with(cx, |v, _| {
         assert!(matches!(
-            v.timeline_nav.sections.gesture.as_ref().unwrap().command,
-            Some(Command::ResizeArrangementSectionEdge { .. })
+            (v.timeline_nav.sections.gesture.as_ref().unwrap().command)
+                .as_ref()
+                .and_then(|c| c.as_section()),
+            Some(hex_project::SectionCommand::ResizeArrangementSectionEdge { .. })
         ))
     });
     let preview = bounds(&mut visual, 0);

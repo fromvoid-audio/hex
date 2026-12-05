@@ -112,6 +112,7 @@ impl Drop for TestTempFile {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn write_silent_pcm16_wav(path: &std::path::Path, frames: u32) {
     let mut bytes = Vec::from(*b"RIFF");
     bytes.extend_from_slice(&(36 + frames * 2).to_le_bytes());

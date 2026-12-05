@@ -310,13 +310,19 @@ fn clip_loop_outer_real_pointer_retains_released_paint_and_one_worker_history_ed
             assert_eq!(v.state.as_ref().unwrap().project.snapshot(), before);
             assert!(if midi {
                 matches!(
-                    v.test_probes.last_enqueued_edit,
-                    Some(Command::ResizeMidiClipView { .. })
+                    (v.test_probes.last_enqueued_edit)
+                        .as_ref()
+                        .and_then(|c| c.as_midi())
+                        .cloned(),
+                    Some(hex_project::MidiCommand::ResizeMidiClipView { .. })
                 )
             } else {
                 matches!(
-                    v.test_probes.last_enqueued_edit,
-                    Some(Command::ResizeAudioClipView { .. })
+                    (v.test_probes.last_enqueued_edit)
+                        .as_ref()
+                        .and_then(|c| c.as_clip())
+                        .cloned(),
+                    Some(hex_project::ClipCommand::ResizeAudioClipView { .. })
                 )
             });
         });
@@ -958,16 +964,21 @@ fn option_drag_on_the_header_edge_repeats_with_one_undo(cx: &mut TestAppContext)
             .editor
             .read_with(&f.visual, |v, _| v.test_probes.last_enqueued_edit.clone());
         assert!(
-            matches!(
-                edit,
-                Some(Command::ResizeAudioClipView {
-                    operation: hex_project::AudioViewResizeOperation::RepeatOuterEnd { .. },
-                    ..
-                }) | Some(Command::ResizeMidiClipView {
-                    operation: hex_project::MidiViewResizeOperation::RepeatOuterEnd { .. },
-                    ..
-                })
-            ),
+            edit.as_ref().is_some_and(|cmd| {
+                matches!(
+                    cmd.as_clip(),
+                    Some(hex_project::ClipCommand::ResizeAudioClipView {
+                        operation: hex_project::AudioViewResizeOperation::RepeatOuterEnd { .. },
+                        ..
+                    })
+                ) || matches!(
+                    cmd.as_midi(),
+                    Some(hex_project::MidiCommand::ResizeMidiClipView {
+                        operation: hex_project::MidiViewResizeOperation::RepeatOuterEnd { .. },
+                        ..
+                    })
+                )
+            }),
             "{edit:?}"
         );
         pump(&f.editor, &mut f.visual);
@@ -1055,10 +1066,10 @@ fn warped_looping_clip_right_edge_extends_by_repeats_instead_of_cancelling(
         let edit = f
             .editor
             .read_with(&f.visual, |v, _| v.test_probes.last_enqueued_edit.clone());
-        let Some(Command::ResizeAudioClipView {
+        let Some(hex_project::ClipCommand::ResizeAudioClipView {
             clip: edited,
             operation: hex_project::AudioViewResizeOperation::RepeatOuterEnd { project_frame },
-        }) = edit
+        }) = edit.as_ref().and_then(Command::as_clip).cloned()
         else {
             panic!("expected one outer repeat edit, got {edit:?}")
         };

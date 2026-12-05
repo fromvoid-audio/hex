@@ -1,8 +1,8 @@
 //! Real worker and rendered shortcut regressions; no user project/audio output.
 use super::*;
 use gpui::{AppContext, Entity, TestAppContext, VisualTestContext};
-use hex_project::{BeatTime, Created};
-use hex_session::service::{Event, Service};
+use hex_project::{BeatTime, Command, Created};
+use hex_session::service::{Event, Request, Service};
 use std::time::Duration;
 
 fn next(service: &Service) -> Event {

@@ -427,11 +427,11 @@ fn drag_source_to_inserted_track(
     editor.read_with(cx, |view, _| match expected {
         super::drag::ClipPosition::Audio { start, .. } => assert!(
             if copy {
-                matches!(view.test_probes.last_enqueued_edit.as_ref(), Some(Command::CopyClipToNewTrack {
+                matches!((view.test_probes.last_enqueued_edit.as_ref()).as_ref().and_then(|c| c.as_clip()), Some(hex_project::ClipCommand::CopyClipToNewTrack {
                     clip: copied_clip, before_track, initial_gain, start: copied_start, ..
                 }) if *copied_clip == clip && *before_track == anchor && *copied_start == start && *initial_gain == Some(expected_gain))
             } else {
-                matches!(view.test_probes.last_enqueued_edit.as_ref(), Some(Command::MoveClipToNewTrack {
+                matches!((view.test_probes.last_enqueued_edit.as_ref()).as_ref().and_then(|c| c.as_clip()), Some(hex_project::ClipCommand::MoveClipToNewTrack {
                     clip: moved_clip, before_track, initial_gain, start: moved_start, ..
                 }) if *moved_clip == clip && *before_track == anchor && *moved_start == start && *initial_gain == Some(expected_gain))
             },
@@ -441,11 +441,11 @@ fn drag_source_to_inserted_track(
         ),
         super::drag::ClipPosition::Midi { start, .. } => assert!(
             if copy {
-                matches!(view.test_probes.last_enqueued_edit.as_ref(), Some(Command::CopyMidiClipToNewTrack {
+                matches!((view.test_probes.last_enqueued_edit.as_ref()).as_ref().and_then(|c| c.as_midi()), Some(hex_project::MidiCommand::CopyMidiClipToNewTrack {
                     clip: copied_clip, before_track, initial_gain, start: copied_start, ..
                 }) if *copied_clip == clip && *before_track == anchor && *copied_start == start && *initial_gain == Some(expected_gain))
             } else {
-                matches!(view.test_probes.last_enqueued_edit.as_ref(), Some(Command::MoveMidiClipToNewTrack {
+                matches!((view.test_probes.last_enqueued_edit.as_ref()).as_ref().and_then(|c| c.as_midi()), Some(hex_project::MidiCommand::MoveMidiClipToNewTrack {
                     clip: moved_clip, before_track, initial_gain, start: moved_start, ..
                 }) if *moved_clip == clip && *before_track == anchor && *moved_start == start && *initial_gain == Some(expected_gain))
             },
@@ -762,7 +762,7 @@ fn check_shift_edge(cx: &mut TestAppContext, edge: hex_project::TrimEdge) {
     });
     visual.simulate_mouse_up(target, MouseButton::Left, shift);
     editor.read_with(cx, |view, _| {
-        assert!(matches!(view.test_probes.last_enqueued_edit, Some(Command::StretchAudioClipEdge { clip: id, edge: requested_edge, frame }) if id == clip && requested_edge == edge && frame == if edge == hex_project::TrimEdge::Right { stretched.start() + stretched.duration() } else { stretched.start() }));
+        assert!(matches!((view.test_probes.last_enqueued_edit).as_ref().and_then(|c| c.as_clip()).cloned(), Some(hex_project::ClipCommand::StretchAudioClipEdge { clip: id, edge: requested_edge, frame }) if id == clip && requested_edge == edge && frame == if edge == hex_project::TrimEdge::Right { stretched.start() + stretched.duration() } else { stretched.start() }));
         assert!(view.interaction.active_trim_drag.is_none());
         assert!(view.service.held_arrangement_stretch_audition_for_test().is_none());
         assert_eq!(view.state.as_ref().unwrap().project.clip(clip).unwrap().duration(), 96_000, "UI preview has not changed canonical state");
@@ -847,7 +847,7 @@ fn check_long_stretch_to_painted_endpoint(
         view.test_probes.last_enqueued_edit.clone().unwrap()
     });
     assert!(
-        matches!((command).as_clip(), Some(hex_project::ClipCommand::StretchAudioClipEdge { clip: id, .. }) if id == clip)
+        matches!((command).as_clip(), Some(hex_project::ClipCommand::StretchAudioClipEdge { clip: id, .. }) if *id == clip)
     );
     project.execute(command).unwrap();
     assert_eq!(project.project().clip(clip), Some(&painted));
@@ -1747,9 +1747,8 @@ fn rendered_audio_trim_updates_the_clip_waveform_geometry_and_commits_release_sn
     editor.read_with(cx, |view, _| {
         assert_eq!(view.test_probes.last_trim_release_snap, Some(true), "mouse-up platform modifier reaches drop resolver");
         let expected_end = free_duration;
-        assert!(matches!(
-            view.test_probes.last_enqueued_edit.as_ref(),
-            Some(Command::TrimClipEdge { clip: requested, edge: hex_project::TrimEdge::Right, frame })
+        assert!(matches!((view.test_probes.last_enqueued_edit.as_ref()).as_ref().and_then(|c| c.as_clip()),
+            Some(hex_project::ClipCommand::TrimClipEdge { clip: requested, edge: hex_project::TrimEdge::Right, frame })
                 if *requested == clip && *frame == expected_end
         ), "release must dispatch the same free candidate as its preview ({expected_end}): {:?}", view.test_probes.last_enqueued_edit);
         assert!(view.interaction.active_trim_drag.is_none(), "release clears the transient trim preview");
@@ -1888,8 +1887,8 @@ fn rendered_audio_trim_release_upper_rail_commits_captured_clip_and_actual_worke
     visual.run_until_parked();
     editor.read_with(cx, |view, _| {
         assert_eq!(view.test_probes.last_trim_release_snap, Some(false), "actual release modifier");
-        assert!(matches!(view.test_probes.last_enqueued_edit.as_ref(),
-            Some(Command::TrimClipEdge { clip: requested, edge: hex_project::TrimEdge::Left, frame })
+        assert!(matches!((view.test_probes.last_enqueued_edit.as_ref()).as_ref().and_then(|c| c.as_clip()),
+            Some(hex_project::ClipCommand::TrimClipEdge { clip: requested, edge: hex_project::TrimEdge::Left, frame })
                 if *requested == clip && *frame == expected_frame),
             "upper-rail release submits the captured displayed left edge: {:?}", view.test_probes.last_enqueued_edit);
         assert_eq!(view.state.as_ref().unwrap().project.snapshot(), before, "canonical remains unchanged before actual worker ACK");
@@ -2052,9 +2051,8 @@ fn rendered_midi_trim_previews_note_geometry_and_commits_release_snap(cx: &mut T
     visual.run_until_parked();
     editor.read_with(cx, |view, _| {
         assert!(
-            matches!(
-                view.test_probes.last_enqueued_edit.as_ref(),
-                Some(Command::TrimMidiClipEdge {
+            matches!((view.test_probes.last_enqueued_edit.as_ref()).as_ref().and_then(|c| c.as_midi()),
+                Some(hex_project::MidiCommand::TrimMidiClipEdge {
                     clip: requested,
                     edge: hex_project::TrimEdge::Right,
                     beat,
@@ -2173,9 +2171,8 @@ fn rendered_midi_left_trim_keeps_source_note_timeline_position(cx: &mut TestAppC
     visual.simulate_mouse_up(target, MouseButton::Left, command);
     visual.run_until_parked();
     editor.read_with(cx, |view, _| {
-        assert!(matches!(
-            view.test_probes.last_enqueued_edit.as_ref(),
-            Some(Command::TrimMidiClipEdge {
+        assert!(matches!((view.test_probes.last_enqueued_edit.as_ref()).as_ref().and_then(|c| c.as_midi()),
+            Some(hex_project::MidiCommand::TrimMidiClipEdge {
                 clip: requested,
                 edge: hex_project::TrimEdge::Left,
                 beat,

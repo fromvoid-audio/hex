@@ -396,10 +396,10 @@ fn group_pending_or_actual_revision_change_refuses_all_members_without_losing_in
             }
             assert_eq!(project.clip(clips[0]).unwrap().name(), "independent rename");
             if hold_ack {
-                assert!(matches!(&v.test_probes.last_enqueued_edit, Some(Command::MoveClipsWithOverwrite { clips: selected, .. }) if selected == &clips));
+                assert!(matches!(v.test_probes.last_enqueued_edit.as_ref().and_then(|c| c.as_clip()), Some(hex_project::ClipCommand::MoveClipsWithOverwrite { clips: selected, .. }) if selected == &clips));
                 assert!(v.error.as_ref().unwrap().contains("project changed"));
             } else {
-                assert!(matches!(&v.test_probes.last_enqueued_edit, Some(Command::EditClips { clips: selected, edit: hex_project::ClipEdit::Rename { name } }) if selected == &clips && name == "independent rename"));
+                assert!(matches!(v.test_probes.last_enqueued_edit.as_ref().and_then(|c| c.as_clip()), Some(hex_project::ClipCommand::EditClips { clips: selected, edit: hex_project::ClipEdit::Rename { name } }) if selected == &clips && name == "independent rename"));
             }
         });
     }
@@ -1839,8 +1839,8 @@ fn console_single_audio_arrangement_payload_still_copies_once_with_one_history_s
     visual.simulate_mouse_up(target, MouseButton::Left, Modifiers::default());
     pump(&editor, &mut visual);
     let after = editor.read_with(&visual, |view, _| {
-        assert!(matches!(view.test_probes.last_enqueued_edit,
-            Some(Command::CopyArrangementAudioClipToSession { source, scene: target })
+        assert!(matches!((view.test_probes.last_enqueued_edit).as_ref().and_then(|c| c.as_clip()).cloned(),
+            Some(hex_project::ClipCommand::CopyArrangementAudioClipToSession { source, scene: target })
                 if source == clips[1] && target == scene));
         let project = &view.state.as_ref().unwrap().project;
         let Some(hex_project::SessionCellContent::Audio(copied)) =

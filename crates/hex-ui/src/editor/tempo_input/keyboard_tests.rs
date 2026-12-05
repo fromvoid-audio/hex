@@ -330,7 +330,7 @@ fn sample_bpm_uses_same_arrow_policy_and_actual_canonical_history(cx: &mut TestA
     editor.read_with(&visual, |view, _| {
         assert!(view.error.is_none(), "{:?}", view.error);
         assert_eq!(tempo(view), 120_023_456);
-        assert!(matches!(view.test_probes.last_enqueued_edit, Some(Command::SetAudioClipSampleBpm{clip: actual, ..}) if actual==clip));
+        assert!(matches!((view.test_probes.last_enqueued_edit).as_ref().and_then(|c| c.as_clip()).cloned(), Some(hex_project::ClipCommand::SetAudioClipSampleBpm{clip: actual, ..}) if actual==clip));
     });
     let changed = editor.read_with(&visual, |view, _| {
         format!("{:?}", view.state.as_ref().unwrap().project)

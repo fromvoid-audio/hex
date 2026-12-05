@@ -1,11 +1,12 @@
 //! Current-source input/Service/late-frame diagnostics for pulse2880.
+use super::super::{EditorMode, duplicate::MAX_QUEUED_REPEATS};
 use super::*;
 use crate::editor::test_environment::Environment;
 use gpui::{
     AppContext, Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px, size,
 };
-use hex_project::{BeatTime, ClipId, MidiClipGain, MidiClipVolume, MidiClipVolumePoint};
-use hex_session::service::Service;
+use hex_project::{BeatTime, ClipId, Command, MidiClipGain, MidiClipVolume, MidiClipVolumePoint};
+use hex_session::service::{Request, Service};
 use std::{sync::Arc, time::Duration};
 
 fn pump(editor: &Entity<EditorView>, visual: &mut VisualTestContext) {

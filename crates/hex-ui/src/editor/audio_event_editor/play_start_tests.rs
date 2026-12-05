@@ -485,8 +485,11 @@ fn audio_saved_start_hover_drag_delayed_ack_history_and_reopen(cx: &mut TestAppC
                     .all(|frame| *frame == [0.0; 2])
             );
             assert!(matches!(
-                v.test_probes.last_enqueued_edit,
-                Some(Command::ResizeAudioClipView {
+                (v.test_probes.last_enqueued_edit)
+                    .as_ref()
+                    .and_then(|c| c.as_clip())
+                    .cloned(),
+                Some(hex_project::ClipCommand::ResizeAudioClipView {
                     operation: AudioViewResizeOperation::PlayStart { .. },
                     ..
                 })
@@ -627,11 +630,17 @@ fn source_refusal_keeps_released_clip_resize_until_recovery_or_second_refusal(
                 view.error
             );
             let deferred = view.audio_pub.recovery.deferred_edit.as_ref().unwrap();
-            assert!(
-                matches!(deferred.request.as_ref(), Request::Edit(Command::ResizeAudioClipView {
-                clip: id, operation: op,
-            }) if *id == clip && *op == operation)
-            );
+            assert!(matches!(
+                deferred.request.as_ref(),
+                Request::Edit(cmd)
+                    if matches!(
+                        cmd.as_clip(),
+                        Some(hex_project::ClipCommand::ResizeAudioClipView {
+                            clip: id,
+                            operation: op,
+                        }) if *id == clip && *op == operation
+                    )
+            ));
             cx.notify();
         });
         repaint(&mut visual, &editor);
