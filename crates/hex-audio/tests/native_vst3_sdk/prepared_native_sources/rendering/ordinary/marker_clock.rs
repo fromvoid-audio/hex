@@ -268,8 +268,11 @@ fn verify_installed_marker<const QUANTUM: usize>(rate: u32, host_buffer_frames: 
     );
     assert_eq!(packets, 8);
     assert_eq!(marker_predictions.len(), 4);
-    let expected_prediction =
-        CALLBACK_NS + frame_ns(first_marker as u64 + host_buffer_frames as u64, rate);
+    let host_cb = (first_marker / host_buffer_frames) as u64;
+    let offset_in_host_cb = (first_marker % host_buffer_frames) as u64;
+    let expected_prediction = CALLBACK_NS
+        + frame_ns((host_cb + 1) * host_buffer_frames as u64, rate)
+        + frame_ns(offset_in_host_cb, rate);
     assert_eq!(
         marker_predictions[0],
         (first_marker, Some(expected_prediction))
