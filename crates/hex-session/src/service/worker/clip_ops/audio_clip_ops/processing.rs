@@ -1,0 +1,437 @@
+//! Audio clip bounce, conversion, silence removal, gain-lane, and arrangement-section request handling.
+use super::*;
+use std::ops::ControlFlow;
+
+pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlFlow<()> {
+    match request {
+        Request::ArmGainRecording {
+            project_generation: expected_generation,
+            revision: expected_revision,
+            track,
+        } => {
+            if expected_generation != ctx.worker.doc.project_generation
+                || expected_revision != ctx.worker.doc.revision
+            {
+                ctx.outcome.error = Some("gain recording arm refused · project changed".into());
+            } else if ctx.worker.devices.device_gesture.snapshot().is_some() {
+                ctx.outcome.error =
+                    Some("gain recording arm refused · device edit is still applying".into());
+            } else if ctx.worker.io.events.resident_publication_enabled()
+                && (ctx.worker.doc.session.uses_ordinary_worker_publication()
+                    || ctx.worker.media.resident_snapshot.is_some())
+            {
+                let result = (|| {
+                    let current = ctx
+                        .worker
+                        .media
+                        .resident_snapshot
+                        .as_ref()
+                        .ok_or(SessionError::Invalid("native gain source unavailable"))?;
+                    let sink = ctx
+                        .worker
+                        .io
+                        .events
+                        .resident_audio()
+                        .ok_or(SessionError::Invalid("native gain output unavailable"))?;
+                    ctx.worker.doc.session.prepare_resident_gain_recording(
+                        track,
+                        hex_engine::AudioSourceContext {
+                            project_generation: ctx.worker.doc.project_generation,
+                            editor_revision: ctx.worker.doc.revision,
+                        },
+                        sink,
+                        ctx.worker.io.export_lane.admission_with_resident_owners(
+                            ctx.worker.media.compiled.as_ref().map(|(_, p)| {
+                                hex_engine::native_device_resources::ControlSamplerSelection {
+                                    sources: ctx.worker.media.current_sources.as_ref(),
+                                    prepared: Some(p),
+                                }
+                            }),
+                            ctx.worker.media.resident_seek.as_ref(),
+                            ctx.worker.media.resident_preview.as_ref(),
+                        ),
+                        current,
+                    )
+                })();
+                match result {
+                    Ok(snapshot) => {
+                        ctx.worker.media.compiled =
+                            Some((ctx.worker.doc.revision, Arc::clone(&snapshot.prepared)));
+                        ctx.worker.media.resident_snapshot = Some(snapshot);
+                        ctx.outcome.status = Some("gain recording target prepared".into());
+                    }
+                    Err(reason) => ctx.outcome.error = Some(reason.to_string()),
+                }
+            } else {
+                match ctx.worker.doc.session.prepare_gain_recording(
+                    track,
+                    ctx.worker
+                        .media
+                        .compiled
+                        .as_ref()
+                        .map(|(_, artifact)| artifact.as_ref()),
+                ) {
+                    Ok(prepared) => {
+                        ctx.outcome.playback.restore_prepared = Some(prepared);
+                        ctx.outcome.status = Some("gain recording target prepared".into());
+                    }
+                    Err(reason) => {
+                        ctx.outcome.error = Some(hex_storage::text::lowercase_outside_verbatim(
+                            &reason.to_string(),
+                        ))
+                    }
+                }
+            }
+        }
+
+        Request::GainLane {
+            project_generation: expected_generation,
+            revision: expected_revision,
+            track,
+            edit,
+        } => {
+            if expected_generation != ctx.worker.doc.project_generation
+                || expected_revision != ctx.worker.doc.revision
+            {
+                ctx.outcome.error = Some("gain draft refused · project changed".into());
+            } else if ctx.worker.doc.session.project().track(track).is_none() {
+                ctx.outcome.error = Some("gain draft refused · track no longer exists".into());
+            } else if ctx.worker.devices.device_gesture.snapshot().is_some() {
+                ctx.outcome.error =
+                    Some("gain draft refused · device edit is still applying".into());
+            } else {
+                let before = ctx.worker.doc.session.project().clone();
+                match resident_audio::execute_command(
+                    &mut ctx.worker.doc.session,
+                    edit.command(track),
+                    ctx.worker
+                        .media
+                        .compiled
+                        .as_ref()
+                        .map(|(_, artifact)| artifact.as_ref()),
+                    hex_engine::AudioSourceContext {
+                        project_generation: ctx.worker.doc.project_generation,
+                        editor_revision: ctx.worker.doc.revision.saturating_add(1),
+                    },
+                    &mut ctx.worker.io.events,
+                    &mut ctx.worker.media.resident_snapshot,
+                    ctx.worker.io.export_lane.admission_with_resident_owners(
+                        ctx.worker.media.compiled.as_ref().map(|(_, prepared)| {
+                            hex_engine::native_device_resources::ControlSamplerSelection {
+                                sources: ctx.worker.media.current_sources.as_ref(),
+                                prepared: Some(prepared),
+                            }
+                        }),
+                        ctx.worker.media.resident_seek.as_ref(),
+                        ctx.worker.media.resident_preview.as_ref(),
+                    ),
+                ) {
+                    Ok((result, prepared)) if ctx.worker.doc.session.project() != &before => {
+                        ctx.worker.doc.unsaved = true;
+                        ctx.outcome.canonical.replacement_revision = Some(prepared);
+                        ctx.outcome.canonical.created = Some(result);
+                        ctx.outcome.status = Some("gain edit committed".into());
+                    }
+                    Ok(_) => ctx.outcome.status = Some("no change".into()),
+                    Err(reason) => {
+                        ctx.outcome.error = Some(hex_storage::text::lowercase_outside_verbatim(
+                            &reason.to_string(),
+                        ))
+                    }
+                }
+            }
+        }
+
+        Request::BounceArrangement {
+            project_generation: captured_generation,
+            revision: captured_revision,
+            target,
+            in_place,
+            adoption,
+            control,
+        } => {
+            let grouping = target.is_audio_group();
+            let result = if captured_generation != ctx.worker.doc.project_generation
+                || captured_revision != ctx.worker.doc.revision
+            {
+                Err("bounce cancelled · project changed".into())
+            } else if grouping
+                && (ctx.worker.devices.pending_sampler_parameter.is_some()
+                    || ctx.worker.devices.device_gesture.snapshot().is_some()
+                    || ctx.worker.devices.tuning_gesture.snapshot().is_some())
+            {
+                Err("finish or cancel the active gesture before grouping clips".into())
+            } else if control.is_cancelled() {
+                Err("bounce cancelled".into())
+            } else {
+                project_save::bounce_directory(
+                    ctx.worker.doc.document.as_ref(),
+                    ctx.worker.doc.recovery.as_deref(),
+                )
+                .and_then(|root| {
+                    if let Some(sink) = ctx.worker.io.events.resident_audio() {
+                        let context = hex_engine::AudioSourceContext {
+                            project_generation: ctx.worker.doc.project_generation,
+                            editor_revision: ctx.worker.doc.revision.saturating_add(1),
+                        };
+                        let admission = ctx.worker.io.export_lane.admission_with_resident_owners(
+                            ctx.worker.media.compiled.as_ref().map(|(_, prepared)| {
+                                hex_engine::native_device_resources::ControlSamplerSelection {
+                                    sources: ctx.worker.media.current_sources.as_ref(),
+                                    prepared: Some(prepared),
+                                }
+                            }),
+                            ctx.worker.media.resident_seek.as_ref(),
+                            ctx.worker.media.resident_preview.as_ref(),
+                        );
+                        let cancellation = RequestCancellation::new(
+                            Arc::clone(&ctx.worker.doc.session.shutdown),
+                            Arc::clone(&ctx.worker.doc.document_intent),
+                            ctx.meta.request_document_intent,
+                        )
+                        .with_bounce(&control);
+                        resident_audio::bounce_arrangement(
+                            &mut ctx.worker.doc.session,
+                            resident_audio::ResidentBounceContext {
+                                target,
+                                in_place,
+                                adoption,
+                                directory: &root,
+                                control: &control,
+                                cancellation: &cancellation,
+                                context,
+                                admission,
+                            },
+                            sink,
+                            &mut ctx.worker.media.resident_snapshot,
+                        )
+                    } else {
+                        ctx.worker.doc.session.bounce_arrangement_with_options(
+                            crate::arrangement_bounce::BounceArrangementOptions {
+                                target,
+                                in_place,
+                                adoption,
+                                directory: &root,
+                                control: &control,
+                                previous: ctx
+                                    .worker
+                                    .media
+                                    .compiled
+                                    .as_ref()
+                                    .map(|(_, p)| p.as_ref()),
+                                streamed: ctx.worker.io.events.streamed_bouncer(),
+                            },
+                        )
+                    }
+                })
+            };
+            match result {
+                Ok((result, prepared)) => {
+                    ctx.worker.doc.unsaved = true;
+                    ctx.outcome.canonical.replacement_revision = Some(prepared);
+                    ctx.outcome.canonical.created = Some(result);
+                    ctx.outcome.status = Some(
+                        if grouping {
+                            "audio grouped into one clip"
+                        } else {
+                            "arrangement bounced to audio"
+                        }
+                        .into(),
+                    );
+                }
+                Err(reason) => ctx.outcome.error = Some(reason),
+            }
+        }
+
+        Request::ConvertClip {
+            project_generation: expected_generation,
+            revision: expected_revision,
+            clip,
+            to_audio,
+        } => {
+            let result = if expected_generation != ctx.worker.doc.project_generation
+                || super::super::reconcile_barrier_revision(
+                    expected_revision,
+                    ctx.meta.revision_before_request,
+                    ctx.worker.doc.revision,
+                ) != ctx.worker.doc.revision
+            {
+                Err("clip conversion canceled · project changed".to_owned())
+            } else if to_audio {
+                project_save::bounce_directory(ctx.worker.doc.document.as_ref(), ctx.worker.doc.recovery.as_deref()).and_then(|root| {
+                    if let Some(sink) = ctx.worker.io.events.resident_audio() {
+                        return resident_audio::bounce_clip(
+                            &mut ctx.worker.doc.session,
+                            clip,
+                            &root,
+                            hex_engine::AudioSourceContext {
+                                project_generation: ctx.worker.doc.project_generation,
+                                editor_revision: ctx.worker.doc.revision.saturating_add(1),
+                            },
+                            sink,
+                            ctx.worker.io.export_lane.admission_with_resident_owners(
+                                ctx.worker.media.compiled.as_ref().map(|(_, p)| hex_engine::native_device_resources::ControlSamplerSelection {
+                                    sources: ctx.worker.media.current_sources.as_ref(), prepared: Some(p),
+                                }),
+                                ctx.worker.media.resident_seek.as_ref(), ctx.worker.media.resident_preview.as_ref(),
+                            ),
+                            &mut ctx.worker.media.resident_snapshot,
+                        );
+                    }
+                    ctx.worker.doc.session.bounce_midi_clip_with_admission(
+                        clip,
+                        &root,
+                        ctx.worker.media.compiled.as_ref().map(|(_, artifact)| artifact.as_ref()),
+                        |session, prepared| ctx.worker.io.export_lane.admission_with_resident_owners(ctx.worker.media.compiled.as_ref().map(|(_, p)| hex_engine::native_device_resources::ControlSamplerSelection { sources: ctx.worker.media.current_sources.as_ref(), prepared: Some(p) }), ctx.worker.media.resident_seek.as_ref(), ctx.worker.media.resident_preview.as_ref()).check_legacy_stage(session, std::slice::from_ref(prepared)),
+                    )
+                })
+            } else {
+                Err(hex_project::AUDIO_TO_MIDI_UNSUPPORTED.to_owned())
+            };
+            match result {
+                Ok((result, prepared)) => {
+                    ctx.worker.doc.unsaved = true;
+                    ctx.outcome.canonical.replacement_revision = Some(prepared);
+                    ctx.outcome.canonical.created = Some(result);
+                    ctx.outcome.status = Some("clip bounced to audio".into());
+                }
+                Err(reason) => ctx.outcome.error = Some(reason),
+            }
+        }
+
+        Request::RemoveClipSilence {
+            project_generation: expected_generation,
+            revision: expected_revision,
+            clips,
+        } => {
+            if expected_generation != ctx.worker.doc.project_generation
+                || super::super::reconcile_barrier_revision(
+                    expected_revision,
+                    ctx.meta.revision_before_request,
+                    ctx.worker.doc.revision,
+                ) != ctx.worker.doc.revision
+            {
+                ctx.outcome.error = Some("remove silence cancelled · project changed".into());
+            } else {
+                let cancellation = RequestCancellation::new(
+                    Arc::clone(&ctx.worker.doc.session.shutdown),
+                    Arc::clone(&ctx.worker.doc.document_intent),
+                    ctx.meta.request_document_intent,
+                );
+                let planned = ctx.worker.doc.session.plan_remove_clip_silence(
+                    &clips,
+                    crate::remove_silence::SilenceScanConfig::default(),
+                    || cancellation.is_cancelled(),
+                );
+                match planned {
+                    Ok(plans) => {
+                        let summary = crate::remove_silence::summarize_plans(
+                            ctx.worker.doc.session.project(),
+                            &plans,
+                        );
+                        if !summary.changed() {
+                            ctx.outcome.status = Some(summary.status_message());
+                        } else {
+                            match resident_audio::execute_command(
+                                &mut ctx.worker.doc.session,
+                                Command::from(hex_project::ClipCommand::RemoveClipSilence {
+                                    clips: plans,
+                                }),
+                                ctx.worker
+                                    .media
+                                    .compiled
+                                    .as_ref()
+                                    .map(|(_, artifact)| artifact.as_ref()),
+                                hex_engine::AudioSourceContext {
+                                    project_generation: ctx.worker.doc.project_generation,
+                                    editor_revision: ctx.worker.doc.revision.saturating_add(1),
+                                },
+                                &mut ctx.worker.io.events,
+                                &mut ctx.worker.media.resident_snapshot,
+                                ctx.worker.io.export_lane.admission_with_resident_owners(
+                                    ctx.worker.media.compiled.as_ref().map(|(_, prepared)| {
+                                        hex_engine::native_device_resources::ControlSamplerSelection {
+                                            sources: ctx.worker.media.current_sources.as_ref(),
+                                            prepared: Some(prepared),
+                                        }
+                                    }),
+                                    ctx.worker.media.resident_seek.as_ref(),
+                                    ctx.worker.media.resident_preview.as_ref(),
+                                ),
+                            ) {
+                                Ok((_, prepared)) => {
+                                    ctx.worker.doc.unsaved = true;
+                                    ctx.outcome.canonical.replacement_revision = Some(prepared);
+                                    ctx.outcome.status = Some(summary.status_message());
+                                }
+                                Err(reason) => ctx.outcome.error = Some(reason.to_string()),
+                            }
+                        }
+                    }
+                    Err(reason) => ctx.outcome.error = Some(reason.to_string()),
+                }
+            }
+        }
+
+        Request::EditArrangementSection {
+            project_generation: captured_generation,
+            revision: captured_revision,
+            command,
+        } => {
+            if captured_generation != ctx.worker.doc.project_generation
+                || captured_revision != ctx.worker.doc.revision
+            {
+                ctx.outcome.error = Some("arrangement section target changed".into());
+            } else if !arrangement_sections::is_command(&command) {
+                ctx.outcome.error =
+                    Some("section request requires a structural marker command".into());
+            } else {
+                let context = hex_engine::AudioSourceContext {
+                    project_generation: ctx.worker.doc.project_generation,
+                    editor_revision: ctx.worker.doc.revision.saturating_add(1),
+                };
+                let admission = ctx.worker.io.export_lane.admission_with_resident_owners(
+                    ctx.worker.media.compiled.as_ref().map(|(_, prepared)| {
+                        hex_engine::native_device_resources::ControlSamplerSelection {
+                            sources: ctx.worker.media.current_sources.as_ref(),
+                            prepared: Some(prepared),
+                        }
+                    }),
+                    ctx.worker.media.resident_seek.as_ref(),
+                    ctx.worker.media.resident_preview.as_ref(),
+                );
+                match arrangement_sections::command(
+                    &mut ctx.worker.doc.session,
+                    command,
+                    ctx.worker
+                        .media
+                        .compiled
+                        .as_ref()
+                        .map(|(_, artifact)| artifact.as_ref()),
+                    context,
+                    &mut ctx.worker.io.events,
+                    &mut ctx.worker.media.resident_snapshot,
+                    admission,
+                ) {
+                    Ok((result, prepared)) => {
+                        if !Arc::ptr_eq(
+                            &ctx.worker.doc.session.project_arc(),
+                            &ctx.worker.doc.state.project,
+                        ) {
+                            ctx.worker.doc.unsaved = true;
+                            ctx.outcome.canonical.replacement_revision = Some(prepared);
+                        }
+                        ctx.outcome.canonical.created = Some(result);
+                        ctx.outcome.status = Some("arrangement section edited".into());
+                    }
+                    Err(reason) => ctx.outcome.error = Some(reason.to_string()),
+                }
+            }
+        }
+
+        _ => {
+            ctx.outcome.error = Some("unexpected worker dispatch route".into());
+        }
+    }
+    ControlFlow::Continue(())
+}
