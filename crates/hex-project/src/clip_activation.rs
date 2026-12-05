@@ -45,9 +45,9 @@ impl Project {
         range: &TimeRange,
         mut visit: impl FnMut(usize, bool),
     ) -> Result<(BeatTime, BeatTime), Invalid> {
-        let first = range.validate(self)?;
+        let indices = range.validate_canonical_subset(self)?;
         let (left, right) = activation_beats(self.tempo_map(), range)?;
-        for index in first..first + range.tracks().len() {
+        for index in indices {
             let track = &self.tracks()[index];
             for clip in track.clips() {
                 let end = clip

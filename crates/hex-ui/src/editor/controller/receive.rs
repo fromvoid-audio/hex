@@ -509,6 +509,30 @@ impl EditorView {
         {
             self.pending_edits.committed_time_range_copy_view = None;
         }
+        let bounced_created_tracks: Vec<hex_project::TrackId> =
+            if bounce_completed && event.error.is_none() && !event.project_replaced {
+                self.state
+                    .as_ref()
+                    .map(|previous| {
+                        let existing: std::collections::BTreeSet<_> = previous
+                            .project
+                            .tracks()
+                            .iter()
+                            .map(hex_project::Track::id)
+                            .collect();
+                        event
+                            .state
+                            .project
+                            .tracks()
+                            .iter()
+                            .map(hex_project::Track::id)
+                            .filter(|id| !existing.contains(id))
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            } else {
+                Vec::new()
+            };
         self.state = Some(event.state);
         if !event.project_replaced {
             if let Ok(mut cache) = self
@@ -875,6 +899,13 @@ impl EditorView {
                     intent.expected_count(&state.project, first, last)
                 });
                 self.select_copied_group(first, last, count);
+            }
+            if !bounced_created_tracks.is_empty() {
+                self.reconcile_arrangement_focus();
+                self.timeline_nav
+                    .arrangement_focus
+                    .reveal_created_tracks(&bounced_created_tracks);
+                self.reconcile_arrangement_focus();
             }
         } else if let Some(hex_project::Created::Track(track)) = event.created
             && clip_drop.as_ref().is_none_or(|(cursor, moved)| {

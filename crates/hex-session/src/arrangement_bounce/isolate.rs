@@ -20,7 +20,7 @@ pub(crate) fn isolated(
     let single_track = match target {
         BounceTarget::Track(_) | BounceTarget::Tracks(_) => !group_bus,
         BounceTarget::Clips(_) | BounceTarget::Range(_) => !in_place && !group_bus,
-        BounceTarget::AudioGroup { .. } | BounceTarget::MergedRange(_) => false,
+        BounceTarget::AudioGroup { .. } | BounceTarget::MergedRange { .. } => false,
     };
     let mut snapshot = if single_track {
         project
@@ -49,9 +49,13 @@ pub(crate) fn isolated(
     let selected_is_receiver =
         selected_source.is_some_and(|source| source.receiver == Some(selected_track_id));
 
-    if let BounceTarget::MergedRange(range) = target {
+    if let BounceTarget::MergedRange {
+        range,
+        expand_groups,
+    } = target
+    {
         let range = project
-            .merged_bounce_range(range)
+            .merged_bounce_tracks(range, *expand_groups)
             .map_err(|e| e.to_string())?;
         let selected: std::collections::BTreeSet<_> =
             range.tracks().iter().map(|id| id.value()).collect();
@@ -336,9 +340,26 @@ pub(crate) fn isolated(
     }
     // Ancillary inventories have independent owners. Project them onto
     // the surviving rows before restoring the temporary render project.
+    let parents: std::collections::BTreeMap<_, _> = project
+        .tracks()
+        .iter()
+        .map(|track| {
+            (
+                track.id().value(),
+                track.parent_group().map(hex_project::TrackId::value),
+            )
+        })
+        .collect();
     let kept: std::collections::BTreeSet<_> = snapshot.tracks.iter().map(|t| t.id).collect();
     for track in &mut snapshot.tracks {
-        track.parent_group = track.parent_group.filter(|parent| kept.contains(parent));
+        let mut parent = track.parent_group;
+        while let Some(id) = parent {
+            if kept.contains(&id) {
+                break;
+            }
+            parent = parents.get(&id).copied().flatten();
+        }
+        track.parent_group = parent;
     }
     snapshot.track_io.retain_mut(|entry| {
         if !kept.contains(&entry.track) {
@@ -361,7 +382,7 @@ pub(crate) fn isolated(
     snapshot.return_feeds.clear();
     // A group print includes the children's mixers but leaves its own
     // post-device fader, pan and mute live. Merged ranges print all mixers.
-    if group_bus || matches!(target, BounceTarget::MergedRange(_)) {
+    if group_bus || matches!(target, BounceTarget::MergedRange { .. }) {
         snapshot.mixer_automation.retain_mut(|entry| {
             entry.sends.clear();
             kept.contains(&entry.track)
@@ -375,7 +396,7 @@ pub(crate) fn isolated(
     // cells on the same track still render their own projected material.
     let print_freeze = matches!(
         target,
-        BounceTarget::Range(_) | BounceTarget::MergedRange(_)
+        BounceTarget::Range(_) | BounceTarget::MergedRange { .. }
     ) || target.is_whole_track()
         && item.source == hex_project::BounceSource::Arrangement;
     snapshot.frozen_tracks.retain(|entry| {

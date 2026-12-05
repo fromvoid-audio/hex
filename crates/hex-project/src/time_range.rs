@@ -76,6 +76,34 @@ impl TimeRange {
         }
         Ok(first)
     }
+
+    /// Validate that every track exists in `project` and appears in strictly
+    /// ascending canonical order, allowing non-contiguous subsets (such as
+    /// visible tracks under a section/tag filter or folded groups).
+    pub(crate) fn validate_canonical_subset(
+        &self,
+        project: &Project,
+    ) -> Result<Vec<usize>, Invalid> {
+        let mut indices = Vec::new();
+        reserve(&mut indices, self.tracks.len())?;
+        let mut cursor = 0usize;
+        for &id in &self.tracks {
+            let Some(offset) = project.tracks()[cursor..]
+                .iter()
+                .position(|track| track.id() == id)
+            else {
+                return Err(if project.track(id).is_some() {
+                    Invalid("time selection track order changed")
+                } else {
+                    Invalid("time selection track no longer exists")
+                });
+            };
+            let index = cursor + offset;
+            indices.push(index);
+            cursor = index + 1;
+        }
+        Ok(indices)
+    }
 }
 
 /// Opaque, bounded selected playback metadata. Scope this to one open project.

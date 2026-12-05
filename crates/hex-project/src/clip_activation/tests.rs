@@ -280,3 +280,77 @@ fn partial_activation_preserves_the_reversed_loop_phase() {
         original
     );
 }
+
+#[test]
+fn non_contiguous_range_activation_leaves_intermediate_tracks_untouched_and_rejects_wrong_order() {
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+    let mut tracks = Vec::new();
+    for name in ["first", "hidden", "third"] {
+        let Created::Track(track) = editor
+            .execute(Command::from(crate::TrackCommand::AddTrack {
+                name: name.into(),
+            }))
+            .unwrap()
+        else {
+            panic!("track")
+        };
+        editor
+            .execute(Command::from(crate::ClipCommand::ImportPreparedAudioClip {
+                track,
+                start: 0,
+                path: format!("{name}.wav").into(),
+                source_sample_rate: 48_000,
+                source_frames: 48_000,
+                playback_frames: 48_000,
+                conversion_version: crate::IDENTITY_CONVERSION,
+            }))
+            .unwrap();
+        tracks.push(track);
+    }
+    let subset = TimeRange::new(vec![tracks[0], tracks[2]], 12_000, 36_000).unwrap();
+    assert_eq!(
+        editor.project().time_range_has_active_clips(&subset),
+        Ok(Some(true))
+    );
+    editor
+        .execute(Command::from(crate::ClipCommand::SetTimeRangeActive {
+            range: subset.clone(),
+            active: false,
+        }))
+        .unwrap();
+    assert_eq!(
+        editor.project().time_range_has_active_clips(&subset),
+        Ok(Some(false))
+    );
+    for id in [tracks[0], tracks[2]] {
+        let clips = editor.project().track(id).unwrap().clips();
+        assert_eq!(
+            clips
+                .iter()
+                .map(|c| (c.start(), c.duration(), c.active()))
+                .collect::<Vec<_>>(),
+            [
+                (0, 12_000, true),
+                (12_000, 24_000, false),
+                (36_000, 12_000, true)
+            ]
+        );
+    }
+    let hidden = editor.project().track(tracks[1]).unwrap().clips();
+    assert_eq!(hidden.len(), 1);
+    assert_eq!(
+        (hidden[0].start(), hidden[0].duration(), hidden[0].active()),
+        (0, 48_000, true)
+    );
+
+    let before = editor.project().snapshot();
+    let reversed = TimeRange::new(vec![tracks[2], tracks[0]], 12_000, 36_000).unwrap();
+    assert_eq!(
+        editor.execute(Command::from(crate::ClipCommand::SetTimeRangeActive {
+            range: reversed,
+            active: true,
+        })),
+        Err(Invalid("time selection track order changed"))
+    );
+    assert_eq!(editor.project().snapshot(), before);
+}

@@ -597,6 +597,155 @@ fn tag_and_section_filters_intersect_only_in_arrangement_and_never_change_projec
 }
 
 #[test]
+fn bounce_time_range_filtering_excludes_hidden_tracks_across_section_tag_and_group_states() {
+    use hex_project::{BounceTarget, TimeRange, TrackSelectionIds};
+
+    // Fixture tracks in section 0 ([24_000, 48_000)): tracks[1] and tracks[3] match;
+    // tracks[0], tracks[2], tracks[4] are hidden when section 0 is focused.
+    let mut f = model();
+    let Created::Track(bus) = f
+        .model
+        .execute(Command::from(hex_project::TrackCommand::GroupTracks {
+            tracks: TrackSelectionIds::new(&[f.tracks[1], f.tracks[2]]).unwrap(),
+            name: "bus".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("group")
+    };
+    let project = f.model.project();
+    let all_tracks: Vec<_> = project
+        .tracks()
+        .iter()
+        .map(hex_project::Track::id)
+        .collect();
+    let full_range = TimeRange::new(all_tracks.clone(), 12_000, 72_000).unwrap();
+
+    // 1. Unfiltered: merged bounce keeps all tracks with expand_groups = true.
+    let mut projection = State::default();
+    projection.rebuild(1, 1, project, &[], &[]);
+    match projection
+        .filter_bounce_time_range(project, full_range.clone(), true)
+        .unwrap()
+    {
+        BounceTarget::MergedRange {
+            range,
+            expand_groups,
+        } => {
+            assert_eq!(range.tracks(), all_tracks);
+            assert!(expand_groups);
+        }
+        other => panic!("expected MergedRange, got {other:?}"),
+    }
+
+    // 2. Section filter ON: visible rows are [bus, tracks[1], tracks[3]];
+    // hidden tracks[0], hidden group sibling tracks[2], and hidden tracks[4] are excluded.
+    projection.enabled = true;
+    projection.rebuild(1, 1, project, &[f.sections[0]], &[]);
+    match projection
+        .filter_bounce_time_range(project, full_range.clone(), true)
+        .unwrap()
+    {
+        BounceTarget::MergedRange {
+            range,
+            expand_groups,
+        } => {
+            assert_eq!(range.tracks(), &[bus, f.tracks[1], f.tracks[3]]);
+            assert!(!expand_groups);
+        }
+        other => panic!("expected MergedRange, got {other:?}"),
+    }
+    match projection
+        .filter_bounce_time_range(project, full_range.clone(), false)
+        .unwrap()
+    {
+        BounceTarget::Range(range) => {
+            assert_eq!(range.tracks(), &[bus, f.tracks[1], f.tracks[3]]);
+        }
+        other => panic!("expected Range, got {other:?}"),
+    }
+
+    // 3. Section filter ON + folded group: visible rows are [bus, tracks[3]].
+    // Merged bounce expands folded `bus` to ONLY filter-matching child `tracks[1]`,
+    // never hidden sibling `tracks[2]`.
+    projection.toggle_fold(bus);
+    projection.rebuild(1, 1, project, &[f.sections[0]], &[]);
+    match projection
+        .filter_bounce_time_range(project, full_range.clone(), true)
+        .unwrap()
+    {
+        BounceTarget::MergedRange {
+            range,
+            expand_groups,
+        } => {
+            assert_eq!(range.tracks(), &[bus, f.tracks[1], f.tracks[3]]);
+            assert!(!expand_groups);
+        }
+        other => panic!("expected MergedRange, got {other:?}"),
+    }
+
+    // 4. Folded group WITHOUT section/tag filter: expands folded `bus` to all children.
+    projection.enabled = false;
+    projection.rebuild(1, 1, project, &[f.sections[0]], &[]);
+    match projection
+        .filter_bounce_time_range(project, full_range.clone(), true)
+        .unwrap()
+    {
+        BounceTarget::MergedRange {
+            range,
+            expand_groups,
+        } => {
+            assert_eq!(range.tracks(), all_tracks);
+            assert!(!expand_groups);
+        }
+        other => panic!("expected MergedRange, got {other:?}"),
+    }
+
+    // 5. All tracks hidden in focused empty section (section 1: [4, 5) beats): refuses cleanly.
+    projection.toggle_fold(bus);
+    projection.enabled = true;
+    projection.rebuild(1, 1, project, &[f.sections[1]], &[]);
+    assert_eq!(
+        projection
+            .filter_bounce_time_range(project, full_range.clone(), true)
+            .err(),
+        Some("no visible tracks in bounce time selection")
+    );
+
+    // 6. Tag filter excludes untagged tracks even when section focus is off.
+    let tag = hex_project::TrackTag::new("keep").unwrap();
+    f.model
+        .execute(Command::from(hex_project::TrackCommand::SetTrackTags {
+            track: f.tracks[0],
+            tags: vec![tag.clone()],
+        }))
+        .unwrap();
+    f.model
+        .execute(Command::from(hex_project::TrackCommand::SetTrackTags {
+            track: f.tracks[3],
+            tags: vec![tag.clone()],
+        }))
+        .unwrap();
+    let project = f.model.project();
+    projection.enabled = false;
+    projection.set_tag_filter(Some(tag));
+    projection.rebuild(1, 2, project, &[], &[]);
+    match projection
+        .filter_bounce_time_range(project, full_range, true)
+        .unwrap()
+    {
+        BounceTarget::MergedRange {
+            range,
+            expand_groups,
+        } => {
+            assert_eq!(range.tracks(), &[f.tracks[0], f.tracks[3]]);
+            assert!(!expand_groups);
+        }
+        other => panic!("expected MergedRange, got {other:?}"),
+    }
+}
+
+#[test]
 fn gap_queries_preserve_group_closure_and_ignore_ordinary_fold_or_tag_filtering() {
     let mut f = model();
     let mut child = f.tracks[3];

@@ -57,7 +57,14 @@ pub enum BounceTarget {
     Tracks(Vec<TrackId>),
     Range(TimeRange),
     /// One mixed output for the exact selected Arrangement interval.
-    MergedRange(TimeRange),
+    /// When `expand_groups` is true, selected group rows expand to their full
+    /// canonical subtrees; when false, only the listed tracks are mixed and
+    /// muted so filtered views can retain a group bus without pulling in hidden
+    /// children.
+    MergedRange {
+        range: TimeRange,
+        expand_groups: bool,
+    },
     /// Finite pre-device audio grouping, not a track/device bake. The range
     /// variant retains exterior fragments; the clip variant requires two clips.
     AudioGroup {

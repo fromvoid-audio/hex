@@ -95,6 +95,8 @@ pub(crate) struct Projection {
     pub(crate) indices: Vec<usize>,
     pub(crate) console_indices: Vec<usize>,
     pub(crate) tracks: BTreeSet<TrackId>,
+    /// Tracks passing section/tag filters before group folding hides descendants.
+    unfolded_tracks: BTreeSet<TrackId>,
     pub(crate) clips: BTreeSet<ClipId>,
 }
 fn section_tints(project: &Project, selected: &[SectionId]) -> Rc<[FocusedSectionTint]> {
@@ -185,6 +187,86 @@ impl Projection {
     }
     pub(crate) fn filtering(&self) -> bool {
         self.tag.is_some() || !self.ranges.is_empty() || !self.folded.is_empty()
+    }
+    pub(crate) fn passes_content_filter(&self, id: TrackId) -> bool {
+        (self.tag.is_none() && self.ranges.is_empty()) || self.unfolded_tracks.contains(&id)
+    }
+    /// Project an Arrangement time-selection range onto the currently visible
+    /// tracks for range or merged-range bounce. When a section/tag filter or
+    /// group fold is active, hidden tracks are excluded; selected visible group
+    /// rows expand only to descendants passing the active section/tag filter.
+    pub(crate) fn filter_bounce_time_range(
+        &self,
+        project: &Project,
+        range: hex_project::TimeRange,
+        merged: bool,
+    ) -> Result<hex_project::BounceTarget, &'static str> {
+        if !self.filtering() {
+            return Ok(if merged {
+                hex_project::BounceTarget::MergedRange {
+                    range,
+                    expand_groups: true,
+                }
+            } else {
+                hex_project::BounceTarget::Range(range)
+            });
+        }
+        let visible: Vec<TrackId> = range
+            .tracks()
+            .iter()
+            .copied()
+            .filter(|id| self.tracks.contains(id))
+            .collect();
+        if visible.is_empty() {
+            return Err("no visible tracks in bounce time selection");
+        }
+        if !merged {
+            return hex_project::TimeRange::new(visible, range.start(), range.end())
+                .map(hex_project::BounceTarget::Range)
+                .map_err(|_| "bounce time selection no longer belongs to current tracks");
+        }
+        let hierarchy = project
+            .track_hierarchy()
+            .map_err(|_| "bounce time selection no longer belongs to current tracks")?;
+        let mut included = vec![false; project.tracks().len()];
+        for &id in &visible {
+            let Some(index) = project.tracks().iter().position(|track| track.id() == id) else {
+                continue;
+            };
+            if let Some(flag) = included.get_mut(index) {
+                *flag = true;
+            }
+            if project.tracks().get(index).is_some_and(Track::is_group)
+                && let Some(row) = hierarchy.rows().get(index)
+            {
+                for member in row.subtree_range() {
+                    if let Some(track) = project.tracks().get(member)
+                        && self.passes_content_filter(track.id())
+                        && let Some(flag) = included.get_mut(member)
+                    {
+                        *flag = true;
+                    }
+                }
+            }
+        }
+        let resolved: Vec<TrackId> = project
+            .tracks()
+            .iter()
+            .enumerate()
+            .filter_map(|(index, track)| {
+                included
+                    .get(index)
+                    .copied()
+                    .unwrap_or(false)
+                    .then_some(track.id())
+            })
+            .collect();
+        hex_project::TimeRange::new(resolved, range.start(), range.end())
+            .map(|range| hex_project::BounceTarget::MergedRange {
+                range,
+                expand_groups: false,
+            })
+            .map_err(|_| "bounce time selection no longer belongs to current tracks")
     }
     pub(crate) fn toggle_fold(&mut self, id: TrackId) {
         if !self.folded.remove(&id) {
@@ -311,6 +393,7 @@ impl Projection {
         self.indices.clear();
         self.console_indices.clear();
         self.tracks.clear();
+        self.unfolded_tracks.clear();
         self.clips.clear();
         self.sweepable_count = 0;
 
@@ -382,17 +465,21 @@ impl Projection {
             if track.is_group() && ancestors.len() < hex_project::MAX_GROUP_DEPTH {
                 ancestors.push((track.id(), hidden || self.folded.contains(&track.id())));
             }
+            let passes_tag = tagged
+                .as_ref()
+                .is_none_or(|visible| visible.contains(&track.id()));
+            let passes_section = self.ranges.is_empty() || visible.contains(&track.id());
+            if (!self.ranges.is_empty() || self.tag.is_some()) && passes_tag && passes_section {
+                self.unfolded_tracks.insert(track.id());
+            }
             if hidden {
                 continue;
             }
-            if tagged
-                .as_ref()
-                .is_some_and(|visible| !visible.contains(&track.id()))
-            {
+            if !passes_tag {
                 continue;
             }
             self.console_indices.push(index);
-            if !self.ranges.is_empty() && !visible.contains(&track.id()) {
+            if !passes_section {
                 continue;
             }
             if !self.ranges.is_empty() && !strict_visible.contains(&track.id()) {

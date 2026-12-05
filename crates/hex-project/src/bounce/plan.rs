@@ -327,7 +327,7 @@ impl Project {
                         target,
                         BounceTarget::Clips(_)
                             | BounceTarget::Range(_)
-                            | BounceTarget::MergedRange(_)
+                            | BounceTarget::MergedRange { .. }
                     ) =>
             {
                 if let BounceTarget::Range(range) = target
@@ -385,7 +385,10 @@ impl Project {
                     })
             }
             BounceTarget::Range(range) => overlaps_freeze(range),
-            BounceTarget::MergedRange(range) => overlaps_freeze(&self.merged_bounce_range(range)?),
+            BounceTarget::MergedRange {
+                range,
+                expand_groups,
+            } => overlaps_freeze(&self.merged_bounce_tracks(range, *expand_groups)?),
             _ => false,
         };
         if mutes_frozen {
@@ -442,8 +445,14 @@ impl Project {
                 "bounce does not support external audio or midi routing",
             ));
         }
-        if let BounceTarget::MergedRange(range) = target {
-            return self.plan_merged_bounce(range).map(|item| vec![item]);
+        if let BounceTarget::MergedRange {
+            range,
+            expand_groups,
+        } = target
+        {
+            return self
+                .plan_merged_bounce(range, *expand_groups)
+                .map(|item| vec![item]);
         }
         if let BounceTarget::Track(id) = target {
             if !in_place {
@@ -469,13 +478,13 @@ impl Project {
                 set
             }
             BounceTarget::Range(range) => {
-                range.validate(self)?;
+                range.validate_canonical_subset(self)?;
                 BTreeSet::new()
             }
             BounceTarget::Track(_)
             | BounceTarget::Tracks(_)
             | BounceTarget::AudioGroup { .. }
-            | BounceTarget::MergedRange(_) => {
+            | BounceTarget::MergedRange { .. } => {
                 return Err(Invalid("special bounce plan was not resolved"));
             }
         };
@@ -558,30 +567,71 @@ impl Project {
     }
 
     /// Expand selected group rows to their complete subtrees in canonical
-    /// order. A selected child already covered by a group is only included once.
+    /// order. Non-contiguous selections keep only the selected rows and the
+    /// subtrees of selected groups without pulling in intermediate tracks.
     pub fn merged_bounce_range(&self, range: &TimeRange) -> Result<TimeRange, Invalid> {
-        let first = range.validate(self)?;
+        let indices = range.validate_canonical_subset(self)?;
         let hierarchy = self.track_hierarchy()?;
-        let end = hierarchy.rows()[first..first + range.tracks().len()]
+        let mut included = [false; crate::MAX_TRACKS];
+        for index in indices {
+            let row = hierarchy
+                .rows()
+                .get(index)
+                .ok_or(Invalid("bounce track changed"))?;
+            if row.kind() == crate::TrackKind::Group {
+                let flags = included
+                    .get_mut(row.subtree_range())
+                    .ok_or(Invalid("bounce group exceeds track inventory"))?;
+                flags.fill(true);
+            } else {
+                let flag = included
+                    .get_mut(index)
+                    .ok_or(Invalid("bounce track exceeds track inventory"))?;
+                *flag = true;
+            }
+        }
+        let tracks = self
+            .tracks()
             .iter()
-            .map(|row| row.subtree_range().end)
-            .max()
-            .ok_or(Invalid("select arrangement tracks to bounce"))?;
-        let tracks = self.tracks()[first..end]
-            .iter()
-            .map(crate::Track::id)
+            .enumerate()
+            .filter_map(|(index, track)| {
+                included
+                    .get(index)
+                    .copied()
+                    .unwrap_or(false)
+                    .then_some(track.id())
+            })
             .collect();
         TimeRange::new(tracks, range.start(), range.end())
     }
 
-    fn plan_merged_bounce(&self, range: &TimeRange) -> Result<BounceTrack, Invalid> {
+    /// Resolve the canonical track set for a merged bounce, optionally
+    /// expanding selected group rows to their complete subtrees.
+    pub fn merged_bounce_tracks(
+        &self,
+        range: &TimeRange,
+        expand_groups: bool,
+    ) -> Result<TimeRange, Invalid> {
+        if expand_groups {
+            self.merged_bounce_range(range)
+        } else {
+            range.validate_canonical_subset(self)?;
+            Ok(range.clone())
+        }
+    }
+
+    fn plan_merged_bounce(
+        &self,
+        range: &TimeRange,
+        expand_groups: bool,
+    ) -> Result<BounceTrack, Invalid> {
         if range.duration() > MAX_ARRANGEMENT_BOUNCE_FRAMES {
             return Err(Invalid("bounce exceeds its finite frame budget"));
         }
         if self.tracks().len() >= crate::MAX_TRACKS {
             return Err(Invalid("bounce exceeds track limit"));
         }
-        let expanded = self.merged_bounce_range(range)?;
+        let expanded = self.merged_bounce_tracks(range, expand_groups)?;
         let tracks = expanded.tracks();
         for &id in tracks {
             let track = self.track(id).ok_or(Invalid("bounce track changed"))?;

@@ -73,7 +73,10 @@ fn range_bounces_print_the_audible_frozen_source() {
     let range = TimeRange::new(vec![selected], 4_032, 4_160).unwrap();
     for target in [
         BounceTarget::Range(range.clone()),
-        BounceTarget::MergedRange(range),
+        BounceTarget::MergedRange {
+            range,
+            expand_groups: true,
+        },
     ] {
         let (Created::Clips { first, .. }, _) = session
             .bounce_arrangement_adopting(
@@ -139,7 +142,10 @@ fn bounce_and_mute_cannot_leave_the_frozen_source_playing() {
     let directory = folder.0.join("unpublished");
     for target in [
         BounceTarget::Range(range),
-        BounceTarget::MergedRange(group_range.clone()),
+        BounceTarget::MergedRange {
+            range: group_range.clone(),
+            expand_groups: true,
+        },
         BounceTarget::Clips(vec![clip]),
     ] {
         let result = session.bounce_arrangement_adopting(
@@ -211,7 +217,10 @@ fn merged_range_prints_one_mix_and_mutes_only_the_source_interval() {
     let before = session.project().snapshot();
     session
         .bounce_arrangement_adopting(
-            BounceTarget::MergedRange(range.clone()),
+            BounceTarget::MergedRange {
+                range: range.clone(),
+                expand_groups: true,
+            },
             false,
             BounceAdoption::NewTracksMutingSources,
             &folder.0,
@@ -250,6 +259,70 @@ fn merged_range_prints_one_mix_and_mutes_only_the_source_interval() {
         assert!(clips.first().unwrap().active() && clips.last().unwrap().active());
     }
     assert!(project.track(outside).unwrap().clips()[0].active());
+    let after = project.snapshot();
+    assert!(session.undo());
+    assert_eq!(session.project().snapshot().tracks, before.tracks);
+    assert!(session.redo());
+    assert_eq!(session.project().snapshot().tracks, after.tracks);
+}
+
+#[test]
+fn filtered_merged_range_excludes_hidden_tracks_and_unlisted_group_siblings() {
+    let folder = Folder::new();
+    let mut session = Session::new(8_000, 32, 40_000).unwrap();
+    let a = audio_track(&mut session, &folder, "visible_child", [0.2, 0.4]);
+    let hidden_child = audio_track(&mut session, &folder, "hidden_child", [0.7, -0.7]);
+    let bus = group(&mut session, &[a, hidden_child], "group");
+    let hidden_mid = audio_track(&mut session, &folder, "hidden_mid", [0.9, 0.9]);
+    let c = audio_track(&mut session, &folder, "visible_root", [0.125, -0.25]);
+    session
+        .command(Command::from(hex_project::TrackCommand::Gain {
+            track: bus,
+            gain: 0.5,
+        }))
+        .unwrap();
+    let (start, end) = (4_032, 4_160);
+    let range = TimeRange::new(vec![bus, a, c], start, end).unwrap();
+    let before = session.project().snapshot();
+    session
+        .bounce_arrangement_adopting(
+            BounceTarget::MergedRange {
+                range: range.clone(),
+                expand_groups: false,
+            },
+            false,
+            BounceAdoption::NewTracksMutingSources,
+            &folder.0,
+            &hex_export::ExportControl::default(),
+            None,
+        )
+        .unwrap();
+    let project = session.project();
+    assert_eq!(project.tracks().len(), before.tracks.len() + 1);
+    let bounce = project.tracks().last().unwrap();
+    assert_eq!(bounce.parent_group(), None);
+    let [clip] = bounce.clips() else {
+        panic!("one bounced clip")
+    };
+    assert_eq!((clip.start(), clip.duration()), (start, end - start));
+    let asset = project.asset(clip.asset()).unwrap();
+    let pcm =
+        hex_media::decode_wav_file(asset.path(), hex_media::Limits::new(16_000, 1_000)).unwrap();
+    let expected = [0.5 * 0.2 + 0.125, 0.5 * 0.4 - 0.25];
+    assert_eq!(pcm.audio().frames().len(), (end - start) as usize);
+    for frame in pcm.audio().frames() {
+        assert!((frame[0] - expected[0]).abs() < 0.000_001, "{frame:?}");
+        assert!((frame[1] - expected[1]).abs() < 0.000_001, "{frame:?}");
+    }
+    assert_eq!(
+        project.time_range_has_active_clips(&range).unwrap(),
+        Some(false)
+    );
+    for id in [hidden_child, hidden_mid] {
+        let clips = project.track(id).unwrap().clips();
+        assert_eq!(clips.len(), 1);
+        assert!(clips[0].active());
+    }
     let after = project.snapshot();
     assert!(session.undo());
     assert_eq!(session.project().snapshot().tracks, before.tracks);
