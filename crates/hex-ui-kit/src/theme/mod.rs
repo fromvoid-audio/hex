@@ -40,10 +40,18 @@ pub use elements::{
 };
 pub use palette::{PaletteRole, colors_are_legible, contrast_ratio, readable_text};
 
-use gpui::{App, Global, SharedString};
+use gpui::{App, Context, Global, SharedString};
 use palette::{ThemeTokens, mix};
 use std::borrow::Cow;
-use std::cell::Cell;
+
+/// Any source capable of providing the active [`ActiveTheme`] snapshot for a GPUI app.
+///
+/// Implemented for [`ActiveTheme`], [`gpui::App`], [`gpui::Context<'_, T>`], references to any
+/// [`ThemeSource`], and (under `ui-test-support`) [`gpui::TestAppContext`] and
+/// [`gpui::VisualTestContext`].
+pub trait ThemeSource {
+    fn active_theme(&self) -> ActiveTheme;
+}
 
 /// GPUI [`Global`] holding the active derived theme tokens for an [`App`] instance.
 ///
@@ -56,6 +64,50 @@ pub struct ActiveTheme {
 }
 
 impl Global for ActiveTheme {}
+
+impl ThemeSource for ActiveTheme {
+    fn active_theme(&self) -> ActiveTheme {
+        *self
+    }
+}
+
+impl ThemeSource for App {
+    fn active_theme(&self) -> ActiveTheme {
+        ActiveTheme::get(self)
+    }
+}
+
+impl<T> ThemeSource for Context<'_, T> {
+    fn active_theme(&self) -> ActiveTheme {
+        ActiveTheme::get(self)
+    }
+}
+
+impl<T: ThemeSource + ?Sized> ThemeSource for &T {
+    fn active_theme(&self) -> ActiveTheme {
+        (**self).active_theme()
+    }
+}
+
+impl<T: ThemeSource + ?Sized> ThemeSource for &mut T {
+    fn active_theme(&self) -> ActiveTheme {
+        (**self).active_theme()
+    }
+}
+
+#[cfg(feature = "ui-test-support")]
+impl ThemeSource for gpui::TestAppContext {
+    fn active_theme(&self) -> ActiveTheme {
+        self.read(ActiveTheme::get)
+    }
+}
+
+#[cfg(feature = "ui-test-support")]
+impl ThemeSource for gpui::VisualTestContext {
+    fn active_theme(&self) -> ActiveTheme {
+        self.cx.read(ActiveTheme::get)
+    }
+}
 
 impl Default for ActiveTheme {
     fn default() -> Self {
@@ -70,7 +122,7 @@ impl ActiveTheme {
         }
     }
 
-    /// Ensure an [`ActiveTheme`] global exists on `cx` and return a copy of it.
+    /// Read the [`ActiveTheme`] global installed on `cx`, falling back to the default palette.
     pub fn get(cx: &App) -> Self {
         cx.try_global::<Self>().copied().unwrap_or_default()
     }
@@ -91,70 +143,31 @@ impl ActiveTheme {
     }
 }
 
-thread_local! {
-    /// Legacy zero-argument UI-thread mirror kept synchronized with [`ActiveTheme`]
-    /// for existing `hex-ui` helpers that do not yet take `&App`.
-    static LEGACY_THEME_MIRROR: Cell<ThemeTokens> = Cell::new(ThemeTokens::from_preferences(
-        hex_preferences::ThemePreferences::default(),
-    ));
-}
-
-fn current_tokens() -> ThemeTokens {
-    LEGACY_THEME_MIRROR.with(Cell::get)
-}
-
-/// Update the GPUI [`ActiveTheme`] global on `cx` and keep the zero-argument mirror in sync.
+/// Update the GPUI [`ActiveTheme`] global on `cx`.
 pub fn apply_preferences_in(cx: &mut App, colors: hex_preferences::ThemePreferences) {
-    let active = ActiveTheme::from_preferences(colors);
-    LEGACY_THEME_MIRROR.with(|mirror| mirror.set(active.tokens));
-    cx.set_global(active);
+    cx.set_global(ActiveTheme::from_preferences(colors));
 }
 
-/// Read the active [`hex_preferences::ThemePreferences`] from GPUI [`ActiveTheme`] global state.
-pub fn preferences_in(cx: &App) -> hex_preferences::ThemePreferences {
-    ActiveTheme::get(cx).preferences()
+/// Read the active [`hex_preferences::ThemePreferences`] from `theme`.
+pub fn preferences_in(theme: impl ThemeSource) -> hex_preferences::ThemePreferences {
+    theme.active_theme().preferences()
 }
 
-/// Read one [`PaletteRole`] color from GPUI [`ActiveTheme`] global state.
-pub fn color_in(cx: &App, role: PaletteRole) -> u32 {
-    ActiveTheme::get(cx).color(role)
+/// Read one [`PaletteRole`] color from `theme`.
+pub fn color_in(theme: impl ThemeSource, role: PaletteRole) -> u32 {
+    theme.active_theme().color(role)
 }
 
-pub fn color(role: PaletteRole) -> u32 {
-    current_tokens().color(role)
-}
-
-/// Test-only injection of the clip-outline role. The returned guard restores
-/// the derived tokens of the active preferences when dropped.
+/// Test-only injection of the clip-outline role on `cx`. Returns the previous
+/// [`ActiveTheme`] so tests can restore it via `cx.set_global(previous)` when needed.
 #[cfg(any(test, feature = "ui-test-support"))]
 #[allow(dead_code)]
-#[must_use]
-pub fn inject_test_clip_outline(outline: u32) -> TestClipOutline {
-    LEGACY_THEME_MIRROR.with(|mirror| {
-        let mut tokens = mirror.get();
-        tokens.clip_outline = outline;
-        mirror.set(tokens);
-    });
-    TestClipOutline
-}
-
-#[cfg(any(test, feature = "ui-test-support"))]
-#[allow(dead_code)]
-pub struct TestClipOutline;
-
-#[cfg(any(test, feature = "ui-test-support"))]
-impl Drop for TestClipOutline {
-    fn drop(&mut self) {
-        apply_preferences(preferences());
-    }
-}
-
-pub fn preferences() -> hex_preferences::ThemePreferences {
-    current_tokens().colors
-}
-
-pub fn apply_preferences(colors: hex_preferences::ThemePreferences) {
-    LEGACY_THEME_MIRROR.with(|mirror| mirror.set(ThemeTokens::from_preferences(colors)));
+pub fn inject_test_clip_outline_in(cx: &mut App, outline: u32) -> ActiveTheme {
+    let previous = ActiveTheme::get(cx);
+    let mut updated = previous;
+    updated.tokens.clip_outline = outline;
+    cx.set_global(updated);
+    previous
 }
 
 // Transparent macOS titlebars overlay native window controls on the first row.

@@ -1597,7 +1597,7 @@ fn completed_time_selection_survives_idle_ticks_and_remains_rendered(cx: &mut Te
                 for delay in [20, 100, 1_000] {
                     let now = Instant::now() + Duration::from_millis(delay);
                     assert!(!view.tick_time_gesture_autoscroll(now));
-                    view.tick_edit_cursor(now);
+                    view.tick_edit_cursor(now, &*cx);
                     assert_eq!(view.interaction.time_selection, Some(selection));
                     assert_eq!(view.interaction.time_selection_project_scope, project_scope);
                     assert_eq!(view.visible_viewport(384_000), viewport);
@@ -2137,13 +2137,13 @@ fn assert_space_restart_policy(cx: &mut TestAppContext, enabled: bool) {
     visual.run_until_parked();
 
     visual.update(|window, cx| {
-        editor.update(cx, |view, _| {
+        editor.update(cx, |view, cx| {
             window.focus(&view.focus);
             view.interaction.edit_cursor = Some(super::edit_cursor::EditCursor {
                 track: Some(source),
                 frame: 73_000,
                 generation: view.project_generation,
-                pulse_color: crate::theme::color(crate::theme::PaletteRole::Text),
+                pulse_color: crate::theme::color_in(&*cx, crate::theme::PaletteRole::Text),
                 pulse_started: std::time::Instant::now(),
             });
             view.interaction.time_selection = Some(super::time_selection::TimeSelection {
@@ -2226,7 +2226,7 @@ fn assert_space_restart_policy(cx: &mut TestAppContext, enabled: bool) {
     });
 
     visual.update(|window, cx| {
-        editor.update(cx, |view, _| {
+        editor.update(cx, |view, cx| {
             let token = view
                 .audio_pub
                 .play_intent
@@ -2237,7 +2237,7 @@ fn assert_space_restart_policy(cx: &mut TestAppContext, enabled: bool) {
                 track: Some(source),
                 frame: 73_000,
                 generation: view.project_generation,
-                pulse_color: crate::theme::color(crate::theme::PaletteRole::Text),
+                pulse_color: crate::theme::color_in(&*cx, crate::theme::PaletteRole::Text),
                 pulse_started: std::time::Instant::now(),
             });
             view.test_probes.last_transport_command = None;
@@ -2301,7 +2301,7 @@ fn stateful_space_queues_play_from_without_a_seek_worker(cx: &mut TestAppContext
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.run_until_parked();
     visual.update(|window, cx| {
-        editor.update(cx, |view, _| {
+        editor.update(cx, |view, cx| {
             window.focus(&view.focus);
             // Native resident metadata deliberately carries no graph handle.
             // Its stateful flag formerly forced Space through the seek worker.
@@ -2322,7 +2322,7 @@ fn stateful_space_queues_play_from_without_a_seek_worker(cx: &mut TestAppContext
                 track: Some(source),
                 frame: 48_000_000,
                 generation: view.project_generation,
-                pulse_color: crate::theme::color(crate::theme::PaletteRole::Text),
+                pulse_color: crate::theme::color_in(&*cx, crate::theme::PaletteRole::Text),
                 pulse_started: Instant::now(),
             });
         });
@@ -2372,12 +2372,12 @@ fn sampler_space_preserves_edit_cursor_time_selection_and_pause(cx: &mut TestApp
     visual.run_until_parked();
     for selection in [false, true] {
         visual.update(|window, cx| {
-            editor.update(cx, |view, _| {
+            editor.update(cx, |view, cx| {
                 view.interaction.edit_cursor = Some(super::edit_cursor::EditCursor {
                     track: Some(track),
                     frame: 73_000,
                     generation: view.project_generation,
-                    pulse_color: crate::theme::color(crate::theme::PaletteRole::Text),
+                    pulse_color: crate::theme::color_in(&*cx, crate::theme::PaletteRole::Text),
                     pulse_started: Instant::now(),
                 });
                 view.interaction.time_selection =
@@ -2506,7 +2506,8 @@ fn time_selection_binary_dot_follows_drag_corner_and_true_visible_endpoint(
                     );
                     assert_eq!(
                         visual.rendered_background("time-selection-binary-length-marker"),
-                        Some(gpui::Background::from(gpui::rgb(crate::theme::color(
+                        Some(gpui::Background::from(gpui::rgb(crate::theme::color_in(
+                            &visual,
                             crate::theme::PaletteRole::Background
                         ))))
                     );
@@ -2663,7 +2664,7 @@ fn time_selection_markers_split_live_above_loop_and_follow_visible_endpoints(
         let color = visual.rendered_background(id).unwrap();
         assert_eq!(
             color,
-            gpui::rgb(crate::theme::time_grid_band_color(band.alternate)).into()
+            gpui::rgb(crate::theme::time_grid_band_color(&visual, band.alternate)).into()
         );
         colors.push(color);
     }
@@ -3072,12 +3073,12 @@ fn selected_clips_move_both_triangles_to_the_earliest_play_start(cx: &mut TestAp
     };
 
     visual.update(|_, cx| {
-        editor.update(cx, |view, _| {
+        editor.update(cx, |view, cx| {
             view.interaction.edit_cursor = Some(super::edit_cursor::EditCursor {
                 track: Some(source),
                 frame: 73_000,
                 generation: view.project_generation,
-                pulse_color: crate::theme::color(crate::theme::PaletteRole::Text),
+                pulse_color: crate::theme::color_in(&*cx, crate::theme::PaletteRole::Text),
                 pulse_started: Instant::now(),
             });
         })
@@ -3315,10 +3316,14 @@ fn either_cursor_triangle_locks_play_start_across_selection_and_unlocks(cx: &mut
     });
     assert!(visual.debug_bounds("locked-play-start-top").is_some());
     assert!(visual.debug_bounds("locked-play-start-bottom").is_some());
-    let rest: gpui::Background =
-        gpui::rgb(crate::theme::locked_time_position_marker_color(0.0)).into();
-    let peak: gpui::Background =
-        gpui::rgb(crate::theme::locked_time_position_marker_color(1.0)).into();
+    let rest: gpui::Background = gpui::rgb(crate::theme::locked_time_position_marker_color(
+        &visual, 0.0,
+    ))
+    .into();
+    let peak: gpui::Background = gpui::rgb(crate::theme::locked_time_position_marker_color(
+        &visual, 1.0,
+    ))
+    .into();
     let paint = |visual: &mut VisualTestContext, selector| {
         visual.rendered_path_triangles(selector)[0].color
     };
@@ -3335,7 +3340,7 @@ fn either_cursor_triangle_locks_play_start_across_selection_and_unlocks(cx: &mut
             anchor_frame: start + 10_000,
             end_frame: start + 20_000,
         });
-        assert!(v.tick_edit_cursor(start_pulse + std::time::Duration::from_millis(1_200)));
+        assert!(v.tick_edit_cursor(start_pulse + std::time::Duration::from_millis(1_200), &*cx));
         cx.notify();
     });
     visual.run_until_parked();
@@ -3343,7 +3348,7 @@ fn either_cursor_triangle_locks_play_start_across_selection_and_unlocks(cx: &mut
     assert_eq!(paint(&mut visual, "locked-play-start-top"), peak);
     assert_eq!(paint(&mut visual, "locked-play-start-bottom"), peak);
     editor.update(&mut visual, |v, cx| {
-        assert!(v.tick_edit_cursor(start_pulse + std::time::Duration::from_millis(2_400)));
+        assert!(v.tick_edit_cursor(start_pulse + std::time::Duration::from_millis(2_400), &*cx));
         cx.notify();
     });
     visual.run_until_parked();
@@ -3450,11 +3455,11 @@ fn locked_play_start_stays_pinned_across_cursor_click_range_and_loop(cx: &mut Te
     visual.run_until_parked();
     let top = visual.debug_bounds("time-marker-top-start").unwrap();
     visual.simulate_click(top.center(), Modifiers::default());
-    editor.update(&mut visual, |v, _| {
+    editor.update(&mut visual, |v, cx| {
         assert_eq!(v.valid_locked_play_start().unwrap().frame, moved);
         v.project_generation += 1;
         assert!(v.valid_locked_play_start().is_none());
-        v.tick_edit_cursor(Instant::now());
+        v.tick_edit_cursor(Instant::now(), &*cx);
         assert!(v.interaction.locked_play_start.is_none());
     });
 }

@@ -36,6 +36,7 @@ pub(super) fn actions(
         return div();
     };
     let content = super::device_panel::action_button(
+        &*cx,
         format!("device-preset-menu-{}", device.value()),
         "▲",
         "device presets and defaults",

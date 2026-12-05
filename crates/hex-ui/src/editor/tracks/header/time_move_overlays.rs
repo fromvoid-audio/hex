@@ -4,12 +4,14 @@ use super::super::*;
 impl EditorView {
     pub(super) fn time_range_move_fragment_overlays(
         &self,
+        theme: impl theme::ThemeSource,
         state: &ViewState,
         track: &Track,
         track_index: usize,
         move_display: Option<&crate::editor::time_selection::TimeRangeMoveDisplay>,
         timeline: super::RowOverlayTimeline<'_>,
     ) -> Vec<Div> {
+        let theme = theme.active_theme();
         let super::RowOverlayTimeline {
             viewport,
             viewport_end,
@@ -63,6 +65,7 @@ impl EditorView {
                         .map_or(0.0, |lane| lane.width),
                     scale: scale_factor,
                     fill: theme::clip_activity_fill(
+                        theme,
                         track.color(),
                         fragment.flavor(),
                         false,
@@ -82,6 +85,7 @@ impl EditorView {
                     track_id.value(),
                     clip.id().value()
                 ),
+                theme,
             ) {
                 out.push(fragment_view);
             }
@@ -115,6 +119,7 @@ impl EditorView {
                         .map_or(0.0, |lane| lane.width),
                     scale: scale_factor,
                     fill: theme::clip_activity_fill(
+                        theme,
                         track.color(),
                         clip.flavor(),
                         false,
@@ -135,6 +140,7 @@ impl EditorView {
                 },
                 |start, end, merge| self.loop_note_shapes(&state.project, clip, start, end, merge),
                 "time-move-midi-fragment".to_owned(),
+                theme,
             );
             if let Some(fragment) = fragment {
                 out.push(fragment);
@@ -145,10 +151,12 @@ impl EditorView {
 
     pub(super) fn audible_clip_move_marker(
         &self,
+        theme: impl theme::ThemeSource,
         track_id: hex_project::TrackId,
         viewport: Viewport,
         scale_factor: f32,
     ) -> Option<Div> {
+        let theme = theme.active_theme();
         if self
             .interaction
             .applied_clip_preview
@@ -166,7 +174,7 @@ impl EditorView {
                 .bottom_0()
                 .left(relative(position))
                 .w(px(1.0 / scale_factor.max(1.0)))
-                .bg(rgb(theme::color(theme::PaletteRole::Primary)))
+                .bg(rgb(theme::color_in(theme, theme::PaletteRole::Primary)))
                 .child(
                     div()
                         .debug_selector(|| "clip-audition-audible-label".into())
@@ -174,8 +182,8 @@ impl EditorView {
                         .left(px(2.0))
                         .top_0()
                         .px_1()
-                        .bg(rgb(theme::color(theme::PaletteRole::Primary)))
-                        .text_color(rgb(theme::color(theme::PaletteRole::Background)))
+                        .bg(rgb(theme::color_in(theme, theme::PaletteRole::Primary)))
+                        .text_color(rgb(theme::color_in(theme, theme::PaletteRole::Background)))
                         .text_xs()
                         .child(theme::text("audible")),
                 ),

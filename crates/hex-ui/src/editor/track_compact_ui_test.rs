@@ -296,7 +296,10 @@ fn compact_rows_preserve_canonical_titles_selection_and_restore_body_on_expansio
             .unwrap();
         assert_eq!(
             color,
-            gpui::Hsla::from(gpui::rgb(theme::color(theme::PaletteRole::Primary)))
+            gpui::Hsla::from(gpui::rgb(theme::color_in(
+                &f.visual,
+                theme::PaletteRole::Primary,
+            )))
         );
         let zero = gpui::ScaledPixels::default();
         assert!(
@@ -316,7 +319,7 @@ fn compact_rows_preserve_canonical_titles_selection_and_restore_body_on_expansio
         assert_eq!(f64::from(edge.scale(scale).size.width), 1.0);
         assert_eq!(
             f.visual.rendered_background(edge_selector),
-            Some(gpui::rgb(theme::color(theme::PaletteRole::Primary)).into())
+            Some(gpui::rgb(theme::color_in(&f.visual, theme::PaletteRole::Primary)).into())
         );
         assert!(
             !f.visual
@@ -384,9 +387,10 @@ fn compact_audio_and_midi_trim_edges_keep_title_and_exact_preview_until_cancel(
             .expect("real compact trim preview");
         assert_eq!(preview.size.height, px(22.0));
         assert_title(&mut f.visual, "clip-name", clip, preview);
-        let fill = f.editor.read_with(&f.visual, |view, _| {
+        let fill = f.editor.read_with(&f.visual, |view, cx| {
             let project = &view.state.as_ref().unwrap().project;
             theme::clip_activity_fill(
+                cx,
                 project.track(f.tracks[index]).unwrap().color(),
                 project.clip_flavor(clip).unwrap(),
                 false,

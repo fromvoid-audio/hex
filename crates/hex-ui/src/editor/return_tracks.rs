@@ -149,19 +149,21 @@ impl EditorView {
             .flex()
             .flex_col()
             .overflow_y_scroll()
-            .bg(rgb(theme::color(theme::PaletteRole::Background)))
-            .border_color(rgb(theme::color(theme::PaletteRole::Border)));
+            .bg(rgb(theme::color_in(&*cx, theme::PaletteRole::Background)))
+            .border_color(rgb(theme::color_in(&*cx, theme::PaletteRole::Border)));
+        let active_theme = theme::ActiveTheme::get(cx);
         for track in returns {
             let id = track.id();
             let selected = self.session_grid.focused_return == Some(id);
             let muted = track.muted();
-            let (active_background, active_text) = super::track_gain::activator_colors(!muted);
+            let (active_background, active_text) =
+                super::track_gain::activator_colors(active_theme, !muted);
             let gain_control = div()
                 .w(px(82.0))
                 .flex()
                 .flex_shrink_0()
                 .child(self.return_volume(track, cx));
-            let track_name_view = super::track_header::name()
+            let track_name_view = super::track_header::name(active_theme)
                 .id(ElementId::Name(
                     format!("return-track-focus-{}", id.value()).into(),
                 ))
@@ -190,14 +192,15 @@ impl EditorView {
                             "deactivate return"
                         },
                         ("return-mute", id.value()),
-                        theme::action_style().with_state_colors(active_background, active_text),
+                        theme::action_style(active_theme)
+                            .with_state_colors(active_background, active_text),
                     )
                     .debug_selector(move || format!("return-mute-{}", id.value()))
                     .w(px(20.0))
                     .h(px(14.0))
                     .text_size(px(10.0))
                     .border_1()
-                    .border_color(rgb(theme::control_style().border))
+                    .border_color(rgb(theme::control_style(active_theme).border))
                     .on_click(cx.listener(move |view, _, _, cx| {
                         super::device_panel::enqueue_return_edit(
                             view,
@@ -212,6 +215,7 @@ impl EditorView {
                 )
                 .child(
                     return_button(
+                        active_theme,
                         format!("return-remove-{}", id.value()),
                         "×",
                         "remove return track",
@@ -226,6 +230,7 @@ impl EditorView {
                     })),
                 );
             let header = super::track_header::surface(
+                active_theme,
                 ElementId::Name(format!("return-track-header-{}", id.value()).into()),
                 self.track_header_width(),
                 RETURN_ROW_HEIGHT,
@@ -254,22 +259,27 @@ impl EditorView {
                             .child(track_name_view)
                             .child(controls),
                     )
-                    .children(
-                        self.track_performance_indicator(hex_engine::OutputCaptureId::Return(id)),
-                    )
-                    .children(self.track_latency_indicator(super::track_latency::Owner::Return(id)))
+                    .children(self.track_performance_indicator(
+                        active_theme,
+                        hex_engine::OutputCaptureId::Return(id),
+                    ))
+                    .children(self.track_latency_indicator(
+                        active_theme,
+                        super::track_latency::Owner::Return(id),
+                    ))
                     .children([self.meter_slot_or_inline(
                         super::playback_subviews::MeterTarget::Return {
                             id,
                             height: RETURN_ROW_HEIGHT,
                         },
+                        &*cx,
                     )]),
             )
             .children(selected.then(|| {
-                super::track_header::selection_outline(format!(
-                    "return-selection-outline-{}",
-                    id.value()
-                ))
+                super::track_header::selection_outline(
+                    active_theme,
+                    format!("return-selection-outline-{}", id.value()),
+                )
             }));
             let automation = super::device_automation::overlay(
                 self,
@@ -295,7 +305,10 @@ impl EditorView {
                         .h_full()
                         .children(automation)
                         .border_b_1()
-                        .border_color(rgb(theme::color(theme::PaletteRole::Border))),
+                        .border_color(rgb(theme::color_in(
+                            active_theme,
+                            theme::PaletteRole::Border,
+                        ))),
                 )
                 .child(header)
                 .on_mouse_down(
@@ -322,6 +335,7 @@ impl EditorView {
         track: &Track,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<Div> {
+        let active_theme = theme::ActiveTheme::get(cx);
         let track_id = track.id();
         let mut menu = div()
             .id(("return-send-menu", track_id.value()))
@@ -332,9 +346,15 @@ impl EditorView {
             .flex_col()
             .overflow_y_scroll()
             .p(px(3.0))
-            .bg(rgb(theme::color(theme::PaletteRole::Raised)))
+            .bg(rgb(theme::color_in(
+                active_theme,
+                theme::PaletteRole::Raised,
+            )))
             .border_1()
-            .border_color(rgb(theme::color(theme::PaletteRole::Border)))
+            .border_color(rgb(theme::color_in(
+                active_theme,
+                theme::PaletteRole::Border,
+            )))
             .shadow_lg();
         let Some(state) = self.state.as_ref().cloned() else {
             return menu;
@@ -348,7 +368,10 @@ impl EditorView {
                     .items_center()
                     .px(px(4.0))
                     .text_xs()
-                    .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                    .text_color(rgb(theme::color_in(
+                        active_theme,
+                        theme::PaletteRole::Muted,
+                    )))
                     .child(theme::text(RETURN_SEND_EMPTY_TEXT)),
             );
         }
@@ -373,7 +396,7 @@ impl EditorView {
                 .gap(px(3.0))
                 .px(px(3.0))
                 .text_xs()
-                .text_color(rgb(theme::color(theme::PaletteRole::Text)))
+                .text_color(rgb(theme::color_in(active_theme, theme::PaletteRole::Text)))
                 .child(
                     div()
                         .flex_1()
@@ -385,7 +408,10 @@ impl EditorView {
                     self, cx, track_id, return_id, gain,
                 ));
             if gain > 0.0 {
-                row = row.bg(rgb(theme::color(theme::PaletteRole::Surface)));
+                row = row.bg(rgb(theme::color_in(
+                    active_theme,
+                    theme::PaletteRole::Surface,
+                )));
             }
             menu = menu.child(row);
         }
@@ -399,13 +425,21 @@ fn return_send_row_text(name: &str) -> String {
     hex_session::service::text::verbatim(name)
 }
 
-fn return_button(id: String, icon: &'static str, tooltip: &'static str) -> gpui::Stateful<Div> {
-    hex_widgets::action(theme::text(icon), theme::action_style())
+fn return_button(
+    active_theme: theme::ActiveTheme,
+    id: String,
+    icon: &'static str,
+    tooltip: &'static str,
+) -> gpui::Stateful<Div> {
+    hex_widgets::action(theme::text(icon), theme::action_style(active_theme))
         .id(ElementId::Name(id.clone().into()))
         .debug_selector(move || id.clone())
         .size(px(15.0))
         .text_xs()
-        .text_color(rgb(theme::color(theme::PaletteRole::SecondaryText)))
+        .text_color(rgb(theme::color_in(
+            active_theme,
+            theme::PaletteRole::SecondaryText,
+        )))
         .cursor(gpui::CursorStyle::PointingHand)
         .tooltip(move |_, cx| {
             cx.new(|_| super::transport::MiniTooltip {

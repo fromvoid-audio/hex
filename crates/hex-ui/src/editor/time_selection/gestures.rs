@@ -6,7 +6,6 @@ use crate::editor::{
     EditorMode,
     edit_cursor::{EditCursor, POINT_CLICK_SLOP_PX},
 };
-use crate::theme;
 
 impl EditorView {
     /// Actual selection choices supersede pending ACK side effects, even when
@@ -139,7 +138,7 @@ impl EditorView {
             track: selection.anchor_track,
             frame: start,
             generation,
-            pulse_color: theme::color(theme::PaletteRole::Text),
+            pulse_color: super::super::edit_cursor::UNRESOLVED_PULSE_COLOR,
             pulse_started: Instant::now(),
         });
         self.selected_clip = None;
@@ -209,7 +208,7 @@ impl EditorView {
             track: first_track,
             frame,
             generation,
-            pulse_color: theme::color(theme::PaletteRole::Text),
+            pulse_color: super::super::edit_cursor::UNRESOLVED_PULSE_COLOR,
             pulse_started: Instant::now(),
         }));
         self.interaction.time_selection = Some(selection);
@@ -296,7 +295,7 @@ impl EditorView {
                 track: None,
                 frame,
                 generation,
-                pulse_color: theme::color(theme::PaletteRole::Text),
+                pulse_color: super::super::edit_cursor::UNRESOLVED_PULSE_COLOR,
                 pulse_started: Instant::now(),
             });
             self.interaction.edit_cursor_in_selected_clip = None;
@@ -334,7 +333,7 @@ impl EditorView {
                 track: Some(first_track),
                 frame,
                 generation,
-                pulse_color: theme::color(theme::PaletteRole::Text),
+                pulse_color: super::super::edit_cursor::UNRESOLVED_PULSE_COLOR,
                 pulse_started: Instant::now(),
             },
         });
@@ -490,7 +489,7 @@ impl EditorView {
             track: Some(track),
             frame,
             generation,
-            pulse_color: theme::color(theme::PaletteRole::Text),
+            pulse_color: super::super::edit_cursor::UNRESOLVED_PULSE_COLOR,
             pulse_started: Instant::now(),
         }));
         self.interaction.time_selection = Some(selection);
@@ -610,7 +609,7 @@ impl EditorView {
                 track: next.anchor_track,
                 frame: next.anchor_frame,
                 generation: gesture.generation,
-                pulse_color: theme::color(theme::PaletteRole::Text),
+                pulse_color: super::super::edit_cursor::UNRESOLVED_PULSE_COLOR,
                 pulse_started: Instant::now(),
             });
             self.interaction.edit_cursor_in_selected_clip = None;

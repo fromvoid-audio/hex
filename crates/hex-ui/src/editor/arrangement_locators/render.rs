@@ -261,7 +261,9 @@ impl EditorView {
         viewport: Viewport,
         header_width: f32,
         prefix: &'static str,
+        theme: impl theme::ThemeSource,
     ) -> Div {
+        let active_theme = theme.active_theme();
         let line = |frame, color| {
             div()
                 .absolute()
@@ -286,7 +288,7 @@ impl EditorView {
                     .map(|row| {
                         let frame = self.timeline_nav.locators.preview_frame(row.id, row.frame);
                         let id = row.id.value();
-                        line(frame, self.locator_color(row, frame))
+                        line(frame, self.locator_color(row, frame, active_theme))
                             .id((prefix, id))
                             .debug_selector(move || format!("{prefix}-{id}"))
                     }),
@@ -296,7 +298,7 @@ impl EditorView {
                     .locators
                     .visible_adds(viewport)
                     .map(|frame| {
-                        line(frame, self.locator_color_at_frame(frame))
+                        line(frame, self.locator_color_at_frame(frame, active_theme))
                             .id(("pending-locator-line", frame))
                             .debug_selector(move || format!("{prefix}-pending-{frame}"))
                     }),
@@ -310,6 +312,7 @@ impl EditorView {
         width: f32,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
+        let active_theme = theme::ActiveTheme::get(cx);
         if state.project.arrangement_locators().is_empty()
             && self.timeline_nav.locators.adds.is_empty()
         {
@@ -456,6 +459,7 @@ impl EditorView {
             .children(self.timeline_cursor_hover_overlay(
                 crate::editor::edit_cursor::TimelineHoverSurface::LocatorStrip,
                 viewport,
+                active_theme,
             ))
             .children(self.timeline_nav.locators.visible_adds(viewport).map(|frame| {
                 div()
@@ -470,7 +474,7 @@ impl EditorView {
                     .items_center()
                     .justify_center()
                     .text_size(px(10.0))
-                    .text_color(rgb(self.locator_color_at_frame(frame)))
+                    .text_color(rgb(self.locator_color_at_frame(frame, active_theme)))
                     .child(theme::text("▶"))
             }))
             .children(markers.iter().enumerate().map(|(index, row)| {
@@ -538,7 +542,7 @@ impl EditorView {
                     .flex()
                     .items_center()
                     .text_size(px(10.0))
-                    .text_color(rgb(self.locator_color(row, frame)))
+                    .text_color(rgb(self.locator_color(row, frame, active_theme)))
                     .child(
                         div()
                             .id(("locator-play", id))
@@ -552,7 +556,7 @@ impl EditorView {
                                 self.time_selection_pointer_cursor(gpui::CursorStyle::PointingHand),
                             )
                             .when(selected, |el| {
-                                el.bg(rgb(theme::color(theme::PaletteRole::Hover)))
+                                el.bg(rgb(theme::color_in(active_theme, theme::PaletteRole::Hover)))
                             })
                             .child(theme::text("▶"))
                             .on_mouse_down(

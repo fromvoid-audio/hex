@@ -46,7 +46,7 @@ fn selected_clip_warp_toggle_is_visible_and_dispatches_transient_beats(cx: &mut 
                 .is_none(),
             "warp must use the labeled button rather than an unlabeled square"
         );
-        let style = theme::control_style();
+        let style = theme::control_style(&visual);
         let expected: gpui::Background =
             rgb(if enabled { style.accent } else { style.surface }).into();
         assert_eq!(

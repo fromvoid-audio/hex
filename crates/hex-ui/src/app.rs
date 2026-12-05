@@ -100,6 +100,7 @@ impl Daw {
 
 impl Render for Daw {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let active_theme = theme::ActiveTheme::get(cx);
         let beat = self
             .audio
             .as_ref()
@@ -121,8 +122,8 @@ impl Render for Daw {
             .size_full()
             .flex()
             .flex_col()
-            .bg(rgb(theme::color(theme::PaletteRole::Background)))
-            .text_color(rgb(theme::color(theme::PaletteRole::Text)))
+            .bg(rgb(active_theme.color(theme::PaletteRole::Background)))
+            .text_color(rgb(active_theme.color(theme::PaletteRole::Text)))
             .font_family(theme::FONT_FAMILY)
             .track_focus(&self.focus)
             .key_context("daw")
@@ -160,10 +161,12 @@ impl Render for Daw {
                                     .justify_between()
                                     .px_2()
                                     .border_b_1()
-                                    .border_color(rgb(theme::color(theme::PaletteRole::Border)))
-                                    .bg(rgb(theme::color(theme::PaletteRole::Surface)))
+                                    .border_color(rgb(
+                                        active_theme.color(theme::PaletteRole::Border)
+                                    ))
+                                    .bg(rgb(active_theme.color(theme::PaletteRole::Surface)))
                                     .text_xs()
-                                    .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                                    .text_color(rgb(active_theme.color(theme::PaletteRole::Muted)))
                                     .child(theme::text(if self.mode == Mode::Arrangement {
                                         "arrangement · 4 tracks · 2 bars"
                                     } else {
@@ -173,9 +176,9 @@ impl Render for Daw {
                             )
                             .child(div().flex_1().min_h_0().flex().flex_col().child(main))
                             .child(self.mixer(cx))
-                            .child(self.inspector()),
+                            .child(self.inspector(active_theme)),
                     ),
             )
-            .child(self.status_bar(fault))
+            .child(self.status_bar(active_theme, fault))
     }
 }

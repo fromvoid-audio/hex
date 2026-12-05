@@ -8,6 +8,7 @@ impl EditorView {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Div {
+        let active_theme = theme::ActiveTheme::get(cx);
         self.browser.scrollbar.begin_render();
         if !self.browser.open {
             let rail = div()
@@ -18,7 +19,7 @@ impl EditorView {
                 .items_center()
                 .pt_1()
                 .gap_1()
-                .bg(rgb(theme::color(theme::PaletteRole::Surface)))
+                .bg(rgb(active_theme.color(theme::PaletteRole::Surface)))
                 .child(self.browser_icon(
                     "▤",
                     "open browser · cmd+alt+b",
@@ -124,7 +125,7 @@ impl EditorView {
                         if let Some(groups) = &plugin_groups {
                             match groups.line(index)? {
                                 plugins::PluginLine::Heading(group, _) => {
-                                    Some(Self::browser_plugin_heading(group))
+                                    Some(Self::browser_plugin_heading(active_theme, group))
                                 }
                                 plugins::PluginLine::Plugin(logical) => plugins
                                     .get(logical)
@@ -170,7 +171,7 @@ impl EditorView {
             .min_h_0()
             .flex()
             .flex_col()
-            .bg(rgb(theme::color(theme::PaletteRole::Surface)));
+            .bg(rgb(active_theme.color(theme::PaletteRole::Surface)));
         let toolbar = self.browser_toolbar(cx);
         if section == BrowserSection::Samples {
             panel = panel.child(self.sample_filters(cx));
@@ -208,7 +209,7 @@ impl EditorView {
                 .h(px(22.0))
                 .flex_shrink_0()
                 .px_2()
-                .bg(rgb(theme::color(theme::PaletteRole::Hover)))
+                .bg(rgb(active_theme.color(theme::PaletteRole::Hover)))
                 .text_xs()
                 .child(theme::text("name")),
         );
@@ -233,7 +234,7 @@ impl EditorView {
                         div()
                             .px_1()
                             .text_xs()
-                            .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                            .text_color(rgb(active_theme.color(theme::PaletteRole::Muted)))
                             .child(theme::text(notice)),
                     );
                 }
@@ -265,7 +266,7 @@ impl EditorView {
                         .flex()
                         .items_center()
                         .text_xs()
-                        .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                        .text_color(rgb(active_theme.color(theme::PaletteRole::Muted)))
                         .debug_selector(|| "browser-collection-summary".to_owned())
                         .child(theme::text(summary)),
                 );
@@ -288,7 +289,7 @@ impl EditorView {
                             .px_2()
                             .pt_2()
                             .text_xs()
-                            .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                            .text_color(rgb(active_theme.color(theme::PaletteRole::Muted)))
                             .debug_selector(|| "browser-collection-empty".to_owned())
                             .child(theme::text(empty_text)),
                     );
@@ -314,7 +315,7 @@ impl EditorView {
                                     .px_2()
                                     .pt_2()
                                     .text_xs()
-                                    .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                                    .text_color(rgb(active_theme.color(theme::PaletteRole::Muted)))
                                     .child(theme::text("no matching devices")),
                             );
                         } else {
@@ -350,7 +351,7 @@ impl EditorView {
                                 .px_2()
                                 .pt_2()
                                 .text_xs()
-                                .text_color(rgb(theme::color(theme::PaletteRole::Primary)))
+                                .text_color(rgb(active_theme.color(theme::PaletteRole::Primary)))
                                 .child(theme::text(format!(
                                     "device catalog unavailable · {error}"
                                 ))),
@@ -371,7 +372,7 @@ impl EditorView {
                             .px_2()
                             .pt_2()
                             .text_xs()
-                            .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                            .text_color(rgb(active_theme.color(theme::PaletteRole::Muted)))
                             .child(theme::text(empty)),
                     );
                 } else {
@@ -394,7 +395,7 @@ impl EditorView {
                         .px_2()
                         .pt_2()
                         .text_xs()
-                        .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                        .text_color(rgb(active_theme.color(theme::PaletteRole::Muted)))
                         .child(theme::text("scanning folder…")),
                 );
             }
@@ -416,7 +417,7 @@ impl EditorView {
                             .px_2()
                             .pt_2()
                             .text_xs()
-                            .text_color(rgb(theme::color(theme::PaletteRole::Primary)))
+                            .text_color(rgb(active_theme.color(theme::PaletteRole::Primary)))
                             .child(theme::text(error)),
                     );
                 }
@@ -439,7 +440,7 @@ impl EditorView {
                         .px_2()
                         .pt_2()
                         .text_xs()
-                        .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                        .text_color(rgb(active_theme.color(theme::PaletteRole::Muted)))
                         .child(theme::text(empty)),
                 );
             }
@@ -457,7 +458,7 @@ impl EditorView {
                             .flex_shrink_0()
                             .px_1()
                             .text_xs()
-                            .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                            .text_color(rgb(active_theme.color(theme::PaletteRole::Muted)))
                             .child(theme::text("listing capped · open a smaller folder")),
                     );
                 }
@@ -472,7 +473,7 @@ impl EditorView {
                     .px_1()
                     .overflow_hidden()
                     .text_xs()
-                    .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                    .text_color(rgb(active_theme.color(theme::PaletteRole::Muted)))
                     .child(theme::text(status)),
             );
         }
@@ -495,8 +496,8 @@ impl EditorView {
             .flex_shrink_0()
             .min_h_0()
             .flex()
-            .bg(rgb(theme::color(theme::PaletteRole::Surface)))
-            .text_color(rgb(theme::color(theme::PaletteRole::Text)))
+            .bg(rgb(active_theme.color(theme::PaletteRole::Surface)))
+            .text_color(rgb(active_theme.color(theme::PaletteRole::Text)))
             .child(
                 div()
                     .w(px(pane_width))

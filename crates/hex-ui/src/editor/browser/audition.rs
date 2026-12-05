@@ -15,6 +15,7 @@ impl EditorView {
         action: impl Fn(&mut Self, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<Div> {
+        let active_theme = theme::ActiveTheme::get(cx);
         div()
             .id(id)
             .debug_selector(move || id.to_owned())
@@ -28,15 +29,15 @@ impl EditorView {
             .text_xs()
             .whitespace_nowrap()
             .cursor_pointer()
-            .text_color(rgb(theme::color(if active {
+            .text_color(rgb(active_theme.color(if active {
                 theme::PaletteRole::Primary
             } else {
                 theme::PaletteRole::Muted
             })))
             .when(active, |style| {
-                style.bg(rgb(theme::color(theme::PaletteRole::Hover)))
+                style.bg(rgb(active_theme.color(theme::PaletteRole::Hover)))
             })
-            .hover(|style| style.bg(rgb(theme::color(theme::PaletteRole::Hover))))
+            .hover(move |style| style.bg(rgb(active_theme.color(theme::PaletteRole::Hover))))
             .tooltip(move |_, cx| super::layout::browser_label_tooltip(tooltip, cx))
             .on_mouse_down(
                 MouseButton::Left,
@@ -54,7 +55,7 @@ impl EditorView {
     fn audition_volume(&self, gain: f32, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
         let entity = cx.entity();
         let owner = entity.entity_id();
-        let style = theme::control_style();
+        let style = theme::control_style(&*cx);
         div()
             .id("browser-audition-volume")
             .debug_selector(|| "browser-audition-volume".to_owned())
@@ -213,6 +214,7 @@ impl EditorView {
         audition_gain: f32,
         cx: &mut Context<Self>,
     ) -> Div {
+        let active_theme = theme::ActiveTheme::get(cx);
         let entry = self.browser_audition_entry(cx);
         let fallback = entry.as_ref().map_or_else(
             || self.browser_selected_label(cx),
@@ -303,7 +305,7 @@ impl EditorView {
             .h(px(18.0))
             .overflow_hidden()
             .debug_selector(|| "browser-audition-waveform".to_owned())
-            .bg(rgb(theme::color(theme::PaletteRole::Surface)))
+            .bg(rgb(active_theme.color(theme::PaletteRole::Surface)))
             .cursor_pointer()
             .on_mouse_down(
                 MouseButton::Left,
@@ -384,7 +386,7 @@ impl EditorView {
                         .whitespace_nowrap()
                         .text_ellipsis()
                         .text_xs()
-                        .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                        .text_color(rgb(active_theme.color(theme::PaletteRole::Muted)))
                         .child(theme::text(label)),
                 );
             }
@@ -399,7 +401,7 @@ impl EditorView {
                     .whitespace_nowrap()
                     .text_ellipsis()
                     .text_xs()
-                    .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                    .text_color(rgb(active_theme.color(theme::PaletteRole::Muted)))
                     .child(theme::text(fallback)),
             );
         }
@@ -408,7 +410,7 @@ impl EditorView {
                 move |bounds, _, _| {
                     measured_bounds.set(Some(bounds));
                 },
-                move |bounds, _, window, _| {
+                move |bounds, _, window, cx| {
                     let width = f32::from(bounds.size.width);
                     if width > 0.0 {
                         let x = (fraction.clamp(0.0, 1.0) * width)
@@ -419,7 +421,7 @@ impl EditorView {
                                 bounds.origin + point(px(x), px(0.0)),
                                 size(px(1.0), bounds.size.height),
                             ),
-                            rgb(theme::color(theme::PaletteRole::Primary)),
+                            rgb(theme::color_in(cx, theme::PaletteRole::Primary)),
                         ));
                     }
                 },

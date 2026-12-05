@@ -163,13 +163,17 @@ pub(super) fn render(
         .map(|(_, frame)| frame);
     let hit_bounds = Rc::new(Cell::new(None::<Bounds<Pixels>>));
     let measured_bounds = Rc::clone(&hit_bounds);
+    let active_theme = theme::ActiveTheme::get(cx);
     let pointer_entity = cx.entity();
     let waveform = div()
         .relative()
         .w_full()
         .flex_1()
         .min_h_0()
-        .bg(rgb(theme::color(theme::PaletteRole::WaveBackground)))
+        .bg(rgb(theme::color_in(
+            active_theme,
+            theme::PaletteRole::WaveBackground,
+        )))
         .when(target.is_some(), |waveform| waveform.cursor_crosshair())
         .debug_selector(|| "sampler-source-waveform".into())
         .on_mouse_down(
@@ -209,7 +213,7 @@ pub(super) fn render(
             "sampler-source-active-region",
             region_span,
             RULER_HEIGHT,
-            theme::color(theme::PaletteRole::Surface),
+            theme::color_in(active_theme, theme::PaletteRole::Surface),
         ))
         .child(
             super::super::overview_waveform::render(
@@ -227,11 +231,13 @@ pub(super) fn render(
             .bottom(px(RULER_HEIGHT)),
         )
         .child(source_marker(
+            active_theme,
             "sampler-source-start",
             region_span.start(),
             theme::PaletteRole::Primary,
         ))
         .child(source_marker(
+            active_theme,
             "sampler-source-end",
             region_span.end(),
             theme::PaletteRole::Primary,
@@ -259,11 +265,13 @@ pub(super) fn render(
             };
             waveform
                 .child(source_marker(
+                    active_theme,
                     "sampler-source-loop-start",
                     loop_start / frames as f64,
                     color,
                 ))
                 .child(source_marker(
+                    active_theme,
                     "sampler-source-loop-end",
                     loop_end / frames as f64,
                     color,
@@ -277,6 +285,7 @@ pub(super) fn render(
     let waveform = waveform
         .when_some(cursor, |waveform, frame| {
             waveform.child(source_marker(
+                active_theme,
                 "sampler-source-cursor",
                 frame as f64 / frames as f64,
                 theme::PaletteRole::Text,
@@ -315,7 +324,10 @@ pub(super) fn render(
                 .px(px(3.0))
                 .text_size(px(9.0))
                 .line_height(px(RULER_HEIGHT))
-                .bg(rgb(theme::color(theme::PaletteRole::WaveBackground)))
+                .bg(rgb(theme::color_in(
+                    active_theme,
+                    theme::PaletteRole::WaveBackground,
+                )))
                 .child(theme::text("0 s"))
                 .child(
                     div()
@@ -351,8 +363,18 @@ fn cursor_label(frame: u64, sample_rate: u32) -> String {
         frame as f64 / f64::from(sample_rate)
     )
 }
-fn source_marker(selector: &'static str, fraction: f64, color: theme::PaletteRole) -> Div {
-    hex_widgets::region_marker(selector, fraction, RULER_HEIGHT, theme::color(color))
+fn source_marker(
+    theme: impl theme::ThemeSource,
+    selector: &'static str,
+    fraction: f64,
+    color: theme::PaletteRole,
+) -> Div {
+    hex_widgets::region_marker(
+        selector,
+        fraction,
+        RULER_HEIGHT,
+        theme::color_in(theme, color),
+    )
 }
 
 #[cfg(test)]

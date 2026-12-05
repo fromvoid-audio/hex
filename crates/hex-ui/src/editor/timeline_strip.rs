@@ -7,18 +7,26 @@ use gpui::{Div, div, prelude::*, px, relative, rgb};
 pub(super) const RULER_HEIGHT: f32 = 24.0;
 pub(super) const LOOP_HEIGHT: f32 = 18.0;
 
-pub(super) fn ruler_surface() -> Div {
+pub(super) fn ruler_surface(theme: impl theme::ThemeSource) -> Div {
+    let active_theme = theme.active_theme();
     div()
         .relative()
         .h(px(RULER_HEIGHT))
         .flex_shrink_0()
         .overflow_hidden()
-        .bg(rgb(theme::color(theme::PaletteRole::Surface)))
+        .bg(rgb(theme::color_in(
+            active_theme,
+            theme::PaletteRole::Surface,
+        )))
         .border_b_1()
-        .border_color(rgb(theme::color(theme::PaletteRole::Border)))
+        .border_color(rgb(theme::color_in(
+            active_theme,
+            theme::PaletteRole::Border,
+        )))
 }
 
 pub(super) fn ruler_tick(
+    theme: impl theme::ThemeSource,
     position: f32,
     label: impl AsRef<str>,
     bar_start: bool,
@@ -28,6 +36,7 @@ pub(super) fn ruler_tick(
     if !position.is_finite() || !(0.0..=1.0).contains(&position) {
         return None;
     }
+    let active_theme = theme.active_theme();
     Some(
         div()
             .absolute()
@@ -38,6 +47,7 @@ pub(super) fn ruler_tick(
             .items_center()
             .border_l_1()
             .border_color(rgb(theme::ruler_tick_color(
+                active_theme,
                 bar_start,
                 meter_marker || fragmentary_bar,
             )))
@@ -52,29 +62,40 @@ pub(super) fn ruler_tick(
             })
             .pb(px(hex_widgets::TIME_POSITION_MARKER_HEIGHT))
             .text_size(px(10.0))
-            .text_color(rgb(theme::color(if meter_marker {
-                theme::PaletteRole::Text
-            } else {
-                theme::PaletteRole::Muted
-            })))
+            .text_color(rgb(theme::color_in(
+                active_theme,
+                if meter_marker {
+                    theme::PaletteRole::Text
+                } else {
+                    theme::PaletteRole::Muted
+                },
+            )))
             .child(theme::text(label)),
     )
 }
 
-pub(super) fn loop_surface() -> Div {
+pub(super) fn loop_surface(theme: impl theme::ThemeSource) -> Div {
+    let active_theme = theme.active_theme();
     div()
         .relative()
         .h(px(LOOP_HEIGHT))
         .flex_shrink_0()
         .overflow_hidden()
-        .bg(rgb(theme::color(theme::PaletteRole::Surface)))
+        .bg(rgb(theme::color_in(
+            active_theme,
+            theme::PaletteRole::Surface,
+        )))
         .border_b_1()
-        .border_color(rgb(theme::color(theme::PaletteRole::Border)))
+        .border_color(rgb(theme::color_in(
+            active_theme,
+            theme::PaletteRole::Border,
+        )))
 }
 
 /// Filled scope extent, clipped to the viewport. Endpoint selectors preserve
 /// boundary geometry; input and resize hit targets remain with each consumer.
 pub(super) fn loop_range(
+    theme: impl theme::ThemeSource,
     start: f64,
     end: f64,
     enabled: bool,
@@ -85,11 +106,14 @@ pub(super) fn loop_range(
     }
     let first = start.clamp(0.0, 1.0);
     let last = end.clamp(0.0, 1.0);
-    let color = theme::color(if enabled {
-        theme::PaletteRole::Primary
-    } else {
-        theme::PaletteRole::Muted
-    });
+    let color = theme::color_in(
+        theme,
+        if enabled {
+            theme::PaletteRole::Primary
+        } else {
+            theme::PaletteRole::Muted
+        },
+    );
     let mut rail = div()
         .debug_selector(|| "scope-range-fill".into())
         .absolute()
@@ -130,6 +154,7 @@ mod tests {
 
     #[test]
     fn malformed_and_invisible_shared_strip_geometry_paints_no_false_boundary() {
+        let active_theme = crate::theme::ActiveTheme::default();
         for (start, end) in [
             (f64::NAN, 1.0),
             (0.0, f64::INFINITY),
@@ -137,10 +162,10 @@ mod tests {
             (-2.0, -0.1),
             (1.1, 2.0),
         ] {
-            assert!(loop_range(start, end, true, ["start", "end"]).is_none());
+            assert!(loop_range(active_theme, start, end, true, ["start", "end"]).is_none());
         }
         for position in [f32::NAN, f32::INFINITY, -0.1, 1.1] {
-            assert!(ruler_tick(position, "authored", false, false, false).is_none());
+            assert!(ruler_tick(active_theme, position, "authored", false, false, false).is_none());
         }
     }
 }

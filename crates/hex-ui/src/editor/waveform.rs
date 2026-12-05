@@ -1,8 +1,8 @@
 use crate::theme;
-use gpui::{Context, Div, Window, prelude::*, px};
+use gpui::{Context, Div, Window, canvas, div, prelude::*, px};
 use hex_project::Clip;
 use hex_session::CachedWaveform;
-use hex_widgets::{WaveformColors, WaveformEmphasis, waveform_plot_with_offset};
+use hex_widgets::{WaveformColors, WaveformEmphasis};
 use std::{ops::Range, rc::Rc, sync::Arc};
 
 use super::waveform_geometry::{
@@ -543,6 +543,7 @@ pub(super) struct TimelineWaveformPaint<'a> {
 pub(super) fn paint_timeline_waveform_cached(
     paint: TimelineWaveformPaint<'_>,
     window: &mut Window,
+    theme: impl theme::ThemeSource,
 ) {
     let TimelineWaveformPaint {
         bounds,
@@ -575,11 +576,12 @@ pub(super) fn paint_timeline_waveform_cached(
     {
         return;
     }
+    let active_theme = theme.active_theme();
     let colors = WaveformColors {
         waveform: ink,
         inactive: ink,
-        centerline: theme::color(theme::PaletteRole::Border),
-        overrange: theme::color(theme::PaletteRole::Error),
+        centerline: theme::color_in(active_theme, theme::PaletteRole::Border),
+        overrange: theme::color_in(active_theme, theme::PaletteRole::Error),
     };
     let columns = waveform_column_count(width, scale);
     let request = WaveformGeometryRequest {
@@ -689,110 +691,144 @@ pub(super) fn waveform_canvas_with_transient(spec: WaveformCanvasSpec) -> Div {
         ink,
         transient_fade,
     } = spec;
-    let colors = WaveformColors {
-        waveform: ink,
-        inactive: ink,
-        centerline: theme::color(theme::PaletteRole::Border),
-        overrange: theme::color(theme::PaletteRole::Error),
-    };
-    waveform_plot_with_offset(
-        move |paint| {
-            #[cfg(all(test, feature = "ui-test-support"))]
-            if grid.is_some() && super::navigation_metrics::waveforms_suppressed() {
-                // Keep the actual canvas/layout/clip controls in the diagnostic
-                // profile while excluding waveform preparation and submission.
-                return None;
-            }
-            #[cfg(all(test, feature = "ui-test-support"))]
-            let _navigation_timer = super::navigation_metrics::Timer::start(
-                super::navigation_metrics::Stage::WaveformProvider,
-            );
-            let bounds = paint.bounds;
-            let width = f32::from(bounds.size.width);
-            let height = f32::from(bounds.size.height);
-            if visible_start >= visible_end || width <= 0.0 || height <= 0.0 {
-                return None;
-            }
-            let columns = waveform_column_count(width, paint.scale);
-            let request = WaveformGeometryRequest {
-                amplitude_scale: cache
-                    .as_ref()
-                    .map_or(WaveformAmplitudeScale::default(), |cache| {
-                        cache.amplitude_scale()
-                    }),
-                vertical_zoom: cache
-                    .as_ref()
-                    .map_or(WaveformVerticalZoom::UNITY, |cache| cache.vertical_zoom()),
-                mapping: &mapping,
-                visible_start,
-                visible_end,
-                bounds,
-                scale: paint.scale,
-                columns,
-                grid,
-            };
-            let geometry_for = |source, request: &WaveformGeometryRequest<'_>| {
-                if let Some(cache) = &cache {
-                    if matches!(
-                        request.mapping,
-                        WaveformMapping::Frame { .. } | WaveformMapping::MusicalEventFade { .. }
-                    ) {
-                        // A bounded amplitude query can refuse. Do not run it twice.
-                        return cached_waveform_geometry_transient(
+    div().absolute().inset_0().child(
+        canvas(
+            |_, _, _| (),
+            move |bounds, _, window, cx| {
+                #[cfg(all(test, feature = "ui-test-support"))]
+                if grid.is_some() && super::navigation_metrics::waveforms_suppressed() {
+                    // Keep the actual canvas/layout/clip controls in the diagnostic
+                    // profile while excluding waveform preparation and submission.
+                    return;
+                }
+                #[cfg(all(test, feature = "ui-test-support"))]
+                let _navigation_timer = super::navigation_metrics::Timer::start(
+                    super::navigation_metrics::Stage::WaveformProvider,
+                );
+                let width = f32::from(bounds.size.width);
+                let height = f32::from(bounds.size.height);
+                let scale = window.scale_factor();
+                if visible_start >= visible_end
+                    || !width.is_finite()
+                    || width <= 0.0
+                    || !height.is_finite()
+                    || height <= 0.0
+                    || !scale.is_finite()
+                    || scale <= 0.0
+                {
+                    return;
+                }
+                let active_theme = theme::ActiveTheme::get(cx);
+                let colors = WaveformColors {
+                    waveform: ink,
+                    inactive: ink,
+                    centerline: theme::color_in(active_theme, theme::PaletteRole::Border),
+                    overrange: theme::color_in(active_theme, theme::PaletteRole::Error),
+                };
+                let columns = waveform_column_count(width, scale);
+                let request = WaveformGeometryRequest {
+                    amplitude_scale: cache
+                        .as_ref()
+                        .map_or(WaveformAmplitudeScale::default(), |cache| {
+                            cache.amplitude_scale()
+                        }),
+                    vertical_zoom: cache
+                        .as_ref()
+                        .map_or(WaveformVerticalZoom::UNITY, |cache| cache.vertical_zoom()),
+                    mapping: &mapping,
+                    visible_start,
+                    visible_end,
+                    bounds,
+                    scale,
+                    columns,
+                    grid,
+                };
+                let geometry_for = |source, request: &WaveformGeometryRequest<'_>| {
+                    if let Some(cache) = &cache {
+                        if matches!(
+                            request.mapping,
+                            WaveformMapping::Frame { .. }
+                                | WaveformMapping::MusicalEventFade { .. }
+                        ) {
+                            // A bounded amplitude query can refuse. Do not run it twice.
+                            return cached_waveform_geometry_transient(
+                                cache,
+                                source,
+                                request,
+                                transient_fade,
+                            );
+                        }
+                        if let Some(geometry) = cached_waveform_geometry_transient(
                             cache,
                             source,
                             request,
                             transient_fade,
-                        );
+                        ) {
+                            return Some(geometry);
+                        }
                     }
-                    if let Some(geometry) =
-                        cached_waveform_geometry_transient(cache, source, request, transient_fade)
-                    {
-                        return Some(geometry);
-                    }
-                }
-                prepare_waveform_geometry_with_scale(source, request)
-                    .map(|geometry| (Arc::new(geometry), gpui::Point::default()))
-            };
-            let geometry = geometry_for(&waveform, &request).or_else(|| {
-                let fallback = match &mapping {
-                    WaveformMapping::Frame { fallback, .. }
-                    | WaveformMapping::MusicalEventFade { fallback, .. } => fallback.as_ref()?,
-                    _ => return None,
+                    prepare_waveform_geometry_with_scale(source, request)
+                        .map(|geometry| (Arc::new(geometry), gpui::Point::default()))
                 };
-                geometry_for(
-                    &fallback.waveform,
-                    &WaveformGeometryRequest {
-                        mapping: &fallback.mapping,
-                        visible_start: fallback.visible.start,
-                        visible_end: fallback.visible.end,
-                        ..request
-                    },
-                )
-            });
-            #[cfg(all(test, feature = "ui-test-support"))]
-            if let Some((geometry, offset)) = &geometry
-                && let Some(cache) = &cache
-                && let Ok(mut cache) = cache.try_borrow_mut()
-            {
-                cache.record_paint(bounds, paint.mask, geometry, *offset, colors);
-            }
-            geometry
-        },
-        colors,
-        WaveformEmphasis::Uniform,
+                let geometry = geometry_for(&waveform, &request).or_else(|| {
+                    let fallback = match &mapping {
+                        WaveformMapping::Frame { fallback, .. }
+                        | WaveformMapping::MusicalEventFade { fallback, .. } => {
+                            fallback.as_ref()?
+                        }
+                        _ => return None,
+                    };
+                    geometry_for(
+                        &fallback.waveform,
+                        &WaveformGeometryRequest {
+                            mapping: &fallback.mapping,
+                            visible_start: fallback.visible.start,
+                            visible_end: fallback.visible.end,
+                            ..request
+                        },
+                    )
+                });
+                let Some((geometry, offset)) = geometry else {
+                    return;
+                };
+                #[cfg(all(test, feature = "ui-test-support"))]
+                if let Some(cache) = &cache
+                    && let Ok(mut cache) = cache.try_borrow_mut()
+                {
+                    cache.record_paint(
+                        bounds,
+                        window.content_mask().bounds,
+                        &geometry,
+                        offset,
+                        colors,
+                    );
+                }
+                hex_widgets::paint_waveform_geometry_with_offset(
+                    geometry.as_ref().as_ref(),
+                    bounds,
+                    offset,
+                    colors,
+                    WaveformEmphasis::Uniform,
+                    1.0,
+                    window,
+                );
+            },
+        )
+        .absolute()
+        .inset_0(),
     )
 }
 
 pub(super) use super::waveform_columns::waveform_column_count;
 
 pub(super) fn button(
+    theme: impl theme::ThemeSource,
     label: &'static str,
     tooltip: &'static str,
     id: (&'static str, u64),
 ) -> gpui::Stateful<Div> {
     button_surface(
-        hex_widgets::action(theme::text(label), theme::action_style()),
+        hex_widgets::action(theme::text(label), theme::action_style(theme)),
         tooltip,
         id,
     )

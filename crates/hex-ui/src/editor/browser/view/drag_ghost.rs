@@ -2,7 +2,12 @@
 use super::super::*;
 
 impl EditorView {
-    pub(in crate::editor) fn floating_browser_audio_drag_ghost(&self, scale: f32) -> Option<Div> {
+    pub(in crate::editor) fn floating_browser_audio_drag_ghost(
+        &self,
+        theme: impl theme::ThemeSource,
+        scale: f32,
+    ) -> Option<Div> {
+        let active_theme = theme.active_theme();
         let payload = self
             .browser
             .active_audio_drag
@@ -41,6 +46,7 @@ impl EditorView {
                     return None;
                 }
                 return Some(browser_audio_drag_ghost(
+                    active_theme,
                     payload,
                     BrowserGhostGeometry {
                         left,
@@ -77,6 +83,7 @@ impl EditorView {
                 return None;
             }
             return Some(browser_audio_drag_ghost(
+                active_theme,
                 payload,
                 BrowserGhostGeometry {
                     left,
@@ -110,7 +117,7 @@ impl EditorView {
                                 visible_start,
                                 visible_end,
                                 std::rc::Rc::clone(&self.timeline_caches.waveform_geometry_cache),
-                                crate::theme::color(crate::theme::PaletteRole::Waveform),
+                                active_theme.color(crate::theme::PaletteRole::Waveform),
                             )
                         }),
                 },
@@ -130,6 +137,7 @@ impl EditorView {
         let (pointer_x, pointer_y) = payload.last_pointer.get()?;
         let (left, top) = browser_audio_drag_ghost_position((pointer_x, pointer_y));
         Some(browser_audio_drag_ghost(
+            active_theme,
             payload,
             BrowserGhostGeometry {
                 left,

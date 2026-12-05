@@ -264,7 +264,7 @@ impl Render for TimelineSurfaceView {
                 view.arrangement(window, cx)
             };
             view.sync_waveform_detail_windows(window, cx);
-            hex_widgets::panel_frame(theme::workspace_panel_style(), main)
+            hex_widgets::panel_frame(theme::workspace_panel_style(&*cx), main)
                 .debug_selector(|| "workspace-main-panel".into())
                 .flex_1()
                 .min_h_0()
@@ -383,7 +383,7 @@ fn render_detail_surface(
         cx,
     );
     if plan.open {
-        hex_widgets::panel_frame(theme::workspace_panel_style(), clip_view)
+        hex_widgets::panel_frame(theme::workspace_panel_style(&*cx), clip_view)
             .debug_selector(|| "workspace-editor-panel".into())
             .flex_shrink_0()
             .into_any_element()

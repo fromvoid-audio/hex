@@ -415,8 +415,9 @@ fn audio_saved_start_hover_drag_delayed_ack_history_and_reopen(cx: &mut TestAppC
         assert_eq!(
             visual.rendered_background("audio-play-start-marker"),
             Some(
-                gpui::Hsla::from(gpui::rgb(crate::theme::color(
-                    crate::theme::PaletteRole::Primary
+                gpui::Hsla::from(gpui::rgb(crate::theme::color_in(
+                    &visual,
+                    crate::theme::PaletteRole::Primary,
                 )))
                 .into()
             )

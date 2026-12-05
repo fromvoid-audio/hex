@@ -23,6 +23,7 @@ impl EditorView {
         let Some(viewport_end) = viewport.end() else {
             return div().size_full();
         };
+        let active_theme = theme::ActiveTheme::get(cx);
         let track_id = track.id();
         let move_display = self
             .time_range_move_display()
@@ -187,6 +188,7 @@ impl EditorView {
                                             .map_or(0.0, |lane| lane.width),
                                         scale: scale_factor,
                                         fill: theme::clip_activity_fill(
+                                            active_theme,
                                             track.color(),
                                             fragment.flavor(),
                                             false,
@@ -208,6 +210,7 @@ impl EditorView {
                                         track_id.value(),
                                         fragment.start()
                                     ),
+                                    active_theme,
                                 ) {
                                     overlays.push(fragment_view.into_any_element());
                                 }
@@ -236,8 +239,11 @@ impl EditorView {
                             let end = end.min(viewport_end);
                             let id = clip.id();
                             let active = self.displayed_clip_active(id, clip.active());
-                            let outline =
-                                theme::clip_activity_outline(active, theme::PaletteRole::Primary);
+                            let outline = theme::clip_activity_outline(
+                                active_theme,
+                                active,
+                                theme::PaletteRole::Primary,
+                            );
                             overlay_selected_edges.push(
                                 crate::editor::clip_boundary::trailing_edge(
                                     notch, outline, outline,
@@ -304,6 +310,7 @@ impl EditorView {
                                             .map_or(0.0, |lane| lane.width),
                                         scale: scale_factor,
                                         fill: theme::clip_activity_fill(
+                                            active_theme,
                                             track.color(),
                                             clip.flavor(),
                                             false,
@@ -332,6 +339,7 @@ impl EditorView {
                                         )
                                     },
                                     format!("time-move-midi-residual-{fragment_index}"),
+                                    active_theme,
                                 ) {
                                     overlays.push(fragment.into_any_element());
                                 }
@@ -349,6 +357,7 @@ impl EditorView {
                                 vis_end.saturating_sub(vis_start) as f64 / viewport.length as f64;
                             let active = self.displayed_clip_active(clip.id(), clip.active());
                             let header_fill = theme::clip_activity_fill(
+                                active_theme,
                                 track.color(),
                                 clip.flavor(),
                                 false,
@@ -393,6 +402,7 @@ impl EditorView {
                                             .map_or(0.0, |lane| lane.width),
                                         scale: scale_factor,
                                         fill: theme::clip_activity_fill(
+                                            active_theme,
                                             track.color(),
                                             clip.flavor(),
                                             selected_clip,
@@ -421,6 +431,7 @@ impl EditorView {
                                         )
                                     },
                                     "midi-clip-visual".into(),
+                                    active_theme,
                                 ) {
                                     overlays.push(fragment.into_any_element());
                                 }

@@ -73,15 +73,20 @@ impl EditorView {
         }
     }
 
-    pub(super) fn locator_color(&self, row: &ArrangementLocatorAppearance, frame: u64) -> u32 {
+    pub(super) fn locator_color(
+        &self,
+        row: &ArrangementLocatorAppearance,
+        frame: u64,
+        theme: impl theme::ThemeSource,
+    ) -> u32 {
         if frame == row.frame {
-            Self::locator_display_color(row.color)
+            Self::locator_display_color(theme, row.color)
         } else {
-            self.locator_color_at_frame(frame)
+            self.locator_color_at_frame(frame, theme)
         }
     }
 
-    pub(super) fn locator_color_at_frame(&self, frame: u64) -> u32 {
+    pub(super) fn locator_color_at_frame(&self, frame: u64, theme: impl theme::ThemeSource) -> u32 {
         let color = self.state.as_ref().and_then(|state| {
             let sections = state.project.arrangement_sections();
             let tempo = state.project.tempo_map();
@@ -97,13 +102,17 @@ impl EditorView {
                 .filter(|start| *start <= frame)
                 .map(|_| section.color())
         });
-        Self::locator_display_color(color)
+        Self::locator_display_color(theme, color)
     }
 
-    pub(super) fn locator_display_color(color: Option<hex_project::ElementColor>) -> u32 {
+    pub(super) fn locator_display_color(
+        theme: impl theme::ThemeSource,
+        color: Option<hex_project::ElementColor>,
+    ) -> u32 {
+        let active_theme = theme.active_theme();
         color.map_or_else(
-            || theme::color(theme::PaletteRole::Muted),
-            |color| theme::element_colors(color).accent,
+            || theme::color_in(active_theme, theme::PaletteRole::Muted),
+            |color| theme::element_colors(active_theme, color).accent,
         )
     }
 

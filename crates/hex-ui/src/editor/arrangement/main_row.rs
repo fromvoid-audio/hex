@@ -18,6 +18,7 @@ impl EditorView {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Div {
+        let active_theme = theme::ActiveTheme::get(cx);
         let state = self.state.clone();
         let automation = state.as_ref().and_then(|state| {
             crate::editor::device_automation::overlay(
@@ -97,7 +98,7 @@ impl EditorView {
                 viewport,
                 section_coverage,
             ))
-            .children(self.main_time_selection_overlay(viewport))
+            .children(self.main_time_selection_overlay(viewport, active_theme))
             .children(section_elements)
             .children([self.section_pointer_events(cx)])
             .children(automation)
@@ -129,7 +130,7 @@ impl EditorView {
                 .inset_0(),
             )
             .children(self.time_selection_cursor_layer())
-            .children([self.locator_lines(viewport, 0.0, "locator-main-line")]);
+            .children([self.locator_lines(viewport, 0.0, "locator-main-line", active_theme)]);
         let row = div()
             .on_scroll_wheel(cx.listener(|view, event: &ScrollWheelEvent, _, cx| {
                 view.resize_row_wheel(None, event, cx);
@@ -140,8 +141,14 @@ impl EditorView {
             .flex_shrink()
             .flex()
             .border_t_1()
-            .border_color(rgb(theme::color(theme::PaletteRole::Border)))
-            .bg(rgb(theme::color(theme::PaletteRole::Surface)))
+            .border_color(rgb(theme::color_in(
+                active_theme,
+                theme::PaletteRole::Border,
+            )))
+            .bg(rgb(theme::color_in(
+                active_theme,
+                theme::PaletteRole::Surface,
+            )))
             .child(lane)
             .child(
                 div()
@@ -179,9 +186,20 @@ impl EditorView {
                     .gap_1()
                     .px_1()
                     .border_l_1()
-                    .border_color(rgb(theme::color(theme::PaletteRole::Border)))
-                    .bg(rgb(theme::color(theme::PaletteRole::Raised)))
-                    .hover(|style| style.bg(rgb(theme::color(theme::PaletteRole::Hover))))
+                    .border_color(rgb(theme::color_in(
+                        active_theme,
+                        theme::PaletteRole::Border,
+                    )))
+                    .bg(rgb(theme::color_in(
+                        active_theme,
+                        theme::PaletteRole::Raised,
+                    )))
+                    .hover(move |style| {
+                        style.bg(rgb(theme::color_in(
+                            active_theme,
+                            theme::PaletteRole::Hover,
+                        )))
+                    })
                     .text_xs()
                     .child(
                         div()
@@ -189,9 +207,10 @@ impl EditorView {
                             .child(theme::text("main")),
                     )
                     .child(div().flex_1())
-                    .children(
-                        self.track_latency_indicator(crate::editor::track_latency::Owner::Main),
-                    )
+                    .children(self.track_latency_indicator(
+                        active_theme,
+                        crate::editor::track_latency::Owner::Main,
+                    ))
                     .child(self.sample_arm_button(crate::editor::sample_recorder::Arm::Main, cx))
                     .children(
                         (self.main_track_height()
@@ -202,6 +221,7 @@ impl EditorView {
                         crate::editor::playback_subviews::MeterTarget::Main {
                             height: self.main_track_height(),
                         },
+                        &*cx,
                     )]),
             );
         let extra = state.as_ref().map(|state| {

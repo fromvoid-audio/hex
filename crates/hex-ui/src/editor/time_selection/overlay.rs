@@ -11,6 +11,7 @@ impl EditorView {
         &self,
         selection: TimeSelection,
         viewport: super::super::viewport::Viewport,
+        active_theme: theme::ActiveTheme,
     ) -> Option<Div> {
         if selection.end_frame < viewport.start || selection.end_frame > viewport.end()? {
             return None;
@@ -30,7 +31,10 @@ impl EditorView {
             .top(px(2.0))
             .size(px(5.0))
             .rounded_full()
-            .bg(rgb(theme::color(theme::PaletteRole::Background)));
+            .bg(rgb(theme::color_in(
+                active_theme,
+                theme::PaletteRole::Background,
+            )));
         Some(if selection.end_frame > selection.anchor_frame {
             marker.right_0()
         } else {
@@ -47,6 +51,7 @@ impl EditorView {
         scale_factor: f32,
         cx: &mut Context<Self>,
     ) -> Option<Stateful<Div>> {
+        let active_theme = theme::ActiveTheme::get(cx);
         let raw_selection = self.interaction.time_selection?;
         let tracks = self.state.as_ref()?.project.tracks();
         // A pending structural preview may display a projected row index.
@@ -106,12 +111,10 @@ impl EditorView {
                         ),
                 );
             }
-            let color = self
-                .interaction
-                .edit_cursor
-                .map_or(theme::color(theme::PaletteRole::Text), |cursor| {
-                    cursor.color()
-                });
+            let color = self.interaction.edit_cursor.map_or(
+                theme::color_in(active_theme, theme::PaletteRole::Text),
+                |cursor| cursor.color(active_theme),
+            );
             return Some(
                 div()
                     .id(("edit-cursor-line", track.value()))
@@ -152,7 +155,7 @@ impl EditorView {
                     div()
                         .absolute()
                         .inset_0()
-                        .bg(rgb(theme::time_selection_fill()))
+                        .bg(rgb(theme::time_selection_fill(active_theme)))
                         .opacity(theme::TIME_SELECTION_OPACITY)
                         .child(
                             div()
@@ -197,15 +200,18 @@ impl EditorView {
                                     .absolute()
                                     .inset_0()
                                 }))
-                                .hover(|style| {
-                                    style.bg(rgb(theme::color(theme::PaletteRole::Text)))
+                                .hover(move |style| {
+                                    style.bg(rgb(theme::color_in(
+                                        active_theme,
+                                        theme::PaletteRole::Text,
+                                    )))
                                 }),
                         ),
                 )
                 .children(
                     if track_index == first_index && !self.interaction.time_selection_project_scope
                     {
-                        self.time_selection_binary_marker(raw_selection, viewport)
+                        self.time_selection_binary_marker(raw_selection, viewport, active_theme)
                     } else {
                         None
                     },
@@ -216,7 +222,9 @@ impl EditorView {
     pub(in super::super) fn main_time_selection_overlay(
         &self,
         viewport: super::super::viewport::Viewport,
+        theme: impl theme::ThemeSource,
     ) -> Option<Stateful<Div>> {
+        let active_theme = theme.active_theme();
         if !self.interaction.time_selection_project_scope {
             return None;
         }
@@ -263,12 +271,10 @@ impl EditorView {
                         ),
                 );
             }
-            let color = self
-                .interaction
-                .edit_cursor
-                .map_or(theme::color(theme::PaletteRole::Text), |cursor| {
-                    cursor.color()
-                });
+            let color = self.interaction.edit_cursor.map_or(
+                theme::color_in(active_theme, theme::PaletteRole::Text),
+                |cursor| cursor.color(active_theme),
+            );
             return Some(
                 div()
                     .id("main-project-edit-cursor")
@@ -309,7 +315,7 @@ impl EditorView {
                     div()
                         .absolute()
                         .inset_0()
-                        .bg(rgb(theme::time_selection_fill()))
+                        .bg(rgb(theme::time_selection_fill(active_theme)))
                         .opacity(theme::TIME_SELECTION_OPACITY)
                         .child(
                             div()
@@ -320,12 +326,15 @@ impl EditorView {
                                 .w_full()
                                 .h(relative(SELECTION_HANDLE_FRACTION))
                                 .cursor(CursorStyle::OpenHand)
-                                .hover(|style| {
-                                    style.bg(rgb(theme::color(theme::PaletteRole::Text)))
+                                .hover(move |style| {
+                                    style.bg(rgb(theme::color_in(
+                                        active_theme,
+                                        theme::PaletteRole::Text,
+                                    )))
                                 }),
                         ),
                 )
-                .children(self.time_selection_binary_marker(selection, viewport)),
+                .children(self.time_selection_binary_marker(selection, viewport, active_theme)),
         )
     }
 
@@ -334,6 +343,7 @@ impl EditorView {
         track: TrackId,
         track_index: usize,
         viewport: super::super::viewport::Viewport,
+        theme: impl theme::ThemeSource,
     ) -> Option<Stateful<Div>> {
         let display = self.time_range_move_display()?;
         let preview = display;
@@ -361,7 +371,7 @@ impl EditorView {
                 .bottom_0()
                 .left(relative(left as f32))
                 .w(relative(width as f32))
-                .bg(rgb(theme::time_selection_fill()))
+                .bg(rgb(theme::time_selection_fill(theme)))
                 .opacity(theme::TIME_SELECTION_PREVIEW_OPACITY)
                 .cursor(if preview.copy_modifier {
                     CursorStyle::DragCopy

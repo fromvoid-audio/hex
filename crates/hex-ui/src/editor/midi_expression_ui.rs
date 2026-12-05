@@ -442,6 +442,7 @@ struct NoteExprVisual {
 
 impl EditorView {
     pub(super) fn expression_mode_tabs(&self, cx: &mut ViewContext<Self>) -> Div {
+        let active_theme = theme::ActiveTheme::get(cx);
         let active = self.midi_editor.velocity.mode;
         let tab = |id: &'static str,
                    label: &'static str,
@@ -454,12 +455,12 @@ impl EditorView {
                 .px_1()
                 .rounded_sm()
                 .text_xs()
-                .bg(rgb(theme::color(if active_match {
+                .bg(rgb(active_theme.color(if active_match {
                     theme::PaletteRole::Primary
                 } else {
                     theme::PaletteRole::Surface
                 })))
-                .text_color(rgb(theme::color(if active_match {
+                .text_color(rgb(active_theme.color(if active_match {
                     theme::PaletteRole::Background
                 } else {
                     theme::PaletteRole::Muted
@@ -515,6 +516,7 @@ impl EditorView {
     }
 
     pub(super) fn expression_mode_controls(&self, clip: ClipId, cx: &mut ViewContext<Self>) -> Div {
+        let active_theme = theme::ActiveTheme::get(cx);
         let mode = self.midi_editor.velocity.mode;
         if mode.is_mpe_note_mode() {
             let sub = |id: &'static str, label: &'static str, target: ExpressionLaneMode| {
@@ -524,7 +526,7 @@ impl EditorView {
                     .debug_selector(move || id.into())
                     .cursor_pointer()
                     .px_1()
-                    .text_color(rgb(theme::color(if selected {
+                    .text_color(rgb(active_theme.color(if selected {
                         theme::PaletteRole::Primary
                     } else {
                         theme::PaletteRole::Muted
@@ -569,7 +571,7 @@ impl EditorView {
                     .debug_selector(|| "midi-expression-clear".into())
                     .cursor_pointer()
                     .px_1()
-                    .text_color(rgb(theme::color(if enabled {
+                    .text_color(rgb(active_theme.color(if enabled {
                         theme::PaletteRole::Text
                     } else {
                         theme::PaletteRole::Muted
@@ -648,6 +650,7 @@ impl EditorView {
             Vec::new()
         };
 
+        let active_theme = theme::ActiveTheme::get(cx);
         let paint_points = lane_points.clone();
         let paint_notes = note_visuals.clone();
 
@@ -660,7 +663,7 @@ impl EditorView {
                 .h_full()
                 .min_w_0()
                 .overflow_hidden()
-                .bg(rgb(theme::color(theme::PaletteRole::Background)))
+                .bg(rgb(active_theme.color(theme::PaletteRole::Background)))
                 .track_focus(&self.midi_editor.focus)
                 .key_context("hex_midi")
                 .child(
@@ -668,7 +671,8 @@ impl EditorView {
                         |bounds, window, _| {
                             window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal)
                         },
-                        move |bounds, _hitbox, window, _cx| {
+                        move |bounds, _hitbox, window, cx| {
+                            let paint_theme = theme::ActiveTheme::get(cx);
                             let width = f32::from(bounds.size.width);
                             let height = f32::from(bounds.size.height);
                             if !width.is_finite()
@@ -691,9 +695,9 @@ impl EditorView {
                             };
 
                             // Reference guide lines (centerline highlighted for bipolar lanes).
-                            let border = theme::color(theme::PaletteRole::Border);
-                            let muted = theme::color(theme::PaletteRole::Muted);
-                            let primary = theme::color(theme::PaletteRole::Primary);
+                            let border = paint_theme.color(theme::PaletteRole::Border);
+                            let muted = paint_theme.color(theme::PaletteRole::Muted);
+                            let primary = paint_theme.color(theme::PaletteRole::Primary);
                             let top_y = LANE_VERTICAL_PADDING_PX;
                             let mid_y = height * 0.5;
                             let bot_y = height - LANE_VERTICAL_PADDING_PX;

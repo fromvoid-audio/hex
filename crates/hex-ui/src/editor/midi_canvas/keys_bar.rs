@@ -3,6 +3,7 @@ use super::*;
 
 impl EditorView {
     pub(super) fn piano_keys(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let active_theme = theme::ActiveTheme::get(cx);
         let viewport = self.midi_editor.piano_pitch;
         let held = self.midi_live_pitches();
         let entity = cx.entity();
@@ -13,7 +14,7 @@ impl EditorView {
                 "midi-piano-keys".into(),
                 hex_widgets::SplitterHandleConfig::thin(
                     hex_widgets::SplitterAxis::Horizontal,
-                    theme::color(theme::PaletteRole::Surface),
+                    active_theme.color(theme::PaletteRole::Surface),
                 ),
             )
             .relative()
@@ -45,21 +46,21 @@ impl EditorView {
                     .text_size(px(7.0))
                     .debug_selector(move || format!("midi-piano-key-{pitch}"))
                     .text_color(rgb(if held[usize::from(pitch)] {
-                        theme::color(theme::PaletteRole::Background)
+                        active_theme.color(theme::PaletteRole::Background)
                     } else if black {
-                        theme::color(theme::PaletteRole::Muted)
+                        active_theme.color(theme::PaletteRole::Muted)
                     } else {
-                        theme::color(theme::PaletteRole::Text)
+                        active_theme.color(theme::PaletteRole::Text)
                     }))
                     .bg(rgb(if held[usize::from(pitch)] {
-                        theme::color(theme::PaletteRole::Primary)
+                        active_theme.color(theme::PaletteRole::Primary)
                     } else if black {
-                        theme::color(theme::PaletteRole::Background)
+                        active_theme.color(theme::PaletteRole::Background)
                     } else {
-                        theme::color(theme::PaletteRole::Raised)
+                        active_theme.color(theme::PaletteRole::Raised)
                     }))
                     .border_b_1()
-                    .border_color(rgb(theme::color(theme::PaletteRole::Border)))
+                    .border_color(rgb(active_theme.color(theme::PaletteRole::Border)))
                     .child(theme::text(label)),
             );
         }
@@ -115,9 +116,10 @@ impl EditorView {
     pub(super) fn midi_audition_button(&self, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
         const HINT: &str =
             "toggle note audition · selection plays up to 17 notes · live midi stays connected";
-        let mut style = theme::action_style();
+        let active_theme = theme::ActiveTheme::get(cx);
+        let mut style = theme::action_style(active_theme);
         if self.midi_editor.audition.enabled {
-            let control = theme::control_style();
+            let control = theme::control_style(active_theme);
             style.background = control.accent;
             style.text = control.accent_text;
             style.hover_background = control.accent;
@@ -156,21 +158,23 @@ impl EditorView {
 
     pub(in crate::editor) fn midi_button(
         &self,
+        theme: impl theme::ThemeSource,
         label: &'static str,
         tooltip: &'static str,
         click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
     ) -> gpui::Stateful<Div> {
-        self.midi_button_with_id(tooltip, label, tooltip, click)
+        self.midi_button_with_id(theme, tooltip, label, tooltip, click)
     }
 
     pub(in crate::editor) fn midi_button_with_id(
         &self,
+        theme: impl theme::ThemeSource,
         id: &'static str,
         label: &'static str,
         tooltip: &'static str,
         click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
     ) -> gpui::Stateful<Div> {
-        let button = hex_widgets::action(theme::text(label), theme::action_style())
+        let button = hex_widgets::action(theme::text(label), theme::action_style(theme))
             .id(id)
             .w(px(25.0))
             .h(px(22.0))

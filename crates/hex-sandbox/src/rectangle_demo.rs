@@ -420,7 +420,8 @@ impl Render for RectangleDemo {
             let focus = self.focus.clone();
             self.blur = Some(cx.on_blur(&focus, window, |view, _, cx| view.cancel(cx)));
         }
-        let style = theme::control_style();
+        let active_theme = theme::ActiveTheme::get(cx);
+        let style = theme::control_style(active_theme);
         let display = self
             .pending
             .as_ref()
@@ -472,6 +473,7 @@ impl Render for RectangleDemo {
                 };
                 let identity = section.color();
                 section_surface::surface(
+                    active_theme,
                     (start, end - start),
                     pixel_width,
                     section_surface::CHAMFER,
@@ -489,7 +491,7 @@ impl Render for RectangleDemo {
                         })
                 }))
                 .child(
-                    section_surface::header(identity, selected, false, 14.0)
+                    section_surface::header(active_theme, identity, selected, false, 14.0)
                         .debug_selector({
                             let id = self.id.clone();
                             move || format!("{id}-section-header-{index}")
@@ -645,7 +647,7 @@ impl Render for RectangleDemo {
                             .id("accept")
                             .child(hex_widgets::action(
                                 theme::text("accept pending"),
-                                theme::action_style(),
+                                theme::action_style(active_theme),
                             ))
                             .on_click(cx.listener(|view, _, _, cx| view.settle(true, cx))),
                     )
@@ -654,7 +656,7 @@ impl Render for RectangleDemo {
                             .id("refuse")
                             .child(hex_widgets::action(
                                 theme::text("refuse pending"),
-                                theme::action_style(),
+                                theme::action_style(active_theme),
                             ))
                             .on_click(cx.listener(|view, _, _, cx| view.settle(false, cx))),
                     ),

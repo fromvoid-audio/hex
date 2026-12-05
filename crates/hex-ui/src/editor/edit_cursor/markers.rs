@@ -16,6 +16,7 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) -> Option<Div> {
         use hex_widgets::{TimeMarkerEndpoint as Endpoint, time_position_marker};
+        let active_theme = theme::ActiveTheme::get(cx);
         let locked = self.valid_locked_play_start();
         let cursor = self
             .interaction
@@ -78,7 +79,7 @@ impl EditorView {
                         position,
                         endpoint,
                         edge,
-                        theme::time_position_marker_color(),
+                        theme::time_position_marker_color(active_theme),
                     )
                 }) {
                     markers.push(marker.into_any_element());
@@ -92,7 +93,7 @@ impl EditorView {
                     position,
                     Endpoint::Point,
                     edge,
-                    theme::time_position_marker_color(),
+                    theme::time_position_marker_color(active_theme),
                 )
             })
         {
@@ -116,7 +117,7 @@ impl EditorView {
                     position,
                     Endpoint::Point,
                     edge,
-                    theme::time_position_marker_color(),
+                    theme::time_position_marker_color(active_theme),
                 )
             })
         {
@@ -182,7 +183,10 @@ impl EditorView {
                     position,
                     Endpoint::Point,
                     edge,
-                    locked.map_or_else(theme::time_position_marker_color, |point| point.color()),
+                    locked.map_or_else(
+                        || theme::time_position_marker_color(active_theme),
+                        |point| point.locked_color(active_theme),
+                    ),
                 )
             }
         {
@@ -277,7 +281,7 @@ impl EditorView {
                     position,
                     Endpoint::Point,
                     edge,
-                    theme::time_position_marker_color(),
+                    theme::time_position_marker_color(active_theme),
                 )
             })
         {
@@ -309,6 +313,7 @@ impl EditorView {
             clip_editor_start,
             cx,
         );
+        let active_theme = theme::ActiveTheme::get(cx);
         let line = if guide.is_some() {
             None
         } else if self.interaction.play_start_at_beginning
@@ -316,7 +321,7 @@ impl EditorView {
         {
             Some((
                 0,
-                theme::time_position_marker_color(),
+                theme::time_position_marker_color(active_theme),
                 "transport-start-line",
                 false,
             ))
@@ -324,7 +329,7 @@ impl EditorView {
             self.project_point_cursor().map(|cursor| {
                 (
                     cursor.frame,
-                    cursor.color(),
+                    cursor.color(active_theme),
                     "project-edit-cursor-line",
                     true,
                 )

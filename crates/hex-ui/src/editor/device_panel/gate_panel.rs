@@ -33,6 +33,7 @@ pub(super) fn render_body(
     device: DeviceId,
     device_view: &NativeDeviceView,
 ) -> Stateful<Div> {
+    let active_theme = theme::ActiveTheme::get(cx);
     let identity = DeviceControlIdentity {
         class: NativeDeviceClass::Effect,
         type_id: device_view.type_id,
@@ -95,6 +96,7 @@ pub(super) fn render_body(
             .child(ctrl)
     };
     let extras = crate::device_composition::dense_rail(
+        active_theme,
         crate::device_composition::rail_column()
             .w(px(126.0))
             .flex_shrink_0()
@@ -133,7 +135,7 @@ pub(super) fn render_body(
     )
     .w(px(126.0))
     .flex_shrink_0();
-    crate::device_composition::paired_rails(first, second)
+    crate::device_composition::paired_rails(active_theme, first, second)
         .child(extras)
         .id(ElementId::Name(
             format!("device-body-{}", device.value()).into(),

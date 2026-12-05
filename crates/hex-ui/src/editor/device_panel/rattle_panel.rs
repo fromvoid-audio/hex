@@ -94,19 +94,20 @@ pub(super) fn render_body(
     device: &Device,
     device_view: &NativeDeviceView,
 ) -> Stateful<Div> {
+    let active_theme = theme::ActiveTheme::get(cx);
     let id = device.id();
     let parameter = device_view
         .parameters
         .iter()
         .find(|p| p.descriptor.id == DRIVE);
     let preview = parameter.and_then(|p| preview(view, device, p.value));
-    let mut body = crate::device_composition::body()
+    let mut body = crate::device_composition::body(active_theme)
         .flex_col()
         .gap(px(3.0))
         .p(px(4.0));
     if let (Some(parameter), Some(preview)) = (parameter, preview) {
-        let color = automation_tint::graph_accent(Some(device), [DRIVE])
-            .unwrap_or_else(|| theme::color(theme::PaletteRole::WarmAccent));
+        let color = automation_tint::graph_accent(active_theme, Some(device), [DRIVE])
+            .unwrap_or_else(|| theme::color_in(active_theme, theme::PaletteRole::WarmAccent));
         let display = div()
             .debug_selector(move || format!("rattle-diamonds-{}", id.value()))
             .w_full()
@@ -157,7 +158,7 @@ pub(super) fn render_body(
             },
         );
         body = body
-            .child(crate::device_composition::plot(display))
+            .child(crate::device_composition::plot(active_theme, display))
             .child(div().flex().justify_center().flex_shrink_0().child(drive));
     } else {
         view.device_panel.rattle_previews.remove(&id);

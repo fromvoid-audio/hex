@@ -190,24 +190,37 @@ fn background(ramp: theme::ClipHeaderRamp, first: f32, last: f32) -> Background 
     )
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct HeaderGradientPaint {
+    pub bounds: Bounds<Pixels>,
+    pub header_height: f32,
+    pub stroke: f32,
+    pub cut: f32,
+    pub color: u32,
+}
+
 impl HeaderGradient {
     /// Match the backdrop's temporal width and inset inside its outline. A
     /// segment crossing the upper-right cut has a small clipped top polygon.
     pub(super) fn paint(
         &self,
-        bounds: Bounds<Pixels>,
-        header_height: f32,
-        stroke: f32,
-        cut: f32,
-        color: u32,
+        paint: HeaderGradientPaint,
         window: &mut Window,
+        theme: impl theme::ThemeSource,
     ) {
+        let HeaderGradientPaint {
+            bounds,
+            header_height,
+            stroke,
+            cut,
+            color,
+        } = paint;
         let top = bounds.top() + px(1.0);
         let bottom = (bounds.top() + px(header_height)).min(bounds.bottom() - px(1.0));
         if top >= bottom {
             return;
         }
-        let ramp = theme::ClipHeaderRamp::new(color);
+        let ramp = theme::ClipHeaderRamp::new(theme, color);
         let cut_x = bounds.right() - px(cut);
         let diagonal =
             |x: Pixels| bounds.top() + (x - cut_x) + px(stroke * std::f32::consts::SQRT_2);

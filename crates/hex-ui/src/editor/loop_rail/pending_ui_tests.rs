@@ -117,7 +117,7 @@ fn assert_loop_paint(visual: &mut VisualTestContext, enabled: Option<bool>, mess
         } else {
             (theme::PaletteRole::Muted, 0.62)
         };
-        gpui::Hsla::from(rgb(theme::color(role)))
+        gpui::Hsla::from(rgb(theme::color_in(&*visual, role)))
             .alpha(opacity)
             .into()
     });
@@ -148,7 +148,7 @@ fn assert_loop_paint(visual: &mut VisualTestContext, enabled: Option<bool>, mess
         };
         let button_colors = visual.rendered_monochrome_colors("transport-loop-toggle");
         assert!(
-            button_colors.contains(&rgb(theme::color(button_role)).into()),
+            button_colors.contains(&rgb(theme::color_in(&*visual, button_role)).into()),
             "{message}: toolbar glyph colors {button_colors:?}"
         );
     }

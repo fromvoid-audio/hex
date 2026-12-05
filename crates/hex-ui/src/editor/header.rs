@@ -44,8 +44,10 @@ pub(super) enum TitlebarControl {
 
 #[cfg(not(target_os = "windows"))]
 pub(super) fn window_controls(
+    theme: impl theme::ThemeSource,
     on_control: impl Fn(TitlebarControl) -> Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>,
 ) -> Stateful<Div> {
+    let muted = theme::color_in(theme, theme::PaletteRole::Muted);
     let controls = [
         (TitlebarControl::Close, "close window", 0xe65c4f),
         (TitlebarControl::Minimize, "minimize window", 0xd8a63b),
@@ -95,7 +97,7 @@ pub(super) fn window_controls(
                     div()
                         .size(px(10.0))
                         .rounded_full()
-                        .bg(rgb(theme::color(theme::PaletteRole::Muted)))
+                        .bg(rgb(muted))
                         .group_hover("window-control", move |style| style.bg(rgb(hover_color))),
                 )
                 .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -109,7 +111,8 @@ pub(super) fn window_controls(
     lights
 }
 
-pub(super) fn toolbar_row() -> Stateful<Div> {
+pub(super) fn toolbar_row(theme: impl theme::ThemeSource) -> Stateful<Div> {
+    let active_theme = theme.active_theme();
     let row = div()
         .id("editor-toolbar")
         .debug_selector(|| "editor-toolbar".into())
@@ -121,8 +124,8 @@ pub(super) fn toolbar_row() -> Stateful<Div> {
         .pl(px(theme::TITLEBAR_LEADING_INSET))
         .pr_2()
         .border_b_1()
-        .border_color(rgb(theme::color(theme::PaletteRole::Border)))
-        .bg(rgb(theme::color(theme::PaletteRole::Surface)));
+        .border_color(rgb(active_theme.color(theme::PaletteRole::Border)))
+        .bg(rgb(active_theme.color(theme::PaletteRole::Surface)));
     if cfg!(target_os = "windows") {
         // On Windows, `WindowControlArea::Drag` (`HTCAPTION`) handles
         // double-click maximize/restore natively.

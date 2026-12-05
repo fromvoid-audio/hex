@@ -1985,9 +1985,9 @@ fn check_resize_lane_paint(
                 .expect("actual clip-local feedback")
                 .0,
             gpui::Hsla::from(gpui::rgb(if clip_selected {
-                crate::theme::color(crate::theme::PaletteRole::Primary)
+                crate::theme::color_in(&visual, crate::theme::PaletteRole::Primary)
             } else {
-                crate::theme::color(crate::theme::PaletteRole::ClipOutline)
+                crate::theme::color_in(&visual, crate::theme::PaletteRole::ClipOutline)
             }))
         );
         // A captured source never adopts whole-lane drop styling while

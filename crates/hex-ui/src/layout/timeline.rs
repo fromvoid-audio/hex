@@ -5,6 +5,7 @@ use hex_engine::live::{Command, Mode, NAMES, TRACKS};
 
 impl Daw {
     pub(crate) fn arrangement(&self, cx: &mut Context<Self>, beat: f64) -> Div {
+        let active_theme = theme::ActiveTheme::get(cx);
         let mut rows = div().flex().flex_col();
         for track in 0..TRACKS {
             let mut clips = div()
@@ -15,7 +16,7 @@ impl Daw {
                 .px_1()
                 .items_center()
                 .border_r_1()
-                .border_color(rgb(theme::color(theme::PaletteRole::Grid)));
+                .border_color(rgb(active_theme.color(theme::PaletteRole::Grid)));
             for scene in 0..2 {
                 let label = if scene == 0 { "a" } else { "b" };
                 clips = clips.child(
@@ -29,10 +30,12 @@ impl Daw {
                         .cursor_pointer()
                         .border_l_2()
                         .border_color(rgb(TRACK_COLORS[track]))
-                        .bg(rgb(theme::color(theme::PaletteRole::Clip)))
-                        .hover(|style| style.bg(rgb(theme::color(theme::PaletteRole::Hover))))
+                        .bg(rgb(active_theme.color(theme::PaletteRole::Clip)))
+                        .hover(move |style| {
+                            style.bg(rgb(active_theme.color(theme::PaletteRole::Hover)))
+                        })
                         .text_xs()
-                        .text_color(rgb(theme::color(theme::PaletteRole::Text)))
+                        .text_color(rgb(active_theme.color(theme::PaletteRole::Text)))
                         .child(theme::text(format!("{} · {}", NAMES[track], label)))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.selected = track;
@@ -48,7 +51,7 @@ impl Daw {
                     .bottom_0()
                     .left(gpui::relative(position))
                     .w(px(1.0))
-                    .bg(rgb(theme::color(theme::PaletteRole::Primary))),
+                    .bg(rgb(active_theme.color(theme::PaletteRole::Primary))),
             );
             rows = rows.child(
                 div()
@@ -56,12 +59,12 @@ impl Daw {
                     .flex_shrink_0()
                     .flex()
                     .border_b_1()
-                    .border_color(rgb(theme::color(theme::PaletteRole::Border)))
+                    .border_color(rgb(active_theme.color(theme::PaletteRole::Border)))
                     .child(clips)
                     .child(self.track(self.selected == track, track, cx)),
             );
         }
-        let main = Self::ruler();
+        let main = Self::ruler(active_theme);
         div()
             .flex()
             .flex_col()
@@ -76,26 +79,26 @@ impl Daw {
                     .flex()
                     .flex_col()
                     .child(rows)
-                    .child(Self::empty_grid(true)),
+                    .child(Self::empty_grid(active_theme, true)),
             )
     }
 
-    pub(crate) fn ruler() -> Div {
+    pub(crate) fn ruler(active_theme: theme::ActiveTheme) -> Div {
         let mut ruler = div()
             .h(px(24.0))
             .flex()
             .border_b_1()
-            .border_color(rgb(theme::color(theme::PaletteRole::Border)))
-            .bg(rgb(theme::color(theme::PaletteRole::Surface)));
+            .border_color(rgb(active_theme.color(theme::PaletteRole::Border)))
+            .bg(rgb(active_theme.color(theme::PaletteRole::Surface)));
         for beat in 0..8 {
             ruler = ruler.child(
                 div()
                     .flex_1()
                     .border_l_1()
-                    .border_color(rgb(theme::color(theme::PaletteRole::Grid)))
+                    .border_color(rgb(active_theme.color(theme::PaletteRole::Grid)))
                     .px_1()
                     .text_xs()
-                    .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                    .text_color(rgb(active_theme.color(theme::PaletteRole::Muted)))
                     .child(theme::text(format!("{}.{}", beat / 4 + 1, beat % 4 + 1))),
             );
         }
@@ -103,12 +106,12 @@ impl Daw {
         ruler
     }
 
-    fn empty_grid(trailing_header: bool) -> Div {
+    fn empty_grid(active_theme: theme::ActiveTheme, trailing_header: bool) -> Div {
         let mut grid = div()
             .relative()
             .flex_1()
             .min_h_0()
-            .bg(rgb(theme::color(theme::PaletteRole::Background)));
+            .bg(rgb(active_theme.color(theme::PaletteRole::Background)));
         if trailing_header {
             grid = grid.mr(px(100.0));
         }
@@ -120,7 +123,7 @@ impl Daw {
                     .bottom_0()
                     .left(gpui::relative(beat as f32 / 8.0))
                     .w(px(1.0))
-                    .bg(rgb(theme::color(theme::PaletteRole::Grid))),
+                    .bg(rgb(active_theme.color(theme::PaletteRole::Grid))),
             );
         }
         for row in 1..6 {
@@ -131,7 +134,7 @@ impl Daw {
                     .right_0()
                     .top(gpui::relative(row as f32 / 6.0))
                     .h(px(1.0))
-                    .bg(rgb(theme::color(theme::PaletteRole::Grid))),
+                    .bg(rgb(active_theme.color(theme::PaletteRole::Grid))),
             );
         }
         grid
@@ -143,6 +146,7 @@ impl Daw {
         track: usize,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<Div> {
+        let active_theme = theme::ActiveTheme::get(cx);
         div()
             .id(("track-header", track))
             .w(px(100.0))
@@ -153,18 +157,18 @@ impl Daw {
             .px_2()
             .cursor_pointer()
             .bg(rgb(if selected {
-                theme::color(theme::PaletteRole::Raised)
+                active_theme.color(theme::PaletteRole::Raised)
             } else {
-                theme::color(theme::PaletteRole::Surface)
+                active_theme.color(theme::PaletteRole::Surface)
             }))
-            .hover(|style| style.bg(rgb(theme::color(theme::PaletteRole::Hover))))
+            .hover(move |style| style.bg(rgb(active_theme.color(theme::PaletteRole::Hover))))
             .border_l_2()
             .border_color(rgb(TRACK_COLORS[track]))
             .text_xs()
             .text_color(rgb(if selected {
-                theme::color(theme::PaletteRole::Text)
+                active_theme.color(theme::PaletteRole::Text)
             } else {
-                theme::color(theme::PaletteRole::Muted)
+                active_theme.color(theme::PaletteRole::Muted)
             }))
             .child(theme::text(NAMES[track]))
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -174,6 +178,7 @@ impl Daw {
     }
 
     pub(crate) fn session(&self, cx: &mut Context<Self>, active_scene: usize) -> Div {
+        let active_theme = theme::ActiveTheme::get(cx);
         let mut rows = div().flex().flex_col();
         let mut track_labels = div().flex().flex_1();
         for track in 0..TRACKS {
@@ -193,14 +198,14 @@ impl Daw {
                 .flex_shrink_0()
                 .flex()
                 .border_b_1()
-                .border_color(rgb(theme::color(theme::PaletteRole::Border)))
+                .border_color(rgb(active_theme.color(theme::PaletteRole::Border)))
                 .child(
                     div()
                         .w(px(100.0))
                         .flex_shrink_0()
                         .px_2()
                         .text_xs()
-                        .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                        .text_color(rgb(active_theme.color(theme::PaletteRole::Muted)))
                         .child(theme::text("scene")),
                 )
                 .child(track_labels),
@@ -211,7 +216,7 @@ impl Daw {
                 .flex_shrink_0()
                 .flex()
                 .border_b_1()
-                .border_color(rgb(theme::color(theme::PaletteRole::Border)));
+                .border_color(rgb(active_theme.color(theme::PaletteRole::Border)));
             row = row.child(
                 div()
                     .w(px(100.0))
@@ -222,9 +227,9 @@ impl Daw {
                     .px_2()
                     .text_xs()
                     .text_color(rgb(if active_scene == scene {
-                        theme::color(theme::PaletteRole::Primary)
+                        active_theme.color(theme::PaletteRole::Primary)
                     } else {
-                        theme::color(theme::PaletteRole::Muted)
+                        active_theme.color(theme::PaletteRole::Muted)
                     }))
                     .child(theme::text(format!(
                         "scene {}",
@@ -232,7 +237,8 @@ impl Daw {
                     )))
                     .child(
                         Self::with_tooltip(
-                            Self::button("▶", active_scene == scene).id(("scene-launch", scene)),
+                            Self::button(active_theme, "▶", active_scene == scene)
+                                .id(("scene-launch", scene)),
                             if scene == 0 {
                                 "launch scene a · bar quantized"
                             } else {
@@ -255,7 +261,7 @@ impl Daw {
                         .items_center()
                         .px_1()
                         .border_l_1()
-                        .border_color(rgb(theme::color(theme::PaletteRole::Grid)))
+                        .border_color(rgb(active_theme.color(theme::PaletteRole::Grid)))
                         .child(
                             div()
                                 .w_full()
@@ -265,9 +271,9 @@ impl Daw {
                                 .px_2()
                                 .border_l_2()
                                 .border_color(rgb(TRACK_COLORS[track]))
-                                .bg(rgb(theme::color(theme::PaletteRole::Clip)))
+                                .bg(rgb(active_theme.color(theme::PaletteRole::Clip)))
                                 .text_xs()
-                                .text_color(rgb(theme::color(theme::PaletteRole::Text)))
+                                .text_color(rgb(active_theme.color(theme::PaletteRole::Text)))
                                 .child(theme::text(format!(
                                     "{} · {}",
                                     NAMES[track],
@@ -284,6 +290,6 @@ impl Daw {
             .flex_1()
             .min_h_0()
             .child(rows)
-            .child(Self::empty_grid(false))
+            .child(Self::empty_grid(active_theme, false))
     }
 }

@@ -537,14 +537,6 @@ fn slash_mutes_and_unmutes_selected_time_range_and_preserves_selection(cx: &mut 
 #[gpui::test]
 fn play_start_marker_follows_clip_phase_and_viewport_without_editing(cx: &mut TestAppContext) {
     use crate::theme;
-    struct Restore(hex_preferences::ThemePreferences);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            theme::apply_preferences(self.0);
-        }
-    }
-    let _restore = Restore(theme::preferences());
-
     let (handle, editor, _, clip) = super::super::clip_view_ui_test::audio_detail_fixture(cx);
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.run_until_parked();
@@ -618,15 +610,20 @@ fn play_start_marker_follows_clip_phase_and_viewport_without_editing(cx: &mut Te
     .into_iter()
     .enumerate()
     {
-        theme::apply_preferences(if index % 2 == 0 {
-            hex_preferences::ThemePreferences::default()
-        } else {
-            hex_preferences::ThemePreferences {
-                background: hex_preferences::RgbColor::new(240, 240, 240),
-                text: hex_preferences::RgbColor::new(16, 16, 16),
-                primary: hex_preferences::RgbColor::new(166, 65, 47),
-                secondary: hex_preferences::RgbColor::new(40, 88, 170),
-            }
+        visual.update(|_, cx| {
+            theme::apply_preferences_in(
+                cx,
+                if index % 2 == 0 {
+                    hex_preferences::ThemePreferences::default()
+                } else {
+                    hex_preferences::ThemePreferences {
+                        background: hex_preferences::RgbColor::new(240, 240, 240),
+                        text: hex_preferences::RgbColor::new(16, 16, 16),
+                        primary: hex_preferences::RgbColor::new(166, 65, 47),
+                        secondary: hex_preferences::RgbColor::new(40, 88, 170),
+                    }
+                },
+            );
         });
         editor.update(&mut visual, |v, cx| {
             v.audio_detail.event.cursor = 40_000;
@@ -641,7 +638,13 @@ fn play_start_marker_follows_clip_phase_and_viewport_without_editing(cx: &mut Te
             assert!((marker.left() - (body.left() + body.size.width * fraction)).abs() < px(1.0));
             assert_eq!(
                 visual.rendered_background("audio-play-start-marker"),
-                Some(gpui::Hsla::from(gpui::rgb(theme::color(theme::PaletteRole::Text))).into())
+                Some(
+                    gpui::Hsla::from(gpui::rgb(theme::color_in(
+                        &visual,
+                        theme::PaletteRole::Text,
+                    )))
+                    .into(),
+                )
             );
             assert_eq!(marker.size.width, px(1.0));
             assert_eq!(marker.size.height, body.size.height);

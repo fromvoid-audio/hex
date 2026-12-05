@@ -26,6 +26,7 @@ impl EditorView {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
+        let active_theme = theme::ActiveTheme::get(cx);
         let playing = self
             .audio_status()
             .is_some_and(|status| status.playing.load(std::sync::atomic::Ordering::Relaxed));
@@ -34,8 +35,8 @@ impl EditorView {
             .pending_loop_region()
             .or_else(|| self.state().and_then(|state| state.project.loop_region()))
             .is_some_and(|region| region.enabled());
-        let mut loop_style = theme::action_style();
-        loop_style.text = theme::color(if loop_enabled {
+        let mut loop_style = theme::action_style(active_theme);
+        loop_style.text = active_theme.color(if loop_enabled {
             theme::PaletteRole::Primary
         } else {
             theme::PaletteRole::Muted
@@ -44,10 +45,10 @@ impl EditorView {
         let automation_active =
             self.tracks.automation_view.enabled && self.mode == EditorMode::Arrangement;
         let automation_hint = "automation view · a · all arrangement tracks · track gain";
-        let mut automation_style = theme::action_style();
-        automation_style.text = theme::color(theme::PaletteRole::Muted);
+        let mut automation_style = theme::action_style(active_theme);
+        automation_style.text = active_theme.color(theme::PaletteRole::Muted);
         if automation_active {
-            let style = theme::control_style();
+            let style = theme::control_style(active_theme);
             automation_style.background = style.accent;
             automation_style.text = style.accent_text;
             automation_style.hover_background = style.accent;
@@ -78,13 +79,13 @@ impl EditorView {
                     "m",
                     "toggle metronome",
                     "toggle metronome · §".into(),
-                    theme::action_style(),
+                    theme::action_style(active_theme),
                     |view, _, _| view.toggle_metronome(),
                     cx,
                 )
                 .rounded(px(hex_widgets::TOGGLE_CORNER_RADIUS))
                 .opacity(if self.metronome_pending() { 0.45 } else { 1.0 })
-                .text_color(rgb(theme::color(if self.metronome_enabled() {
+                .text_color(rgb(active_theme.color(if self.metronome_enabled() {
                     theme::PaletteRole::Primary
                 } else {
                     theme::PaletteRole::Muted
@@ -107,7 +108,7 @@ impl EditorView {
                         hex_session::service::text::verbatim(self.recording.audio.input_label())
                     )
                     .into(),
-                    theme::action_style(),
+                    theme::action_style(active_theme),
                     |view, window, cx| view.open_audio_input_menu(window, cx),
                     cx,
                 )
@@ -130,7 +131,7 @@ impl EditorView {
                 )
                 .rounded(px(hex_widgets::TOGGLE_CORNER_RADIUS))
                 .debug_selector(|| "audio-monitor-toggle".into())
-                .text_color(rgb(theme::color(
+                .text_color(rgb(active_theme.color(
                     if self.recording.audio.software_monitor {
                         theme::PaletteRole::Primary
                     } else {
@@ -186,7 +187,7 @@ impl EditorView {
                     "●",
                     "record-toggle",
                     self.normal_record_label().into(),
-                    theme::action_style(),
+                    theme::action_style(active_theme),
                     |view, _, cx| {
                         view.toggle_normal_record();
                         cx.notify();
@@ -194,18 +195,20 @@ impl EditorView {
                     cx,
                 )
                 .rounded(px(hex_widgets::TOGGLE_CORNER_RADIUS))
-                .text_color(rgb(theme::color(if self.normal_record_active() {
-                    theme::PaletteRole::Recording
-                } else {
-                    theme::PaletteRole::Muted
-                }))),
+                .text_color(rgb(active_theme.color(
+                    if self.normal_record_active() {
+                        theme::PaletteRole::Recording
+                    } else {
+                        theme::PaletteRole::Muted
+                    },
+                ))),
             )
             .child(
                 self.control_icon_description(
                     "●a",
                     "automation-record-toggle",
                     self.automation_record_label().into(),
-                    theme::action_style(),
+                    theme::action_style(active_theme),
                     |view, _, cx| {
                         view.toggle_automation_record();
                         cx.notify();
@@ -213,7 +216,7 @@ impl EditorView {
                     cx,
                 )
                 .rounded(px(hex_widgets::TOGGLE_CORNER_RADIUS))
-                .text_color(rgb(theme::color(
+                .text_color(rgb(active_theme.color(
                     if self.automation_record_enabled() {
                         theme::PaletteRole::Recording
                     } else {
@@ -226,7 +229,7 @@ impl EditorView {
                     "+",
                     "midi-overdub-toggle",
                     self.midi_overdub_label().into(),
-                    theme::action_style(),
+                    theme::action_style(active_theme),
                     |view, _, cx| {
                         view.toggle_midi_overdub();
                         cx.notify();
@@ -234,18 +237,20 @@ impl EditorView {
                     cx,
                 )
                 .rounded(px(hex_widgets::TOGGLE_CORNER_RADIUS))
-                .text_color(rgb(theme::color(if self.midi_overdub_enabled() {
-                    theme::PaletteRole::Primary
-                } else {
-                    theme::PaletteRole::Muted
-                }))),
+                .text_color(rgb(active_theme.color(
+                    if self.midi_overdub_enabled() {
+                        theme::PaletteRole::Primary
+                    } else {
+                        theme::PaletteRole::Muted
+                    },
+                ))),
             )
             .child(
                 self.control_icon_description(
                     "[]",
                     "capture-midi-toggle",
                     self.capture_midi_label().into(),
-                    theme::action_style(),
+                    theme::action_style(active_theme),
                     |view, _, cx| {
                         view.capture_midi(cx);
                         cx.notify();
@@ -253,18 +258,20 @@ impl EditorView {
                     cx,
                 )
                 .rounded(px(hex_widgets::TOGGLE_CORNER_RADIUS))
-                .text_color(rgb(theme::color(if self.has_capturable_midi() {
-                    theme::PaletteRole::Primary
-                } else {
-                    theme::PaletteRole::Muted
-                }))),
+                .text_color(rgb(active_theme.color(
+                    if self.has_capturable_midi() {
+                        theme::PaletteRole::Primary
+                    } else {
+                        theme::PaletteRole::Muted
+                    },
+                ))),
             )
             .child(
                 self.control_icon_description(
                     "[a]",
                     "capture-automation-toggle",
                     self.capture_automation_label().into(),
-                    theme::action_style(),
+                    theme::action_style(active_theme),
                     |view, _, cx| {
                         view.capture_automation(cx);
                         cx.notify();
@@ -272,7 +279,7 @@ impl EditorView {
                     cx,
                 )
                 .rounded(px(hex_widgets::TOGGLE_CORNER_RADIUS))
-                .text_color(rgb(theme::color(
+                .text_color(rgb(active_theme.color(
                     if self.has_capturable_automation() {
                         theme::PaletteRole::Primary
                     } else {
@@ -313,7 +320,7 @@ impl EditorView {
                 )
                 .rounded(px(hex_widgets::TOGGLE_CORNER_RADIUS))
                 .debug_selector(|| "section-autoplay-toggle".into())
-                .text_color(rgb(theme::color(
+                .text_color(rgb(active_theme.color(
                     if self.timeline_nav.section_autoplay {
                         theme::PaletteRole::Primary
                     } else {
@@ -335,12 +342,12 @@ impl EditorView {
                     "⌨",
                     "computer midi keyboard",
                     keyboard_description.into(),
-                    theme::action_style(),
+                    theme::action_style(active_theme),
                     |view, window, cx| view.toggle_computer_keyboard(window, cx),
                     cx,
                 )
                 .rounded(px(hex_widgets::TOGGLE_CORNER_RADIUS))
-                .text_color(rgb(theme::color(
+                .text_color(rgb(active_theme.color(
                     if self.recording.computer_keyboard.enabled {
                         theme::PaletteRole::Primary
                     } else {
@@ -408,7 +415,7 @@ impl EditorView {
                     .line_clamp(1)
                     .text_ellipsis()
                     .text_xs()
-                    .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                    .text_color(rgb(active_theme.color(theme::PaletteRole::Muted)))
                     .tooltip({
                         let description = theme::text(&output_label);
                         move |_, cx| {
@@ -428,7 +435,7 @@ impl EditorView {
                     .px_2()
                     .flex_shrink_0()
                     .text_xs()
-                    .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                    .text_color(rgb(active_theme.color(theme::PaletteRole::Muted)))
                     .child(theme::text("loading")),
             );
         }
@@ -436,7 +443,7 @@ impl EditorView {
             .child(self.header_diagnostics(cx))
             .child(self.workspace_view_toggle(cx));
 
-        let row = header::toolbar_row()
+        let row = header::toolbar_row(active_theme)
             .relative()
             .children(crate::window_chrome::windows_drag_region(
                 window,
@@ -501,10 +508,11 @@ impl EditorView {
     }
 
     pub(super) fn browser_toggle_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let active_theme = theme::ActiveTheme::get(cx);
         self.icon("▤", "toggle browser · cmd+alt+b", ToggleBrowser, cx)
             .size(px(18.0))
             .rounded(px(hex_widgets::TOGGLE_CORNER_RADIUS))
-            .text_color(rgb(theme::color(if self.browser.open {
+            .text_color(rgb(active_theme.color(if self.browser.open {
                 theme::PaletteRole::Primary
             } else {
                 theme::PaletteRole::Muted
@@ -516,6 +524,7 @@ impl EditorView {
             EditorMode::Arrangement => ("▤", EditorMode::Session, "console view"),
             EditorMode::Session => ("▦", EditorMode::Arrangement, "arrange view"),
         };
+        let style = theme::action_style(&*cx);
         self.control_icon_description(
             glyph,
             "workspace-view-toggle",
@@ -523,7 +532,7 @@ impl EditorView {
                 "{} · switch to {next_name} · tab",
                 self.workspace_view_name()
             )),
-            theme::action_style(),
+            style,
             move |view, _, _| view.set_mode(next),
             cx,
         )
@@ -538,12 +547,13 @@ impl EditorView {
             .flex_shrink_0()
             .child(self.midi_activity_indicator(cx))
             .children([self.transport_cpu_meter_element(cx)])
-            .child(crate::build_info::editor_label())
+            .child(crate::build_info::editor_label(&*cx))
     }
 
     #[cfg(not(target_os = "windows"))]
     fn window_controls(&self, cx: &mut Context<Self>) -> Stateful<Div> {
-        header::window_controls(|control| match control {
+        let active_theme = theme::ActiveTheme::get(cx);
+        header::window_controls(active_theme, |control| match control {
             header::TitlebarControl::Close => Box::new(cx.listener(|view, _, window, cx| {
                 if view.request_window_close(window, cx) {
                     window.remove_window();
@@ -571,6 +581,7 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) -> Option<Stateful<Div>> {
         crate::window_chrome::windows_caption_controls(
+            &*cx,
             window,
             header::TOOLBAR_HEIGHT,
             Some(&self.audio_pub.playback_subviews.window_controls),
@@ -590,7 +601,7 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<Div> {
         let (path, selector) = icon.asset();
-        let style = theme::action_style();
+        let style = theme::action_style(&*cx);
         let hover_text = style.hover_text.unwrap_or(style.text);
         hex_widgets::action_surface(style)
             .group(description)
@@ -646,14 +657,8 @@ impl EditorView {
         handler: impl Fn(&mut EditorView, &mut Window, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<Div> {
-        self.control_icon_description(
-            label,
-            description,
-            description.into(),
-            theme::action_style(),
-            handler,
-            cx,
-        )
+        let style = theme::action_style(&*cx);
+        self.control_icon_description(label, description, description.into(), style, handler, cx)
     }
 
     fn control_icon_description(
@@ -688,7 +693,7 @@ impl EditorView {
     fn launch_quantization_control(&self, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
         hex_widgets::action(
             theme::text(format!("{} ▾", self.session_grid.quantization.label())),
-            theme::action_style(),
+            theme::action_style(&*cx),
         )
         .id("global-launch-quantization")
         .debug_selector(|| "global-launch-quantization".into())
@@ -748,11 +753,12 @@ impl EditorView {
     }
 
     fn automation_lock_control(&self, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
+        let active_theme = theme::ActiveTheme::get(cx);
         let locked = self.tracks.automation_view.locked;
-        let mut style = theme::action_style();
-        style.text = theme::color(theme::PaletteRole::Muted);
+        let mut style = theme::action_style(active_theme);
+        style.text = active_theme.color(theme::PaletteRole::Muted);
         if locked {
-            let accent = theme::control_style();
+            let accent = theme::control_style(active_theme);
             style.background = accent.accent;
             style.text = accent.accent_text;
             style.hover_background = accent.accent;
@@ -783,11 +789,12 @@ impl EditorView {
     }
 
     fn automation_step_control(&self, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
+        let active_theme = theme::ActiveTheme::get(cx);
         let step_mode = self.tracks.automation_view.step_mode;
-        let mut style = theme::action_style();
-        style.text = theme::color(theme::PaletteRole::Muted);
+        let mut style = theme::action_style(active_theme);
+        style.text = active_theme.color(theme::PaletteRole::Muted);
         if step_mode {
-            let accent = theme::control_style();
+            let accent = theme::control_style(active_theme);
             style.background = accent.accent;
             style.text = accent.accent_text;
             style.hover_background = accent.accent;
@@ -820,7 +827,7 @@ impl EditorView {
     fn snap_control(&self, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
         hex_widgets::toggle_action(
             theme::text(self.timeline_nav.snap_grid.label()),
-            theme::action_style(),
+            theme::action_style(&*cx),
         )
         .id("clip move snap grid")
         .debug_selector(|| "arranger-snap-toggle".to_owned())

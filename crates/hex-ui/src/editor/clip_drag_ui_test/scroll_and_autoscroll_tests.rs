@@ -270,7 +270,7 @@ fn drag_guides_preserve_locked_play_start_through_cancel_and_ack(cx: &mut TestAp
                 track: Some(track.id()),
                 frame: 24_000,
                 generation: view.project_generation,
-                pulse_color: crate::theme::time_position_marker_color(),
+                pulse_color: crate::theme::time_position_marker_color(&*cx),
                 pulse_started: std::time::Instant::now(),
             };
             view.interaction.edit_cursor = Some(cursor);

@@ -353,8 +353,9 @@ impl EditorView {
             .is_some_and(|gesture| gesture.handle == Handle::Start);
         let time_selection = self.midi_time_selection_bounds();
         let start_marker_enabled = !self.interaction.time_selection_key_held;
+        let active_theme = theme::ActiveTheme::get(cx);
         let entity = cx.entity();
-        let mut ruler = super::timeline_strip::ruler_surface()
+        let mut ruler = super::timeline_strip::ruler_surface(active_theme)
             .id("midi-source-ruler")
             .debug_selector(|| "midi-source-ruler".into())
             .h_full()
@@ -401,6 +402,7 @@ impl EditorView {
             let beats = relative as f64 / hex_project::BeatTime::ONE.raw() as f64;
             let beats = if beats == 0.0 { 0.0 } else { beats };
             ruler = ruler.children(super::timeline_strip::ruler_tick(
+                active_theme,
                 fraction,
                 format!("{beats:.2}b"),
                 relative.rem_euclid(i128::from(super::midi_viewport_grid::ACCENT_PERIOD)) == 0,
@@ -416,6 +418,7 @@ impl EditorView {
                     if !b.is_valid() {
                         return;
                     }
+                    let paint_theme = theme::ActiveTheme::get(cx);
                     if let Some((first, last)) = time_selection {
                         let end = start.saturating_add(i128::from(span));
                         let first = i128::from(first).max(start);
@@ -430,7 +433,7 @@ impl EditorView {
                                     point(px(left), bounds.origin.y),
                                     size(px(right - left), px(b.height)),
                                 ),
-                                gpui::Hsla::from(rgb(theme::time_selection_fill()))
+                                gpui::Hsla::from(rgb(theme::time_selection_fill(paint_theme)))
                                     .opacity(theme::TIME_SELECTION_OPACITY),
                             ));
                         }
@@ -445,7 +448,7 @@ impl EditorView {
                             && hitbox.is_hovered(window)
                             && !window.is_pointer_dragging()
                             && (f32::from(window.mouse_position().x - x)).abs() <= 7.0;
-                        let marker_color = rgb(theme::color(if active || hovered {
+                        let marker_color = rgb(paint_theme.color(if active || hovered {
                             theme::PaletteRole::Text
                         } else {
                             theme::PaletteRole::Primary

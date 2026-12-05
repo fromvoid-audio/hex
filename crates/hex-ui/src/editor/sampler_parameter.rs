@@ -680,7 +680,7 @@ impl EditorView {
                     NumericControlKind::HorizontalSlider,
                     spec,
                     value,
-                    crate::theme::control_style(),
+                    crate::theme::control_style(&*cx),
                 )
                 .and_then(|config| {
                     let config = config.with_presentation(NumericControlPresentation::InlineValue);

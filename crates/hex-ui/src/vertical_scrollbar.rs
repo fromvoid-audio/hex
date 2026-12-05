@@ -116,21 +116,20 @@ pub(crate) fn element<V: 'static>(
                     cache.set(geometry);
                     geometry
                 },
-                move |bounds, geometry, window, _| {
-                    window.paint_quad(fill(bounds, rgb(theme::color(theme::PaletteRole::Surface))));
+                move |bounds, geometry, window, cx| {
+                    let active_theme = theme::ActiveTheme::get(cx);
+                    let surface = active_theme.color(theme::PaletteRole::Surface);
+                    window.paint_quad(fill(bounds, rgb(surface)));
                     let visible = geometry.filter(|g| paint_unscrollable_thumb || g.maximum > 0.0);
                     if let Some(geometry) = visible {
                         let active =
                             drag.is_some_and(|drag| drag.is_active_for(generation, geometry.track));
-                        let preferred = theme::color(if active {
+                        let preferred = active_theme.color(if active {
                             theme::PaletteRole::Primary
                         } else {
                             theme::PaletteRole::Muted
                         });
-                        let color = theme::readable_text(
-                            theme::color(theme::PaletteRole::Surface),
-                            preferred,
-                        );
+                        let color = theme::readable_text(surface, preferred);
                         window.paint_quad(fill(geometry.thumb, rgb(color)).corner_radii(px(3.0)));
                         if active {
                             window.renew_pointer_capture(owner, CursorStyle::Arrow);

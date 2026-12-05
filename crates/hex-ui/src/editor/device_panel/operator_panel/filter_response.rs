@@ -54,6 +54,7 @@ pub(super) fn hide(view: &mut EditorView, device: DeviceId) {
 
 fn input(
     view: &mut EditorView,
+    theme: impl theme::ThemeSource,
     device: DeviceId,
     parameters: &[NativeDeviceParameterView],
 ) -> Option<Input> {
@@ -81,7 +82,7 @@ fn input(
     Some(Input {
         state,
         rate: view.state.as_ref()?.project.sample_rate(),
-        style: super::display_style(),
+        style: super::display_style(theme),
     })
 }
 
@@ -350,8 +351,9 @@ pub(super) fn graph(
     device: DeviceId,
     parameters: &[NativeDeviceParameterView],
 ) -> Div {
+    let active_theme = theme::ActiveTheme::get(cx);
     let generation = view.project_generation;
-    let result = input(view, device, parameters).and_then(|input| {
+    let result = input(view, active_theme, device, parameters).and_then(|input| {
         let control = view
             .device_panel
             .operator_previews
@@ -463,7 +465,7 @@ mod tests {
             let input = Input {
                 state: state.clone(),
                 rate,
-                style: super::super::display_style(),
+                style: super::super::display_style(theme::ActiveTheme::default()),
             };
             let (curve, axes) = model(&input).unwrap();
             assert_eq!(curve.primary.len(), POINTS);
@@ -485,7 +487,7 @@ mod tests {
             model(&Input {
                 state,
                 rate: 0,
-                style: super::super::display_style()
+                style: super::super::display_style(theme::ActiveTheme::default())
             })
             .is_none()
         );

@@ -141,12 +141,12 @@ fn reverb_compact_controls_fit_track_and_return_and_share_edit_lifecycle(cx: &mu
                     };
                     text
                 });
-                let width = visual.update(|window, _| {
+                let width = visual.update(|window, cx| {
                     window
                         .text_system()
                         .shape_line(
                             text.clone(),
-                            px(theme::device_style(theme::DeviceStyleRole::Readout).font_size),
+                            px(theme::device_style(cx, theme::DeviceStyleRole::Readout).font_size),
                             &[gpui::TextRun {
                                 len: text.len(),
                                 font: gpui::font(theme::FONT_FAMILY),

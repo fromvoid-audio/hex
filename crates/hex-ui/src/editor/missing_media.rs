@@ -693,7 +693,8 @@ impl EditorView {
 
     pub(super) fn missing_media_overlay(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let panel = self.settings.missing_media.as_ref()?;
-        let muted = rgb(theme::color(PaletteRole::Muted));
+        let active_theme = theme::ActiveTheme::get(cx);
+        let muted = rgb(active_theme.color(PaletteRole::Muted));
         let mut list = div()
             .id("missing-media-list")
             .flex_1()
@@ -735,7 +736,7 @@ impl EditorView {
                 .flex()
                 .flex_col()
                 .border_b_1()
-                .border_color(rgb(theme::color(PaletteRole::Border)))
+                .border_color(rgb(active_theme.color(PaletteRole::Border)))
                 .child(
                     div()
                         .flex()
@@ -745,9 +746,12 @@ impl EditorView {
                             hex_session::service::text::verbatim(media.file_name()),
                         )))
                         .child(div().text_color(muted).child(theme::text(status)))
-                        .child(button(("missing-media-locate", index), "locate…").on_click(
-                            cx.listener(move |view, _, _, cx| view.missing_media_locate(index, cx)),
-                        )),
+                        .child(
+                            button(active_theme, ("missing-media-locate", index), "locate…")
+                                .on_click(cx.listener(move |view, _, _, cx| {
+                                    view.missing_media_locate(index, cx)
+                                })),
+                        ),
                 )
                 .child(
                     div()
@@ -786,7 +790,7 @@ impl EditorView {
                             .text_xs()
                             .truncate()
                             .cursor_pointer()
-                            .hover(|s| s.bg(rgb(theme::color(PaletteRole::Hover))))
+                            .hover(move |s| s.bg(rgb(active_theme.color(PaletteRole::Hover))))
                             .child(theme::text(format!(
                                 "use {}",
                                 hex_session::service::text::verbatim(path.display())
@@ -812,8 +816,8 @@ impl EditorView {
             None => panel.note.clone(),
         };
         let search_button = if panel.search.is_some() {
-            button("missing-media-cancel-search", "cancel search").on_click(cx.listener(
-                |view, _, _, cx| {
+            button(active_theme, "missing-media-cancel-search", "cancel search").on_click(
+                cx.listener(|view, _, _, cx| {
                     if let Some(search) = view
                         .settings
                         .missing_media
@@ -823,10 +827,10 @@ impl EditorView {
                         search.cancel.store(true, Ordering::Relaxed);
                     }
                     cx.notify();
-                },
-            ))
+                }),
+            )
         } else {
-            button("missing-media-search", "search folders…")
+            button(active_theme, "missing-media-search", "search folders…")
                 .on_click(cx.listener(|view, _, _, cx| view.missing_media_search(cx)))
         };
         let relinking = matches!(panel.target, Target::Relink);
@@ -842,25 +846,29 @@ impl EditorView {
                     CatalogCoverage::Limited => label.push_str(" · sample scan limit reached"),
                     CatalogCoverage::Complete => {}
                 }
-                button("missing-media-relink-catalog", label)
+                button(active_theme, "missing-media-relink-catalog", label)
                     .on_click(cx.listener(|view, _, _, cx| view.missing_media_relink_catalog(cx)))
             })
         });
         let can_open = panel.complete() && panel.search.is_none();
         let offline_button =
             (!relinking && !panel.complete() && panel.search.is_none()).then(|| {
-                button("missing-media-open-offline", "open with missing offline")
-                    .on_click(cx.listener(|view, _, _, cx| view.missing_media_open_with(true, cx)))
+                button(
+                    active_theme,
+                    "missing-media-open-offline",
+                    "open with missing offline",
+                )
+                .on_click(cx.listener(|view, _, _, cx| view.missing_media_open_with(true, cx)))
             });
         let open_button = if relinking {
             let can_relink = found > 0 && panel.search.is_none();
-            button("missing-media-relink", "relink")
+            button(active_theme, "missing-media-relink", "relink")
                 .when(!can_relink, |button| {
                     button.text_color(muted).cursor_default()
                 })
                 .on_click(cx.listener(|view, _, _, cx| view.missing_media_relink(cx)))
         } else {
-            button("missing-media-open", "open")
+            button(active_theme, "missing-media-open", "open")
                 .when(!can_open, |button| {
                     button.text_color(muted).cursor_default()
                 })
@@ -883,7 +891,7 @@ impl EditorView {
                 .pt(px(super::header::WINDOW_CONTROL_HEIGHT))
                 .flex()
                 .justify_center()
-                .bg(rgb(theme::color(PaletteRole::Background)))
+                .bg(rgb(active_theme.color(PaletteRole::Background)))
                 .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
                 .child(
@@ -936,6 +944,7 @@ impl EditorView {
                                 )
                                 .child(
                                     button(
+                                        active_theme,
                                         "missing-media-dismiss",
                                         if relinking { "close" } else { "cancel" },
                                     )
@@ -991,13 +1000,18 @@ fn open_request(
     }
 }
 
-fn button(id: impl Into<gpui::ElementId>, label: impl AsRef<str>) -> Stateful<Div> {
+fn button(
+    theme: impl theme::ThemeSource,
+    id: impl Into<gpui::ElementId>,
+    label: impl AsRef<str>,
+) -> Stateful<Div> {
+    let hover = theme::color_in(theme, PaletteRole::Hover);
     div()
         .id(id)
         .flex_shrink_0()
         .px_2()
         .cursor_pointer()
-        .hover(|s| s.bg(rgb(theme::color(PaletteRole::Hover))))
+        .hover(move |s| s.bg(rgb(hover)))
         .child(theme::text(label))
 }
 

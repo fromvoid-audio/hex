@@ -101,22 +101,16 @@ fn browser_builtin_source_actual_right_click_has_icon_grid(cx: &mut TestAppConte
         "the icon grid paints an embedded vector"
     );
 
-    struct RestoreTheme(hex_preferences::ThemePreferences);
-    impl Drop for RestoreTheme {
-        fn drop(&mut self) {
-            crate::theme::apply_preferences(self.0);
-        }
-    }
-    let original = crate::theme::preferences();
-    let _restore = RestoreTheme(original);
+    let original = crate::theme::preferences_in(&*visual);
     for (background, text) in [(0x20, 0xe0), (0xe0, 0x20)] {
         let mut preferences = original;
         preferences.background = hex_preferences::RgbColor::new(background, background, background);
         preferences.text = hex_preferences::RgbColor::new(text, text, text);
-        crate::theme::apply_preferences(preferences);
+        visual.update(|_, cx| crate::theme::apply_preferences_in(cx, preferences));
         editor.update(visual, |_, cx| cx.notify());
         visual.run_until_parked();
-        let expected = gpui::Hsla::from(gpui::rgb(crate::theme::color(
+        let expected = gpui::Hsla::from(gpui::rgb(crate::theme::color_in(
+            &*visual,
             crate::theme::PaletteRole::Text,
         )));
         for selector in ["browser-picker-glyph-place-0", "context-menu-choice-1"] {

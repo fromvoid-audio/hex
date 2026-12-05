@@ -247,11 +247,13 @@ impl EditorView {
 
     fn changelog_note(
         &self,
+        theme: impl theme::ThemeSource,
         batch: usize,
         category: Category,
         index: usize,
         text: &str,
     ) -> Stateful<Div> {
+        let active_theme = theme.active_theme();
         let key = format!("changelog-note-{batch}-{}-{index}", category.label());
         let selector = key.clone();
         let row = div()
@@ -266,13 +268,13 @@ impl EditorView {
             .py_1()
             .text_sm()
             .line_height(gpui::relative(1.4))
-            .text_color(rgb(theme::color(PaletteRole::Text)))
-            .bg(rgb(theme::color(PaletteRole::Surface)))
+            .text_color(rgb(active_theme.color(PaletteRole::Text)))
+            .bg(rgb(active_theme.color(PaletteRole::Surface)))
             .cursor(gpui::CursorStyle::Arrow)
-            .hover(|style| {
+            .hover(move |style| {
                 style
-                    .text_color(rgb(theme::color(PaletteRole::Secondary)))
-                    .bg(rgb(theme::color(PaletteRole::Hover)))
+                    .text_color(rgb(active_theme.color(PaletteRole::Secondary)))
+                    .bg(rgb(active_theme.color(PaletteRole::Hover)))
             })
             .child(theme::text(text));
         #[cfg(all(test, feature = "ui-test-support"))]
@@ -280,7 +282,14 @@ impl EditorView {
         row
     }
 
-    fn changelog_group(&self, batch: usize, category: Category, entries: &[String]) -> Div {
+    fn changelog_group(
+        &self,
+        theme: impl theme::ThemeSource,
+        batch: usize,
+        category: Category,
+        entries: &[String],
+    ) -> Div {
+        let active_theme = theme.active_theme();
         let key = format!("changelog-heading-{batch}-{}", category.label());
         let selector = key.clone();
         let heading = div()
@@ -293,9 +302,9 @@ impl EditorView {
             .py_1()
             .text_xs()
             .font_weight(gpui::FontWeight::BOLD)
-            .text_color(rgb(theme::color(category.color())))
+            .text_color(rgb(active_theme.color(category.color())))
             .border_b_1()
-            .border_color(rgb(theme::color(PaletteRole::Border)))
+            .border_color(rgb(active_theme.color(PaletteRole::Border)))
             .child(theme::text(category.label()));
         #[cfg(all(test, feature = "ui-test-support"))]
         let heading = heading.child(self.changelog_paint_probe(key));
@@ -307,18 +316,16 @@ impl EditorView {
             .flex_col()
             .gap(px(2.0))
             .child(heading)
-            .children(
-                entries
-                    .iter()
-                    .enumerate()
-                    .map(|(index, text)| self.changelog_note(batch, category, index, text)),
-            )
+            .children(entries.iter().enumerate().map(|(index, text)| {
+                self.changelog_note(active_theme, batch, category, index, text)
+            }))
     }
 
     pub(super) fn changelog_overlay(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         if !self.settings.changelog.open {
             return None;
         }
+        let active_theme = theme::ActiveTheme::get(cx);
         let mut notes = div()
             .id("changelog-notes")
             .debug_selector(|| "changelog-notes".into())
@@ -335,7 +342,7 @@ impl EditorView {
                 div()
                     .debug_selector(|| "changelog-unavailable".into())
                     .text_sm()
-                    .text_color(rgb(theme::color(PaletteRole::Muted)))
+                    .text_color(rgb(active_theme.color(PaletteRole::Muted)))
                     .child(theme::text(message)),
             );
         }
@@ -367,7 +374,7 @@ impl EditorView {
                         .child(
                             div()
                                 .text_xs()
-                                .text_color(rgb(theme::color(PaletteRole::Muted)))
+                                .text_color(rgb(active_theme.color(PaletteRole::Muted)))
                                 .child(theme::text(format!(
                                     "notes through {}",
                                     &batch.source[..8]
@@ -386,7 +393,12 @@ impl EditorView {
                 let entries = &batch.groups[category.index()];
                 count += entries.len();
                 if !entries.is_empty() {
-                    body = body.child(self.changelog_group(batch_index, category, entries));
+                    body = body.child(self.changelog_group(
+                        active_theme,
+                        batch_index,
+                        category,
+                        entries,
+                    ));
                 }
             }
             if count == 0 {
@@ -395,7 +407,7 @@ impl EditorView {
                         .debug_selector(|| "changelog-empty".into())
                         .px_2()
                         .text_sm()
-                        .text_color(rgb(theme::color(PaletteRole::Muted)))
+                        .text_color(rgb(active_theme.color(PaletteRole::Muted)))
                         .child(theme::text("no user-facing changes in this update")),
                 );
             }
@@ -410,7 +422,7 @@ impl EditorView {
                 .pt(px(super::header::WINDOW_CONTROL_HEIGHT))
                 .flex()
                 .justify_center()
-                .bg(rgb(theme::color(PaletteRole::Background)))
+                .bg(rgb(active_theme.color(PaletteRole::Background)))
                 .track_focus(&self.settings.changelog.focus)
                 .key_context("hex_changelog")
                 .on_key_down(cx.listener(|view, event: &gpui::KeyDownEvent, window, cx| {
@@ -452,13 +464,15 @@ impl EditorView {
                                         .track_focus(&self.settings.changelog.close_focus)
                                         .tab_index(0)
                                         .key_context("hex_changelog_close")
-                                        .focus(|style| {
-                                            style.bg(rgb(theme::color(PaletteRole::Hover)))
+                                        .focus(move |style| {
+                                            style.bg(rgb(active_theme.color(PaletteRole::Hover)))
                                         })
                                         .px_2()
                                         .py_1()
                                         .cursor_pointer()
-                                        .hover(|s| s.bg(rgb(theme::color(PaletteRole::Hover))))
+                                        .hover(move |s| {
+                                            s.bg(rgb(active_theme.color(PaletteRole::Hover)))
+                                        })
                                         .child(theme::text("close · esc"))
                                         .on_click(cx.listener(|view, _, window, cx| {
                                             view.close_changelog(window, cx)
@@ -625,7 +639,8 @@ mod ui_tests {
         visual.run_until_parked();
         assert_eq!(
             visual.rendered_background("open-changelog"),
-            Some(gpui::Background::from(rgb(theme::color(
+            Some(gpui::Background::from(rgb(theme::color_in(
+                &visual,
                 PaletteRole::Hover
             )))),
             "toolbar keyboard focus is visible"
@@ -654,7 +669,8 @@ mod ui_tests {
             visual.run_until_parked();
             assert_eq!(
                 visual.rendered_background("close-changelog"),
-                Some(gpui::Background::from(rgb(theme::color(
+                Some(gpui::Background::from(rgb(theme::color_in(
+                    &visual,
                     PaletteRole::Hover
                 )))),
                 "close must expose visible keyboard focus within the overlay"
@@ -818,7 +834,7 @@ mod ui_tests {
             );
             assert_eq!(
                 painted(&editor, &visual, selector),
-                rgb(theme::color(role)).into()
+                rgb(theme::color_in(&visual, role)).into()
             );
         }
         // Match every newest-first displayed batch to its oldest-first input,
@@ -857,11 +873,11 @@ mod ui_tests {
         visual.run_until_parked();
         assert_eq!(
             painted(&editor, &visual, "changelog-note-0-features-0"),
-            rgb(theme::color(PaletteRole::Secondary)).into()
+            rgb(theme::color_in(&visual, PaletteRole::Secondary)).into()
         );
         assert_eq!(
             painted(&editor, &visual, "changelog-note-0-features-1"),
-            rgb(theme::color(PaletteRole::Text)).into()
+            rgb(theme::color_in(&visual, PaletteRole::Text)).into()
         );
         assert_eq!(
             visual.rendered_cursor_style(),
@@ -869,27 +885,27 @@ mod ui_tests {
         );
         assert_eq!(
             visual.rendered_background("changelog-note-0-features-0"),
-            Some(rgb(theme::color(PaletteRole::Hover)).into())
+            Some(rgb(theme::color_in(&visual, PaletteRole::Hover)).into())
         );
         visual.simulate_mouse_move(second.center(), None, Modifiers::default());
         visual.run_until_parked();
         assert_eq!(
             painted(&editor, &visual, "changelog-note-0-features-0"),
-            rgb(theme::color(PaletteRole::Text)).into()
+            rgb(theme::color_in(&visual, PaletteRole::Text)).into()
         );
         assert_eq!(
             painted(&editor, &visual, "changelog-note-0-features-1"),
-            rgb(theme::color(PaletteRole::Secondary)).into()
+            rgb(theme::color_in(&visual, PaletteRole::Secondary)).into()
         );
         visual.simulate_mouse_move(point(px(950.0), px(710.0)), None, Modifiers::default());
         visual.run_until_parked();
         assert_eq!(
             painted(&editor, &visual, "changelog-note-0-features-1"),
-            rgb(theme::color(PaletteRole::Text)).into()
+            rgb(theme::color_in(&visual, PaletteRole::Text)).into()
         );
         assert_eq!(
             painted(&editor, &visual, "changelog-heading-0-features"),
-            rgb(theme::color(PaletteRole::Secondary)).into()
+            rgb(theme::color_in(&visual, PaletteRole::Secondary)).into()
         );
         assert_eq!(
             visual.debug_bounds("changelog-note-0-features-0"),
@@ -1022,7 +1038,7 @@ mod ui_tests {
         visual.run_until_parked();
         assert_eq!(
             painted(&editor, &visual, "changelog-note-0-fixes-0"),
-            rgb(theme::color(PaletteRole::Secondary)).into()
+            rgb(theme::color_in(&visual, PaletteRole::Secondary)).into()
         );
         visual.simulate_event(gpui::ScrollWheelEvent {
             position: pointer,
@@ -1049,13 +1065,13 @@ mod ui_tests {
         let hovered = hovered.expect("another real row scrolled below stationary pointer");
         assert_eq!(
             painted(&editor, &visual, hovered),
-            rgb(theme::color(PaletteRole::Secondary)).into()
+            rgb(theme::color_in(&visual, PaletteRole::Secondary)).into()
         );
         visual.simulate_mouse_move(point(px(950.0), px(710.0)), None, Modifiers::default());
         visual.run_until_parked();
         assert_eq!(
             painted(&editor, &visual, hovered),
-            rgb(theme::color(PaletteRole::Text)).into()
+            rgb(theme::color_in(&visual, PaletteRole::Text)).into()
         );
         // Reuse the same row ID for fresh content after leaving the viewport.
         install(
@@ -1067,7 +1083,7 @@ mod ui_tests {
         );
         assert_eq!(
             painted(&editor, &visual, "changelog-note-0-fixes-0"),
-            rgb(theme::color(PaletteRole::Text)).into()
+            rgb(theme::color_in(&visual, PaletteRole::Text)).into()
         );
         let row = visual.debug_bounds("changelog-note-0-fixes-0").unwrap();
         let before = editor.read_with(&visual, |view, _| {

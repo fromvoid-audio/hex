@@ -504,7 +504,7 @@ impl ProjectSpectrumControlsCanvas {
 }
 
 impl Render for ProjectSpectrumControlsCanvas {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = self.style;
         let options = self.options;
         let expanded = self.expanded;
@@ -610,6 +610,7 @@ impl Render for ProjectSpectrumControlsCanvas {
                     }),
             )
             .children([super::super::waveform::button(
+                &*cx,
                 "recorder",
                 "switch spectrum and recorder",
                 ("sample-recorder-mode", 0),

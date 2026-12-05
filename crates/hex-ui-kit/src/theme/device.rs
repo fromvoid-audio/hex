@@ -1,5 +1,5 @@
 //! Product-owned device roles. Widgets receive resolved colors, never identities.
-use super::{PaletteRole, color, readable_text};
+use super::{PaletteRole, ThemeSource, readable_text};
 use hex_widgets::{ActionStyle, ControlStyle, DeviceFrameStyle};
 
 /// Visual purpose, independent of device type, layout and parameter identity.
@@ -14,27 +14,28 @@ pub enum DeviceStyleRole {
 
 /// Resolve the active product palette for production panels and widget galleries.
 /// Updating these tokens does not replace retained controls or interaction state.
-pub fn device_style(role: DeviceStyleRole) -> ControlStyle {
-    let surface = color(PaletteRole::Surface);
-    let display = color(PaletteRole::Raised);
-    let text = color(PaletteRole::Text);
+pub fn device_style(theme: impl ThemeSource, role: DeviceStyleRole) -> ControlStyle {
+    let theme = theme.active_theme();
+    let surface = theme.color(PaletteRole::Surface);
+    let display = theme.color(PaletteRole::Raised);
+    let text = theme.color(PaletteRole::Text);
     let mut style = ControlStyle {
-        background: color(PaletteRole::Background),
+        background: theme.color(PaletteRole::Background),
         surface,
         raised: display,
-        rail: color(PaletteRole::Border),
-        border: color(PaletteRole::Border),
+        rail: theme.color(PaletteRole::Border),
+        border: theme.color(PaletteRole::Border),
         text: readable_text(surface, text),
-        muted: color(PaletteRole::Muted),
-        accent: color(PaletteRole::Secondary),
-        accent_text: readable_text(color(PaletteRole::Secondary), text),
-        numeric_fill: color(PaletteRole::Border),
-        hover_text: readable_text(color(PaletteRole::Hover), text),
+        muted: theme.color(PaletteRole::Muted),
+        accent: theme.color(PaletteRole::Secondary),
+        accent_text: readable_text(theme.color(PaletteRole::Secondary), text),
+        numeric_fill: theme.color(PaletteRole::Border),
+        hover_text: readable_text(theme.color(PaletteRole::Hover), text),
         focus_marker: text,
-        dial_rail: color(PaletteRole::Border),
-        hover: color(PaletteRole::Hover),
-        selection: color(PaletteRole::Secondary),
-        invalid: color(PaletteRole::Error),
+        dial_rail: theme.color(PaletteRole::Border),
+        hover: theme.color(PaletteRole::Hover),
+        selection: theme.color(PaletteRole::Secondary),
+        invalid: theme.color(PaletteRole::Error),
         font_size: 9.0,
         text_case: hex_widgets::TextCase::Lowercase,
     };
@@ -45,17 +46,17 @@ pub fn device_style(role: DeviceStyleRole) -> ControlStyle {
             // and grouped rails remain distinct without an identity-specific skin.
             style.background = display;
             style.raised = surface;
-            style.rail = color(PaletteRole::Background);
+            style.rail = theme.color(PaletteRole::Background);
             style.border = surface;
         }
         DeviceStyleRole::Display | DeviceStyleRole::Readout | DeviceStyleRole::ErrorDisplay => {
             style.background = display;
-            style.rail = color(PaletteRole::Border);
+            style.rail = theme.color(PaletteRole::Border);
             style.text = readable_text(display, text);
             if role == DeviceStyleRole::Readout {
                 style.text = readable_text(display, style.accent);
             } else if role == DeviceStyleRole::ErrorDisplay {
-                style.text = readable_text(display, color(PaletteRole::Error));
+                style.text = readable_text(display, theme.color(PaletteRole::Error));
             }
         }
     }
@@ -75,9 +76,10 @@ pub fn device_style(role: DeviceStyleRole) -> ControlStyle {
 
 /// One border-only selection policy for every instrument, effect and return shell.
 /// The header and body keep their neutral surfaces and readable foregrounds.
-pub fn device_frame_style(selected: bool) -> DeviceFrameStyle {
-    let mut style = device_style(DeviceStyleRole::Layout);
-    style.border = color(PaletteRole::Border);
+pub fn device_frame_style(theme: impl ThemeSource, selected: bool) -> DeviceFrameStyle {
+    let theme = theme.active_theme();
+    let mut style = device_style(theme, DeviceStyleRole::Layout);
+    style.border = theme.color(PaletteRole::Border);
     style.with_device_selection(selected)
 }
 
@@ -90,19 +92,11 @@ pub fn oscillator_identity_color(index: usize) -> Option<u32> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::ActiveTheme;
     use super::*;
-
-    struct RestoreTheme(hex_preferences::ThemePreferences);
-
-    impl Drop for RestoreTheme {
-        fn drop(&mut self) {
-            super::super::apply_preferences(self.0);
-        }
-    }
 
     #[test]
     fn device_roles_follow_contrasting_palettes_and_keep_readable_foregrounds() {
-        let _restore = RestoreTheme(super::super::preferences());
         let palettes = [
             hex_preferences::ThemePreferences::default(),
             hex_preferences::ThemePreferences {
@@ -114,14 +108,14 @@ mod tests {
         ];
         let mut layouts = Vec::new();
         for palette in palettes {
-            super::super::apply_preferences(palette);
-            let layout = device_style(DeviceStyleRole::Layout);
-            let display = device_style(DeviceStyleRole::Display);
-            let readout = device_style(DeviceStyleRole::Readout);
-            let error = device_style(DeviceStyleRole::ErrorDisplay);
+            let theme = ActiveTheme::from_preferences(palette);
+            let layout = device_style(theme, DeviceStyleRole::Layout);
+            let display = device_style(theme, DeviceStyleRole::Display);
+            let readout = device_style(theme, DeviceStyleRole::Readout);
+            let error = device_style(theme, DeviceStyleRole::ErrorDisplay);
             assert!(super::super::contrast_ratio(error.background, error.text) >= 4.5);
-            let control = device_style(DeviceStyleRole::Control);
-            assert_eq!(layout.surface, color(PaletteRole::Surface));
+            let control = device_style(theme, DeviceStyleRole::Control);
+            assert_eq!(layout.surface, theme.color(PaletteRole::Surface));
             assert_eq!(layout.raised, layout.surface);
             assert_eq!(display.background, layout.background);
             assert_ne!(layout.surface, layout.rail);
@@ -130,10 +124,10 @@ mod tests {
             assert!(super::super::contrast_ratio(display.background, display.text) >= 4.5);
             assert!(super::super::contrast_ratio(readout.background, readout.text) >= 4.5);
             assert_ne!(control.text, control.muted);
-            assert_eq!(control.hover, color(PaletteRole::Hover));
+            assert_eq!(control.hover, theme.color(PaletteRole::Hover));
             assert_eq!(control.focus_marker, palette.text.packed());
             assert_eq!(control.accent, palette.secondary.packed());
-            assert_eq!(control.invalid, color(PaletteRole::Error));
+            assert_eq!(control.invalid, theme.color(PaletteRole::Error));
             assert_ne!(control.selection, control.raised);
             assert!(super::super::contrast_ratio(control.selection, control.text) >= 4.5);
             assert_eq!(oscillator_identity_color(0), Some(0xe2cf25));
@@ -154,24 +148,29 @@ pub enum DeviceActionRole {
     Bypassed,
 }
 
-pub fn device_header_action_style(_selected: bool, role: DeviceActionRole) -> ActionStyle {
+pub fn device_header_action_style(
+    theme: impl ThemeSource,
+    _selected: bool,
+    role: DeviceActionRole,
+) -> ActionStyle {
     // Power is a canonical device state, independent of the selected header.
     // Keep the accent on hover too, so focus/hover cannot suggest a bypass edit.
-    let layout = device_style(DeviceStyleRole::Layout);
+    let theme = theme.active_theme();
+    let layout = device_style(theme, DeviceStyleRole::Layout);
     let background = match role {
-        DeviceActionRole::Enabled => color(PaletteRole::Primary),
-        DeviceActionRole::Bypassed => color(PaletteRole::Border),
+        DeviceActionRole::Enabled => theme.color(PaletteRole::Primary),
+        DeviceActionRole::Bypassed => theme.color(PaletteRole::Border),
         _ => layout.surface,
     };
-    let preferred = color(match role {
+    let preferred = theme.color(match role {
         DeviceActionRole::Normal | DeviceActionRole::Enabled => PaletteRole::Text,
         DeviceActionRole::Bypassed => PaletteRole::Muted,
         DeviceActionRole::Destructive => PaletteRole::Primary,
     });
     let hover_background = if matches!(role, DeviceActionRole::Enabled) {
-        super::mix(background, color(PaletteRole::Text), 0.12)
+        super::mix(background, theme.color(PaletteRole::Text), 0.12)
     } else {
-        color(PaletteRole::Hover)
+        theme.color(PaletteRole::Hover)
     };
     ActionStyle {
         background,
@@ -183,15 +182,17 @@ pub fn device_header_action_style(_selected: bool, role: DeviceActionRole) -> Ac
 
 /// Existing enabled-red/bypassed-gray palette tokens for the boolean header
 /// indicator. Selection and transient input never replace the acknowledged color.
-pub fn device_enable_colors() -> (u32, u32) {
+pub fn device_enable_colors(theme: impl ThemeSource) -> (u32, u32) {
+    let theme = theme.active_theme();
     (
-        device_header_action_style(false, DeviceActionRole::Enabled).background,
-        device_header_action_style(false, DeviceActionRole::Bypassed).background,
+        device_header_action_style(theme, false, DeviceActionRole::Enabled).background,
+        device_header_action_style(theme, false, DeviceActionRole::Bypassed).background,
     )
 }
 
-pub fn device_segment_style(selected: bool) -> ActionStyle {
-    let background = color(if selected {
+pub fn device_segment_style(theme: impl ThemeSource, selected: bool) -> ActionStyle {
+    let theme = theme.active_theme();
+    let background = theme.color(if selected {
         PaletteRole::Secondary
     } else {
         PaletteRole::Raised
@@ -199,22 +200,31 @@ pub fn device_segment_style(selected: bool) -> ActionStyle {
     let hover_background = if selected {
         background
     } else {
-        color(PaletteRole::Hover)
+        theme.color(PaletteRole::Hover)
     };
     ActionStyle {
         background,
-        text: readable_text(background, color(PaletteRole::Text)),
+        text: readable_text(background, theme.color(PaletteRole::Text)),
         hover_background,
-        hover_text: Some(readable_text(hover_background, color(PaletteRole::Text))),
+        hover_text: Some(readable_text(
+            hover_background,
+            theme.color(PaletteRole::Text),
+        )),
     }
 }
 
-pub fn device_identity_style(index: usize, enabled: bool, selected: bool) -> ControlStyle {
-    let mut style = device_style(DeviceStyleRole::Control);
+pub fn device_identity_style(
+    theme: impl ThemeSource,
+    index: usize,
+    enabled: bool,
+    selected: bool,
+) -> ControlStyle {
+    let theme = theme.active_theme();
+    let mut style = device_style(theme, DeviceStyleRole::Control);
     style.surface = if enabled {
         oscillator_identity_color(index).unwrap_or(style.accent)
     } else {
-        device_style(DeviceStyleRole::Layout).background
+        device_style(theme, DeviceStyleRole::Layout).background
     };
     style.text = if enabled {
         readable_text(style.surface, style.text)
@@ -222,22 +232,22 @@ pub fn device_identity_style(index: usize, enabled: bool, selected: bool) -> Con
         style.muted
     };
     style.border = if selected {
-        color(PaletteRole::Text)
+        theme.color(PaletteRole::Text)
     } else {
-        color(PaletteRole::Border)
+        theme.color(PaletteRole::Border)
     };
     style
 }
 
 #[cfg(test)]
 mod action_tests {
+    use super::super::ActiveTheme;
     use super::*;
 
     #[test]
     fn header_and_segment_actions_remain_readable_on_selected_and_hover_surfaces() {
-        let previous = super::super::preferences();
         for palette in [
-            previous,
+            hex_preferences::ThemePreferences::default(),
             hex_preferences::ThemePreferences {
                 background: hex_preferences::RgbColor::new(225, 229, 238),
                 text: hex_preferences::RgbColor::new(24, 27, 34),
@@ -245,8 +255,8 @@ mod action_tests {
                 secondary: hex_preferences::RgbColor::new(16, 70, 145),
             },
         ] {
-            super::super::apply_preferences(palette);
-            let controls = device_style(DeviceStyleRole::Control);
+            let theme = ActiveTheme::from_preferences(palette);
+            let controls = device_style(theme, DeviceStyleRole::Control);
             assert!(super::super::contrast_ratio(controls.accent, controls.accent_text) >= 4.5);
             assert!(super::super::contrast_ratio(controls.hover, controls.hover_text) >= 4.5);
             // Filled numeric rails paint accent at 35% over the rail; text must
@@ -254,7 +264,7 @@ mod action_tests {
             let filled = controls.numeric_fill;
             assert!(super::super::contrast_ratio(controls.rail, controls.text) >= 4.5);
             assert!(super::super::contrast_ratio(filled, controls.text) >= 4.5);
-            let workspace = super::super::action_style();
+            let workspace = super::super::action_style(theme);
             assert!(super::super::contrast_ratio(workspace.background, workspace.text) >= 4.5);
             assert!(
                 super::super::contrast_ratio(
@@ -269,8 +279,8 @@ mod action_tests {
                     DeviceActionRole::Enabled,
                     DeviceActionRole::Bypassed,
                 ] {
-                    let style = device_header_action_style(selected, role);
-                    assert_eq!(style, device_header_action_style(!selected, role));
+                    let style = device_header_action_style(theme, selected, role);
+                    assert_eq!(style, device_header_action_style(theme, !selected, role));
                     assert!(super::super::contrast_ratio(style.background, style.text) >= 4.5);
                     assert!(
                         super::super::contrast_ratio(
@@ -279,7 +289,7 @@ mod action_tests {
                         ) >= 4.5
                     );
                 }
-                let segment = device_segment_style(selected);
+                let segment = device_segment_style(theme, selected);
                 if selected {
                     assert_eq!(segment.hover_background, segment.background);
                 }
@@ -292,14 +302,17 @@ mod action_tests {
                 );
             }
         }
-        super::super::apply_preferences(previous);
     }
 }
 
 /// Input remains subdued; output uses readable foreground behind the EQ curve.
-pub fn device_analyzer_style() -> hex_widgets::ResponseGraphAnalyzerStyle {
+pub fn device_analyzer_style(theme: impl ThemeSource) -> hex_widgets::ResponseGraphAnalyzerStyle {
+    let theme = theme.active_theme();
     hex_widgets::ResponseGraphAnalyzerStyle {
-        input: color(PaletteRole::Muted),
-        output: readable_text(color(PaletteRole::Raised), color(PaletteRole::Text)),
+        input: theme.color(PaletteRole::Muted),
+        output: readable_text(
+            theme.color(PaletteRole::Raised),
+            theme.color(PaletteRole::Text),
+        ),
     }
 }

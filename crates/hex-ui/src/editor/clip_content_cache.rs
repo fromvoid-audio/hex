@@ -407,7 +407,7 @@ impl EditorView {
             grid: std::rc::Rc::clone(timeline.grid),
             snap: self.timeline_nav.snap_grid,
             scale: timeline.scale_factor.to_bits(),
-            palette: theme::preferences(),
+            palette: theme::preferences_in(&*cx),
             selected_clip: self.selected_clip(),
             selected_clips_epoch: self.interaction.clip_selection.epoch,
             lane: self.timeline_caches.drag_lanes.get(&track.id()).copied(),

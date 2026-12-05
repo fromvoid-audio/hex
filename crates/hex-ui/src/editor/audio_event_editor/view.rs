@@ -194,6 +194,7 @@ pub(in crate::editor) fn view(
         ink,
     };
 
+    let active_theme = theme::ActiveTheme::get(cx);
     let body = div()
         .id("audio-events-waveform")
         .on_mouse_down(
@@ -217,10 +218,10 @@ pub(in crate::editor) fn view(
         .min_h_0()
         .w_full()
         .overflow_hidden()
-        .bg(rgb(theme::color(theme::PaletteRole::Raised)))
+        .bg(rgb(active_theme.color(theme::PaletteRole::Raised)))
         .cursor(gpui::CursorStyle::Arrow);
 
-    let (body, grid_lines) = overlays::add_grid_and_ruler(body, view, &frame)?;
+    let (body, grid_lines) = overlays::add_grid_and_ruler(body, view, &frame, active_theme)?;
     let body = events::add_event_elements(body, view, &frame, cx)?;
     let body = markers_layer::add_markers_and_transients(body, view, &frame, cx);
     let body = overlays::add_foreground_overlays(

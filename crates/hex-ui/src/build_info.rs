@@ -85,21 +85,23 @@ pub fn diagnostic_build_identity() -> &'static str {
     &resolved().diagnostic
 }
 
-pub(crate) fn label() -> Stateful<Div> {
+pub(crate) fn label(theme: impl theme::ThemeSource) -> Stateful<Div> {
+    let active_theme = theme.active_theme();
     div()
         .id("application-build-controls")
         .flex_shrink_0()
         .flex()
         .items_center()
         .gap(px(4.0))
-        .child(version_label())
-        .child(debug_button())
+        .child(version_label(active_theme))
+        .child(debug_button(active_theme))
 }
 
-pub(crate) fn editor_label() -> Stateful<Div> {
-    label()
+pub(crate) fn editor_label(theme: impl theme::ThemeSource) -> Stateful<Div> {
+    let active_theme = theme.active_theme();
+    label(active_theme)
         .child(
-            hex_widgets::action(theme::text("changelog"), theme::action_style())
+            hex_widgets::action(theme::text("changelog"), theme::action_style(active_theme))
                 .id("open-changelog")
                 .tab_index(0)
                 .key_context("hex_changelog_button")
@@ -107,8 +109,8 @@ pub(crate) fn editor_label() -> Stateful<Div> {
                 .h(px(20.0))
                 .px_1()
                 .text_size(px(10.0))
-                .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
-                .focus(|style| style.bg(rgb(theme::color(theme::PaletteRole::Hover))))
+                .text_color(rgb(active_theme.color(theme::PaletteRole::Muted)))
+                .focus(move |style| style.bg(rgb(active_theme.color(theme::PaletteRole::Hover))))
                 .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_key_down(|event: &gpui::KeyDownEvent, window, cx| {
                     if event.keystroke.key == "tab"
@@ -132,23 +134,23 @@ pub(crate) fn editor_label() -> Stateful<Div> {
         .child(crate::tooltips::HelpToggle)
 }
 
-fn version_label() -> Stateful<Div> {
+fn version_label(active_theme: theme::ActiveTheme) -> Stateful<Div> {
     div()
         .id("application-build-version")
         .debug_selector(|| "application-build-version".into())
         .flex_shrink_0()
         .text_size(px(10.0))
-        .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+        .text_color(rgb(active_theme.color(theme::PaletteRole::Muted)))
         .child(theme::text(label_text()))
 }
 
-fn debug_button() -> Stateful<Div> {
-    hex_widgets::action(theme::text("≡"), theme::action_style())
+fn debug_button(active_theme: theme::ActiveTheme) -> Stateful<Div> {
+    hex_widgets::action(theme::text("≡"), theme::action_style(active_theme))
         .id("open-session-log")
         .debug_selector(|| "open-session-log".into())
         .size(px(20.0))
         .text_size(px(12.0))
-        .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+        .text_color(rgb(active_theme.color(theme::PaletteRole::Muted)))
         .tooltip(|_, cx| cx.new(|_| LogTooltip).into())
         .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(|_, window, cx| {

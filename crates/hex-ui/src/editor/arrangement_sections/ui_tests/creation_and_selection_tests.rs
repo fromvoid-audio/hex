@@ -306,7 +306,7 @@ fn option_drag_copies_sections_with_live_modifiers_and_acknowledged_selection(
             .color();
         assert_eq!(
             selected_fill,
-            Some(rgb(theme::section_colors(copy_color, true, true).0).into()),
+            Some(rgb(theme::section_colors(&visual, copy_color, true, true).0).into()),
             "the captured copy retains its gesture-owned target feedback"
         );
         visual.simulate_mouse_up(to, MouseButton::Left, copy);
@@ -379,7 +379,7 @@ fn option_drag_copies_sections_with_live_modifiers_and_acknowledged_selection(
             // copy's hover fill after ACK; pending target paint above stays frozen.
             assert_eq!(
                 painted_fill(&mut visual, 2),
-                Some(rgb(theme::section_colors(copy_color, true, false).0).into())
+                Some(rgb(theme::section_colors(&visual, copy_color, true, false).0).into())
             );
         }
     }

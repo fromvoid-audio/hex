@@ -191,7 +191,8 @@ impl EditorView {
                                 ),
                                 frame,
                                 generation: self.project_generation,
-                                pulse_color: theme::color(theme::PaletteRole::Text),
+                                pulse_color: theme::ActiveTheme::default()
+                                    .color(theme::PaletteRole::Text),
                                 pulse_started: std::time::Instant::now(),
                             });
                     }
@@ -221,7 +222,7 @@ impl EditorView {
                             .or_else(|| event.state.project.tracks().first().map(|t| t.id())),
                         frame,
                         generation: self.project_generation,
-                        pulse_color: theme::color(theme::PaletteRole::Text),
+                        pulse_color: theme::ActiveTheme::default().color(theme::PaletteRole::Text),
                         pulse_started: std::time::Instant::now(),
                     });
                 }
@@ -287,7 +288,8 @@ impl EditorView {
                                 ),
                                 frame: end_frame,
                                 generation: self.project_generation,
-                                pulse_color: theme::color(theme::PaletteRole::Text),
+                                pulse_color: theme::ActiveTheme::default()
+                                    .color(theme::PaletteRole::Text),
                                 pulse_started: std::time::Instant::now(),
                             });
                     }

@@ -169,7 +169,7 @@ impl EditorView {
     }
 
     pub(super) fn waveform_threshold_row(&mut self, cx: &mut Context<Self>) -> Div {
-        let style = theme::control_style();
+        let style = theme::control_style(&*cx);
         if self.settings.waveform_threshold.binding.is_none() {
             let config = NumericSpec::new(
                 f64::from(MIN_WAVEFORM_THRESHOLD_DBFS),

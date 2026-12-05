@@ -186,9 +186,10 @@ impl EditorView {
         notify: bool,
         cx: &mut Context<Self>,
     ) {
-        let style = theme::device_style(theme::DeviceStyleRole::Display);
+        let active_theme = theme::ActiveTheme::get(cx);
+        let style = theme::device_style(active_theme, theme::DeviceStyleRole::Display);
         if let Some(canvas) = self.device_panel.project_spectrum.canvas.clone() {
-            let (layers, legend) = self.project_spectrum_layers_and_legend(now);
+            let (layers, legend) = self.project_spectrum_layers_and_legend(now, active_theme);
             let config = self.project_spectrum_config(legend);
             canvas.update(cx, |view, cx| {
                 if view.sync(layers, config, style) && notify {
@@ -202,7 +203,7 @@ impl EditorView {
             let live_playing = self.project_waveform_scroll_live();
             let (waveform_data, stereo_data) = self.project_insight_data(now);
             if let Some(waveform) = self.device_panel.project_spectrum.waveform_canvas.clone() {
-                let palette = theme::multiband_waveform_palette();
+                let palette = theme::multiband_waveform_palette(active_theme);
                 waveform.update(cx, |view, cx| {
                     if view.sync(waveform_data, palette, style, now, live_playing) && notify {
                         cx.notify();
@@ -210,7 +211,7 @@ impl EditorView {
                 });
             }
             if let Some(stereo) = self.device_panel.project_spectrum.stereo_canvas.clone() {
-                let colors = theme::meter_colors();
+                let colors = theme::meter_colors(active_theme);
                 stereo.update(cx, |view, cx| {
                     if view.sync(stereo_data, colors, style) && notify {
                         cx.notify();
@@ -468,13 +469,15 @@ impl EditorView {
     pub(super) fn project_spectrum_layers(
         &mut self,
         now: std::time::Instant,
+        theme: impl theme::ThemeSource,
     ) -> SpectrumPlotLayers {
-        self.project_spectrum_layers_and_legend(now).0
+        self.project_spectrum_layers_and_legend(now, theme).0
     }
 
     pub(super) fn project_spectrum_layers_and_legend(
         &mut self,
         now: std::time::Instant,
+        theme: impl theme::ThemeSource,
     ) -> (SpectrumPlotLayers, Vec<SpectrumPlotLegendItem>) {
         if self.device_panel.project_spectrum.output_identity
             != self
@@ -514,7 +517,8 @@ impl EditorView {
             result.applied_revision,
             result.selection,
         );
-        let palette = theme::preferences();
+        let active_theme = theme.active_theme();
+        let palette = active_theme.preferences();
         let options = self.device_panel.project_spectrum.options;
         let max_peak_epoch = self.device_panel.project_spectrum.max_peak_epoch;
         if let Some(cache) = self.device_panel.project_spectrum.plot_cache.as_ref()
@@ -533,7 +537,7 @@ impl EditorView {
         for track in state.project.tracks() {
             if let Ok(index) = ids.binary_search(&track.id().value()) {
                 track_meta[index] = Some((
-                    theme::element_colors(track.color()).accent,
+                    theme::element_colors(active_theme, track.color()).accent,
                     theme::text(hex_session::service::text::verbatim(track.name())),
                 ));
             }
@@ -541,7 +545,7 @@ impl EditorView {
         let Some(track_meta) = track_meta.into_iter().collect::<Option<Vec<_>>>() else {
             return (SpectrumPlotLayers::default(), Vec::new());
         };
-        let master_color = theme::device_analyzer_style().output;
+        let master_color = theme::device_analyzer_style(active_theme).output;
         let mut colors: Vec<u32> = track_meta.iter().map(|(c, _)| *c).collect();
         colors.push(master_color);
 
@@ -560,7 +564,7 @@ impl EditorView {
             if track_meta.len() > MAX_LEGEND_TRACKS {
                 legend.push(SpectrumPlotLegendItem {
                     label: format!("+{}", track_meta.len() - MAX_LEGEND_TRACKS).into(),
-                    color: theme::color(theme::PaletteRole::Muted),
+                    color: active_theme.color(theme::PaletteRole::Muted),
                 });
             }
         }

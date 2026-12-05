@@ -1,16 +1,10 @@
 use super::*;
 use gpui::{Modifiers, TestAppContext, VisualTestContext, size};
-struct RestoreTheme(hex_preferences::ThemePreferences);
-impl Drop for RestoreTheme {
-    fn drop(&mut self) {
-        theme::apply_preferences(self.0);
-    }
-}
 fn open(cx: &mut TestAppContext) -> (gpui::AnyWindowHandle, Entity<Sandbox>) {
     cx.update(hex_widgets::bind_numeric_control_keys);
     cx.update(hex_widgets::bind_text_input_keys);
     cx.update(hex_widgets::bind_response_graph_keys);
-    theme::apply_preferences(hex_preferences::ThemePreferences::default());
+    cx.update(|cx| theme::apply_preferences_in(cx, hex_preferences::ThemePreferences::default()));
     let handle = cx.add_window(|_, cx| Sandbox::new(cx));
     (*handle, handle.root(cx).expect("sandbox"))
 }
@@ -39,7 +33,6 @@ fn selector(view: &Entity<Sandbox>, cx: &TestAppContext, suffix: &str) -> &'stat
 fn navigation_and_fixture_toggles_keep_small_corners_across_selection_and_theme(
     cx: &mut TestAppContext,
 ) {
-    let _restore = RestoreTheme(theme::preferences());
     let (handle, view) = open(cx);
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.simulate_resize(size(px(1040.0), px(720.0)));
@@ -89,7 +82,6 @@ fn navigation_and_fixture_toggles_keep_small_corners_across_selection_and_theme(
 
 #[gpui::test]
 fn every_named_entry_renders_in_bounded_native_viewports(cx: &mut TestAppContext) {
-    let _restore = RestoreTheme(theme::preferences());
     let (handle, view) = open(cx);
     let mut visual = VisualTestContext::from_window(handle, cx);
     let pages = view.read_with(cx, |s, _| s.pages.clone());
@@ -146,7 +138,6 @@ fn every_named_entry_renders_in_bounded_native_viewports(cx: &mut TestAppContext
 fn controls_emit_local_feedback_and_retain_values_across_navigation_theme_and_disable(
     cx: &mut TestAppContext,
 ) {
-    let _restore = RestoreTheme(theme::preferences());
     let (handle, view) = open(cx);
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.run_until_parked();
@@ -213,7 +204,6 @@ fn controls_emit_local_feedback_and_retain_values_across_navigation_theme_and_di
 }
 #[gpui::test]
 fn bars_graph_color_and_chrome_accept_real_pointer_input(cx: &mut TestAppContext) {
-    let _restore = RestoreTheme(theme::preferences());
     let (handle, view) = open(cx);
     let mut visual = VisualTestContext::from_window(handle, cx);
     for (name, selector, prefix) in [
@@ -240,7 +230,9 @@ fn bars_graph_color_and_chrome_accept_real_pointer_input(cx: &mut TestAppContext
             visual.run_until_parked();
             assert_eq!(
                 visual.rendered_background(action),
-                Some(rgb(theme::action_press_style(theme::action_style()).background).into())
+                Some(
+                    rgb(theme::action_press_style(theme::action_style(&visual)).background).into()
+                )
             );
             assert_ne!(visual.rendered_background(action), hover);
             visual.simulate_mouse_up(
@@ -266,7 +258,6 @@ fn bars_graph_color_and_chrome_accept_real_pointer_input(cx: &mut TestAppContext
 
 #[gpui::test]
 fn configurations_coexist_with_independent_state_and_scoped_reset(cx: &mut TestAppContext) {
-    let _restore = RestoreTheme(theme::preferences());
     let (handle, view) = open(cx);
     let mut visual = VisualTestContext::from_window(handle, cx);
     choose(&mut visual, &view, "standard toggle");
@@ -317,7 +308,6 @@ fn configurations_coexist_with_independent_state_and_scoped_reset(cx: &mut TestA
 
 #[gpui::test]
 fn numeric_kind_pages_navigate_without_mixing_configurations(cx: &mut TestAppContext) {
-    let _restore = RestoreTheme(theme::preferences());
     let (handle, view) = open(cx);
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.run_until_parked();
@@ -364,7 +354,6 @@ fn numeric_kind_pages_navigate_without_mixing_configurations(cx: &mut TestAppCon
 
 #[gpui::test]
 fn sandbox_theme_toggle_restyles_compositions_gallery(cx: &mut TestAppContext) {
-    let _restore = RestoreTheme(theme::preferences());
     let (handle, view) = open(cx);
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.run_until_parked();

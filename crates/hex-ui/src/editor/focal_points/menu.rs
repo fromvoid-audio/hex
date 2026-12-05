@@ -427,10 +427,11 @@ impl EditorView {
             .filter(|hold| hold.picker_open)?;
         let items = self.mark_menu_items();
         let (left, top) = Self::clamped_picker_origin(hold.anchor, items.len(), window);
-        let surface = theme::color(theme::PaletteRole::Surface);
-        let border = theme::color(theme::PaletteRole::Border);
-        let text_color = theme::color(theme::PaletteRole::Text);
-        let muted = theme::color(theme::PaletteRole::Muted);
+        let active_theme = theme::ActiveTheme::get(cx);
+        let surface = theme::color_in(active_theme, theme::PaletteRole::Surface);
+        let border = theme::color_in(active_theme, theme::PaletteRole::Border);
+        let text_color = theme::color_in(active_theme, theme::PaletteRole::Text);
+        let muted = theme::color_in(active_theme, theme::PaletteRole::Muted);
         let highlighted = hold.highlighted.min(items.len().saturating_sub(1));
 
         let header = div()
@@ -450,7 +451,7 @@ impl EditorView {
 
         let mut rows = div().flex().flex_col().gap(px(2.0)).pt(px(4.0));
         for (index, entry) in items.iter().enumerate() {
-            let accent = theme::element_colors(entry.color).accent;
+            let accent = theme::element_colors(active_theme, entry.color).accent;
             let is_highlighted = index == highlighted;
             let row = div()
                 .id(("mark-type-row", index))
@@ -552,10 +553,11 @@ impl EditorView {
         let modal = self.interaction.focal_delete.editor_modal.as_ref()?;
         let items = self.mark_menu_items();
         let active_index = self.active_mark_menu_index(&items);
-        let surface = theme::color(theme::PaletteRole::Surface);
-        let border = theme::color(theme::PaletteRole::Border);
-        let text_color = theme::color(theme::PaletteRole::Text);
-        let muted = theme::color(theme::PaletteRole::Muted);
+        let active_theme = theme::ActiveTheme::get(cx);
+        let surface = theme::color_in(active_theme, theme::PaletteRole::Surface);
+        let border = theme::color_in(active_theme, theme::PaletteRole::Border);
+        let text_color = theme::color_in(active_theme, theme::PaletteRole::Text);
+        let muted = theme::color_in(active_theme, theme::PaletteRole::Muted);
         let can_add = items.len() < MAX_MARK_TYPES && modal.editing.is_none();
 
         let header = div()
@@ -631,7 +633,7 @@ impl EditorView {
             .max_h(px(280.0))
             .overflow_y_scroll();
         for (index, entry) in items.iter().enumerate() {
-            let accent = theme::element_colors(entry.color).accent;
+            let accent = theme::element_colors(active_theme, entry.color).accent;
             let is_active = index == active_index;
             let row = div()
                 .id(("mark-type-editor-row", index))
@@ -766,7 +768,7 @@ impl EditorView {
             };
             let mut swatches = div().flex().items_center().gap(px(5.0)).py(px(2.0));
             for (swatch_index, color) in ElementColor::TRACK_CHOICES.into_iter().enumerate() {
-                let swatch_rgb = theme::element_colors(color).accent;
+                let swatch_rgb = theme::element_colors(active_theme, color).accent;
                 let selected = color == selected_color;
                 let swatch_key = color.key();
                 let swatch = div()
@@ -812,7 +814,10 @@ impl EditorView {
                         .h(px(24.0))
                         .px(px(6.0))
                         .rounded(px(4.0))
-                        .bg(rgb(theme::color(theme::PaletteRole::Background)))
+                        .bg(rgb(theme::color_in(
+                            active_theme,
+                            theme::PaletteRole::Background,
+                        )))
                         .border_1()
                         .border_color(rgb(border))
                         .flex()
@@ -854,9 +859,14 @@ impl EditorView {
                                 .px(px(8.0))
                                 .py(px(2.0))
                                 .rounded(px(3.0))
-                                .bg(rgb(theme::element_colors(selected_color).accent))
+                                .bg(rgb(
+                                    theme::element_colors(active_theme, selected_color).accent
+                                ))
                                 .text_xs()
-                                .text_color(rgb(theme::color(theme::PaletteRole::Background)))
+                                .text_color(rgb(theme::color_in(
+                                    active_theme,
+                                    theme::PaletteRole::Background,
+                                )))
                                 .on_mouse_down(
                                     MouseButton::Left,
                                     cx.listener(|view, _, window, cx| {
@@ -911,7 +921,7 @@ impl EditorView {
                 .flex()
                 .items_center()
                 .justify_center()
-                .bg(theme::modal_backdrop())
+                .bg(theme::modal_backdrop(active_theme))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|view, _, window, cx| {

@@ -27,7 +27,9 @@ impl Workspace {
         }
     }
     pub(super) fn indicator(&self, channels: MeterChannels, cx: &mut Context<Self>) -> Div {
-        let style = theme::control_style();
+        let active_theme = theme::ActiveTheme::get(cx);
+        let style = theme::control_style(active_theme);
+        let meter_colors = theme::meter_colors(active_theme);
         let readout = self.indicator_readout(channels, cx);
         let meter = match meter_indicator(
             self.id("workspace-indicator").into(),
@@ -35,10 +37,10 @@ impl Workspace {
             METER_INDICATOR_TICKS_DBFS.map(|dbfs| theme::text(format!("{:.0}", -dbfs))),
             MeterIndicatorStyle {
                 controls: style,
-                signal: theme::meter_colors().signal,
-                near_peak: theme::meter_colors().near_peak,
+                signal: meter_colors.signal,
+                near_peak: meter_colors.near_peak,
                 peak: style.text,
-                overload: theme::meter_colors().clipping,
+                overload: meter_colors.clipping,
             },
         ) {
             Ok(meter) => div().h(px(148.0)).child(meter),
@@ -106,7 +108,7 @@ impl Workspace {
         cx: &Context<Self>,
     ) -> gpui::Stateful<Div> {
         let input = Self::splitter_input(cx);
-        let style = theme::control_style();
+        let style = theme::control_style(cx);
         let first = div()
             .debug_selector({
                 let id = self.id("workspace-splitter-first");
@@ -157,9 +159,10 @@ impl Workspace {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        let colors = theme::control_style();
+        let active_theme = theme::ActiveTheme::get(cx);
+        let colors = theme::control_style(active_theme);
         let background = colors.accent;
-        let hover = theme::color(theme::PaletteRole::PrimaryDark);
+        let hover = theme::color_in(active_theme, theme::PaletteRole::PrimaryDark);
         let style = ActionStyle {
             background,
             text: theme::readable_text(background, colors.text),

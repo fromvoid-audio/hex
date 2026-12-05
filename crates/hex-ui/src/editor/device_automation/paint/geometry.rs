@@ -15,9 +15,11 @@ pub(in crate::editor) fn paint_snap_feedback(
     dragged_position: Option<[f32; 2]>,
     target_position: Option<[f32; 2]>,
     window: &mut Window,
+    theme: impl theme::ThemeSource,
 ) -> bool {
-    let primary = rgb(theme::color(theme::PaletteRole::Primary));
-    let text = rgb(theme::color(theme::PaletteRole::Text));
+    let active_theme = theme.active_theme();
+    let primary = rgb(theme::color_in(active_theme, theme::PaletteRole::Primary));
+    let text = rgb(theme::color_in(active_theme, theme::PaletteRole::Text));
     let left = f32::from(bounds.origin.x);
     let top = f32::from(bounds.origin.y);
     let right = left + f32::from(bounds.size.width);

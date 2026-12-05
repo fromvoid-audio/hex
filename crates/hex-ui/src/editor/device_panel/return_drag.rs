@@ -261,6 +261,7 @@ fn render_return_drop_target(
         .when_some(before, |style, device| {
             style.child(insertion_gap(cx, device))
         });
+    let active_theme = theme::ActiveTheme::get(cx);
     let inserting = view.device_panel.insertion_is(before);
     for (edge, expected) in [(false, left_target), (true, right_target)] {
         if (active == Some(expected) || (!edge && inserting)) && (!edge || before.is_some()) {
@@ -280,12 +281,16 @@ fn render_return_drop_target(
                     .when(!edge, |style| style.left_0())
                     .w(px(2.0))
                     .h(px(DEVICE_FRAME_HEIGHT))
-                    .bg(rgb(theme::color(theme::PaletteRole::Secondary))),
+                    .bg(rgb(theme::color_in(
+                        active_theme,
+                        theme::PaletteRole::Secondary,
+                    ))),
             );
         }
     }
     if show_replace_pad && let Some(device) = before {
         target = with_replace_pad(
+            active_theme,
             target,
             move || format!("{}-vst3-replace-{}", owner.prefix(), device.value()),
             active == replacement,

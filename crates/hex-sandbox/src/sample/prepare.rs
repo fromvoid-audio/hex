@@ -10,13 +10,18 @@ use std::{cell::RefCell, rc::Rc};
 
 impl Sample {
     #[cfg(all(test, feature = "ui-test-support"))]
-    pub fn prepare(item: Item) -> Result<Prepared, String> {
-        Self::prepare_scoped(item, "")
+    pub fn prepare(item: Item, active_theme: impl theme::ThemeSource) -> Result<Prepared, String> {
+        Self::prepare_scoped(item, "", active_theme)
     }
 
-    pub fn prepare_scoped(item: Item, prefix: &str) -> Result<Prepared, String> {
+    pub fn prepare_scoped(
+        item: Item,
+        prefix: &str,
+        active_theme: impl theme::ThemeSource,
+    ) -> Result<Prepared, String> {
+        let active_theme = active_theme.active_theme();
         let id = |name: &str| format!("{prefix}{name}");
-        let style = theme::control_style();
+        let style = theme::control_style(active_theme);
         let (appearance, layout, scale) = match item.demo {
             Demo::Numeric(a, l, s) => (a, l, s),
             _ => (
@@ -89,7 +94,7 @@ impl Sample {
             selector: selector_config,
             picker,
             workspace: if let Demo::Workspace(kind) = item.demo {
-                Some(Workspace::prepare_scoped(kind, prefix)?)
+                Some(Workspace::prepare_scoped(kind, prefix, active_theme)?)
             } else {
                 None
             },
@@ -106,7 +111,7 @@ impl Sample {
             picker: picker_config,
             workspace,
         } = prepared;
-        let style = theme::control_style();
+        let style = theme::control_style(&*cx);
         let mut status = "local fixture · ready".to_string();
         let mut subscriptions = Vec::new();
         let mut numbers = Vec::new();
@@ -175,9 +180,11 @@ impl Sample {
                     return;
                 }
                 s.response.marquee(e);
-                if let Err(error) = s.graph.update(cx, |g, cx| {
-                    g.set_model(s.response.model.clone(), theme::control_style(), cx)
-                }) {
+                let style = theme::control_style(&*cx);
+                if let Err(error) = s
+                    .graph
+                    .update(cx, |g, cx| g.set_model(s.response.model.clone(), style, cx))
+                {
                     s.status = error.into();
                 }
                 cx.notify();

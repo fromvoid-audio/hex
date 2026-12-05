@@ -374,12 +374,13 @@ impl EditorView {
         tempo_editing: bool,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<Div> {
+        let active_theme = theme::ActiveTheme::get(cx);
         if self.timeline_nav.arrangement_focus.toggle.is_none() {
             let Ok(config) = ToggleConfig::new(
                 "arrangement-focus-toggle",
                 theme::text("q"),
                 self.timeline_nav.arrangement_focus.projection.enabled,
-                theme::control_style(),
+                theme::control_style(active_theme),
             ) else {
                 return div().id("section-focus-control");
             };
@@ -407,7 +408,7 @@ impl EditorView {
             toggle.update(cx, |toggle, cx| {
                 toggle.set_checked(focus_enabled, cx);
                 toggle.set_enabled(enabled, cx);
-                let _ = toggle.set_external_style(theme::control_style(), cx);
+                let _ = toggle.set_external_style(theme::control_style(active_theme), cx);
             });
         }
         let tooltip = if !focus_enabled {
@@ -439,8 +440,14 @@ impl EditorView {
                         .size(px(5.0))
                         .rounded_full()
                         .border_1()
-                        .border_color(rgb(theme::color(theme::PaletteRole::Background)))
-                        .bg(rgb(theme::color(theme::PaletteRole::WarmAccent))),
+                        .border_color(rgb(theme::color_in(
+                            active_theme,
+                            theme::PaletteRole::Background,
+                        )))
+                        .bg(rgb(theme::color_in(
+                            active_theme,
+                            theme::PaletteRole::WarmAccent,
+                        ))),
                 )
             })
             .tooltip(move |_, cx| {

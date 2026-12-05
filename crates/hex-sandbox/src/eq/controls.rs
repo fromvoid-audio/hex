@@ -14,6 +14,7 @@ use hex_widgets::{
 };
 
 pub(in crate::gallery) fn fixture(cx: &mut Context<Gallery>) -> Result<Fixture, String> {
+    let active_theme = theme::ActiveTheme::get(cx);
     let mut subscriptions = Vec::new();
     let mut numbers = Vec::new();
     for (index, (label, min, max, value, scale, unit)) in [
@@ -46,7 +47,7 @@ pub(in crate::gallery) fn fixture(cx: &mut Context<Gallery>) -> Result<Fixture, 
             NumericControlPresentation::InlineValue,
             NumericSpec::new(min, max, value, scale, 2, Some(unit)).map_err(|e| e.to_string())?,
             value,
-            theme::device_style(theme::DeviceStyleRole::Readout),
+            theme::device_style(active_theme, theme::DeviceStyleRole::Readout),
         )
         .map_err(|e| e.to_string())?;
         let entity = cx.new(|cx| {
@@ -85,7 +86,7 @@ pub(in crate::gallery) fn fixture(cx: &mut Context<Gallery>) -> Result<Fixture, 
             format!("fixture-eq-toggle-{index}"),
             theme::text(label),
             matches!(index, 0 | 1 | 6 | 7),
-            theme::device_style(theme::DeviceStyleRole::Control),
+            theme::device_style(active_theme, theme::DeviceStyleRole::Control),
         )
         .map_err(str::to_owned)?
         .with_appearance(ToggleAppearance::CompactButton);
@@ -142,7 +143,7 @@ pub(in crate::gallery) fn fixture(cx: &mut Context<Gallery>) -> Result<Fixture, 
             format!("fixture-eq-selector-{index}"),
             labels.into_iter().map(theme::text),
             0,
-            theme::device_style(theme::DeviceStyleRole::Control),
+            theme::device_style(active_theme, theme::DeviceStyleRole::Control),
         )
         .map_err(str::to_owned)?
         .with_appearance(SelectorAppearance::CompactSelector);
@@ -179,7 +180,7 @@ pub(in crate::gallery) fn fixture(cx: &mut Context<Gallery>) -> Result<Fixture, 
         let mut graph = ResponseGraph::new(
             cx,
             "fixture-eq-graph",
-            theme::device_style(theme::DeviceStyleRole::Display),
+            theme::device_style(active_theme, theme::DeviceStyleRole::Display),
         );
         graph.set_editable(true, cx);
         graph.set_creation_enabled(true);

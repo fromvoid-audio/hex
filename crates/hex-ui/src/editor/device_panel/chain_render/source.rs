@@ -9,8 +9,9 @@ pub(in crate::editor) fn render_source(
     state: &ViewState,
     source: hex_project::SourceId,
 ) -> Stateful<Div> {
+    let active_theme = theme::ActiveTheme::get(cx);
     let Some(definition) = state.project.native_source(source) else {
-        return empty_panel("source is no longer available");
+        return empty_panel(active_theme, "source is no longer available");
     };
     let device = definition.instrument();
     let metadata = match hex_engine::native_device_view_for_class(
@@ -21,7 +22,7 @@ pub(in crate::editor) fn render_source(
         Err(_) => {
             let manager = source_manager::button(view, window, cx);
             let close = source_manager::close_button(view, window, cx);
-            return empty_panel("unsupported instrument state")
+            return empty_panel(active_theme, "unsupported instrument state")
                 .children(std::iter::once(manager))
                 .children(std::iter::once(close));
         }
@@ -149,7 +150,10 @@ pub(in crate::editor) fn render_source(
         .flex_shrink_0()
         .flex()
         .flex_col()
-        .bg(rgb(theme::color(theme::PaletteRole::Surface)))
+        .bg(rgb(theme::color_in(
+            active_theme,
+            theme::PaletteRole::Surface,
+        )))
         .when(sampler_source, |panel| {
             panel.on_drop(
                 cx.listener(move |view, drag: &drag::BrowserAudioDrag, _, cx| {
@@ -185,7 +189,10 @@ fn source_housing_element() -> Div {
         .flex_shrink_0()
 }
 
-pub(in crate::editor) fn finish_source_housing(cards: Vec<gpui::AnyElement>) -> Div {
+pub(in crate::editor) fn finish_source_housing(
+    theme: impl theme::ThemeSource,
+    cards: Vec<gpui::AnyElement>,
+) -> Div {
     // Only draw a grouping outline when the source actually contains multiple
     // cards, and paint it behind the cards (before card children) with matching
     // corner radius so it never clips a card's selection border or wraps a
@@ -202,15 +209,17 @@ pub(in crate::editor) fn finish_source_housing(cards: Vec<gpui::AnyElement>) -> 
                 .right(px(DEVICE_CHAIN_PADDING))
                 .rounded(px(hex_widgets::DEVICE_CORNER_RADIUS))
                 .border_1()
-                .border_color(rgb(theme::color(theme::PaletteRole::Border))),
+                .border_color(rgb(theme::color_in(theme, theme::PaletteRole::Border))),
         );
     }
     group.children(cards)
 }
 
 pub(in crate::editor) fn source_summary_card(
+    theme: impl theme::ThemeSource,
     summary: &source_summary::SourceSummary,
 ) -> Stateful<Div> {
+    let active_theme = theme.active_theme();
     let count = summary.contributors;
     let count_label = if count == 1 {
         "midi track"
@@ -218,7 +227,7 @@ pub(in crate::editor) fn source_summary_card(
         "midi tracks"
     };
     let tooltip: gpui::SharedString = source_summary_tooltip(summary).into();
-    let background = theme::color(theme::PaletteRole::Surface);
+    let background = theme::color_in(active_theme, theme::PaletteRole::Surface);
     let label = format!(
         "source · {} · {} · {count} {count_label}",
         hex_session::service::text::verbatim(&summary.name),
@@ -234,7 +243,7 @@ pub(in crate::editor) fn source_summary_card(
         .text_xs()
         .text_color(rgb(theme::readable_text(
             background,
-            theme::color(theme::PaletteRole::Text),
+            theme::color_in(active_theme, theme::PaletteRole::Text),
         )))
         .tooltip(move |_, cx| {
             let description = tooltip.clone();

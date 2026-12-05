@@ -1,4 +1,3 @@
-use super::super::test_support::RestoreTheme;
 use super::*;
 
 #[gpui::test]
@@ -80,16 +79,19 @@ fn assert_outline(
         .expect("one completed shell stroke");
     assert_eq!(
         color,
-        gpui::Hsla::from(rgb(theme::color(if selected {
-            theme::PaletteRole::Secondary
-        } else {
-            theme::PaletteRole::Border
-        }))),
+        gpui::Hsla::from(rgb(theme::color_in(
+            &*visual,
+            if selected {
+                theme::PaletteRole::Secondary
+            } else {
+                theme::PaletteRole::Border
+            }
+        ))),
         "only the selected shell uses the highlight token: device={device:?}, selected={selected}"
     );
     assert_ne!(
         color,
-        gpui::Hsla::from(rgb(theme::color(theme::PaletteRole::Surface))),
+        gpui::Hsla::from(rgb(theme::color_in(&*visual, theme::PaletteRole::Surface))),
         "body-colored paint cannot show an outline"
     );
     let stroke = px(hex_widgets::DEVICE_FRAME_BORDER_WIDTH).scale(scale);
@@ -112,7 +114,7 @@ fn assert_outline(
     );
     assert_eq!(
         visual.rendered_background(selector),
-        Some(rgb(theme::color(theme::PaletteRole::Surface)).into()),
+        Some(rgb(theme::color_in(&*visual, theme::PaletteRole::Surface)).into()),
         "selection must keep the body neutral"
     );
     let physical = bounds.scale(scale);
@@ -124,7 +126,7 @@ fn assert_outline(
     let rail = visual.debug_bounds("device-chain-scroll");
     assert_eq!(
         visual.rendered_background("device-chain-scroll"),
-        Some(rgb(theme::color(theme::PaletteRole::Border)).into()),
+        Some(rgb(theme::color_in(&*visual, theme::PaletteRole::Border)).into()),
         "the shared rail stays recessed behind the neutral device shell"
     );
     assert!(
@@ -145,8 +147,7 @@ fn assert_outline(
 fn device_shell_outline_is_visible_rounded_and_tracks_selection_across_owners(
     cx: &mut TestAppContext,
 ) {
-    let _restore = RestoreTheme(theme::preferences());
-    theme::apply_preferences(hex_preferences::ThemePreferences::default());
+    cx.update(|app| theme::apply_preferences_in(app, hex_preferences::ThemePreferences::default()));
     let (service, state, track, effect, _, _) = actor_utility_fixture();
     let instrument = state
         .project
@@ -179,11 +180,16 @@ fn device_shell_outline_is_visible_rounded_and_tracks_selection_across_owners(
             );
         }
     }
-    theme::apply_preferences(hex_preferences::ThemePreferences {
-        background: hex_preferences::RgbColor::new(225, 229, 238),
-        text: hex_preferences::RgbColor::new(24, 27, 34),
-        primary: hex_preferences::RgbColor::new(145, 25, 45),
-        secondary: hex_preferences::RgbColor::new(16, 70, 145),
+    cx.update(|app| {
+        theme::apply_preferences_in(
+            app,
+            hex_preferences::ThemePreferences {
+                background: hex_preferences::RgbColor::new(225, 229, 238),
+                text: hex_preferences::RgbColor::new(24, 27, 34),
+                primary: hex_preferences::RgbColor::new(145, 25, 45),
+                secondary: hex_preferences::RgbColor::new(16, 70, 145),
+            },
+        );
     });
     let (service, state, track, return_id, device, _) = actor_return_utility_fixture();
     let (handle, editor) = actor_editor_window(cx, service, state, track);

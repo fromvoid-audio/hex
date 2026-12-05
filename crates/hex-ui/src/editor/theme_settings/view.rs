@@ -12,8 +12,9 @@ impl EditorView {
         if !self.settings.theme.open {
             return None;
         }
+        let active_theme = theme::ActiveTheme::get(cx);
         let colors = self.settings.theme.draft;
-        let style = crate::theme::control_style();
+        let style = crate::theme::control_style(active_theme);
         let error = self.settings.theme.error.clone();
         let writable = self.settings.theme.writable;
         let saving = self.settings.theme.saving;
@@ -176,7 +177,7 @@ impl EditorView {
                     .text_xs()
                     .text_color(rgb(theme::readable_text(
                         style.surface,
-                        theme::color(PaletteRole::Primary),
+                        active_theme.color(PaletteRole::Primary),
                     )))
                     .child(theme::text(error)),
             );
@@ -219,7 +220,7 @@ impl EditorView {
                 .flex()
                 .items_center()
                 .justify_center()
-                .bg(theme::modal_backdrop())
+                .bg(theme::modal_backdrop(active_theme))
                 .child(card),
         )
     }
@@ -231,13 +232,14 @@ impl EditorView {
         handler: impl Fn(&mut EditorView, &mut Window, &mut Context<EditorView>) + 'static,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<Div> {
-        hex_widgets::action(theme::text(label), theme::action_style())
+        let active_theme = theme::ActiveTheme::get(cx);
+        hex_widgets::action(theme::text(label), theme::action_style(active_theme))
             .id(id)
             .debug_selector(move || id.into())
             .h(px(22.0))
             .px(px(7.0))
             .border_1()
-            .border_color(rgb(theme::color(PaletteRole::Border)))
+            .border_color(rgb(active_theme.color(PaletteRole::Border)))
             .text_xs()
             .on_click(cx.listener(move |view, _, window, cx| handler(view, window, cx)))
     }

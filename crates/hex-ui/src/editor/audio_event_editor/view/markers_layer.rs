@@ -11,6 +11,7 @@ pub(super) fn add_markers_and_transients(
     frame: &RenderFrame<'_>,
     cx: &mut Context<EditorView>,
 ) -> Stateful<Div> {
+    let active_theme = theme::ActiveTheme::get(cx);
     let direct_warp_event = markers::displayed_direct_event(frame.root, frame.preview);
     let scoped_warp = view
         .audio_detail
@@ -215,7 +216,7 @@ pub(super) fn add_markers_and_transients(
                     .top(px(EVENT_TOP))
                     .w(px(1.0))
                     .h(px(6.0))
-                    .bg(rgb(theme::color(theme::PaletteRole::Muted))),
+                    .bg(rgb(active_theme.color(theme::PaletteRole::Muted))),
             );
         }
     }

@@ -55,7 +55,8 @@ fn committed_draw_selects_actual_authored_ids_with_last_primary_after_later_fram
     );
     visual.run_until_parked();
     let scale = gpui::ScaledPixels::from(visual.update(|window, _| window.scale_factor()));
-    let text = gpui::Hsla::from(gpui::rgb(crate::theme::color(
+    let text = gpui::Hsla::from(gpui::rgb(crate::theme::color_in(
+        &visual,
         crate::theme::PaletteRole::Text,
     )));
     let centers = editor.read_with(&visual, |view, _| {

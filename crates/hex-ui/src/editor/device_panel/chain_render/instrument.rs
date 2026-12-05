@@ -8,6 +8,7 @@ pub(in crate::editor) fn render_instrument(
     track: TrackId,
     device: &hex_project::Device,
 ) -> Stateful<Div> {
+    let active_theme = theme::ActiveTheme::get(cx);
     let device_id = device.id();
     let selected = view.device_panel.is_selected(device_id);
     let cached = view
@@ -53,7 +54,7 @@ pub(in crate::editor) fn render_instrument(
                 NativeDeviceClass::Instrument,
                 view.vst3_device_title(device),
             ),
-            theme::device_frame_style(selected),
+            theme::device_frame_style(active_theme, selected),
             leading,
             header_actions,
             vst3_status_body(view, device, cx),
@@ -67,10 +68,10 @@ pub(in crate::editor) fn render_instrument(
                 NativeDeviceClass::Instrument,
                 theme::text("sampler"),
             ),
-            theme::device_frame_style(selected),
+            theme::device_frame_style(active_theme, selected),
             leading,
             header_actions,
-            crate::device_composition::body()
+            crate::device_composition::body(active_theme)
                 .p(px(8.0))
                 .child(theme::text(
                     "empty sampler · choose a wav in the sample browser and load into sampler",
@@ -207,7 +208,7 @@ pub(in crate::editor) fn render_instrument(
             &name,
             cx,
         );
-        let body = crate::device_composition::body()
+        let body = crate::device_composition::body(active_theme)
             .flex()
             .flex_col()
             .gap(px(2.0))
@@ -228,7 +229,7 @@ pub(in crate::editor) fn render_instrument(
                 NativeDeviceClass::Instrument,
                 theme::text("sampler"),
             ),
-            theme::device_frame_style(selected),
+            theme::device_frame_style(active_theme, selected),
             leading,
             header_actions,
             body,
@@ -250,7 +251,7 @@ pub(in crate::editor) fn render_instrument(
                             NativeDeviceClass::Instrument,
                             theme::text(device_view.name.clone()),
                         ),
-                        theme::device_frame_style(selected),
+                        theme::device_frame_style(active_theme, selected),
                         leading,
                         header_actions,
                         body,
@@ -310,7 +311,7 @@ pub(in crate::editor) fn render_instrument(
                             NativeDeviceClass::Instrument,
                             theme::text(device_view.name.clone()),
                         ),
-                        theme::device_frame_style(selected),
+                        theme::device_frame_style(active_theme, selected),
                         leading,
                         header_actions,
                         body,
@@ -320,9 +321,10 @@ pub(in crate::editor) fn render_instrument(
                 }
             }
             Err(error) => {
-                let body = crate::device_composition::unsupported_body(theme::text(format!(
-                    "unsupported instrument state · {error}"
-                )))
+                let body = crate::device_composition::unsupported_body(
+                    active_theme,
+                    theme::text(format!("unsupported instrument state · {error}")),
+                )
                 .id(ElementId::Name(
                     format!("device-body-{}", device_id.value()).into(),
                 ))
@@ -341,7 +343,7 @@ pub(in crate::editor) fn render_instrument(
                                 .unwrap_or("unknown instrument"),
                         ),
                     ),
-                    theme::device_frame_style(selected),
+                    theme::device_frame_style(active_theme, selected),
                     leading,
                     header_actions,
                     body,

@@ -121,7 +121,11 @@ impl EditorView {
         }
     }
 
-    pub(in crate::editor) fn external_audio_preview(&self) -> Option<Div> {
+    pub(in crate::editor) fn external_audio_preview(
+        &self,
+        theme: impl theme::ThemeSource,
+    ) -> Option<Div> {
+        let active_theme = theme.active_theme();
         let hover = self.interaction.external_audio_hover.as_ref()?;
         let target = hover.target?;
         let state = self.state.as_ref()?;
@@ -136,8 +140,8 @@ impl EditorView {
                     .absolute()
                     .top(px((lane.top - body.top).max(0.)))
                     .w_full()
-                    .bg(rgb(theme::color(PaletteRole::Raised)))
-                    .text_color(rgb(theme::color(PaletteRole::Text)))
+                    .bg(rgb(theme::color_in(active_theme, PaletteRole::Raised)))
+                    .text_color(rgb(theme::color_in(active_theme, PaletteRole::Text)))
                     .child(theme::text(
                         "track limit reached · drop on an existing track without option",
                     )),
@@ -155,7 +159,7 @@ impl EditorView {
         } else {
             lane.height
         };
-        let accent = rgb(theme::color(PaletteRole::Secondary));
+        let accent = rgb(theme::color_in(active_theme, PaletteRole::Secondary));
         let mut layer = div()
             .absolute()
             .left(px(lane.left - body.left))
@@ -187,7 +191,7 @@ impl EditorView {
                         .top(px(y))
                         .w_full()
                         .h(px(height))
-                        .bg(rgb(theme::color(PaletteRole::Surface)))
+                        .bg(rgb(theme::color_in(active_theme, PaletteRole::Surface)))
                         .border_t_1()
                         .border_color(accent)
                         .child(
@@ -198,7 +202,7 @@ impl EditorView {
                                 .h_full()
                                 .overflow_hidden()
                                 .whitespace_nowrap()
-                                .bg(rgb(theme::color(PaletteRole::Raised)))
+                                .bg(rgb(theme::color_in(active_theme, PaletteRole::Raised)))
                                 .text_color(accent)
                                 .child(theme::text(if rows == 1 {
                                     "+ audio".into()
@@ -235,8 +239,8 @@ impl EditorView {
                         .whitespace_nowrap()
                         .border_1()
                         .border_color(accent)
-                        .bg(rgb(theme::color(PaletteRole::ClipFill)))
-                        .text_color(rgb(theme::color(PaletteRole::ClipText)))
+                        .bg(rgb(theme::color_in(active_theme, PaletteRole::ClipFill)))
+                        .text_color(rgb(theme::color_in(active_theme, PaletteRole::ClipText)))
                         .child(theme::text(format!(
                             "{pending}{}",
                             hex_session::service::text::verbatim(name)

@@ -76,7 +76,7 @@ impl Sandbox {
             {
                 continue;
             }
-            match Sample::prepare_scoped(self.items[index], &format!("sample-{index}-")) {
+            match Sample::prepare_scoped(self.items[index], &format!("sample-{index}-"), &*cx) {
                 Ok(prepared) => {
                     self.samples
                         .insert(index, cx.new(|cx| Sample::new(prepared, cx)));
@@ -112,7 +112,7 @@ impl Sandbox {
         cx.notify();
     }
     fn theme(&mut self, cx: &mut Context<Self>) {
-        let light = theme::preferences_in(cx) == hex_preferences::ThemePreferences::default();
+        let light = theme::preferences_in(&*cx) == hex_preferences::ThemePreferences::default();
         theme::apply_preferences_in(
             cx,
             if light {
@@ -174,13 +174,14 @@ impl Sandbox {
         }
     }
     fn sample_tools(&self, index: usize, cx: &mut Context<Self>) -> Div {
+        let active_theme = theme::ActiveTheme::get(cx);
         let mut tools = div().flex().flex_wrap().gap(px(4.0));
         if let Some(sample) = self.samples.get(&index).cloned() {
             let enabled = sample.read(cx).enabled;
             tools = tools.child(
                 hex_widgets::toggle_action(
                     theme::text(if enabled { "disable" } else { "enable" }),
-                    theme::action_style(),
+                    theme::action_style(active_theme),
                 )
                 .px(px(4.0))
                 .py(px(2.0))
@@ -193,46 +194,53 @@ impl Sandbox {
         }
         if let Some(sample) = self.samples.get(&index).cloned() {
             tools = tools.child(
-                hex_widgets::toggle_action(theme::text("narrow / wide"), theme::action_style())
-                    .px(px(4.0))
-                    .py(px(2.0))
-                    .id(("sample-width", index))
-                    .debug_selector(move || format!("sample-{index}-width"))
-                    .on_click(cx.listener(move |_, _, _, cx| {
-                        sample.update(cx, |sample, cx| {
-                            sample.narrow = !sample.narrow;
-                            cx.notify();
-                        });
-                    })),
+                hex_widgets::toggle_action(
+                    theme::text("narrow / wide"),
+                    theme::action_style(active_theme),
+                )
+                .px(px(4.0))
+                .py(px(2.0))
+                .id(("sample-width", index))
+                .debug_selector(move || format!("sample-{index}-width"))
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    sample.update(cx, |sample, cx| {
+                        sample.narrow = !sample.narrow;
+                        cx.notify();
+                    });
+                })),
             );
         }
         tools.child(
-            hex_widgets::action(theme::text("reset sample"), theme::action_style())
-                .px(px(4.0))
-                .py(px(2.0))
-                .id(("sample-reset", index))
-                .debug_selector(move || format!("sample-{index}-reset"))
-                .on_click(cx.listener(move |s, _, _, cx| {
-                    if let Some(sample) = s.samples.remove(&index) {
-                        sample.update(cx, |sample, cx| sample.cancel(cx));
-                    }
-                    s.ensure(cx);
-                    cx.notify();
-                })),
+            hex_widgets::action(
+                theme::text("reset sample"),
+                theme::action_style(active_theme),
+            )
+            .px(px(4.0))
+            .py(px(2.0))
+            .id(("sample-reset", index))
+            .debug_selector(move || format!("sample-{index}-reset"))
+            .on_click(cx.listener(move |s, _, _, cx| {
+                if let Some(sample) = s.samples.remove(&index) {
+                    sample.update(cx, |sample, cx| sample.cancel(cx));
+                }
+                s.ensure(cx);
+                cx.notify();
+            })),
         )
     }
 }
 impl Render for Sandbox {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.ensure(cx);
-        let style = theme::control_style();
+        let active_theme = theme::ActiveTheme::get(cx);
+        let style = theme::control_style(active_theme);
         let page = self.page();
         let mut categories = div().flex().flex_wrap().gap(px(4.0));
         for category in CATEGORIES {
             categories = categories.child(
                 hex_widgets::toggle_action(
                     theme::text(category),
-                    theme::device_segment_style(category == self.category),
+                    theme::device_segment_style(active_theme, category == self.category),
                 )
                 .px(px(4.0))
                 .py(px(2.0))
@@ -274,7 +282,7 @@ impl Render for Sandbox {
             nav = nav.child(
                 hex_widgets::toggle_action(
                     theme::text(format!("{} · {count}", candidate.name)),
-                    theme::device_segment_style(candidate == page),
+                    theme::device_segment_style(active_theme, candidate == page),
                 )
                 .id(index)
                 .debug_selector(move || format!("page-{index}"))
@@ -356,13 +364,15 @@ impl Render for Sandbox {
         }
         let theme_button = hex_widgets::toggle_action(
             theme::text(
-                if theme::preferences() == hex_preferences::ThemePreferences::default() {
+                if theme::preferences_in(active_theme)
+                    == hex_preferences::ThemePreferences::default()
+                {
                     "light theme"
                 } else {
                     "dark theme"
                 },
             ),
-            theme::action_style(),
+            theme::action_style(active_theme),
         )
         .px(px(4.0))
         .py(px(2.0))

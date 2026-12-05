@@ -7,6 +7,7 @@ pub(in crate::editor::device_panel) fn render_body(
     device: DeviceId,
     device_view: &NativeDeviceView,
 ) -> Stateful<Div> {
+    let active_theme = theme::ActiveTheme::get(cx);
     let state = *view.device_panel.operator_pages.entry(device).or_default();
     if state.page != OperatorPage::Filter {
         filter_response::hide(view, device);
@@ -20,15 +21,17 @@ pub(in crate::editor::device_panel) fn render_body(
         class: NativeDeviceClass::Instrument,
         type_id: device_view.type_id,
     };
-    let mut shell = hex_widgets::device_rail(crate::editor::device_panel::device_layout_style())
-        .id(ElementId::Name(
-            format!("operator-shell-{}", device.value()).into(),
-        ))
-        .debug_selector(move || format!("operator-shell-{}", device.value()))
-        .w(px(SHELL_WIDTH))
-        .flex_shrink_0()
-        .h_full()
-        .pr(px(2.0));
+    let mut shell = hex_widgets::device_rail(crate::editor::device_panel::device_layout_style(
+        active_theme,
+    ))
+    .id(ElementId::Name(
+        format!("operator-shell-{}", device.value()).into(),
+    ))
+    .debug_selector(move || format!("operator-shell-{}", device.value()))
+    .w(px(SHELL_WIDTH))
+    .flex_shrink_0()
+    .h_full()
+    .pr(px(2.0));
     for operator in (0..4).rev() {
         shell = shell.child(shell::operator_row(
             view,
@@ -97,13 +100,18 @@ pub(in crate::editor::device_panel) fn render_body(
     } else {
         pages::page_tabs(view, cx, device, owner, state)
     };
-    let detail = crate::device_composition::tabbed_detail(detail, tabs, detail_width(state.page))
-        .on_children_prepainted(context::section_listener(view, cx, device, Section::Detail))
-        .id(ElementId::Name(
-            format!("operator-detail-{}", device.value()).into(),
-        ))
-        .debug_selector(move || format!("operator-detail-{}", device.value()))
-        .track_focus(&detail_focus);
+    let detail = crate::device_composition::tabbed_detail(
+        active_theme,
+        detail,
+        tabs,
+        detail_width(state.page),
+    )
+    .on_children_prepainted(context::section_listener(view, cx, device, Section::Detail))
+    .id(ElementId::Name(
+        format!("operator-detail-{}", device.value()).into(),
+    ))
+    .debug_selector(move || format!("operator-detail-{}", device.value()))
+    .track_focus(&detail_focus);
     let mut detail = div().flex().flex_1().min_w_0().h_full().child(detail);
     if state.page == OperatorPage::Oscillator {
         let control =
@@ -120,7 +128,7 @@ pub(in crate::editor::device_panel) fn render_body(
             .child(shell::performance_column(
                 view, cx, device, identity, parameters,
             ));
-    crate::device_composition::three_pane(left, detail, right)
+    crate::device_composition::three_pane(active_theme, left, detail, right)
         .tab_group()
         .id(ElementId::Name(
             format!("operator-body-{}", device.value()).into(),

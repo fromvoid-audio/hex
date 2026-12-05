@@ -12,6 +12,7 @@ impl EditorView {
         route_feedback: Option<&'static str>,
         timeline: &crate::editor::surface_views::TimelineSurfaceState,
     ) -> gpui::Stateful<Div> {
+        let active_theme = theme::ActiveTheme::get(cx);
         let revision = self.state.as_ref().map(|state| state.revision);
         let generation = self.project_generation;
         let selected_scene = self.session_grid.selected_scene;
@@ -32,11 +33,18 @@ impl EditorView {
             .gap_1()
             .px_1()
             .border_b_1()
-            .border_color(rgb(theme::color(theme::PaletteRole::Border)))
-            .bg(rgb(theme::color(theme::PaletteRole::Surface)));
+            .border_color(rgb(theme::color_in(
+                active_theme,
+                theme::PaletteRole::Border,
+            )))
+            .bg(rgb(theme::color_in(
+                active_theme,
+                theme::PaletteRole::Surface,
+            )));
         row = row
             .child(
                 self.session_icon(
+                    active_theme,
                     "‹",
                     "previous tracks",
                     "session-page-previous",
@@ -51,6 +59,7 @@ impl EditorView {
                 .opacity(if page_start == 0 { 0.45 } else { 1.0 }),
             )
             .child(self.session_icon(
+                active_theme,
                 "+",
                 "add scene",
                 "session-add-scene",
@@ -75,6 +84,7 @@ impl EditorView {
                 }),
             ))
             .child(self.session_icon(
+                active_theme,
                 "▶",
                 "launch selected scene",
                 "session-launch-selected-scene",
@@ -88,6 +98,7 @@ impl EditorView {
                 }),
             ))
             .child(self.session_icon(
+                active_theme,
                 "■",
                 "stop selected track",
                 "session-stop-track",
@@ -110,6 +121,7 @@ impl EditorView {
                 }),
             ))
             .child(self.session_icon(
+                active_theme,
                 "■■",
                 "stop all session clips",
                 "session-stop-all",
@@ -131,6 +143,7 @@ impl EditorView {
                 }),
             ))
             .child(self.session_icon(
+                active_theme,
                 "↩",
                 "back to arrange view",
                 "session-back-arrangement",
@@ -173,6 +186,7 @@ impl EditorView {
             });
             row = row
                 .child(self.session_icon(
+                    active_theme,
                     "⧉",
                     "duplicate scene · cmd-d",
                     "session-duplicate-scene",
@@ -183,6 +197,7 @@ impl EditorView {
                 ))
                 .child(
                     self.session_icon(
+                        active_theme,
                         "↑",
                         "move scene up · cmd-alt-up",
                         "session-move-scene-up",
@@ -200,6 +215,7 @@ impl EditorView {
                 )
                 .child(
                     self.session_icon(
+                        active_theme,
                         "↓",
                         "move scene down · cmd-alt-down",
                         "session-move-scene-down",
@@ -217,6 +233,7 @@ impl EditorView {
                 );
         }
         row = row.child(self.session_icon(
+            active_theme,
             "×",
             "cancel queued session launches",
             "session-cancel-pending",
@@ -234,6 +251,7 @@ impl EditorView {
         ));
         row = row.child(
             self.session_icon(
+                active_theme,
                 "›",
                 "next tracks",
                 "session-page-next",
@@ -259,7 +277,10 @@ impl EditorView {
                 div()
                     .px_1()
                     .text_xs()
-                    .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                    .text_color(rgb(theme::color_in(
+                        active_theme,
+                        theme::PaletteRole::Muted,
+                    )))
                     .child(theme::text(format!(
                         "tracks {first}–{last} / {track_count}"
                     ))),
@@ -273,6 +294,7 @@ impl EditorView {
             });
             if is_empty_destination {
                 row = row.child(self.session_icon(
+                    active_theme,
                     "↓",
                     "import audio source to empty cell · one-shot",
                     "session-import-audio-source",
@@ -286,6 +308,7 @@ impl EditorView {
                     }),
                 ));
                 row = row.child(self.session_icon(
+                    active_theme,
                     "♪",
                     "create midi cell",
                     "session-create-midi",
@@ -301,6 +324,7 @@ impl EditorView {
             }
             row = row
                 .child(self.session_icon(
+                    active_theme,
                     "⇥",
                     "copy audio source from arrange view · one-shot source only",
                     "session-copy-audio-source",
@@ -314,6 +338,7 @@ impl EditorView {
                     }),
                 ))
                 .child(self.session_icon(
+                    active_theme,
                     "♪",
                     "copy selected arrange view midi clip",
                     "session-copy-midi",
@@ -327,6 +352,7 @@ impl EditorView {
                     }),
                 ))
                 .child(self.session_icon(
+                    active_theme,
                     "■",
                     "set stop cell",
                     "session-set-stop",
@@ -345,7 +371,10 @@ impl EditorView {
                 div()
                     .px_1()
                     .text_xs()
-                    .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                    .text_color(rgb(theme::color_in(
+                        active_theme,
+                        theme::PaletteRole::Muted,
+                    )))
                     .child(theme::text(message)),
             );
         }
@@ -355,9 +384,9 @@ impl EditorView {
             .state
             .as_ref()
             .is_some_and(|state| !state.project.return_tracks().is_empty());
-        let (io_bg, io_fg) = crate::editor::track_gain::activator_colors(show_io);
+        let (io_bg, io_fg) = crate::editor::track_gain::activator_colors(active_theme, show_io);
         let (sends_bg, sends_fg) =
-            crate::editor::track_gain::activator_colors(show_sends && has_returns);
+            crate::editor::track_gain::activator_colors(active_theme, show_sends && has_returns);
         row = row
             .child(div().flex_1())
             .child(
@@ -369,14 +398,14 @@ impl EditorView {
                         "show mixer in/out section"
                     },
                     ("console-toggle-io", 0),
-                    theme::action_style().with_state_colors(io_bg, io_fg),
+                    theme::action_style(active_theme).with_state_colors(io_bg, io_fg),
                 )
                 .debug_selector(|| "console-toggle-io".into())
                 .px(px(5.0))
                 .h(px(18.0))
                 .rounded(px(2.0))
                 .border_1()
-                .border_color(rgb(theme::control_style().border))
+                .border_color(rgb(theme::control_style(active_theme).border))
                 .text_size(px(9.5))
                 .on_click(cx.listener(|view, _, _, cx| {
                     let show_io = view.surfaces.timeline.update(cx, |surface, cx| {
@@ -399,14 +428,14 @@ impl EditorView {
                         "show mixer sends section"
                     },
                     ("console-toggle-sends", 0),
-                    theme::action_style().with_state_colors(sends_bg, sends_fg),
+                    theme::action_style(active_theme).with_state_colors(sends_bg, sends_fg),
                 )
                 .debug_selector(|| "console-toggle-sends".into())
                 .w(px(20.0))
                 .h(px(18.0))
                 .rounded(px(2.0))
                 .border_1()
-                .border_color(rgb(theme::control_style().border))
+                .border_color(rgb(theme::control_style(active_theme).border))
                 .text_size(px(9.5))
                 .opacity(if has_returns { 1.0 } else { 0.45 })
                 .on_click(cx.listener(|view, _, _, cx| {

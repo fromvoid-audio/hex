@@ -172,21 +172,28 @@ pub(in crate::editor) fn can_accept_nested_child(project: &Project, device: Devi
 }
 
 /// Semantic accent color for a nested child's parent-membership marker by depth.
-pub(in crate::editor) fn membership_marker_color(nest_depth: usize) -> u32 {
+pub(in crate::editor) fn membership_marker_color(
+    theme: impl theme::ThemeSource,
+    nest_depth: usize,
+) -> u32 {
     match nest_depth {
-        0 => theme::color(theme::PaletteRole::Border),
-        1 => theme::color(theme::PaletteRole::Secondary),
-        2 => theme::color(theme::PaletteRole::Primary),
-        _ => theme::color(theme::PaletteRole::WarmAccent),
+        0 => theme::color_in(theme, theme::PaletteRole::Border),
+        1 => theme::color_in(theme, theme::PaletteRole::Secondary),
+        2 => theme::color_in(theme, theme::PaletteRole::Primary),
+        _ => theme::color_in(theme, theme::PaletteRole::WarmAccent),
     }
 }
 
 /// Overlay membership marker bar for nested child cards (`device.parent().is_some()`).
 /// Absolute positioning preserves exact 200 px height and card width/culling geometry.
-pub(in crate::editor) fn membership_marker(device: &Device, nest_depth: usize) -> Option<Div> {
+pub(in crate::editor) fn membership_marker(
+    theme: impl theme::ThemeSource,
+    device: &Device,
+    nest_depth: usize,
+) -> Option<Div> {
     let parent = device.parent()?;
     let id = device.id();
-    let color = membership_marker_color(nest_depth);
+    let color = membership_marker_color(theme, nest_depth);
     Some(
         div()
             .debug_selector(move || format!("device-nested-marker-{}", id.value()))
@@ -226,6 +233,7 @@ pub(in crate::editor) fn end_slot_controls(
     }
     let owner = view.device_panel.owner;
     let generation = view.project_generation;
+    let active_theme = theme::ActiveTheme::get(cx);
     let mut column = div()
         .debug_selector(move || format!("device-{}-nested-slot", id.value()))
         .w_full()
@@ -246,9 +254,9 @@ pub(in crate::editor) fn end_slot_controls(
         }
         .into();
         let style = if collapsed {
-            theme::device_header_action_style(false, theme::DeviceActionRole::Enabled)
+            theme::device_header_action_style(active_theme, false, theme::DeviceActionRole::Enabled)
         } else {
-            theme::action_style()
+            theme::action_style(active_theme)
         };
         column = column.child(
             hex_widgets::action(theme::text(glyph), style)
@@ -286,8 +294,8 @@ pub(in crate::editor) fn end_slot_controls(
 
     if can_add {
         let add_selector = format!("device-{}-add-nested", id.value());
-        let drop_style_color = theme::color(theme::PaletteRole::Secondary);
-        let add_button = hex_widgets::action(theme::text("↳"), theme::action_style())
+        let drop_style_color = theme::color_in(active_theme, theme::PaletteRole::Secondary);
+        let add_button = hex_widgets::action(theme::text("↳"), theme::action_style(active_theme))
             .id(ElementId::Name(add_selector.clone().into()))
             .debug_selector(move || add_selector.clone())
             .size(px(10.0))

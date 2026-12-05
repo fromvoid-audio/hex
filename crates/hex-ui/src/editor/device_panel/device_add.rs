@@ -247,7 +247,7 @@ pub(super) fn button(
     let owner = view.device_panel.owner;
     let generation = view.project_generation;
     let selector = format!("device-{}-add-after", device.value());
-    hex_widgets::action(theme::text("+"), theme::action_style())
+    hex_widgets::action(theme::text("+"), theme::action_style(&*cx))
         .id(ElementId::Name(selector.clone().into()))
         .debug_selector(move || selector.clone())
         .size(px(10.0))
@@ -380,9 +380,10 @@ pub(super) fn empty_chain_section(
     view: &EditorView,
     cx: &mut Context<EditorView>,
 ) -> Stateful<Div> {
+    let active_theme = theme::ActiveTheme::get(cx);
     let owner = view.device_panel.owner;
     let generation = view.project_generation;
-    let button = hex_widgets::action(theme::text("+"), theme::action_style())
+    let button = hex_widgets::action(theme::text("+"), theme::action_style(active_theme))
         .id("device-chain-empty-add")
         .debug_selector(|| "device-chain-empty-add".into())
         .size(px(14.0))
@@ -402,9 +403,20 @@ pub(super) fn empty_chain_section(
         .justify_center()
         .rounded(px(hex_widgets::DEVICE_CORNER_RADIUS))
         .border_1()
-        .border_color(rgb(theme::color(theme::PaletteRole::Border)))
-        .bg(rgb(theme::color(theme::PaletteRole::Background)))
-        .hover(|style| style.bg(rgb(theme::color(theme::PaletteRole::Raised))))
+        .border_color(rgb(theme::color_in(
+            active_theme,
+            theme::PaletteRole::Border,
+        )))
+        .bg(rgb(theme::color_in(
+            active_theme,
+            theme::PaletteRole::Background,
+        )))
+        .hover(move |style| {
+            style.bg(rgb(theme::color_in(
+                active_theme,
+                theme::PaletteRole::Raised,
+            )))
+        })
         .cursor_pointer()
         .tooltip(|_, cx| {
             cx.new(|_| super::super::transport::MiniTooltip {

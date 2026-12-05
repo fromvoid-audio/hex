@@ -406,6 +406,7 @@ impl EditorView {
             .or_else(|| window.focused(cx));
         let focus = cx.focus_handle();
         focus.focus(window);
+        let active_theme = theme::ActiveTheme::get(cx);
         let mut items = Vec::new();
         for (color, label) in [
             (hex_project::ElementColor::Red, "red"),
@@ -419,7 +420,7 @@ impl EditorView {
         ] {
             items.push(MenuItem {
                 label,
-                swatch: Some(theme::element_colors(color).accent),
+                swatch: Some(theme::element_colors(active_theme, color).accent),
                 checked: current_color == color,
                 action: menu_action(CollectionMenuAction::Recolor(color)),
             });

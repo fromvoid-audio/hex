@@ -331,8 +331,9 @@ pub(in crate::editor) fn tick_hovered_isolated(
         .iter()
         .map(|(&id, entity)| (id, entity.clone()))
         .collect();
-    let colors = theme::meter_colors();
-    let style = theme::control_style();
+    let active_theme = theme::ActiveTheme::get(cx);
+    let colors = theme::meter_colors(active_theme);
+    let style = theme::control_style(active_theme);
     let mut any_changed = false;
     for (id, entity) in mounted {
         let Some(device) = view
@@ -426,8 +427,9 @@ pub(super) fn render(
         device.state().output_gain_db(),
     );
     let tooltip = theme::text(tooltip_text(tooltip_peaks, held, input_trim, output_trim));
-    let colors = theme::meter_colors();
-    let style = theme::control_style();
+    let active_theme = theme::ActiveTheme::get(cx);
+    let colors = theme::meter_colors(active_theme);
+    let style = theme::control_style(active_theme);
     let id = device.id();
     let weak_editor = cx.entity().downgrade();
     let meter_entity = view

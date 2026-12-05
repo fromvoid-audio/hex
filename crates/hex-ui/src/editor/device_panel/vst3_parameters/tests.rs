@@ -1402,7 +1402,7 @@ fn vst3_modulation_maps_only_fresh_continuous_rows_and_keeps_signed_pending_dept
                 let panel = super::super::modulators::vst3_panel(view, cx, &device);
                 hex_widgets::device_frame_with_modulators(
                     theme::text("vst3"),
-                    theme::device_frame_style(true),
+                    theme::device_frame_style(&*cx, true),
                     div(),
                     div(),
                     body,

@@ -150,14 +150,15 @@ fn make_summary_line(
     } else {
         theme::text("")
     };
+    let active_theme = theme::ActiveTheme::get(cx);
     let entity = cx.new(|cx| {
         TextInput::new(
             cx,
             TextInputConfig {
                 id: gpui::SharedString::from(format!("issue-report-line-{index}")),
                 kind: TextInputKind::Value,
-                style: theme::control_style(),
-                action_style: theme::action_style(),
+                style: theme::control_style(active_theme),
+                action_style: theme::action_style(active_theme),
                 font_family: theme::FONT_FAMILY.into(),
                 placeholder,
                 clear_name: theme::text("clear line"),
@@ -638,6 +639,7 @@ impl EditorView {
         if !state.open {
             return None;
         }
+        let active_theme = theme::ActiveTheme::get(cx);
         let submitting = state.active_submit_id.is_some();
         let selected_kind = state.kind;
         let include_diagnostics = state.include_diagnostics;
@@ -648,14 +650,14 @@ impl EditorView {
         let mut pills = div().flex().items_center().gap_1();
         for kind in ReportKind::ALL {
             let active = kind == selected_kind;
-            let bg = theme::color(if active {
+            let bg = active_theme.color(if active {
                 PaletteRole::Primary
             } else {
                 PaletteRole::Surface
             });
             let fg = theme::readable_text(
                 bg,
-                theme::color(if active {
+                active_theme.color(if active {
                     PaletteRole::Background
                 } else {
                     PaletteRole::Text
@@ -672,7 +674,7 @@ impl EditorView {
                     .py_1()
                     .rounded(px(3.0))
                     .border_1()
-                    .border_color(rgb(theme::color(PaletteRole::Border)))
+                    .border_color(rgb(active_theme.color(PaletteRole::Border)))
                     .bg(rgb(bg))
                     .text_color(rgb(fg))
                     .text_xs()
@@ -694,8 +696,8 @@ impl EditorView {
             .p_1()
             .rounded(px(3.0))
             .border_1()
-            .border_color(rgb(theme::color(PaletteRole::Border)))
-            .bg(rgb(theme::color(PaletteRole::Surface)))
+            .border_color(rgb(active_theme.color(PaletteRole::Border)))
+            .bg(rgb(active_theme.color(PaletteRole::Surface)))
             .flex()
             .flex_col()
             .gap(px(2.0));
@@ -735,8 +737,8 @@ impl EditorView {
             .p_3()
             .rounded(px(4.0))
             .border_1()
-            .border_color(rgb(theme::color(PaletteRole::Border)))
-            .bg(rgb(theme::color(PaletteRole::Background)))
+            .border_color(rgb(active_theme.color(PaletteRole::Border)))
+            .bg(rgb(active_theme.color(PaletteRole::Background)))
             .flex()
             .flex_col()
             .gap_2()
@@ -759,8 +761,8 @@ impl EditorView {
                             .py_1()
                             .cursor_pointer()
                             .text_xs()
-                            .text_color(rgb(theme::color(PaletteRole::Muted)))
-                            .hover(|s| s.bg(rgb(theme::color(PaletteRole::Hover))))
+                            .text_color(rgb(active_theme.color(PaletteRole::Muted)))
+                            .hover(move |s| s.bg(rgb(active_theme.color(PaletteRole::Hover))))
                             .child(theme::text("close · esc"))
                             .on_click(cx.listener(|view, _, window, cx| {
                                 view.close_issue_report(window, cx);
@@ -772,7 +774,7 @@ impl EditorView {
             .child(
                 div()
                     .text_xs()
-                    .text_color(rgb(theme::color(PaletteRole::Muted)))
+                    .text_color(rgb(active_theme.color(PaletteRole::Muted)))
                     .child(theme::text(
                         "enter: new line · cmd+enter: submit · esc: cancel",
                     )),
@@ -791,7 +793,7 @@ impl EditorView {
                             .py_1()
                             .cursor_pointer()
                             .text_xs()
-                            .hover(|s| s.bg(rgb(theme::color(PaletteRole::Hover))))
+                            .hover(move |s| s.bg(rgb(active_theme.color(PaletteRole::Hover))))
                             .child(theme::text(diag_label))
                             .on_click(cx.listener(|view, _, _, cx| {
                                 view.toggle_issue_report_diagnostics(cx);
@@ -805,8 +807,8 @@ impl EditorView {
                             .py_1()
                             .cursor_pointer()
                             .text_xs()
-                            .text_color(rgb(theme::color(PaletteRole::Muted)))
-                            .hover(|s| s.bg(rgb(theme::color(PaletteRole::Hover))))
+                            .text_color(rgb(active_theme.color(PaletteRole::Muted)))
+                            .hover(move |s| s.bg(rgb(active_theme.color(PaletteRole::Hover))))
                             .child(theme::text(preview_toggle_label))
                             .on_click(cx.listener(|view, _, _, cx| {
                                 view.toggle_issue_report_preview(cx);
@@ -826,10 +828,10 @@ impl EditorView {
                     .track_scroll(&state.preview_scroll)
                     .rounded(px(3.0))
                     .border_1()
-                    .border_color(rgb(theme::color(PaletteRole::Border)))
-                    .bg(rgb(theme::color(PaletteRole::Surface)))
+                    .border_color(rgb(active_theme.color(PaletteRole::Border)))
+                    .bg(rgb(active_theme.color(PaletteRole::Surface)))
                     .text_xs()
-                    .text_color(rgb(theme::color(PaletteRole::Muted)))
+                    .text_color(rgb(active_theme.color(PaletteRole::Muted)))
                     .when(preview_loading, |el| {
                         el.child(theme::text("updating redacted preview…"))
                     })
@@ -838,7 +840,7 @@ impl EditorView {
         }
 
         if let Some(message) = &state.status_message {
-            let color = theme::color(if state.status_is_error {
+            let color = active_theme.color(if state.status_is_error {
                 PaletteRole::Primary
             } else {
                 PaletteRole::Muted
@@ -865,7 +867,7 @@ impl EditorView {
                 .items_center()
                 .gap_2()
                 .child(
-                    hex_widgets::action(theme::text("cancel"), theme::action_style())
+                    hex_widgets::action(theme::text("cancel"), theme::action_style(active_theme))
                         .id("issue-report-cancel")
                         .debug_selector(|| "issue-report-cancel".into())
                         .h(px(24.0))
@@ -875,14 +877,17 @@ impl EditorView {
                         })),
                 )
                 .child(
-                    hex_widgets::action(theme::text(submit_label), theme::action_style())
-                        .id("issue-report-submit")
-                        .debug_selector(|| "issue-report-submit".into())
-                        .h(px(24.0))
-                        .px_2()
-                        .on_click(cx.listener(|view, _, _, cx| {
-                            view.submit_issue_report(cx);
-                        })),
+                    hex_widgets::action(
+                        theme::text(submit_label),
+                        theme::action_style(active_theme),
+                    )
+                    .id("issue-report-submit")
+                    .debug_selector(|| "issue-report-submit".into())
+                    .h(px(24.0))
+                    .px_2()
+                    .on_click(cx.listener(|view, _, _, cx| {
+                        view.submit_issue_report(cx);
+                    })),
                 ),
         );
 
@@ -898,7 +903,7 @@ impl EditorView {
                 .flex()
                 .justify_center()
                 .items_start()
-                .bg(rgb(theme::color(PaletteRole::Background)))
+                .bg(rgb(active_theme.color(PaletteRole::Background)))
                 .track_focus(&state.focus)
                 .key_context("hex_issue_report")
                 .on_key_down(cx.listener(|view, event: &gpui::KeyDownEvent, window, cx| {

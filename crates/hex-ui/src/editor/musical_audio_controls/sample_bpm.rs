@@ -77,6 +77,7 @@ pub(super) fn field(view: &mut EditorView, id: ClipId, cx: &mut Context<EditorVi
     {
         view.retire_sample_bpm_control();
     }
+    let active_theme = theme::ActiveTheme::get(cx);
     let binding = if let Some(binding) = view.audio_detail.sample_bpm_control.as_ref() {
         binding
     } else {
@@ -100,7 +101,7 @@ pub(super) fn field(view: &mut EditorView, id: ClipId, cx: &mut Context<EditorVi
                 NumericControlKind::HorizontalSlider,
                 spec,
                 value,
-                crate::theme::control_style(),
+                crate::theme::control_style(active_theme),
             )
         });
         let Ok(config) = config else { return div() };
@@ -151,7 +152,7 @@ pub(super) fn field(view: &mut EditorView, id: ClipId, cx: &mut Context<EditorVi
     };
     binding.entity.update(cx, |numeric, cx| {
         numeric.set_availability(availability, cx);
-        let _ = numeric.set_external_style(crate::theme::control_style(), cx);
+        let _ = numeric.set_external_style(crate::theme::control_style(active_theme), cx);
     });
     div()
         .h(px(20.0))
@@ -166,7 +167,7 @@ pub(super) fn field(view: &mut EditorView, id: ClipId, cx: &mut Context<EditorVi
                 .flex_shrink_0()
                 .truncate()
                 .text_xs()
-                .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                .text_color(rgb(active_theme.color(theme::PaletteRole::Muted)))
                 .tooltip(|_, cx| {
                     cx.new(|_| super::super::transport::MiniTooltip {
                         kind: crate::tooltips::Kind::Identification,

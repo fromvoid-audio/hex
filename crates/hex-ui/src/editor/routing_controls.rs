@@ -13,6 +13,7 @@ impl EditorView {
         let Some(state) = self.state.as_ref() else {
             return panel;
         };
+        let active_theme = theme::ActiveTheme::get(cx);
         panel = panel
             .max_h(px(130.0))
             .overflow_y_scroll()
@@ -22,9 +23,15 @@ impl EditorView {
             .py_1()
             .gap_1()
             .text_xs()
-            .bg(rgb(theme::color(theme::PaletteRole::Surface)))
+            .bg(rgb(theme::color_in(
+                active_theme,
+                theme::PaletteRole::Surface,
+            )))
             .border_t_1()
-            .border_color(rgb(theme::color(theme::PaletteRole::Border)));
+            .border_color(rgb(theme::color_in(
+                active_theme,
+                theme::PaletteRole::Border,
+            )));
         if let Some(destination) = self.session_grid.focused_return {
             if let Some(bus) = state
                 .project
@@ -87,14 +94,19 @@ impl EditorView {
                     .items_center()
                     .gap_1()
                     .child(
-                        button("◀", "previous routing sources", "routing-previous".into())
-                            .on_click(cx.listener(move |view, _, _, cx| {
-                                view.surfaces.timeline.update(cx, |surface, cx| {
-                                    surface.state.routing_page = page.saturating_sub(1);
-                                    cx.notify();
-                                });
+                        button(
+                            active_theme,
+                            "◀",
+                            "previous routing sources",
+                            "routing-previous".into(),
+                        )
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            view.surfaces.timeline.update(cx, |surface, cx| {
+                                surface.state.routing_page = page.saturating_sub(1);
                                 cx.notify();
-                            })),
+                            });
+                            cx.notify();
+                        })),
                     )
                     .child(theme::text(format!(
                         "sources · page {} of {}",
@@ -102,15 +114,19 @@ impl EditorView {
                         last_page + 1
                     )))
                     .child(
-                        button("▶", "next routing sources", "routing-next".into()).on_click(
-                            cx.listener(move |view, _, _, cx| {
-                                view.surfaces.timeline.update(cx, |surface, cx| {
-                                    surface.state.routing_page = (page + 1).min(last_page);
-                                    cx.notify();
-                                });
+                        button(
+                            active_theme,
+                            "▶",
+                            "next routing sources",
+                            "routing-next".into(),
+                        )
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            view.surfaces.timeline.update(cx, |surface, cx| {
+                                surface.state.routing_page = (page + 1).min(last_page);
                                 cx.notify();
-                            }),
-                        ),
+                            });
+                            cx.notify();
+                        })),
                     ),
             );
         }
@@ -190,6 +206,7 @@ impl EditorView {
                 let label = format!("{} {}", if selected == source { "●" } else { "○" }, name);
                 sources = sources.child(
                     button(
+                        active_theme,
                         label,
                         "select midi event source",
                         format!("midi-route-{key}"),
@@ -219,6 +236,7 @@ fn gain_row(
     command: impl Fn(f32) -> Command + Copy + 'static,
     cx: &mut Context<EditorView>,
 ) -> Div {
+    let active_theme = theme::ActiveTheme::get(cx);
     div()
         .flex()
         .items_center()
@@ -230,16 +248,16 @@ fn gain_row(
                 .child(theme::text(hex_session::service::text::verbatim(name))),
         )
         .child(
-            button("−", "decrease feed gain", format!("{key}-down")).on_click(cx.listener(
-                move |view, _, _, cx| {
-                    device_panel::enqueue_return_edit(
-                        view,
-                        command((gain - 0.1).clamp(0.0, 2.0)),
-                        cx,
-                    );
-                    cx.notify();
-                },
-            )),
+            button(
+                active_theme,
+                "−",
+                "decrease feed gain",
+                format!("{key}-down"),
+            )
+            .on_click(cx.listener(move |view, _, _, cx| {
+                device_panel::enqueue_return_edit(view, command((gain - 0.1).clamp(0.0, 2.0)), cx);
+                cx.notify();
+            })),
         )
         .child(
             div()
@@ -247,29 +265,34 @@ fn gain_row(
                 .child(theme::text(format!("{:.0}%", gain * 100.0))),
         )
         .child(
-            button("+", "increase feed gain", format!("{key}-up")).on_click(cx.listener(
-                move |view, _, _, cx| {
+            button(active_theme, "+", "increase feed gain", format!("{key}-up")).on_click(
+                cx.listener(move |view, _, _, cx| {
                     device_panel::enqueue_return_edit(
                         view,
                         command((gain + 0.1).clamp(0.0, 2.0)),
                         cx,
                     );
                     cx.notify();
-                },
-            )),
+                }),
+            ),
         )
         .child(
-            button("×", "remove feed", format!("{key}-remove")).on_click(cx.listener(
-                move |view, _, _, cx| {
+            button(active_theme, "×", "remove feed", format!("{key}-remove")).on_click(
+                cx.listener(move |view, _, _, cx| {
                     device_panel::enqueue_return_edit(view, command(0.0), cx);
                     cx.notify();
-                },
-            )),
+                }),
+            ),
         )
 }
 
-fn button(label: impl Into<String>, tooltip: &'static str, key: String) -> gpui::Stateful<Div> {
-    hex_widgets::action(theme::text(label.into()), theme::action_style())
+fn button(
+    active_theme: theme::ActiveTheme,
+    label: impl Into<String>,
+    tooltip: &'static str,
+    key: String,
+) -> gpui::Stateful<Div> {
+    hex_widgets::action(theme::text(label.into()), theme::action_style(active_theme))
         .id(gpui::ElementId::Name(key.clone().into()))
         .debug_selector(move || key.clone())
         .px_1()

@@ -202,6 +202,7 @@ impl EditorView {
         header: bool,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
+        let active_theme = theme::ActiveTheme::get(cx);
         let target = ConsoleDestination::NewTrack {
             before_track,
             scene,
@@ -211,24 +212,24 @@ impl EditorView {
         let device_owner = cx.entity();
         surface
             .when(!header && self.sample_drop_target() == Some(super::drag::BrowserDropDestination::Console(target)), |surface| {
-                surface.bg(rgb(theme::color(theme::PaletteRole::Secondary)))
+                surface.bg(rgb(theme::color_in(active_theme, theme::PaletteRole::Secondary)))
             })
             .drag_over::<BrowserAudioDrag>(move |style, drag, window, cx| {
                 let view = browser_owner.read(cx);
                 if !header && frame.current(view, window) && view.browser_audio_drag_is_current(drag) && view.console_target_exists(target) {
-                    style.bg(rgb(theme::color(theme::PaletteRole::Secondary)))
+                    style.bg(rgb(theme::color_in(cx, theme::PaletteRole::Secondary)))
                 } else { style }
             })
             .drag_over::<ClipDrag>(move |style, drag, window, cx| {
                 let view = clip_owner.read(cx);
                 if !header && frame.current(view, window) && view.console_column_clip_valid(drag) && view.console_target_exists(target) {
-                    style.bg(rgb(theme::color(theme::PaletteRole::Secondary)))
+                    style.bg(rgb(theme::color_in(cx, theme::PaletteRole::Secondary)))
                 } else { style }
             })
             .drag_over::<NativeDeviceDrag>(move |style, drag, window, cx| {
                 let view = device_owner.read(cx);
                 if frame.current(view, window) && view.console_column_device_valid(drag, before_track, cx) {
-                    style.bg(rgb(theme::color(theme::PaletteRole::Secondary)))
+                    style.bg(rgb(theme::color_in(cx, theme::PaletteRole::Secondary)))
                 } else { style }
             })
             .on_drag_move::<BrowserAudioDrag>(cx.listener(move |view, event: &gpui::DragMoveEvent<BrowserAudioDrag>, window, cx| {

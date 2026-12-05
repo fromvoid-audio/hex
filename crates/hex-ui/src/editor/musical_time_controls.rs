@@ -109,7 +109,7 @@ impl super::EditorView {
         handler: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<Div> {
-        hex_widgets::action(theme::text(label), theme::action_style())
+        hex_widgets::action(theme::text(label), theme::action_style(&*cx))
             .id(description)
             .w(px(20.0))
             .h(px(19.0))

@@ -290,6 +290,7 @@ pub(super) fn graph(
     operator: usize,
     parameters: &[NativeDeviceParameterView],
 ) -> (Div, Div) {
+    let active_theme = theme::ActiveTheme::get(cx);
     let key = (device, operator);
     view.device_panel
         .operator_harmonics
@@ -299,7 +300,7 @@ pub(super) fn graph(
                 BarEditor::new(
                     cx,
                     format!("operator-harmonics-{}-{operator}", device.value()),
-                    super::display_style(),
+                    super::display_style(active_theme),
                 )
             });
             let subscription = cx.subscribe(&entity, move |view, _, event: &BarEditorEvent, cx| {
@@ -325,7 +326,7 @@ pub(super) fn graph(
         let count = input.count;
         let _ = entity.update(cx, |editor, cx| editor.set_values(values, count, cx));
     }
-    let overview = input.map_or_else(div, |input| overview(view, key, input));
+    let overview = input.map_or_else(div, |input| overview(active_theme, view, key, input));
     let painter = div()
         .w_full()
         .h_full()
@@ -351,7 +352,12 @@ pub(in crate::editor::device_panel) fn displayed_cycle(
     )
 }
 
-fn overview(view: &mut EditorView, key: Key, input: OverviewInput) -> Div {
+fn overview(
+    theme: impl theme::ThemeSource,
+    view: &mut EditorView,
+    key: Key,
+    input: OverviewInput,
+) -> Div {
     let Some(control) = view.device_panel.operator_harmonics.get_mut(&key) else {
         return div();
     };
@@ -359,7 +365,7 @@ fn overview(view: &mut EditorView, key: Key, input: OverviewInput) -> Div {
         view.error = Some(error.0.into());
         return div();
     }
-    let mut style = super::display_style();
+    let mut style = super::display_style(theme);
     style.border = style.background;
     style.rail = style.background;
     match control.overview.points {
@@ -378,6 +384,7 @@ pub(super) fn ranges(
     operator: usize,
     parameters: &[NativeDeviceParameterView],
 ) -> Stateful<Div> {
+    let active_theme = theme::ActiveTheme::get(cx);
     let selected = super::value(view, device, parameters, id(349 + operator as u32));
     let mut rail = div()
         .id("operator-harmonic-ranges")
@@ -398,6 +405,7 @@ pub(super) fn ranges(
             hex_widgets::device_segment(
                 theme::text(label),
                 theme::device_segment_style(
+                    active_theme,
                     selected == Some(ParameterValue::Choice(choice as u32)),
                 ),
             )
@@ -478,6 +486,7 @@ pub(super) fn tools(
     device: DeviceId,
     operator: usize,
 ) -> Div {
+    let active_theme = theme::ActiveTheme::get(cx);
     let key = (device, operator);
     let Some(control) = view.device_panel.operator_harmonics.get_mut(&key) else {
         return div();
@@ -504,11 +513,14 @@ pub(super) fn tools(
                 .track_focus(&focus)
                 .cursor(gpui::CursorStyle::PointingHand)
                 .text_size(px(7.0))
-                .text_color(rgb(theme::color(if mask == index {
-                    theme::PaletteRole::Primary
-                } else {
-                    theme::PaletteRole::Muted
-                })))
+                .text_color(rgb(theme::color_in(
+                    active_theme,
+                    if mask == index {
+                        theme::PaletteRole::Primary
+                    } else {
+                        theme::PaletteRole::Muted
+                    },
+                )))
                 .child(theme::text(label))
                 .on_mouse_down(
                     MouseButton::Left,

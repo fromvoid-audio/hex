@@ -364,8 +364,9 @@ impl EditorView {
         name: &str,
         fill: u32,
         on_backdrop: bool,
-    ) -> impl IntoElement + use<> {
-        passive_name_header(name, fill, on_backdrop)
+        theme: impl theme::ThemeSource,
+    ) -> gpui::Stateful<gpui::Div> {
+        passive_name_header(theme, name, fill, on_backdrop)
             .id(("clip-drag-name", clip.value()))
             .debug_selector(move || format!("clip-drag-name-{}", clip.value()))
     }
@@ -384,7 +385,7 @@ impl EditorView {
             on_backdrop,
             notched,
         } = strip;
-        clip_name_surface(fill)
+        clip_name_surface(&*cx, fill)
             .when(on_backdrop, |header| header.bg(gpui::transparent_black()))
             .id(("clip-name", clip.value()))
             .debug_selector(move || format!("clip-name-{}", clip.value()))
@@ -428,16 +429,21 @@ impl EditorView {
 
 /// A passive caption without an authored identity; clip and sample callers add
 /// only their own diagnostic IDs. It never mounts a live rename input.
-pub(super) fn passive_name_header(name: &str, fill: u32, on_backdrop: bool) -> gpui::Div {
-    clip_name_surface(fill)
+pub(super) fn passive_name_header(
+    theme: impl theme::ThemeSource,
+    name: &str,
+    fill: u32,
+    on_backdrop: bool,
+) -> gpui::Div {
+    clip_name_surface(theme, fill)
         .when(on_backdrop, |header| {
             header.bg(gpui::transparent_black()).pr(px(6.0))
         })
         .child(clip_name_text(name))
 }
 
-fn clip_name_surface(fill: u32) -> gpui::Div {
-    let text = theme::readable_text(fill, theme::color(theme::PaletteRole::Text));
+fn clip_name_surface(theme: impl theme::ThemeSource, fill: u32) -> gpui::Div {
+    let text = theme::readable_text(fill, theme::color_in(theme, theme::PaletteRole::Text));
     div()
         .absolute()
         .top(px(-1.0))

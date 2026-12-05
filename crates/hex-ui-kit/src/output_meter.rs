@@ -67,12 +67,12 @@ use hex_ui_model::output_meter_logic as logic;
 pub use logic::{MeterInput, description, readout};
 use logic::{Peak, peak};
 
-fn field(input: MeterInput, latched_clip: bool) -> Div {
-    let surface = theme::color(theme::PaletteRole::Surface);
+fn field(theme: theme::ActiveTheme, input: MeterInput, latched_clip: bool) -> Div {
+    let surface = theme.color(theme::PaletteRole::Surface);
     let warning = latched_clip
         || matches!(input, MeterInput::Fault)
         || matches!(input, MeterInput::Last { left, right } if peak(left).above() || peak(right).above() || matches!(peak(left), Peak::Invalid) || matches!(peak(right), Peak::Invalid));
-    let preferred = theme::color(if warning {
+    let preferred = theme.color(if warning {
         theme::PaletteRole::Primary
     } else {
         theme::PaletteRole::Muted
@@ -87,9 +87,15 @@ fn field(input: MeterInput, latched_clip: bool) -> Div {
         .child(theme::text(readout(input)))
 }
 
-fn control(channel: &'static str, value: Peak, hold: Peak, clipped: bool) -> Div {
-    let background = theme::color(theme::PaletteRole::Raised);
-    let colors = theme::meter_colors();
+fn control(
+    theme: theme::ActiveTheme,
+    channel: &'static str,
+    value: Peak,
+    hold: Peak,
+    clipped: bool,
+) -> Div {
+    let background = theme.color(theme::PaletteRole::Raised);
+    let colors = theme::meter_colors(theme);
     let above = clipped || value.above();
     let level = match value {
         Peak::Level {
@@ -127,7 +133,8 @@ fn control(channel: &'static str, value: Peak, hold: Peak, clipped: bool) -> Div
 }
 
 /// Fixed status-slot component for stateless single-snapshot inspection.
-pub fn render(input: MeterInput) -> Stateful<Div> {
+pub fn render(theme: impl theme::ThemeSource, input: MeterInput) -> Stateful<Div> {
+    let theme = theme.active_theme();
     let (left, right) = match input {
         MeterInput::Last { left, right } => (peak(left), peak(right)),
         _ => (Peak::Invalid, Peak::Invalid),
@@ -141,15 +148,20 @@ pub fn render(input: MeterInput) -> Stateful<Div> {
         .flex()
         .items_center()
         .gap(px(4.0))
-        .bg(rgb(theme::color(theme::PaletteRole::Surface)))
-        .child(control("left", left, Peak::Zero, false))
-        .child(control("right", right, Peak::Zero, false))
-        .child(field(input, false))
+        .bg(rgb(theme.color(theme::PaletteRole::Surface)))
+        .child(control(theme, "left", left, Peak::Zero, false))
+        .child(control(theme, "right", right, Peak::Zero, false))
+        .child(field(theme, input, false))
 }
 
 /// Unified status-slot output meter sharing smooth decay, peak-hold hairlines,
 /// and callback-latched between-poll clip telemetry with `editor::track_meters`.
-pub fn render_unified(input: MeterInput, reading: MeterReading) -> Stateful<Div> {
+pub fn render_unified(
+    theme: impl theme::ThemeSource,
+    input: MeterInput,
+    reading: MeterReading,
+) -> Stateful<Div> {
+    let theme = theme.active_theme();
     let active = !matches!(input, MeterInput::Offline | MeterInput::Fault);
     let (left, right, hold_left, hold_right, clip_left, clip_right) = if active {
         (
@@ -181,10 +193,10 @@ pub fn render_unified(input: MeterInput, reading: MeterReading) -> Stateful<Div>
         .flex()
         .items_center()
         .gap(px(4.0))
-        .bg(rgb(theme::color(theme::PaletteRole::Surface)))
-        .child(control("left", left, hold_left, clip_left))
-        .child(control("right", right, hold_right, clip_right))
-        .child(field(input, clip_left || clip_right))
+        .bg(rgb(theme.color(theme::PaletteRole::Surface)))
+        .child(control(theme, "left", left, hold_left, clip_left))
+        .child(control(theme, "right", right, hold_right, clip_right))
+        .child(field(theme, input, clip_left || clip_right))
 }
 
 #[cfg(test)]

@@ -121,19 +121,21 @@ impl EditorView {
             },
             label
         );
-        let color = theme::color(if values.looping {
+        let active_theme = theme::ActiveTheme::get(cx);
+        let color = active_theme.color(if values.looping {
             theme::PaletteRole::Primary
         } else {
             theme::PaletteRole::Muted
         });
         let entity = cx.entity();
-        let brace = super::super::timeline_strip::loop_surface()
+        let brace = super::super::timeline_strip::loop_surface(active_theme)
             .id("midi-loop-ruler")
             .debug_selector(|| "midi-loop-ruler".into())
             .h_full()
             .flex_1()
             .min_w_0()
             .children(super::super::timeline_strip::loop_range(
+                active_theme,
                 ((i128::from(values.loop_start) - start) as f64) / span.max(1) as f64,
                 ((i128::from(values.loop_end) - start) as f64) / span.max(1) as f64,
                 values.looping,

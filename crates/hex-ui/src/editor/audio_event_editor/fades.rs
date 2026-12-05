@@ -704,7 +704,7 @@ impl EditorView {
                         .child(
                             canvas(
                                 |_, _, _| (),
-                                move |b, _, window, _| {
+                                move |b, _, window, cx| {
                                     let mut path = PathBuilder::stroke(px(stroke_width));
                                     let mut shade = PathBuilder::fill();
                                     if let Some(&(first_x, _)) = samples.first() {
@@ -738,7 +738,7 @@ impl EditorView {
                                     if let Ok(path) = path.build() {
                                         window.paint_path(
                                             path,
-                                            rgb(theme::color(theme::PaletteRole::Primary)),
+                                            rgb(theme::color_in(cx, theme::PaletteRole::Primary)),
                                         );
                                     }
                                 },

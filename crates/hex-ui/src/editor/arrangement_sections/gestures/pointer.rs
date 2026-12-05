@@ -637,6 +637,7 @@ impl EditorView {
         id: SectionId,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
+        let active_theme = theme::ActiveTheme::get(cx);
         let generation = self.project_generation;
         let focus = self
             .timeline_nav
@@ -647,7 +648,7 @@ impl EditorView {
             .or_insert_with(|| cx.focus_handle().tab_index(0).tab_stop(true))
             .clone();
         let click_focus = focus.clone();
-        hex_widgets::action(theme::text("▶"), theme::action_style())
+        hex_widgets::action(theme::text("▶"), theme::action_style(active_theme))
             .id(("section-launch", id.value()))
             .debug_selector(move || format!("section-launch-{}", id.value()))
             .absolute()
@@ -659,10 +660,10 @@ impl EditorView {
             .line_height(px(12.0))
             .track_focus(&focus)
             .key_context("hex_section_launch")
-            .focus(|style| {
+            .focus(move |style| {
                 style
                     .border_1()
-                    .border_color(rgb(theme::color(theme::PaletteRole::Text)))
+                    .border_color(rgb(active_theme.color(theme::PaletteRole::Text)))
             })
             .tooltip(|_, cx| {
                 cx.new(|_| crate::editor::transport::MiniTooltip {

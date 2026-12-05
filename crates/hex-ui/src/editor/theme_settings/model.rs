@@ -220,7 +220,7 @@ impl ThemeSettingsState {
         window: &Window,
         cx: &mut Context<EditorView>,
     ) -> Self {
-        let colors = theme::preferences();
+        let colors = theme::preferences_in(&*cx);
         Self {
             #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
             vst3_editor: super::vst3_editor::State::new(

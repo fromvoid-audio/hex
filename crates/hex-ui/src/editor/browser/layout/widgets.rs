@@ -16,8 +16,8 @@ pub(super) fn browser_caption(value: impl AsRef<str>) -> Div {
     div().text_xs().child(theme::text(value))
 }
 
-pub(super) fn browser_vector_icon(path: &'static str) -> Div {
-    browser_vector_icon_colored(path, theme::color(theme::PaletteRole::Text))
+pub(super) fn browser_vector_icon(active_theme: theme::ActiveTheme, path: &'static str) -> Div {
+    browser_vector_icon_colored(path, active_theme.color(theme::PaletteRole::Text))
 }
 
 pub(super) fn browser_vector_icon_colored(path: &'static str, ink: u32) -> Div {
@@ -41,8 +41,9 @@ pub(super) fn picker_icon(icon: Div) -> Div {
 }
 
 // Width/minimum-resize custody stays independent of compact row height.
-pub(super) fn picker_ink(active: bool, missing: bool) -> u32 {
+pub(super) fn picker_ink(active_theme: theme::ActiveTheme, active: bool, missing: bool) -> u32 {
     selection_ink(
+        active_theme,
         active,
         if missing {
             theme::PaletteRole::Muted
@@ -52,19 +53,26 @@ pub(super) fn picker_ink(active: bool, missing: bool) -> u32 {
     )
 }
 
-pub(in crate::editor::browser) fn selection_ink(active: bool, idle: theme::PaletteRole) -> u32 {
+pub(in crate::editor::browser) fn selection_ink(
+    active_theme: theme::ActiveTheme,
+    active: bool,
+    idle: theme::PaletteRole,
+) -> u32 {
     if active {
         theme::readable_text(
-            theme::color(theme::PaletteRole::Secondary),
-            theme::color(theme::PaletteRole::Background),
+            active_theme.color(theme::PaletteRole::Secondary),
+            active_theme.color(theme::PaletteRole::Background),
         )
     } else {
-        theme::color(idle)
+        active_theme.color(idle)
     }
 }
 
 /// One visual row contract for files, native devices, plugins and virtual groups.
-pub(in crate::editor::browser) fn result_row(selected: bool) -> Div {
+pub(in crate::editor::browser) fn result_row(
+    active_theme: theme::ActiveTheme,
+    selected: bool,
+) -> Div {
     div()
         .h(px(ROW_HEIGHT))
         .w_full()
@@ -75,20 +83,25 @@ pub(in crate::editor::browser) fn result_row(selected: bool) -> Div {
         .items_center()
         .gap_1()
         .cursor_pointer()
-        .bg(rgb(theme::color(if selected {
+        .bg(rgb(active_theme.color(if selected {
             theme::PaletteRole::Secondary
         } else {
             theme::PaletteRole::Surface
         })))
         .when(!selected, |row| {
-            row.hover(|style| style.bg(rgb(theme::color(theme::PaletteRole::Hover))))
+            row.hover(move |style| style.bg(rgb(active_theme.color(theme::PaletteRole::Hover))))
         })
         .text_size(px(10.0))
         .line_height(px(ROW_HEIGHT))
-        .text_color(rgb(selection_ink(selected, theme::PaletteRole::Text)))
+        .text_color(rgb(selection_ink(
+            active_theme,
+            selected,
+            theme::PaletteRole::Text,
+        )))
 }
 
 pub(in crate::editor::browser) fn result_label(
+    active_theme: theme::ActiveTheme,
     value: impl AsRef<str>,
     selected: bool,
     idle: theme::PaletteRole,
@@ -102,11 +115,11 @@ pub(in crate::editor::browser) fn result_label(
         .h(px(ROW_HEIGHT))
         .text_size(px(10.0))
         .line_height(px(ROW_HEIGHT))
-        .text_color(rgb(selection_ink(selected, idle)))
+        .text_color(rgb(selection_ink(active_theme, selected, idle)))
         .child(theme::text(value))
 }
 
-pub(super) fn picker_row(active: bool, missing: bool) -> Div {
+pub(super) fn picker_row(active_theme: theme::ActiveTheme, active: bool, missing: bool) -> Div {
     div()
         .h(px(PICKER_ROW_HEIGHT))
         .w_full()
@@ -116,17 +129,18 @@ pub(super) fn picker_row(active: bool, missing: bool) -> Div {
         .flex()
         .items_center()
         .gap_1()
-        .bg(rgb(theme::color(if active {
+        .bg(rgb(active_theme.color(if active {
             theme::PaletteRole::Secondary
         } else {
             theme::PaletteRole::Surface
         })))
-        .text_color(rgb(picker_ink(active, missing)))
+        .text_color(rgb(picker_ink(active_theme, active, missing)))
 }
 
 // Keep the full capture gutter independent of its visible separator. The leading
 // line adjoins the existing 1px panel border without consuming layout width.
 pub(in crate::editor::browser) fn resize_divider_line(
+    active_theme: theme::ActiveTheme,
     group: &'static str,
     selector: &'static str,
     active: bool,
@@ -137,13 +151,13 @@ pub(in crate::editor::browser) fn resize_divider_line(
         .top(px(0.0))
         .w(px(1.0))
         .h_full()
-        .bg(rgb(theme::color(if active {
+        .bg(rgb(active_theme.color(if active {
             theme::PaletteRole::Secondary
         } else {
             theme::PaletteRole::Border
         })))
-        .group_hover(group, |style| {
-            style.bg(rgb(theme::color(theme::PaletteRole::Secondary)))
+        .group_hover(group, move |style| {
+            style.bg(rgb(active_theme.color(theme::PaletteRole::Secondary)))
         })
         .debug_selector(move || selector.to_owned())
 }
@@ -151,6 +165,7 @@ pub(in crate::editor::browser) fn resize_divider_line(
 // Centered 1px line inside the 3px dark workspace crevice: invisible when idle
 // so the crevice matches adjacent panel seams, lighting cyan on hover/drag.
 pub(in crate::editor::browser) fn crevice_resize_divider_line(
+    active_theme: theme::ActiveTheme,
     group: &'static str,
     selector: &'static str,
     active: bool,
@@ -162,20 +177,20 @@ pub(in crate::editor::browser) fn crevice_resize_divider_line(
         .w(px(1.0))
         .h_full()
         .bg(rgb(if active {
-            theme::color(theme::PaletteRole::Secondary)
+            active_theme.color(theme::PaletteRole::Secondary)
         } else {
-            theme::workspace_gutter_fill()
+            theme::workspace_gutter_fill(active_theme)
         }))
-        .group_hover(group, |style| {
-            style.bg(rgb(theme::color(theme::PaletteRole::Secondary)))
+        .group_hover(group, move |style| {
+            style.bg(rgb(active_theme.color(theme::PaletteRole::Secondary)))
         })
         .debug_selector(move || selector.to_owned())
 }
 
-pub(super) fn browser_divider() -> Div {
+pub(super) fn browser_divider(active_theme: theme::ActiveTheme) -> Div {
     div()
         .border_b_1()
-        .border_color(rgb(theme::color(theme::PaletteRole::Border)))
+        .border_color(rgb(active_theme.color(theme::PaletteRole::Border)))
 }
 
 // Keep the same line box at every picker width: labels clip rather than
@@ -191,8 +206,8 @@ pub(super) fn picker_label(value: impl AsRef<str>) -> Div {
         .overflow_hidden()
 }
 
-pub(super) fn picker_heading(value: &str) -> Div {
-    browser_heading(value)
+pub(super) fn picker_heading(active_theme: theme::ActiveTheme, value: &str) -> Div {
+    browser_heading(active_theme, value)
         .w_full()
         .min_w_0()
         .flex_shrink_0()
@@ -202,7 +217,11 @@ pub(super) fn picker_heading(value: &str) -> Div {
 // Keep the original heading's text line box laid out, but do not paint its
 // descendants at the exact icon-only minimum. The separator is an overlay, so
 // neither its height nor text length can move subsequent source rows.
-pub(super) fn picker_group_heading(value: &'static str, compact: bool) -> gpui::Stateful<Div> {
+pub(super) fn picker_group_heading(
+    active_theme: theme::ActiveTheme,
+    value: &'static str,
+    compact: bool,
+) -> gpui::Stateful<Div> {
     div()
         .id(gpui::SharedString::from(format!(
             "browser-picker-heading-{value}"
@@ -218,7 +237,7 @@ pub(super) fn picker_group_heading(value: &'static str, compact: bool) -> gpui::
                 .min_w_0()
                 .when(compact, |line| line.invisible())
                 .child(
-                    picker_heading(value)
+                    picker_heading(active_theme, value)
                         .debug_selector(move || format!("browser-picker-heading-text-{value}")),
                 ),
         )
@@ -237,7 +256,7 @@ pub(super) fn picker_group_heading(value: &'static str, compact: bool) -> gpui::
                         div()
                             .w(px(PICKER_CONTROL_SIZE - 2.0 * PICKER_RESIZE_WIDTH))
                             .h(px(PICKER_BORDER_WIDTH))
-                            .bg(rgb(theme::color(theme::PaletteRole::Muted)))
+                            .bg(rgb(active_theme.color(theme::PaletteRole::Muted)))
                             .debug_selector(move || format!("browser-picker-heading-mark-{value}")),
                     ),
             )
@@ -245,10 +264,10 @@ pub(super) fn picker_group_heading(value: &'static str, compact: bool) -> gpui::
         .tooltip(move |_, cx| browser_label_tooltip(value, cx))
 }
 
-pub(super) fn browser_heading(value: &str) -> Div {
+pub(super) fn browser_heading(active_theme: theme::ActiveTheme, value: &str) -> Div {
     browser_caption(value)
         .overflow_hidden()
         .px_2()
         .py_1()
-        .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+        .text_color(rgb(active_theme.color(theme::PaletteRole::Muted)))
 }

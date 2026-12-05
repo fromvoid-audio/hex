@@ -85,9 +85,10 @@ impl EditorView {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Div {
+        let active_theme = theme::ActiveTheme::get(cx);
         let width = self.browser_content_width(window);
         let content = self.browser_content_view(audition_gain, window, cx);
-        hex_widgets::panel_frame(theme::workspace_panel_style(), content)
+        hex_widgets::panel_frame(theme::workspace_panel_style(active_theme), content)
             .w(px(width))
             .flex_shrink_0()
     }
@@ -106,6 +107,7 @@ impl EditorView {
         }
         let pane_width =
             self.clamped_browser_width(self.browser.width, f32::from(window.bounds().size.width));
+        let active_theme = theme::ActiveTheme::get(cx);
         let entity = cx.entity();
         let resize = div()
             .id("browser-resize-handle")
@@ -117,6 +119,7 @@ impl EditorView {
             .relative()
             .group("browser-resize-handle")
             .child(layout::crevice_resize_divider_line(
+                active_theme,
                 "browser-resize-handle",
                 "browser-resize-line",
                 self.browser.resizing,
@@ -162,14 +165,15 @@ impl EditorView {
         action: impl Fn(&mut EditorView, &mut Window, &mut Context<EditorView>) + 'static,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<Div> {
+        let active_theme = theme::ActiveTheme::get(cx);
         let description = theme::text(tooltip);
-        hex_widgets::action(theme::text(label), theme::action_style())
+        hex_widgets::action(theme::text(label), theme::action_style(active_theme))
             .id(label)
             .debug_selector(move || format!("browser-control-{label}"))
             .w(px(22.0))
             .h(px(22.0))
             .text_xs()
-            .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+            .text_color(rgb(active_theme.color(theme::PaletteRole::Muted)))
             .tooltip(move |_, cx| {
                 cx.new(|_| super::super::transport::MiniTooltip {
                     kind: crate::tooltips::Kind::Identification,
@@ -184,13 +188,14 @@ impl EditorView {
     }
 
     pub(super) fn browser_folder_button(&self, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
+        let active_theme = theme::ActiveTheme::get(cx);
         let description = theme::text("choose a folder");
-        hex_widgets::action(theme::text("⌂"), theme::action_style())
+        hex_widgets::action(theme::text("⌂"), theme::action_style(active_theme))
             .id("browser-folder-picker")
             .w(px(22.0))
             .h(px(22.0))
             .text_xs()
-            .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+            .text_color(rgb(active_theme.color(theme::PaletteRole::Muted)))
             .tooltip(move |_, cx| {
                 cx.new(|_| super::super::transport::MiniTooltip {
                     kind: crate::tooltips::Kind::Identification,

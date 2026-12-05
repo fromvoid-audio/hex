@@ -8,11 +8,12 @@ pub(super) fn graph_entity(
     owner: hex_engine::ProcessorChainOwner,
     model: ResponseGraphModel,
 ) -> Stateful<Div> {
+    let active_theme = theme::ActiveTheme::get(cx);
     view.device_panel
         .eq8_graphs
         .entry(device)
         .or_insert_with(|| {
-            let style = theme::device_style(theme::DeviceStyleRole::Display);
+            let style = theme::device_style(active_theme, theme::DeviceStyleRole::Display);
             let entity = cx.new(|graph_cx| {
                 let mut graph =
                     ResponseGraph::new(graph_cx, format!("eq8-response-{}", device.value()), style);
@@ -57,14 +58,14 @@ pub(super) fn graph_entity(
             .id(ElementId::Name(
                 format!("eq8-response-unavailable-{}", device.value()).into(),
             ))
-            .child(unavailable("response graph"));
+            .child(unavailable(active_theme, "response graph"));
     };
     graph.owner = owner;
     let graph_entity = graph.entity.clone();
     graph_entity.update(cx, |graph, cx| {
         let _ = graph.set_model(
             model,
-            theme::device_style(theme::DeviceStyleRole::Display),
+            theme::device_style(active_theme, theme::DeviceStyleRole::Display),
             cx,
         );
     });
@@ -457,8 +458,10 @@ pub(super) struct GraphModelRequest<'a> {
 
 pub(super) fn graph_model(
     view: &mut EditorView,
+    theme: impl theme::ThemeSource,
     request: GraphModelRequest<'_>,
 ) -> Option<ResponseGraphModel> {
+    let active_theme = theme.active_theme();
     let GraphModelRequest {
         device,
         owner,
@@ -523,6 +526,7 @@ pub(super) fn graph_model(
             super::super::automation_tint::native_device(view, device, NativeDeviceClass::Effect);
         std::array::from_fn(|band| {
             super::super::automation_tint::graph_accent(
+                active_theme,
                 canonical,
                 (0..5).map(|field| band_id(bank, band, field)),
             )

@@ -152,7 +152,7 @@ pub(in crate::editor) fn vst3_status_body(
         ),
         Err(_) => (theme::text("vst3 · awaiting audio status"), "pending"),
     };
-    let content = crate::device_composition::unsupported_body(message)
+    let content = crate::device_composition::unsupported_body(&*cx, message)
         .debug_selector(move || format!("device-vst3-{status}-{}", device_id.value()));
     div()
         .child(content)
@@ -180,7 +180,9 @@ fn vst3_degraded_body(
         .to_owned();
     let reloading = view.device_panel.reloading_plugins.contains(&device_id);
     let selected = view.device_panel.is_selected(device_id);
+    let active_theme = theme::ActiveTheme::get(cx);
     let reload_button = actions::segment_button(
+        active_theme,
         format!("device-vst3-reload-{}", device_id.value()),
         if reloading {
             "reloading plugin..."
@@ -200,19 +202,20 @@ fn vst3_degraded_body(
     }));
     let tooltip_reason = reason.clone();
     let summary = format!("{reason} · audio passes through");
-    let content = crate::device_composition::degraded_body(theme::text(summary), reload_button)
-        .id(ElementId::Name(selector.clone().into()))
-        .debug_selector(move || selector.clone())
-        .tooltip(move |_, cx| {
-            let description = theme::text(format!(
-                "{tooltip_reason} · bypassed while other devices keep playing"
-            ));
-            cx.new(|_| crate::editor::transport::MiniTooltip {
-                kind: crate::tooltips::Kind::Help,
-                description,
-            })
-            .into()
-        });
+    let content =
+        crate::device_composition::degraded_body(active_theme, theme::text(summary), reload_button)
+            .id(ElementId::Name(selector.clone().into()))
+            .debug_selector(move || selector.clone())
+            .tooltip(move |_, cx| {
+                let description = theme::text(format!(
+                    "{tooltip_reason} · bypassed while other devices keep playing"
+                ));
+                cx.new(|_| crate::editor::transport::MiniTooltip {
+                    kind: crate::tooltips::Kind::Help,
+                    description,
+                })
+                .into()
+            });
     div()
         .child(content)
         .id(ElementId::Name(

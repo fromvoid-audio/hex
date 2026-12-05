@@ -15,10 +15,11 @@ impl TransportReadoutView {
     pub(super) fn new(
         slots: Rc<RefCell<PlaybackOverlaySlots>>,
         use_sibling_overlay: Rc<Cell<bool>>,
+        theme: impl theme::ThemeSource,
     ) -> Self {
         Self {
             label: theme::text("1.1.1"),
-            text_color: theme::color(theme::PaletteRole::Text),
+            text_color: theme::color_in(theme, theme::PaletteRole::Text),
             slots,
             use_sibling_overlay,
             #[cfg(all(test, feature = "ui-test-support"))]
@@ -98,16 +99,18 @@ impl CpuMeterView {
         editor: WeakEntity<EditorView>,
         slots: Rc<RefCell<PlaybackOverlaySlots>>,
         use_sibling_overlay: Rc<Cell<bool>>,
+        theme: impl theme::ThemeSource,
     ) -> Self {
+        let active_theme = theme.active_theme();
         Self {
             editor,
             label: theme::text("cpu --"),
             description: theme::text("audio cpu meter"),
             fraction: 0.0,
             warning: false,
-            primary_color: theme::color(theme::PaletteRole::Primary),
-            secondary_color: theme::color(theme::PaletteRole::Secondary),
-            muted_color: theme::color(theme::PaletteRole::Muted),
+            primary_color: active_theme.color(theme::PaletteRole::Primary),
+            secondary_color: active_theme.color(theme::PaletteRole::Secondary),
+            muted_color: active_theme.color(theme::PaletteRole::Muted),
             slots,
             use_sibling_overlay,
             #[cfg(all(test, feature = "ui-test-support"))]
@@ -232,11 +235,12 @@ impl OutputMeterView {
     pub(super) fn new(
         slots: Rc<RefCell<PlaybackOverlaySlots>>,
         use_sibling_overlay: Rc<Cell<bool>>,
+        theme: impl theme::ThemeSource,
     ) -> Self {
         Self {
             meter_input: MeterInput::Offline,
             reading: MeterReading::default(),
-            palette: theme::preferences(),
+            palette: theme::preferences_in(theme),
             slots,
             use_sibling_overlay,
             #[cfg(all(test, feature = "ui-test-support"))]
@@ -264,20 +268,21 @@ impl OutputMeterView {
 }
 
 impl Render for OutputMeterView {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         #[cfg(all(test, feature = "ui-test-support"))]
         {
             self.render_count = self.render_count.saturating_add(1);
         }
         let meter_input = self.meter_input;
-        let meter =
-            crate::output_meter::render_unified(meter_input, self.reading).tooltip(move |_, cx| {
+        let meter = crate::output_meter::render_unified(&*cx, meter_input, self.reading).tooltip(
+            move |_, cx| {
                 cx.new(|_| crate::editor::transport::MiniTooltip {
                     kind: crate::tooltips::Kind::Identification,
                     description: crate::output_meter::description(meter_input).into(),
                 })
                 .into()
-            });
+            },
+        );
         if !self.use_sibling_overlay.get() {
             return meter.into_any_element();
         }

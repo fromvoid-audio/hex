@@ -142,7 +142,7 @@ fn paint_layer(
         .children(data.map(|data| {
             canvas(
                 |_, _, _| (),
-                move |bounds, _, window, _| {
+                move |bounds, _, window, cx| {
                     let Some(limit) = viewport.end() else {
                         return;
                     };
@@ -172,11 +172,14 @@ fn paint_layer(
                             .as_ref()
                             .is_some_and(|coverage| coverage.covers(mark, mask))
                     };
-                    let color = rgb(theme::color(if chamfer.is_some() {
-                        theme::PaletteRole::Background
-                    } else {
-                        theme::PaletteRole::Raised
-                    }));
+                    let color = rgb(theme::color_in(
+                        cx,
+                        if chamfer.is_some() {
+                            theme::PaletteRole::Background
+                        } else {
+                            theme::PaletteRole::Raised
+                        },
+                    ));
                     let paint_all_rows = |window: &mut Window| {
                         for index in 0..data.len() {
                             let Some(row) = data.row(index) else {
@@ -286,10 +289,11 @@ mod tests {
     const ORACLE_INK: u32 = 0x6741d9;
 
     impl gpui::Render for SectionCoverageOracle {
-        fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+        fn render(&mut self, _: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
             let coverage = SectionCoverage::default();
             let underlay = coverage.clone();
             let body = crate::section_surface::surface(
+                &*cx,
                 (self.left, 0.5),
                 48.0,
                 crate::section_surface::CHAMFER,
@@ -521,7 +525,10 @@ mod tests {
             assert_eq!(view.arrangement_track_indices(), &[0, 1]);
         });
 
-        let ink = gpui::Background::from(rgb(theme::color(theme::PaletteRole::Background)));
+        let ink = gpui::Background::from(rgb(theme::color_in(
+            &visual,
+            theme::PaletteRole::Background,
+        )));
         let previews = |visual: &mut VisualTestContext, selector| {
             let section = visual.debug_bounds(selector).unwrap();
             let scale = visual.update(|window, _| window.scale_factor());
@@ -604,11 +611,14 @@ mod tests {
                         (view.visible_viewport(state.timeline_frames), state.revision)
                     });
                     let scale = visual.update(|window, _| window.scale_factor());
-                    let color: gpui::Background = rgb(theme::color(if has_section {
-                        theme::PaletteRole::Background
-                    } else {
-                        theme::PaletteRole::Raised
-                    }))
+                    let color: gpui::Background = rgb(theme::color_in(
+                        &visual,
+                        if has_section {
+                            theme::PaletteRole::Background
+                        } else {
+                            theme::PaletteRole::Raised
+                        },
+                    ))
                     .into();
                     let quads = visual.rendered_filled_quads("main-arrangement-map");
                     if start == 0 {
@@ -623,8 +633,10 @@ mod tests {
                             lane.top() + px(main_top + 2.0),
                         )
                         .scale(scale);
-                        let main_color =
-                            gpui::Background::from(rgb(theme::color(theme::PaletteRole::Raised)));
+                        let main_color = gpui::Background::from(rgb(theme::color_in(
+                            &visual,
+                            theme::PaletteRole::Raised,
+                        )));
                         assert_eq!(
                             quads.iter().any(|(rect, color)| {
                                 *color == main_color && rect.contains(&probe)
@@ -693,7 +705,10 @@ mod tests {
         visual: &mut gpui::VisualTestContext,
         selector: &'static str,
     ) -> Vec<Bounds<ScaledPixels>> {
-        let ink = gpui::Background::from(rgb(theme::color(theme::PaletteRole::Background)));
+        let ink = gpui::Background::from(rgb(theme::color_in(
+            &*visual,
+            theme::PaletteRole::Background,
+        )));
         let section = visual.debug_bounds(selector).unwrap();
         let scale = visual.update(|window, _| window.scale_factor());
         let body_top = point(

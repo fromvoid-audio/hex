@@ -5,12 +5,12 @@
 use super::{theme, waveform::waveform_column_count};
 #[cfg(test)]
 use gpui::size;
-use gpui::{Bounds, Div, Pixels, div, point, prelude::*, px};
+use gpui::{Bounds, Div, Pixels, canvas, div, point, prelude::*, px};
 use hex_project::{AssetId, OriginalSourceFacts};
 use hex_session::{CachedPeak, CachedWaveform, OriginalSourceOverviews};
 use hex_widgets::{
     WaveformChannel, WaveformColors, WaveformEmphasis, WaveformEnvelope, WaveformEnvelopeMode,
-    WaveformRange, waveform_plot,
+    WaveformRange,
 };
 use std::{cell::RefCell, collections::VecDeque, rc::Rc, sync::Arc};
 
@@ -281,20 +281,41 @@ pub(super) fn render(source: Source, cache: Rc<RefCell<Cache>>, active: Option<(
         }
         None => WaveformEmphasis::Range(None),
     };
-    waveform_plot(
-        move |paint| {
-            cache
-                .try_borrow_mut()
-                .ok()
-                .and_then(|mut cache| cache.geometry(&source, paint.bounds, paint.scale))
-        },
-        WaveformColors {
-            waveform: theme::color(theme::PaletteRole::Waveform),
-            inactive: theme::color(theme::PaletteRole::Muted),
-            centerline: theme::color(theme::PaletteRole::Border),
-            overrange: theme::color(theme::PaletteRole::Border),
-        },
-        emphasis,
+    div().absolute().inset_0().child(
+        canvas(
+            |_, _, _| (),
+            move |bounds, _, window, cx| {
+                let scale = window.scale_factor();
+                if !scale.is_finite() || scale <= 0.0 {
+                    return;
+                }
+                let Some(geometry) = cache
+                    .try_borrow_mut()
+                    .ok()
+                    .and_then(|mut cache| cache.geometry(&source, bounds, scale))
+                else {
+                    return;
+                };
+                let active_theme = theme::ActiveTheme::get(cx);
+                let colors = WaveformColors {
+                    waveform: theme::color_in(active_theme, theme::PaletteRole::Waveform),
+                    inactive: theme::color_in(active_theme, theme::PaletteRole::Muted),
+                    centerline: theme::color_in(active_theme, theme::PaletteRole::Border),
+                    overrange: theme::color_in(active_theme, theme::PaletteRole::Border),
+                };
+                hex_widgets::paint_waveform_geometry_with_offset(
+                    &geometry.display,
+                    bounds,
+                    gpui::Point::default(),
+                    colors,
+                    emphasis,
+                    1.0,
+                    window,
+                );
+            },
+        )
+        .absolute()
+        .inset_0(),
     )
 }
 

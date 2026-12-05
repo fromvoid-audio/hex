@@ -251,12 +251,13 @@ impl EditorView {
         let input_label = input_picker_label(project, track);
         let output_label = output_picker_label(project, track);
         let entity = cx.entity();
-        let valid_outline = rgb(theme::color(theme::PaletteRole::Primary));
-        let invalid_outline = rgb(theme::color(theme::PaletteRole::Error));
-        let border_color = rgb(theme::control_style().border);
-        let surface = rgb(theme::color(theme::PaletteRole::Surface));
-        let active_bg = rgb(theme::color(theme::PaletteRole::Raised));
-        let text_color = rgb(theme::color(theme::PaletteRole::Text));
+        let active_theme = theme::ActiveTheme::get(cx);
+        let valid_outline = rgb(theme::color_in(active_theme, theme::PaletteRole::Primary));
+        let invalid_outline = rgb(theme::color_in(active_theme, theme::PaletteRole::Error));
+        let border_color = rgb(theme::control_style(active_theme).border);
+        let surface = rgb(theme::color_in(active_theme, theme::PaletteRole::Surface));
+        let active_bg = rgb(theme::color_in(active_theme, theme::PaletteRole::Raised));
+        let text_color = rgb(theme::color_in(active_theme, theme::PaletteRole::Text));
 
         let input_picker = div()
             .id(("track-input-picker", track_id.value()))
@@ -382,16 +383,16 @@ impl EditorView {
             let mode = track.input_monitoring();
             let (bg, fg) = match mode {
                 InputMonitoring::In => (
-                    theme::color(theme::PaletteRole::Primary),
-                    theme::color(theme::PaletteRole::Background),
+                    theme::color_in(active_theme, theme::PaletteRole::Primary),
+                    theme::color_in(active_theme, theme::PaletteRole::Background),
                 ),
                 InputMonitoring::Auto => (
-                    theme::color(theme::PaletteRole::Surface),
-                    theme::color(theme::PaletteRole::Text),
+                    theme::color_in(active_theme, theme::PaletteRole::Surface),
+                    theme::color_in(active_theme, theme::PaletteRole::Text),
                 ),
                 InputMonitoring::Off => (
-                    theme::color(theme::PaletteRole::Background),
-                    theme::color(theme::PaletteRole::Muted),
+                    theme::color_in(active_theme, theme::PaletteRole::Background),
+                    theme::color_in(active_theme, theme::PaletteRole::Muted),
                 ),
             };
             let next_mode = next_monitoring_mode(mode);
@@ -481,11 +482,15 @@ impl EditorView {
         let input_label = input_picker_label(project, track);
         let output_label = output_picker_label(project, track);
         let entity = cx.entity();
-        let border_color = rgb(theme::control_style().border);
-        let surface = rgb(theme::color(theme::PaletteRole::Background));
-        let active_bg = rgb(theme::color(theme::PaletteRole::Raised));
-        let text_color = rgb(theme::color(theme::PaletteRole::Text));
-        let muted = rgb(theme::color(theme::PaletteRole::Muted));
+        let active_theme = theme::ActiveTheme::get(cx);
+        let border_color = rgb(theme::control_style(active_theme).border);
+        let surface = rgb(theme::color_in(
+            active_theme,
+            theme::PaletteRole::Background,
+        ));
+        let active_bg = rgb(theme::color_in(active_theme, theme::PaletteRole::Raised));
+        let text_color = rgb(theme::color_in(active_theme, theme::PaletteRole::Text));
+        let muted = rgb(theme::color_in(active_theme, theme::PaletteRole::Muted));
 
         let input_picker = div()
             .id(("console-io-in", track_id.value()))
@@ -585,21 +590,21 @@ impl EditorView {
                 let (bg, fg) = if selected {
                     match mode {
                         InputMonitoring::In | InputMonitoring::Auto => (
-                            theme::color(theme::PaletteRole::Primary),
+                            theme::color_in(active_theme, theme::PaletteRole::Primary),
                             theme::readable_text(
-                                theme::color(theme::PaletteRole::Primary),
-                                theme::color(theme::PaletteRole::Background),
+                                theme::color_in(active_theme, theme::PaletteRole::Primary),
+                                theme::color_in(active_theme, theme::PaletteRole::Background),
                             ),
                         ),
                         InputMonitoring::Off => (
-                            theme::color(theme::PaletteRole::Raised),
-                            theme::color(theme::PaletteRole::Text),
+                            theme::color_in(active_theme, theme::PaletteRole::Raised),
+                            theme::color_in(active_theme, theme::PaletteRole::Text),
                         ),
                     }
                 } else {
                     (
-                        theme::color(theme::PaletteRole::Background),
-                        theme::color(theme::PaletteRole::Muted),
+                        theme::color_in(active_theme, theme::PaletteRole::Background),
+                        theme::color_in(active_theme, theme::PaletteRole::Muted),
                     )
                 };
                 let label = monitoring_label(mode);
@@ -797,9 +802,9 @@ impl EditorView {
             .p_1()
             .gap(px(2.0))
             .text_xs()
-            .bg(rgb(theme::color(theme::PaletteRole::Raised)))
+            .bg(rgb(theme::color_in(&*cx, theme::PaletteRole::Raised)))
             .border_1()
-            .border_color(rgb(theme::color(theme::PaletteRole::Border)))
+            .border_color(rgb(theme::color_in(&*cx, theme::PaletteRole::Border)))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
 
         match menu.kind {
@@ -808,7 +813,7 @@ impl EditorView {
                     list = list.child(
                         div()
                             .px_1()
-                            .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                            .text_color(rgb(theme::color_in(&*cx, theme::PaletteRole::Muted)))
                             .child(theme::text("midi input")),
                     );
                     let current_midi = state
@@ -869,7 +874,7 @@ impl EditorView {
                 list = list.child(
                     div()
                         .px_1()
-                        .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                        .text_color(rgb(theme::color_in(&*cx, theme::PaletteRole::Muted)))
                         .child(theme::text("audio input")),
                 );
                 let eligible_audio = state
@@ -955,7 +960,7 @@ impl EditorView {
                 list = list.child(
                     div()
                         .px_1()
-                        .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                        .text_color(rgb(theme::color_in(&*cx, theme::PaletteRole::Muted)))
                         .child(theme::text("audio output")),
                 );
                 let current = track.output_destination();
@@ -1056,6 +1061,7 @@ fn io_menu_item(
     command: Option<Command>,
     cx: &mut Context<EditorView>,
 ) -> gpui::Stateful<Div> {
+    let active_theme = theme::ActiveTheme::get(cx);
     let mut item = div()
         .id(ElementId::Name(key.clone().into()))
         .debug_selector(move || key.clone())
@@ -1064,15 +1070,19 @@ fn io_menu_item(
         .flex()
         .items_center()
         .truncate()
-        .text_color(rgb(theme::color(if enabled {
-            theme::PaletteRole::Text
-        } else {
-            theme::PaletteRole::Muted
-        })));
+        .text_color(rgb(theme::color_in(
+            active_theme,
+            if enabled {
+                theme::PaletteRole::Text
+            } else {
+                theme::PaletteRole::Muted
+            },
+        )));
     if enabled && let Some(command) = command {
+        let hover_bg = rgb(theme::color_in(active_theme, theme::PaletteRole::Hover));
         item = item
             .cursor_pointer()
-            .hover(|style| style.bg(rgb(theme::color(theme::PaletteRole::Hover))))
+            .hover(move |style| style.bg(hover_bg))
             .on_click(cx.listener(move |view, _, _, cx| {
                 cx.stop_propagation();
                 view.tracks.io.menu = None;

@@ -25,6 +25,7 @@ impl EditorView {
             scale_factor,
             caption_rem_size,
         } = timeline;
+        let active_theme = theme::ActiveTheme::get(cx);
         let track_id = track.id();
         let Some(viewport_end) = viewport.end() else {
             return div().w_full().h(px(self.track_body_height(track_id)));
@@ -58,8 +59,10 @@ impl EditorView {
                     .absolute()
                     .inset_0()
                     .debug_selector(move || format!("selected-track-lane-{}", track_id.value()))
-                    .bg(gpui::Hsla::from(rgb(theme::track_selection_fill()))
-                        .alpha(theme::TRACK_SELECTION_OPACITY)),
+                    .bg(
+                        gpui::Hsla::from(rgb(theme::track_selection_fill(active_theme)))
+                            .alpha(theme::TRACK_SELECTION_OPACITY),
+                    ),
             );
         }
         let lane_entity = cx.entity();
@@ -119,7 +122,10 @@ impl EditorView {
                 .right_0()
                 .bottom_0()
                 .h(px(1.0))
-                .bg(rgb(theme::color(theme::PaletteRole::Border))),
+                .bg(rgb(theme::color_in(
+                    active_theme,
+                    theme::PaletteRole::Border,
+                ))),
         );
         let bounce_dimmed = self.is_track_bouncing_in_place(track_id);
         if track.is_group() {
@@ -145,7 +151,10 @@ impl EditorView {
                 .top_0()
                 .bottom_0()
                 .w(px(1.0))
-                .bg(rgb(theme::color(theme::PaletteRole::Border))),
+                .bg(rgb(theme::color_in(
+                    active_theme,
+                    theme::PaletteRole::Border,
+                ))),
         );
         // Keep the group cue anchored to the header edge, below clips and their
         // interaction overlays, while the timeline scrolls independently.
@@ -165,7 +174,10 @@ impl EditorView {
                         .debug_selector(move || {
                             format!("lane-group-rail-{}-{}", track_id.value(), ancestor.value())
                         })
-                        .bg(gpui::Hsla::from(rgb(theme::element_colors(color).accent)).alpha(0.35))
+                        .bg(gpui::Hsla::from(
+                            rgb(theme::element_colors(active_theme, color).accent),
+                        )
+                        .alpha(0.35))
                 }),
         );
         clip_area = clip_area.child(
@@ -182,7 +194,7 @@ impl EditorView {
                 })
                 .child(content),
         );
-        if let Some(overlay) = self.in_place_bounce_lane_overlay(track, viewport) {
+        if let Some(overlay) = self.in_place_bounce_lane_overlay(track, viewport, active_theme) {
             clip_area = clip_area.child(overlay);
         }
         let move_display = self
@@ -201,24 +213,27 @@ impl EditorView {
             clip_area = clip_area.child(overlay);
         }
         clip_area = clip_area.children(self.group_clip_drag_overlays(
+            active_theme,
             state,
             track,
-            viewport,
-            viewport_end,
-            grid,
-            scale_factor,
+            overlay_timeline,
         ));
         clip_area = clip_area.children(self.single_clip_or_browser_drop_overlays(
+            active_theme,
+            state,
+            track,
+            overlay_timeline,
+        ));
+        clip_area = clip_area.children(self.focal_lane_overlays(
             state,
             track,
             viewport,
-            viewport_end,
-            grid,
             scale_factor,
+            active_theme,
         ));
-        clip_area =
-            clip_area.children(self.focal_lane_overlays(state, track, viewport, scale_factor));
-        if let Some(preview) = self.focal_brush_preview_overlay(track_id, viewport, scale_factor) {
+        if let Some(preview) =
+            self.focal_brush_preview_overlay(track_id, viewport, scale_factor, active_theme)
+        {
             clip_area = clip_area.child(preview);
         }
         if self.selected_track == Some(track_id) && self.interaction.time_selection.is_some() {
@@ -227,11 +242,14 @@ impl EditorView {
                     .debug_selector(|| format!("time-selection-focus-{}", track_id.value()))
                     .absolute()
                     .inset_0()
-                    .bg(rgb(theme::color(theme::PaletteRole::Secondary)))
+                    .bg(rgb(theme::color_in(
+                        active_theme,
+                        theme::PaletteRole::Secondary,
+                    )))
                     .opacity(0.035),
             );
         }
-        if let Some(preview) = self.clip_paint_overlay(track_id, viewport) {
+        if let Some(preview) = self.clip_paint_overlay(track_id, viewport, active_theme) {
             clip_area = clip_area.child(preview);
         }
         if let Some(selected_rows) = selected_rows
@@ -246,18 +264,22 @@ impl EditorView {
         {
             clip_area = clip_area.children([selection]);
         }
-        if let Some(preview) = self.time_range_move_preview_overlay(track_id, track_index, viewport)
+        if let Some(preview) =
+            self.time_range_move_preview_overlay(track_id, track_index, viewport, active_theme)
         {
             clip_area = clip_area.children([preview]);
         }
         clip_area = clip_area.children(self.time_range_move_fragment_overlays(
+            active_theme,
             state,
             track,
             track_index,
             move_display.as_ref(),
             overlay_timeline,
         ));
-        if let Some(marker) = self.audible_clip_move_marker(track_id, viewport, scale_factor) {
+        if let Some(marker) =
+            self.audible_clip_move_marker(active_theme, track_id, viewport, scale_factor)
+        {
             clip_area = clip_area.child(marker);
         }
         clip_area = clip_area

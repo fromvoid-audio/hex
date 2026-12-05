@@ -147,6 +147,7 @@ impl EditorView {
     }
 
     pub(super) fn arrangement(&mut self, window: &Window, cx: &mut Context<Self>) -> Div {
+        let active_theme = theme::ActiveTheme::get(cx);
         let available_width = self.workspace_body_width(window);
         if self
             .tracks
@@ -163,10 +164,10 @@ impl EditorView {
                 start: 0,
                 length: 1,
             };
-            let upper = div()
-                .flex_1()
-                .min_h_0()
-                .bg(rgb(theme::color(theme::PaletteRole::Background)));
+            let upper = div().flex_1().min_h_0().bg(rgb(theme::color_in(
+                active_theme,
+                theme::PaletteRole::Background,
+            )));
             let main = self.main_track_row(viewport, &[], &[], window.scale_factor(), window, cx);
             let returns = self.return_tracks_view(cx);
             return self.arrangement_surface(upper, returns, main, None, viewport, cx);
@@ -190,7 +191,7 @@ impl EditorView {
                     .children([vertical_timeline_guide(
                         "clip-move-guide-line",
                         position,
-                        theme::time_position_marker_color(),
+                        theme::time_position_marker_color(active_theme),
                         1.0 / window.scale_factor().max(1.0),
                     )])
             });
@@ -217,7 +218,10 @@ impl EditorView {
                 .min_h_0()
                 .flex()
                 .flex_col()
-                .bg(rgb(theme::color(theme::PaletteRole::Background)))
+                .bg(rgb(theme::color_in(
+                    active_theme,
+                    theme::PaletteRole::Background,
+                )))
                 .child(self.ruler(&state, ruler_width, clip_move_guide, clip_editor_start, cx))
                 .children(self.locator_strip(&locator_state, empty_viewport, ruler_width, cx))
                 .child(super::loop_rail::view(
@@ -252,7 +256,10 @@ impl EditorView {
                                     .items_center()
                                     .justify_center()
                                     .text_xs()
-                                    .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                                    .text_color(rgb(theme::color_in(
+                                        active_theme,
+                                        theme::PaletteRole::Muted,
+                                    )))
                                     .child(theme::text(
                                         if self
                                             .timeline_nav
@@ -276,6 +283,7 @@ impl EditorView {
                                     )),
                             )
                             .children([loop_guides(
+                                active_theme,
                                 &state,
                                 self,
                                 empty_viewport,
@@ -285,6 +293,7 @@ impl EditorView {
                                 empty_viewport,
                                 self.track_header_width(),
                                 "locator-line",
+                                active_theme,
                             )])
                             .children(self.edit_cursor_layer(
                                 empty_viewport,
@@ -335,10 +344,10 @@ impl EditorView {
                                 this.proposed_plugin_track_row(cx)
                             }
                             super::track_proposals::TrackProposal::AudioImport(row) => {
-                                this.pending_audio_row(row)
+                                this.pending_audio_row(row, cx)
                             }
                             super::track_proposals::TrackProposal::Empty(id) => {
-                                this.proposed_arrangement_empty_track(id)
+                                this.proposed_arrangement_empty_track(&*cx, id)
                             }
                         };
                     }
@@ -378,7 +387,10 @@ impl EditorView {
             .flex_1()
             .min_h_0()
             .flex()
-            .bg(rgb(theme::color(theme::PaletteRole::Background)))
+            .bg(rgb(theme::color_in(
+                active_theme,
+                theme::PaletteRole::Background,
+            )))
             .children([timeline_grid_layer(
                 &bands,
                 &grid,
@@ -389,6 +401,7 @@ impl EditorView {
             )])
             .child(rows);
         content = content.children([loop_guides(
+            active_theme,
             &state,
             self,
             viewport,
@@ -398,6 +411,7 @@ impl EditorView {
             viewport,
             self.track_header_width(),
             "locator-line",
+            active_theme,
         )]);
         content = content.children(self.edit_cursor_layer(
             viewport,
@@ -405,7 +419,7 @@ impl EditorView {
             clip_editor_start,
             cx,
         ));
-        content = content.children(self.track_reorder_line());
+        content = content.children(self.track_reorder_line(active_theme));
         let upper = div()
             .flex()
             .flex_col()
@@ -468,6 +482,7 @@ impl EditorView {
         viewport: Viewport,
         cx: &mut Context<Self>,
     ) -> Div {
+        let active_theme = theme::ActiveTheme::get(cx);
         let entity = cx.entity();
         let clip_entity = entity.clone();
         let device_entity = entity.clone();
@@ -477,13 +492,19 @@ impl EditorView {
             .w(px(LEADING_BUFFER_WIDTH))
             .h_full()
             .flex_shrink_0()
-            .bg(rgb(theme::color(theme::PaletteRole::Surface)))
+            .bg(rgb(theme::color_in(
+                active_theme,
+                theme::PaletteRole::Surface,
+            )))
             .border_r_1()
-            .border_color(rgb(theme::color(if viewport.start == 0 {
-                theme::PaletteRole::Muted
-            } else {
-                theme::PaletteRole::Border
-            })));
+            .border_color(rgb(theme::color_in(
+                active_theme,
+                if viewport.start == 0 {
+                    theme::PaletteRole::Muted
+                } else {
+                    theme::PaletteRole::Border
+                },
+            )));
         let timeline_column = div()
             .id("arrangement-timeline-column")
             .relative()

@@ -23,6 +23,7 @@ pub(super) fn render(
     device: hex_project::DeviceId,
     device_view: &hex_engine::NativeDeviceView,
 ) -> Stateful<gpui::Div> {
+    let active_theme = crate::theme::ActiveTheme::get(cx);
     let rows = [
         super::lfo_summary(view, cx, device, device_view),
         super::filter_summary(view, cx, device, device_view),
@@ -39,13 +40,13 @@ pub(super) fn render(
         ),
         super::global::voices(view, cx, device, device_view),
     ];
-    let mut content = hex_widgets::device_rail(super::super::device_layout_style())
+    let mut content = hex_widgets::device_rail(super::super::device_layout_style(active_theme))
         .w_full()
         .h_full();
     for row in rows {
         content = content.child(row);
     }
-    hex_widgets::device_rail(super::super::device_layout_style())
+    hex_widgets::device_rail(super::super::device_layout_style(active_theme))
         .id(ElementId::Name(
             format!("operator-preview-{}", device.value()).into(),
         ))
@@ -63,11 +64,12 @@ fn routing_row(
     device: hex_project::DeviceId,
     routing: Option<ParameterValue>,
 ) -> Stateful<gpui::Div> {
+    let active_theme = crate::theme::ActiveTheme::get(cx);
     let owner = super::context::Owner::capture(view, device);
     let section = super::Section::Preview("global");
     let (focus, focused) = super::context::section_focus(view, cx, device, section);
     let control = super::routing_picker::render(view, cx, device, routing);
-    hex_widgets::device_grouped_row(super::super::device_layout_style(), focused)
+    hex_widgets::device_grouped_row(super::super::device_layout_style(active_theme), focused)
         .on_children_prepainted(super::context::section_listener(view, cx, device, section))
         .id(ElementId::Name(
             format!("operator-preview-row-{}-global", device.value()).into(),

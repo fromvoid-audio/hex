@@ -4,30 +4,23 @@ use super::{
     *,
 };
 
-struct RestoreTheme(hex_preferences::ThemePreferences);
-
-impl Drop for RestoreTheme {
-    fn drop(&mut self) {
-        apply_preferences(self.0);
-    }
-}
-
 #[test]
 fn sections_share_clip_selection_lift_outline_and_legible_labels() {
+    let theme = ActiveTheme::default();
     for identity in hex_project::ElementColor::ALL {
         for hovered in [false, true] {
-            let normal = section_colors(identity, false, hovered);
-            let selected = section_colors(identity, true, hovered);
+            let normal = section_colors(theme, identity, false, hovered);
+            let selected = section_colors(theme, identity, true, hovered);
             assert_eq!(selected.0, arrangement_clip_body_fill(normal.0, true));
-            assert_eq!(selected.2, color(PaletteRole::Primary));
+            assert_eq!(selected.2, theme.color(PaletteRole::Primary));
             assert!(contrast_ratio(selected.0, selected.1) >= 4.5);
             assert_eq!(
-                section_focus_ink(identity) >> 8,
-                element_colors(identity).accent
+                section_focus_ink(theme, identity) >> 8,
+                element_colors(theme, identity).accent
             );
             assert_eq!(
-                section_focus_background_tint(identity),
-                element_colors(identity).accent
+                section_focus_background_tint(theme, identity),
+                element_colors(theme, identity).accent
             );
             assert!(
                 (0.05..=0.25).contains(&SECTION_FOCUS_BACKGROUND_TINT_OPACITY),
@@ -39,15 +32,14 @@ fn sections_share_clip_selection_lift_outline_and_legible_labels() {
 
 #[test]
 fn fade_handle_feedback_stays_distinct_when_highlights_match() {
-    let _restore = RestoreTheme(preferences());
-    let defaults = preferences();
-    apply_preferences(hex_preferences::ThemePreferences {
+    let defaults = hex_preferences::ThemePreferences::default();
+    let theme = ActiveTheme::from_preferences(hex_preferences::ThemePreferences {
         secondary: defaults.primary,
         ..defaults
     });
-    let idle = fade_handle_style(FadeHandleState::Idle);
-    let hover = fade_handle_style(FadeHandleState::Hover);
-    let active = fade_handle_style(FadeHandleState::Active);
+    let idle = fade_handle_style(theme, FadeHandleState::Idle);
+    let hover = fade_handle_style(theme, FadeHandleState::Hover);
+    let active = fade_handle_style(theme, FadeHandleState::Active);
     assert_ne!(idle, hover);
     assert_ne!(hover, active);
     assert_ne!(idle, active);
@@ -139,33 +131,42 @@ fn text_lowercases_app_text_but_keeps_marked_paths_exact() {
 
 #[test]
 fn default_palette_keeps_the_four_shipped_roles_and_readable_derived_tokens() {
-    let _restore = RestoreTheme(preferences());
-    apply_preferences(hex_preferences::ThemePreferences::default());
     let defaults = hex_preferences::ThemePreferences::default();
-    assert_eq!(color(PaletteRole::Background), defaults.background.packed());
-    assert_eq!(color(PaletteRole::Text), defaults.text.packed());
-    assert_eq!(color(PaletteRole::Primary), defaults.primary.packed());
-    assert_eq!(color(PaletteRole::Secondary), defaults.secondary.packed());
-    assert_eq!(track_selection_fill(), 0xa4ccd7);
-    assert_eq!(workspace_panel_style().surface, 0x202020);
-    assert_eq!(workspace_panel_style().border, 0x363636);
-    assert_eq!(workspace_gutter_fill(), 0x121212);
-    assert_eq!(color(PaletteRole::ClipOutline), 0x000000);
+    let theme = ActiveTheme::from_preferences(defaults);
+    assert_eq!(
+        theme.color(PaletteRole::Background),
+        defaults.background.packed()
+    );
+    assert_eq!(theme.color(PaletteRole::Text), defaults.text.packed());
+    assert_eq!(theme.color(PaletteRole::Primary), defaults.primary.packed());
+    assert_eq!(
+        theme.color(PaletteRole::Secondary),
+        defaults.secondary.packed()
+    );
+    assert_eq!(track_selection_fill(theme), 0xa4ccd7);
+    assert_eq!(workspace_panel_style(theme).surface, 0x202020);
+    assert_eq!(workspace_panel_style(theme).border, 0x363636);
+    assert_eq!(workspace_gutter_fill(theme), 0x121212);
+    assert_eq!(theme.color(PaletteRole::ClipOutline), 0x000000);
     assert!(colors_are_legible(defaults));
-    assert!(contrast_ratio(color(PaletteRole::ClipFill), color(PaletteRole::ClipText)) >= 4.5);
     assert!(
         contrast_ratio(
-            color(PaletteRole::Secondary),
-            color(PaletteRole::SecondaryText)
+            theme.color(PaletteRole::ClipFill),
+            theme.color(PaletteRole::ClipText)
+        ) >= 4.5
+    );
+    assert!(
+        contrast_ratio(
+            theme.color(PaletteRole::Secondary),
+            theme.color(PaletteRole::SecondaryText)
         ) >= 4.5
     );
 }
 
 #[test]
 fn graphite_defaults_are_neutral_and_recording_errors_ignore_custom_highlights() {
-    let _restore = RestoreTheme(preferences());
     let defaults = hex_preferences::ThemePreferences::default();
-    apply_preferences(defaults);
+    let theme = ActiveTheme::from_preferences(defaults);
     for role in [
         PaletteRole::Background,
         PaletteRole::Surface,
@@ -175,64 +176,61 @@ fn graphite_defaults_are_neutral_and_recording_errors_ignore_custom_highlights()
         PaletteRole::Text,
         PaletteRole::Muted,
     ] {
-        let rgb = color(role);
+        let rgb = theme.color(role);
         assert_eq!((rgb >> 16) & 255, (rgb >> 8) & 255);
         assert_eq!((rgb >> 8) & 255, rgb & 255);
     }
-    assert_eq!(color(PaletteRole::Primary), 0x3b95df);
-    assert_eq!(color(PaletteRole::Secondary), 0x75baff);
-    let recording = color(PaletteRole::Recording);
-    let error = color(PaletteRole::Error);
-    assert!(contrast_ratio(recording, color(PaletteRole::Background)) >= 3.0);
-    assert!(contrast_ratio(error, color(PaletteRole::Raised)) >= 4.5);
+    assert_eq!(theme.color(PaletteRole::Primary), 0x3b95df);
+    assert_eq!(theme.color(PaletteRole::Secondary), 0x75baff);
+    let recording = theme.color(PaletteRole::Recording);
+    let error = theme.color(PaletteRole::Error);
+    assert!(contrast_ratio(recording, theme.color(PaletteRole::Background)) >= 3.0);
+    assert!(contrast_ratio(error, theme.color(PaletteRole::Raised)) >= 4.5);
     let custom = hex_preferences::ThemePreferences {
         primary: hex_preferences::RgbColor::new(0x90, 0xdd, 0x60),
         ..defaults
     };
-    apply_preferences(custom);
-    assert_eq!(preferences(), custom);
-    assert_eq!(color(PaletteRole::Recording), recording);
-    assert_eq!(color(PaletteRole::Error), error);
-    assert_ne!(color(PaletteRole::Primary), recording);
-    assert_eq!(control_style().invalid, error);
+    let custom_theme = ActiveTheme::from_preferences(custom);
+    assert_eq!(preferences_in(custom_theme), custom);
+    assert_eq!(custom_theme.color(PaletteRole::Recording), recording);
+    assert_eq!(custom_theme.color(PaletteRole::Error), error);
+    assert_ne!(custom_theme.color(PaletteRole::Primary), recording);
+    assert_eq!(control_style(custom_theme).invalid, error);
 }
 
 #[test]
 fn clip_outline_follows_custom_background() {
-    let _restore = RestoreTheme(preferences());
-    apply_preferences(hex_preferences::ThemePreferences {
+    let theme = ActiveTheme::from_preferences(hex_preferences::ThemePreferences {
         background: hex_preferences::RgbColor::new(0x80, 0x70, 0x60),
         ..hex_preferences::ThemePreferences::default()
     });
-    assert_eq!(color(PaletteRole::ClipOutline), 0x16120e);
+    assert_eq!(theme.color(PaletteRole::ClipOutline), 0x16120e);
 }
 
 #[test]
 fn time_selection_is_a_near_white_band_that_keeps_clip_content_legible() {
-    let _restore = RestoreTheme(preferences());
-    apply_preferences(hex_preferences::ThemePreferences::default());
-    let fill = time_selection_fill();
+    let theme = ActiveTheme::default();
+    let fill = time_selection_fill(theme);
     let over = |base: u32| mix(base, fill, TIME_SELECTION_OPACITY);
     assert!(contrast_ratio(fill, 0xffffff) < 1.15);
-    let background = color(PaletteRole::Background);
+    let background = theme.color(PaletteRole::Background);
     assert!(contrast_ratio(over(background), background) >= 3.0);
     assert!(
         contrast_ratio(
-            over(color(PaletteRole::ClipFill)),
-            over(color(PaletteRole::ClipText))
+            over(theme.color(PaletteRole::ClipFill)),
+            over(theme.color(PaletteRole::ClipText))
         ) >= 2.5
     );
     assert!(
         contrast_ratio(
-            over(color(PaletteRole::ClipFill)),
-            over(color(PaletteRole::Waveform))
+            over(theme.color(PaletteRole::ClipFill)),
+            over(theme.color(PaletteRole::Waveform))
         ) >= 2.5
     );
 }
 
 #[test]
 fn illegible_draft_is_rejected_without_replacing_any_saved_color_role() {
-    let _restore = RestoreTheme(preferences());
     let selected = hex_preferences::ThemePreferences {
         background: hex_preferences::RgbColor::new(30, 30, 30),
         text: hex_preferences::RgbColor::new(31, 31, 31),
@@ -240,18 +238,20 @@ fn illegible_draft_is_rejected_without_replacing_any_saved_color_role() {
         secondary: hex_preferences::RgbColor::new(40, 180, 190),
     };
     assert!(!colors_are_legible(selected));
-    let before = preferences();
+    let before = hex_preferences::ThemePreferences::default();
     assert_ne!(selected, before);
-    apply_preferences(before);
-    assert_eq!(preferences(), before);
-    assert_eq!(color(PaletteRole::Primary), before.primary.packed());
+    let theme = ActiveTheme::from_preferences(before);
+    assert_eq!(preferences_in(theme), before);
+    assert_eq!(
+        color_in(theme, PaletteRole::Primary),
+        before.primary.packed()
+    );
 }
 
 #[test]
 fn inactive_clip_surfaces_are_neutral_and_labels_remain_legible() {
-    let _restore = RestoreTheme(preferences());
     for background in [0x101010, 0xf5f0e6, 0x2a1438] {
-        apply_preferences(hex_preferences::ThemePreferences {
+        let theme = ActiveTheme::from_preferences(hex_preferences::ThemePreferences {
             background: hex_preferences::RgbColor::new(
                 (background >> 16) as u8,
                 (background >> 8) as u8,
@@ -261,6 +261,7 @@ fn inactive_clip_surfaces_are_neutral_and_labels_remain_legible() {
         });
         for selected in [false, true] {
             let expected = clip_activity_fill(
+                theme,
                 hex_project::ElementColor::Gray,
                 hex_project::ClipFlavor::Muted,
                 selected,
@@ -274,22 +275,27 @@ fn inactive_clip_surfaces_are_neutral_and_labels_remain_legible() {
                     hex_project::ClipFlavor::Muted,
                     hex_project::ClipFlavor::Accent,
                 ] {
-                    assert_eq!(clip_activity_fill(color, flavor, selected, false), expected);
                     assert_eq!(
-                        clip_activity_fill(color, flavor, selected, true),
-                        clip_fill(color, flavor, selected)
+                        clip_activity_fill(theme, color, flavor, selected, false),
+                        expected
+                    );
+                    assert_eq!(
+                        clip_activity_fill(theme, color, flavor, selected, true),
+                        clip_fill(theme, color, flavor, selected)
                     );
                 }
             }
         }
         assert_ne!(
             clip_activity_fill(
+                theme,
                 hex_project::ElementColor::Gray,
                 hex_project::ClipFlavor::Muted,
                 false,
                 false
             ),
             clip_activity_fill(
+                theme,
                 hex_project::ElementColor::Gray,
                 hex_project::ClipFlavor::Muted,
                 true,
@@ -301,7 +307,6 @@ fn inactive_clip_surfaces_are_neutral_and_labels_remain_legible() {
 
 #[test]
 fn clip_flavors_remain_distinct_selected_and_legible_across_theme_surfaces() {
-    let _restore = RestoreTheme(preferences());
     let defaults = hex_preferences::ThemePreferences::default();
     let mut weakest = f32::INFINITY;
     for surface in [
@@ -311,7 +316,7 @@ fn clip_flavors_remain_distinct_selected_and_legible_across_theme_surfaces() {
         0x2a1438,
         0x808080,
     ] {
-        apply_preferences(hex_preferences::ThemePreferences {
+        let theme = ActiveTheme::from_preferences(hex_preferences::ThemePreferences {
             background: hex_preferences::RgbColor::new(
                 (surface >> 16) as u8,
                 (surface >> 8) as u8,
@@ -320,10 +325,10 @@ fn clip_flavors_remain_distinct_selected_and_legible_across_theme_surfaces() {
             ..defaults
         });
         for hue in hex_project::ElementColor::ALL {
-            let colors = element_colors(hue);
+            let colors = element_colors(theme, hue);
             for selected in [false, true] {
-                let regular = clip_fill(hue, hex_project::ClipFlavor::Muted, selected);
-                let accent = clip_fill(hue, hex_project::ClipFlavor::Accent, selected);
+                let regular = clip_fill(theme, hue, hex_project::ClipFlavor::Muted, selected);
+                let accent = clip_fill(theme, hue, hex_project::ClipFlavor::Accent, selected);
                 let separation = contrast_ratio(regular, accent);
                 assert_eq!(
                     accent,
@@ -411,9 +416,10 @@ fn neutral_markers_do_not_inherit_custom_surface_tint() {
 
 #[test]
 fn both_flavors_keep_ink_legible_and_identities_distinct() {
+    let theme = ActiveTheme::default();
     let mut hues = std::collections::BTreeSet::new();
     for identity in hex_project::ElementColor::ALL {
-        let colors = element_colors(identity);
+        let colors = element_colors(theme, identity);
         assert!(hues.insert(colors.accent));
         assert_ne!(colors.muted, colors.accent);
         assert!(contrast_ratio(colors.muted, colors.muted_text) >= 4.5);
@@ -426,7 +432,7 @@ fn both_flavors_keep_ink_legible_and_identities_distinct() {
 
 #[test]
 fn modal_backdrop_adapts_alpha_to_theme_surface_brightness() {
-    let dark = modal_backdrop();
+    let dark = modal_backdrop(ActiveTheme::default());
     assert!(dark.a > 0.45 && dark.a <= 0.55);
     assert_eq!((dark.r, dark.g, dark.b), (0.0, 0.0, 0.0));
 }
@@ -437,7 +443,6 @@ fn active_theme_global_isolates_distinct_gpui_apps(
     first: &mut gpui::TestAppContext,
     second: &mut gpui::TestAppContext,
 ) {
-    let _restore = RestoreTheme(preferences());
     let light = hex_preferences::ThemePreferences {
         background: hex_preferences::RgbColor::new(225, 229, 238),
         text: hex_preferences::RgbColor::new(24, 27, 34),
@@ -449,14 +454,23 @@ fn active_theme_global_isolates_distinct_gpui_apps(
     first.update(|cx| apply_preferences_in(cx, light));
     second.update(|cx| apply_preferences_in(cx, dark));
 
-    assert_eq!(first.read(preferences_in), light);
-    assert_eq!(second.read(preferences_in), dark);
+    assert_eq!(preferences_in(&*first), light);
+    assert_eq!(preferences_in(&*second), dark);
     assert_eq!(
-        first.read(|cx| color_in(cx, PaletteRole::Background)),
+        color_in(&*first, PaletteRole::Background),
         light.background.packed()
     );
     assert_eq!(
-        second.read(|cx| color_in(cx, PaletteRole::Background)),
+        color_in(&*second, PaletteRole::Background),
         dark.background.packed()
+    );
+
+    let previous = first.update(|cx| inject_test_clip_outline_in(cx, 0x2a4b6c));
+    assert_eq!(color_in(&*first, PaletteRole::ClipOutline), 0x2a4b6c);
+    assert_eq!(color_in(&*second, PaletteRole::ClipOutline), 0x000000);
+    first.update(|cx| cx.set_global(previous));
+    assert_eq!(
+        color_in(&*first, PaletteRole::ClipOutline),
+        ActiveTheme::from_preferences(light).color(PaletteRole::ClipOutline)
     );
 }

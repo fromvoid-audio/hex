@@ -514,13 +514,6 @@ fn selected_lane_palette_and_paint_order_preserve_clip_fill_and_outer_selection_
     cx: &mut TestAppContext,
 ) {
     use crate::theme;
-    struct Restore(hex_preferences::ThemePreferences);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            theme::apply_preferences(self.0);
-        }
-    }
-    let _restore = Restore(theme::preferences());
     let (project, source, _, clip) = audio_project();
     let (handle, editor) = editor_window(cx, project, Arc::default());
     let mut visual = VisualTestContext::from_window(handle, cx);
@@ -545,7 +538,7 @@ fn selected_lane_palette_and_paint_order_preserve_clip_fill_and_outer_selection_
             0x2858aa,
         ),
     ] {
-        theme::apply_preferences(palette);
+        visual.update(|_, cx| theme::apply_preferences_in(cx, palette));
         editor.update(&mut visual, |_, cx| cx.notify());
         visual.run_until_parked();
         assert_eq!(
@@ -556,10 +549,11 @@ fn selected_lane_palette_and_paint_order_preserve_clip_fill_and_outer_selection_
                     .into()
             )
         );
-        let fill = editor.read_with(&visual, |v, _| {
+        let fill = editor.read_with(&visual, |v, cx| {
             let p = &v.state.as_ref().unwrap().project;
             theme::arrangement_clip_body_fill(
                 theme::clip_fill(
+                    cx,
                     p.track(source).unwrap().color(),
                     p.clip(clip).unwrap().flavor(),
                     false,
@@ -573,7 +567,10 @@ fn selected_lane_palette_and_paint_order_preserve_clip_fill_and_outer_selection_
         );
         assert_eq!(
             visual.rendered_border(clip_visual).unwrap().0,
-            gpui::Hsla::from(gpui::rgb(theme::color(theme::PaletteRole::Primary)))
+            gpui::Hsla::from(gpui::rgb(theme::color_in(
+                &visual,
+                theme::PaletteRole::Primary,
+            )))
         );
         let tint_layers = visual.rendered_quad_paint_layers(tint, false);
         let clip_layers = visual.rendered_quad_paint_layers(clip_visual, false);
@@ -940,7 +937,7 @@ fn track_switch_clicks_paint_before_the_terminal_and_solo_preserves_selection(
         observe_switch(&editor, &mut visual);
         visual.run_until_parked();
         let after = visual.rendered_background(selector).unwrap();
-        let (background, _) = super::track_gain::activator_colors(!muted);
+        let (background, _) = super::track_gain::activator_colors(&visual, !muted);
         assert_eq!(after, gpui::rgb(background).into());
         assert_ne!(before, after);
         editor.read_with(&visual, |view, _| {

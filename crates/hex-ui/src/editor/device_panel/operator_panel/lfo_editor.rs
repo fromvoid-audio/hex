@@ -101,6 +101,7 @@ pub(super) fn render(
     parameters: &[NativeDeviceParameterView],
 ) -> Stateful<Div> {
     use super::super::numeric_display::NumericDisplayCodec as Codec;
+    let active_theme = theme::ActiveTheme::get(cx);
 
     let sync = matches!(
         value(view, device, parameters, id(84)),
@@ -183,15 +184,20 @@ pub(super) fn render(
                 .flex()
                 .items_center()
                 .gap(px(4.0))
-                .child(section_title("pitch destinations").debug_selector(move || {
-                    format!("operator-lfo-destinations-{}", device.value())
-                }))
                 .child(
-                    section_title(if selected.is_empty() {
-                        "selected: none".to_owned()
-                    } else {
-                        format!("selected: {selected}")
-                    })
+                    section_title(active_theme, "pitch destinations").debug_selector(move || {
+                        format!("operator-lfo-destinations-{}", device.value())
+                    }),
+                )
+                .child(
+                    section_title(
+                        active_theme,
+                        if selected.is_empty() {
+                            "selected: none".to_owned()
+                        } else {
+                            format!("selected: {selected}")
+                        },
+                    )
                     .debug_selector(move || {
                         format!("operator-lfo-selected-{}-{selected}", device.value())
                     }),
@@ -199,13 +205,13 @@ pub(super) fn render(
         )
         .child(dest_row)
         .child(
-            section_title("lfo 1 · 100% = +/-12 st")
+            section_title(active_theme, "lfo 1 · 100% = +/-12 st")
                 .debug_selector(move || format!("operator-lfo-depth-{}", device.value())),
         );
 
     let plot = hex_widgets::curve_plot(
         waveform_points(wave_choice, amount.max(25.0)),
-        display_style(),
+        display_style(active_theme),
         hex_widgets::CurvePlotGrid::Horizontal,
     )
     .unwrap_or_else(div);
@@ -285,7 +291,14 @@ pub(super) fn render(
                 codec,
             },
         );
-        mod_row = mod_row.child(detail_field(device, id(parameter), label, width, control));
+        mod_row = mod_row.child(detail_field(
+            active_theme,
+            device,
+            id(parameter),
+            label,
+            width,
+            control,
+        ));
     }
 
     let mut env_levels_row = div()
@@ -322,8 +335,14 @@ pub(super) fn render(
             presentation,
             ControlText { label: None, codec },
         );
-        env_levels_row =
-            env_levels_row.child(detail_field(device, id(parameter), label, width, control));
+        env_levels_row = env_levels_row.child(detail_field(
+            active_theme,
+            device,
+            id(parameter),
+            label,
+            width,
+            control,
+        ));
     }
 
     let routes = routes_summary(view, device, parameters);
@@ -338,7 +357,7 @@ pub(super) fn render(
         .child(mod_row)
         .child(env_levels_row)
         .child(
-            section_title(routes)
+            section_title(active_theme, routes)
                 .id(ElementId::Name(
                     format!("operator-lfo-routes-{}", device.value()).into(),
                 ))

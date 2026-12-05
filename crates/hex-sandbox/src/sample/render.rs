@@ -18,11 +18,12 @@ impl Sample {
     }
 
     fn chrome(&self, name: &str, cx: &mut Context<Self>) -> Div {
-        let s = theme::control_style();
+        let active_theme = theme::ActiveTheme::get(cx);
+        let s = theme::control_style(active_theme);
         let label = theme::text("sample");
         let child = match name {
-            "action" => action(label, theme::action_style()),
-            "device action" => device_action(theme::text("+"), theme::action_style()),
+            "action" => action(label, theme::action_style(active_theme)),
+            "device action" => device_action(theme::text("+"), theme::action_style(active_theme)),
             "device badge" => device_badge(theme::text("a"), s),
             "device caption" => device_caption(label, s),
             "device divider" => device_divider(s),
@@ -31,7 +32,7 @@ impl Sample {
             "device inline caption" => device_inline_caption(label, s),
             "device segment" => device_segment(
                 theme::text("a"),
-                theme::device_segment_style(self.actions % 2 == 1),
+                theme::device_segment_style(active_theme, self.actions % 2 == 1),
             ),
             _ => panel_tab(label, self.actions % 2 == 1, s),
         };
@@ -43,7 +44,10 @@ impl Sample {
                     move || id.clone()
                 })
                 .when(self.enabled, |button| {
-                    pressed_action_surface(button, theme::action_press_style(theme::action_style()))
+                    pressed_action_surface(
+                        button,
+                        theme::action_press_style(theme::action_style(active_theme)),
+                    )
                 })
                 .into_any_element()
         } else {
@@ -82,8 +86,9 @@ impl Sample {
     }
 
     fn header_action(&self, cx: &mut Context<Self>) -> Div {
+        let active_theme = theme::ActiveTheme::get(cx);
         div().child(
-            device_action(theme::text("+"), theme::action_style())
+            device_action(theme::text("+"), theme::action_style(active_theme))
                 .id("header-action")
                 .debug_selector({
                     let id = self.id("header-action");
@@ -100,7 +105,7 @@ impl Sample {
     }
 
     fn content(&self, cx: &mut Context<Self>) -> Div {
-        let s = theme::control_style();
+        let s = theme::control_style(&*cx);
         match self.item.demo {
             Demo::Numeric(appearance, _, _) => {
                 let kind = appearance.kind();
@@ -295,7 +300,7 @@ impl Render for Sample {
                     .p(px(8.0))
                     .overflow_x_scroll()
                     .border_1()
-                    .border_color(rgb(theme::control_style().border))
+                    .border_color(rgb(theme::control_style(&*cx).border))
                     .child(self.content(cx)),
             )
             .child(theme::text(&self.status))

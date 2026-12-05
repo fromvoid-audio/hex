@@ -613,9 +613,9 @@ fn focused_hidden_runs_are_marked_without_adding_row_space(cx: &mut TestAppConte
     });
     let pixel = visual.update(|window, _| px(1.0 / window.scale_factor().max(1.0)));
     let scale = visual.update(|window, _| window.scale_factor());
-    let line_color: gpui::Background = hidden_tracks::line_color().into();
+    let line_color: gpui::Background = hidden_tracks::line_color(&visual).into();
     let secondary_color: gpui::Background =
-        gpui::rgb(theme::color(theme::PaletteRole::Secondary)).into();
+        gpui::rgb(theme::color_in(&visual, theme::PaletteRole::Secondary)).into();
     let assert_dashed_lane_cue = |visual: &mut VisualTestContext, name: &'static str| {
         assert_eq!(
             visual.rendered_background(name),
@@ -962,7 +962,7 @@ fn hidden_track_cues_ignore_folds_tags_and_clear_across_edits_scroll_and_exit(
         .expect("reorder insertion line must appear");
     assert_eq!(
         visual.rendered_background("track-insertion-line"),
-        Some(gpui::rgb(theme::color(theme::PaletteRole::Secondary)).into())
+        Some(gpui::rgb(theme::color_in(&visual, theme::PaletteRole::Secondary)).into())
     );
     let cue_bounds = visual.debug_bounds(before(extras[0])).unwrap();
     assert!(

@@ -151,6 +151,7 @@ impl Render for EditorView {
         if self.interaction.focal_delete.is_picker_open() {
             key_context.add("hex_mark_menu");
         }
+        let active_theme = theme::ActiveTheme::get(cx);
         let root = div()
             // Pointer presses leave the idle poll cadence before any handler runs.
             .capture_any_mouse_down(cx.listener(|view, _, _, _| view.wake_poll()))
@@ -192,8 +193,8 @@ impl Render for EditorView {
             .relative()
             .flex()
             .flex_col()
-            .bg(rgb(theme::color(theme::PaletteRole::Background)))
-            .text_color(rgb(theme::color(theme::PaletteRole::Text)))
+            .bg(rgb(active_theme.color(theme::PaletteRole::Background)))
+            .text_color(rgb(active_theme.color(theme::PaletteRole::Text)))
             .font_family(theme::FONT_FAMILY)
             .child(self.fade_pointer_events(cx))
             .child(self.project_spectrum_pointer_events(cx))
@@ -211,8 +212,8 @@ impl Render for EditorView {
             .children(self.import_progress_panel(cx))
             .children(self.return_send_menu_overlay(window, cx))
             .children(self.track_io_menu_overlay(window, cx))
-            .children(self.floating_browser_audio_drag_ghost(window.scale_factor()))
-            .children(self.floating_clip_drag_ghost(window.scale_factor()))
+            .children(self.floating_browser_audio_drag_ghost(active_theme, window.scale_factor()))
+            .children(self.floating_clip_drag_ghost(active_theme, window.scale_factor()))
             .children(self.context_menu_overlay(window, cx))
             .children(self.focal_mark_menu_overlay(window, cx))
             .children(self.focal_mark_editor_overlay(cx))
@@ -235,7 +236,7 @@ impl Render for EditorView {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .bg(rgb(theme::color(theme::PaletteRole::Background)))
+                        .bg(rgb(active_theme.color(theme::PaletteRole::Background)))
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
                         .on_mouse_down(MouseButton::Middle, |_, _, cx| cx.stop_propagation())

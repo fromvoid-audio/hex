@@ -327,8 +327,9 @@ impl EditorView {
     }
 
     pub(super) fn audio_device_settings_row(&self, cx: &mut Context<Self>) -> Div {
+        let active_theme = theme::ActiveTheme::get(cx);
         let state = &self.settings.audio_device;
-        let style = theme::control_style();
+        let style = theme::control_style(active_theme);
         let active_rate_hz = self
             .audio
             .as_ref()
@@ -372,7 +373,7 @@ impl EditorView {
                             } else {
                                 "refresh"
                             }),
-                            theme::action_style(),
+                            theme::action_style(active_theme),
                         )
                         .id("refresh audio outputs")
                         .debug_selector(|| "refresh audio outputs".into())
@@ -392,26 +393,29 @@ impl EditorView {
         let follow_selected = state.draft.output_device_uid.is_none();
         let mut device_buttons = Vec::new();
         device_buttons.push(
-            hex_widgets::action(theme::text("follow system default"), theme::action_style())
-                .id("audio output follow default")
-                .debug_selector(|| "audio output follow default".into())
-                .border_1()
-                .border_color(rgb(if follow_selected {
-                    style.accent
-                } else {
-                    style.border
-                }))
-                .px(px(4.0))
-                .text_xs()
-                .opacity(if interactive { 1.0 } else { 0.45 })
-                .on_click(cx.listener(|view, _, _, cx| {
-                    if !view.settings.audio_device.loading && !view.settings.audio_device.saving {
-                        view.settings.audio_device.draft.output_device_uid = None;
-                        view.settings.audio_device.error = None;
-                        view.settings.audio_device.status = None;
-                        cx.notify();
-                    }
-                })),
+            hex_widgets::action(
+                theme::text("follow system default"),
+                theme::action_style(active_theme),
+            )
+            .id("audio output follow default")
+            .debug_selector(|| "audio output follow default".into())
+            .border_1()
+            .border_color(rgb(if follow_selected {
+                style.accent
+            } else {
+                style.border
+            }))
+            .px(px(4.0))
+            .text_xs()
+            .opacity(if interactive { 1.0 } else { 0.45 })
+            .on_click(cx.listener(|view, _, _, cx| {
+                if !view.settings.audio_device.loading && !view.settings.audio_device.saving {
+                    view.settings.audio_device.draft.output_device_uid = None;
+                    view.settings.audio_device.error = None;
+                    view.settings.audio_device.status = None;
+                    cx.notify();
+                }
+            })),
         );
 
         for (index, device) in state.snapshot.devices.iter().enumerate() {
@@ -421,7 +425,7 @@ impl EditorView {
             let selected = state.draft.output_device_uid.as_deref() == Some(uid.as_str());
             let id = format!("audio output device {index}");
             device_buttons.push(
-                hex_widgets::action(theme::text(label), theme::action_style())
+                hex_widgets::action(theme::text(label), theme::action_style(active_theme))
                     .id(gpui::SharedString::from(id.clone()))
                     .debug_selector(move || id.clone())
                     .border_1()
@@ -451,7 +455,7 @@ impl EditorView {
                         "unavailable · {}",
                         hex_session::service::text::verbatim(pinned_uid)
                     )),
-                    theme::action_style(),
+                    theme::action_style(active_theme),
                 )
                 .id("audio output unavailable pinned")
                 .debug_selector(|| "audio output unavailable pinned".into())
@@ -477,7 +481,7 @@ impl EditorView {
             let label = choice.map_or_else(|| "auto".to_owned(), |rate| rate.to_string());
             let selected = state.draft.sample_rate_hz == choice;
             let id = format!("audio output rate {label}");
-            hex_widgets::action(theme::text(label), theme::action_style())
+            hex_widgets::action(theme::text(label), theme::action_style(active_theme))
                 .id(gpui::SharedString::from(id.clone()))
                 .debug_selector(move || id.clone())
                 .border_1()
@@ -514,7 +518,7 @@ impl EditorView {
             let label = choice.map_or_else(|| "default".to_owned(), |frames| frames.to_string());
             let selected = state.draft.buffer_size_frames == choice;
             let id = format!("audio output buffer {label}");
-            hex_widgets::action(theme::text(label), theme::action_style())
+            hex_widgets::action(theme::text(label), theme::action_style(active_theme))
                 .id(gpui::SharedString::from(id.clone()))
                 .debug_selector(move || id.clone())
                 .border_1()
@@ -550,7 +554,7 @@ impl EditorView {
                     } else {
                         "apply audio output"
                     }),
-                    theme::action_style(),
+                    theme::action_style(active_theme),
                 )
                 .id("apply audio output settings")
                 .debug_selector(|| "apply audio output settings".into())

@@ -34,6 +34,7 @@ pub(super) fn render_body(
     device: &hex_project::Device,
     metadata: &NativeDeviceView,
 ) -> Stateful<Div> {
+    let active_theme = theme::ActiveTheme::get(cx);
     let id = device.id();
     let maximize = effective(view, id, metadata, 9) == Some(ParameterValue::Bool(true));
     let mid_side = effective(view, id, metadata, 7) == Some(ParameterValue::Choice(1));
@@ -120,7 +121,7 @@ pub(super) fn render_body(
             parameter: ceiling_parameter,
         })
     {
-        let colors = theme::meter_colors();
+        let colors = theme::meter_colors(active_theme);
         entity.update(cx, |control, cx| {
             control.set_meter_readout(
                 hex_widgets::DeviceMeterReadout {
@@ -132,7 +133,7 @@ pub(super) fn render_body(
             )
         });
     }
-    let colors = theme::meter_colors();
+    let colors = theme::meter_colors(active_theme);
     let mut meters = div().flex().gap(px(2.0)).h_full();
     for lane in 0..2 {
         let amount = reading.map_or(0.0, |r| r.reduction_db[lane]);
@@ -141,7 +142,7 @@ pub(super) fn render_body(
             selector.into(),
             amount / 24.0,
             hex_widgets::LevelMeterStyle {
-                background: theme::color(theme::PaletteRole::Border),
+                background: theme::color_in(active_theme, theme::PaletteRole::Border),
                 fill: colors.near_peak,
                 above: colors.clipping,
             },
@@ -200,6 +201,7 @@ pub(super) fn render_body(
                 .child(link),
         );
     let display = crate::device_composition::plot(
+        active_theme,
         div()
             .flex()
             .h_full()
@@ -208,11 +210,12 @@ pub(super) fn render_body(
             .child(threshold)
             .child(center),
     );
-    crate::device_composition::body()
+    crate::device_composition::body(active_theme)
         .text_size(px(8.0))
         .gap(px(3.0))
         .child(
             crate::device_composition::dense_rail(
+                active_theme,
                 div()
                     .flex()
                     .flex_col()
@@ -243,6 +246,7 @@ pub(super) fn render_body(
         .child(display)
         .child(
             crate::device_composition::dense_rail(
+                active_theme,
                 div()
                     .flex()
                     .flex_col()

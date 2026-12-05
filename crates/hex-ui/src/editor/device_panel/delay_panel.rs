@@ -181,6 +181,7 @@ pub(super) fn render_body(
     canonical: &NativeDeviceState,
     metadata: &NativeDeviceView,
 ) -> Stateful<Div> {
+    let active_theme = theme::ActiveTheme::get(cx);
     let generation = view.project_generation;
     if view
         .device_panel
@@ -198,7 +199,7 @@ pub(super) fn render_body(
                 let mut graph = ResponseGraph::new(
                     cx,
                     format!("delay-filter-{}", device.value()),
-                    theme::device_style(theme::DeviceStyleRole::Display),
+                    theme::device_style(active_theme, theme::DeviceStyleRole::Display),
                 );
                 graph.set_editable(true, cx);
                 graph.set_tab_navigation(true, cx);
@@ -232,6 +233,7 @@ pub(super) fn render_body(
         }
     }
     let accent = automation_tint::graph_accent(
+        active_theme,
         automation_tint::native_device(view, device, NativeDeviceClass::Effect),
         [FREQUENCY, WIDTH],
     );
@@ -271,7 +273,7 @@ pub(super) fn render_body(
         let result = panel.graph.update(cx, |graph, cx| {
             graph.set_model(
                 model,
-                theme::device_style(theme::DeviceStyleRole::Display),
+                theme::device_style(active_theme, theme::DeviceStyleRole::Display),
                 cx,
             )
         });
@@ -398,6 +400,7 @@ pub(super) fn render_body(
         .child(theme::text("width"))
         .child(width);
     let disclosure = segment_button(
+        active_theme,
         format!("delay-lfo-expand-{}", device.value()),
         if expanded { "▾ lfo" } else { "▸ lfo" },
         "show delay modulation controls",
@@ -444,7 +447,7 @@ pub(super) fn render_body(
         .flex()
         .flex_col()
         .gap(px(2.0))
-        .child(plot(graph).min_h(px(60.0)))
+        .child(plot(active_theme, graph).min_h(px(60.0)))
         .child(filter_row)
         .child(modulation);
     if expanded {
@@ -522,7 +525,7 @@ pub(super) fn render_body(
                     .child(loudness),
             );
     }
-    crate::device_composition::body()
+    crate::device_composition::body(active_theme)
         .gap(px(2.0))
         .text_size(px(8.0))
         .line_height(px(10.0))

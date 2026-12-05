@@ -56,7 +56,7 @@ use interaction::{
 };
 #[cfg(all(test, not(feature = "ui-test-support")))]
 use model::spectrum_layers;
-use model::{current, edit, ready_with_excluded_graph, response_model};
+use model::{ResponseModelInput, current, edit, ready_with_excluded_graph, response_model};
 pub(super) use model::{push_live_spectrum, upgrade};
 pub(super) use render_body::render_body;
 use render_body::text_segment_button;

@@ -8,15 +8,16 @@ impl EditorView {
         eligible: bool,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<Div> {
+        let active_theme = theme::ActiveTheme::get(cx);
         let generation = self.project_generation;
         let armed = self.is_track_armed(track);
         let (background, text) = if armed {
             (
-                theme::color(theme::PaletteRole::Recording),
-                theme::color(theme::PaletteRole::Background),
+                theme::color_in(active_theme, theme::PaletteRole::Recording),
+                theme::color_in(active_theme, theme::PaletteRole::Background),
             )
         } else {
-            crate::editor::track_gain::activator_colors(false)
+            crate::editor::track_gain::activator_colors(active_theme, false)
         };
         toggle_button_with_style(
             "○",
@@ -28,14 +29,14 @@ impl EditorView {
                 "arm track for recording · cmd+click to arm multiple"
             },
             ("track-audio-arm", track.value()),
-            theme::action_style().with_state_colors(background, text),
+            theme::action_style(active_theme).with_state_colors(background, text),
         )
         .debug_selector(move || format!("track-audio-arm-{}", track.value()))
         .w(px(16.0))
         .h(px(14.0))
         .text_size(px(10.0))
         .border_1()
-        .border_color(rgb(theme::control_style().border))
+        .border_color(rgb(theme::control_style(active_theme).border))
         .flex_shrink_0()
         .when(!eligible, |button| {
             button.opacity(0.45).cursor(gpui::CursorStyle::Arrow)
@@ -67,11 +68,12 @@ impl EditorView {
         include_meter: bool,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
+        let active_theme = theme::ActiveTheme::get(cx);
         let track_id = track.id();
         let selected = self.selected_track() == Some(track_id);
         let track_selected = self.tracks.selection.contains(track_id);
         let track_name = track.name().to_owned();
-        let name_colors = theme::element_colors(track.color());
+        let name_colors = theme::element_colors(active_theme, track.color());
         let (name_fill, name_text) = if track_selected {
             (name_colors.accent, name_colors.accent_text)
         } else {
@@ -79,7 +81,7 @@ impl EditorView {
         };
         let hierarchy_indent = self.timeline_nav.track_hierarchy_indent.pixels(track_id);
         let is_group = track.is_group();
-        let track_name_view = crate::editor::track_header::name()
+        let track_name_view = crate::editor::track_header::name(active_theme)
             .text_color(rgb(name_text))
             .flex()
             .items_center()
@@ -195,8 +197,10 @@ impl EditorView {
             .unwrap_or((state.revision, (track.muted(), track.soloed())));
         let trace_paint = crate::diagnostics::actions_enabled(cx);
         let generation = self.project_generation;
-        let (active_background, active_text) = crate::editor::track_gain::activator_colors(!muted);
-        let (solo_background, solo_text) = crate::editor::track_gain::activator_colors(soloed);
+        let (active_background, active_text) =
+            crate::editor::track_gain::activator_colors(active_theme, !muted);
+        let (solo_background, solo_text) =
+            crate::editor::track_gain::activator_colors(active_theme, soloed);
         let activator = toggle_button_with_style(
             "",
             if muted {
@@ -205,7 +209,7 @@ impl EditorView {
                 "deactivate track"
             },
             ("track-mute", track_id.value()),
-            theme::action_style().with_state_colors(active_background, active_text),
+            theme::action_style(active_theme).with_state_colors(active_background, active_text),
         )
         .relative()
         .children(trace_paint.then(|| {
@@ -223,7 +227,7 @@ impl EditorView {
         .h(px(14.0))
         .text_size(px(10.0))
         .border_1()
-        .border_color(rgb(theme::control_style().border))
+        .border_color(rgb(theme::control_style(active_theme).border))
         .child(theme::text((track_index + 1).to_string()))
         .on_click(cx.listener(move |view, _, _, cx| {
             cx.stop_propagation();
@@ -234,7 +238,7 @@ impl EditorView {
             "s",
             "solo track · s · cmd+click additive",
             ("track-solo", track_id.value()),
-            theme::action_style().with_state_colors(solo_background, solo_text),
+            theme::action_style(active_theme).with_state_colors(solo_background, solo_text),
         )
         .relative()
         .children(trace_paint.then(|| {
@@ -251,13 +255,14 @@ impl EditorView {
         .h(px(14.0))
         .text_size(px(10.0))
         .border_1()
-        .border_color(rgb(theme::control_style().border))
+        .border_color(rgb(theme::control_style(active_theme).border))
         .on_click(cx.listener(move |view, event: &gpui::ClickEvent, _, cx| {
             cx.stop_propagation();
             view.toggle_solo(track_id, !event.modifiers().platform);
             cx.notify();
         }));
         let gain_lane = button(
+            active_theme,
             "a",
             "show track gain automation",
             ("gain-lane", track_id.value()),
@@ -271,6 +276,7 @@ impl EditorView {
             view.show_gain_lane(track_id, window, cx);
         }));
         let sends = button(
+            active_theme,
             "↗",
             "edit return sends",
             ("track-return-sends", track_id.value()),
@@ -357,7 +363,7 @@ impl EditorView {
             .iter()
             .enumerate()
             .map(|(depth, &(ancestor, color))| {
-                let identity = theme::element_colors(color);
+                let identity = theme::element_colors(active_theme, color);
                 let fill = if self.tracks.selection.contains(ancestor) {
                     identity.accent
                 } else {
@@ -381,6 +387,7 @@ impl EditorView {
             })
             .collect::<Vec<_>>();
         let header = crate::editor::track_header::surface(
+            active_theme,
             ("arrangement-track-header", track_id.value()),
             self.track_header_width(),
             header_height,
@@ -409,20 +416,21 @@ impl EditorView {
                 .items_start()
                 .gap(px(2.0))
                 .children([name_area, header_controls])
-                .children(
-                    self.track_performance_indicator(hex_engine::OutputCaptureId::Track(track_id)),
-                )
-                .children(
-                    self.track_latency_indicator(crate::editor::track_latency::Owner::Track(
-                        track_id,
-                    )),
-                )
+                .children(self.track_performance_indicator(
+                    active_theme,
+                    hex_engine::OutputCaptureId::Track(track_id),
+                ))
+                .children(self.track_latency_indicator(
+                    active_theme,
+                    crate::editor::track_latency::Owner::Track(track_id),
+                ))
                 .children([if include_meter {
                     self.meter_slot_or_inline(
                         crate::editor::playback_subviews::MeterTarget::ArrangementTrack {
                             id: track_id,
                             height: header_height,
                         },
+                        active_theme,
                     )
                 } else {
                     div()
@@ -457,7 +465,7 @@ impl EditorView {
                 .bg(rgb(if is_group {
                     name_fill
                 } else {
-                    theme::element_colors(track.color()).accent
+                    theme::element_colors(active_theme, track.color()).accent
                 })),
         )
         .on_mouse_down(

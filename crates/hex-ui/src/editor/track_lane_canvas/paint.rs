@@ -30,6 +30,7 @@ impl TrackLaneCanvas {
         }
         let scale = window.scale_factor().max(1.0);
         let stroke = 1.0 / scale;
+        let active_theme = theme::ActiveTheme::get(cx);
 
         let view = self.editor.read(cx);
         let snapshot_matches = view
@@ -124,7 +125,8 @@ impl TrackLaneCanvas {
                 let (flavor, active) = rep
                     .map(|c| clip_flavor_active(view, track, *c))
                     .unwrap_or((hex_project::ClipFlavor::Muted, true));
-                let header_fill = theme::clip_activity_fill(track_color, flavor, false, active);
+                let header_fill =
+                    theme::clip_activity_fill(active_theme, track_color, flavor, false, active);
                 let fill_color =
                     theme::arrangement_clip_activity_body_fill(header_fill, false, active);
                 narrow_spans.push((
@@ -181,7 +183,8 @@ impl TrackLaneCanvas {
                         (clip.flavor(), active, true, i, clip.looping())
                     }
                 };
-                let header_fill = theme::clip_activity_fill(track_color, flavor, false, active);
+                let header_fill =
+                    theme::clip_activity_fill(active_theme, track_color, flavor, false, active);
                 let body_fill =
                     theme::arrangement_clip_activity_body_fill(header_fill, selected, active);
                 let narrow = narrow_clips::is_narrow(pixel_width, scale);
@@ -238,6 +241,7 @@ impl TrackLaneCanvas {
                 let border = hex_widgets::rectangle_border_width(resolved_width) > 0.0;
                 let notched = border && vis_end == entry.end;
                 let outline = theme::clip_activity_outline(
+                    active_theme,
                     active,
                     if selected {
                         theme::PaletteRole::Primary
@@ -249,6 +253,7 @@ impl TrackLaneCanvas {
                     outline
                 } else {
                     theme::clip_activity_outline(
+                        active_theme,
                         active,
                         if selected {
                             theme::PaletteRole::Primary
@@ -261,6 +266,7 @@ impl TrackLaneCanvas {
                     0
                 } else {
                     theme::clip_waveform_ink(
+                        active_theme,
                         track_color,
                         theme::ClipWaveformBackground::Arrangement { flavor, selected },
                         active,
@@ -378,11 +384,12 @@ impl TrackLaneCanvas {
                             color: outline_color,
                         },
                         window,
+                        active_theme,
                     );
                     // Header bottom divider line (matches clip_name_surface border_b_1).
                     let text_rgb = theme::readable_text(
                         clip.header_fill,
-                        theme::color(theme::PaletteRole::Text),
+                        theme::color_in(active_theme, theme::PaletteRole::Text),
                     );
                     let header_h =
                         px(super::super::clip_name::CLIP_NAME_HEIGHT).min(clip.bounds.size.height);
@@ -451,8 +458,12 @@ impl TrackLaneCanvas {
         let any_detail_or_loop = wide_clips.iter().any(|c| c.shows_detail || c.looping);
         if any_detail_or_loop {
             with_lane_layer(bounds, window, |window| {
-                let grid_color = Hsla::from(rgb(theme::color(theme::PaletteRole::Grid)));
-                let meter_color = Hsla::from(rgb(theme::color(theme::PaletteRole::Primary)));
+                let grid_color =
+                    Hsla::from(rgb(theme::color_in(active_theme, theme::PaletteRole::Grid)));
+                let meter_color = Hsla::from(rgb(theme::color_in(
+                    active_theme,
+                    theme::PaletteRole::Primary,
+                )));
                 for clip in &wide_clips {
                     let detail_opacity = theme::clip_detail_opacity(clip.active);
                     if clip.shows_detail {
@@ -513,27 +524,28 @@ impl TrackLaneCanvas {
                         }
                     }
                     if clip.looping {
+                        let target = loop_handles::MarkerPaintTarget {
+                            bounds: clip.bounds,
+                            visible: clip.visible_start..clip.visible_end,
+                            detail_opacity,
+                        };
                         if clip.is_midi {
                             if let Some(midi_clip) = track.midi_clips().get(clip.index) {
                                 loop_handles::paint_midi_markers(
-                                    clip.bounds,
+                                    target,
                                     midi_clip,
                                     &self.snapshot.project,
-                                    clip.visible_start,
-                                    clip.visible_end,
-                                    detail_opacity,
                                     window,
+                                    active_theme,
                                 );
                             }
                         } else if let Some(audio_clip) = track.clips().get(clip.index) {
                             loop_handles::paint_audio_markers(
-                                clip.bounds,
+                                target,
                                 audio_clip,
                                 &self.snapshot.project,
-                                clip.visible_start,
-                                clip.visible_end,
-                                detail_opacity,
                                 window,
+                                active_theme,
                             );
                         }
                     }
@@ -598,6 +610,7 @@ impl TrackLaneCanvas {
                                 active: clip.active,
                             },
                             window,
+                            active_theme,
                         );
                     } else {
                         let label = if audio_clip.audio_edit().is_some() {
@@ -701,8 +714,11 @@ impl TrackLaneCanvas {
                     .map(Rc::new),
                 };
                 if let Some(visible_notes) = visible_notes {
-                    let note_color = Hsla::from(rgb(theme::color(theme::PaletteRole::ClipText)))
-                        .opacity(theme::clip_detail_opacity(clip.active));
+                    let note_color = Hsla::from(rgb(theme::color_in(
+                        active_theme,
+                        theme::PaletteRole::ClipText,
+                    )))
+                    .opacity(theme::clip_detail_opacity(clip.active));
                     let fit = visible_notes.fit;
                     let clipped_body = body_bounds.intersect(&window.content_mask().bounds);
                     if !clipped_body.is_empty() {
@@ -870,7 +886,7 @@ impl TrackLaneCanvas {
             with_lane_layer(bounds, window, |window| {
                 let mut title_cache = title_cache_rc.try_borrow_mut().ok();
                 if let Some(cache) = title_cache.as_mut() {
-                    let muted_color = theme::color(theme::PaletteRole::Muted);
+                    let muted_color = theme::color_in(active_theme, theme::PaletteRole::Muted);
                     for (label, body_bounds) in &missing_labels {
                         cache.paint_clipped(
                             label,
@@ -934,7 +950,7 @@ impl TrackLaneCanvas {
                     );
                     let text_color = theme::readable_text(
                         clip.header_fill,
-                        theme::color(theme::PaletteRole::Text),
+                        theme::color_in(active_theme, theme::PaletteRole::Text),
                     );
                     if let Some(cache) = title_cache.as_mut() {
                         cache.paint_clipped(
@@ -1121,6 +1137,7 @@ impl TrackLaneCanvas {
             .live_midi_recording_preview_for_track(self.track_id)
         {
             self.paint_live_midi_recording_preview(
+                active_theme,
                 &live,
                 track,
                 LiveMidiRecordingLayout {
@@ -1138,6 +1155,7 @@ impl TrackLaneCanvas {
 
     fn paint_live_midi_recording_preview(
         &self,
+        active_theme: theme::ActiveTheme,
         live: &super::super::midi_recording::LiveMidiRecordingPreview<'_>,
         track: &Track,
         layout: LiveMidiRecordingLayout,
@@ -1170,7 +1188,10 @@ impl TrackLaneCanvas {
             size(px(clip_width), bounds.size.height),
         );
 
-        let recording_color = Hsla::from(rgb(theme::color(theme::PaletteRole::Recording)));
+        let recording_color = Hsla::from(rgb(theme::color_in(
+            active_theme,
+            theme::PaletteRole::Recording,
+        )));
         let header_height =
             px(super::super::clip_name::CLIP_NAME_HEIGHT).min(clip_bounds.size.height);
         let header_rect = Bounds::new(
@@ -1227,11 +1248,14 @@ impl TrackLaneCanvas {
         let fit = super::super::midi_thumbnail::PitchFit::from_pitches(
             existing_pitches.chain(live.notes().map(|(_, _, pitch, _)| pitch)),
         );
-        let completed_color = Hsla::from(rgb(theme::color(if live.clip.is_some() {
-            theme::PaletteRole::ClipText
-        } else {
-            theme::PaletteRole::Text
-        })));
+        let completed_color = Hsla::from(rgb(theme::color_in(
+            active_theme,
+            if live.clip.is_some() {
+                theme::PaletteRole::ClipText
+            } else {
+                theme::PaletteRole::Text
+            },
+        )));
         let held_color = recording_color;
 
         window.with_content_mask(

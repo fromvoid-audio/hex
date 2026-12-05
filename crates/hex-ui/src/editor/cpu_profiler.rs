@@ -389,14 +389,15 @@ impl EditorView {
         if !self.diagnostics.cpu_profiler.open {
             return None;
         }
+        let active_theme = theme::ActiveTheme::get(cx);
         let now = Instant::now();
-        let bg = theme::color(PaletteRole::Background);
-        let surface = theme::color(PaletteRole::Surface);
-        let border = theme::color(PaletteRole::Border);
-        let text = theme::color(PaletteRole::Text);
-        let muted = theme::color(PaletteRole::Muted);
-        let primary = theme::color(PaletteRole::Primary);
-        let secondary = theme::color(PaletteRole::Secondary);
+        let bg = active_theme.color(PaletteRole::Background);
+        let surface = active_theme.color(PaletteRole::Surface);
+        let border = active_theme.color(PaletteRole::Border);
+        let text = active_theme.color(PaletteRole::Text);
+        let muted = active_theme.color(PaletteRole::Muted);
+        let primary = active_theme.color(PaletteRole::Primary);
+        let secondary = active_theme.color(PaletteRole::Secondary);
 
         let avg_pct = self.diagnostics.cpu_meter.average_percent();
         let peak_pct = self.diagnostics.cpu_meter.peak_percent();
@@ -457,28 +458,34 @@ impl EditorView {
                     .items_center()
                     .gap(px(4.0))
                     .child(
-                        hex_widgets::action(theme::text("reset"), theme::action_style())
-                            .id("cpu-profiler-reset")
-                            .debug_selector(|| "cpu-profiler-reset".into())
-                            .h(px(22.0))
-                            .px(px(7.0))
-                            .border_1()
-                            .border_color(rgb(border))
-                            .text_xs()
-                            .on_click(cx.listener(|view, _, _, cx| view.reset_cpu_profiler(cx))),
+                        hex_widgets::action(
+                            theme::text("reset"),
+                            theme::action_style(active_theme),
+                        )
+                        .id("cpu-profiler-reset")
+                        .debug_selector(|| "cpu-profiler-reset".into())
+                        .h(px(22.0))
+                        .px(px(7.0))
+                        .border_1()
+                        .border_color(rgb(border))
+                        .text_xs()
+                        .on_click(cx.listener(|view, _, _, cx| view.reset_cpu_profiler(cx))),
                     )
                     .child(
-                        hex_widgets::action(theme::text("close"), theme::action_style())
-                            .id("cpu-profiler-close")
-                            .debug_selector(|| "cpu-profiler-close".into())
-                            .h(px(22.0))
-                            .px(px(7.0))
-                            .border_1()
-                            .border_color(rgb(border))
-                            .text_xs()
-                            .on_click(cx.listener(|view, _, window, cx| {
-                                view.close_cpu_profiler(window, cx)
-                            })),
+                        hex_widgets::action(
+                            theme::text("close"),
+                            theme::action_style(active_theme),
+                        )
+                        .id("cpu-profiler-close")
+                        .debug_selector(|| "cpu-profiler-close".into())
+                        .h(px(22.0))
+                        .px(px(7.0))
+                        .border_1()
+                        .border_color(rgb(border))
+                        .text_xs()
+                        .on_click(
+                            cx.listener(|view, _, window, cx| view.close_cpu_profiler(window, cx)),
+                        ),
                     ),
             );
 
@@ -1055,7 +1062,7 @@ impl EditorView {
                 .flex()
                 .items_center()
                 .justify_center()
-                .bg(theme::modal_backdrop())
+                .bg(theme::modal_backdrop(active_theme))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|view, _, window, cx| {

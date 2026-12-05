@@ -94,7 +94,7 @@ fn browser_divider_capture_isolates_input_and_restores_column_cursor(cx: &mut Te
         );
         assert_eq!(
             visual.rendered_background(paint_selector(selector)),
-            Some(palette(crate::theme::PaletteRole::Secondary))
+            Some(palette(&visual, crate::theme::PaletteRole::Secondary))
         );
         visual.simulate_mouse_up(outside, MouseButton::Left, Modifiers::default());
         visual.simulate_mouse_up(outside, MouseButton::Right, Modifiers::default());

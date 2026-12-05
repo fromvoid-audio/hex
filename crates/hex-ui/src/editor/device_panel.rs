@@ -252,16 +252,6 @@ mod chain_layout_unit_tests {
     }
 }
 
-#[cfg(all(test, feature = "ui-test-support"))]
-mod test_support {
-    pub(super) struct RestoreTheme(pub(super) hex_preferences::ThemePreferences);
-    impl Drop for RestoreTheme {
-        fn drop(&mut self) {
-            crate::theme::apply_preferences(self.0);
-        }
-    }
-}
-
 #[cfg(all(test, not(feature = "ui-test-support")))]
 mod header_style_unit_tests {
     use super::*;

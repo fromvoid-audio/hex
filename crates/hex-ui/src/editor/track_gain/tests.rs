@@ -1302,7 +1302,13 @@ fn header_volume_is_one_filled_numeric_field_not_a_separate_rail(cx: &mut TestAp
     let solo_id = Box::leak(format!("track-solo-{}", track.value()).into_boxed_str());
     assert_eq!(
         visual.rendered_background(activator_id),
-        Some(gpui::rgb(crate::theme::color(crate::theme::PaletteRole::Primary)).into())
+        Some(
+            gpui::rgb(crate::theme::color_in(
+                &visual,
+                crate::theme::PaletteRole::Primary
+            ))
+            .into()
+        )
     );
     assert_ne!(
         visual.rendered_background(activator_id),
@@ -1463,7 +1469,11 @@ fn return_header_filled_gain_commits_and_keyboard_invalid_draft_blocks_owner_tra
     let on = visual.rendered_background(mute_id).unwrap();
     assert_eq!(
         on,
-        gpui::rgb(crate::theme::color(crate::theme::PaletteRole::Primary)).into()
+        gpui::rgb(crate::theme::color_in(
+            &visual,
+            crate::theme::PaletteRole::Primary
+        ))
+        .into()
     );
     let hit = visual.debug_bounds(mute_id).unwrap().center();
     visual.simulate_mouse_down(hit, MouseButton::Left, Modifiers::default());
@@ -1716,7 +1726,13 @@ fn unused_lower_header_space_selects_tracks_with_modifiers_in_both_audio_modes(
                 visual.rendered_background(Box::leak(
                     format!("sample-arm-track-{}", first.value()).into_boxed_str()
                 )),
-                Some(gpui::rgb(crate::theme::color(crate::theme::PaletteRole::Recording)).into()),
+                Some(
+                    gpui::rgb(crate::theme::color_in(
+                        &visual,
+                        crate::theme::PaletteRole::Recording,
+                    ))
+                    .into(),
+                ),
                 "armed recording stays red when interaction highlights are blue"
             );
             editor.read_with(&visual, |view, _| {

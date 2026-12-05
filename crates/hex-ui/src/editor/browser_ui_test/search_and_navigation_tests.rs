@@ -1083,13 +1083,13 @@ fn command_f_device_highlight_waits_for_result_focus(cx: &mut TestAppContext) {
     let selector = "browser-device-effect-hex.utility";
     assert_eq!(
         visual.rendered_background(selector),
-        Some(gpui::rgb(theme::color(theme::PaletteRole::Surface)).into())
+        Some(gpui::rgb(theme::color_in(&visual, theme::PaletteRole::Surface)).into())
     );
     visual.simulate_keystrokes("down");
     visual.run_until_parked();
     assert_eq!(
         visual.rendered_background(selector),
-        Some(gpui::rgb(theme::color(theme::PaletteRole::Secondary)).into())
+        Some(gpui::rgb(theme::color_in(&visual, theme::PaletteRole::Secondary)).into())
     );
 }
 

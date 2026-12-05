@@ -54,10 +54,11 @@ impl Sample {
             cx.notify();
             return;
         };
+        let style = theme::control_style(&*cx);
         let can_create = self.response.can_create();
         if let Err(error) = self.graph.update(cx, |g, cx| {
             g.set_creation_enabled(can_create);
-            g.set_model(self.response.model.clone(), theme::control_style(), cx)
+            g.set_model(self.response.model.clone(), style, cx)
         }) {
             self.status = error.into();
             return;
@@ -94,9 +95,10 @@ impl Sample {
         self.bars.update(cx, |b, cx| b.cancel(cx));
         // Restore synchronously before replacing entities/subscriptions on theme
         // changes. Cancel notifications may arrive after that replacement.
+        let style = theme::control_style(&*cx);
         if self.response.cancel()
             && let Err(e) = self.graph.update(cx, |g, cx| {
-                g.set_model(self.response.model.clone(), theme::control_style(), cx)
+                g.set_model(self.response.model.clone(), style, cx)
             })
         {
             self.status = e.into();
@@ -140,7 +142,7 @@ impl Sample {
 
     pub fn restyle(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
         self.cancel(cx);
-        let style = theme::control_style();
+        let style = theme::control_style(&*cx);
         if let Some(w) = &self.workspace {
             w.update(cx, |w, cx| w.restyle(cx))?;
         }

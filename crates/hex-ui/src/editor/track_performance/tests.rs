@@ -116,11 +116,16 @@ mod rendered {
         now: Instant,
     }
     impl Render for Fixture {
-        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
             div()
                 .size_full()
                 .font_family(theme::FONT_FAMILY)
-                .child(super::super::render(&self.state, self.owner, self.now))
+                .child(super::super::render(
+                    &*cx,
+                    &self.state,
+                    self.owner,
+                    self.now,
+                ))
         }
     }
     #[gpui::test]
@@ -153,11 +158,14 @@ mod rendered {
             assert_eq!(
                 visual.rendered_background(selector),
                 Some(
-                    rgb(theme::color(if index < 4 {
-                        theme::PaletteRole::Secondary
-                    } else {
-                        theme::PaletteRole::Background
-                    }))
+                    rgb(theme::color_in(
+                        &visual,
+                        if index < 4 {
+                            theme::PaletteRole::Secondary
+                        } else {
+                            theme::PaletteRole::Background
+                        },
+                    ))
                     .into()
                 )
             );

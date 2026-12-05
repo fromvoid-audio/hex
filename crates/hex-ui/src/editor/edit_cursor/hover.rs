@@ -218,10 +218,11 @@ impl EditorView {
         &self,
         surface: TimelineHoverSurface,
         viewport: Viewport,
+        theme: impl theme::ThemeSource,
     ) -> Option<Div> {
         let frame = self.displayed_timeline_cursor_hover(surface, viewport)?;
         let position = viewport.fraction(frame)?;
-        let color = theme::time_position_marker_color();
+        let color = theme::time_position_marker_color(theme);
         let (line_selector, marker_selector, bottom_aligned) = match surface {
             TimelineHoverSurface::Ruler => {
                 ("ruler-hover-cursor-line", "ruler-hover-cursor-marker", true)

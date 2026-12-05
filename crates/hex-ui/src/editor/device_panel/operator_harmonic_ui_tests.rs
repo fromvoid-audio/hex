@@ -106,12 +106,12 @@ fn rendered_harmonic_stroke_is_atomic_and_shift_preserves_other_columns(cx: &mut
             format!("device-{}-parameter-{parameter}-value", device.value()).into_boxed_str(),
         );
         let cell = visual.debug_bounds(value_id).unwrap();
-        let width = visual.update(|window, _| {
+        let width = visual.update(|window, cx| {
             window
                 .text_system()
                 .shape_line(
                     text.clone().into(),
-                    px(control_style().font_size),
+                    px(control_style(cx).font_size),
                     &[gpui::TextRun {
                         len: text.len(),
                         font: gpui::font(theme::FONT_FAMILY),

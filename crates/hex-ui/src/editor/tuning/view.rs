@@ -28,6 +28,7 @@ impl EditorView {
         if !self.settings.tuning.open {
             return None;
         }
+        let active_theme = theme::ActiveTheme::get(cx);
         let s = self.settings.tuning.value.scale();
         let selected = self.settings.tuning.selected;
         let mut tuning_nodes = div()
@@ -46,7 +47,7 @@ impl EditorView {
                 .gap_1()
                 .px_1()
                 .py_1()
-                .bg(rgb(theme::color(if i == selected {
+                .bg(rgb(active_theme.color(if i == selected {
                     theme::PaletteRole::Raised
                 } else {
                     theme::PaletteRole::Background
@@ -60,13 +61,13 @@ impl EditorView {
                     }),
                 )
                 .child(
-                    button(format!("{:02}", i + 1), i == selected).on_click(cx.listener(
-                        move |view, _, _, cx| {
+                    button(active_theme, format!("{:02}", i + 1), i == selected).on_click(
+                        cx.listener(move |view, _, _, cx| {
                             view.settings.tuning.pair = view.settings.tuning.selected;
                             view.settings.tuning.selected = i;
                             cx.notify();
-                        },
-                    )),
+                        }),
+                    ),
                 );
             for field in [Field::Hz(i), Field::Cents(i)] {
                 if let Some(control) = self.settings.tuning.controls.get(&field) {
@@ -75,7 +76,7 @@ impl EditorView {
             }
             tuning_nodes = tuning_nodes.child(row);
         }
-        let mut tuning_reference = tuning_section("reference");
+        let mut tuning_reference = tuning_section(active_theme, "reference");
         for field in [
             Field::RootDegree,
             Field::RootHz,
@@ -84,14 +85,15 @@ impl EditorView {
         ] {
             tuning_reference = tuning_reference.child(self.tuning_control(field));
         }
-        tuning_reference =
-            tuning_reference.child(button("snap ratios", self.settings.tuning.snap).on_click(
-                cx.listener(|view, _, _, cx| {
+        tuning_reference = tuning_reference.child(
+            button(active_theme, "snap ratios", self.settings.tuning.snap).on_click(cx.listener(
+                |view, _, _, cx| {
                     view.settings.tuning.snap = !view.settings.tuning.snap;
                     cx.notify();
-                }),
-            ));
-        let mut audition = tuning_section("audition");
+                },
+            )),
+        );
+        let mut audition = tuning_section(active_theme, "audition");
         for (label, wave) in [
             ("triangle", Waveform::Triangle),
             ("square", Waveform::Square),
@@ -99,6 +101,7 @@ impl EditorView {
         ] {
             audition = audition.child(
                 button(
+                    active_theme,
                     label,
                     self.settings.tuning.value.audition().waveform() == wave,
                 )
@@ -175,20 +178,20 @@ impl EditorView {
             .gap_2()
             .flex_1()
             .min_w_0()
-            .child(tuning_section("pitch line").child(pitch))
+            .child(tuning_section(active_theme, "pitch line").child(pitch))
             .child(
-                tuning_section("pitch space")
+                tuning_section(active_theme, "pitch space")
                     .child(palette)
                     .child(self.tuning_control(Field::Reach))
-                    .child(
-                        button("dice", false).on_click(cx.listener(|view, _, _, cx| {
+                    .child(button(active_theme, "dice", false).on_click(cx.listener(
+                        |view, _, _, cx| {
                             view.regenerate_tuning_variations(cx);
                             cx.notify();
-                        })),
-                    ),
+                        },
+                    ))),
             )
             .child(
-                tuning_section("relationships")
+                tuning_section(active_theme, "relationships")
                     .child(plots::lattice(self, cx))
                     .child(theme::text(if self.settings.tuning.analysis_pending {
                         "updating relationships…".to_owned()
@@ -207,22 +210,22 @@ impl EditorView {
             ("snap selected", 2),
         ] {
             settings =
-                settings.child(button(label, false).on_click(
+                settings.child(button(active_theme, label, false).on_click(
                     cx.listener(move |view, _, _, cx| view.tuning_scale_action(action, cx)),
                 ));
         }
-        let mut left = tuning_section("nodes · hz / cents")
+        let mut left = tuning_section(active_theme, "nodes · hz / cents")
             .w(px(230.0))
             .h_full()
             .child(tuning_nodes);
         if self.settings.tuning.context.is_some() {
             left = left
                 .child(
-                    button("add node after", false)
+                    button(active_theme, "add node after", false)
                         .on_click(cx.listener(|view, _, _, cx| view.tuning_scale_action(3, cx))),
                 )
                 .child(
-                    button("remove node", false)
+                    button(active_theme, "remove node", false)
                         .on_click(cx.listener(|view, _, _, cx| view.tuning_scale_action(4, cx))),
                 );
         }
@@ -237,7 +240,7 @@ impl EditorView {
             .child(self.tuning_mts_controls(cx))
             .child(tuning_reference)
             .child(
-                tuning_section("slots & structure")
+                tuning_section(active_theme, "slots & structure")
                     .child(self.tuning_control(Field::Count))
                     .child(settings),
             )
@@ -252,8 +255,8 @@ impl EditorView {
             .flex_col()
             .gap_2()
             .p_3()
-            .bg(rgb(theme::color(theme::PaletteRole::Background)))
-            .text_color(rgb(theme::color(theme::PaletteRole::Text)))
+            .bg(rgb(active_theme.color(theme::PaletteRole::Background)))
+            .text_color(rgb(active_theme.color(theme::PaletteRole::Text)))
             .text_size(px(11.0))
             .font_family(theme::FONT_FAMILY)
             .track_focus(&self.settings.tuning.focus)
@@ -265,6 +268,7 @@ impl EditorView {
                     .child(theme::text("project tuning · freqs"))
                     .child(
                         button(
+                            active_theme,
                             if self.settings.tuning.value.enabled() {
                                 "enabled"
                             } else {
@@ -284,20 +288,20 @@ impl EditorView {
                             cx.notify();
                         })),
                     )
-                    .child(
-                        button("undo", false).on_click(cx.listener(|view, _, _, cx| {
+                    .child(button(active_theme, "undo", false).on_click(cx.listener(
+                        |view, _, _, cx| {
                             view.enqueue(Request::Undo);
                             cx.notify();
-                        })),
-                    )
-                    .child(
-                        button("redo", false).on_click(cx.listener(|view, _, _, cx| {
+                        },
+                    )))
+                    .child(button(active_theme, "redo", false).on_click(cx.listener(
+                        |view, _, _, cx| {
                             view.enqueue(Request::Redo);
                             cx.notify();
-                        })),
-                    )
+                        },
+                    )))
                     .child(div().flex_1())
-                    .child(button("close", false).on_click(
+                    .child(button(active_theme, "close", false).on_click(
                         cx.listener(|view, _, window, cx| view.close_tuning(window, cx)),
                     )),
             )
@@ -321,29 +325,35 @@ impl EditorView {
                 .absolute()
                 .inset_0()
                 .pt(px(crate::editor::header::WINDOW_CONTROL_HEIGHT))
-                .bg(rgb(theme::color(theme::PaletteRole::Background)))
+                .bg(rgb(active_theme.color(theme::PaletteRole::Background)))
                 .child(content),
         )
     }
 }
 
-pub(super) fn tuning_section(label: &str) -> Div {
+pub(super) fn tuning_section(theme: impl theme::ThemeSource, label: &str) -> Div {
+    let active_theme = theme.active_theme();
     div()
         .flex()
         .flex_col()
         .gap_1()
         .p_2()
         .border_1()
-        .border_color(rgb(theme::color(theme::PaletteRole::Border)))
+        .border_color(rgb(active_theme.color(theme::PaletteRole::Border)))
         .rounded(px(3.0))
         .child(
             div()
-                .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                .text_color(rgb(active_theme.color(theme::PaletteRole::Muted)))
                 .child(theme::text(label)),
         )
 }
 
-pub(super) fn button(label: impl Into<String>, active: bool) -> Stateful<Div> {
+pub(super) fn button(
+    theme: impl theme::ThemeSource,
+    label: impl Into<String>,
+    active: bool,
+) -> Stateful<Div> {
+    let active_theme = theme.active_theme();
     let label = label.into();
     div()
         .id(gpui::ElementId::Name(label.clone().into()))
@@ -352,8 +362,8 @@ pub(super) fn button(label: impl Into<String>, active: bool) -> Stateful<Div> {
         .cursor_pointer()
         .rounded(px(3.0))
         .border_1()
-        .border_color(rgb(theme::color(theme::PaletteRole::Border)))
-        .bg(rgb(theme::color(if active {
+        .border_color(rgb(active_theme.color(theme::PaletteRole::Border)))
+        .bg(rgb(active_theme.color(if active {
             theme::PaletteRole::Primary
         } else {
             theme::PaletteRole::Raised

@@ -9,11 +9,14 @@ fn waveform_fixture_edits_amplitude_reuses_range_geometry_and_obeys_disabled_sta
 ) {
     cx.update(bind_numeric_control_keys);
     for stereo in [false, true] {
-        let prepared = Sample::prepare(Item {
-            name: "waveform",
-            category: "graphics",
-            demo: Demo::Waveform(stereo),
-        })
+        let prepared = Sample::prepare(
+            Item {
+                name: "waveform",
+                category: "graphics",
+                demo: Demo::Waveform(stereo),
+            },
+            &*cx,
+        )
         .unwrap();
         let handle = cx.add_window(|_, cx| Sample::new(prepared, cx));
         let view = handle.root(cx).unwrap();
@@ -78,7 +81,7 @@ fn sandbox_right_drag_clears_skipped_bars_and_disable_survives_restyle(cx: &mut 
         category: "graphics",
         demo: Demo::Bars,
     };
-    let handle = cx.add_window(|_, cx| Sample::new(Sample::prepare(item).unwrap(), cx));
+    let handle = cx.add_window(|_, cx| Sample::new(Sample::prepare(item, &*cx).unwrap(), cx));
     let view = handle.root(cx).unwrap();
     view.update(cx, |sample, cx| {
         sample.values = [0.8; 64];
@@ -125,7 +128,7 @@ fn inline_value_catalog_entry_has_no_dial(cx: &mut TestAppContext) {
         .into_iter()
         .find(|i| i.name == "inline value")
         .unwrap();
-    let prepared = Sample::prepare(item).unwrap();
+    let prepared = Sample::prepare(item, &*cx).unwrap();
     let handle = cx.add_window(|_, cx| Sample::new(prepared, cx));
     let mut visual = VisualTestContext::from_window(*handle, cx);
     visual.run_until_parked();
@@ -144,7 +147,7 @@ fn graph_fixture_marquee_replaces_toggles_and_cancels_selection(cx: &mut TestApp
         category: "graphics",
         demo: Demo::Graph,
     };
-    let prepared = Sample::prepare(item).unwrap();
+    let prepared = Sample::prepare(item, &*cx).unwrap();
     let handle = cx.add_window(|_, cx| Sample::new(prepared, cx));
     handle
         .update(cx, |_, window, _| window.activate_window())
@@ -224,7 +227,7 @@ fn graph_fixture_line_follows_pointer_edits_and_cancel(cx: &mut TestAppContext) 
         category: "graphics",
         demo: Demo::Graph,
     };
-    let prepared = Sample::prepare(item).expect("valid fixture");
+    let prepared = Sample::prepare(item, &*cx).expect("valid fixture");
     let handle = cx.add_window(|_, cx| Sample::new(prepared, cx));
     handle
         .update(cx, |_, window, _| window.activate_window())
@@ -282,11 +285,14 @@ fn graph_fixture_line_follows_pointer_edits_and_cancel(cx: &mut TestAppContext) 
 #[gpui::test]
 fn graph_creation_drags_immediately_and_escape_removes_uncommitted_point(cx: &mut TestAppContext) {
     cx.update(hex_widgets::bind_response_graph_keys);
-    let prepared = Sample::prepare(Item {
-        name: "response graph",
-        category: "graphics",
-        demo: Demo::Graph,
-    })
+    let prepared = Sample::prepare(
+        Item {
+            name: "response graph",
+            category: "graphics",
+            demo: Demo::Graph,
+        },
+        &*cx,
+    )
     .unwrap();
     let handle = cx.add_window(|_, cx| Sample::new(prepared, cx));
     handle
@@ -344,13 +350,13 @@ fn graph_creation_drags_immediately_and_escape_removes_uncommitted_point(cx: &mu
 
 #[gpui::test]
 fn theme_rebuild_cancels_live_bar_stroke_and_preserves_committed_color(cx: &mut TestAppContext) {
-    let original = theme::preferences();
+    let original = theme::preferences_in(&*cx);
     let item = Item {
         name: "bar editor",
         category: "graphics",
         demo: Demo::Bars,
     };
-    let prepared = Sample::prepare(item).expect("valid fixture");
+    let prepared = Sample::prepare(item, &*cx).expect("valid fixture");
     let handle = cx.add_window(|_, cx| Sample::new(prepared, cx));
     let view = handle.root(cx).expect("sample");
     let mut visual = VisualTestContext::from_window(*handle, cx);
@@ -366,11 +372,16 @@ fn theme_rebuild_cancels_live_bar_stroke_and_preserves_committed_color(cx: &mut 
     );
     visual.run_until_parked();
     view.read_with(cx, |s, _| assert_ne!(s.values, before.0));
-    theme::apply_preferences(hex_preferences::ThemePreferences {
-        background: hex_preferences::RgbColor::new(225, 229, 238),
-        text: hex_preferences::RgbColor::new(24, 27, 34),
-        primary: hex_preferences::RgbColor::new(145, 25, 45),
-        secondary: hex_preferences::RgbColor::new(16, 70, 145),
+    cx.update(|cx| {
+        theme::apply_preferences_in(
+            cx,
+            hex_preferences::ThemePreferences {
+                background: hex_preferences::RgbColor::new(225, 229, 238),
+                text: hex_preferences::RgbColor::new(24, 27, 34),
+                primary: hex_preferences::RgbColor::new(145, 25, 45),
+                secondary: hex_preferences::RgbColor::new(16, 70, 145),
+            },
+        );
     });
     view.update(cx, |s, cx| s.restyle(cx).expect("restyle"));
     visual.run_until_parked();
@@ -381,5 +392,5 @@ fn theme_rebuild_cancels_live_bar_stroke_and_preserves_committed_color(cx: &mut 
     visual.simulate_mouse_up(start, MouseButton::Left, Modifiers::default());
     visual.run_until_parked();
     view.read_with(cx, |s, _| assert_eq!(s.values, before.0));
-    theme::apply_preferences(original);
+    cx.update(|cx| theme::apply_preferences_in(cx, original));
 }

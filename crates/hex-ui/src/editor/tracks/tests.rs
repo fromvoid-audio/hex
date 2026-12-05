@@ -853,9 +853,10 @@ fn track_row_focus_gap_cues_stay_in_lane_and_ignore_fold_tag_gaps(cx: &mut gpui:
     let sel = |prefix: &str, id: u64| -> &'static str {
         Box::leak(format!("{prefix}-{id}").into_boxed_str())
     };
-    let secondary: gpui::Background = rgb(theme::color(theme::PaletteRole::Secondary)).into();
+    let secondary: gpui::Background =
+        rgb(theme::color_in(&visual, theme::PaletteRole::Secondary)).into();
     let expected_color: gpui::Background =
-        super::super::arrangement_focus::hidden_tracks::line_color().into();
+        super::super::arrangement_focus::hidden_tracks::line_color(&visual).into();
 
     // 1. Resting borders with section focus OFF: zero section-hidden cues and no Secondary borders.
     for &id in &[tracks[0], group, tracks[1], tracks[2], tracks[3]] {

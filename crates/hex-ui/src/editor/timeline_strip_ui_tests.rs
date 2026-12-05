@@ -14,7 +14,7 @@ fn surface(visual: &mut VisualTestContext, selector: &'static str, height: f32) 
     );
     assert_eq!(
         visual.rendered_background(selector),
-        Some(gpui::rgb(theme::color(theme::PaletteRole::Surface)).into()),
+        Some(gpui::rgb(theme::color_in(&*visual, theme::PaletteRole::Surface)).into()),
         "shared surface: {selector}",
     );
     let (_, widths, _) = visual.rendered_border(selector).unwrap();

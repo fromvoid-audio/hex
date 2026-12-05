@@ -1,13 +1,6 @@
 use super::*;
 use gpui::Focusable;
 
-struct RestoreTheme(hex_preferences::ThemePreferences);
-impl Drop for RestoreTheme {
-    fn drop(&mut self) {
-        theme::apply_preferences(self.0);
-    }
-}
-
 fn selector(value: String) -> &'static str {
     Box::leak(value.into_boxed_str())
 }
@@ -23,10 +16,11 @@ fn light_palette() -> hex_preferences::ThemePreferences {
 
 #[gpui::test]
 fn device_theme_refresh_preserves_canonical_numeric_drafts(cx: &mut TestAppContext) {
-    let _restore = RestoreTheme(theme::preferences());
-    theme::apply_preferences(hex_preferences::ThemePreferences::default());
-    cx.update(hex_widgets::bind_numeric_control_keys);
-    cx.update(crate::editor::bind_editor_keys);
+    cx.update(|app| {
+        theme::apply_preferences_in(app, hex_preferences::ThemePreferences::default());
+        hex_widgets::bind_numeric_control_keys(app);
+        crate::editor::bind_editor_keys(app);
+    });
     let (service, state, track, device) = operator_navigation_tests::operator_fixture();
     let revision = state.revision;
     let project = state.project.clone();
@@ -45,7 +39,7 @@ fn device_theme_refresh_preserves_canonical_numeric_drafts(cx: &mut TestAppConte
     // Inline readouts use the same semantic style regardless of device identity.
     enter_typed_value(&mut visual, device, parameter, "invalid");
     let canonical_focus = cx.update(|app| canonical.focus_handle(app));
-    theme::apply_preferences(light_palette());
+    cx.update(|app| theme::apply_preferences_in(app, light_palette()));
     editor.update(cx, |_, cx| cx.notify());
     visual.run_until_parked();
     editor.read_with(cx, |view, app| {
@@ -65,17 +59,17 @@ fn device_theme_refresh_preserves_canonical_numeric_drafts(cx: &mut TestAppConte
             device.value()
         ))),
         Some(gpui::Background::from(gpui::rgb(
-            theme::device_style(theme::DeviceStyleRole::Readout).background
+            theme::device_style(&*cx, theme::DeviceStyleRole::Readout).background
         )))
     );
     assert_eq!(
         visual.rendered_background(selector(format!("operator-detail-{}", device.value()))),
         Some(gpui::Background::from(gpui::rgb(
-            device_layout_style().background
+            device_layout_style(&*cx).background
         )))
     );
     visual.simulate_keystrokes("escape");
-    theme::apply_preferences(hex_preferences::ThemePreferences::default());
+    cx.update(|app| theme::apply_preferences_in(app, hex_preferences::ThemePreferences::default()));
     editor.update(cx, |_, cx| cx.notify());
     visual.run_until_parked();
     assert!(
@@ -90,10 +84,11 @@ fn device_theme_refresh_preserves_canonical_numeric_drafts(cx: &mut TestAppConte
 
 #[gpui::test]
 fn device_theme_refresh_keeps_open_selector_and_navigation_state(cx: &mut TestAppContext) {
-    let _restore = RestoreTheme(theme::preferences());
-    theme::apply_preferences(hex_preferences::ThemePreferences::default());
-    cx.update(hex_widgets::bind_numeric_control_keys);
-    cx.update(crate::editor::bind_editor_keys);
+    cx.update(|app| {
+        theme::apply_preferences_in(app, hex_preferences::ThemePreferences::default());
+        hex_widgets::bind_numeric_control_keys(app);
+        crate::editor::bind_editor_keys(app);
+    });
     let (service, state, track, device) = operator_navigation_tests::operator_fixture();
     let original = state.project.clone();
     let (handle, editor) = actor_editor_window(cx, service, state, track);
@@ -124,7 +119,7 @@ fn device_theme_refresh_keeps_open_selector_and_navigation_state(cx: &mut TestAp
     visual.run_until_parked();
     let popup = selector(format!("device-{}-parameter-601-popup", device.value()));
     assert!(visual.debug_bounds(popup).is_some());
-    theme::apply_preferences(light_palette());
+    cx.update(|app| theme::apply_preferences_in(app, light_palette()));
     editor.update(cx, |_, cx| cx.notify());
     visual.run_until_parked();
     editor.read_with(cx, |view, _| {
@@ -153,7 +148,9 @@ fn device_theme_refresh_keeps_open_selector_and_navigation_state(cx: &mut TestAp
     );
     assert_eq!(
         visual.rendered_background(popup),
-        Some(gpui::Background::from(gpui::rgb(control_style().surface)))
+        Some(gpui::Background::from(gpui::rgb(
+            control_style(&*cx).surface
+        )))
     );
     assert!(visual.update(|window, app| choice.focus_handle(app).is_focused(window)));
     visual.simulate_keystrokes("escape");

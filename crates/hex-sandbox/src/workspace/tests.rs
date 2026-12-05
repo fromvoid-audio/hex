@@ -24,7 +24,7 @@ impl Render for OffsetRoot {
 fn fixture(cx: &mut TestAppContext, kind: Kind) -> (VisualTestContext, Entity<Workspace>) {
     cx.update(bind_numeric_control_keys);
     cx.update(bind_text_input_keys);
-    let prepared = Workspace::prepare(kind).unwrap();
+    let prepared = Workspace::prepare(kind, &*cx).unwrap();
     let handle = cx.add_window(|window, cx| {
         window.activate_window();
         let entity = cx.new(|cx| Workspace::new(prepared, cx));
@@ -69,13 +69,6 @@ fn shared_time_marker_fixture_uses_full_normalized_extent(cx: &mut TestAppContex
 }
 #[gpui::test]
 fn glyph_toggles_keep_small_corners_and_show_hover_feedback(cx: &mut TestAppContext) {
-    struct Restore(hex_preferences::ThemePreferences);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            theme::apply_preferences(self.0);
-        }
-    }
-    let _restore = Restore(theme::preferences());
     for palette in [
         hex_preferences::ThemePreferences::default(),
         hex_preferences::ThemePreferences {
@@ -85,7 +78,7 @@ fn glyph_toggles_keep_small_corners_and_show_hover_feedback(cx: &mut TestAppCont
             secondary: hex_preferences::RgbColor::new(16, 70, 145),
         },
     ] {
-        theme::apply_preferences(palette);
+        cx.update(|cx| theme::apply_preferences_in(cx, palette));
         for name in [
             "play", "stop", "record", "arm", "mute", "solo", "track", "fold",
         ] {
@@ -105,7 +98,10 @@ fn glyph_toggles_keep_small_corners_and_show_hover_feedback(cx: &mut TestAppCont
             visual.simulate_mouse_move(point(px(10.0), px(10.0)), None, Modifiers::default());
             visual.run_until_parked();
             let active = visual.rendered_background("workspace-button");
-            assert_eq!(active, Some(rgb(theme::control_style().accent).into()));
+            assert_eq!(
+                active,
+                Some(rgb(theme::control_style(&visual).accent).into())
+            );
             visual.simulate_mouse_move(bounds.center(), None, Modifiers::default());
             visual.run_until_parked();
             assert_ne!(
@@ -268,13 +264,13 @@ fn meter_fixtures_use_one_signal_warning_and_overload_palette(cx: &mut TestAppCo
                 0.1,
                 -30.0,
                 false,
-                theme::color(theme::PaletteRole::Secondary),
+                theme::color_in(&visual, theme::PaletteRole::Secondary),
             ),
             (
                 0.95,
                 -0.44,
                 false,
-                theme::color(theme::PaletteRole::Primary),
+                theme::color_in(&visual, theme::PaletteRole::Primary),
             ),
             (1.1, 1.0, true, 0xe34b4b),
         ] {
@@ -424,13 +420,6 @@ fn round_actions_are_one_shot_for_pointer_keyboard_and_accessibility(cx: &mut Te
 fn shared_splitter_sandbox_axes_keep_release_cancel_focus_theme_and_disabled_policy(
     cx: &mut TestAppContext,
 ) {
-    struct Restore(hex_preferences::ThemePreferences);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            theme::apply_preferences(self.0);
-        }
-    }
-    let _restore = Restore(theme::preferences());
     for palette in [
         hex_preferences::ThemePreferences::default(),
         hex_preferences::ThemePreferences {
@@ -440,7 +429,7 @@ fn shared_splitter_sandbox_axes_keep_release_cancel_focus_theme_and_disabled_pol
             secondary: hex_preferences::RgbColor::new(16, 70, 145),
         },
     ] {
-        theme::apply_preferences(palette);
+        cx.update(|cx| theme::apply_preferences_in(cx, palette));
         for axis in [SplitterAxis::Horizontal, SplitterAxis::Vertical] {
             let (mut visual, view) = fixture(cx, Kind::Splitter(axis));
             visual.simulate_resize(gpui::size(px(420.0), px(420.0)));
@@ -459,7 +448,7 @@ fn shared_splitter_sandbox_axes_keep_release_cancel_focus_theme_and_disabled_pol
             assert_eq!(extent(&mut visual), px(80.0));
             assert_eq!(
                 visual.rendered_background("workspace-splitter"),
-                Some(rgb(theme::control_style().border).into())
+                Some(rgb(theme::control_style(&visual).border).into())
             );
             let start = visual.debug_bounds("workspace-splitter").unwrap().center();
             visual.simulate_mouse_down(start, gpui::MouseButton::Left, Modifiers::default());

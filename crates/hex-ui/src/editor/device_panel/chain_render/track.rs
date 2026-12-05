@@ -9,8 +9,9 @@ pub(in crate::editor) fn render_track(
     state: &ViewState,
     track_id: TrackId,
 ) -> Stateful<Div> {
+    let active_theme = theme::ActiveTheme::get(cx);
     let Some(track) = state.project.track(track_id) else {
-        return empty_panel("selected track is no longer available");
+        return empty_panel(active_theme, "selected track is no longer available");
     };
     let source_effects = track
         .source_id()
@@ -307,9 +308,15 @@ pub(in crate::editor) fn render_track(
             Some(track_id),
             hex_project::InstrumentLoadPlacement::Append,
         ))
-        .bg(rgb(theme::color(theme::PaletteRole::Surface)))
+        .bg(rgb(theme::color_in(
+            active_theme,
+            theme::PaletteRole::Surface,
+        )))
         .border_t_1()
-        .border_color(rgb(theme::color(theme::PaletteRole::Border)));
+        .border_color(rgb(theme::color_in(
+            active_theme,
+            theme::PaletteRole::Border,
+        )));
 
     let mut chain = chain_window::rail(view, cx)
         .id("device-chain-scroll")
@@ -326,9 +333,10 @@ pub(in crate::editor) fn render_track(
         .overflow_y_hidden();
     chain = navigation::rail(view, chain);
     if retained_source_path_label(track).is_some() {
-        chain = chain
-            .border_t_1()
-            .border_color(rgb(theme::color(theme::PaletteRole::Border)));
+        chain = chain.border_t_1().border_color(rgb(theme::color_in(
+            active_theme,
+            theme::PaletteRole::Border,
+        )));
     }
     let chain_entity = cx.entity();
     let visible_chain_bounds = std::rc::Rc::new(std::cell::RefCell::new(None));
@@ -434,7 +442,7 @@ pub(in crate::editor) fn render_track(
     for (physical_index, node) in nodes.into_iter().enumerate() {
         if proposed == Some(physical_index) {
             if let Some(group) = source_housing.take() {
-                chain = chain.children([finish_source_housing(group)]);
+                chain = chain.children([finish_source_housing(active_theme, group)]);
             }
             chain = chain.children([view.proposed_plugin_slot_card(cx)]);
         }
@@ -530,7 +538,7 @@ pub(in crate::editor) fn render_track(
         if class != NativeDeviceClass::Instrument
             && let Some(group) = source_housing.take()
         {
-            let group = finish_source_housing(group);
+            let group = finish_source_housing(active_theme, group);
             chain = chain.child(group);
         }
         let index = local_index;
@@ -588,7 +596,7 @@ pub(in crate::editor) fn render_track(
         let mut card =
             crate::editor::device_preset::card(view, cx, device.id(), class, focus, card);
         if sample_drop && class == NativeDeviceClass::Instrument {
-            let line = sample_insertion_marker();
+            let line = sample_insertion_marker(active_theme);
             card = card.child(line);
         }
         if class == NativeDeviceClass::Instrument && track.source_id().is_some() {
@@ -598,7 +606,7 @@ pub(in crate::editor) fn render_track(
         }
     }
     if let Some(group) = source_housing {
-        let group = finish_source_housing(group);
+        let group = finish_source_housing(active_theme, group);
         chain = chain.child(group);
     }
     if proposed == Some(geometry.len()) {
@@ -616,7 +624,7 @@ pub(in crate::editor) fn render_track(
         visible_chain_bounds,
     );
     if sample_drop && track.instrument().is_none() {
-        let line = sample_insertion_marker();
+        let line = sample_insertion_marker(active_theme);
         panel = panel.child(line);
     }
     chain = chain.child(panel);
@@ -629,8 +637,16 @@ pub(in crate::editor) fn render_track(
         .flex()
         .items_center()
         .justify_center()
-        .text_color(rgb(theme::color(theme::PaletteRole::SecondaryText)))
-        .hover(|style| style.bg(rgb(theme::color(theme::PaletteRole::Raised))))
+        .text_color(rgb(theme::color_in(
+            active_theme,
+            theme::PaletteRole::SecondaryText,
+        )))
+        .hover(move |style| {
+            style.bg(rgb(theme::color_in(
+                active_theme,
+                theme::PaletteRole::Raised,
+            )))
+        })
         .tooltip(|_, cx| {
             cx.new(|_| crate::editor::transport::MiniTooltip {
                 kind: crate::tooltips::Kind::Identification,
@@ -654,7 +670,7 @@ pub(in crate::editor) fn render_track(
         .message
         .clone()
         .unwrap_or_else(|| format!("{} · devices", track.name()));
-    let track_name_view = title_label(title, view.device_panel.message.is_some());
+    let track_name_view = title_label(active_theme, title, view.device_panel.message.is_some());
     let mut header = div()
         .id("device-panel-header")
         .debug_selector(|| "device-panel-header".into())
@@ -665,13 +681,16 @@ pub(in crate::editor) fn render_track(
         .gap(px(5.0))
         .px(px(5.0))
         .text_xs()
-        .bg(rgb(theme::color(theme::PaletteRole::Surface)));
+        .bg(rgb(theme::color_in(
+            active_theme,
+            theme::PaletteRole::Surface,
+        )));
     if let Some(summary) = view
         .device_panel
         .source_summary
         .get(&state.project, track_id)
     {
-        let summary = source_summary_card(summary);
+        let summary = source_summary_card(active_theme, summary);
         let card = source_picker::button(view, window, cx, track_id, Some(summary));
         header = header.child(card);
     } else if !track.is_group() && track.source_id().is_none() {
@@ -683,12 +702,12 @@ pub(in crate::editor) fn render_track(
     }
     header = header.child(track_name_view);
     if let Some(label) = retained_source_path_label(track) {
-        let element = retained_source_path_badge(label);
+        let element = retained_source_path_badge(active_theme, label);
         header = header.child(element);
     }
     header = header.child(add_button);
     if catalog_unavailable {
-        header = header.child(menu_message("device catalog unavailable"));
+        header = header.child(menu_message(active_theme, "device catalog unavailable"));
     }
     root = root.child(header).child(chain);
     root

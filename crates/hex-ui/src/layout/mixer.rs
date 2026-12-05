@@ -6,6 +6,7 @@ use std::sync::atomic::Ordering::Relaxed;
 
 impl Daw {
     pub(crate) fn mixer(&self, cx: &mut Context<Self>) -> Div {
+        let active_theme = theme::ActiveTheme::get(cx);
         let mut strips = div().flex().flex_1().min_w_0();
         for track in 0..TRACKS {
             strips = strips.child(self.mixer_strip(track, cx));
@@ -16,8 +17,8 @@ impl Daw {
             .flex()
             .flex_col()
             .border_t_1()
-            .border_color(rgb(theme::color(theme::PaletteRole::Border)))
-            .bg(rgb(theme::color(theme::PaletteRole::Surface)))
+            .border_color(rgb(active_theme.color(theme::PaletteRole::Border)))
+            .bg(rgb(active_theme.color(theme::PaletteRole::Surface)))
             .child(
                 div()
                     .h(px(22.0))
@@ -27,9 +28,9 @@ impl Daw {
                     .justify_between()
                     .px_2()
                     .border_b_1()
-                    .border_color(rgb(theme::color(theme::PaletteRole::Border)))
+                    .border_color(rgb(active_theme.color(theme::PaletteRole::Border)))
                     .text_xs()
-                    .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                    .text_color(rgb(active_theme.color(theme::PaletteRole::Muted)))
                     .child(theme::text("mixer"))
                     .child(theme::text("track level · peak")),
             )
@@ -37,17 +38,18 @@ impl Daw {
     }
 
     pub(crate) fn mixer_strip(&self, track: usize, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
+        let active_theme = theme::ActiveTheme::get(cx);
         let peak = self
             .audio
             .as_ref()
             .map_or(0.0, |audio| audio.telemetry.peak(track));
-        let colors = theme::meter_colors();
+        let colors = theme::meter_colors(active_theme);
         let control = hex_widgets::level_meter(
             format!("demo-track-meter-{track}").into(),
             peak,
             peak.is_finite() && peak > 1.0,
             hex_widgets::LevelMeterStyle {
-                background: theme::color(theme::PaletteRole::WaveBackground),
+                background: active_theme.color(theme::PaletteRole::WaveBackground),
                 fill: colors.color(hex_widgets::MeterLevel::from_amplitude(peak, false)),
                 above: colors.clipping,
             },
@@ -63,11 +65,11 @@ impl Daw {
             .gap_1()
             .px_2()
             .border_r_1()
-            .border_color(rgb(theme::color(theme::PaletteRole::Border)))
+            .border_color(rgb(active_theme.color(theme::PaletteRole::Border)))
             .bg(rgb(if self.selected == track {
-                theme::color(theme::PaletteRole::Raised)
+                active_theme.color(theme::PaletteRole::Raised)
             } else {
-                theme::color(theme::PaletteRole::Surface)
+                active_theme.color(theme::PaletteRole::Surface)
             }))
             .child(
                 div()
@@ -100,7 +102,7 @@ impl Daw {
                         div()
                             .flex_1()
                             .text_xs()
-                            .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                            .text_color(rgb(active_theme.color(theme::PaletteRole::Muted)))
                             .child(theme::text("0")),
                     ),
             )
@@ -114,7 +116,7 @@ impl Daw {
                     .text_xs()
                     .child(
                         Self::with_tooltip(
-                            Self::button("−", false).id(("gain-down", track)),
+                            Self::button(active_theme, "−", false).id(("gain-down", track)),
                             "decrease track gain",
                         )
                         .h(px(22.0))
@@ -131,7 +133,7 @@ impl Daw {
                     .child(theme::text(format!("{:.0}%", self.gains[track] * 100.0)))
                     .child(
                         Self::with_tooltip(
-                            Self::button("+", false).id(("gain-up", track)),
+                            Self::button(active_theme, "+", false).id(("gain-up", track)),
                             "increase track gain",
                         )
                         .h(px(22.0))
@@ -148,7 +150,7 @@ impl Daw {
             )
             .child(
                 Self::with_tooltip(
-                    Self::toggle_button("m", self.muted[track]).id(("mute", track)),
+                    Self::toggle_button(active_theme, "m", self.muted[track]).id(("mute", track)),
                     "toggle track mute",
                 )
                 .h(px(22.0))
@@ -164,7 +166,7 @@ impl Daw {
             )
     }
 
-    pub(crate) fn inspector(&self) -> Div {
+    pub(crate) fn inspector(&self, active_theme: theme::ActiveTheme) -> Div {
         let name = NAMES[self.selected];
         div()
             .h(px(INSPECTOR_HEIGHT))
@@ -174,8 +176,8 @@ impl Daw {
             .gap_3()
             .px_2()
             .border_t_1()
-            .border_color(rgb(theme::color(theme::PaletteRole::Border)))
-            .bg(rgb(theme::color(theme::PaletteRole::Surface)))
+            .border_color(rgb(active_theme.color(theme::PaletteRole::Border)))
+            .bg(rgb(active_theme.color(theme::PaletteRole::Surface)))
             .child(
                 div()
                     .w(px(3.0))
@@ -192,14 +194,14 @@ impl Daw {
                     .child(
                         div()
                             .text_xs()
-                            .text_color(rgb(theme::color(theme::PaletteRole::Text)))
+                            .text_color(rgb(active_theme.color(theme::PaletteRole::Text)))
                             .truncate()
                             .child(theme::text(format!("{} · source inspector", name))),
                     )
                     .child(
                         div()
                             .text_xs()
-                            .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                            .text_color(rgb(active_theme.color(theme::PaletteRole::Muted)))
                             .truncate()
                             .child(theme::text("generated stereo · 4 beats · source 120 bpm")),
                     ),
@@ -210,13 +212,13 @@ impl Daw {
                     .max_w(px(132.0))
                     .min_w_0()
                     .text_xs()
-                    .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                    .text_color(rgb(active_theme.color(theme::PaletteRole::Muted)))
                     .truncate()
                     .child(theme::text("tempo changes pitch")),
             )
     }
 
-    pub(crate) fn status_bar(&self, fault: bool) -> Div {
+    pub(crate) fn status_bar(&self, active_theme: theme::ActiveTheme, fault: bool) -> Div {
         let label = self
             .audio
             .as_ref()
@@ -236,13 +238,13 @@ impl Daw {
             .gap_2()
             .px_2()
             .border_t_1()
-            .border_color(rgb(theme::color(theme::PaletteRole::Border)))
-            .bg(rgb(theme::color(theme::PaletteRole::Surface)))
+            .border_color(rgb(active_theme.color(theme::PaletteRole::Border)))
+            .bg(rgb(active_theme.color(theme::PaletteRole::Surface)))
             .text_xs()
             .text_color(rgb(if fault {
-                theme::color(theme::PaletteRole::Primary)
+                active_theme.color(theme::PaletteRole::Primary)
             } else {
-                theme::color(theme::PaletteRole::Muted)
+                active_theme.color(theme::PaletteRole::Muted)
             }))
             .child(
                 div()

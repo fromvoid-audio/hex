@@ -9,12 +9,11 @@ const DASH_WIDTH: f32 = 4.0;
 const DASH_GAP: f32 = 4.0;
 const GAP_LINE_ALPHA: f32 = 0.55;
 
-pub(in crate::editor) fn line_color() -> Hsla {
-    Hsla::from(rgb(theme::color(theme::PaletteRole::Muted))).alpha(GAP_LINE_ALPHA)
+pub(in crate::editor) fn line_color(theme: impl theme::ThemeSource) -> Hsla {
+    Hsla::from(rgb(theme::color_in(theme, theme::PaletteRole::Muted))).alpha(GAP_LINE_ALPHA)
 }
 
 fn line(selector: String, scale: f32, header_width: f32, bottom: bool) -> Div {
-    let color = line_color();
     div()
         .debug_selector(move || selector.clone())
         .absolute()
@@ -26,7 +25,8 @@ fn line(selector: String, scale: f32, header_width: f32, bottom: bool) -> Div {
         .child(
             canvas(
                 |_, _, _| (),
-                move |bounds, (), window, _| {
+                move |bounds, (), window, cx| {
+                    let color = line_color(cx);
                     let left = f32::from(bounds.left());
                     let right = f32::from(bounds.right());
                     if !left.is_finite() || !right.is_finite() || right <= left {

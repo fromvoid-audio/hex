@@ -576,7 +576,7 @@ fn return_device_control_click_selects_without_stealing_its_gesture(cx: &mut Tes
     let border = visual
         .rendered_border(shell)
         .expect("selected return device frame");
-    assert_eq!(border.0, gpui::rgb(device_layout_style().accent).into());
+    assert_eq!(border.0, gpui::rgb(device_layout_style(&*cx).accent).into());
     assert_eq!(border.1, border_before.1);
     editor.read_with(cx, |view, _| {
         assert_eq!(view.device_panel.selected_device, Some(device))
@@ -3077,7 +3077,7 @@ fn utility_panel_matches_compact_geometry_and_uses_shared_mode_popup(cx: &mut Te
         );
         assert_eq!(
             visual.rendered_background(section),
-            Some(gpui::Background::from(rgb(device_layout_style().rail)))
+            Some(gpui::Background::from(rgb(device_layout_style(&*cx).rail)))
         );
     }
     let body_selector = Box::leak(format!("device-body-{}", device.value()).into_boxed_str());

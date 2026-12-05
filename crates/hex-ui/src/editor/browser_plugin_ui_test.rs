@@ -294,8 +294,11 @@ fn browser_result_rows_use_compact_native_text_and_keep_selected_hover(cx: &mut 
             cx,
         );
     });
-    let fill = theme::color(theme::PaletteRole::Secondary);
-    let ink = theme::readable_text(fill, theme::color(theme::PaletteRole::Background));
+    let fill = theme::color_in(&*visual, theme::PaletteRole::Secondary);
+    let ink = theme::readable_text(
+        fill,
+        theme::color_in(&*visual, theme::PaletteRole::Background),
+    );
     for (source, query, row, label, icon) in [
         (
             BrowserSection::All,

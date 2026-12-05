@@ -553,7 +553,8 @@ fn velocity_focus_blur_repaints_stationary_preview_without_another_input(cx: &mu
     visual.run_until_parked();
     let top = |visual: &mut VisualTestContext| {
         let scale = gpui::ScaledPixels::from(visual.update(|window, _| window.scale_factor()));
-        let primary: gpui::Background = rgb(theme::color(theme::PaletteRole::Primary)).into();
+        let primary: gpui::Background =
+            rgb(theme::color_in(&*visual, theme::PaletteRole::Primary)).into();
         visual
             .rendered_filled_quads("midi-velocity-lane")
             .into_iter()
@@ -601,7 +602,7 @@ fn lane_at(
     )
 }
 fn painted_time_in_lane(visual: &mut VisualTestContext) {
-    let color: gpui::Background = gpui::Hsla::from(rgb(theme::time_selection_fill()))
+    let color: gpui::Background = gpui::Hsla::from(rgb(theme::time_selection_fill(&*visual)))
         .opacity(theme::TIME_SELECTION_OPACITY)
         .into();
     assert!(
@@ -757,7 +758,8 @@ fn velocity_shift_marquee_highlights_both_views_and_selects_hidden_pitch_for_gro
         assert_eq!(v.midi_editor.selection.ids(), all_ids);
         assert_eq!(v.state.as_ref().unwrap().project.snapshot(), before);
     });
-    let primary: gpui::Background = rgb(theme::color(theme::PaletteRole::Primary)).into();
+    let primary: gpui::Background =
+        rgb(theme::color_in(&visual, theme::PaletteRole::Primary)).into();
     let scale = gpui::ScaledPixels::from(visual.update(|window, _| window.scale_factor()));
     let handles = visual
         .rendered_filled_quads("midi-velocity-lane")

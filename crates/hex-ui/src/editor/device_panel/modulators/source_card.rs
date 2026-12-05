@@ -67,13 +67,17 @@ pub(in crate::editor) fn source_effect_card(
     };
     // The housing owns scrolling; let this compact card contribute its full
     // content height so its lower mapping targets are not clipped.
-    let mut body = hex_widgets::device_body(theme::device_style(theme::DeviceStyleRole::Layout))
-        .w(px(SOURCE_EFFECT_CARD_WIDTH
-            - hex_widgets::DEVICE_FRAME_HEADER_WIDTH
-            - 2.0 * hex_widgets::DEVICE_FRAME_BORDER_WIDTH))
-        .flex()
-        .flex_col()
-        .gap(px(1.0));
+    let active_theme = theme::ActiveTheme::get(cx);
+    let mut body = hex_widgets::device_body(theme::device_style(
+        active_theme,
+        theme::DeviceStyleRole::Layout,
+    ))
+    .w(px(SOURCE_EFFECT_CARD_WIDTH
+        - hex_widgets::DEVICE_FRAME_HEADER_WIDTH
+        - 2.0 * hex_widgets::DEVICE_FRAME_BORDER_WIDTH))
+    .flex()
+    .flex_col()
+    .gap(px(1.0));
     body = body.child(theme::text("source effect"));
     let mode_parameter = utility_panel::MID_SIDE_ENABLED;
     let mode_eligible = hex_engine::project_source_utility_matrix_edit_supported(
@@ -362,11 +366,11 @@ pub(in crate::editor) fn source_effect_card(
         .state
         .as_ref()
         .map_or(0, |state| nested::depth(&state.project, id));
-    let marker = nested::membership_marker(device, nest_depth);
+    let marker = nested::membership_marker(active_theme, device, nest_depth);
     let output = device_meter::render(view, device, cx);
     let rendered = hex_widgets::device_frame_with_modulators(
         device_comparison::source_title(id, metadata.name, cx),
-        theme::device_frame_style(selected),
+        theme::device_frame_style(active_theme, selected),
         bypass_action(view, device, class, cx),
         device_comparison::actions(view, device, class, selected, cx),
         body,

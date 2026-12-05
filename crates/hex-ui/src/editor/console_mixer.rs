@@ -20,11 +20,12 @@ use hex_ui_model::{
 
 /// Adaptive decibel scale ruler aligned pixel-for-pixel with Console stereo
 /// meters and vertical `MixerFader` travel.
-pub(super) fn db_scale_ruler(meter_height: f32, width: f32) -> Div {
+pub(super) fn db_scale_ruler(theme: impl theme::ThemeSource, meter_height: f32, width: f32) -> Div {
+    let active_theme = theme.active_theme();
     let height = meter_height.max(10.0);
-    let muted = theme::color(theme::PaletteRole::Muted);
-    let text = theme::color(theme::PaletteRole::Text);
-    let border = theme::control_style().border;
+    let muted = theme::color_in(active_theme, theme::PaletteRole::Muted);
+    let text = theme::color_in(active_theme, theme::PaletteRole::Text);
+    let border = theme::control_style(active_theme).border;
     let mut ruler = div().relative().w(px(width)).h(px(height)).flex_shrink_0();
     for tick in LABELED_TICKS {
         let show_label = label_visible_for_height(tick, height);
@@ -124,7 +125,7 @@ impl EditorView {
                     .flex()
                     .items_center()
                     .text_size(px(11.0))
-                    .text_color(rgb(theme::color(theme::PaletteRole::Text)))
+                    .text_color(rgb(theme::color_in(&*cx, theme::PaletteRole::Text)))
                     .on_click(cx.listener(|view, _, window, cx| {
                         super::device_panel::select_main(view, window, cx)
                     }))
@@ -177,15 +178,16 @@ impl EditorView {
         eligible: bool,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
+        let active_theme = theme::ActiveTheme::get(cx);
         let generation = self.project_generation;
         let armed = self.is_track_armed(track);
         let (background, text) = if armed {
             (
-                theme::color(theme::PaletteRole::Recording),
-                theme::color(theme::PaletteRole::Background),
+                theme::color_in(active_theme, theme::PaletteRole::Recording),
+                theme::color_in(active_theme, theme::PaletteRole::Background),
             )
         } else {
-            super::track_gain::activator_colors(false)
+            super::track_gain::activator_colors(active_theme, false)
         };
         toggle_button_with_style(
             if armed { "●" } else { "○" },
@@ -197,7 +199,7 @@ impl EditorView {
                 "arm track for recording · cmd+click to arm multiple"
             },
             ("console-track-arm", track.value()),
-            theme::action_style().with_state_colors(background, text),
+            theme::action_style(active_theme).with_state_colors(background, text),
         )
         .debug_selector(move || format!("console-track-arm-{}", track.value()))
         .w(px(20.0))
@@ -205,7 +207,7 @@ impl EditorView {
         .rounded(px(2.0))
         .text_size(px(9.5))
         .border_1()
-        .border_color(rgb(theme::control_style().border))
+        .border_color(rgb(theme::control_style(active_theme).border))
         .flex_shrink_0()
         .when(!eligible, |button| {
             button.opacity(0.45).cursor(gpui::CursorStyle::Arrow)
@@ -234,10 +236,11 @@ impl EditorView {
             self.console_mixer_shows_sends_with(timeline.mixer_show_sends, returns.range.len(), cx);
         let fader_height = self.console_mixer_fader_height();
         let meter_height = meter_travel_height(fader_height);
-        let border = theme::color(theme::PaletteRole::Border);
-        let surface = theme::color(theme::PaletteRole::Surface);
-        let background = theme::color(theme::PaletteRole::Background);
-        let muted_color = theme::color(theme::PaletteRole::Muted);
+        let active_theme = theme::ActiveTheme::get(cx);
+        let border = theme::color_in(active_theme, theme::PaletteRole::Border);
+        let surface = theme::color_in(active_theme, theme::PaletteRole::Surface);
+        let background = theme::color_in(active_theme, theme::PaletteRole::Background);
+        let muted_color = theme::color_in(active_theme, theme::PaletteRole::Muted);
 
         let mut container = div()
             .debug_selector(|| "console-mixer-row".into())
@@ -265,8 +268,10 @@ impl EditorView {
                 .bg(rgb(surface));
             for column in page.displayed_columns() {
                 let Some(column) = column else {
-                    io_tracks =
-                        io_tracks.child(super::session_grid::pending_device_column(column_width));
+                    io_tracks = io_tracks.child(super::session_grid::pending_device_column(
+                        active_theme,
+                        column_width,
+                    ));
                     continue;
                 };
                 let Some(track) = state
@@ -347,8 +352,10 @@ impl EditorView {
                 .collect();
             for column in page.displayed_columns() {
                 let Some(column) = column else {
-                    sends_tracks = sends_tracks
-                        .child(super::session_grid::pending_device_column(column_width));
+                    sends_tracks = sends_tracks.child(super::session_grid::pending_device_column(
+                        active_theme,
+                        column_width,
+                    ));
                     continue;
                 };
                 let Some(track) = state
@@ -464,8 +471,10 @@ impl EditorView {
 
         for column in page.displayed_columns() {
             let Some(column) = column else {
-                fader_tracks =
-                    fader_tracks.child(super::session_grid::pending_device_column(column_width));
+                fader_tracks = fader_tracks.child(super::session_grid::pending_device_column(
+                    active_theme,
+                    column_width,
+                ));
                 continue;
             };
             let Some(track) = state
@@ -479,15 +488,18 @@ impl EditorView {
             let id = track.id();
             let track_number = (column.index + 1).to_string();
             let (muted, soloed) = self.displayed_track_switches(track);
-            let (act_bg, act_fg) = super::track_gain::activator_colors(!muted);
+            let (act_bg, act_fg) = super::track_gain::activator_colors(active_theme, !muted);
             let (solo_bg, solo_fg) = if soloed {
-                let bg = theme::color(theme::PaletteRole::Secondary);
+                let bg = theme::color_in(active_theme, theme::PaletteRole::Secondary);
                 (
                     bg,
-                    theme::readable_text(bg, theme::color(theme::PaletteRole::Surface)),
+                    theme::readable_text(
+                        bg,
+                        theme::color_in(active_theme, theme::PaletteRole::Surface),
+                    ),
                 )
             } else {
-                super::track_gain::activator_colors(false)
+                super::track_gain::activator_colors(active_theme, false)
             };
             let activator = toggle_button_with_style(
                 "",
@@ -497,7 +509,7 @@ impl EditorView {
                     "deactivate track"
                 },
                 ("console-track-mute", id.value()),
-                theme::action_style().with_state_colors(act_bg, act_fg),
+                theme::action_style(active_theme).with_state_colors(act_bg, act_fg),
             )
             .debug_selector(move || format!("console-track-mute-{}", id.value()))
             .w(px(30.0))
@@ -516,7 +528,7 @@ impl EditorView {
                 "s",
                 "solo track · s · cmd+click additive",
                 ("console-track-solo", id.value()),
-                theme::action_style().with_state_colors(solo_bg, solo_fg),
+                theme::action_style(active_theme).with_state_colors(solo_bg, solo_fg),
             )
             .debug_selector(move || format!("console-track-solo-{}", id.value()))
             .w(px(22.0))
@@ -532,7 +544,8 @@ impl EditorView {
             }));
             let fader = self.track_volume_fader(track, cx);
             let pan = self.track_pan_dial(track, cx);
-            let peak_box = self.peak_readout_slot_or_inline(PeakReadoutTarget::Track(id), 56.0);
+            let peak_box =
+                self.peak_readout_slot_or_inline(PeakReadoutTarget::Track(id), 56.0, active_theme);
             let arm_row = div()
                 .flex()
                 .items_center()
@@ -593,17 +606,22 @@ impl EditorView {
                         .flex()
                         .items_start()
                         .gap(px(1.0))
-                        .child(self.meter_slot_or_inline(MeterTarget::ConsoleTrack {
-                            id,
-                            height: meter_height,
-                        }))
-                        .child(db_scale_ruler(meter_height, 15.0)),
+                        .child(self.meter_slot_or_inline(
+                            MeterTarget::ConsoleTrack {
+                                id,
+                                height: meter_height,
+                            },
+                            active_theme,
+                        ))
+                        .child(db_scale_ruler(active_theme, meter_height, 15.0)),
                 );
             let color_bar = div()
                 .w_full()
                 .h(px(BOTTOM_COLOR_BAR_HEIGHT))
                 .flex_shrink_0()
-                .bg(rgb(theme::element_colors(track.color()).accent));
+                .bg(rgb(
+                    theme::element_colors(active_theme, track.color()).accent
+                ));
             let track_col = div()
                 .debug_selector(move || format!("console-mixer-column-{}", id.value()))
                 .w(px(column_width))
@@ -630,103 +648,115 @@ impl EditorView {
             fader_tracks = fader_tracks.child(track_col);
         }
 
-        let main_peak = self.peak_readout_slot_or_inline(PeakReadoutTarget::Main, 32.0);
+        let main_peak =
+            self.peak_readout_slot_or_inline(PeakReadoutTarget::Main, 32.0, active_theme);
         let main_fader = self.main_volume_fader(cx);
-        let main_col = div()
-            .debug_selector(|| "console-main-mixer-column".into())
-            .w(px(scene_width))
-            .h_full()
-            .flex_shrink_0()
-            .flex()
-            .flex_col()
-            .border_l_1()
-            .border_color(rgb(border))
-            .bg(rgb(surface))
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .w_full()
-                    .px(px(3.0))
-                    .pt(px(FADER_SECTION_TOP_PAD))
-                    .pb(px(FADER_SECTION_BOTTOM_PAD))
-                    .flex()
-                    .gap(px(2.0))
-                    .child(
-                        div()
-                            .w(px(32.0))
-                            .h_full()
-                            .flex_shrink_0()
-                            .flex()
-                            .flex_col()
-                            .justify_between()
-                            .items_center()
-                            .child(main_peak)
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .items_center()
-                                    .gap(px(3.0))
-                                    .child(
-                                        div()
-                                            .w(px(30.0))
-                                            .h(px(15.0))
-                                            .rounded(px(2.0))
-                                            .border_1()
-                                            .border_color(rgb(border))
-                                            .bg(rgb(theme::color(theme::PaletteRole::Raised)))
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .text_size(px(8.0))
-                                            .text_color(rgb(theme::color(theme::PaletteRole::Text)))
-                                            .child(theme::text("main")),
-                                    )
-                                    .child(
-                                        self.sample_arm_button(
+        let main_col =
+            div()
+                .debug_selector(|| "console-main-mixer-column".into())
+                .w(px(scene_width))
+                .h_full()
+                .flex_shrink_0()
+                .flex()
+                .flex_col()
+                .border_l_1()
+                .border_color(rgb(border))
+                .bg(rgb(surface))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .w_full()
+                        .px(px(3.0))
+                        .pt(px(FADER_SECTION_TOP_PAD))
+                        .pb(px(FADER_SECTION_BOTTOM_PAD))
+                        .flex()
+                        .gap(px(2.0))
+                        .child(
+                            div()
+                                .w(px(32.0))
+                                .h_full()
+                                .flex_shrink_0()
+                                .flex()
+                                .flex_col()
+                                .justify_between()
+                                .items_center()
+                                .child(main_peak)
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .items_center()
+                                        .gap(px(3.0))
+                                        .child(
+                                            div()
+                                                .w(px(30.0))
+                                                .h(px(15.0))
+                                                .rounded(px(2.0))
+                                                .border_1()
+                                                .border_color(rgb(border))
+                                                .bg(rgb(theme::color_in(
+                                                    active_theme,
+                                                    theme::PaletteRole::Raised,
+                                                )))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .text_size(px(8.0))
+                                                .text_color(rgb(theme::color_in(
+                                                    active_theme,
+                                                    theme::PaletteRole::Text,
+                                                )))
+                                                .child(theme::text("main")),
+                                        )
+                                        .child(self.sample_arm_button(
                                             super::sample_recorder::Arm::Main,
                                             cx,
-                                        ),
-                                    ),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .h_full()
-                            .flex_shrink_0()
-                            .flex()
-                            .items_start()
-                            .gap(px(1.0))
-                            .child(
-                                div()
-                                    .debug_selector(|| "main-track-controls".into())
-                                    .h_full()
-                                    .flex_shrink_0()
-                                    .flex()
-                                    .child(main_fader),
-                            )
-                            .child(
-                                div()
-                                    .pt(px(meter_top_offset()))
-                                    .flex_shrink_0()
-                                    .flex()
-                                    .items_start()
-                                    .gap(px(1.0))
-                                    .child(self.meter_slot_or_inline(MeterTarget::ConsoleMain {
-                                        height: meter_height,
-                                    }))
-                                    .child(db_scale_ruler(meter_height, 14.0)),
-                            ),
-                    ),
-            )
-            .child(
-                div()
-                    .w_full()
-                    .h(px(BOTTOM_COLOR_BAR_HEIGHT))
-                    .flex_shrink_0()
-                    .bg(rgb(theme::color(theme::PaletteRole::Primary))),
-            );
+                                        )),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .h_full()
+                                .flex_shrink_0()
+                                .flex()
+                                .items_start()
+                                .gap(px(1.0))
+                                .child(
+                                    div()
+                                        .debug_selector(|| "main-track-controls".into())
+                                        .h_full()
+                                        .flex_shrink_0()
+                                        .flex()
+                                        .child(main_fader),
+                                )
+                                .child(
+                                    div()
+                                        .pt(px(meter_top_offset()))
+                                        .flex_shrink_0()
+                                        .flex()
+                                        .items_start()
+                                        .gap(px(1.0))
+                                        .child(self.meter_slot_or_inline(
+                                            MeterTarget::ConsoleMain {
+                                                height: meter_height,
+                                            },
+                                            active_theme,
+                                        ))
+                                        .child(db_scale_ruler(active_theme, meter_height, 14.0)),
+                                ),
+                        ),
+                )
+                .child(
+                    div()
+                        .w_full()
+                        .h(px(BOTTOM_COLOR_BAR_HEIGHT))
+                        .flex_shrink_0()
+                        .bg(rgb(theme::color_in(
+                            active_theme,
+                            theme::PaletteRole::Primary,
+                        ))),
+                );
 
         container.child(super::console_columns::pinned_row(
             fader_tracks.child(div().flex_1().min_w(px(12.0)).bg(rgb(background))),

@@ -32,15 +32,16 @@ pub(in crate::editor) struct ConsoleSceneDragGhost {
 }
 
 impl gpui::Render for ConsoleSceneDragGhost {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        let palette = theme::element_colors(self.color);
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let active_theme = theme::ActiveTheme::get(cx);
+        let palette = theme::element_colors(active_theme, self.color);
         div()
             .px_2()
             .py_1()
             .rounded(px(3.0))
             .bg(rgb(palette.accent))
             .border_1()
-            .border_color(rgb(theme::color(theme::PaletteRole::Border)))
+            .border_color(rgb(active_theme.color(theme::PaletteRole::Border)))
             .text_xs()
             .text_color(rgb(theme::readable_text(palette.accent, 0x000000)))
             .child(theme::text(hex_session::service::text::verbatim(

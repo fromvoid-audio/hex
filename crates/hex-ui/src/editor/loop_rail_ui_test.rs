@@ -337,7 +337,8 @@ fn loop_rail_command_click_activates_resizable_ends_preserve_enable_and_toolbar_
     assert_eq!(
         visual.rendered_background("loop-rail-range"),
         Some(
-            gpui::Hsla::from(gpui::rgb(crate::theme::color(
+            gpui::Hsla::from(gpui::rgb(crate::theme::color_in(
+                &visual,
                 crate::theme::PaletteRole::Muted
             )))
             .alpha(0.62)
@@ -363,7 +364,8 @@ fn loop_rail_command_click_activates_resizable_ends_preserve_enable_and_toolbar_
     assert_eq!(
         visual.rendered_background("loop-rail-range"),
         Some(
-            gpui::Hsla::from(gpui::rgb(crate::theme::color(
+            gpui::Hsla::from(gpui::rgb(crate::theme::color_in(
+                &visual,
                 crate::theme::PaletteRole::Primary
             )))
             .alpha(0.94)
@@ -406,7 +408,8 @@ fn loop_rail_command_click_activates_resizable_ends_preserve_enable_and_toolbar_
     assert_eq!(
         visual.rendered_background("loop-rail-range"),
         Some(
-            gpui::Hsla::from(gpui::rgb(crate::theme::color(
+            gpui::Hsla::from(gpui::rgb(crate::theme::color_in(
+                &visual,
                 crate::theme::PaletteRole::Muted
             )))
             .alpha(0.62)

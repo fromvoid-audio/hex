@@ -26,6 +26,7 @@ impl EditorView {
         has_arrangement_clip: bool,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
+        let active_theme = theme::ActiveTheme::get(cx);
         let MidiClipTarget {
             clip_id,
             revision,
@@ -67,12 +68,13 @@ impl EditorView {
             let mut group = div().flex().items_center().gap(px(2.0)).child(
                 div()
                     .text_xs()
-                    .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                    .text_color(rgb(active_theme.color(theme::PaletteRole::Muted)))
                     .child(theme::text(format!("{displayed} {value_text}"))),
             );
             if field == crate::editor::midi_source_controls::SourceField::Looping {
                 group = group.children([self
                     .midi_button_with_id(
+                        active_theme,
                         field.plus_id(),
                         label,
                         plus_tooltip,
@@ -87,6 +89,7 @@ impl EditorView {
                 let plus_field = field;
                 group = group
                     .children([self.midi_button_with_id(
+                        active_theme,
                         field.minus_id(),
                         "−",
                         minus_tooltip,
@@ -96,6 +99,7 @@ impl EditorView {
                         }),
                     )])
                     .children([self.midi_button_with_id(
+                        active_theme,
                         field.plus_id(),
                         "+",
                         plus_tooltip,
@@ -116,8 +120,8 @@ impl EditorView {
             .gap(px(3.0))
             .p(px(4.0))
             .border_r_1()
-            .border_color(rgb(theme::color(theme::PaletteRole::Border)))
-            .bg(rgb(theme::color(theme::PaletteRole::Raised)))
+            .border_color(rgb(active_theme.color(theme::PaletteRole::Border)))
+            .bg(rgb(active_theme.color(theme::PaletteRole::Raised)))
             .debug_selector(|| "midi-source-controls".into());
         let source_row = |control| {
             div()
@@ -173,6 +177,7 @@ impl EditorView {
         toolbar: MidiToolbarState,
         cx: &mut Context<Self>,
     ) -> Div {
+        let active_theme = theme::ActiveTheme::get(cx);
         let MidiToolbarState {
             target:
                 MidiClipTarget {
@@ -195,6 +200,7 @@ impl EditorView {
             .px_1()
             .child(theme::text("piano roll"))
             .children([self.midi_button(
+                active_theme,
                 grid.label(),
                 if cfg!(target_os = "macos") {
                     "cycle midi grid: 1/4, 1/8, 1/16, 1/32, off · hold cmd to invert snapping · note edges drag free until hitting a grid line, then snap to grid"
@@ -207,6 +213,7 @@ impl EditorView {
                 }),
             )])
             .children([self.midi_button(
+                active_theme,
                 if self.midi_editor.draw_mode { "//" } else { "/" },
                 if self.midi_editor.draw_mode {
                     "draw mode on · click or drag to draw · press b for normal mode"
@@ -221,6 +228,7 @@ impl EditorView {
                 }),
             ).rounded(px(hex_widgets::TOGGLE_CORNER_RADIUS))])
             .children([self.midi_button(
+                active_theme,
                 if self.midi_editor.draw_pitch_locked {
                     "l"
                 } else {
@@ -239,6 +247,7 @@ impl EditorView {
             ).rounded(px(hex_widgets::TOGGLE_CORNER_RADIUS))])
             .children([self.midi_audition_button(cx)])
             .children([self.midi_button(
+                active_theme,
                 if self.midi_editor.step.enabled { "st" } else { "s" },
                 "toggle step entry · enable computer keyboard with m · hold notes and press right · no notes inserts a rest",
                 cx.listener(|v, _, window, cx| {
@@ -252,6 +261,7 @@ impl EditorView {
                 }),
             ).rounded(px(hex_widgets::TOGGLE_CORNER_RADIUS))])
             .children([self.midi_button(
+                active_theme,
                 if self.midi_editor.pan.enabled { "↔+" } else { "↔" },
                 "toggle pan mode · drag to move time and pitch · middle-drag always pans",
                 cx.listener(|v, _, window, cx| {
@@ -263,6 +273,7 @@ impl EditorView {
                 }),
             ).rounded(px(hex_widgets::TOGGLE_CORNER_RADIUS))])
             .children([self.midi_button(
+                active_theme,
                 "←",
                 "pan piano roll left",
                 cx.listener(|v, _, _, cx| {
@@ -271,6 +282,7 @@ impl EditorView {
                 }),
             )])
             .children([self.midi_button(
+                active_theme,
                 "→",
                 "pan piano roll right",
                 cx.listener(|v, _, _, cx| {
@@ -279,6 +291,7 @@ impl EditorView {
                 }),
             )])
             .children([self.midi_button(
+                active_theme,
                 "−",
                 "zoom piano roll out",
                 cx.listener(|v, _, _, cx| {
@@ -287,6 +300,7 @@ impl EditorView {
                 }),
             )])
             .children([self.midi_button(
+                active_theme,
                 "+",
                 "zoom piano roll in",
                 cx.listener(|v, _, _, cx| {
@@ -297,6 +311,7 @@ impl EditorView {
             .child(self.zoom_fit_button(crate::editor::zoom_fit::Target::Midi, false, cx))
             .child(self.zoom_fit_button(crate::editor::zoom_fit::Target::Midi, true, cx))
             .children([self.midi_button(
+                active_theme,
                 "o−",
                 "lower piano roll pitch range",
                 cx.listener(|v, _, _, cx| {
@@ -306,6 +321,7 @@ impl EditorView {
                 }),
             )])
             .children([self.midi_button(
+                active_theme,
                 "o+",
                 "raise piano roll pitch range",
                 cx.listener(|v, _, _, cx| {
@@ -315,6 +331,7 @@ impl EditorView {
                 }),
             )])
             .children([self.midi_button(
+                active_theme,
                 "♭",
                 if group_selected {
                     "selected notes down one semitone"
@@ -339,6 +356,7 @@ impl EditorView {
                 }),
             )])
             .children([self.midi_button(
+                active_theme,
                 "♯",
                 if group_selected {
                     "selected notes up one semitone"
@@ -363,6 +381,7 @@ impl EditorView {
                 }),
             )])
             .children([self.midi_button(
+                active_theme,
                 "−",
                 if group_selected {
                     "shorten selected notes one grid"
@@ -387,6 +406,7 @@ impl EditorView {
                 }),
             )])
             .children([self.midi_button(
+                active_theme,
                 "+",
                 if group_selected {
                     "lengthen selected notes one grid"
@@ -411,6 +431,7 @@ impl EditorView {
                 }),
             )])
             .children([self.midi_button(
+                active_theme,
                 "v−",
                 if group_selected {
                     "selected notes velocity down 8"
@@ -435,6 +456,7 @@ impl EditorView {
                 }),
             )])
             .children([self.midi_button(
+                active_theme,
                 "v+",
                 if group_selected {
                     "selected notes velocity up 8"
@@ -459,6 +481,7 @@ impl EditorView {
                 }),
             )])
             .children([self.midi_button(
+                active_theme,
                 "×",
                 "delete selected note · backspace",
                 cx.listener(|v, _, _, cx| {
@@ -474,7 +497,7 @@ impl EditorView {
                     .flex_shrink_0()
                     .truncate()
                     .text_xs()
-                    .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                    .text_color(rgb(active_theme.color(theme::PaletteRole::Muted)))
                     .child(theme::text(status)),
             )
     }

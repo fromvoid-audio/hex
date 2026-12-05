@@ -140,11 +140,14 @@ pub(super) fn assert_power_paint(visual: &mut VisualTestContext, device: DeviceI
     assert_eq!(
         visual.rendered_background(indicator),
         Some(
-            rgb(theme::color(if enabled {
-                theme::PaletteRole::Primary
-            } else {
-                theme::PaletteRole::Border
-            }))
+            rgb(theme::color_in(
+                &*visual,
+                if enabled {
+                    theme::PaletteRole::Primary
+                } else {
+                    theme::PaletteRole::Border
+                }
+            ))
             .into()
         ),
         "canonical power state must keep its semantic fill regardless of header selection"

@@ -108,7 +108,7 @@ pub(in crate::editor::device_panel) fn control(
             format!("{id_prefix}-{}", device.value()),
             labels,
             selected,
-            theme::control_style(),
+            theme::control_style(&*cx),
         )
         .ok()?
         .with_accessibility_name(theme::text("sidechain source"))
@@ -155,7 +155,7 @@ pub(in crate::editor::device_panel) fn control(
     let target = Rc::clone(&control.bounds);
     let entity = &control.selector;
     let source = drag.filter(|(source, _)| control.sources.contains(&Some(*source)));
-    let accent = rgb(theme::color(theme::PaletteRole::Primary));
+    let accent = rgb(theme::color_in(&*cx, theme::PaletteRole::Primary));
     Some(
         div()
             .h(px(14.0))

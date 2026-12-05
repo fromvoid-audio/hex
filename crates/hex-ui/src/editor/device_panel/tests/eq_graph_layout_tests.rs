@@ -350,7 +350,7 @@ fn eq_shared_inline_width_preserves_default_and_rejects_invalid_geometry(cx: &mu
         )
         .unwrap(),
         1000.0,
-        theme::device_style(theme::DeviceStyleRole::Readout),
+        theme::device_style(&*cx, theme::DeviceStyleRole::Readout),
     )
     .unwrap()
     .with_presentation(NumericControlPresentation::InlineValue);

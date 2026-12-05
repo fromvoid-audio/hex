@@ -89,6 +89,7 @@ pub(super) fn anchor_toggle(
     } else {
         "anchor: frames · clip stays fixed in samples · click for beats"
     };
+    let active_theme = theme::ActiveTheme::get(cx);
     div().flex_1().min_w_0().child(
         button(
             capture,
@@ -101,12 +102,12 @@ pub(super) fn anchor_toggle(
         .w_full()
         .justify_center()
         .border_1()
-        .border_color(rgb(theme::color(if musical {
+        .border_color(rgb(active_theme.color(if musical {
             theme::PaletteRole::Primary
         } else {
             theme::PaletteRole::Border
         })))
-        .text_color(rgb(theme::color(if musical {
+        .text_color(rgb(active_theme.color(if musical {
             theme::PaletteRole::Text
         } else {
             theme::PaletteRole::SecondaryText
@@ -152,6 +153,7 @@ pub(super) fn warp_header(
     }
 
     // Direct 2x3 algorithm picker backed by existing worker modes.
+    let active_theme = theme::ActiveTheme::get(cx);
     let mut grid = div().flex().flex_col().gap(px(2.0)).flex_shrink_0();
     for (row_index, choices) in modes().chunks(2).enumerate() {
         let mut row = div().flex().gap(px(2.0));
@@ -171,17 +173,17 @@ pub(super) fn warp_header(
                 .flex_1()
                 .justify_center()
                 .border_1()
-                .bg(rgb(theme::color(if selected {
+                .bg(rgb(active_theme.color(if selected {
                     theme::PaletteRole::Surface
                 } else {
                     theme::PaletteRole::Raised
                 })))
-                .border_color(rgb(theme::color(if selected {
+                .border_color(rgb(active_theme.color(if selected {
                     theme::PaletteRole::Primary
                 } else {
                     theme::PaletteRole::Border
                 })))
-                .text_color(rgb(theme::color(if selected {
+                .text_color(rgb(active_theme.color(if selected {
                     theme::PaletteRole::Text
                 } else {
                     theme::PaletteRole::SecondaryText
@@ -211,7 +213,7 @@ pub(super) fn warp_header(
                     .flex()
                     .items_center()
                     .text_xs()
-                    .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                    .text_color(rgb(active_theme.color(theme::PaletteRole::Muted)))
                     .child(theme::text("tempo controls pitch")),
             );
         }
@@ -277,10 +279,12 @@ pub(super) fn view(
     let page = clamped_page(clip_detail_state.point_page, point_count);
     let first = page.saturating_mul(PAGE);
 
+    let active_theme = theme::ActiveTheme::get(cx);
     if active && !markers.is_empty() {
         let open = clip_detail_state.markers_open;
         let marker_count = markers.len();
         controls = controls.child(disclosure_header(
+            active_theme,
             "audio-warp-markers-toggle",
             open,
             format!("warp markers ({marker_count})"),
@@ -310,9 +314,9 @@ pub(super) fn view(
                     .gap(px(2.0))
                     .p(px(4.0))
                     .rounded(px(3.0))
-                    .bg(rgb(theme::color(theme::PaletteRole::Surface)))
+                    .bg(rgb(active_theme.color(theme::PaletteRole::Surface)))
                     .border_1()
-                    .border_color(rgb(theme::color(theme::PaletteRole::Border)));
+                    .border_color(rgb(active_theme.color(theme::PaletteRole::Border)));
                 let mut header = div()
                     .flex()
                     .items_center()
@@ -321,7 +325,7 @@ pub(super) fn view(
                     .child(
                         div()
                             .text_xs()
-                            .text_color(rgb(theme::color(theme::PaletteRole::SecondaryText)))
+                            .text_color(rgb(active_theme.color(theme::PaletteRole::SecondaryText)))
                             .child(theme::text(if interior {
                                 format!("#{index}")
                             } else if index == 0 {
@@ -381,6 +385,7 @@ pub(super) fn view(
     let gain_open = clip_detail_state.source_gain_open;
     let gain_count = source_gain.len();
     controls = controls.child(disclosure_header(
+        active_theme,
         "audio-source-gain-toggle",
         gain_open,
         if gain_count == 0 {
@@ -420,9 +425,9 @@ pub(super) fn view(
                 .gap(px(2.0))
                 .p(px(4.0))
                 .rounded(px(3.0))
-                .bg(rgb(theme::color(theme::PaletteRole::Surface)))
+                .bg(rgb(active_theme.color(theme::PaletteRole::Surface)))
                 .border_1()
-                .border_color(rgb(theme::color(theme::PaletteRole::Border)))
+                .border_color(rgb(active_theme.color(theme::PaletteRole::Border)))
                 .child(
                     div()
                         .flex()
@@ -432,7 +437,9 @@ pub(super) fn view(
                         .child(
                             div()
                                 .text_xs()
-                                .text_color(rgb(theme::color(theme::PaletteRole::SecondaryText)))
+                                .text_color(rgb(
+                                    active_theme.color(theme::PaletteRole::SecondaryText)
+                                ))
                                 .child(theme::text(format!("point {index}"))),
                         )
                         .child(
@@ -474,11 +481,13 @@ pub(super) fn view(
 }
 
 fn disclosure_header(
+    theme: impl theme::ThemeSource,
     id: &'static str,
     open: bool,
     label: String,
     on_click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
 ) -> gpui::Stateful<Div> {
+    let active_theme = theme.active_theme();
     let arrow = if open { "▾" } else { "▸" };
     div()
         .id(id)
@@ -491,12 +500,12 @@ fn disclosure_header(
         .rounded(px(3.0))
         .cursor_pointer()
         .text_xs()
-        .text_color(rgb(theme::color(if open {
+        .text_color(rgb(active_theme.color(if open {
             theme::PaletteRole::Text
         } else {
             theme::PaletteRole::SecondaryText
         })))
-        .hover(|s| s.bg(rgb(theme::color(theme::PaletteRole::Surface))))
+        .hover(move |s| s.bg(rgb(active_theme.color(theme::PaletteRole::Surface))))
         .on_click(on_click)
         .debug_selector(move || id.into())
         .child(theme::text(format!("{arrow} {label}")))
@@ -510,6 +519,7 @@ fn point_toolbar(
     page: usize,
     cx: &mut Context<EditorView>,
 ) -> Div {
+    let active_theme = theme::ActiveTheme::get(cx);
     let pages = count.saturating_sub(1) / PAGE + 1;
     let mut row = div()
         .flex()
@@ -523,7 +533,7 @@ fn point_toolbar(
                 .flex_1()
                 .justify_center()
                 .border_1()
-                .border_color(rgb(theme::color(theme::PaletteRole::Border))),
+                .border_color(rgb(active_theme.color(theme::PaletteRole::Border))),
         );
     if pages > 1 {
         row = row
@@ -536,7 +546,7 @@ fn point_toolbar(
             .child(
                 div()
                     .text_xs()
-                    .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                    .text_color(rgb(active_theme.color(theme::PaletteRole::Muted)))
                     .child(theme::text(format!("{}/{pages}", page + 1))),
             )
             .child(
@@ -550,6 +560,7 @@ fn point_toolbar(
 }
 
 fn seed_row(capture: Capture, seed: u64, cx: &mut Context<EditorView>) -> Div {
+    let active_theme = theme::ActiveTheme::get(cx);
     div()
         .h(px(20.0))
         .flex_shrink_0()
@@ -561,7 +572,7 @@ fn seed_row(capture: Capture, seed: u64, cx: &mut Context<EditorView>) -> Div {
                 .w(px(54.0))
                 .flex_shrink_0()
                 .text_xs()
-                .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                .text_color(rgb(active_theme.color(theme::PaletteRole::Muted)))
                 .child(theme::text("seed")),
         )
         .child(
@@ -571,7 +582,7 @@ fn seed_row(capture: Capture, seed: u64, cx: &mut Context<EditorView>) -> Div {
                 .flex_1()
                 .justify_center()
                 .border_1()
-                .border_color(rgb(theme::color(theme::PaletteRole::Border)))
+                .border_color(rgb(active_theme.color(theme::PaletteRole::Border)))
                 .tooltip(|_, cx| {
                     cx.new(|_| super::transport::MiniTooltip {
                         kind: crate::tooltips::Kind::Identification,
@@ -615,6 +626,7 @@ fn beats_controls(
     envelope: u8,
     cx: &mut Context<EditorView>,
 ) -> Div {
+    let active_theme = theme::ActiveTheme::get(cx);
     let preserve_label = format_preserve(preserve);
     let mut choices = div().flex().gap(px(2.0)).flex_shrink_0();
     for (tail, label, selector) in [
@@ -635,17 +647,17 @@ fn beats_controls(
                 .flex_shrink_0()
                 .justify_center()
                 .border_1()
-                .bg(rgb(theme::color(if active {
+                .bg(rgb(active_theme.color(if active {
                     theme::PaletteRole::Surface
                 } else {
                     theme::PaletteRole::Raised
                 })))
-                .border_color(rgb(theme::color(if active {
+                .border_color(rgb(active_theme.color(if active {
                     theme::PaletteRole::Primary
                 } else {
                     theme::PaletteRole::Border
                 })))
-                .text_color(rgb(theme::color(if active {
+                .text_color(rgb(active_theme.color(if active {
                     theme::PaletteRole::Text
                 } else {
                     theme::PaletteRole::SecondaryText
@@ -670,7 +682,7 @@ fn beats_controls(
                         .w(px(54.0))
                         .flex_shrink_0()
                         .text_xs()
-                        .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                        .text_color(rgb(active_theme.color(theme::PaletteRole::Muted)))
                         .child(theme::text("preserve")),
                 )
                 .child(
@@ -680,7 +692,7 @@ fn beats_controls(
                         .flex_1()
                         .justify_center()
                         .border_1()
-                        .border_color(rgb(theme::color(theme::PaletteRole::Border)))
+                        .border_color(rgb(active_theme.color(theme::PaletteRole::Border)))
                         .debug_selector(|| "audio-clip-beats-preserve".into()),
                 ),
         )
@@ -700,10 +712,11 @@ fn button(
     disabled: bool,
     cx: &mut Context<EditorView>,
 ) -> gpui::Stateful<Div> {
+    let style = theme::action_style(&*cx);
     let surface = if matches!(action, Action::Warp) {
-        hex_widgets::toggle_action(theme::text(value), theme::action_style())
+        hex_widgets::toggle_action(theme::text(value), style)
     } else {
-        hex_widgets::action(theme::text(value), theme::action_style())
+        hex_widgets::action(theme::text(value), style)
     };
     surface
         .id(gpui::ElementId::Name(

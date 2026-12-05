@@ -37,13 +37,13 @@ fn operator_focus_paints_sections_without_mouse_motion_and_keeps_detail_dark(
     visual.run_until_parked();
     assert_eq!(
         visual.rendered_background(row("lfo")),
-        background(device_layout_style().surface)
+        background(device_layout_style(&*cx).surface)
     );
     for _ in 0..3 {
         visual.simulate_keystrokes("tab");
         assert_eq!(
             visual.rendered_background(row("lfo")),
-            background(device_layout_style().surface)
+            background(device_layout_style(&*cx).surface)
         );
     }
     // Amount -> filter toggle, then its selector and two dials -> routing.
@@ -76,12 +76,12 @@ fn operator_focus_paints_sections_without_mouse_motion_and_keeps_detail_dark(
         assert_eq!(focused(&mut visual), target, "{title} is reachable by tab");
         assert_eq!(
             visual.rendered_background(row(title)),
-            background(device_layout_style().surface),
+            background(device_layout_style(&*cx).surface),
             "{title} paints immediately"
         );
         assert_eq!(
             visual.rendered_background(row("lfo")),
-            background(device_layout_style().rail)
+            background(device_layout_style(&*cx).rail)
         );
     }
     visual.simulate_keystrokes("alt-enter");
@@ -94,7 +94,7 @@ fn operator_focus_paints_sections_without_mouse_motion_and_keeps_detail_dark(
     visual.run_until_parked();
     assert_eq!(
         visual.rendered_background(detail),
-        background(device_layout_style().background),
+        background(device_layout_style(&*cx).background),
         "focused detail stays dark"
     );
     let bounds = visual
@@ -105,7 +105,7 @@ fn operator_focus_paints_sections_without_mouse_motion_and_keeps_detail_dark(
     visual.simulate_click(bounds.center(), Modifiers::default());
     assert_eq!(
         visual.rendered_background(detail),
-        background(device_layout_style().background),
+        background(device_layout_style(&*cx).background),
         "pointer-focused detail stays dark"
     );
     editor.read_with(cx, |view, _| {
@@ -436,9 +436,9 @@ fn operator_shell_controls_precede_selectors_and_sections_follow_child_focus(
             let row =
                 Box::leak(format!("operator-row-{}-{operator}", device.value()).into_boxed_str());
             let color = if operator == 3 - index / 7 {
-                device_layout_style().surface
+                device_layout_style(&*cx).surface
             } else {
-                device_layout_style().rail
+                device_layout_style(&*cx).rail
             };
             assert_eq!(
                 visual.rendered_background(row),

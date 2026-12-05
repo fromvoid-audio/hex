@@ -218,11 +218,12 @@ pub(super) fn loading_clip_element(
     amplitude_scale: WaveformAmplitudeScale,
     vertical_zoom: WaveformVerticalZoom,
     member_index: usize,
+    active_theme: theme::ActiveTheme,
 ) -> Div {
     let loaded_frac = preview.as_ref().map_or(0.0, |p| {
         visible_loaded_fraction(p, vis_frac_start, vis_frac_end)
     });
-    let accent = theme::color(Color::Primary);
+    let accent = theme::color_in(active_theme, Color::Primary);
     let mut clip = div()
         .debug_selector(move || format!("import-loading-clip-{member_index}"))
         .absolute()
@@ -232,8 +233,8 @@ pub(super) fn loading_clip_element(
         .h_full()
         .overflow_hidden()
         .border_1()
-        .border_color(rgb(theme::color(Color::Muted)))
-        .bg(rgb(theme::color(Color::Raised)));
+        .border_color(rgb(theme::color_in(active_theme, Color::Muted)))
+        .bg(rgb(theme::color_in(active_theme, Color::Raised)));
 
     if loaded_frac > 0.0 {
         clip = clip.child(
@@ -250,10 +251,10 @@ pub(super) fn loading_clip_element(
 
     if let Some(preview) = preview {
         let colors = WaveformColors {
-            waveform: theme::color(Color::Waveform),
-            inactive: theme::color(Color::Muted),
-            centerline: theme::color(Color::Border),
-            overrange: theme::color(Color::Error),
+            waveform: theme::color_in(active_theme, Color::Waveform),
+            inactive: theme::color_in(active_theme, Color::Muted),
+            centerline: theme::color_in(active_theme, Color::Border),
+            overrange: theme::color_in(active_theme, Color::Error),
         };
         let plot = waveform_plot_with_offset(
             move |viewport| {
@@ -295,7 +296,7 @@ pub(super) fn loading_clip_element(
             .right_0()
             .h(px(CLIP_NAME_HEIGHT))
             .px_1()
-            .text_color(rgb(theme::color(Color::Muted)))
+            .text_color(rgb(theme::color_in(active_theme, Color::Muted)))
             .text_xs()
             .truncate()
             .child(theme::text(name)),

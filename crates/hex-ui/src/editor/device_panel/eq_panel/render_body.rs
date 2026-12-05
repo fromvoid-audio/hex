@@ -4,23 +4,25 @@ use super::*;
 
 // Commands and latched settings share text geometry, retaining distinct paint.
 fn text_action_button(
+    theme: impl theme::ThemeSource,
     id: String,
     label: &'static str,
     tooltip: &'static str,
     role: theme::DeviceActionRole,
     selected: bool,
 ) -> Stateful<Div> {
-    text_button(action_button(id, label, tooltip, role, selected))
+    text_button(action_button(theme, id, label, tooltip, role, selected))
 }
 
 pub(super) fn text_segment_button(
+    theme: impl theme::ThemeSource,
     id: String,
     label: &'static str,
     tooltip: &'static str,
     role: theme::DeviceActionRole,
     selected: bool,
 ) -> Stateful<Div> {
-    text_button(segment_button(id, label, tooltip, role, selected))
+    text_button(segment_button(theme, id, label, tooltip, role, selected))
 }
 
 fn text_button(surface: Stateful<Div>) -> Stateful<Div> {
@@ -61,6 +63,7 @@ pub(in crate::editor::device_panel) fn render_body(
     device_view: &NativeDeviceView,
     sample_rate: u32,
 ) -> Stateful<Div> {
+    let active_theme = theme::ActiveTheme::get(cx);
     let Ok(state) = EqState::decode(canonical) else {
         return div()
             .id("eq-unavailable")
@@ -75,7 +78,7 @@ pub(in crate::editor::device_panel) fn render_body(
         view.device_panel.eq_panels.remove(&device);
     }
     if !view.device_panel.eq_panels.contains_key(&device) {
-        let style = theme::device_style(theme::DeviceStyleRole::Display);
+        let style = theme::device_style(active_theme, theme::DeviceStyleRole::Display);
         let entity = cx.new(|cx| {
             let mut graph =
                 ResponseGraph::new(cx, format!("eq-response-{}", device.value()), style);
@@ -189,12 +192,17 @@ pub(in crate::editor::device_panel) fn render_body(
     let nodes_editable = panel.creation.is_none();
     let model = response_model(
         view,
-        device,
-        &displayed,
-        device_view,
-        sample_rate,
-        (bank, selected, &group),
-        owner,
+        active_theme,
+        ResponseModelInput {
+            device,
+            state: &displayed,
+            device_view,
+            rate: sample_rate,
+            bank,
+            selected,
+            group: &group,
+            owner,
+        },
     );
     let scroll_nodes = gestures::scroll_nodes(view, device, &displayed, cx);
     let relative_option_y_nodes = displayed
@@ -212,13 +220,13 @@ pub(in crate::editor::device_panel) fn render_body(
                 cx,
             );
             let _ = graph.set_axes(Some(axes::frequency_axes(sample_rate)), cx);
-            let _ = graph.set_analyzer_style(theme::device_analyzer_style(), cx);
+            let _ = graph.set_analyzer_style(theme::device_analyzer_style(active_theme), cx);
             let _ = graph.set_scroll_nodes(scroll_nodes, cx);
             let _ = graph.set_relative_option_y_nodes(relative_option_y_nodes, cx);
             let _ = graph.set_model_with_node_policies(
                 model,
                 policies,
-                theme::device_style(theme::DeviceStyleRole::Display),
+                theme::device_style(active_theme, theme::DeviceStyleRole::Display),
                 cx,
             );
         });
@@ -259,6 +267,7 @@ pub(in crate::editor::device_panel) fn render_body(
     for (index, label) in ["st", "l", "r", "m", "s"].into_iter().enumerate() {
         toolbar = toolbar.child(
             text_segment_button(
+                active_theme,
                 format!("eq-bank-{}-{index}", device.value()),
                 label,
                 "select authored channel bank",
@@ -288,6 +297,7 @@ pub(in crate::editor::device_panel) fn render_body(
         .is_some_and(|panel| panel.show_input);
     toolbar = toolbar.child(
         text_segment_button(
+            active_theme,
             format!("eq-spectrum-input-{}", device.value()),
             "input",
             "show actual pre-eq input spectrum; output stays visible",
@@ -308,6 +318,7 @@ pub(in crate::editor::device_panel) fn render_body(
         .is_some_and(|p| p.armed);
     toolbar = toolbar.child(
         text_segment_button(
+            active_theme,
             format!("eq-audition-{}", device.value()),
             "listen",
             "hold a node to audition its filter",
@@ -358,6 +369,7 @@ pub(in crate::editor::device_panel) fn render_body(
         let removed = if group.len() > 1 { group } else { vec![id] };
         actions = actions.child(
             text_action_button(
+                active_theme,
                 format!("eq-remove-{}", device.value()),
                 "remove",
                 "remove selected nodes and their automation",
@@ -386,7 +398,7 @@ pub(in crate::editor::device_panel) fn render_body(
     )
     .debug_selector(move || format!("eq-sidebar-{}", device.value()));
     let graph = view.device_overlay_slot_or_inline(entity);
-    crate::device_composition::eq_graph_body(graph, sidebar)
+    crate::device_composition::eq_graph_body(active_theme, graph, sidebar)
         .min_w(px(crate::device_composition::EQ8_FRAME_WIDTH))
         .on_children_prepainted(spectrum::focus_listener(view, cx, device))
         .id(ElementId::Name(

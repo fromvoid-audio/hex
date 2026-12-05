@@ -26,7 +26,9 @@ impl Hover {
 }
 
 /// Main's section body and its opaque header share identity and hover colors.
+#[allow(clippy::too_many_arguments)]
 pub fn surface(
+    theme: impl theme::ThemeSource,
     (left, width): (f32, f32),
     pixel_width: f32,
     chamfer: f32,
@@ -35,8 +37,9 @@ pub fn surface(
     hovered: bool,
     coverage: Option<SectionCoverage>,
 ) -> Div {
-    let colors = theme::section_colors(color, selected, hovered);
-    let hover = theme::section_colors(color, selected, true);
+    let active_theme = theme.active_theme();
+    let colors = theme::section_colors(active_theme, color, selected, hovered);
+    let hover = theme::section_colors(active_theme, color, selected, true);
     hex_widgets::rectangle_surface(left, width, pixel_width)
         .border_0()
         .cursor(gpui::CursorStyle::Arrow)
@@ -57,7 +60,7 @@ pub fn surface(
                         return;
                     };
                     let over = hovered || bounds.contains(&window.mouse_position());
-                    let colors = theme::section_colors(color, selected, over);
+                    let colors = theme::section_colors(active_theme, color, selected, over);
                     paint_fills(
                         bounds,
                         chamfer,
@@ -79,8 +82,8 @@ pub fn marker_only_overlay(color: ElementColor, chamfer: f32, selected: bool) ->
     gpui::div().absolute().inset_0().child(
         canvas(
             |_, _, _| (),
-            move |bounds, _, window, _| {
-                let (fill, outline) = theme::section_marker_only_colors(color, selected);
+            move |bounds, _, window, cx| {
+                let (fill, outline) = theme::section_marker_only_colors(cx, color, selected);
                 paint(bounds, chamfer, fill, None, window);
                 paint_outline(
                     bounds,
@@ -98,17 +101,17 @@ pub fn marker_only_overlay(color: ElementColor, chamfer: f32, selected: bool) ->
 
 /// Match device-chain insertion/replace feedback through its shared secondary
 /// palette token and two-pixel insertion width. Hosts project original targets.
-pub fn insertion_indicator(left: f32) -> Div {
+pub fn insertion_indicator(theme: impl theme::ThemeSource, left: f32) -> Div {
     gpui::div()
         .absolute()
         .left(relative(left))
         .top_0()
         .bottom_0()
         .w(px(2.0))
-        .bg(rgb(theme::color(theme::PaletteRole::Secondary)))
+        .bg(rgb(theme::color_in(theme, theme::PaletteRole::Secondary)))
 }
-pub fn replacement_indicator(left: f32, width: f32) -> Div {
-    let color = theme::color(theme::PaletteRole::Secondary);
+pub fn replacement_indicator(theme: impl theme::ThemeSource, left: f32, width: f32) -> Div {
+    let color = theme::color_in(theme, theme::PaletteRole::Secondary);
     gpui::div()
         .absolute()
         .left(relative(left))
@@ -121,9 +124,16 @@ pub fn replacement_indicator(left: f32, width: f32) -> Div {
 }
 
 /// Header height follows the host's lane minimum while sharing production paint.
-pub fn header(color: ElementColor, selected: bool, hovered: bool, minimum: f32) -> Div {
-    let colors = theme::section_colors(color, selected, hovered);
-    let hover = theme::section_colors(color, selected, true);
+pub fn header(
+    theme: impl theme::ThemeSource,
+    color: ElementColor,
+    selected: bool,
+    hovered: bool,
+    minimum: f32,
+) -> Div {
+    let active_theme = theme.active_theme();
+    let colors = theme::section_colors(active_theme, color, selected, hovered);
+    let hover = theme::section_colors(active_theme, color, selected, true);
     hex_widgets::rectangle_body(0.0, minimum)
         .h(px(minimum))
         .min_h(px(minimum))

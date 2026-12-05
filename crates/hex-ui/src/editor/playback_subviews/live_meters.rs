@@ -38,14 +38,17 @@ pub(in crate::editor) struct LiveMetersView {
 }
 
 impl LiveMetersView {
-    pub(super) fn new(slots: Rc<RefCell<PlaybackOverlaySlots>>) -> Self {
+    pub(super) fn new(
+        slots: Rc<RefCell<PlaybackOverlaySlots>>,
+        theme: impl theme::ThemeSource,
+    ) -> Self {
         Self {
             tracks: BTreeMap::new(),
             returns: BTreeMap::new(),
             main: MeterReading::default(),
             clip_latches: std::collections::HashMap::new(),
             held_peaks: std::collections::HashMap::new(),
-            palette: theme::preferences(),
+            palette: theme::preferences_in(theme),
             slots,
             #[cfg(all(test, feature = "ui-test-support"))]
             render_count: 0,
@@ -163,8 +166,9 @@ impl Render for LiveMetersView {
                 Ok(slots) => (slots.meters.clone(), slots.peak_readouts.clone()),
                 Err(_) => return div().absolute().inset_0(),
             };
-        let style = theme::track_meter_style();
-        let colors = theme::meter_colors();
+        let active_theme = theme::ActiveTheme::get(cx);
+        let style = theme::track_meter_style(active_theme);
+        let colors = theme::meter_colors(active_theme);
         let bar_w = hex_widgets::STEREO_PEAK_BAR_WIDTH;
         let bar_gap = hex_widgets::STEREO_PEAK_BAR_GAP;
         let unity_fraction = hex_ui_model::track_meter_scale::UNITY_FRACTION;
@@ -404,7 +408,7 @@ impl Render for LiveMetersView {
                     })),
             );
         }
-        let control_style = theme::control_style();
+        let control_style = theme::control_style(active_theme);
         for (index, slot) in peak_slots.into_iter().enumerate() {
             let visible = slot.bounds.intersect(&slot.clip_mask);
             if visible.is_empty() {

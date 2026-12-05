@@ -166,7 +166,8 @@ impl EditorView {
                 "interface rate · {}",
                 rate_label(self.interface_rate())
             )));
-        let style = theme::control_style();
+        let active_theme = theme::ActiveTheme::get(cx);
+        let style = theme::control_style(active_theme);
         let applying = self.settings.project_rate.applying();
         let available = choices.is_some() && !applying;
         let selectors = CHOICES.into_iter().map(|choice| {
@@ -176,7 +177,7 @@ impl EditorView {
             };
             let selected = choices.is_some_and(|(_, draft, _)| draft == choice);
             let id = format!("project rate {label}");
-            hex_widgets::action(theme::text(label), theme::action_style())
+            hex_widgets::action(theme::text(label), theme::action_style(active_theme))
                 .id(gpui::SharedString::from(id.clone()))
                 .debug_selector(move || id.clone())
                 .border_1()
@@ -204,7 +205,7 @@ impl EditorView {
                     } else {
                         "apply rate"
                     }),
-                    theme::action_style(),
+                    theme::action_style(active_theme),
                 )
                 .id("apply project rate")
                 .debug_selector(|| "apply project rate".into())

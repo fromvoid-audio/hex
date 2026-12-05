@@ -12,6 +12,7 @@ pub(super) fn macro_panel_with_targets(
     view_data: Option<&NativeDeviceView>,
     is_effect: bool,
 ) -> Option<AnyElement> {
+    let active_theme = theme::ActiveTheme::get(cx);
     let state = view.state.as_ref()?;
     let id = device.id();
     let revision = state.revision;
@@ -54,7 +55,7 @@ pub(super) fn macro_panel_with_targets(
         "device-macro-slots",
         "macros",
         "no macros",
-        theme::device_style(theme::DeviceStyleRole::Control),
+        theme::device_style(active_theme, theme::DeviceStyleRole::Control),
     );
     let armed_macro = selected.is_some_and(|output| {
         bank.sources().iter().any(|source| {
@@ -67,22 +68,29 @@ pub(super) fn macro_panel_with_targets(
     if armed_macro || can_add_macro {
         let mut header_actions = div().flex().items_center().gap(px(2.0));
         if armed_macro {
-            let control = action(format!("macro-done-{}", id.value()), theme::text("done"))
-                .on_click(cx.listener(move |view, _, _, cx| {
-                    cx.stop_propagation();
-                    view.device_panel.mapping_source = None;
-                    cx.notify();
-                }));
+            let control = action(
+                active_theme,
+                format!("macro-done-{}", id.value()),
+                theme::text("done"),
+            )
+            .on_click(cx.listener(move |view, _, _, cx| {
+                cx.stop_propagation();
+                view.device_panel.mapping_source = None;
+                cx.notify();
+            }));
             header_actions = header_actions.child(control);
         }
         if can_add_macro {
-            let control = action(format!("add-macro-{}", id.value()), theme::text("+")).on_click(
-                cx.listener(move |view, _, _, cx| {
-                    cx.stop_propagation();
-                    submit(view, generation, revision, id, Edit::Add(SourceKind::Macro));
-                    cx.notify();
-                }),
-            );
+            let control = action(
+                active_theme,
+                format!("add-macro-{}", id.value()),
+                theme::text("+"),
+            )
+            .on_click(cx.listener(move |view, _, _, cx| {
+                cx.stop_propagation();
+                submit(view, generation, revision, id, Edit::Add(SourceKind::Macro));
+                cx.notify();
+            }));
             header_actions = header_actions.child(control);
         }
         cfg.header_action = Some(header_actions.into_any_element());
@@ -96,7 +104,7 @@ pub(super) fn macro_panel_with_targets(
             continue;
         }
         macro_index += 1;
-        let color = theme::element_colors(source.color).accent;
+        let color = theme::element_colors(active_theme, source.color).accent;
         let (preview, value, base) = if matches!(kind, SourceKind::Macro) {
             let eff = effective_macro_slot_value(bank, source);
             (

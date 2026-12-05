@@ -46,10 +46,16 @@ fn bodies(editor: &Entity<EditorView>, visual: &mut VisualTestContext) -> Vec<[i
     });
     let body_height = (row_height - 2.0 * super::NOTE_ROW_INSET).max(1.0);
     let scale = gpui::ScaledPixels::from(visual.update(|window, _| window.scale_factor()));
-    let primary: gpui::Background =
-        gpui::rgb(crate::theme::color(crate::theme::PaletteRole::Primary)).into();
-    let secondary: gpui::Background =
-        gpui::rgb(crate::theme::color(crate::theme::PaletteRole::Secondary)).into();
+    let primary: gpui::Background = gpui::rgb(crate::theme::color_in(
+        &*visual,
+        crate::theme::PaletteRole::Primary,
+    ))
+    .into();
+    let secondary: gpui::Background = gpui::rgb(crate::theme::color_in(
+        &*visual,
+        crate::theme::PaletteRole::Secondary,
+    ))
+    .into();
     let mut result: Vec<_> = visual
         .rendered_filled_quads("midi-note-roll")
         .into_iter()

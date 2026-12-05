@@ -65,54 +65,55 @@ impl EditorView {
             .range(viewport.start..viewport.end()?)
             .peekable();
         frames.peek()?;
-        let color = rgb(theme::color(theme::PaletteRole::WarmAccent));
+        let active_theme = theme::ActiveTheme::get(cx);
+        let color = rgb(theme::color_in(
+            active_theme,
+            theme::PaletteRole::WarmAccent,
+        ));
         let generation = self.project_generation;
         let entity = cx.entity();
-        let handle = |frame, top: bool| {
-            let edge = if top {
-                "review-marker-top"
-            } else {
-                "review-marker-bottom"
-            };
-            div()
-                .id((edge, frame))
-                .debug_selector(move || format!("{edge}-{frame}"))
-                .absolute()
-                .left(relative(position(frame, viewport)))
-                .ml(px(-6.0))
-                .when(top, |el| el.top_0())
-                .when(!top, |el| el.bottom_0())
-                .size(px(13.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .occlude()
-                .cursor_pointer()
-                .child(
-                    div()
-                        .size(px(7.0))
-                        .border_1()
-                        .border_color(color)
-                        .bg(rgb(theme::color(theme::PaletteRole::Background))),
-                )
-                .tooltip(|_, cx| {
-                    cx.new(|_| crate::editor::transport::MiniTooltip {
-                        kind: crate::tooltips::Kind::Identification,
-                        description: "remove review marker".into(),
+        let handle =
+            |frame, top: bool| {
+                let edge = if top {
+                    "review-marker-top"
+                } else {
+                    "review-marker-bottom"
+                };
+                div()
+                    .id((edge, frame))
+                    .debug_selector(move || format!("{edge}-{frame}"))
+                    .absolute()
+                    .left(relative(position(frame, viewport)))
+                    .ml(px(-6.0))
+                    .when(top, |el| el.top_0())
+                    .when(!top, |el| el.bottom_0())
+                    .size(px(13.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .occlude()
+                    .cursor_pointer()
+                    .child(div().size(px(7.0)).border_1().border_color(color).bg(rgb(
+                        theme::color_in(active_theme, theme::PaletteRole::Background),
+                    )))
+                    .tooltip(|_, cx| {
+                        cx.new(|_| crate::editor::transport::MiniTooltip {
+                            kind: crate::tooltips::Kind::Identification,
+                            description: "remove review marker".into(),
+                        })
+                        .into()
                     })
-                    .into()
-                })
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(cx.listener(move |view, event: &gpui::ClickEvent, _, cx| {
-                    if event.standard_click()
-                        && view.project_generation == generation
-                        && view.timeline_nav.locators.review_frames.remove(&frame)
-                    {
-                        cx.notify();
-                    }
-                    cx.stop_propagation();
-                }))
-        };
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(cx.listener(move |view, event: &gpui::ClickEvent, _, cx| {
+                        if event.standard_click()
+                            && view.project_generation == generation
+                            && view.timeline_nav.locators.review_frames.remove(&frame)
+                        {
+                            cx.notify();
+                        }
+                        cx.stop_propagation();
+                    }))
+            };
         let lines = frames.clone().map(|&frame| {
             div()
                 .absolute()

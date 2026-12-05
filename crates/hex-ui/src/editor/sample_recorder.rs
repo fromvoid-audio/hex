@@ -133,8 +133,13 @@ struct Row {
 
 // The waveform adapter uses an icon-width hit target. Recorder labels
 // need their own text-sized surfaces, including their horizontal padding.
-fn button(label: &'static str, tooltip: &'static str, id: (&'static str, u64)) -> Stateful<Div> {
-    super::waveform::button(label, tooltip, id)
+fn button(
+    theme: impl theme::ThemeSource,
+    label: &'static str,
+    tooltip: &'static str,
+    id: (&'static str, u64),
+) -> Stateful<Div> {
+    super::waveform::button(theme, label, tooltip, id)
         .w_auto()
         .px_1()
         .whitespace_nowrap()
@@ -160,13 +165,17 @@ impl EditorView {
     }
 
     pub(super) fn sample_arm_button(&self, arm: Arm, cx: &mut Context<Self>) -> Stateful<Div> {
+        let active_theme = theme::ActiveTheme::get(cx);
         let armed = self.device_panel.sample_recorder.generation == Some(self.project_generation)
             && self.device_panel.sample_recorder.armed.contains(&arm);
         let (background, text) = if armed {
-            let background = theme::color(theme::PaletteRole::Recording);
-            (background, theme::color(theme::PaletteRole::Background))
+            let background = active_theme.color(theme::PaletteRole::Recording);
+            (
+                background,
+                active_theme.color(theme::PaletteRole::Background),
+            )
         } else {
-            super::track_gain::activator_colors(false)
+            super::track_gain::activator_colors(active_theme, false)
         };
         let (key, id) = arm.identity();
         toggle_button_with_style(
@@ -177,14 +186,14 @@ impl EditorView {
                 "arm for sampling"
             },
             (key, id),
-            theme::action_style().with_state_colors(background, text),
+            theme::action_style(active_theme).with_state_colors(background, text),
         )
         .debug_selector(move || format!("{key}-{id}"))
         .w(px(16.0))
         .h(px(14.0))
         .text_size(px(10.0))
         .border_1()
-        .border_color(rgb(theme::control_style().border))
+        .border_color(rgb(theme::control_style(active_theme).border))
         .flex_shrink_0()
         .on_click(cx.listener(move |view, _, _, cx| {
             cx.stop_propagation();
@@ -247,6 +256,7 @@ impl EditorView {
             "recorder"
         };
         button(
+            &*cx,
             label,
             "switch spectrum and recorder",
             ("sample-recorder-mode", 0),
@@ -655,6 +665,7 @@ impl EditorView {
         height: f32,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
+        let active_theme = theme::ActiveTheme::get(cx);
         let waveform = self.take_waveform_panel(cx);
         let waveform_open = waveform.is_some();
         let phase = self.device_panel.sample_recorder.phase;
@@ -674,7 +685,7 @@ impl EditorView {
             .flex_col()
             .text_xs()
             .border_b_1()
-            .border_color(rgb(theme::color(theme::PaletteRole::Border)))
+            .border_color(rgb(active_theme.color(theme::PaletteRole::Border)))
             .child(
                 div()
                     .h(px(22.0))
@@ -683,7 +694,7 @@ impl EditorView {
                     .items_center()
                     .gap_2()
                     .px_1()
-                    .bg(rgb(theme::color(theme::PaletteRole::Surface)))
+                    .bg(rgb(active_theme.color(theme::PaletteRole::Surface)))
                     .child(
                         div()
                             .min_w_0()
@@ -693,6 +704,7 @@ impl EditorView {
                     .child(self.sample_recorder_mode_button(cx))
                     .child(
                         button(
+                            active_theme,
                             if phase.is_some() { "stop" } else { "record" },
                             "start or stop sample recording",
                             ("sample-record", 0),
@@ -704,6 +716,7 @@ impl EditorView {
                     )
                     .child(
                         button(
+                            active_theme,
                             if matches!(
                                 self.device_panel.sample_recorder.rolling_source,
                                 Some(RollingSource::Track(_))
@@ -722,6 +735,7 @@ impl EditorView {
                     )
                     .child(
                         button(
+                            active_theme,
                             "keep 60s",
                             "keep latest 60s rolling ram audio capture (cmd-shift-k)",
                             ("rolling-keep", 0),
@@ -958,7 +972,7 @@ mod tests {
             visual.run_until_parked();
             assert_eq!(
                 visual.rendered_background(selector),
-                Some(rgb(theme::color(theme::PaletteRole::Recording)).into())
+                Some(rgb(theme::color_in(&visual, theme::PaletteRole::Recording)).into())
             );
         }
         let switch = visual
@@ -987,7 +1001,7 @@ mod tests {
         assert!(column.contains(&arm.center()));
         assert_eq!(
             visual.rendered_background("sample-arm-main-0"),
-            Some(rgb(theme::color(theme::PaletteRole::Recording)).into())
+            Some(rgb(theme::color_in(&visual, theme::PaletteRole::Recording)).into())
         );
         visual.simulate_click(arm.center(), Modifiers::default());
         visual.run_until_parked();

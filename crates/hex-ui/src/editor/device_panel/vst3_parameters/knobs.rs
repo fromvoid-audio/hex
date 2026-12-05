@@ -12,7 +12,7 @@ pub(in crate::editor) fn placeholder_knob(
         NumericControlPresentation::MicroDial,
         spec,
         0.5,
-        theme::control_style(),
+        theme::control_style(&*cx),
     )
     .ok()?;
     let control = cx.new(|cx| {
@@ -113,7 +113,7 @@ pub(in crate::editor) fn row_placeholder(
             format!("vst3-placeholder-{}-{}", device.value(), row.id),
             label,
             checked,
-            theme::control_style(),
+            theme::control_style(&*cx),
         )
         .ok()?
         .with_appearance(ToggleAppearance::CompactButton);
@@ -129,7 +129,7 @@ pub(in crate::editor) fn row_placeholder(
             NumericControlPresentation::MicroDial,
             spec,
             initial_value,
-            theme::control_style(),
+            theme::control_style(&*cx),
         )
         .ok()?;
         let control = cx.new(|cx| {
@@ -328,7 +328,7 @@ fn create_toggle(
         checked,
         initial_display.as_deref(),
     )));
-    let config = ToggleConfig::new(control_id, label, checked, theme::control_style())
+    let config = ToggleConfig::new(control_id, label, checked, theme::control_style(&*cx))
         .ok()?
         .with_appearance(ToggleAppearance::CompactButton)
         .with_queue_busy_clicks(true);
@@ -457,7 +457,7 @@ fn create_numeric_knob(
         NumericControlPresentation::MicroDial,
         spec,
         initial_value,
-        theme::control_style(),
+        theme::control_style(&*cx),
     )
     .ok()?;
     let availability =

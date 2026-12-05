@@ -43,10 +43,13 @@ impl EditorView {
                 crate::editor::trim::rendered_clip_width(lane.width, width)
             });
         let has_border = hex_widgets::rectangle_border_width(pixel_width) > 0.0;
+        let active_theme = theme::ActiveTheme::get(cx);
         let active = clip.active();
         let detail_opacity = theme::clip_detail_opacity(active);
-        let fill = theme::clip_activity_fill(track.color(), clip.flavor(), false, active);
+        let fill =
+            theme::clip_activity_fill(active_theme, track.color(), clip.flavor(), false, active);
         let color = theme::clip_activity_outline(
+            active_theme,
             active,
             if self.clip_is_selected(clip.id()) {
                 theme::PaletteRole::Primary
@@ -77,6 +80,7 @@ impl EditorView {
             })
             .children(
                 aligned_clip_grid_layer(
+                    active_theme,
                     grid,
                     visible_start,
                     visible_end,
@@ -124,6 +128,7 @@ impl EditorView {
                     &state.project,
                     visible_start,
                     visible_end,
+                    active_theme,
                 )
                 .opacity(detail_opacity),
             )
@@ -203,10 +208,18 @@ impl EditorView {
                 crate::editor::trim::rendered_clip_width(lane.width, width)
             });
         let has_border = hex_widgets::rectangle_border_width(pixel_width) > 0.0;
+        let active_theme = theme::ActiveTheme::get(cx);
         let active = preview_clip.active();
         let detail_opacity = theme::clip_detail_opacity(active);
-        let fill = theme::clip_activity_fill(track.color(), preview_clip.flavor(), false, active);
+        let fill = theme::clip_activity_fill(
+            active_theme,
+            track.color(),
+            preview_clip.flavor(),
+            false,
+            active,
+        );
         let color = theme::clip_activity_outline(
+            active_theme,
             active,
             if self.clip_is_selected(original_clip.id()) {
                 theme::PaletteRole::Primary
@@ -237,6 +250,7 @@ impl EditorView {
             })
             .children(
                 aligned_clip_grid_layer(
+                    active_theme,
                     grid,
                     visible_start,
                     visible_end,
@@ -307,6 +321,7 @@ impl EditorView {
                     &state.project,
                     visible_start,
                     visible_end,
+                    active_theme,
                 )
                 .opacity(detail_opacity),
             )

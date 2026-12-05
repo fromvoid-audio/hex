@@ -151,7 +151,7 @@ impl EditorView {
             .flex()
             .justify_end()
             .border_b_1()
-            .border_color(rgb(theme::color(theme::PaletteRole::Border)))
+            .border_color(rgb(theme::color_in(&*cx, theme::PaletteRole::Border)))
             .children(
                 self.proposed_plugin_surface(ProposalSurface::ArrangementTrack, cx)
                     .map(|header| header.w(px(self.track_header_width()))),
@@ -249,9 +249,10 @@ impl EditorView {
                 ("device-chain-loading-cancel", "device-chain-loading-status")
             }
         };
+        let active_theme = theme::ActiveTheme::get(cx);
         let button = hex_widgets::action(
             theme::text(if failed { "dismiss" } else { "cancel" }),
-            theme::action_style(),
+            theme::action_style(active_theme),
         )
         .id(action_id)
         .debug_selector(move || action_id.into())
@@ -260,10 +261,10 @@ impl EditorView {
         .text_xs()
         .track_focus(&focus)
         .key_context("hex_plugin_proposal")
-        .focus(|style| {
+        .focus(move |style| {
             style
                 .border_1()
-                .border_color(rgb(theme::color(theme::PaletteRole::Text)))
+                .border_color(rgb(active_theme.color(theme::PaletteRole::Text)))
         })
         .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(cx.listener(move |view, _, window, cx| action(view, window, cx)))
@@ -281,7 +282,7 @@ impl EditorView {
                 .when(matches!(surface, ProposalSurface::SessionTrack), |header| {
                     header.h_full().line_height(px(11.0))
                 })
-                .bg(rgb(theme::color(theme::PaletteRole::Surface)))
+                .bg(rgb(active_theme.color(theme::PaletteRole::Surface)))
                 .child(
                     div()
                         .min_w_0()
@@ -290,7 +291,7 @@ impl EditorView {
                         .child(div().truncate().child(theme::text(title)))
                         .child(
                             div()
-                                .text_color(rgb(theme::color(if failed {
+                                .text_color(rgb(active_theme.color(if failed {
                                     theme::PaletteRole::Error
                                 } else {
                                     theme::PaletteRole::Muted

@@ -39,6 +39,7 @@ pub(super) fn render_body(
     device: DeviceId,
     device_view: &NativeDeviceView,
 ) -> Stateful<Div> {
+    let active_theme = theme::ActiveTheme::get(cx);
     let identity = DeviceControlIdentity {
         class: NativeDeviceClass::Effect,
         type_id: device_view.type_id,
@@ -66,6 +67,7 @@ pub(super) fn render_body(
     };
 
     let mod_rail = crate::device_composition::dense_rail(
+        active_theme,
         crate::device_composition::rail_column()
             .h_full()
             .justify_between()
@@ -75,7 +77,10 @@ pub(super) fn render_body(
                     .h(px(10.0))
                     .flex_shrink_0()
                     .text_size(px(7.0))
-                    .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                    .text_color(rgb(theme::color_in(
+                        active_theme,
+                        theme::PaletteRole::Muted,
+                    )))
                     .child(theme::text("modulation")),
             )
             .child(
@@ -99,6 +104,7 @@ pub(super) fn render_body(
     .flex_shrink_0();
 
     let tone_rail = crate::device_composition::dense_rail(
+        active_theme,
         crate::device_composition::rail_column()
             .h_full()
             .justify_between()
@@ -108,7 +114,10 @@ pub(super) fn render_body(
                     .h(px(10.0))
                     .flex_shrink_0()
                     .text_size(px(7.0))
-                    .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                    .text_color(rgb(theme::color_in(
+                        active_theme,
+                        theme::PaletteRole::Muted,
+                    )))
                     .child(theme::text("tone · mix")),
             )
             .child(
@@ -131,7 +140,7 @@ pub(super) fn render_body(
     .w(px(RAIL_WIDTH))
     .flex_shrink_0();
 
-    crate::device_composition::split_body(mod_rail, tone_rail)
+    crate::device_composition::split_body(active_theme, mod_rail, tone_rail)
         .justify_between()
         .id(ElementId::Name(
             format!("device-body-{}", device.value()).into(),

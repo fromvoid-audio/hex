@@ -626,8 +626,8 @@ fn automation_lock_toggle_renders_and_gates_time_range_duplicate_and_delete(
     });
     pump(&editor, &mut visual);
 
-    let active = gpui::rgb(theme::control_style().accent).into();
-    let inactive = gpui::rgb(theme::action_style().background).into();
+    let active = gpui::rgb(theme::control_style(&visual).accent).into();
+    let inactive = gpui::rgb(theme::action_style(&visual).background).into();
     let lock_bounds = visual
         .debug_bounds("automation-lock-toggle")
         .expect("automation lock toggle button should render in transport");

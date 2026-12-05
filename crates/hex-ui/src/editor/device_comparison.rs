@@ -60,8 +60,10 @@ pub(super) fn actions(
     };
     let id = device.id();
     let control_id = format!("device-comparison-{}", id.value());
+    let active_theme = theme::ActiveTheme::get(cx);
     let button = if target.owner.type_id == hex_lattice_contract::VST3_DEVICE_TYPE_ID {
         device_panel::segment_button(
+            active_theme,
             control_id,
             label,
             "click to switch · right-click to copy",
@@ -71,8 +73,8 @@ pub(super) fn actions(
     } else {
         // The letter and its position both identify the installed slot. The
         // entire rail remains a single switch, including the unfilled half.
-        let active = theme::device_segment_style(true);
-        let rail = hex_widgets::action_surface(theme::device_segment_style(false))
+        let active = theme::device_segment_style(active_theme, true);
+        let rail = hex_widgets::action_surface(theme::device_segment_style(active_theme, false))
             .w(px(hex_widgets::DEVICE_FRAME_HEADER_WIDTH
                 - 2.0 * hex_widgets::DEVICE_FRAME_HEADER_PADDING))
             .h(px(hex_widgets::DEVICE_HEADER_ACTION_SIZE))

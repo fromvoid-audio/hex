@@ -51,7 +51,7 @@ impl EditorView {
                     self.settings.theme.before_open = colors;
                     theme::apply_preferences_in(cx, colors);
                 } else {
-                    self.settings.theme.before_open = theme::preferences_in(cx);
+                    self.settings.theme.before_open = theme::preferences_in(&*cx);
                     self.settings.theme.error = Some(
                         "saved theme colors need more contrast; adjust the colors before saving"
                             .into(),
@@ -96,7 +96,7 @@ impl EditorView {
         {
             self.settings.theme.error = None;
         }
-        self.settings.theme.before_open = theme::preferences();
+        self.settings.theme.before_open = theme::preferences_in(&*cx);
         if theme::colors_are_legible(self.settings.theme.draft) {
             self.settings.theme.draft = self.settings.theme.before_open;
         }
@@ -316,7 +316,7 @@ impl EditorView {
             return false;
         }
         if self.settings.theme.open {
-            theme::apply_preferences(self.settings.theme.before_open);
+            theme::apply_preferences_in(cx, self.settings.theme.before_open);
             self.settings.theme.draft = self.settings.theme.before_open;
             self.settings.theme.open = false;
             self.settings.theme.controls.clear();

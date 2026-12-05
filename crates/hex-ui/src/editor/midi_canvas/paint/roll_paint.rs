@@ -47,6 +47,7 @@ pub(super) fn paint_roll_content(
     if width <= 0.0 {
         return None;
     }
+    let active_theme = theme::ActiveTheme::get(cx);
     entity.read(cx).renew_midi_marquee_pointer(
         false,
         crate::editor::midi_stroke::CanvasBounds {
@@ -157,7 +158,7 @@ pub(super) fn paint_roll_content(
                     point(bounds.origin.x + px(left), bounds.origin.y),
                     size(px(right - left), bounds.size.height),
                 ),
-                gpui::Hsla::from(rgb(theme::time_selection_fill()))
+                gpui::Hsla::from(rgb(theme::time_selection_fill(active_theme)))
                     .opacity(theme::TIME_SELECTION_OPACITY),
             ));
         }
@@ -205,9 +206,9 @@ pub(super) fn paint_roll_content(
             width,
             1.0,
             if row % 6 == 0 {
-                theme::color(theme::PaletteRole::Border)
+                active_theme.color(theme::PaletteRole::Border)
             } else {
-                theme::color(theme::PaletteRole::Grid)
+                active_theme.color(theme::PaletteRole::Grid)
             },
         );
     }
@@ -239,9 +240,9 @@ pub(super) fn paint_roll_content(
                 if relative.rem_euclid(i128::from(crate::editor::midi_viewport_grid::ACCENT_PERIOD))
                     == 0
                 {
-                    theme::color(theme::PaletteRole::Border)
+                    active_theme.color(theme::PaletteRole::Border)
                 } else {
-                    theme::color(theme::PaletteRole::Grid)
+                    active_theme.color(theme::PaletteRole::Grid)
                 },
             );
         }
@@ -288,7 +289,7 @@ pub(super) fn paint_roll_content(
         };
         let (y, note_height) = note_band(note.y);
         let w = right - x;
-        let color = rgb(theme::color(if note.active {
+        let color = rgb(active_theme.color(if note.active {
             theme::PaletteRole::Secondary
         } else {
             theme::PaletteRole::Muted
@@ -303,7 +304,7 @@ pub(super) fn paint_roll_content(
                     left: px(if w >= 3.0 && ends.0 { 1.0 } else { 0.0 }),
                     right: px(if w >= 3.0 && ends.1 { 1.0 } else { 0.0 }),
                 })
-                .border_color(rgb(theme::color(theme::PaletteRole::Background))),
+                .border_color(rgb(active_theme.color(theme::PaletteRole::Background))),
             );
         }
     }
@@ -335,7 +336,7 @@ pub(super) fn paint_roll_content(
         };
         let (y, note_height) = note_band(note.y);
         let w = right - x;
-        let color = rgb(theme::color(if note.active {
+        let color = rgb(active_theme.color(if note.active {
             theme::PaletteRole::Primary
         } else {
             theme::PaletteRole::Muted
@@ -354,7 +355,7 @@ pub(super) fn paint_roll_content(
                     left: px(if w >= 3.0 && ends.0 { 1.0 } else { 0.0 }),
                     right: px(if w >= 3.0 && ends.1 { 1.0 } else { 0.0 }),
                 })
-                .border_color(rgb(theme::color(theme::PaletteRole::Text))),
+                .border_color(rgb(active_theme.color(theme::PaletteRole::Text))),
             );
         }
     }
@@ -384,7 +385,7 @@ pub(super) fn paint_roll_content(
                 start >= beat_start,
                 end <= beat_start + i128::from(raw_span),
             );
-            let color = rgb(theme::color(theme::PaletteRole::Primary));
+            let color = rgb(active_theme.color(theme::PaletteRole::Primary));
             if let Some(body) = note_quad(x, y, right - x, note_height, ends, color.into()) {
                 window.paint_quad(body);
             }
@@ -401,7 +402,7 @@ pub(super) fn paint_roll_content(
                 start >= beat_start,
                 end <= beat_start + i128::from(raw_span),
             );
-            let color = gpui::Hsla::from(rgb(theme::color(theme::PaletteRole::Recording)))
+            let color = gpui::Hsla::from(rgb(active_theme.color(theme::PaletteRole::Recording)))
                 .opacity(if held { 1.0 } else { 0.8 });
             if let Some(body) = note_quad(x, y, right - x, note_height, ends, color) {
                 window.paint_quad(body);
@@ -414,7 +415,7 @@ pub(super) fn paint_roll_content(
         {
             let (y, note_height) = note_band(note.y);
             let ends = (note.leading_edge_visible, note.trailing_edge_visible);
-            let color = rgb(theme::color(
+            let color = rgb(active_theme.color(
                 if canvas_scene.note(id).is_some_and(|n| !n.active) {
                     theme::PaletteRole::Muted
                 } else if draw_selected.binary_search(&id).is_ok() {
@@ -460,7 +461,7 @@ pub(super) fn paint_roll_content(
             if let Some((x, right)) = crate::editor::midi_scene::pixel_bounds(note, width) {
                 let (y, note_height) = note_band(note.y);
                 let ends = (note.leading_edge_visible, note.trailing_edge_visible);
-                let color = rgb(theme::color(if original.active {
+                let color = rgb(active_theme.color(if original.active {
                     theme::PaletteRole::Primary
                 } else {
                     theme::PaletteRole::Muted
@@ -500,7 +501,7 @@ pub(super) fn paint_roll_content(
                             px(1.0)
                         },
                     })
-                    .border_color(rgb(theme::color(theme::PaletteRole::SecondaryText))),
+                    .border_color(rgb(active_theme.color(theme::PaletteRole::SecondaryText))),
             );
         }
     }
@@ -509,37 +510,24 @@ pub(super) fn paint_roll_content(
         let top = first[1].min(last[1]);
         let width = (first[0] - last[0]).abs();
         let height = (first[1] - last[1]).abs();
-        quad(
-            window,
-            left,
-            top,
-            width.max(1.0),
-            1.0,
-            theme::color(theme::PaletteRole::Primary),
-        );
+        let marquee_color = active_theme.color(theme::PaletteRole::Primary);
+        quad(window, left, top, width.max(1.0), 1.0, marquee_color);
         quad(
             window,
             left,
             top + height,
             width.max(1.0),
             1.0,
-            theme::color(theme::PaletteRole::Primary),
+            marquee_color,
         );
-        quad(
-            window,
-            left,
-            top,
-            1.0,
-            height.max(1.0),
-            theme::color(theme::PaletteRole::Primary),
-        );
+        quad(window, left, top, 1.0, height.max(1.0), marquee_color);
         quad(
             window,
             left + width,
             top,
             1.0,
             height.max(1.0),
-            theme::color(theme::PaletteRole::Primary),
+            marquee_color,
         );
     }
 
@@ -564,7 +552,7 @@ pub(super) fn paint_roll_content(
             y - 1.0,
             right - left,
             2.0,
-            theme::color(theme::PaletteRole::Primary),
+            active_theme.color(theme::PaletteRole::Primary),
         );
     }
 
@@ -580,7 +568,7 @@ pub(super) fn paint_roll_content(
             0.0,
             1.0,
             height,
-            theme::color(theme::PaletteRole::Text),
+            active_theme.color(theme::PaletteRole::Text),
         );
         let cap_left = (x - 3.0).max(0.0);
         quad(
@@ -589,7 +577,7 @@ pub(super) fn paint_roll_content(
             0.0,
             7.0_f32.min(width - cap_left),
             3.0,
-            theme::color(theme::PaletteRole::Primary),
+            active_theme.color(theme::PaletteRole::Primary),
         );
     }
 

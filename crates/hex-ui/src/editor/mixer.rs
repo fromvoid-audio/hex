@@ -10,6 +10,7 @@ impl EditorView {
         if show_main {
             super::track_gain::retire_stale(self, cx);
         }
+        let active_theme = theme::ActiveTheme::get(cx);
         let mut strip = div()
             .h(px(26.0))
             .flex_shrink_0()
@@ -18,8 +19,14 @@ impl EditorView {
             .gap_1()
             .px_2()
             .border_t_1()
-            .border_color(rgb(theme::color(theme::PaletteRole::Border)))
-            .bg(rgb(theme::color(theme::PaletteRole::Surface)))
+            .border_color(rgb(theme::color_in(
+                active_theme,
+                theme::PaletteRole::Border,
+            )))
+            .bg(rgb(theme::color_in(
+                active_theme,
+                theme::PaletteRole::Surface,
+            )))
             .text_xs();
         let Some(state) = self.state.clone() else {
             return strip;
@@ -33,20 +40,25 @@ impl EditorView {
                     hex_session::service::text::verbatim(track.name()),
                 )))
                 .child(
-                    button("◀", "balance left", ("balance-left", id.value())).on_click(
-                        cx.listener(move |view, _, _, cx| {
-                            view.enqueue(Request::Edit(Command::from(
-                                hex_project::TrackCommand::BalanceBy {
-                                    track: id,
-                                    amount: -0.1,
-                                },
-                            )));
-                            cx.notify();
-                        }),
-                    ),
+                    button(
+                        active_theme,
+                        "◀",
+                        "balance left",
+                        ("balance-left", id.value()),
+                    )
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        view.enqueue(Request::Edit(Command::from(
+                            hex_project::TrackCommand::BalanceBy {
+                                track: id,
+                                amount: -0.1,
+                            },
+                        )));
+                        cx.notify();
+                    })),
                 )
                 .child(
                     button(
+                        active_theme,
                         "•",
                         "reset balance to center",
                         ("balance-reset", id.value()),
@@ -62,22 +74,29 @@ impl EditorView {
                     })),
                 )
                 .child(
-                    button("▶", "balance right", ("balance-right", id.value())).on_click(
-                        cx.listener(move |view, _, _, cx| {
-                            view.enqueue(Request::Edit(Command::from(
-                                hex_project::TrackCommand::BalanceBy {
-                                    track: id,
-                                    amount: 0.1,
-                                },
-                            )));
-                            cx.notify();
-                        }),
-                    ),
+                    button(
+                        active_theme,
+                        "▶",
+                        "balance right",
+                        ("balance-right", id.value()),
+                    )
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        view.enqueue(Request::Edit(Command::from(
+                            hex_project::TrackCommand::BalanceBy {
+                                track: id,
+                                amount: 0.1,
+                            },
+                        )));
+                        cx.notify();
+                    })),
                 )
                 .child(
                     div()
                         .w(px(100.0))
-                        .text_color(rgb(theme::color(theme::PaletteRole::SecondaryText)))
+                        .text_color(rgb(theme::color_in(
+                            active_theme,
+                            theme::PaletteRole::SecondaryText,
+                        )))
                         .child(theme::text(balance_label(track.balance()))),
                 );
         }
@@ -122,15 +141,16 @@ impl EditorView {
         }
         if let Some(fades) = self.selected_fade_controls(&state, cx) {
             strip = strip.children([
-                div()
-                    .w(px(1.0))
-                    .h(px(16.0))
-                    .bg(rgb(theme::color(theme::PaletteRole::Border))),
+                div().w(px(1.0)).h(px(16.0)).bg(rgb(theme::color_in(
+                    active_theme,
+                    theme::PaletteRole::Border,
+                ))),
                 fades,
             ]);
         }
         strip = strip.child(
             button(
+                active_theme,
                 "routing",
                 "show track audio and midi routing",
                 ("routing-toggle", 0),

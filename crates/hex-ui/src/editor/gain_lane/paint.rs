@@ -17,6 +17,7 @@ pub(in crate::editor) fn view(
     grid: Rc<[GridLine]>,
     cx: &mut Context<EditorView>,
 ) -> Option<gpui::Stateful<Div>> {
+    let active_theme = theme::ActiveTheme::get(cx);
     if view.tracks.automation_view.enabled {
         return None;
     }
@@ -40,6 +41,7 @@ pub(in crate::editor) fn view(
         .overflow_hidden()
         .child(
             button(
+                active_theme,
                 "‹",
                 "previous authored point · includes coincident frames",
                 ("gain-point-prev", track_id.value()),
@@ -51,6 +53,7 @@ pub(in crate::editor) fn view(
         )
         .child(
             button(
+                active_theme,
                 "›",
                 "next authored point · includes coincident frames",
                 ("gain-point-next", track_id.value()),
@@ -62,6 +65,7 @@ pub(in crate::editor) fn view(
         )
         .child(
             button(
+                active_theme,
                 "+",
                 "add or upsert point at arrangement cursor",
                 ("gain-point-add", track_id.value()),
@@ -116,6 +120,7 @@ pub(in crate::editor) fn view(
         ] {
             controls = controls.child(
                 button(
+                    active_theme,
                     label,
                     "point outgoing interpolation",
                     (
@@ -132,11 +137,14 @@ pub(in crate::editor) fn view(
                 } else {
                     46.0
                 }))
-                .text_color(rgb(theme::color(if point.outgoing == mode {
-                    theme::PaletteRole::Secondary
-                } else {
-                    theme::PaletteRole::Muted
-                })))
+                .text_color(rgb(theme::color_in(
+                    active_theme,
+                    if point.outgoing == mode {
+                        theme::PaletteRole::Secondary
+                    } else {
+                        theme::PaletteRole::Muted
+                    },
+                )))
                 .on_click(cx.listener(move |view, _, _, cx| {
                     if view.gain_action_admitted(cx)
                         && view.begin_gain_draft(
@@ -155,6 +163,7 @@ pub(in crate::editor) fn view(
         }
         controls = controls.child(
             button(
+                active_theme,
                 "−",
                 "remove selected authored point(s)",
                 ("gain-point-remove", track_id.value()),
@@ -168,6 +177,7 @@ pub(in crate::editor) fn view(
     controls = controls
         .child(
             button(
+                active_theme,
                 "clear",
                 "clear lane · restore static gain fallback",
                 ("gain-lane-clear", track_id.value()),
@@ -181,6 +191,7 @@ pub(in crate::editor) fn view(
         .child(div().flex_1().min_w_0())
         .child(
             button(
+                active_theme,
                 "×",
                 "close gain lane · cancel local draft",
                 ("gain-lane-close", track_id.value()),
@@ -275,8 +286,14 @@ pub(in crate::editor) fn view(
             .flex_col()
             .overflow_hidden()
             .border_t_1()
-            .border_color(rgb(theme::color(theme::PaletteRole::Border)))
-            .bg(rgb(theme::color(theme::PaletteRole::Surface)))
+            .border_color(rgb(theme::color_in(
+                active_theme,
+                theme::PaletteRole::Border,
+            )))
+            .bg(rgb(theme::color_in(
+                active_theme,
+                theme::PaletteRole::Surface,
+            )))
             .child(
                 div()
                     .h(px(18.0))
@@ -400,7 +417,8 @@ fn plot(
         .child(
             canvas(
                 |_, _, _| (),
-                move |bounds: Bounds<gpui::Pixels>, _, window, _| {
+                move |bounds: Bounds<gpui::Pixels>, _, window, cx| {
+                    let active_theme = theme::ActiveTheme::get(cx);
                     let rect = [
                         f32::from(bounds.origin.x),
                         f32::from(bounds.origin.y),
@@ -410,7 +428,7 @@ fn plot(
                     if rect[2] <= 0.0 || rect[3] <= 0.0 {
                         return;
                     }
-                    let border = rgb(theme::color(theme::PaletteRole::Border));
+                    let border = rgb(theme::color_in(active_theme, theme::PaletteRole::Border));
                     for line in grid.iter() {
                         if let Some(x) = viewport.fraction(line.frame) {
                             window.paint_quad(fill(
@@ -453,7 +471,10 @@ fn plot(
                                 });
                             if !present {
                                 let static_y = y(static_gain);
-                                let color = rgb(theme::color(theme::PaletteRole::Secondary));
+                                let color = rgb(theme::color_in(
+                                    active_theme,
+                                    theme::PaletteRole::Secondary,
+                                ));
                                 for (dash_x, dash_w) in
                                     super::super::device_automation::plot_geometry::dashed_baseline_segments(
                                         rect[0],
@@ -485,13 +506,20 @@ fn plot(
                             if let Ok(path) = path.build() {
                                 window.paint_path(
                                     path,
-                                    rgb(theme::color(theme::PaletteRole::Secondary)),
+                                    rgb(theme::color_in(
+                                        active_theme,
+                                        theme::PaletteRole::Secondary,
+                                    )),
                                 );
                             }
                         }
                     }
                     if let Some(marquee) = active_marquee {
-                        marquee.paint(bounds, theme::color(theme::PaletteRole::Primary), window);
+                        marquee.paint(
+                            bounds,
+                            theme::color_in(active_theme, theme::PaletteRole::Primary),
+                            window,
+                        );
                     }
                     let down = entity.clone();
                     window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
@@ -649,6 +677,7 @@ fn plot(
             let frame = state.project.tempo_map().beat_to_frame(p.beat).ok()?;
             let x = viewport.fraction(frame)?;
             let beat = p.beat.raw();
+            let plot_theme = theme::ActiveTheme::get(cx);
             Some(
                 div()
                     .absolute()
@@ -659,8 +688,12 @@ fn plot(
                     .size(px(6.0))
                     .debug_selector(move || format!("gain-point-{}-{beat}", track_id.value()))
                     .border_1()
-                    .border_color(rgb(theme::color(theme::PaletteRole::Surface)))
-                    .bg(rgb(theme::color(
+                    .border_color(rgb(theme::color_in(
+                        plot_theme,
+                        theme::PaletteRole::Surface,
+                    )))
+                    .bg(rgb(theme::color_in(
+                        plot_theme,
                         if draft.is_some_and(|d| d.point.beat == p.beat)
                             || (group_points.is_some()
                                 && selected_beats.binary_search(&p.beat).is_ok())
@@ -700,7 +733,7 @@ fn plot(
             plot.child(
                 canvas(
                     |_, _, _| (),
-                    move |bounds: Bounds<gpui::Pixels>, _, window, _| {
+                    move |bounds: Bounds<gpui::Pixels>, _, window, cx| {
                         let rect = [
                             f32::from(bounds.origin.x),
                             f32::from(bounds.origin.y),
@@ -719,6 +752,7 @@ fn plot(
                             dragged_pos,
                             snap.target.map(|hovered| hovered.position),
                             window,
+                            cx,
                         );
                     },
                 )
@@ -796,7 +830,7 @@ pub(in crate::editor) fn inline(
                 .left(px(3.0))
                 .right_0()
                 .text_size(px(9.0))
-                .text_color(rgb(theme::color(theme::PaletteRole::Text)))
+                .text_color(rgb(theme::color_in(&*cx, theme::PaletteRole::Text)))
                 .truncate()
                 .child(theme::text(label)),
         ),

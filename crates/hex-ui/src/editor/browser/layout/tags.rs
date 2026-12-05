@@ -3,6 +3,7 @@ use super::*;
 
 impl EditorView {
     pub(in crate::editor::browser) fn browser_tag_selector(&self, cx: &mut Context<Self>) -> Div {
+        let active_theme = theme::ActiveTheme::get(cx);
         let mut tags = div()
             .id("browser-tag-selector")
             .max_h(px(180.0))
@@ -25,10 +26,10 @@ impl EditorView {
                     .justify_between()
                     .gap_1()
                     .border_b_1()
-                    .border_color(rgb(theme::color(theme::PaletteRole::Border)))
+                    .border_color(rgb(active_theme.color(theme::PaletteRole::Border)))
                     .child(
                         browser_caption(format!("{active_count} active · {matching} matching"))
-                            .text_color(rgb(theme::color(theme::PaletteRole::Muted))),
+                            .text_color(rgb(active_theme.color(theme::PaletteRole::Muted))),
                     )
                     .child(
                         div()
@@ -37,10 +38,12 @@ impl EditorView {
                             .cursor_pointer()
                             .px_1()
                             .rounded(px(2.0))
-                            .bg(rgb(theme::color(theme::PaletteRole::Raised)))
-                            .hover(|s| s.bg(rgb(theme::color(theme::PaletteRole::Hover))))
+                            .bg(rgb(active_theme.color(theme::PaletteRole::Raised)))
+                            .hover(move |s| {
+                                s.bg(rgb(active_theme.color(theme::PaletteRole::Hover)))
+                            })
                             .text_xs()
-                            .text_color(rgb(theme::color(theme::PaletteRole::Text)))
+                            .text_color(rgb(active_theme.color(theme::PaletteRole::Text)))
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(|view, _, window, cx| {
@@ -67,7 +70,7 @@ impl EditorView {
             } else {
                 format!("{name} {}", if open { "▾" } else { "▸" })
             };
-            let mut group = browser_divider().child(
+            let mut group = browser_divider(active_theme).child(
                 div()
                     .id(("browser-tag-group", index))
                     .debug_selector(move || format!("browser-tag-group-{index}"))
@@ -89,17 +92,17 @@ impl EditorView {
                     values.iter().enumerate().map(|(value_idx, &value)| {
                         let active = self.browser.samples.is_group_tag_active(index, value);
                         let chip_bg = if active {
-                            theme::color(theme::PaletteRole::Secondary)
+                            active_theme.color(theme::PaletteRole::Secondary)
                         } else {
-                            theme::color(theme::PaletteRole::Background)
+                            active_theme.color(theme::PaletteRole::Background)
                         };
                         let chip_ink = if active {
                             theme::readable_text(
                                 chip_bg,
-                                theme::color(theme::PaletteRole::Background),
+                                active_theme.color(theme::PaletteRole::Background),
                             )
                         } else {
-                            theme::color(theme::PaletteRole::Text)
+                            active_theme.color(theme::PaletteRole::Text)
                         };
                         div()
                             .id(("browser-tag-chip", index * 32 + value_idx))
@@ -109,7 +112,7 @@ impl EditorView {
                             .py(px(1.0))
                             .rounded(px(2.0))
                             .border_1()
-                            .border_color(rgb(theme::color(if active {
+                            .border_color(rgb(active_theme.color(if active {
                                 theme::PaletteRole::Secondary
                             } else {
                                 theme::PaletteRole::Border
@@ -173,6 +176,7 @@ impl EditorView {
         if !self.browser.layout.editor_visible {
             return None;
         }
+        let active_theme = theme::ActiveTheme::get(cx);
         let target = self.browser_collection_assignment_target(cx).map(Rc::new);
         let target_path = match target.as_deref() {
             Some(BrowserItemKey::Entry(path, EntryKind::WaveAudio)) => Some(path),
@@ -195,7 +199,7 @@ impl EditorView {
             .flex()
             .flex_col()
             .border_l_1()
-            .border_color(rgb(theme::color(theme::PaletteRole::Border)))
+            .border_color(rgb(active_theme.color(theme::PaletteRole::Border)))
             .debug_selector(|| "browser-tag-editor".to_owned())
             .child(
                 div()
@@ -203,7 +207,7 @@ impl EditorView {
                     .flex_shrink_0()
                     .flex()
                     .items_center()
-                    .bg(rgb(theme::color(theme::PaletteRole::Hover)))
+                    .bg(rgb(active_theme.color(theme::PaletteRole::Hover)))
                     .child(browser_caption("tag editor").px_1().flex_1())
                     .child(self.browser_icon(
                         "⊗",
@@ -215,7 +219,7 @@ impl EditorView {
                         cx,
                     )),
             )
-            .child(browser_heading(&header_status))
+            .child(browser_heading(active_theme, &header_status))
             .child(
                 browser_caption(if self.browser.results_focused {
                     self.browser_selected_label(cx)
@@ -232,7 +236,8 @@ impl EditorView {
             .min_h_0()
             .overflow_y_scroll();
         if !self.browser.layout.collections.is_empty() {
-            let mut col_section = browser_divider().child(browser_heading("collections"));
+            let mut col_section =
+                browser_divider(active_theme).child(browser_heading(active_theme, "collections"));
             for (idx, item) in self
                 .browser
                 .layout
@@ -276,11 +281,12 @@ impl EditorView {
                         .items_center()
                         .gap_1()
                         .when(enabled, |row| {
-                            row.cursor_pointer()
-                                .hover(|s| s.bg(rgb(theme::color(theme::PaletteRole::Hover))))
+                            row.cursor_pointer().hover(move |s| {
+                                s.bg(rgb(active_theme.color(theme::PaletteRole::Hover)))
+                            })
                         })
                         .text_xs()
-                        .text_color(rgb(theme::color(if assigned {
+                        .text_color(rgb(active_theme.color(if assigned {
                             theme::PaletteRole::Secondary
                         } else if enabled {
                             theme::PaletteRole::Text
@@ -327,7 +333,7 @@ impl EditorView {
                             div()
                                 .size(px(6.0))
                                 .flex_shrink_0()
-                                .bg(rgb(theme::element_colors(col_color).accent)),
+                                .bg(rgb(theme::element_colors(active_theme, col_color).accent)),
                         )
                         .child(theme::text(label)),
                 );
@@ -387,7 +393,7 @@ impl EditorView {
                         .py(px(2.0))
                         .cursor_pointer()
                         .text_xs()
-                        .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                        .text_color(rgb(active_theme.color(theme::PaletteRole::Muted)))
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(|view, _, window, cx| {
@@ -408,7 +414,7 @@ impl EditorView {
         }
         for (group_idx, (name, values)) in TAG_GROUPS.into_iter().enumerate() {
             let open = self.browser.layout.editor_group_open[group_idx];
-            let mut section = browser_divider().child(
+            let mut section = browser_divider(active_theme).child(
                 div()
                     .id(("browser-tag-editor-group", group_idx))
                     .cursor_pointer()
@@ -442,11 +448,12 @@ impl EditorView {
                             .px_2()
                             .py(px(2.0))
                             .when(enabled, |row| {
-                                row.cursor_pointer()
-                                    .hover(|s| s.bg(rgb(theme::color(theme::PaletteRole::Hover))))
+                                row.cursor_pointer().hover(move |s| {
+                                    s.bg(rgb(active_theme.color(theme::PaletteRole::Hover)))
+                                })
                             })
                             .text_xs()
-                            .text_color(rgb(theme::color(if checked {
+                            .text_color(rgb(active_theme.color(if checked {
                                 theme::PaletteRole::Secondary
                             } else if enabled {
                                 theme::PaletteRole::Text
@@ -489,7 +496,8 @@ impl EditorView {
             .filter(|tag| !PRESET_TAGS.contains(tag.as_str()))
             .peekable();
         if custom_tags.peek().is_some() {
-            let mut custom = browser_divider().child(browser_heading("custom"));
+            let mut custom =
+                browser_divider(active_theme).child(browser_heading(active_theme, "custom"));
             for (idx, tag) in custom_tags.cloned().enumerate() {
                 let checked = assigned_tags.contains(&tag);
                 let path_for_click = target_path.cloned();
@@ -503,7 +511,7 @@ impl EditorView {
                         .py(px(2.0))
                         .cursor_pointer()
                         .text_xs()
-                        .text_color(rgb(theme::color(if checked {
+                        .text_color(rgb(active_theme.color(if checked {
                             theme::PaletteRole::Secondary
                         } else {
                             theme::PaletteRole::Text

@@ -302,17 +302,24 @@ struct Binding {
 }
 
 /// Mixer activators share palette resolution without adding project state.
-pub(super) fn activator_colors(active: bool) -> (u32, u32) {
-    let background = theme::color(if active {
-        theme::PaletteRole::Primary
-    } else {
-        theme::PaletteRole::Raised
-    });
-    let preferred = theme::color(if active {
-        theme::PaletteRole::Surface
-    } else {
-        theme::PaletteRole::Muted
-    });
+pub(super) fn activator_colors(theme: impl theme::ThemeSource, active: bool) -> (u32, u32) {
+    let theme = theme.active_theme();
+    let background = theme::color_in(
+        theme,
+        if active {
+            theme::PaletteRole::Primary
+        } else {
+            theme::PaletteRole::Raised
+        },
+    );
+    let preferred = theme::color_in(
+        theme,
+        if active {
+            theme::PaletteRole::Surface
+        } else {
+            theme::PaletteRole::Muted
+        },
+    );
     (background, theme::readable_text(background, preferred))
 }
 
@@ -733,10 +740,13 @@ impl EditorView {
                     .justify_center()
                     .rounded(px(2.0))
                     .border_1()
-                    .border_color(gpui::rgb(theme::control_style().border))
-                    .bg(gpui::rgb(theme::color(theme::PaletteRole::Background)))
+                    .border_color(gpui::rgb(theme::control_style(&*cx).border))
+                    .bg(gpui::rgb(theme::color_in(
+                        &*cx,
+                        theme::PaletteRole::Background,
+                    )))
                     .text_size(px(9.0))
-                    .text_color(gpui::rgb(theme::color(theme::PaletteRole::Muted)))
+                    .text_color(gpui::rgb(theme::color_in(&*cx, theme::PaletteRole::Muted)))
                     .debug_selector(move || format!("track-volume-auto-{}", id.value()))
                     .child(theme::text("auto"))
             } else {
@@ -772,7 +782,7 @@ impl EditorView {
                     NumericControlKind::HorizontalSlider,
                     spec,
                     f64::from(track.gain()),
-                    theme::control_style(),
+                    theme::control_style(&*cx),
                 )
             });
             let Ok(config) = config else { return div() };
@@ -936,7 +946,7 @@ impl EditorView {
             }
             let _ = control.set_default(default_gain, cx);
             control.set_enabled(enabled, cx);
-            let _ = control.set_external_style(theme::control_style(), cx);
+            let _ = control.set_external_style(theme::control_style(&*cx), cx);
             let _ = control.set_external_value(f64::from(active.unwrap_or(track.gain())), cx);
         });
         if presentation == NumericControlPresentation::MixerFader {
@@ -1150,7 +1160,7 @@ impl EditorView {
                 NumericControlKind::HorizontalSlider,
                 spec,
                 f64::from(canonical),
-                theme::control_style(),
+                theme::control_style(&*cx),
             ) else {
                 return div();
             };
@@ -1351,7 +1361,7 @@ impl EditorView {
                 let _ = control.set_inline_value_width(width, cx);
             }
             control.set_enabled(enabled, cx);
-            let _ = control.set_external_style(theme::control_style(), cx);
+            let _ = control.set_external_style(theme::control_style(&*cx), cx);
             // The existing worker queue retains an explicit output-gain edit until its
             // acknowledgement; do not flash the old value during that handoff.
             if !(key.supports_atomic_gain()

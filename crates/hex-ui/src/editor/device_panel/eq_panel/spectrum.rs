@@ -383,6 +383,7 @@ pub(in crate::editor) fn toggle(
     let revision = view.state.as_ref().map(|state| state.revision);
     let identity = hex_engine::PostNodeIdentity::new(owner, device.value(), kind);
     text_segment_button(
+        &*cx,
         format!("eq8-spectrum-{}", device.value()),
         "spectrum",
         "show live spectrum for this eq; audio output must be available",

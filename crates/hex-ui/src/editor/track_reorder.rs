@@ -560,6 +560,7 @@ impl EditorView {
             };
             Some((destination, page.display_index(index)))
         });
+        let secondary = rgb(theme::color_in(&*cx, theme::PaletteRole::Secondary));
         let visual = drawn.map(|(destination, index)| {
             let base = div()
                 .absolute()
@@ -570,12 +571,12 @@ impl EditorView {
                 Destination::Gap(_) => base
                     .debug_selector(|| "console-track-insertion-line".into())
                     .w(px(2.0))
-                    .bg(rgb(theme::color(theme::PaletteRole::Secondary))),
+                    .bg(secondary),
                 Destination::Group { .. } => base
                     .debug_selector(|| "console-track-group-target".into())
                     .w(px(column_width))
                     .border_2()
-                    .border_color(rgb(theme::color(theme::PaletteRole::Secondary))),
+                    .border_color(secondary),
             }
         });
         let dragging = self
@@ -595,7 +596,7 @@ impl EditorView {
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_color(rgb(theme::color(theme::PaletteRole::Secondary)))
+                .text_color(secondary)
                 .child(theme::text("‹"))
         });
         let next = (dragging
@@ -617,7 +618,7 @@ impl EditorView {
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_color(rgb(theme::color(theme::PaletteRole::Secondary)))
+                .text_color(secondary)
                 .child(theme::text("›"))
         });
         let entity = cx.entity();
@@ -942,7 +943,7 @@ impl EditorView {
         true
     }
 
-    pub(super) fn track_reorder_line(&self) -> Option<Div> {
+    pub(super) fn track_reorder_line(&self, theme: impl theme::ThemeSource) -> Option<Div> {
         if self.track_io_drag_hovering_input() {
             return None;
         }
@@ -993,7 +994,7 @@ impl EditorView {
         if y < 0.0 || y > bounds.height {
             return None;
         }
-        let color = rgb(theme::color(theme::PaletteRole::Secondary));
+        let color = rgb(theme::color_in(theme, theme::PaletteRole::Secondary));
         if let Destination::Group { group, last_child } = destination {
             if last_child.is_some() {
                 let inset = self.timeline_nav.track_hierarchy_indent.pixels(group)

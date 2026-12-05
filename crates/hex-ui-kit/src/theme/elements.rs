@@ -1,7 +1,7 @@
 //! Track/clip/section semantic element colors, waveform inks, and fade-handle tokens.
 
 use super::{
-    PaletteRole, color, contrast_ratio, current_tokens,
+    PaletteRole, ThemeSource, contrast_ratio,
     palette::{contrast_text, darken, lighten, mix},
     readable_text,
 };
@@ -16,8 +16,11 @@ pub struct ElementColors {
     pub accent_text: u32,
 }
 
-pub fn element_colors(identity: hex_project::ElementColor) -> ElementColors {
-    current_tokens().elements[identity as usize]
+pub fn element_colors(
+    theme: impl ThemeSource,
+    identity: hex_project::ElementColor,
+) -> ElementColors {
+    theme.active_theme().tokens.elements[identity as usize]
 }
 
 pub(super) fn resolve_element_colors(
@@ -82,7 +85,8 @@ pub struct FadeHandleStyle {
     pub stroke: u32,
 }
 
-pub fn fade_handle_style(state: FadeHandleState) -> FadeHandleStyle {
+pub fn fade_handle_style(theme: impl ThemeSource, state: FadeHandleState) -> FadeHandleStyle {
+    let theme = theme.active_theme();
     let (color, opacity) = match state {
         FadeHandleState::Idle => {
             return FadeHandleStyle {
@@ -90,8 +94,8 @@ pub fn fade_handle_style(state: FadeHandleState) -> FadeHandleStyle {
                 stroke: 0x000000cc,
             };
         }
-        FadeHandleState::Hover => (color(PaletteRole::Secondary), 0x59),
-        FadeHandleState::Active => (color(PaletteRole::Primary), 0xbf),
+        FadeHandleState::Hover => (theme.color(PaletteRole::Secondary), 0x59),
+        FadeHandleState::Active => (theme.color(PaletteRole::Primary), 0xbf),
     };
     FadeHandleStyle {
         fill: (color << 8) | opacity,
@@ -142,11 +146,12 @@ pub fn waveform_ink_for_fill(fill: u32) -> u32 {
 /// theme, including the selected Arrangement body lift. Inactive ink stays
 /// neutral; the existing waveform opacity remains with its presentation owner.
 pub fn clip_waveform_ink(
+    theme: impl ThemeSource,
     identity: hex_project::ElementColor,
     background: ClipWaveformBackground,
     active: bool,
 ) -> u32 {
-    let theme = current_tokens();
+    let theme = theme.active_theme().tokens;
     let hue = if active {
         identity
     } else {
@@ -215,8 +220,8 @@ pub struct ClipHeaderRamp {
 }
 
 impl ClipHeaderRamp {
-    pub fn new(fill: u32) -> Self {
-        let text = readable_text(fill, color(PaletteRole::Text));
+    pub fn new(theme: impl ThemeSource, fill: u32) -> Self {
+        let text = readable_text(fill, theme.active_theme().color(PaletteRole::Text));
         let toward = if contrast_ratio(text, 0xffffff) >= contrast_ratio(text, 0) {
             0xffffff
         } else {
@@ -237,11 +242,12 @@ impl ClipHeaderRamp {
 /// The persisted `Muted` flavor is darker and more saturated; Accent keeps the track hue.
 /// Track strips, sections and browser marker palettes retain their own surfaces.
 pub fn clip_fill(
+    theme: impl ThemeSource,
     color: hex_project::ElementColor,
     flavor: hex_project::ClipFlavor,
     selected: bool,
 ) -> u32 {
-    let theme = current_tokens();
+    let theme = theme.active_theme().tokens;
     let base = match flavor {
         hex_project::ClipFlavor::Muted => theme.muted_clip_fills[color as usize],
         hex_project::ClipFlavor::Accent => theme.elements[color as usize].accent,
@@ -258,13 +264,14 @@ const INACTIVE_CLIP_SELECTED_FILL: u32 = 0x858585;
 
 /// Inactive clips share a subdued neutral fill across track hues and color flavors.
 pub fn clip_activity_fill(
+    theme: impl ThemeSource,
     color: hex_project::ElementColor,
     flavor: hex_project::ClipFlavor,
     selected: bool,
     active: bool,
 ) -> u32 {
     if active {
-        clip_fill(color, flavor, selected)
+        clip_fill(theme, color, flavor, selected)
     } else if selected {
         INACTIVE_CLIP_SELECTED_FILL
     } else {
@@ -283,9 +290,9 @@ pub fn arrangement_clip_activity_body_fill(header: u32, selected: bool, active: 
 }
 
 /// The neutral outline still distinguishes a selected or hovered inactive clip.
-pub fn clip_activity_outline(active: bool, role: PaletteRole) -> u32 {
+pub fn clip_activity_outline(theme: impl ThemeSource, active: bool, role: PaletteRole) -> u32 {
     if active {
-        color(role)
+        theme.active_theme().color(role)
     } else if role == PaletteRole::ClipOutline {
         0x606060
     } else {
@@ -314,52 +321,59 @@ pub const SECTION_FOCUS_HATCH: SectionFocusHatch = SectionFocusHatch {
     outline_device_px: 2.0,
 };
 
-pub fn section_focus_ink(identity: hex_project::ElementColor) -> u32 {
-    (element_colors(identity).accent << 8) | u32::from(SECTION_FOCUS_HATCH.alpha)
+pub fn section_focus_ink(theme: impl ThemeSource, identity: hex_project::ElementColor) -> u32 {
+    (element_colors(theme, identity).accent << 8) | u32::from(SECTION_FOCUS_HATCH.alpha)
 }
 
 /// Translucent arranger background wash behind focused section intervals.
 /// Keeps alternating bar bands, grid lines, track selection, and clips legible.
 pub const SECTION_FOCUS_BACKGROUND_TINT_OPACITY: f32 = 0.14;
 
-pub fn section_focus_background_tint(identity: hex_project::ElementColor) -> u32 {
-    element_colors(identity).accent
+pub fn section_focus_background_tint(
+    theme: impl ThemeSource,
+    identity: hex_project::ElementColor,
+) -> u32 {
+    element_colors(theme, identity).accent
 }
 
 /// Marker-only edits stay near-hollow across identities and selected states.
 pub const SECTION_MARKER_ONLY_OUTLINE_DEVICE_PX: f32 = 2.0;
 
 pub fn section_marker_only_colors(
+    theme: impl ThemeSource,
     identity: hex_project::ElementColor,
     selected: bool,
 ) -> (u32, u32) {
+    let theme = theme.active_theme();
     (
         arrangement_clip_body_fill(
             mix(
-                color(PaletteRole::Surface),
-                element_colors(identity).muted,
+                theme.color(PaletteRole::Surface),
+                element_colors(theme, identity).muted,
                 0.08,
             ),
             selected,
         ),
-        color(PaletteRole::Primary),
+        theme.color(PaletteRole::Primary),
     )
 }
 
 /// Restrained Main section surfaces share the clip body selection lift and
 /// primary outline. Unselected identity and hover remain unchanged.
 pub fn section_colors(
+    theme: impl ThemeSource,
     identity: hex_project::ElementColor,
     selected: bool,
     hovered: bool,
 ) -> (u32, u32, u32) {
-    let surface = color(PaletteRole::Surface);
-    let hue = element_colors(identity).muted;
+    let theme = theme.active_theme();
+    let surface = theme.color(PaletteRole::Surface);
+    let hue = element_colors(theme, identity).muted;
     let base = mix(surface, hue, if hovered { 0.44 } else { 0.30 });
     let fill = arrangement_clip_body_fill(base, selected);
-    let text = contrast_text(fill, color(PaletteRole::Text));
+    let text = contrast_text(fill, theme.color(PaletteRole::Text));
     let border = if selected {
-        color(PaletteRole::Primary)
+        theme.color(PaletteRole::Primary)
     } else if hovered {
         mix(hue, text, 0.4)
     } else {

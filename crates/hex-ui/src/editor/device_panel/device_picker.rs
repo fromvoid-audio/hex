@@ -338,7 +338,13 @@ fn list_content_height(recent_count: usize, total_rows: usize, errors: usize) ->
     headers + rows
 }
 
-fn section_header(label: &'static str, selector: &'static str, divider: bool) -> Div {
+fn section_header(
+    theme: impl theme::ThemeSource,
+    label: &'static str,
+    selector: &'static str,
+    divider: bool,
+) -> Div {
+    let active_theme = theme.active_theme();
     div()
         .debug_selector(move || selector.into())
         .h(px(SECTION_HEADER_HEIGHT))
@@ -347,12 +353,16 @@ fn section_header(label: &'static str, selector: &'static str, divider: bool) ->
         .flex()
         .items_center()
         .when(divider, |header| {
-            header
-                .border_t_1()
-                .border_color(rgb(theme::color(theme::PaletteRole::Border)))
+            header.border_t_1().border_color(rgb(theme::color_in(
+                active_theme,
+                theme::PaletteRole::Border,
+            )))
         })
         .text_size(px(10.0))
-        .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+        .text_color(rgb(theme::color_in(
+            active_theme,
+            theme::PaletteRole::Muted,
+        )))
         .child(theme::text(label))
 }
 fn activate(
@@ -488,6 +498,7 @@ pub(super) fn render(
     owner: DevicePanelOwner,
     cx: &mut Context<EditorView>,
 ) -> Stateful<Div> {
+    let active_theme = theme::ActiveTheme::get(cx);
     let (input, search_selected, scroll) = {
         let search = ensure(view, cx);
         (search.input.clone(), search.selected, search.scroll.clone())
@@ -514,6 +525,7 @@ pub(super) fn render(
         .flex_col();
     if recent_count > 0 {
         list = list.child(section_header(
+            active_theme,
             "recent",
             "device-picker-recent-section",
             false,
@@ -522,6 +534,7 @@ pub(super) fn render(
     for (index, entry) in rows.into_iter().enumerate() {
         if recent_count > 0 && index == recent_count {
             list = list.child(section_header(
+                active_theme,
                 "all devices",
                 "device-picker-all-section",
                 true,
@@ -551,22 +564,28 @@ pub(super) fn render(
                 .items_center()
                 .text_xs()
                 .cursor_pointer()
-                .bg(rgb(theme::color(if index == selected {
-                    theme::PaletteRole::Primary
-                } else {
-                    theme::PaletteRole::Raised
-                })))
-                .text_color(rgb(if index == selected {
-                    theme::control_style().accent_text
-                } else {
-                    theme::color(theme::PaletteRole::Text)
-                }))
-                .hover(move |style| {
-                    style.bg(rgb(theme::color(if index == selected {
+                .bg(rgb(theme::color_in(
+                    active_theme,
+                    if index == selected {
                         theme::PaletteRole::Primary
                     } else {
-                        theme::PaletteRole::Hover
-                    })))
+                        theme::PaletteRole::Raised
+                    },
+                )))
+                .text_color(rgb(if index == selected {
+                    theme::control_style(active_theme).accent_text
+                } else {
+                    theme::color_in(active_theme, theme::PaletteRole::Text)
+                }))
+                .hover(move |style| {
+                    style.bg(rgb(theme::color_in(
+                        active_theme,
+                        if index == selected {
+                            theme::PaletteRole::Primary
+                        } else {
+                            theme::PaletteRole::Hover
+                        },
+                    )))
                 })
                 .child(theme::text(label))
                 .on_click(cx.listener(move |view, _, window, cx| {
@@ -576,12 +595,14 @@ pub(super) fn render(
     }
     if empty {
         list = list.child(
-            menu_message("no matching devices").debug_selector(|| "device-picker-empty".into()),
+            menu_message(active_theme, "no matching devices")
+                .debug_selector(|| "device-picker-empty".into()),
         );
     }
     for (index, error) in errors.into_iter().enumerate() {
         list = list.child(
-            menu_message(&error).debug_selector(move || format!("device-picker-error-{index}")),
+            menu_message(active_theme, &error)
+                .debug_selector(move || format!("device-picker-error-{index}")),
         );
     }
     div()
@@ -597,8 +618,14 @@ pub(super) fn render(
         .p(px(4.0))
         .rounded(px(3.0))
         .border_1()
-        .border_color(rgb(theme::color(theme::PaletteRole::Border)))
-        .bg(rgb(theme::color(theme::PaletteRole::Raised)))
+        .border_color(rgb(theme::color_in(
+            active_theme,
+            theme::PaletteRole::Border,
+        )))
+        .bg(rgb(theme::color_in(
+            active_theme,
+            theme::PaletteRole::Raised,
+        )))
         .key_context("hex_device_picker hex_text_editing")
         .on_mouse_down(
             MouseButton::Left,
@@ -619,11 +646,14 @@ pub(super) fn render(
                     div()
                         .flex_1()
                         .text_xs()
-                        .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                        .text_color(rgb(theme::color_in(
+                            active_theme,
+                            theme::PaletteRole::Muted,
+                        )))
                         .child(theme::text("add device")),
                 )
                 .child(
-                    hex_widgets::action(theme::text("×"), theme::action_style())
+                    hex_widgets::action(theme::text("×"), theme::action_style(active_theme))
                         .id("device-picker-close")
                         .debug_selector(|| "device-picker-close".into())
                         .size(px(18.0))
@@ -738,7 +768,7 @@ pub(in crate::editor) fn overlay(
             .items_center()
             .justify_center()
             .p_4()
-            .bg(theme::modal_backdrop())
+            .bg(theme::modal_backdrop(&*cx))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|view, _, window, cx| {

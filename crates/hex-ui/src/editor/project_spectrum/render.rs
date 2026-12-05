@@ -26,7 +26,8 @@ impl EditorView {
         if self.device_panel.sample_recorder.visible {
             return self.sample_recorder_panel(height, cx);
         }
-        let style = theme::device_style(theme::DeviceStyleRole::Display);
+        let active_theme = theme::ActiveTheme::get(cx);
+        let style = theme::device_style(active_theme, theme::DeviceStyleRole::Display);
         let full_plot = self.project_spectrum_full_plot_visible(window, chrome);
         let options = self.device_panel.project_spectrum.options;
         let inner_w =
@@ -71,7 +72,7 @@ impl EditorView {
             let waveform_entity = match self.device_panel.project_spectrum.waveform_canvas.clone() {
                 Some(existing) => existing,
                 None => {
-                    let palette = theme::multiband_waveform_palette();
+                    let palette = theme::multiband_waveform_palette(active_theme);
                     let created = cx.new(|_| ProjectWaveformCanvas::new(palette, style));
                     self.device_panel.project_spectrum.waveform_canvas = Some(created.clone());
                     created
@@ -80,7 +81,7 @@ impl EditorView {
             let stereo_entity = match self.device_panel.project_spectrum.stereo_canvas.clone() {
                 Some(existing) => existing,
                 None => {
-                    let colors = theme::meter_colors();
+                    let colors = theme::meter_colors(active_theme);
                     let created = cx.new(|_| ProjectStereoCanvas::new(colors, style));
                     self.device_panel.project_spectrum.stereo_canvas = Some(created.clone());
                     created
@@ -90,7 +91,7 @@ impl EditorView {
                 view.sync(expanded, show_analyzer_pills, options, style);
             });
             self.sync_project_spectrum_canvas_with_notify(now, false, cx);
-            let divider_color = theme::color(theme::PaletteRole::Border);
+            let divider_color = active_theme.color(theme::PaletteRole::Border);
             // Host all live insight canvases (waveform, spectrum, floating controls,
             // stereo meter) in the sibling `PlaybackOverlayView` so 60–120 Hz updates
             // and crosshair hover never mark `EditorView` dirty or break its scene cache.
@@ -193,8 +194,8 @@ impl EditorView {
                 .child(self.sample_recorder_mode_button(cx));
 
             if expanded {
-                let (layers, _) =
-                    self.project_spectrum_layers_and_legend(std::time::Instant::now());
+                let (layers, _) = self
+                    .project_spectrum_layers_and_legend(std::time::Instant::now(), active_theme);
                 let plot = layered_spectrum_plot(layers, style);
                 header = header.child(
                     div().flex_1().min_w_0().h(px(18.0)).child(
@@ -205,7 +206,7 @@ impl EditorView {
             }
             panel = panel.child(header);
         }
-        hex_widgets::panel_frame(theme::workspace_panel_style(), panel)
+        hex_widgets::panel_frame(theme::workspace_panel_style(active_theme), panel)
             .id("project-spectrum")
             .debug_selector(|| "project-spectrum".into())
             .h(px(height))

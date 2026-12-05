@@ -186,12 +186,18 @@ impl ParameterControl {
     }
 }
 
-fn parameter_style(presentation: ControlPresentation) -> ControlStyle {
-    theme::device_style(if presentation == ControlPresentation::InlineValue {
-        theme::DeviceStyleRole::Readout
-    } else {
-        theme::DeviceStyleRole::Control
-    })
+fn parameter_style(
+    theme: impl theme::ThemeSource,
+    presentation: ControlPresentation,
+) -> ControlStyle {
+    theme::device_style(
+        theme,
+        if presentation == ControlPresentation::InlineValue {
+            theme::DeviceStyleRole::Readout
+        } else {
+            theme::DeviceStyleRole::Control
+        },
+    )
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -315,7 +321,12 @@ pub(super) fn render_parameter(
         automation_target(key.parameter),
     )
     .is_some();
-    let style = super::automation_tint::style(parameter_style(presentation), automated);
+    let active_theme = theme::ActiveTheme::get(cx);
+    let style = super::automation_tint::style(
+        active_theme,
+        parameter_style(active_theme, presentation),
+        automated,
+    );
     let descriptor = parameter.descriptor;
     let target = automation_target(key.parameter);
     let value = if target.is_host_gain() {
@@ -341,7 +352,7 @@ pub(super) fn render_parameter(
         if let Some(mut control) = view.device_panel.controls.remove(&key) {
             cancel_control(view, cx, key, &mut control);
         }
-        return unsupported_parameter(descriptor.label.as_str());
+        return unsupported_parameter(active_theme, descriptor.label.as_str());
     }
     let current_package_sha256 = current_device_package_sha256(view, key, identity);
     let matching = view.device_panel.controls.get(&key).is_some_and(|control| {
@@ -358,7 +369,7 @@ pub(super) fn render_parameter(
             cancel_control(view, cx, key, &mut old);
         }
         if create_parameter_control(view, cx, key, identity, parameter, configuration).is_none() {
-            return unsupported_parameter(descriptor.label.as_str());
+            return unsupported_parameter(active_theme, descriptor.label.as_str());
         }
     }
     let tab_navigation = match view.device_panel.controls.get(&key) {
@@ -575,7 +586,7 @@ pub(super) fn render_parameter(
             };
             div().w(px(width)).h(px(height)).child(entity.clone())
         }
-        None => unsupported_parameter(descriptor.label.as_str()),
+        None => unsupported_parameter(active_theme, descriptor.label.as_str()),
     };
     let pointer_binding = CapturedBinding {
         generation,
@@ -586,7 +597,9 @@ pub(super) fn render_parameter(
         package_sha256: current_package_sha256,
     };
     rendered
-        .when(automated, super::automation_tint::mark)
+        .when(automated, |control| {
+            super::automation_tint::mark(active_theme, control)
+        })
         .capture_any_mouse_down(cx.listener(
             move |view, event: &gpui::MouseDownEvent, window, cx| {
                 let left = event.button == gpui::MouseButton::Left;
@@ -656,7 +669,7 @@ fn create_parameter_control(
         toggle_appearance,
         choice_order,
     } = policy(view, key, identity, descriptor, presentation, display);
-    let style = parameter_style(presentation);
+    let style = parameter_style(&*cx, presentation);
     let ControlText {
         label: display_label,
         codec: display_codec,
@@ -1083,13 +1096,13 @@ pub(super) fn cancel_control(
     }
 }
 
-fn unsupported_parameter(label: &str) -> Div {
+fn unsupported_parameter(theme: impl theme::ThemeSource, label: &str) -> Div {
     div()
         .w(px(136.0))
         .h(px(22.0))
         .flex()
         .items_center()
         .text_xs()
-        .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+        .text_color(rgb(theme::color_in(theme, theme::PaletteRole::Muted)))
         .child(theme::text(format!("{label} · unsupported")))
 }

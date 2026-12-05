@@ -764,7 +764,7 @@ fn folder_drag_feedback_and_geometry_are_stable_in_normal_and_compact_places(
         assert_eq!(visual.debug_bounds("browser-place-0"), Some(geometry));
         assert_eq!(
             visual.rendered_background("browser-places-drop"),
-            Some(rgb(theme::color(theme::PaletteRole::Hover)).into())
+            Some(rgb(theme::color_in(&*visual, theme::PaletteRole::Hover)).into())
         );
         visual.simulate_keystrokes("escape");
         visual.simulate_mouse_up(target, MouseButton::Left, Modifiers::default());
@@ -772,7 +772,7 @@ fn folder_drag_feedback_and_geometry_are_stable_in_normal_and_compact_places(
         assert!(!visual.update(|_, cx| cx.has_active_drag()));
         assert_ne!(
             visual.rendered_background("browser-places-drop"),
-            Some(rgb(theme::color(theme::PaletteRole::Hover)).into())
+            Some(rgb(theme::color_in(&*visual, theme::PaletteRole::Hover)).into())
         );
         assert_eq!(visual.debug_bounds("browser-place-0"), Some(geometry));
         editor.read_with(visual, |view, _| {

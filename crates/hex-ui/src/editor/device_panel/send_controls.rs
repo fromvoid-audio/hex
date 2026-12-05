@@ -126,7 +126,7 @@ fn return_send_control_with_presentation(
             NumericControlKind::HorizontalSlider,
             spec,
             f64::from(gain),
-            control_style(),
+            control_style(&*cx),
         ) {
             Ok(config) => config,
             Err(_) => return div().id("invalid-return-send-control"),
@@ -243,7 +243,7 @@ fn return_send_control_with_presentation(
                 && !view.persistence.close_prompt_open,
             cx,
         );
-        let _ = numeric.set_external_style(control_style(), cx);
+        let _ = numeric.set_external_style(control_style(&*cx), cx);
         // The worker owns an admitted explicit edit until acknowledgement. Avoid
         // flashing the old canonical value during that handoff.
         if view.audio_pub.document_audio_mode == hex_session::DocumentAudioMode::Resident

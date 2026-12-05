@@ -245,12 +245,13 @@ pub(super) fn body(
     identity: DeviceControlIdentity,
     metadata: &NativeDeviceView,
 ) -> Stateful<Div> {
+    let active_theme = theme::ActiveTheme::get(cx);
     if window.is_none() {
         let controls = metadata
             .parameters
             .iter()
             .map(|parameter| parameter_control(view, cx, device, identity, parameter));
-        return crate::device_composition::wrapped_body(controls)
+        return crate::device_composition::wrapped_body(active_theme, controls)
             .id(ElementId::Name(
                 format!("device-body-{}", device.value()).into(),
             ))
@@ -269,7 +270,7 @@ pub(super) fn body(
         .collect();
     let mut content = div().flex().flex_col().w_full();
     if metadata.parameters.is_empty() {
-        content = content.child(menu_message("no parameters"));
+        content = content.child(menu_message(active_theme, "no parameters"));
     }
     let mut skipped = 0.0;
     for (index, row) in rows.iter().enumerate() {
@@ -315,7 +316,7 @@ pub(super) fn body(
     let entity = cx.entity();
     let expected_offset = scroll.offset();
     let observed_scroll = scroll.clone();
-    crate::device_composition::windowed_body(content)
+    crate::device_composition::windowed_body(active_theme, content)
         .on_children_prepainted(move |_, _, cx| {
             let size = observed_scroll.bounds().size;
             let measured = (f32::from(size.width), f32::from(size.height));

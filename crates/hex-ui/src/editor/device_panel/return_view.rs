@@ -9,8 +9,9 @@ pub(super) fn render(
     state: &ViewState,
     owner: EffectBusOwner,
 ) -> Stateful<Div> {
+    let active_theme = theme::ActiveTheme::get(cx);
     let Some(devices) = owner.devices(&state.project).map(<[_]>::to_vec) else {
-        return empty_panel("effect target is no longer available");
+        return empty_panel(active_theme, "effect target is no longer available");
     };
     let alive: HashSet<_> = devices.iter().map(hex_project::Device::id).collect();
     view.device_panel.reconcile_selection(&alive);
@@ -161,9 +162,15 @@ pub(super) fn render(
         .flex()
         .flex_col()
         .relative()
-        .bg(rgb(theme::color(theme::PaletteRole::Surface)))
+        .bg(rgb(theme::color_in(
+            active_theme,
+            theme::PaletteRole::Surface,
+        )))
         .border_t_1()
-        .border_color(rgb(theme::color(theme::PaletteRole::Border)));
+        .border_color(rgb(theme::color_in(
+            active_theme,
+            theme::PaletteRole::Border,
+        )));
     let add_open = view.device_panel.add_menu_open;
     let add_button = div()
         .id("device-add-toggle")
@@ -172,8 +179,16 @@ pub(super) fn render(
         .flex()
         .items_center()
         .justify_center()
-        .text_color(rgb(theme::color(theme::PaletteRole::SecondaryText)))
-        .hover(|style| style.bg(rgb(theme::color(theme::PaletteRole::Raised))))
+        .text_color(rgb(theme::color_in(
+            active_theme,
+            theme::PaletteRole::SecondaryText,
+        )))
+        .hover(move |style| {
+            style.bg(rgb(theme::color_in(
+                active_theme,
+                theme::PaletteRole::Raised,
+            )))
+        })
         .tooltip(|_, cx| {
             cx.new(|_| super::super::transport::MiniTooltip {
                 kind: crate::tooltips::Kind::Identification,
@@ -197,7 +212,7 @@ pub(super) fn render(
         .message
         .clone()
         .unwrap_or_else(|| owner.title(&state.project).unwrap_or_default());
-    let track_name_view = title_label(title, view.device_panel.message.is_some());
+    let track_name_view = title_label(active_theme, title, view.device_panel.message.is_some());
     let header = div()
         .id("device-panel-header")
         .debug_selector(|| "device-panel-header".into())
@@ -208,7 +223,10 @@ pub(super) fn render(
         .gap(px(5.0))
         .px(px(5.0))
         .text_xs()
-        .bg(rgb(theme::color(theme::PaletteRole::Surface)))
+        .bg(rgb(theme::color_in(
+            active_theme,
+            theme::PaletteRole::Surface,
+        )))
         .children(std::iter::once(source_manager::button(
             view,
             window.as_deref(),
@@ -220,7 +238,7 @@ pub(super) fn render(
     let chain = navigation::rail(view, chain);
     root = root.child(header).child(chain);
     if catalog_unavailable {
-        root = root.child(menu_message("device catalog unavailable"));
+        root = root.child(menu_message(active_theme, "device catalog unavailable"));
     }
     root
 }
@@ -232,6 +250,7 @@ pub(super) fn render_return_effect(
     owner: EffectBusOwner,
     device: &hex_project::Device,
 ) -> Stateful<Div> {
+    let active_theme = theme::ActiveTheme::get(cx);
     let id = device.id();
     let selected = view.device_panel.is_selected(id);
     let device_view = view
@@ -280,6 +299,7 @@ pub(super) fn render_return_effect(
     }
     actions = actions.child(
         action_button(
+            active_theme,
             format!("return-device-remove-{}", id.value()),
             "×",
             "remove effect",
@@ -318,7 +338,7 @@ pub(super) fn render_return_effect(
                     NativeDeviceClass::Effect,
                     view.vst3_device_title(device),
                 ),
-                theme::device_frame_style(selected),
+                theme::device_frame_style(active_theme, selected),
                 leading,
                 actions,
                 body,
@@ -417,7 +437,7 @@ pub(super) fn render_return_effect(
                     NativeDeviceClass::Effect,
                     theme::text(device_view.name.clone()),
                 ),
-                theme::device_frame_style(selected),
+                theme::device_frame_style(active_theme, selected),
                 leading,
                 actions,
                 body,
@@ -433,16 +453,17 @@ pub(super) fn render_return_effect(
                     .as_str()
                     .unwrap_or("unknown device"),
             );
-            let body = crate::device_composition::unsupported_body(theme::text(format!(
-                "unsupported device state · {error}"
-            )))
+            let body = crate::device_composition::unsupported_body(
+                active_theme,
+                theme::text(format!("unsupported device state · {error}")),
+            )
             .id(ElementId::Name(
                 format!("device-body-{}", id.value()).into(),
             ))
             .debug_selector(move || format!("device-body-{}", id.value()));
             device_frame(
                 device_drag_title(view, cx, device, NativeDeviceClass::Effect, title),
-                theme::device_frame_style(selected),
+                theme::device_frame_style(active_theme, selected),
                 leading,
                 actions,
                 body,
@@ -462,7 +483,7 @@ pub(super) fn render_return_effect(
         .state
         .as_ref()
         .map_or(0, |state| nested::depth(&state.project, id));
-    let marker = nested::membership_marker(device, nest_depth);
+    let marker = nested::membership_marker(active_theme, device, nest_depth);
     let rendered = rendered
         .h_full()
         .debug_selector(move || format!("device-shell-{}", id.value()));

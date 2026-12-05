@@ -51,6 +51,7 @@ impl EditorView {
     }
 
     pub(super) fn status_bar(&mut self, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        let active_theme = theme::ActiveTheme::get(cx);
         let mut bar = div()
             .id("editor-status-bar")
             .debug_selector(|| "editor-status-bar".into())
@@ -61,8 +62,8 @@ impl EditorView {
             .gap_1()
             .px_2()
             .border_t_1()
-            .border_color(rgb(theme::color(theme::PaletteRole::Border)))
-            .bg(rgb(theme::color(theme::PaletteRole::Surface)))
+            .border_color(rgb(active_theme.color(theme::PaletteRole::Border)))
+            .bg(rgb(active_theme.color(theme::PaletteRole::Surface)))
             .text_xs()
             .child(self.browser_toggle_button(cx))
             .child(self.project_title_label());
@@ -96,7 +97,7 @@ impl EditorView {
                             .into()
                         }
                     })
-                    .text_color(rgb(theme::color(theme::PaletteRole::Text)))
+                    .text_color(rgb(active_theme.color(theme::PaletteRole::Text)))
                     .child(
                         div()
                             .debug_selector(|| "editor-automation-drag-value".into())
@@ -121,7 +122,7 @@ impl EditorView {
                                 .into()
                         }
                     })
-                    .text_color(rgb(theme::color(theme::PaletteRole::Primary)))
+                    .text_color(rgb(active_theme.color(theme::PaletteRole::Primary)))
                     .child(error.display_text()),
             );
         } else if plugin_status.is_none()
@@ -168,7 +169,7 @@ impl EditorView {
                         }
                     })
                     .relative()
-                    .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                    .text_color(rgb(active_theme.color(theme::PaletteRole::Muted)))
                     .child(theme::text(status))
                     .children(feedback_paint),
             );
@@ -189,7 +190,7 @@ impl EditorView {
                     .h(px(4.0))
                     .flex_shrink_0()
                     .overflow_hidden()
-                    .bg(rgb(theme::color(theme::PaletteRole::Border)))
+                    .bg(rgb(active_theme.color(theme::PaletteRole::Border)))
                     .tooltip(move |_, cx| {
                         cx.new(|_| super::super::transport::MiniTooltip {
                             kind: crate::tooltips::Kind::Identification,
@@ -203,7 +204,7 @@ impl EditorView {
                                 .debug_selector(|| "bounce-progress-fill".into())
                                 .w(relative(self.persistence.bounce_fraction))
                                 .h_full()
-                                .bg(rgb(theme::color(theme::PaletteRole::Primary))),
+                                .bg(rgb(active_theme.color(theme::PaletteRole::Primary))),
                         )
                     }),
             );
@@ -221,7 +222,7 @@ impl EditorView {
                     .flex_shrink_0()
                     .cursor_pointer()
                     .on_click(cx.listener(|view, _, _, cx| view.missing_media_show_offline(cx)))
-                    .text_color(rgb(theme::color(theme::PaletteRole::Primary)))
+                    .text_color(rgb(active_theme.color(theme::PaletteRole::Primary)))
                     .tooltip(|_, cx| {
                         cx.new(|_| super::super::transport::MiniTooltip {
                             kind: crate::tooltips::Kind::Identification,
@@ -240,7 +241,7 @@ impl EditorView {
                 div()
                     .id("local-update-status")
                     .px_1()
-                    .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                    .text_color(rgb(active_theme.color(theme::PaletteRole::Muted)))
                     .child(theme::text(label)),
             );
         }
@@ -250,7 +251,7 @@ impl EditorView {
                 div()
                     .id("automatic-recovery-unavailable")
                     .debug_selector(|| "automatic-recovery-unavailable".into())
-                    .text_color(rgb(theme::color(theme::PaletteRole::Primary)))
+                    .text_color(rgb(active_theme.color(theme::PaletteRole::Primary)))
                     .child(theme::text(if can_restart {
                         "recovery unavailable"
                     } else {
@@ -270,7 +271,7 @@ impl EditorView {
                         .debug_selector(|| "restart-automatic-recovery".into())
                         .px_1()
                         .cursor_pointer()
-                        .text_color(rgb(theme::color(theme::PaletteRole::Primary)))
+                        .text_color(rgb(active_theme.color(theme::PaletteRole::Primary)))
                         .child(theme::text("start fresh recovery"))
                         .on_click(cx.listener(|view, _, window, cx| {
                             view.restart_recovery_dialog(window, cx)
@@ -285,7 +286,7 @@ impl EditorView {
                     .debug_selector(|| "automation-take-recovery".into())
                     .px_1()
                     .flex_shrink_0()
-                    .text_color(rgb(theme::color(if actionable {
+                    .text_color(rgb(active_theme.color(if actionable {
                         theme::PaletteRole::Primary
                     } else {
                         theme::PaletteRole::Muted
@@ -330,7 +331,7 @@ impl EditorView {
                         .into()
                     }
                 })
-                .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                .text_color(rgb(active_theme.color(theme::PaletteRole::Muted)))
                 .child(theme::text(revision_label)),
         );
         let recovery_pending = self.audio_pub.recovery.generation().is_some();
@@ -358,9 +359,9 @@ impl EditorView {
                 "editor-activity-status",
                 104.0,
                 if recovery_pending {
-                    theme::color(theme::PaletteRole::Secondary)
+                    active_theme.color(theme::PaletteRole::Secondary)
                 } else {
-                    theme::color(theme::PaletteRole::Muted)
+                    active_theme.color(theme::PaletteRole::Muted)
                 },
                 activity_label,
                 activity.join(" · "),
@@ -368,7 +369,7 @@ impl EditorView {
             .child(status_slot(
                 "editor-unsaved-status",
                 54.0,
-                theme::color(theme::PaletteRole::Primary),
+                active_theme.color(theme::PaletteRole::Primary),
                 if unsaved { "unsaved *" } else { "" }.to_owned(),
                 if unsaved {
                     "unsaved changes".to_owned()
@@ -378,6 +379,7 @@ impl EditorView {
             ));
         bar = bar.children([self.status_output_meter_element(cx)]);
         bar = bar.child(disk_overload_slot(
+            active_theme,
             &self.surfaces.transport.read(cx).state.disk_overload,
         ));
         if let Some(status) = self.audio_status() {
@@ -415,9 +417,9 @@ impl EditorView {
                         }
                     })
                     .text_color(rgb(if misses == 0 && !render_fault {
-                        theme::color(theme::PaletteRole::Muted)
+                        active_theme.color(theme::PaletteRole::Muted)
                     } else {
-                        theme::color(theme::PaletteRole::Primary)
+                        active_theme.color(theme::PaletteRole::Primary)
                     }))
                     .child(theme::text(diagnostic_label)),
             );
@@ -430,7 +432,7 @@ impl EditorView {
                     .min_w(px(64.0))
                     .truncate()
                     .text_right()
-                    .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                    .text_color(rgb(active_theme.color(theme::PaletteRole::Muted)))
                     .child(theme::text("offline")),
             );
         }
@@ -441,6 +443,7 @@ impl EditorView {
 /// Fixed-width disk-overload slot, so lighting it never shifts the bar. Its
 /// label and tooltip are lowercase app text through `theme::text`.
 fn disk_overload_slot(
+    theme: impl theme::ThemeSource,
     state: &super::super::disk_overload::DiskOverload,
 ) -> gpui::Stateful<gpui::Div> {
     let slot = div()
@@ -462,7 +465,7 @@ fn disk_overload_slot(
         })
         .into()
     })
-    .text_color(rgb(theme::color(theme::PaletteRole::Primary)))
+    .text_color(rgb(theme::color_in(theme, theme::PaletteRole::Primary)))
     .child(
         div()
             .debug_selector(|| "editor-disk-overload-lit".into())

@@ -153,16 +153,33 @@ pub(in crate::editor::device_panel) fn upgrade(
     }
     cx.notify();
 }
+pub(super) struct ResponseModelInput<'a> {
+    pub device: DeviceId,
+    pub state: &'a EqState,
+    pub device_view: &'a NativeDeviceView,
+    pub rate: u32,
+    pub bank: u8,
+    pub selected: Option<NodeId>,
+    pub group: &'a [NodeId],
+    pub owner: hex_engine::ProcessorChainOwner,
+}
+
 pub(super) fn response_model(
     view: &mut EditorView,
-    device: DeviceId,
-    state: &EqState,
-    device_view: &NativeDeviceView,
-    rate: u32,
-    selection: (u8, Option<NodeId>, &[NodeId]),
-    owner: hex_engine::ProcessorChainOwner,
+    theme: impl theme::ThemeSource,
+    input: ResponseModelInput<'_>,
 ) -> Option<ResponseGraphModel> {
-    let (bank, selected, group) = selection;
+    let ResponseModelInput {
+        device,
+        state,
+        device_view,
+        rate,
+        bank,
+        selected,
+        group,
+        owner,
+    } = input;
+    let active_theme = theme.active_theme();
     let mut authored = state.encode().ok()?;
     for parameter in &device_view.parameters {
         let effective = super::super::effective_parameter_value(
@@ -218,6 +235,7 @@ pub(super) fn response_model(
         .filter(|n| n.bank == bank)
         .map(|n| ResponseGraphNode {
             accent: super::super::automation_tint::graph_accent(
+                active_theme,
                 canonical,
                 NodeParameter::ALL
                     .into_iter()

@@ -280,7 +280,10 @@ impl EditorView {
         }
         cx.notify();
     }
-    pub(super) fn arrangement_device_drop_preview(&self) -> Option<gpui::Stateful<Div>> {
+    pub(super) fn arrangement_device_drop_preview(
+        &self,
+        active_theme: theme::ActiveTheme,
+    ) -> Option<gpui::Stateful<Div>> {
         let preview = self.device_panel.arrangement_drop_preview?;
         let drag = self.device_panel.active_native_drag.as_ref()?;
         if !self.native_device_drag_is_current(drag) {
@@ -302,7 +305,10 @@ impl EditorView {
                     .right_0()
                     .top(px(line - body.top))
                     .h(px(2.0))
-                    .bg(rgb(theme::color(theme::PaletteRole::Secondary))),
+                    .bg(rgb(theme::color_in(
+                        active_theme,
+                        theme::PaletteRole::Secondary,
+                    ))),
             );
         }
 
@@ -317,7 +323,10 @@ impl EditorView {
                 .w(px(lane.width))
                 .h(px(height))
                 .border_1()
-                .border_color(rgb(theme::color(theme::PaletteRole::Secondary))),
+                .border_color(rgb(theme::color_in(
+                    active_theme,
+                    theme::PaletteRole::Secondary,
+                ))),
         )
     }
 }

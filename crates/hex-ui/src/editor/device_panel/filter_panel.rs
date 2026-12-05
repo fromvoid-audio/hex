@@ -99,6 +99,7 @@ pub(super) fn render_body(
     device: &Device,
     metadata: &NativeDeviceView,
 ) -> Stateful<Div> {
+    let active_theme = theme::ActiveTheme::get(cx);
     let id = device.id();
     let sample_rate = view
         .state
@@ -249,7 +250,7 @@ pub(super) fn render_body(
                 .child(control(13, MicroDial, Some("attack")))
                 .child(control(12, MicroDial, Some("release"))),
         );
-    let style = theme::device_style(theme::DeviceStyleRole::Display);
+    let style = theme::device_style(active_theme, theme::DeviceStyleRole::Display);
     let preview = points
         .and_then(|points| {
             hex_widgets::curve_plot(points, style, hex_widgets::CurvePlotGrid::Centered)
@@ -266,7 +267,7 @@ pub(super) fn render_body(
         .flex_1()
         .min_w_0()
         .child(theme::text("wet response"))
-        .child(plot(graph))
+        .child(plot(active_theme, graph))
         .child(
             div()
                 .flex()
@@ -275,15 +276,27 @@ pub(super) fn render_body(
                 .child(theme::text("20 hz"))
                 .child(theme::text(format!("{upper_khz} khz"))),
         );
-    device_composition::body()
+    device_composition::body(active_theme)
         .min_w(px(FRAME_WIDTH))
         .text_size(px(8.0))
         .gap(px(4.0))
         .py(px(3.0))
-        .child(dense_rail(filter).w(px(DIAL_PAIR_WIDTH)).flex_shrink_0())
+        .child(
+            dense_rail(active_theme, filter)
+                .w(px(DIAL_PAIR_WIDTH))
+                .flex_shrink_0(),
+        )
         .child(main)
-        .child(dense_rail(lfo).w(px(DIAL_PAIR_WIDTH)).flex_shrink_0())
-        .child(dense_rail(envelope).w(px(DIAL_PAIR_WIDTH)).flex_shrink_0())
+        .child(
+            dense_rail(active_theme, lfo)
+                .w(px(DIAL_PAIR_WIDTH))
+                .flex_shrink_0(),
+        )
+        .child(
+            dense_rail(active_theme, envelope)
+                .w(px(DIAL_PAIR_WIDTH))
+                .flex_shrink_0(),
+        )
         .id(ElementId::Name(
             format!("device-body-{}", id.value()).into(),
         ))

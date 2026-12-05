@@ -183,7 +183,7 @@ impl EditorView {
 
     pub(super) fn audio_import_settings_row(&self, cx: &mut Context<Self>) -> Div {
         let state = &self.settings.audio_import;
-        let style = super::device_panel::control_style();
+        let style = super::device_panel::control_style(&*cx);
         let label = if state.loading {
             "auto-warp imported audio to beats · loading…"
         } else if state.saving {
