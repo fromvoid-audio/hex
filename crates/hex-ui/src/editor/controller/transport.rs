@@ -3,9 +3,11 @@ use super::*;
 use crate::editor::TogglePlayTarget;
 
 mod enqueue;
+mod latency_rebuild;
 mod navigation;
 mod playback;
 mod recovery;
+mod stop_and_dispatch;
 
 pub(super) use recovery::{
     PausedRepublishContext, PausedRepublishTargets, is_paused_republish_rejection,
