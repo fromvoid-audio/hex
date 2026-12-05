@@ -1,0 +1,285 @@
+//! `PersistentClapSession` lifecycle owner: Seatbelt spawn, generation
+//! fencing, `create_and_init`, `destroy_and_unload`, and `Drop` custody.
+
+use super::transport::read_bounded_stderr;
+use super::wire::{ParsedResponse, WireWriter, parse_response_payload};
+use super::*;
+use crate::{containment_macos::MacosContainmentPolicy, hash};
+use std::{
+    num::NonZeroU64,
+    path::Path,
+    process::{Child, ChildStdin, ChildStdout, Command, Stdio},
+    sync::atomic::Ordering,
+    thread::JoinHandle,
+    time::Duration,
+};
+
+/// Seatbelt-contained supervisor owning one persistent isolated CLAP helper process.
+pub struct PersistentClapSession {
+    pub(super) instance_gen: u64,
+    pub(super) op_gen: u64,
+    pub(super) next_gui_gen: u64,
+    pub(super) gui_gen: Option<NonZeroU64>,
+    pub(super) gui_phase: PersistentGuiPhase,
+    pub(super) gui_parent_attached: bool,
+    pub(super) phase: SessionPhase,
+    pub(super) command_timeout: Duration,
+    pub(super) profile_sha256: String,
+    pub(super) child: Option<Child>,
+    pub(super) stdin: Option<ChildStdin>,
+    pub(super) stdout: Option<ChildStdout>,
+    pub(super) stderr_reader: Option<JoinHandle<Vec<u8>>>,
+    pub(super) direct_reaped: bool,
+    pub(super) last_exit_code: Option<i32>,
+    pub(super) captured_stderr: String,
+}
+
+impl PersistentClapSession {
+    /// Launch `hex-clap-persistent-helper` inside macOS Seatbelt containment,
+    /// granting read + `file-map-executable` only within `root`.
+    pub fn spawn(
+        root: &PersistentDarwinRoot,
+        command_timeout: Duration,
+    ) -> Result<Self, PersistentError> {
+        if !cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+            return Err(PersistentError::UnsupportedPlatform);
+        }
+        if command_timeout.is_zero() || command_timeout > MAX_COMMAND_TIMEOUT {
+            return Err(PersistentError::InvalidTimeout);
+        }
+        let helper_path = root.helper_path()?;
+        let allowed_root = root.root().to_path_buf();
+        let policy = MacosContainmentPolicy::new(vec![allowed_root.clone()]);
+        let profile = policy
+            .render_profile_with_executable_roots(&helper_path, &[allowed_root])
+            .map_err(PersistentError::Containment)?;
+        let (canonical_helper, _) = policy
+            .validate(&helper_path)
+            .map_err(PersistentError::Containment)?;
+        let profile_sha256 = hash(profile.as_bytes());
+        let instance_gen = NEXT_INSTANCE_GEN.fetch_add(1, Ordering::Relaxed);
+
+        let mut cmd = Command::new(&policy.sandbox_exec);
+        cmd.arg("-p")
+            .arg(&profile)
+            .arg(&canonical_helper)
+            .arg(instance_gen.to_string())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+
+        let mut child = cmd
+            .spawn()
+            .map_err(|e| PersistentError::SpawnFailed(e.to_string()))?;
+        let stdin = child.stdin.take();
+        let stdout = child.stdout.take();
+        let mut stderr = child.stderr.take();
+        let stderr_reader = std::thread::spawn(move || read_bounded_stderr(stderr.as_mut()));
+
+        Ok(Self {
+            instance_gen,
+            op_gen: 0,
+            next_gui_gen: 1,
+            gui_gen: None,
+            gui_phase: PersistentGuiPhase::Closed,
+            gui_parent_attached: false,
+            phase: SessionPhase::Spawned,
+            command_timeout,
+            profile_sha256,
+            child: Some(child),
+            stdin,
+            stdout,
+            stderr_reader: Some(stderr_reader),
+            direct_reaped: false,
+            last_exit_code: None,
+            captured_stderr: String::new(),
+        })
+    }
+
+    pub fn token(&self) -> SessionToken {
+        SessionToken {
+            instance_gen: self.instance_gen,
+        }
+    }
+
+    pub fn instance_gen(&self) -> u64 {
+        self.instance_gen
+    }
+
+    pub fn last_op_gen(&self) -> u64 {
+        self.op_gen
+    }
+
+    pub fn active_gui_gen(&self) -> Option<NonZeroU64> {
+        self.gui_gen
+    }
+
+    pub fn gui_phase(&self) -> PersistentGuiPhase {
+        self.gui_phase
+    }
+
+    pub fn phase(&self) -> SessionPhase {
+        self.phase
+    }
+
+    pub fn profile_sha256(&self) -> &str {
+        &self.profile_sha256
+    }
+
+    pub fn is_direct_reaped(&self) -> bool {
+        self.direct_reaped
+    }
+
+    pub fn captured_stderr(&self) -> &str {
+        &self.captured_stderr
+    }
+
+    pub(super) fn verify_token(&self, token: SessionToken) -> Result<(), PersistentError> {
+        if token.instance_gen != self.instance_gen {
+            return Err(PersistentError::StaleGeneration {
+                expected: self.instance_gen,
+                actual: token.instance_gen,
+            });
+        }
+        Ok(())
+    }
+
+    pub(super) fn verify_alive(&self) -> Result<(), PersistentError> {
+        match self.phase {
+            SessionPhase::Closed | SessionPhase::Crashed | SessionPhase::TimedOut => {
+                Err(PersistentError::SessionUnavailable(self.phase))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    pub(super) fn next_op_gen(&mut self) -> Result<u64, PersistentError> {
+        self.op_gen = self
+            .op_gen
+            .checked_add(1)
+            .ok_or_else(|| PersistentError::Protocol("op_gen overflow".into()))?;
+        Ok(self.op_gen)
+    }
+
+    pub fn create_and_init(
+        &mut self,
+        token: SessionToken,
+        module_path: &Path,
+        plugin_id: Option<&str>,
+    ) -> Result<PluginIdentity, PersistentError> {
+        self.verify_token(token)?;
+        self.verify_alive()?;
+        if self.phase != SessionPhase::Spawned {
+            return Err(PersistentError::InvalidPhase {
+                phase: self.phase,
+                operation: "create_and_init",
+            });
+        }
+        let path_str = module_path
+            .to_str()
+            .ok_or_else(|| PersistentError::Validation("module path must be valid UTF-8".into()))?;
+        if path_str.is_empty() || path_str.len() > 2048 || path_str.contains('\0') {
+            return Err(PersistentError::Validation("invalid module path".into()));
+        }
+        let id_str = plugin_id.unwrap_or("");
+        if id_str.len() > 256 || id_str.contains('\0') {
+            return Err(PersistentError::Validation("invalid plugin id".into()));
+        }
+
+        let op_gen = self.next_op_gen()?;
+        let mut w = WireWriter::new(self.instance_gen, op_gen, OP_CREATE_INIT);
+        w.push_blob(path_str.as_bytes())?;
+        w.push_blob(id_str.as_bytes())?;
+        let payload = self.round_trip(w.into_framed()?)?;
+        match parse_response_payload(&payload, self.instance_gen, op_gen, OP_CREATE_INIT)? {
+            ParsedResponse::Err {
+                code,
+                faulted,
+                message,
+                lifecycle,
+            } => {
+                if faulted {
+                    self.phase = SessionPhase::Faulted;
+                }
+                Err(PersistentError::HelperRefused {
+                    code,
+                    faulted,
+                    message,
+                    lifecycle,
+                })
+            }
+            ParsedResponse::Ok(mut r) => {
+                let plugin_id = r.text(256)?;
+                let plugin_name = r.text(256)?;
+                let api_version = [r.u32()?, r.u32()?, r.u32()?];
+                r.finish()?;
+                self.phase = SessionPhase::Initialized;
+                Ok(PluginIdentity {
+                    plugin_id,
+                    plugin_name,
+                    api_version,
+                })
+            }
+        }
+    }
+
+    /// Cleanly stop, deactivate, destroy, deinit, unload, and directly reap the helper.
+    pub fn destroy_and_unload(
+        &mut self,
+        token: SessionToken,
+    ) -> Result<TeardownReceipt, PersistentError> {
+        self.verify_token(token)?;
+        self.verify_alive()?;
+        let op_gen = self.next_op_gen()?;
+        let w = WireWriter::new(self.instance_gen, op_gen, OP_DESTROY_UNLOAD);
+        let payload = self.round_trip(w.into_framed()?)?;
+        let parsed =
+            parse_response_payload(&payload, self.instance_gen, op_gen, OP_DESTROY_UNLOAD)?;
+
+        // Close stdin so the helper sees EOF, keep stdout open as the exit-EOF
+        // sentinel for event-driven waiting, and directly reap within command_timeout.
+        self.stdin = None;
+        let (reaped, exit_code) = self.wait_or_kill_and_reap(self.command_timeout);
+        self.phase = SessionPhase::Closed;
+        self.clear_gui_state();
+
+        match parsed {
+            ParsedResponse::Err {
+                code,
+                faulted,
+                message,
+                lifecycle,
+            } => Err(PersistentError::HelperRefused {
+                code,
+                faulted,
+                message,
+                lifecycle,
+            }),
+            ParsedResponse::Ok(mut r) => {
+                let unloaded_cleanly = r.u8()? != 0;
+                let lifecycle = r.string_list(256, 512)?;
+                let callbacks = r.string_list(256, 512)?;
+                r.finish()?;
+                Ok(TeardownReceipt {
+                    unloaded_cleanly,
+                    direct_reaped: reaped,
+                    exit_code,
+                    lifecycle,
+                    callbacks,
+                    stderr: self.captured_stderr.clone(),
+                    profile_sha256: self.profile_sha256.clone(),
+                })
+            }
+        }
+    }
+}
+
+impl Drop for PersistentClapSession {
+    fn drop(&mut self) {
+        if self.child.is_some() {
+            self.kill_and_reap(SessionPhase::Closed);
+        } else {
+            self.collect_stderr();
+        }
+    }
+}
