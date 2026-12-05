@@ -493,3 +493,5 @@ fn clip_flavor_active(
 
 mod interaction;
 mod paint;
+mod paint_live_midi;
+mod paint_passes;
