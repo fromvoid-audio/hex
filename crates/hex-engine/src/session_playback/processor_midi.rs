@@ -21,8 +21,6 @@ use hex_lattice::{
 };
 use hex_lattice_contract::{DeviceContractError, ForeignParameterPoint};
 use hex_project::TrackId;
-use std::cmp::Reverse;
-use std::collections::BinaryHeap;
 use std::num::NonZeroU64;
 
 const BITSET_WORDS: usize = MAX_TRACKS.div_ceil(64);
@@ -34,6 +32,7 @@ const PROCESSOR_MIDI_LIVE_GENERATION: u64 = u64::MAX;
 pub(super) struct ProcessorMidiState {
     pub(super) router: ProcessorMidiRouter,
     pub(super) owner_order: Vec<Owner>,
+    pub(super) owner_waves: Vec<crate::signal_graph::OwnerWave>,
     pub(super) delivered: ForeignOutputEvents,
     flush_releases: bool,
     scratch_flush_releases: bool,
@@ -74,14 +73,15 @@ impl ProcessorMidiState {
                 midi_edges.push((src, dst));
             }
         }
-        let owner_order = match signal_graph {
-            Some(graph) => build_merged_owner_order(graph, &midi_edges)?,
-            None => Vec::new(),
+        let (owner_order, owner_waves) = match signal_graph {
+            Some(graph) => build_merged_owner_schedule(graph, &midi_edges)?,
+            None => (Vec::new(), Vec::new()),
         };
         let router = ProcessorMidiRouter::prepare(table);
         Ok(Some(Box::new(Self {
             router,
             owner_order,
+            owner_waves,
             delivered: ForeignOutputEvents::new(),
             flush_releases: false,
             scratch_flush_releases: false,
@@ -129,6 +129,11 @@ impl ProcessorMidiState {
         track_bit(&self.enabled_destinations, index)
     }
 
+    #[inline]
+    pub(super) fn participates_in_routing(&self, index: usize) -> bool {
+        self.is_source_track(index) || self.is_destination_track(index)
+    }
+
     pub(super) fn deliver_for_track(
         &mut self,
         destination_track: u64,
@@ -146,6 +151,11 @@ impl ProcessorMidiState {
                 self.owner_order
                     .capacity()
                     .checked_mul(std::mem::size_of::<Owner>())?,
+            )?
+            .checked_add(
+                self.owner_waves
+                    .capacity()
+                    .checked_mul(std::mem::size_of::<crate::signal_graph::OwnerWave>())?,
             )
     }
 }
@@ -164,14 +174,15 @@ fn track_bit(bits: &[u64; BITSET_WORDS], index: usize) -> bool {
 }
 
 /// Merge audio `SignalGraph` owner edges and enabled processor-MIDI track edges
-/// into one deterministic topological execution order on control.
-fn build_merged_owner_order(
+/// into deterministic levelized topological waves on control so unrelated tracks
+/// remain eligible for parallel wave execution while MIDI dependencies cross waves.
+fn build_merged_owner_schedule(
     graph: &SignalGraph,
     midi_edges: &[(usize, usize)],
-) -> Result<Vec<Owner>, SessionPlaybackError> {
+) -> Result<(Vec<Owner>, Vec<crate::signal_graph::OwnerWave>), SessionPlaybackError> {
     let n = graph.owner_order.len();
     if n == 0 {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), Vec::new()));
     }
     let mut track_slot = vec![None; graph.tracks.len()];
     let mut return_slot = vec![None; graph.returns.len()];
@@ -244,28 +255,39 @@ fn build_merged_owner_order(
         );
     }
 
-    let mut ready = BinaryHeap::new();
-    for (slot, &deg) in indegree.iter().enumerate() {
-        if deg == 0 {
-            ready.push(Reverse(slot));
-        }
-    }
+    let mut ready: Vec<usize> = indegree
+        .iter()
+        .enumerate()
+        .filter_map(|(slot, &deg)| (deg == 0).then_some(slot))
+        .collect();
+    let mut next_ready = Vec::new();
     let mut order = Vec::with_capacity(n);
-    while let Some(Reverse(u)) = ready.pop() {
-        order.push(graph.owner_order[u]);
-        for &v in &adj[u] {
-            indegree[v] -= 1;
-            if indegree[v] == 0 {
-                ready.push(Reverse(v));
+    let mut waves = Vec::new();
+    while !ready.is_empty() {
+        ready.sort_unstable();
+        let start = order.len();
+        next_ready.clear();
+        for &u in &ready {
+            order.push(graph.owner_order[u]);
+            for &v in &adj[u] {
+                indegree[v] -= 1;
+                if indegree[v] == 0 {
+                    next_ready.push(v);
+                }
             }
         }
+        waves.push(crate::signal_graph::OwnerWave {
+            start,
+            end: order.len(),
+        });
+        std::mem::swap(&mut ready, &mut next_ready);
     }
     if order.len() != n {
         return Err(SessionPlaybackError::ProcessorMidiRouting(
             ProcessorMidiRoutingError::CycleDetected,
         ));
     }
-    Ok(order)
+    Ok((order, waves))
 }
 
 /// Zero-allocation [`ForeignProcessors`] wrapper that drains emitted MIDI output

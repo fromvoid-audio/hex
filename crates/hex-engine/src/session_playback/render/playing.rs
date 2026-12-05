@@ -297,7 +297,6 @@ impl SessionPlayback {
                     span_limit = keyboard.source_input_span(span_limit);
                 }
                 if scalar.is_none()
-                    && self.processor_midi_router.is_none()
                     && self.multi_output_router.is_none()
                     && span_limit >= 3 * 256
                     && let Some(pipelined_frames) = self.try_render_pipelined_compensated_blocks(
@@ -400,7 +399,6 @@ impl SessionPlayback {
             }
             let use_resident_sources = upstream_frame_routing
                 && self.clocks.playing
-                && self.processor_midi_router.is_none()
                 && self.multi_output_router.is_none()
                 && !self.scratch.resident_sources.is_empty()
                 && self.computer_keyboard.is_none()
