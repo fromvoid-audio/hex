@@ -1,4 +1,5 @@
-//! Monotonic RAII temporary directory helper for `hex-scan-supervisor` unit tests.
+//! Monotonic RAII temporary directory and file helpers shared by plugin
+//! scanner, catalog, worker, and host unit tests.
 //!
 //! Keys every path by `(pid, process_start_nanos, monotonic_sequence)` and
 //! cleans up on drop (restoring Unix `0o700` directory permissions when needed)
@@ -6,6 +7,7 @@
 
 use std::{
     env, fs,
+    ops::Deref,
     path::{Path, PathBuf},
     sync::{
         OnceLock,
@@ -25,30 +27,60 @@ fn process_start_nanos() -> u128 {
     })
 }
 
-fn unique_path(prefix: &str) -> PathBuf {
+/// Generate a process- and sequence-unique path inside `std::env::temp_dir()`.
+pub fn unique_path(prefix: &str, suffix: &str) -> PathBuf {
     let seq = NEXT_TEMP_ID.fetch_add(1, Ordering::Relaxed);
     env::temp_dir().join(format!(
-        "{prefix}-{}-{}-{seq}",
+        "{prefix}-{}-{}-{seq}{suffix}",
         std::process::id(),
         process_start_nanos()
     ))
 }
 
-pub(crate) struct TestTempDir(PathBuf);
+/// RAII temporary directory removed recursively on drop.
+pub struct TestTempDir(PathBuf);
 
 impl TestTempDir {
-    pub(crate) fn new(prefix: &str) -> Self {
-        let path = unique_path(prefix);
+    pub fn new(prefix: &str) -> Self {
+        Self::new_with_suffix(prefix, "")
+    }
+
+    pub fn new_with_suffix(prefix: &str, suffix: &str) -> Self {
+        let path = unique_path(prefix, suffix);
         fs::create_dir_all(&path).expect("create isolated test temp dir");
         Self(path)
     }
 
-    pub(crate) fn path(&self) -> &Path {
+    pub fn new_canonical(prefix: &str) -> Self {
+        let path = unique_path(prefix, "");
+        fs::create_dir_all(&path).expect("create isolated test temp dir");
+        Self(path.canonicalize().expect("canonicalize test temp dir"))
+    }
+
+    pub fn path(&self) -> &Path {
         &self.0
     }
 
-    pub(crate) fn join(&self, relative: impl AsRef<Path>) -> PathBuf {
+    pub fn path_buf(&self) -> &PathBuf {
+        &self.0
+    }
+
+    pub fn join(&self, relative: impl AsRef<Path>) -> PathBuf {
         self.0.join(relative)
+    }
+}
+
+impl Deref for TestTempDir {
+    type Target = Path;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl AsRef<Path> for TestTempDir {
+    fn as_ref(&self) -> &Path {
+        &self.0
     }
 }
 
@@ -60,5 +92,40 @@ impl Drop for TestTempDir {
             let _ = fs::set_permissions(&self.0, fs::Permissions::from_mode(0o700));
         }
         let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// RAII temporary file removed on drop.
+pub struct TestTempFile(PathBuf);
+
+impl TestTempFile {
+    pub fn write(prefix: &str, suffix: &str, bytes: &[u8]) -> Self {
+        let path = unique_path(prefix, suffix);
+        fs::write(&path, bytes).expect("write isolated test temp file");
+        Self(path)
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Deref for TestTempFile {
+    type Target = Path;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl AsRef<Path> for TestTempFile {
+    fn as_ref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TestTempFile {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
     }
 }

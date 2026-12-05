@@ -1,10 +1,10 @@
 //! Bounded filesystem snapshots for explicitly trusted factory discovery.
 //! Hashes identify bytes, not authenticity or protection from malicious races.
-use super::{
+use crate::{
+    common::{digest_hex, hash},
     macho::{self, Image},
     validation::Error as ValidationError,
 };
-use crate::{digest_hex, hash};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -269,7 +269,7 @@ fn canonical_bundle_path(path: &Path) -> Result<PathBuf, ValidationError> {
     Ok(canonical)
 }
 
-pub(super) fn hash_matches(bytes: &[u8], expected: &str) -> bool {
+pub fn hash_matches(bytes: &[u8], expected: &str) -> bool {
     digest_matches(Sha256::digest(bytes).into(), expected)
 }
 
@@ -475,7 +475,7 @@ pub struct Executable {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::MAX_BINARY;
+    use crate::common::MAX_BINARY;
 
     struct Directory(PathBuf);
     impl Directory {

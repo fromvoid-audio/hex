@@ -16,10 +16,12 @@ ALLOWED = {
     'hex-scan-supervisor': set(),
     'hex-clap-scan': {'hex-scan-supervisor'},
     'hex-plugin-scan': {'hex-scan-supervisor'},
+    # Live macOS VST3 ordinary-instance worker sources & provenance; no scanner dependency.
+    'hex-plugin-worker': {'hex-scan-supervisor'},
     'hex-plugin-catalog': {'hex-plugin-scan', 'hex-clap-scan'},
     'hex-plugin-state': {'hex-lattice-contract'},
-    # Ordinary control/worker client; never callback, process-global signals or graph authority.
-    'hex-plugin-host': {'hex-plugin-scan', 'hex-plugin-state', 'hex-lattice-contract'},
+    # Ordinary control/worker client; never callback, process-global signals, scanner, or graph authority.
+    'hex-plugin-host': {'hex-plugin-worker', 'hex-plugin-state', 'hex-lattice-contract'},
     'hex-diagnostics': set(),
     # Redacted issue/bug report envelopes, atomic offline outbox and intake transport.
     'hex-report': {'hex-diagnostics'},
@@ -47,7 +49,7 @@ ALLOWED = {
     # Disposable native preview mounts the production UI owners via Cargo edges, without audio/session.
     'hex-sandbox': {'hex-devices', 'hex-preferences', 'hex-project', 'hex-ui-model', 'hex-ui-kit', 'hex-widgets'},
     # Concrete catalog/pair custody and control disposal, never an engine->stream edge.
-    'hex-audio': {'hex-engine', 'hex-stream', 'hex-plugin-host', 'hex-plugin-state', 'hex-plugin-scan', 'hex-lattice', 'hex-lattice-contract'},
+    'hex-audio': {'hex-engine', 'hex-stream', 'hex-plugin-host', 'hex-plugin-state', 'hex-plugin-worker', 'hex-lattice', 'hex-lattice-contract'},
     'hex-ui': {'hex-plugin-catalog', 'hex-mts', 'hex-tuning', 'hex-midi', 'hex-diagnostics', 'hex-report', 'hex-engine', 'hex-audio', 'hex-session', 'hex-project', 'hex-library', 'hex-preferences', 'hex-lattice-contract', 'hex-ui-model', 'hex-ui-kit', 'hex-widgets'},
     # Desktop injects the Session sink and binds neutral source facts to actual
     # audio/stream constructor custody; Session has no device/stream edge.
@@ -68,7 +70,7 @@ DEV_ALLOWED = {
     # Actual Session -> native adapter fixtures, never a production editor model.
     'hex-desktop': {'hex-project', 'hex-tuning', 'hex-storage', 'hex-plugin-state'},
     # Actual provider/pair callback allocation probes; never a production edge.
-    'hex-audio': {'hex-project', 'hex-storage', 'hex-lattice-contract', 'hex-lattice', 'hex-media', 'hex-tuning', 'hex-devices', 'hex-plugin-scan', 'hex-plugin-state'},
+    'hex-audio': {'hex-project', 'hex-storage', 'hex-lattice-contract', 'hex-lattice', 'hex-media', 'hex-tuning', 'hex-devices', 'hex-plugin-worker', 'hex-plugin-state'},
     # Listening fixtures author real effect parameters and reopen the exported project.
     'hex-export': {'hex-project', 'hex-lattice-contract', 'hex-lattice', 'hex-tuning', 'hex-devices', 'hex-storage'},
 }
@@ -79,7 +81,7 @@ BOUNDARIES = {'mts-esp-master-adapter': {'hex-mts'}, 'hex-shm-ring': {'hex-plugi
               'qos-threads': {'hex-audio'},
               # Source/scanner identities, automation draft integrity and bounded
               # control-side hashes of retained PCM and selected desktop update receipts; never callback DSP.
-              'sha2': {'hex-export', 'hex-storage', 'hex-media', 'hex-engine', 'hex-plugin-scan', 'hex-clap-scan', 'hex-scan-supervisor', 'hex-desktop'},
+              'sha2': {'hex-export', 'hex-storage', 'hex-media', 'hex-engine', 'hex-plugin-scan', 'hex-plugin-worker', 'hex-clap-scan', 'hex-scan-supervisor', 'hex-desktop'},
               # Standalone scanner supervisor child disposition and CLI export SIGINT/SIGTERM cancel.
               'signal-hook': {'hex-scan-supervisor', 'hex-cli'},
               # Signal only the owned local-update helper group on desktop control workers.

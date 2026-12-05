@@ -1,11 +1,6 @@
 #![cfg(all(target_os = "macos", target_arch = "aarch64"))]
 //! Original helper artifacts only; no installed plug-ins or Hex UI execution.
-mod common;
-
-use hex_plugin_scan::macos::{
-    build_identity::{Build, InstanceBuild},
-    instance_package::InstancePackage,
-};
+use hex_plugin_worker::macos::{build_identity::InstanceBuild, package::InstancePackage};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -38,7 +33,7 @@ fn receipt() -> PathBuf {
 }
 fn owned() -> (Copy, PathBuf) {
     let source = receipt();
-    let root = common::unique_path("hex-instance", "");
+    let root = hex_scan_supervisor::test_temp::unique_path("hex-instance", "");
     fs::create_dir(&root).unwrap();
     copy_tree(
         &source.parent().unwrap().join("hex-vst3-instance.app"),
@@ -62,11 +57,9 @@ fn helper_roles_are_distinct_and_actual_inventory_is_bound() {
     assert_eq!(build.helper_sha256().len(), 64);
     assert_eq!(build.receipt_sha256().len(), 64);
     build.unchanged().unwrap();
-    assert!(Build::inspect(&path).is_err());
     let factory = PathBuf::from(
         std::env::var_os("HEX_VST3_MACOS_RECEIPT").expect("explicit factory receipt"),
     );
-    Build::inspect(&factory).unwrap();
     assert!(InstanceBuild::inspect(&factory).is_err());
     let mut bytes = fs::read(build.helper()).unwrap();
     bytes[0] ^= 1;
@@ -140,10 +133,12 @@ fn fixed_packaged_instance_matches_source_and_sealed_inventory() {
     let package = InstancePackage::inspect(&app).unwrap();
     assert_eq!(package.source.len(), 40);
     package.build.unchanged().unwrap();
-    assert!(Build::inspect(&package.receipt).is_err());
     // No source-checkout or arbitrary executable fallback.
     assert!(InstancePackage::inspect(app.parent().unwrap()).is_err());
-    let root = Copy(common::unique_path("hex-instance-package", ""));
+    let root = Copy(hex_scan_supervisor::test_temp::unique_path(
+        "hex-instance-package",
+        "",
+    ));
     fs::create_dir(&root.0).unwrap();
     let owned_app = root.0.join("hex.app");
     copy_tree(&app, &owned_app);

@@ -2,6 +2,7 @@
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
+    collections::{BTreeMap, BTreeSet},
     fs,
     io::Read,
     path::{Component, Path, PathBuf},
@@ -234,6 +235,121 @@ pub fn linux_elf64_binary_identity(path: &Path, expected: &str) -> Result<String
 /// Compatibility alias for [`linux_elf64_binary_identity`] used by offline
 /// protocol fixture harnesses that run on both Linux and macOS.
 pub use linux_elf64_binary_identity as binary_identity;
+
+/// Borrowed view of shared Linux x86_64 controlled-fixture receipt provenance
+/// fields, deduplicating validation across VST3 and CLAP scanner crates.
+pub struct LinuxFixtureReceiptFields<'a> {
+    pub version: u32,
+    pub scope: &'a str,
+    pub platform: &'a str,
+    pub sdk: &'a str,
+    pub native_source_sha256: &'a str,
+    pub helper_sha256: &'a str,
+    pub launcher_sha256: &'a str,
+    pub modules: &'a [Module],
+    pub compiler: &'a str,
+    pub toolchain_sha256: &'a str,
+    pub runtime_closure: &'a BTreeMap<String, String>,
+    pub runtime_notices: &'a BTreeMap<String, License>,
+    pub build_closure: &'a BTreeMap<String, String>,
+    pub licenses: &'a BTreeMap<String, License>,
+}
+
+/// Format-specific constraints for [`validate_linux_fixture_receipt`].
+pub struct LinuxFixtureReceiptSpec<'a> {
+    pub current_platform: &'a str,
+    pub expected_scope: &'a str,
+    pub expected_sdk: &'a str,
+    pub expected_source_hash: &'a str,
+    pub expected_module_names: &'a [&'a str],
+    pub expected_licenses: &'a [&'a str],
+    pub license_label: &'a str,
+    pub expected_binary_path: fn(&str) -> String,
+}
+
+/// Validate shared Linux x86_64 controlled-fixture receipt provenance,
+/// runtime notices, controlled module inventory, and MIT license manifests.
+pub fn validate_linux_fixture_receipt(
+    fields: &LinuxFixtureReceiptFields<'_>,
+    spec: &LinuxFixtureReceiptSpec<'_>,
+) -> Result<(), String> {
+    if spec.current_platform != "linux-x86_64"
+        || fields.version != 1
+        || fields.scope != spec.expected_scope
+        || fields.platform != spec.current_platform
+        || fields.sdk != spec.expected_sdk
+        || fields.native_source_sha256 != spec.expected_source_hash
+    {
+        return Err("unsupported or unbound controlled receipt".into());
+    }
+    if !hex_digest(fields.launcher_sha256)
+        || !hex_digest(fields.helper_sha256)
+        || fields.compiler.is_empty()
+        || fields.compiler.len() > 512
+        || fields.build_closure.is_empty()
+        || fields.build_closure.len() > 1024
+        || fields
+            .build_closure
+            .iter()
+            .any(|(k, v)| k.len() > 1024 || !hex_digest(v))
+    {
+        return Err("invalid build provenance".into());
+    }
+    if !hex_digest(fields.toolchain_sha256)
+        || fields.runtime_closure.is_empty()
+        || fields.runtime_closure.len() > 32
+        || fields.runtime_closure.values().any(|v| !hex_digest(v))
+        || fields.runtime_notices.len() != 4
+    {
+        return Err("native runtime audit incomplete".into());
+    }
+    for name in ["libstdc++6", "libgcc-s1", "libc6", "linux-libc-dev"] {
+        let notice = fields
+            .runtime_notices
+            .get(name)
+            .ok_or("native runtime notice missing")?;
+        if hash(notice.text.as_bytes()) != notice.sha256 {
+            return Err("runtime notice identity refused".into());
+        }
+    }
+    let expected = spec
+        .expected_module_names
+        .iter()
+        .copied()
+        .collect::<BTreeSet<_>>();
+    let actual = fields
+        .modules
+        .iter()
+        .map(|m| m.name.as_str())
+        .collect::<BTreeSet<_>>();
+    if fields.modules.len() != spec.expected_module_names.len() || actual != expected {
+        return Err("only original controlled modules allowed".into());
+    }
+    for module in fields.modules {
+        if module.binary != (spec.expected_binary_path)(&module.name) || !hex_digest(&module.sha256)
+        {
+            return Err("controlled module path or identity refused".into());
+        }
+    }
+    if fields.licenses.len() != spec.expected_licenses.len() {
+        return Err(format!(
+            "{} license manifest incomplete",
+            spec.license_label
+        ));
+    }
+    for name in spec.expected_licenses {
+        let license = fields
+            .licenses
+            .get(*name)
+            .ok_or_else(|| format!("{} license missing", spec.license_label))?;
+        if !license.text.starts_with("MIT License")
+            || hash(license.text.as_bytes()) != license.sha256
+        {
+            return Err(format!("{} license identity refused", spec.license_label));
+        }
+    }
+    Ok(())
+}
 
 #[cfg(test)]
 mod tests {

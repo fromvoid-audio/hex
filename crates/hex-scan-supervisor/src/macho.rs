@@ -1,6 +1,18 @@
-//! Bounded native-arm64 admission for thin and normal big-endian fat mach-o.
+//! Consolidated bounded Mach-O static inspection for VST3/CLAP helpers and
+//! plugin modules (thin arm64 and big-endian universal/fat images).
+//!
+//! Replaces separate Mach-O parsers previously duplicated across
+//! `hex-plugin-scan` and `hex-clap-scan`. Never loads native binaries or
+//! executes foreign code.
+
+use crate::common::{MAX_BINARY, digest_hex, hash};
 use serde::{Deserialize, Serialize};
-use std::{fs::File, io};
+use sha2::{Digest, Sha256};
+use std::{
+    fs::File,
+    io::{self, Read, Seek, SeekFrom},
+    path::Path,
+};
 
 const ARM64: u32 = 0x0100_000c;
 const ARM64_SUBTYPE_ALL: u32 = 0;
@@ -9,11 +21,17 @@ const X86_64: u32 = 0x0100_0007;
 const X86_64_SUBTYPE_ALL: u32 = 3;
 const X86_64_SUBTYPE_H: u32 = 8;
 const CPU_SUBTYPE_MASK: u32 = 0x00ff_ffff;
+const MH_MAGIC_64: u32 = 0xfeed_facf;
+const MH_EXECUTE: u32 = 2;
+const MH_DYLIB: u32 = 6;
+const MH_BUNDLE: u32 = 8;
+const LC_UUID: u32 = 0x1b;
 const MAX_SLICES: usize = 8;
 /// Cap on a single buffered load-command table read so untrusted Mach-O
 /// headers cannot trigger unbounded allocations while normal binaries read all
 /// load-command framing in one positioned read.
 const MAX_BUFFERED_LOAD_COMMANDS: usize = 1024 * 1024;
+const HASH_CHUNK_BYTES: usize = 64 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Role {
@@ -26,6 +44,25 @@ pub enum Role {
 pub enum Image {
     ThinArm64,
     UniversalArm64,
+}
+
+/// Detailed thin-slice facts extracted by the single audited load-command pass.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ThinSliceFacts {
+    cpu: u32,
+    subtype: u32,
+    filetype: u32,
+    sizeofcmds: u64,
+    uuid_valid_unique: bool,
+}
+
+/// Summary returned by [`inspect_region_detailed`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InspectionSummary {
+    pub image: Image,
+    /// `true` when the image is a thin arm64 (`subtype == 0`) `MH_DYLIB` with
+    /// exactly one non-zero 24-byte `LC_UUID` load command.
+    pub strict_thin_arm64_module: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -174,33 +211,47 @@ fn is_runnable_arm64(cpu: u32, subtype: u32) -> bool {
     cpu == ARM64 && normalized_subtype(subtype) == ARM64_SUBTYPE_ALL
 }
 
-fn validate_load_commands_slice(table: &[u8], count: usize) -> Result<(), &'static str> {
+fn validate_load_commands_slice(table: &[u8], count: usize) -> Result<bool, &'static str> {
     let mut offset = 0_usize;
+    let mut uuid_count = 0_usize;
+    let mut uuid_valid = true;
     for _ in 0..count {
-        let length_start = offset.checked_add(4).ok_or("load-command overflow")?;
+        let cmd_end = offset.checked_add(4).ok_or("load-command overflow")?;
         let length_end = offset.checked_add(8).ok_or("load-command overflow")?;
-        let length_bytes: [u8; 4] = table
-            .get(length_start..length_end)
+        let cmd_bytes: [u8; 4] = table
+            .get(offset..cmd_end)
             .and_then(|slice| slice.try_into().ok())
             .ok_or("mach-o command exceeds declared region")?;
+        let length_bytes: [u8; 4] = table
+            .get(cmd_end..length_end)
+            .and_then(|slice| slice.try_into().ok())
+            .ok_or("mach-o command exceeds declared region")?;
+        let cmd = u32::from_le_bytes(cmd_bytes);
         let length = usize::try_from(u32::from_le_bytes(length_bytes))
             .map_err(|_| "load-command overflow")?;
         // Mach-O command sizes are aligned to eight bytes.
         if length < 8 || length & 7 != 0 {
             return Err("invalid mach-o load command");
         }
-        offset = offset.checked_add(length).ok_or("load-command overflow")?;
-        if offset > table.len() {
+        let next = offset.checked_add(length).ok_or("load-command overflow")?;
+        if next > table.len() {
             return Err("mach-o command exceeds declared region");
         }
+        if cmd == LC_UUID {
+            uuid_count += 1;
+            if length != 24 || table[offset + 8..offset + 24].iter().all(|&b| b == 0) {
+                uuid_valid = false;
+            }
+        }
+        offset = next;
     }
     if offset != table.len() {
         return Err("mach-o command size mismatch");
     }
-    Ok(())
+    Ok(uuid_count == 1 && uuid_valid)
 }
 
-fn thin(bytes: Region<'_>, role: Role) -> Result<(u32, u32), &'static str> {
+fn thin(bytes: Region<'_>, role: Role) -> Result<ThinSliceFacts, &'static str> {
     if bytes.len < 32 {
         return Err("64-bit little-endian mach-o required");
     }
@@ -213,7 +264,7 @@ fn thin(bytes: Region<'_>, role: Role) -> Result<(u32, u32), &'static str> {
             header[offset + 3],
         ])
     };
-    if header_word(0) != 0xfeed_facf {
+    if header_word(0) != MH_MAGIC_64 {
         return Err("64-bit little-endian mach-o required");
     }
     let cpu = header_word(4);
@@ -223,8 +274,8 @@ fn thin(bytes: Region<'_>, role: Role) -> Result<(u32, u32), &'static str> {
     }
     let kind = header_word(12);
     let expected = match role {
-        Role::Helper => kind == 2,
-        Role::Module => matches!(kind, 6 | 8),
+        Role::Helper => kind == MH_EXECUTE,
+        Role::Module => matches!(kind, MH_DYLIB | MH_BUNDLE),
     };
     if !expected || header_word(28) != 0 {
         return Err("mach-o binary role refused");
@@ -235,39 +286,69 @@ fn thin(bytes: Region<'_>, role: Role) -> Result<(u32, u32), &'static str> {
     if count == 0 || count > 4096 || size < count as u64 * 8 || end > bytes.len {
         return Err("mach-o load-command bounds refused");
     }
-    // Validate command framing in one buffered read for bounded load-command
-    // tables rather than issuing a 4-byte positioned read per load command.
     if let Ok(table_len) = usize::try_from(size) {
         if let Some(table) = bytes.borrow_bytes(32, table_len)? {
-            validate_load_commands_slice(table, count)?;
-            return Ok((cpu, subtype));
+            let uuid_valid_unique = validate_load_commands_slice(table, count)?;
+            return Ok(ThinSliceFacts {
+                cpu,
+                subtype,
+                filetype: kind,
+                sizeofcmds: size,
+                uuid_valid_unique,
+            });
         }
         if table_len <= MAX_BUFFERED_LOAD_COMMANDS {
             let table = bytes.read_buffered(32, table_len)?;
-            validate_load_commands_slice(&table, count)?;
-            return Ok((cpu, subtype));
+            let uuid_valid_unique = validate_load_commands_slice(&table, count)?;
+            return Ok(ThinSliceFacts {
+                cpu,
+                subtype,
+                filetype: kind,
+                sizeofcmds: size,
+                uuid_valid_unique,
+            });
         }
     }
     let mut offset = 32_u64;
+    let mut uuid_count = 0_usize;
+    let mut uuid_valid = true;
     for _ in 0..count {
+        let cmd = word(bytes, offset, false)?;
         let length = u64::from(word(bytes, offset + 4, false)?);
-        // Mach-O command sizes are aligned to eight bytes.
         if length < 8 || length & 7 != 0 {
             return Err("invalid mach-o load command");
         }
-        offset = offset.checked_add(length).ok_or("load-command overflow")?;
-        if offset > end {
+        let next = offset.checked_add(length).ok_or("load-command overflow")?;
+        if next > end {
             return Err("mach-o command exceeds declared region");
         }
+        if cmd == LC_UUID {
+            uuid_count += 1;
+            if length != 24 {
+                uuid_valid = false;
+            } else {
+                let uuid_bytes = bytes.read::<16>(offset + 8)?;
+                if uuid_bytes.iter().all(|&b| b == 0) {
+                    uuid_valid = false;
+                }
+            }
+        }
+        offset = next;
     }
     if offset != end {
         return Err("mach-o command size mismatch");
     }
-    Ok((cpu, subtype))
+    Ok(ThinSliceFacts {
+        cpu,
+        subtype,
+        filetype: kind,
+        sizeofcmds: size,
+        uuid_valid_unique: uuid_count == 1 && uuid_valid,
+    })
 }
 
 pub fn inspect(bytes: &[u8], role: Role) -> Result<Image, &'static str> {
-    inspect_region(
+    inspect_region_detailed(
         Region {
             input: Input::Bytes(bytes),
             start: 0,
@@ -275,10 +356,11 @@ pub fn inspect(bytes: &[u8], role: Role) -> Result<Image, &'static str> {
         },
         role,
     )
+    .map(|summary| summary.image)
 }
 
-pub(super) fn inspect_file(file: &File, len: u64) -> Result<Image, &'static str> {
-    inspect_region(
+pub fn inspect_file(file: &File, len: u64) -> Result<Image, &'static str> {
+    inspect_region_detailed(
         Region {
             input: Input::File(file),
             start: 0,
@@ -286,16 +368,116 @@ pub(super) fn inspect_file(file: &File, len: u64) -> Result<Image, &'static str>
         },
         Role::Module,
     )
+    .map(|summary| summary.image)
 }
 
-fn inspect_region(bytes: Region<'_>, role: Role) -> Result<Image, &'static str> {
+/// Validate strict thin arm64 (`subtype == 0`) Mach-O image with exact role
+/// (`Helper => MH_EXECUTE`, `Module => MH_DYLIB`), unique non-zero `LC_UUID`,
+/// bounded load commands (`<= 1 MiB`), and exact SHA-256 digest.
+pub fn validate_strict_thin_arm64(
+    bytes: &[u8],
+    expected_sha256: &str,
+    role: Role,
+) -> Result<(), String> {
+    if bytes.len() < 32 || bytes.len() as u64 > MAX_BINARY {
+        return Err("Mach-O image bound refused".into());
+    }
+    let facts = thin(
+        Region {
+            input: Input::Bytes(bytes),
+            start: 0,
+            len: bytes.len() as u64,
+        },
+        role,
+    )
+    .map_err(str::to_owned)?;
+    let exact_filetype = match role {
+        Role::Helper => MH_EXECUTE,
+        Role::Module => MH_DYLIB,
+    };
+    if facts.cpu != ARM64 || facts.subtype != ARM64_SUBTYPE_ALL || facts.filetype != exact_filetype
+    {
+        return Err("only thin arm64 ORIGINAL image role admitted".into());
+    }
+    if facts.sizeofcmds > MAX_BUFFERED_LOAD_COMMANDS as u64 {
+        return Err("Mach-O load-command capacity".into());
+    }
+    if !facts.uuid_valid_unique {
+        return Err("Mach-O UUID missing/duplicate/size".into());
+    }
+    if hash(bytes) != expected_sha256 {
+        return Err("Mach-O trailing commands/digest changed".into());
+    }
+    Ok(())
+}
+
+/// Validate thin or universal/fat arm64 Mach-O headers via positioned reads and
+/// compute the executable's SHA-256 in a single 64 KiB streaming pass (handling
+/// binaries larger than `MAX_BINARY` without full-file RAM allocation).
+///
+/// Returns `(executable_sha256, strict_thin_arm64_module)`.
+pub fn inspect_file_and_stream_sha256(path: &Path) -> Result<(String, bool), String> {
+    let mut file = File::open(path).map_err(|e| format!("mach-o executable open failed: {e}"))?;
+    let meta = file
+        .metadata()
+        .map_err(|e| format!("mach-o executable metadata failed: {e}"))?;
+    if !meta.is_file() {
+        return Err("mach-o executable is not a regular file".into());
+    }
+    let file_len = meta.len();
+    let summary = inspect_region_detailed(
+        Region {
+            input: Input::File(&file),
+            start: 0,
+            len: file_len,
+        },
+        Role::Module,
+    )
+    .map_err(str::to_owned)?;
+
+    file.seek(SeekFrom::Start(0))
+        .map_err(|e| format!("mach-o executable rewind failed: {e}"))?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0_u8; HASH_CHUNK_BYTES];
+    let mut total_read = 0_u64;
+    loop {
+        let n = file
+            .read(&mut buf)
+            .map_err(|e| format!("mach-o executable read failed: {e}"))?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+        total_read = total_read
+            .checked_add(n as u64)
+            .ok_or("mach-o executable size overflow")?;
+    }
+    if total_read != file_len {
+        return Err("mach-o executable size changed during hashing".into());
+    }
+    Ok((
+        digest_hex(hasher.finalize().into()),
+        summary.strict_thin_arm64_module,
+    ))
+}
+
+fn inspect_region_detailed(
+    bytes: Region<'_>,
+    role: Role,
+) -> Result<InspectionSummary, &'static str> {
     let magic = word(bytes, 0, true)?;
     if magic == 0xcffa_edfe {
-        let (cpu, subtype) = thin(bytes, role)?;
-        if !is_runnable_arm64(cpu, subtype) {
+        let facts = thin(bytes, role)?;
+        if !is_runnable_arm64(facts.cpu, facts.subtype) {
             return Err("native arm64 slice required; no translation fallback");
         }
-        return Ok(Image::ThinArm64);
+        let strict_thin_arm64_module = facts.subtype == ARM64_SUBTYPE_ALL
+            && facts.filetype == MH_DYLIB
+            && facts.uuid_valid_unique;
+        return Ok(InspectionSummary {
+            image: Image::ThinArm64,
+            strict_thin_arm64_module,
+        });
     }
     let large = match magic {
         0xcafe_babe => false,
@@ -342,22 +524,25 @@ fn inspect_region(bytes: Region<'_>, role: Role) -> Result<Image, &'static str> 
             return Err("fat mach-o slice range refused");
         }
         let slice = bytes.slice(offset, size)?;
-        let (slice_cpu, slice_subtype) = thin(slice, role)?;
+        let facts = thin(slice, role)?;
         let declared = (cpu, normalized_subtype(subtype));
-        let actual = (slice_cpu, normalized_subtype(slice_subtype));
+        let actual = (facts.cpu, normalized_subtype(facts.subtype));
         if actual != declared || architectures[..index].contains(&declared) {
             return Err("fat slice architecture mismatch or duplicate");
         }
         architectures[index] = declared;
         regions[index] = (offset, end);
-        arm64 |= is_runnable_arm64(slice_cpu, slice_subtype);
+        arm64 |= is_runnable_arm64(facts.cpu, facts.subtype);
     }
     let regions = &mut regions[..count];
     regions.sort_unstable();
     if regions.windows(2).any(|pair| pair[0].1 > pair[1].0) || !arm64 {
         return Err("overlapping slices or absent native arm64 slice");
     }
-    Ok(Image::UniversalArm64)
+    Ok(InspectionSummary {
+        image: Image::UniversalArm64,
+        strict_thin_arm64_module: false,
+    })
 }
 
 #[cfg(test)]
@@ -492,14 +677,11 @@ mod tests {
             Ok(Image::UniversalArm64)
         );
 
-        // Thin arm64e alone or fat arm64e+x86_64h without a runnable arm64
-        // slice must still be refused.
         assert!(inspect(&image(ARM64, ARM64E_PTRAUTH, 8), Role::Module).is_err());
         let no_runnable_arm64 =
             fat_with_slices(&[(ARM64, ARM64E_PTRAUTH, 8), (X86_64, X86_64_SUBTYPE_H, 8)]);
         assert!(inspect(&no_runnable_arm64, Role::Module).is_err());
 
-        // Duplicate arm64e slices differing only in capability flags are refused.
         let duplicate_arm64e = fat_with_slices(&[
             (ARM64, ARM64_SUBTYPE_ALL, 8),
             (ARM64, ARM64_SUBTYPE_E, 8),
@@ -510,7 +692,6 @@ mod tests {
 
     #[test]
     fn buffered_load_command_validation_checks_multi_command_file_slices() {
-        // Build a thin arm64 module with 64 valid 16-byte load commands.
         let command_count = 64_u32;
         let command_size = 16_u32;
         let table_size = command_count * command_size;

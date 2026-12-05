@@ -1,74 +1,25 @@
-//! Static ORIGINAL thin arm64 image validation. No native loader or authentication claim.
-use crate::{MAX_BINARY, hash};
+//! Static ORIGINAL thin arm64 image validation. No native loader or
+//! authentication claim. Delegates to the consolidated audited Mach-O parser
+//! in `hex_scan_supervisor::macho`.
+use hex_scan_supervisor::macho::{Role, validate_strict_thin_arm64};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ImageRole {
     Helper,
     Module,
 }
+
 pub fn validate(bytes: &[u8], expected: &str, role: ImageRole) -> Result<(), String> {
-    if bytes.len() < 32 || bytes.len() as u64 > MAX_BINARY {
-        return Err("Mach-O image bound refused".into());
-    }
-    let word = |at: usize| -> Result<u32, String> {
-        Ok(u32::from_le_bytes(
-            bytes
-                .get(at..at + 4)
-                .ok_or("Mach-O width")?
-                .try_into()
-                .map_err(|_| "Mach-O width")?,
-        ))
+    let macho_role = match role {
+        ImageRole::Helper => Role::Helper,
+        ImageRole::Module => Role::Module,
     };
-    if word(0)? != 0xfeedfacf
-        || word(4)? != 0x0100000c
-        || word(8)? != 0
-        || word(12)?
-            != match role {
-                ImageRole::Helper => 2,
-                ImageRole::Module => 6,
-            }
-        || word(28)? != 0
-    {
-        return Err("only thin arm64 ORIGINAL image role admitted".into());
-    }
-    let count = word(16)? as usize;
-    let size = word(20)? as usize;
-    if count == 0 || count > 4096 || size > 1024 * 1024 || size < count * 8 {
-        return Err("Mach-O load-command capacity".into());
-    }
-    let end = 32usize
-        .checked_add(size)
-        .filter(|n| *n <= bytes.len())
-        .ok_or("Mach-O command range")?;
-    let mut at = 32usize;
-    let mut uuid = false;
-    for _ in 0..count {
-        if at.checked_add(8).is_none_or(|n| n > end) {
-            return Err("Mach-O command header".into());
-        }
-        let length = word(at + 4)? as usize;
-        // Mach-O command sizes are aligned to eight bytes.
-        if length < 8 || length & 7 != 0 || at.checked_add(length).is_none_or(|n| n > end) {
-            return Err("Mach-O command size/alignment".into());
-        }
-        if word(at)? == 0x1b {
-            if uuid || length != 24 || bytes[at + 8..at + 24].iter().all(|b| *b == 0) {
-                return Err("Mach-O UUID missing/duplicate/size".into());
-            }
-            uuid = true;
-        }
-        at = at
-            .checked_add(length)
-            .filter(|n| *n <= end)
-            .ok_or("Mach-O command overflow")?;
-    }
-    if !uuid || at != end || hash(bytes) != expected {
-        return Err("Mach-O trailing commands/digest changed".into());
-    }
-    Ok(())
+    validate_strict_thin_arm64(bytes, expected, macho_role)
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::hash;
     fn image(role: ImageRole) -> Vec<u8> {
         let mut b = vec![0u8; 56];
         for (at, n) in [
@@ -104,7 +55,7 @@ mod tests {
         unaligned[36..40].copy_from_slice(&23_u32.to_le_bytes());
         assert_eq!(
             validate(&unaligned, &hash(&unaligned), ImageRole::Helper),
-            Err("Mach-O command size/alignment".into())
+            Err("invalid mach-o load command".into())
         );
         for (at, n) in [
             (0, 0xcafebabe_u32),

@@ -7,8 +7,8 @@ use hex_plugin_host::{
     native,
     protocol::{PresentationLatency, PresentationPlan},
 };
-use hex_plugin_scan::macos::{build_identity::InstanceBuild, package::InstancePackage};
 use hex_plugin_state::{BinaryIdentity, ClassId};
+use hex_plugin_worker::macos::{build_identity::InstanceBuild, package::InstancePackage};
 use std::{
     path::Path,
     time::{Duration, Instant},
@@ -192,7 +192,7 @@ impl Hosting {
         let retained = 2 * hex_plugin_host::protocol::PACKET_LIMIT
             + 3 * hex_plugin_state::MAX_ENVELOPE_BYTES
             + 2 * 1024 * 1024;
-        let peak = usize::try_from(hex_plugin_scan::MAX_BINARY)
+        let peak = usize::try_from(hex_plugin_worker::MAX_BINARY)
             .ok()
             .and_then(|file| file.checked_mul(2))
             .and_then(|files| retained.checked_add(files))

@@ -15,6 +15,7 @@ from build import PINS
 
 NATIVE = Path(__file__).resolve().parent
 ROOT = NATIVE.parents[2]
+WORKER_NATIVE = ROOT / "crates/hex-plugin-worker/native"
 APP = Path("hex-vst3-host.app")
 EXECUTABLE = APP / "Contents/MacOS/hex-vst3-host"
 INSTANCE_APP = Path("hex-vst3-instance.app")
@@ -35,10 +36,18 @@ def sha(path):
     return digest.hexdigest()
 
 
+def resolve_source(name):
+    for directory in (WORKER_NATIVE, NATIVE):
+        candidate = directory / name
+        if candidate.exists():
+            return candidate
+    return NATIVE / name
+
+
 def source_digest():
     h = hashlib.sha256()
     for name in SOURCES:
-        h.update(name.encode() + b"\0" + (NATIVE / name).read_bytes() + b"\0")
+        h.update(name.encode() + b"\0" + resolve_source(name).read_bytes() + b"\0")
     return h.hexdigest()
 
 
@@ -199,7 +208,8 @@ def build(sdk, output, *, discovery_only=False, instance_only=False, original_sl
     compiler = Path(command(["xcrun", "--find", "clang++"]))
     apple_sdk = Path(command(["xcrun", "--sdk", "macosx", "--show-sdk-path"])).resolve()
     common = [str(compiler), "-std=c++17", "-O2", "-arch", "arm64", "-mmacosx-version-min=13.0",
-              "-isysroot", str(apple_sdk), "-I" + str(sdk), "-Wall", "-Wextra", "-Werror",
+              "-isysroot", str(apple_sdk), "-I" + str(sdk), "-I" + str(WORKER_NATIVE), "-I" + str(NATIVE),
+              "-Wall", "-Wextra", "-Werror",
               "-ffile-prefix-map=" + str(ROOT) + "=hex-source"]
     commands, closure, runtime = [], {}, {}
 
@@ -208,14 +218,14 @@ def build(sdk, output, *, discovery_only=False, instance_only=False, original_sl
         dep = output / (destination.parent.parent.parent.name + "-" + source + ".d")
         flags = common.copy()
         flags[flags.index("-arch") + 1] = architecture
-        args = flags + ["-MD", "-MF", str(dep), str(NATIVE / source), "-o", str(destination)] + extra
+        args = flags + ["-MD", "-MF", str(dep), str(resolve_source(source)), "-o", str(destination)] + extra
         commands.append(args)
         subprocess.run(args, check=True, timeout=120)
         # Clang's Make dependency output escapes whitespace with backslashes.
         dependencies = shlex.split(dep.read_text().replace("\\\n", " ").split(":", 1)[1])
         for name in dependencies:
             path = Path(name).resolve()
-            roots = [(sdk, "vst-sdk"), (NATIVE, "native"), (output, "generated"),
+            roots = [(sdk, "vst-sdk"), (WORKER_NATIVE, "worker-native"), (NATIVE, "native"), (output, "generated"),
                      (apple_sdk, "apple-sdk"), (compiler.parent.parent, "apple-toolchain")]
             owner = next(((base, label) for base, label in roots if path.is_relative_to(base)), None)
             if owner is None:

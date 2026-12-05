@@ -25,7 +25,7 @@ required-features = ["vst3-sdk-tests"]
 allocation-counter = "=0.8.1"
 
 [dependencies]
-hex-plugin-scan = { path = "../hex-plugin-scan" }
+hex-plugin-worker = { path = "../hex-plugin-worker" }
 hex-plugin-state = { path = "../hex-plugin-state" }
 hex-lattice-contract = { path = "../hex-lattice-contract" }
 rtrb = "=0.3.4"

@@ -10,9 +10,11 @@
 //! Does not expose a Rust plugin loader, persistent plugin instance or engine audio-host API.
 //! Discovery evidence does not qualify foreign code for realtime processing.
 pub use hex_scan_supervisor::common::{
-    License, MAX_BINARY, Module, binary_identity, controlled_path, digest_hex, file_bytes, hash,
-    hex_digest,
+    License, LinuxFixtureReceiptFields, LinuxFixtureReceiptSpec, MAX_BINARY, Module,
+    binary_identity, controlled_path, digest_hex, file_bytes, hash, hex_digest,
+    validate_linux_fixture_receipt,
 };
+pub use hex_scan_supervisor::test_temp;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -21,8 +23,6 @@ use std::{
 };
 pub mod macho_identity;
 pub mod receipt_macos;
-#[cfg(test)]
-pub(crate) mod test_temp;
 pub mod user_folder;
 pub const SDK: &str = "195b42a004144fab0b3cf95e9c067187d15365b7";
 pub const MAX_PACKET: usize = 1024 * 1024;
@@ -103,72 +103,35 @@ impl Receipt {
         Ok(receipt)
     }
     pub fn validate(&self) -> Result<(), String> {
-        if platform() != "linux-x86_64"
-            || self.version != 1
-            || self.scope != "original-controlled-clap-fixtures"
-            || self.platform != platform()
-            || self.sdk != SDK
-            || self.native_source_sha256 != source_hash()
-        {
-            return Err("unsupported or unbound controlled receipt".into());
-        }
-        if !hex_digest(&self.launcher_sha256)
-            || !hex_digest(&self.helper_sha256)
-            || self.compiler.is_empty()
-            || self.compiler.len() > 512
-            || self.build_closure.is_empty()
-            || self.build_closure.len() > 1024
-            || self
-                .build_closure
-                .iter()
-                .any(|(k, v)| k.len() > 1024 || !hex_digest(v))
-        {
-            return Err("invalid build provenance".into());
-        }
-        if !hex_digest(&self.toolchain_sha256)
-            || self.runtime_closure.is_empty()
-            || self.runtime_closure.len() > 32
-            || self.runtime_closure.values().any(|v| !hex_digest(v))
-            || self.runtime_notices.len() != 4
-        {
-            return Err("native runtime audit incomplete".into());
-        }
-        for name in ["libstdc++6", "libgcc-s1", "libc6", "linux-libc-dev"] {
-            let notice = self
-                .runtime_notices
-                .get(name)
-                .ok_or("native runtime notice missing")?;
-            if hash(notice.text.as_bytes()) != notice.sha256 {
-                return Err("runtime notice identity refused".into());
-            }
-        }
-        let expected = NAMES.into_iter().collect::<BTreeSet<_>>();
-        let actual = self
-            .modules
-            .iter()
-            .map(|m| m.name.as_str())
-            .collect::<BTreeSet<_>>();
-        if self.modules.len() != NAMES.len() || actual != expected {
-            return Err("only original controlled modules allowed".into());
-        }
-        for module in &self.modules {
-            if module.binary != format!("{}.clap", module.name) || !hex_digest(&module.sha256) {
-                return Err("controlled module path or identity refused".into());
-            }
-        }
-        if self.licenses.len() != 1 {
-            return Err("clap license manifest incomplete".into());
-        }
-        {
-            let name = "clap";
-            let license = self.licenses.get(name).ok_or("clap license missing")?;
-            if !license.text.starts_with("MIT License")
-                || hash(license.text.as_bytes()) != license.sha256
-            {
-                return Err("clap license identity refused".into());
-            }
-        }
-        Ok(())
+        let expected_source = source_hash();
+        validate_linux_fixture_receipt(
+            &LinuxFixtureReceiptFields {
+                version: self.version,
+                scope: &self.scope,
+                platform: &self.platform,
+                sdk: &self.sdk,
+                native_source_sha256: &self.native_source_sha256,
+                helper_sha256: &self.helper_sha256,
+                launcher_sha256: &self.launcher_sha256,
+                modules: &self.modules,
+                compiler: &self.compiler,
+                toolchain_sha256: &self.toolchain_sha256,
+                runtime_closure: &self.runtime_closure,
+                runtime_notices: &self.runtime_notices,
+                build_closure: &self.build_closure,
+                licenses: &self.licenses,
+            },
+            &LinuxFixtureReceiptSpec {
+                current_platform: platform(),
+                expected_scope: "original-controlled-clap-fixtures",
+                expected_sdk: SDK,
+                expected_source_hash: &expected_source,
+                expected_module_names: &NAMES,
+                expected_licenses: &["clap"],
+                license_label: "clap",
+                expected_binary_path: |name| format!("{name}.clap"),
+            },
+        )
     }
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

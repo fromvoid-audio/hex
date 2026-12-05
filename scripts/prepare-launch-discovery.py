@@ -76,7 +76,7 @@ def verify_tools(app: Path, signing: dict, instance: bool) -> None:
 
 def native_source_checkout(root: Path, staging: Path) -> Path:
     if delivery.run(["git", "status", "--porcelain", "--untracked-files=no",
-                     "--", "crates/hex-plugin-scan/native"], root=root):
+                     "--", "crates/hex-plugin-scan/native", "crates/hex-plugin-worker/native"], root=root):
         raise delivery.DeliveryError("prepare new vst3 tools with unmodified native helper sources")
     if not delivery.run(["git", "status", "--porcelain"], root=root):
         return root

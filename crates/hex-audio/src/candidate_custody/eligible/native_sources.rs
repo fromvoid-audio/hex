@@ -10,7 +10,7 @@ use hex_lattice_contract::{ForeignProcessorBinding as Binding, NativeDeviceState
 use hex_plugin_host::native::{
     self, Cancellation, Pending, PreparationDisposal, PreparationFailure,
 };
-use hex_plugin_scan::macos::build_identity::InstanceBuild;
+use hex_plugin_worker::macos::build_identity::InstanceBuild;
 use std::sync::{TryLockError, atomic::AtomicU8};
 
 mod capture;
@@ -138,7 +138,7 @@ impl NativeSourceDataReservation {
         ))
     }
     fn validate(self) -> Result<(), &'static str> {
-        let file = usize::try_from(hex_plugin_scan::MAX_BINARY)
+        let file = usize::try_from(hex_plugin_worker::MAX_BINARY)
             .map_err(|_| "native validation file bound overflow")?;
         if self.max_retained_data_bytes == 0
             || self
