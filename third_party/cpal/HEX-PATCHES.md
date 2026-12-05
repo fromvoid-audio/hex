@@ -49,7 +49,9 @@ output. The isolated vendored manifest uses
 its published lockfile; workspace consumers use the root `Cargo.lock`.
 `hex-patches.diff` records the source delta. Reassess this backport when upgrading
 CPAL; do not edit the Cargo registry cache. Run `python3 scripts/check-cpal-patch.py`
-to verify the complete extracted archive against `hex-provenance.json`.
+and `python3 scripts/check-third-party.py --crate cpal` to verify provenance, clippy,
+and hardware-free unit regressions. See `docs/third-party-alignment.md` for the
+CPAL 0.18.x upstream-alignment plan.
 
 ## macOS callback host timebase
 

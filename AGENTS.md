@@ -66,7 +66,7 @@ controls and compact padding elsewhere; app controls must never paint beneath
 the traffic lights. The OS may temporarily replace that region with sharing chrome.
 
 Machine names remain lowercase: `hex-*` crates, `hex-desktop`, and
-`org.portalsurfer.hex.dev`. Source is backed up in the private `PORTALSURFER/hex` GitHub repository.
+`org.portalsurfer.hex.dev`. Source is hosted in the private `fromvoid-audio/hex` GitHub repository.
 Distribution licensing has not been decided; do not describe the project as a released open-source DAW.
 
 The explicit engineering reference is https://github.com/storytold/photocraft.
@@ -149,11 +149,14 @@ full disks with a useful error and a defined recovery path.
 - **No unsafe workspace code.** `unsafe_code = "forbid"` is configured. Native
   dependencies may implement FFI internally. An unsafe boundary in Hex itself
   requires a separate explicit architecture decision; there is no current exception.
-  The documented external GPUI 0.2.2 input/cursor patch at `third_party/gpui` stays
-  excluded from Hex workspace membership. Its native access remains inside the
-  existing dependency boundary; it does not permit unsafe Hex code. Preserve
-  its license/provenance and narrow delta; see `third_party/gpui/HEX-PATCHES.md` and run
-  `python3 scripts/check-gpui-patch.py` for dependency/input changes.
+  The documented external GPUI 0.2.2 patch set at `third_party/gpui` (covering
+  macOS input/cursor/titlebar, view-cache epochs, ordered scene replay, bounds-tree
+  fast paths, test-support hooks, and bounded accessibility) stays excluded from Hex
+  workspace membership. Its native access remains inside the existing dependency
+  boundary; it does not permit unsafe Hex code. Preserve its license/provenance and
+  follow the upstream-alignment & patch-reduction plan in `docs/third-party-alignment.md`;
+  see `third_party/gpui/HEX-PATCHES.md` and run `python3 scripts/check-gpui-patch.py`
+  plus `python3 scripts/check-third-party.py` for excluded dependency changes.
 - **Validate input-derived numbers.** Guard indices, offsets, frame/byte counts,
   rates, channels, tempo, gain, NaN/infinity, and zero denominators. Use checked
   arithmetic and bounds-checked access for external values. Cap allocation sizes
@@ -540,14 +543,14 @@ build/run/check procedures. research/ retains actual experiment evidence; ignore
 artifacts/ and research/private/ retain local outputs and private analyses.
 Do not append task chronologies, checkpoints or future experiment plans here.
 
-No hosted/release pipeline, generated scorecard or devlog is currently configured.
-The local validation runner is not hosted CI. Use Pulse for planning rather than
+GitHub Actions runs lightweight PR preflight guards via `.github/workflows/preflight.yml`
+(`scripts/check-*.py` and guard unit tests); full native builds and macOS release
+packaging remain local (`scripts/local-ci.py`). Use Pulse for planning rather than
 inventing a second authority.
 Do not commit, push, publish, choose a distribution license, or change permissions
 unless the user authorizes that action; the standing PR merge authorization above
-applies. Inspect checkout topology and status before editing. The workspace now uses
-Git on `main` with the private `PORTALSURFER/hex` remote, created at user request on
-9 October 2026.
+applies. Inspect checkout topology and status before editing. The workspace uses
+Git on `main` with the private `fromvoid-audio/hex` remote.
 
 ## 8. Keeping current projects complete
 

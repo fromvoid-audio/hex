@@ -1,12 +1,26 @@
 # engineering health
 
-Snapshot: 2 December 2026 (`main` `83356d561`, macOS arm64). The continuous-improvement
-wave is paused after Cycle 395 per user request to pivot immediately to the 47-audio-file
-playback performance investigation (`g05_hex_b1`); no scheduled task was created.
+Snapshot: 5 December 2026 (`main` `ceb7dc99e`, macOS arm64, 37 workspace crates).
+Reconciled after the M37–M48 quality-audit remediation roadmap (`docs/quality-audit-2026-12-04.md`).
 Reconcile [state](state.json), Git and live Pulse on recovery.
+
+## verified quality-audit remediation wave (4–5 december 2026)
+
+Milestones M37–M47 and M48 `#15159`–`#15160` merged sequentially to `fromvoid-audio/hex` `main`
+(through `ceb7dc99e`), raising workspace health across all 37 crates while keeping
+`unsafe_code = "forbid"`, zero callback allocations, saved-project compatibility,
+lowercase/Ioskeley Mono UI invariants, and boundary test budgets intact:
+
+- **M37–M44 (`hex-audio`, `hex-engine`, `hex-session`, `hex-devices`, `hex-lattice`, `hex-project`, `hex-storage`, `hex-plugin-*`):** Eliminated callback/worker safety hazards, split remaining monoliths, hardened persistence/recovery/IPC/SHM boundaries, and expanded boundary contract coverage.
+- **M45 (`hex-media`, `hex-pcm`, `hex-warp`, `hex-stream`, `hex-export`, `hex-library`):** Unified PCM/WAV/FLAC/streaming boundaries, hardened catalog/export validation, and eliminated redundant copies.
+- **M46 (`hex-ui`, `hex-desktop`):** Decomposed large editor modules, hardened modal backdrop/theme usage, and repaired UI boundary regressions.
+- **M47 (`hex-report`, `hex-preferences`, `hex-diagnostics`, `hex-mts`, `hex-ui-kit`, `hex-widgets`, `hex-sandbox`, `hex-cli`):** Hardened symlink/control-char/redaction/outbox bounds (`#15156`), split `browser_places` & centralized platform paths + streaming gzip diagnostics (`#15157`), dropped `hex-ui-kit -> hex-devices` edge, introduced GPUI `Global` `ActiveTheme`, split `theme.rs` & 4 `hex-widgets` monoliths, expanded `hex-sandbox` gallery to 16 devices, and hardened `hex-cli` (`#15158`).
+- **M48 (`scripts/`, `third_party/`, docs):** Replaced `check-ui-style.py` allowlist with token-aware raw-text guard, extended `check-device-layout.py` to `device_panel/` subdirectories, added `.github/workflows/preflight.yml` (`#15159`); modularized 8K-LOC `local-ci.py`/`ci_plan.py`/`hex-test-build.py` into `scripts/hex_ci/` with `SourceProvenance` and zero `exec(compile)` (`#15160`, all 34 Python suites green); added `scripts/check-third-party.py`, `docs/third-party-alignment.md`, and reconciled `AGENTS.md`/`.engineering/` (`#15161`).
+- **Remaining:** M49 (`#15162` `hex-dsp`/`hex-tuning`, `#15163` `hex-plugin-state`/`hex-ui-model`).
 
 ## verified continuous-improvement merges (28 november–2 december 2026)
 
+Historical Cycle 1–395 snapshot (2 December 2026, `main` `83356d561`, 34 workspace crates):
 Three hundred ninety-four boundary-scoped cycles merged sequentially on `fromvoid-audio/hex` `main`
 (plus targeted user-requested VST3/MIDI recording, overdub, Capture MIDI, Capture Automation, fade editing & clipboard paste PRs `#5200`–`#5203`, `#5270`–`#5284`, `#5303`–`#5313`, `#5362`–`#5378`, `#5484`–`#5486`, and `#5524`–`#5526`)
 with strictly no new features during the continuous-improvement loop, preserving bit-exact/ULP-exact
