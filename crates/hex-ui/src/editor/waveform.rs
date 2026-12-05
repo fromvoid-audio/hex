@@ -392,8 +392,7 @@ pub(super) fn timeline_waveform_view_cached(
     timeline_waveform_view_cached_transient(
         waveform,
         mapping,
-        visible_start,
-        visible_end,
+        visible_start..visible_end,
         cache,
         grid,
         ink,
@@ -401,12 +400,10 @@ pub(super) fn timeline_waveform_view_cached(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn timeline_waveform_view_cached_transient(
     waveform: Arc<CachedWaveform>,
     mapping: WaveformMapping,
-    visible_start: u64,
-    visible_end: u64,
+    visible: Range<u64>,
     cache: Rc<WaveformViewCache>,
     grid: Option<WaveformGrid>,
     ink: u32,
@@ -415,8 +412,8 @@ pub(super) fn timeline_waveform_view_cached_transient(
     waveform_canvas_with_transient(WaveformCanvasSpec {
         waveform,
         mapping,
-        visible_start,
-        visible_end,
+        visible_start: visible.start,
+        visible_end: visible.end,
         cache: Some(cache),
         grid,
         ink,

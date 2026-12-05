@@ -455,14 +455,14 @@ fn plot(
                                         let x1 = rect[0] + end * rect[2];
                                         vertices.push((x0, y(segment.start_gain)));
                                         super::super::device_automation::plot_geometry::sample_curved_segment(
-                                            x0,
-                                            segment.start_gain,
-                                            x1,
-                                            segment.end_gain,
-                                            rect[0],
-                                            rect[0] + rect[2],
-                                            scale,
-                                            None,
+                                            (x0, segment.start_gain),
+                                            (x1, segment.end_gain),
+                                            super::super::device_automation::plot_geometry::CurvePlotContext {
+                                                vis_left: rect[0],
+                                                vis_right: rect[0] + rect[2],
+                                                scale,
+                                                split_canonical: None,
+                                            },
                                             y,
                                             |x, y| vertices.push((x, y)),
                                         );

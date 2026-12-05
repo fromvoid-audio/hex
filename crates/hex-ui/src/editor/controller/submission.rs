@@ -233,8 +233,7 @@ impl EditorView {
     /// Classify, submit and stamp one request. On refusal the original request
     /// returns with its classification; the caller requeues a retryable `Full`
     /// or passes every dropped request to [`Self::on_request_refused`].
-    #[allow(clippy::result_large_err)] // The refused request returns intact for retry.
-    pub(super) fn submit_to_service(&mut self, request: Request) -> Result<(), Refused> {
+    pub(super) fn submit_to_service(&mut self, request: Request) -> Result<(), Box<Refused>> {
         let submission = self.classify_submission(&request);
         let capture = self.prepare_direct_capture(&request);
         match self.service.submit(request) {
@@ -245,10 +244,10 @@ impl EditorView {
                 }
                 Ok(())
             }
-            Err(error) => Err(Refused {
+            Err(error) => Err(Box::new(Refused {
                 error,
                 kinds: submission.kinds,
-            }),
+            })),
         }
     }
 

@@ -280,8 +280,7 @@ pub(super) fn add_event_elements(
                 let body = waveform::timeline_waveform_view_cached_transient(
                     displayed.waveform,
                     displayed.mapping,
-                    displayed.visible.start,
-                    displayed.visible.end,
+                    displayed.visible,
                     Rc::clone(&view.audio_detail.waveform_geometry_cache),
                     None,
                     frame.ink,

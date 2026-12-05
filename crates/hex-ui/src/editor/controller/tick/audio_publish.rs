@@ -327,17 +327,21 @@ impl EditorView {
                         });
                 } else if is_paused_republish_rejection(reason) {
                     visible_change |= record_paused_republish_rejection(
-                        &mut self.audio_pub.paused_republish,
-                        &mut self.audio_pub.deferred_play,
-                        &mut self.status,
-                        &mut self.error,
-                        self.project_generation,
-                        self.state.as_deref(),
-                        &self.audio_pub.audio_admission,
-                        project,
-                        audio.control.output_identity(),
-                        audio_revision,
-                        reason,
+                        PausedRepublishTargets {
+                            paused_republish: &mut self.audio_pub.paused_republish,
+                            deferred_play: &mut self.audio_pub.deferred_play,
+                            status: &mut self.status,
+                            error: &mut self.error,
+                        },
+                        PausedRepublishContext {
+                            project_generation: self.project_generation,
+                            state: self.state.as_deref(),
+                            audio_admission: &self.audio_pub.audio_admission,
+                            project,
+                            output: audio.control.output_identity(),
+                            audio_revision,
+                            reason,
+                        },
                     );
                 }
             } else if rejected_preview_candidate(

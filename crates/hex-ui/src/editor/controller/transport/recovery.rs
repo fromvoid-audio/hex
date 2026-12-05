@@ -342,17 +342,21 @@ impl EditorView {
                 .audio_admission
                 .rejected(project, audio_revision, reason.message());
             return record_paused_republish_rejection(
-                &mut self.audio_pub.paused_republish,
-                &mut self.audio_pub.deferred_play,
-                &mut self.status,
-                &mut self.error,
-                self.project_generation,
-                self.state.as_deref(),
-                &self.audio_pub.audio_admission,
-                project,
-                Some(output),
-                audio_revision,
-                reason,
+                PausedRepublishTargets {
+                    paused_republish: &mut self.audio_pub.paused_republish,
+                    deferred_play: &mut self.audio_pub.deferred_play,
+                    status: &mut self.status,
+                    error: &mut self.error,
+                },
+                PausedRepublishContext {
+                    project_generation: self.project_generation,
+                    state: self.state.as_deref(),
+                    audio_admission: &self.audio_pub.audio_admission,
+                    project,
+                    output: Some(output),
+                    audio_revision,
+                    reason,
+                },
             );
         }
         let (project, output) = match republish {
@@ -860,20 +864,43 @@ pub(in crate::editor) const fn is_paused_republish_rejection(
     )
 }
 
-#[allow(clippy::too_many_arguments)] // Disjoint EditorView fields borrowed alongside active audio control.
+pub(in crate::editor) struct PausedRepublishTargets<'a> {
+    pub(in crate::editor) paused_republish:
+        &'a mut Option<crate::editor::audio_admission::PausedRepublish>,
+    pub(in crate::editor) deferred_play: &'a mut Option<(PlaybackAction, Option<u64>, u64)>,
+    pub(in crate::editor) status: &'a mut String,
+    pub(in crate::editor) error: &'a mut Option<crate::editor::display_error::DisplayError>,
+}
+
+pub(in crate::editor) struct PausedRepublishContext<'a> {
+    pub(in crate::editor) project_generation: u64,
+    pub(in crate::editor) state: Option<&'a ViewState>,
+    pub(in crate::editor) audio_admission: &'a crate::editor::audio_admission::AudioAdmissionStatus,
+    pub(in crate::editor) project: crate::editor::audio_admission::ProjectRevision,
+    pub(in crate::editor) output: Option<u64>,
+    pub(in crate::editor) audio_revision: u64,
+    pub(in crate::editor) reason: hex_engine::PlaybackHandoffRejection,
+}
+
 pub(in crate::editor) fn record_paused_republish_rejection(
-    paused_republish: &mut Option<crate::editor::audio_admission::PausedRepublish>,
-    deferred_play: &mut Option<(PlaybackAction, Option<u64>, u64)>,
-    status: &mut String,
-    error: &mut Option<crate::editor::display_error::DisplayError>,
-    project_generation: u64,
-    state: Option<&ViewState>,
-    audio_admission: &crate::editor::audio_admission::AudioAdmissionStatus,
-    project: crate::editor::audio_admission::ProjectRevision,
-    output: Option<u64>,
-    audio_revision: u64,
-    reason: hex_engine::PlaybackHandoffRejection,
+    targets: PausedRepublishTargets<'_>,
+    context: PausedRepublishContext<'_>,
 ) -> bool {
+    let PausedRepublishTargets {
+        paused_republish,
+        deferred_play,
+        status,
+        error,
+    } = targets;
+    let PausedRepublishContext {
+        project_generation,
+        state,
+        audio_admission,
+        project,
+        output,
+        audio_revision,
+        reason,
+    } = context;
     use crate::editor::audio_admission::{AdmissionState, PausedRepublish};
     let Some(output) = output else {
         return false;

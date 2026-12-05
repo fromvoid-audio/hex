@@ -219,17 +219,19 @@ impl EditorView {
             // not move observations into the edit queue or interrupt a gesture.
             return match self.submit_to_service(request) {
                 Ok(()) => true,
-                Err(submission::Refused {
-                    error: SubmitError::Full(_) | SubmitError::Busy(_, _),
-                    ..
-                }) => false,
-                Err(submission::Refused {
-                    error: SubmitError::Closed(request),
-                    kinds,
-                }) => {
-                    self.on_request_refused(kinds, &request, submission::Refusal::Closed);
-                    false
-                }
+                Err(refused) => match *refused {
+                    submission::Refused {
+                        error: SubmitError::Full(_) | SubmitError::Busy(_, _),
+                        ..
+                    } => false,
+                    submission::Refused {
+                        error: SubmitError::Closed(request),
+                        kinds,
+                    } => {
+                        self.on_request_refused(kinds, &request, submission::Refusal::Closed);
+                        false
+                    }
+                },
             };
         }
         if self.update_preparing() {

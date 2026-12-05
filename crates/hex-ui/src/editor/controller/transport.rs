@@ -7,7 +7,10 @@ mod navigation;
 mod playback;
 mod recovery;
 
-pub(super) use recovery::{is_paused_republish_rejection, record_paused_republish_rejection};
+pub(super) use recovery::{
+    PausedRepublishContext, PausedRepublishTargets, is_paused_republish_rejection,
+    record_paused_republish_rejection,
+};
 
 #[cfg(test)]
 mod tests;
