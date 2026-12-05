@@ -1,11 +1,13 @@
 //! Versioned, bounded, native-path derived cache, atomically replaced on success.
 //!
-//! Version 3 (`hexsmp3`) adds lightweight [`AudioHeaderMetadata`] inside each
-//! [`SampleRecord`] plus persistent user tags and named collections. Version 1
-//! (`hexsmp1`) and version 2 (`hexsmp2`) caches migrate cleanly on load and are
-//! rewritten as version 3 on save. Newer or malformed formats are strictly
-//! refused without clobbering disk bytes; [`SampleCatalog::preserve_corrupt`]
-//! moves refused bytes aside for diagnosis.
+//! Version 4 (`hexsmp4`) extends version 3 (`hexsmp3`, which added lightweight
+//! [`AudioHeaderMetadata`] inside each [`SampleRecord`] plus persistent user
+//! tags and named collections) with the bounded hierarchical tag taxonomy.
+//! Version 1 (`hexsmp1`), version 2 (`hexsmp2`), and version 3 (`hexsmp3`)
+//! caches migrate cleanly on load; saves emit `hexsmp4` when a tag taxonomy is
+//! present and `hexsmp3` when the taxonomy is empty. Newer or malformed formats
+//! are strictly refused without clobbering disk bytes;
+//! [`SampleCatalog::preserve_corrupt`] moves refused bytes aside for diagnosis.
 use super::{
     AudioCodec, AudioHeaderMetadata, Fingerprint, MAX_CATALOG_BYTES, MAX_COLLECTIONS,
     MAX_PATH_BYTES, MAX_SAMPLES, MAX_TAG_BYTES, MAX_TAGS_PER_SAMPLE, SampleCatalog, SampleRecord,
@@ -53,9 +55,39 @@ fn invalid() -> io::Error {
     )
 }
 
+fn open_regular_no_follow(path: &Path) -> io::Result<File> {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        use rustix::fs::{Mode, OFlags, open};
+        let fd = open(
+            path,
+            OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW,
+            Mode::empty(),
+        )
+        .map_err(io::Error::from)?;
+        let file = File::from(fd);
+        if !file.metadata()?.is_file() {
+            return Err(invalid());
+        }
+        Ok(file)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        let meta = fs::symlink_metadata(path)?;
+        if meta.file_type().is_symlink() || !meta.file_type().is_file() {
+            return Err(invalid());
+        }
+        let file = File::open(path)?;
+        if !file.metadata()?.is_file() {
+            return Err(invalid());
+        }
+        Ok(file)
+    }
+}
+
 impl SampleCatalog {
     pub fn load(path: &Path) -> io::Result<Self> {
-        let file = match File::open(path) {
+        let file = match open_regular_no_follow(path) {
             Ok(file) => file,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Self::default()),
             Err(error) => return Err(error),
@@ -191,10 +223,13 @@ impl SampleCatalog {
             folded_paths: Vec::new(),
             records,
             tags,
+            tag_counts: HashMap::new(),
             tag_taxonomy,
+            taxonomy_children: BTreeMap::new(),
             collections,
         };
         catalog.rebuild_search_index();
+        catalog.rebuild_tag_indexes();
         Ok(catalog)
     }
 
@@ -222,7 +257,7 @@ impl SampleCatalog {
             .collect();
         sorted_tags.sort_by(|a, b| a.0.cmp(&b.0));
 
-        if let Ok(file) = File::open(path)
+        if let Ok(file) = open_regular_no_follow(path)
             && let Ok(metadata) = file.metadata()
             && metadata.is_file()
             && metadata.len() <= MAX_CATALOG_BYTES as u64
