@@ -232,7 +232,7 @@ static bool port_get(const clap_plugin_t* p,uint32_t i,bool input,clap_audio_por
   *out=  {
   };
   out->id=input?1:2;
-  std::strcpy(out->name,"main");
+  std::snprintf(out->name, sizeof(out->name), "%s", "main");
   out->flags=CLAP_AUDIO_PORT_IS_MAIN;
   out->channel_count=2;
   out->port_type=CLAP_PORT_STEREO;
@@ -251,7 +251,7 @@ static bool note_get(const clap_plugin_t* p,uint32_t i,bool input,clap_note_port
   out->id=midi_port_id;
   out->supported_dialects=FIXTURE_MODE==7?CLAP_NOTE_DIALECT_MIDI_MPE:CLAP_NOTE_DIALECT_MIDI;
   out->preferred_dialect=out->supported_dialects;
-  std::strcpy(out->name,"original cc7 input");
+  std::snprintf(out->name, sizeof(out->name), "%s", "original cc7 input");
   return true;
 }
 static bool hard(const clap_plugin_t*)  {
@@ -274,7 +274,7 @@ static bool param_info(const clap_plugin_t* p,uint32_t i,clap_param_info_t* out)
   };
   out->id=gain_id;
   out->flags=CLAP_PARAM_IS_AUTOMATABLE;
-  std::strcpy(out->name,"gain");
+  std::snprintf(out->name, sizeof(out->name), "%s", "gain");
   out->min_value=0;
   out->max_value=2;
   out->default_value=1;
