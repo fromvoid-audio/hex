@@ -152,9 +152,11 @@ fn delay_tail_split_prepare_render_and_retire_are_allocation_free() {
                         .process(
                             &mut old,
                             &mut next,
-                            &input,
-                            &mut old_output,
-                            &mut new_output,
+                            hex_lattice::TailSplitBuffers {
+                                input: &input,
+                                old_output: &mut old_output,
+                                new_output: &mut new_output,
+                            },
                             0,
                             None,
                         )
@@ -244,14 +246,18 @@ fn delay_tail_split_control_and_observation_are_allocation_free() {
                 .process_with_controls(
                     &mut old,
                     &mut next,
-                    &[[0.2, -0.1]; 64],
-                    &mut old_out,
-                    &mut next_out,
+                    hex_lattice::TailSplitBuffers {
+                        input: &[[0.2, -0.1]; 64],
+                        old_output: &mut old_out,
+                        new_output: &mut next_out,
+                    },
                     0,
                     None,
-                    Some(&mut context),
-                    None,
-                    Some(&mut |_, _, _, _, _, _| observations += 1),
+                    hex_lattice::TailSplitControls {
+                        transient: Some(&mut context),
+                        external: None,
+                        observer: Some(&mut |_, _, _, _, _, _| observations += 1),
+                    },
                 )
                 .is_ok()
         {

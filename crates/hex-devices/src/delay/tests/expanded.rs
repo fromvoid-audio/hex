@@ -714,9 +714,11 @@ fn tail_split_delivers_successor_host_control_and_combined_observations() {
         .process(
             &mut old,
             &mut next,
-            &[[1.0, -0.5]; 20],
-            &mut a,
-            &mut b,
+            hex_lattice::TailSplitBuffers {
+                input: &[[1.0, -0.5]; 20],
+                old_output: &mut a,
+                new_output: &mut b,
+            },
             0,
             None,
         )
@@ -744,16 +746,20 @@ fn tail_split_delivers_successor_host_control_and_combined_observations() {
         .process_with_controls(
             &mut old,
             &mut next,
-            &[[1.0, -0.5]],
-            &mut a,
-            &mut b,
+            hex_lattice::TailSplitBuffers {
+                input: &[[1.0, -0.5]],
+                old_output: &mut a,
+                new_output: &mut b,
+            },
             7,
             None,
-            Some(&mut context),
-            None,
-            Some(&mut |owner, device, kind, phase, offset, frames| {
-                observed.push((owner, device, kind, phase, offset, frames.to_vec()));
-            }),
+            hex_lattice::TailSplitControls {
+                transient: Some(&mut context),
+                external: None,
+                observer: Some(&mut |owner, device, kind, phase, offset, frames| {
+                    observed.push((owner, device, kind, phase, offset, frames.to_vec()));
+                }),
+            },
         )
         .unwrap();
     let combined = [a[0][0] + b[0][0], a[0][1] + b[0][1]];
@@ -795,14 +801,18 @@ fn tail_split_delivers_successor_host_control_and_combined_observations() {
         .process_with_controls(
             &mut old,
             &mut next,
-            &[[1.0, -0.5]],
-            &mut replay_old,
-            &mut replay_new,
+            hex_lattice::TailSplitBuffers {
+                input: &[[1.0, -0.5]],
+                old_output: &mut replay_old,
+                new_output: &mut replay_new,
+            },
             7,
             None,
-            Some(&mut context),
-            None,
-            None,
+            hex_lattice::TailSplitControls {
+                transient: Some(&mut context),
+                external: None,
+                observer: None,
+            },
         )
         .unwrap();
     assert_eq!(replay_old, a);
@@ -829,14 +839,18 @@ fn tail_split_delivers_successor_host_control_and_combined_observations() {
             .process_with_controls(
                 &mut old,
                 &mut next,
-                &[[1.0; 2]],
-                &mut bad_old,
-                &mut bad_next,
+                hex_lattice::TailSplitBuffers {
+                    input: &[[1.0; 2]],
+                    old_output: &mut bad_old,
+                    new_output: &mut bad_next,
+                },
                 0,
                 None,
-                Some(&mut bad),
-                None,
-                Some(&mut |_, _, _, _, _, _| observed_bad = true)
+                hex_lattice::TailSplitControls {
+                    transient: Some(&mut bad),
+                    external: None,
+                    observer: Some(&mut |_, _, _, _, _, _| observed_bad = true),
+                },
             )
             .is_err()
     );
@@ -892,9 +906,11 @@ fn tail_split_live_output_gain_change_is_continuous() {
         .process(
             &mut old,
             &mut next,
-            &[[1.0; 2]; 20],
-            &mut a,
-            &mut b,
+            hex_lattice::TailSplitBuffers {
+                input: &[[1.0; 2]; 20],
+                old_output: &mut a,
+                new_output: &mut b,
+            },
             0,
             None,
         )
@@ -920,14 +936,18 @@ fn tail_split_live_output_gain_change_is_continuous() {
         .process_with_controls(
             &mut old,
             &mut next,
-            &[[1.0; 2]],
-            &mut a,
-            &mut b,
+            hex_lattice::TailSplitBuffers {
+                input: &[[1.0; 2]],
+                old_output: &mut a,
+                new_output: &mut b,
+            },
             0,
             None,
-            Some(&mut context),
-            None,
-            None,
+            hex_lattice::TailSplitControls {
+                transient: Some(&mut context),
+                external: None,
+                observer: None,
+            },
         )
         .unwrap();
     let step = (a[0][0] + b[0][0] - before).abs();
@@ -982,9 +1002,11 @@ fn tail_split_applies_external_output_gain_at_the_requested_offset() {
         .process(
             &mut old,
             &mut next,
-            &[[1.0; 2]; 20],
-            &mut a,
-            &mut b,
+            hex_lattice::TailSplitBuffers {
+                input: &[[1.0; 2]; 20],
+                old_output: &mut a,
+                new_output: &mut b,
+            },
             0,
             None,
         )
@@ -1011,14 +1033,18 @@ fn tail_split_applies_external_output_gain_at_the_requested_offset() {
         .process_with_controls(
             &mut old,
             &mut next,
-            &[[1.0; 2]],
-            &mut a,
-            &mut b,
+            hex_lattice::TailSplitBuffers {
+                input: &[[1.0; 2]],
+                old_output: &mut a,
+                new_output: &mut b,
+            },
             11,
             None,
-            None,
-            Some(external),
-            None,
+            hex_lattice::TailSplitControls {
+                transient: None,
+                external: Some(external),
+                observer: None,
+            },
         )
         .unwrap();
     let expected = 0.5 + 0.5 * gain.linear();
@@ -1054,14 +1080,18 @@ fn tail_split_applies_external_output_gain_at_the_requested_offset() {
                 .process_with_controls(
                     &mut old,
                     &mut next,
-                    &[[1.0; 2]],
-                    &mut a,
-                    &mut b,
+                    hex_lattice::TailSplitBuffers {
+                        input: &[[1.0; 2]],
+                        old_output: &mut a,
+                        new_output: &mut b,
+                    },
                     11,
                     None,
-                    None,
-                    Some(external),
-                    Some(&mut |_, _, _, _, _, _| observed = true),
+                    hex_lattice::TailSplitControls {
+                        transient: None,
+                        external: Some(external),
+                        observer: Some(&mut |_, _, _, _, _, _| observed = true),
+                    },
                 )
                 .is_err()
         );
@@ -1285,9 +1315,11 @@ fn tail_split_meter_observes_the_combined_signal() {
                 .process(
                     &mut old,
                     &mut next,
-                    &warm,
-                    &mut old_out,
-                    &mut new_out,
+                    hex_lattice::TailSplitBuffers {
+                        input: &warm,
+                        old_output: &mut old_out,
+                        new_output: &mut new_out,
+                    },
                     0,
                     None,
                 )
@@ -1306,9 +1338,11 @@ fn tail_split_meter_observes_the_combined_signal() {
                 .process(
                     &mut old,
                     &mut next,
-                    &[[1.0, -0.25]],
-                    &mut a,
-                    &mut b,
+                    hex_lattice::TailSplitBuffers {
+                        input: &[[1.0, -0.25]],
+                        old_output: &mut a,
+                        new_output: &mut b,
+                    },
                     0,
                     None,
                 )
@@ -1384,9 +1418,11 @@ fn split_test_render(initial_bypass: bool, partition: usize, rollback: bool) -> 
             .process(
                 &mut old,
                 &mut successor,
-                &input[3000..3017],
-                &mut old_out,
-                &mut new_out,
+                hex_lattice::TailSplitBuffers {
+                    input: &input[3000..3017],
+                    old_output: &mut old_out,
+                    new_output: &mut new_out,
+                },
                 0,
                 None,
             )
@@ -1406,9 +1442,11 @@ fn split_test_render(initial_bypass: bool, partition: usize, rollback: bool) -> 
             .process(
                 &mut old,
                 &mut successor,
-                chunk,
-                &mut old_out,
-                &mut new_out,
+                hex_lattice::TailSplitBuffers {
+                    input: chunk,
+                    old_output: &mut old_out,
+                    new_output: &mut new_out,
+                },
                 part * partition,
                 None,
             )
@@ -1518,9 +1556,11 @@ fn tail_split_tracks_tempo_change_across_segment_offsets() {
                 .process(
                     &mut old,
                     &mut next,
-                    chunk,
-                    &mut a,
-                    &mut b,
+                    hex_lattice::TailSplitBuffers {
+                        input: chunk,
+                        old_output: &mut a,
+                        new_output: &mut b,
+                    },
                     offset,
                     Some(&segment_clock),
                 )
@@ -1606,11 +1646,13 @@ fn tail_split_refuses_frozen_changed_and_invalid_buffers_without_losing_history(
             .process(
                 &mut old,
                 &mut next,
-                &input,
-                &mut old_out,
-                &mut new_out,
+                hex_lattice::TailSplitBuffers {
+                    input: &input,
+                    old_output: &mut old_out,
+                    new_output: &mut new_out,
+                },
                 0,
-                None
+                None,
             )
             .is_err()
     );
@@ -1624,11 +1666,13 @@ fn tail_split_refuses_frozen_changed_and_invalid_buffers_without_losing_history(
             .process(
                 &mut old,
                 &mut other_next,
-                &input,
-                &mut old_out,
-                &mut new_out,
+                hex_lattice::TailSplitBuffers {
+                    input: &input,
+                    old_output: &mut old_out,
+                    new_output: &mut new_out,
+                },
                 0,
-                None
+                None,
             )
             .is_err()
     );
@@ -1639,11 +1683,13 @@ fn tail_split_refuses_frozen_changed_and_invalid_buffers_without_losing_history(
             .process(
                 &mut old,
                 &mut next,
-                &input,
-                &mut old_out,
-                &mut new_out,
+                hex_lattice::TailSplitBuffers {
+                    input: &input,
+                    old_output: &mut old_out,
+                    new_output: &mut new_out,
+                },
                 usize::MAX,
-                None
+                None,
             )
             .is_err()
     );
@@ -1655,11 +1701,13 @@ fn tail_split_refuses_frozen_changed_and_invalid_buffers_without_losing_history(
             .process(
                 &mut old,
                 &mut next,
-                &oversized,
-                &mut oversized_old,
-                &mut oversized_next,
+                hex_lattice::TailSplitBuffers {
+                    input: &oversized,
+                    old_output: &mut oversized_old,
+                    new_output: &mut oversized_next,
+                },
                 0,
-                None
+                None,
             )
             .is_err()
     );

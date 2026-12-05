@@ -1,6 +1,6 @@
 # cloud setup
 
-Use the existing private hex environment bound to `PORTALSURFER/hex`. Preserve its
+Use the existing private hex environment bound to `fromvoid-audio/hex`. Preserve its
 sharing, repository, network/proxy and credential settings. Inspect actual current
 configuration and readiness; a repaired running container is not a published
 setup or a verified fresh instance.

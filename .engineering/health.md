@@ -1,10 +1,22 @@
 # engineering health
 
-Snapshot: 5 December 2026 (`main` `ceb7dc99e`, macOS arm64, 37 workspace crates).
-Reconciled after the M37–M48 quality-audit remediation roadmap (`docs/quality-audit-2026-12-04.md`).
+Snapshot: 5 December 2026 (`main` `0cbdd882e`, macOS arm64, 39 workspace crates, 9 excluded `third_party/*` crates).
+Reconciled after Wave 1 (M37–M49) and Wave 2 (M51–M60) quality-audit remediation (`docs/quality-audit-2026-12-04.md`).
 Reconcile [state](state.json), Git and live Pulse on recovery.
 
-## verified quality-audit remediation wave (4–5 december 2026)
+## verified wave 2 quality-audit remediation (m49 & m51–m60, 5 december 2026)
+
+Wave 1 wrap-up (M48 `#15161`, M49 `#15162`–`#15163`) and Wave 2 milestones M51–M60 (`#15170`–`#15193`, plus `#15194` final polish)
+merged sequentially to `fromvoid-audio/hex` `main` (through `0cbdd882e`, expanding workspace membership from 37 to 39 crates
+with `hex-live-input` and `hex-native-audio`) while preserving `unsafe_code = "forbid"`, zero callback allocations,
+saved-project compatibility, lowercase/Ioskeley Mono UI invariants, and boundary test budgets:
+
+- **M48–M49 wrap-up (`#15161`–`#15163`, PRs `#6652`–`#6654`):** Landed excluded `third_party` CI coverage and alignment plan (`3c91a7019`), and completed `hex-dsp`/`hex-tuning` (`91b88aca5`) and `hex-plugin-state`/`hex-ui-model` (`093050273`) polish.
+- **M51–M53 (`hex-device-abi`, `hex-device-packages`, `hex-ui`, `hex-preferences`, `hex-diagnostics`, `hex-engine`, `hex-live-input`, `#15170`–`#15177`, PRs `#6664`–`#6675`):** Codified per-kind `AbiNoteEvent` validation & zero-on-error output, removed RT state I/O in `InstalledInstrumentRuntime`, eliminated `hex-ui` `std::fs` leaks & raw `rgba` literals, moved owned state to child surfaces & split `>1,350`-LOC editor monoliths, scoped routed MIDI serialization, decomposed `SessionPlayback`, retired `LegacyLinear`, and extracted `hex-live-input`.
+- **M54–M56 (`hex-audio`, `hex-plugin-host`, `hex-session`, `hex-desktop`, `hex-native-audio`, `#15178`–`#15184`, PRs `#6676`–`#6686`):** Clarified ordinary publication & encapsulated callback sub-owners, replaced production `thread::sleep` loops with event/wake signals, cut production `#[allow]` debt across `hex-audio`/`hex-session`/`hex-desktop`, typed plugin/mailbox busy errors via `NativeControlError` (removing 90 string-matched retries), replaced 55-field `RequestOutcome`, and extracted `hex-native-audio`.
+- **M57–M60 (`third_party/cpal`, `hex-devices`, `hex-ui-model`, `hex-plugin-*`, `hex-sandbox`, `hex-warp`, `hex-storage`, `hex-ui`, `hex-stream`, `hex-midi`, `hex-pcm`, CI & docs, `#15185`–`#15194`, PRs `#6688`–`#6700`+):** Upgraded `third_party/cpal` `0.17.3 -> 0.18.2` and wired `cpal`/`gpui` into `local-ci`, relocated `eq_panel` to `hex-ui-model`, modularized C++ `hex-plugin-worker`, replaced scanner poll-sleep loops with `poll(2)`, unified `hex-warp` resident/sequential DSP cores, drove `hex-storage` manifest gates from `SCHEMA_FEATURES`, completed `ActiveTheme` GPUI `Global` migration (deleting `LEGACY_THEME_MIRROR`), polished `hex-stream`/`hex-midi`/`hex-pcm` contracts (`0cbdd882e`), and in `#15194` added a macOS `check-third-party.py` CI job to `.github/workflows/preflight.yml`, updated stale `PORTALSURFER/hex` doc URLs, and synced `.engineering/` to current `main`.
+
+## verified quality-audit remediation wave 1 (m37–m48, 4–5 december 2026)
 
 Milestones M37–M47 and M48 `#15159`–`#15160` merged sequentially to `fromvoid-audio/hex` `main`
 (through `ceb7dc99e`), raising workspace health across all 37 crates while keeping
@@ -16,7 +28,7 @@ lowercase/Ioskeley Mono UI invariants, and boundary test budgets intact:
 - **M46 (`hex-ui`, `hex-desktop`):** Decomposed large editor modules, hardened modal backdrop/theme usage, and repaired UI boundary regressions.
 - **M47 (`hex-report`, `hex-preferences`, `hex-diagnostics`, `hex-mts`, `hex-ui-kit`, `hex-widgets`, `hex-sandbox`, `hex-cli`):** Hardened symlink/control-char/redaction/outbox bounds (`#15156`), split `browser_places` & centralized platform paths + streaming gzip diagnostics (`#15157`), dropped `hex-ui-kit -> hex-devices` edge, introduced GPUI `Global` `ActiveTheme`, split `theme.rs` & 4 `hex-widgets` monoliths, expanded `hex-sandbox` gallery to 16 devices, and hardened `hex-cli` (`#15158`).
 - **M48 (`scripts/`, `third_party/`, docs):** Replaced `check-ui-style.py` allowlist with token-aware raw-text guard, extended `check-device-layout.py` to `device_panel/` subdirectories, added `.github/workflows/preflight.yml` (`#15159`); modularized 8K-LOC `local-ci.py`/`ci_plan.py`/`hex-test-build.py` into `scripts/hex_ci/` with `SourceProvenance` and zero `exec(compile)` (`#15160`, all 34 Python suites green); added `scripts/check-third-party.py`, `docs/third-party-alignment.md`, and reconciled `AGENTS.md`/`.engineering/` (`#15161`).
-- **Remaining:** M49 (`#15162` `hex-dsp`/`hex-tuning`, `#15163` `hex-plugin-state`/`hex-ui-model`).
+- **M49 (`#15162`–`#15163`):** Completed in PRs `#6653`–`#6654` (see Wave 2 summary above).
 
 ## verified continuous-improvement merges (28 november–2 december 2026)
 

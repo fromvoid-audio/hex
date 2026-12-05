@@ -36,7 +36,7 @@ Review the final diff and obtain a complete passing full local-CI report on the
 unchanged clean candidate. Prepare ignored metadata files under `artifacts/`:
 
 ```json
-[{"pr":"https://github.com/PORTALSURFER/hex/pull/NUMBER","head":"FULL_40_CHARACTER_PR_HEAD"}]
+[{"pr":"https://github.com/fromvoid-audio/hex/pull/NUMBER","head":"FULL_40_CHARACTER_PR_HEAD"}]
 ```
 
 Include every supplied PR revision. Write a finite observable test checklist,

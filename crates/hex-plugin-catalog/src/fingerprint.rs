@@ -131,14 +131,21 @@ fn remove_cache(path: &Path) {
     }
 }
 
+pub(crate) fn invalidate(path: &Path) {
+    remove_cache(path);
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct Vst3StatSnapshot {
+pub(crate) struct Vst3StatSnapshot {
     canonical: PathBuf,
     info: FileStatFingerprint,
     executable: FileStatFingerprint,
 }
 
-fn capture_vst3_snapshot(bundle: &Bundle, executable: &Executable) -> Option<Vst3StatSnapshot> {
+pub(crate) fn capture_vst3_snapshot(
+    bundle: &Bundle,
+    executable: &Executable,
+) -> Option<Vst3StatSnapshot> {
     let canonical = canonical_bundle_dir_no_symlink(&bundle.supplied_path, &bundle.canonical_path)?;
     let info = stat_relative_member(&canonical, "Contents/Info.plist")?;
     let exec = stat_relative_member(&canonical, &executable.relative_path)?;
@@ -175,10 +182,26 @@ fn capture_clap_snapshot(identity: &ClapBundleIdentity) -> Option<ClapStatSnapsh
 }
 
 /// Record a freshly verified VST3 bundle/executable stat fingerprint in the
-/// in-memory cache (called after full SHA-256 verification succeeds).
-pub(crate) fn record_vst3_verified(bundle: &Bundle, executable: &Executable) {
-    if let Some(snapshot) = capture_vst3_snapshot(bundle, executable) {
-        insert_vst3_snapshot(bundle, executable, snapshot);
+/// in-memory cache only when the pre-verification `stat` snapshot matches the
+/// post-verification `stat` snapshot identically (closing the hash-then-stat
+/// TOCTOU window on initial scans and revalidations).
+///
+/// Returns `true` when the fingerprint was cached and `false` when pre/post
+/// metadata was unavailable or mismatched (removing any stale cache entry).
+pub(crate) fn record_vst3_verified(
+    bundle: &Bundle,
+    executable: &Executable,
+    pre_snapshot: Option<Vst3StatSnapshot>,
+) -> bool {
+    let post_snapshot = capture_vst3_snapshot(bundle, executable);
+    if let (Some(pre), Some(post)) = (pre_snapshot, post_snapshot)
+        && pre == post
+    {
+        insert_vst3_snapshot(bundle, executable, post);
+        true
+    } else {
+        remove_cache(&bundle.supplied_path);
+        false
     }
 }
 
@@ -233,14 +256,7 @@ fn verify_vst3_unchanged_with(
     let pre_snapshot = capture_vst3_snapshot(bundle, executable);
     match hash_check() {
         Ok(()) => {
-            let post_snapshot = capture_vst3_snapshot(bundle, executable);
-            if let (Some(pre), Some(post)) = (pre_snapshot, post_snapshot)
-                && pre == post
-            {
-                insert_vst3_snapshot(bundle, executable, post);
-            } else {
-                remove_cache(&bundle.supplied_path);
-            }
+            record_vst3_verified(bundle, executable, pre_snapshot);
             Ok(())
         }
         Err(error) => {
@@ -441,6 +457,77 @@ mod tests {
         assert!(
             verify_vst3_unchanged(&bundle, &executable).is_err(),
             "modified executable must not be masked by a TOCTOU-poisoned cache entry"
+        );
+    }
+
+    #[test]
+    fn record_vst3_verified_requires_matching_pre_and_post_stat_snapshots() {
+        let dir = TestTempDir::new_canonical("hex-fingerprint-initial-scan");
+        let bundle_path = dir.join("Initial.vst3");
+        let macos_dir = bundle_path.join("Contents/MacOS");
+        fs::create_dir_all(&macos_dir).unwrap();
+        let info_path = bundle_path.join("Contents/Info.plist");
+        let exec_path = macos_dir.join("Initial");
+        let info_bytes = b"<?xml version=\"1.0\"?><plist><dict><key>CFBundleExecutable</key><string>Initial</string></dict></plist>";
+        fs::write(&info_path, info_bytes).unwrap();
+        let mut macho: Vec<u8> = [0xfeed_facf_u32, 0x0100_000c, 0, 8, 1, 8, 0, 0, 0, 8]
+            .into_iter()
+            .flat_map(u32::to_le_bytes)
+            .collect();
+        macho.resize(1024, 0x33);
+        fs::write(&exec_path, &macho).unwrap();
+
+        let bundle = Bundle::inspect(&bundle_path).unwrap();
+        let executable = bundle.admit("Contents/MacOS/Initial").unwrap();
+        remove_cache(&bundle.supplied_path);
+
+        // 1. Missing pre-scan snapshot refuses to cache.
+        assert!(!record_vst3_verified(&bundle, &executable, None));
+
+        // 2. Matching pre-scan and post-scan stat snapshots record cleanly and warm the fast path.
+        let pre_matching = capture_vst3_snapshot(&bundle, &executable);
+        assert!(pre_matching.is_some());
+        bundle.unchanged().unwrap();
+        bundle.executable_unchanged(&executable).unwrap();
+        assert!(record_vst3_verified(&bundle, &executable, pre_matching));
+        let hashes_before = vst3_full_hash_count();
+        verify_vst3_unchanged(&bundle, &executable).unwrap();
+        assert_eq!(
+            vst3_full_hash_count(),
+            hashes_before,
+            "recorded initial-scan fingerprint must serve the stat fast path"
+        );
+
+        // 3. Executable modification between pre-scan and post-scan stat refuses to record
+        //    and evicts the stale cache entry so verification detects the change.
+        let pre_exec_race = capture_vst3_snapshot(&bundle, &executable);
+        assert!(pre_exec_race.is_some());
+        fs::write(&exec_path, vec![0x44_u8; 2048]).unwrap();
+        assert!(
+            !record_vst3_verified(&bundle, &executable, pre_exec_race),
+            "mismatched post-scan executable stat must not be cached"
+        );
+        assert!(
+            verify_vst3_unchanged(&bundle, &executable).is_err(),
+            "modified executable must fail verification after refused record"
+        );
+
+        // 4. Info.plist modification between pre-scan and post-scan stat also refuses to record.
+        fs::write(&exec_path, &macho).unwrap();
+        let pre_info_race = capture_vst3_snapshot(&bundle, &executable);
+        assert!(pre_info_race.is_some());
+        fs::write(
+            &info_path,
+            b"<?xml version=\"1.0\"?><plist><dict><key>CFBundleExecutable</key><string>Initial</string><key>Mutated</key><true/></dict></plist>",
+        )
+        .unwrap();
+        assert!(
+            !record_vst3_verified(&bundle, &executable, pre_info_race),
+            "mismatched post-scan Info.plist stat must not be cached"
+        );
+        assert!(
+            verify_vst3_unchanged(&bundle, &executable).is_err(),
+            "modified Info.plist must fail verification after refused record"
         );
     }
 }

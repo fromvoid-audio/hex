@@ -192,11 +192,13 @@ fn open_midi_gap(
             if let Some(shifted) = shift_midi_source_exact(
                 project,
                 &original,
-                original_start_frame,
-                original_end_frame,
-                new_start_frame,
-                new_end_frame,
-                duration,
+                MidiFrameShift {
+                    old_start: original_start_frame,
+                    old_end: original_end_frame,
+                    new_start: new_start_frame,
+                    new_end: new_end_frame,
+                    delta: duration,
+                },
                 &mut expanded_notes,
             )? {
                 replacement.push(shifted);
@@ -256,19 +258,23 @@ fn charge_notes(expanded: usize, count: usize) -> Result<usize, Invalid> {
         .ok_or(Invalid("midi insert expansion exceeds note limit"))
 }
 
-#[allow(clippy::too_many_arguments)]
+#[derive(Clone, Copy)]
+struct MidiFrameShift {
+    old_start: u64,
+    old_end: u64,
+    new_start: u64,
+    new_end: u64,
+    delta: u64,
+}
+
 fn shift_midi_source_exact(
     project: &mut Project,
     original: &MidiClip,
-    old_start_frame: u64,
-    old_end_frame: u64,
-    new_start_frame: u64,
-    new_end_frame: u64,
-    frame_delta: u64,
+    shift: MidiFrameShift,
     expanded_notes: &mut usize,
 ) -> Result<Option<MidiClip>, Invalid> {
     let map = project.tempo_map();
-    let start = map.frame_to_beat(new_start_frame)?;
+    let start = map.frame_to_beat(shift.new_start)?;
     let delta_raw = start
         .raw()
         .checked_sub(original.start.raw())
@@ -280,8 +286,8 @@ fn shift_midi_source_exact(
     else {
         return Ok(None);
     };
-    let exact = map.exact_frame_shift(original.start..end, delta_raw, frame_delta);
-    if (!exact && map.points().len() > 1) || map.beat_to_frame(end)? != new_end_frame {
+    let exact = map.exact_frame_shift(original.start..end, delta_raw, shift.delta);
+    if (!exact && map.points().len() > 1) || map.beat_to_frame(end)? != shift.new_end {
         return Ok(None);
     }
     let playback = original.source_playback()?;
@@ -315,7 +321,7 @@ fn shift_midi_source_exact(
                 if map.beat_to_frame(BeatTime::from_raw(shifted))?
                     != map
                         .beat_to_frame(BeatTime::from_raw(beat))?
-                        .checked_add(frame_delta)
+                        .checked_add(shift.delta)
                         .ok_or(Invalid("shifted midi event frame overflow"))?
                 {
                     return Ok(None);
@@ -323,8 +329,8 @@ fn shift_midi_source_exact(
             }
         }
     }
-    if map.beat_to_frame(original.start)? != old_start_frame
-        || map.beat_to_frame(BeatTime::from_raw(clip_end_raw))? != old_end_frame
+    if map.beat_to_frame(original.start)? != shift.old_start
+        || map.beat_to_frame(BeatTime::from_raw(clip_end_raw))? != shift.old_end
     {
         return Err(Invalid("midi clip frame bounds changed during insertion"));
     }

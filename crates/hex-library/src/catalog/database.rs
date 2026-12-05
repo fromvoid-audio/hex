@@ -61,10 +61,19 @@ fn open_regular_no_follow(path: &Path) -> io::Result<File> {
         use rustix::fs::{Mode, OFlags, open};
         let fd = open(
             path,
-            OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW,
+            OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NONBLOCK | OFlags::NOFOLLOW,
             Mode::empty(),
         )
-        .map_err(io::Error::from)?;
+        .map_err(|errno| {
+            if errno == rustix::io::Errno::LOOP {
+                io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "sample database path must not be a symlink",
+                )
+            } else {
+                io::Error::from(errno)
+            }
+        })?;
         let file = File::from(fd);
         let meta = file.metadata()?;
         if meta.is_dir() {
@@ -90,7 +99,13 @@ fn open_regular_no_follow(path: &Path) -> io::Result<File> {
                 "sample database path is a directory",
             ));
         }
-        if meta.file_type().is_symlink() || !meta.file_type().is_file() {
+        if meta.file_type().is_symlink() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "sample database path must not be a symlink",
+            ));
+        }
+        if !meta.file_type().is_file() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "sample database path must be a regular file",
@@ -104,6 +119,62 @@ fn open_regular_no_follow(path: &Path) -> io::Result<File> {
             ));
         }
         Ok(file)
+    }
+}
+
+fn reject_symlink_destination(path: &Path) -> io::Result<()> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.file_type().is_symlink() => Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "sample database path must not be a symlink",
+        )),
+        Ok(_) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
+#[cfg(unix)]
+fn open_parent_dir_no_follow(parent: &Path) -> io::Result<File> {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        use rustix::fs::{Mode, OFlags, open};
+        let fd = open(
+            parent,
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC | OFlags::NOFOLLOW,
+            Mode::empty(),
+        )
+        .map_err(|errno| {
+            if errno == rustix::io::Errno::LOOP
+                || (errno == rustix::io::Errno::NOTDIR
+                    && fs::symlink_metadata(parent).is_ok_and(|meta| meta.file_type().is_symlink()))
+            {
+                io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "sample database parent directory must not be a symlink",
+                )
+            } else {
+                io::Error::from(errno)
+            }
+        })?;
+        Ok(File::from(fd))
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        let meta = fs::symlink_metadata(parent)?;
+        if meta.file_type().is_symlink() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "sample database parent directory must not be a symlink",
+            ));
+        }
+        if !meta.is_dir() {
+            return Err(io::Error::new(
+                io::ErrorKind::NotADirectory,
+                "sample database parent path is not a directory",
+            ));
+        }
+        File::open(parent)
     }
 }
 
@@ -279,24 +350,34 @@ impl SampleCatalog {
             .collect();
         sorted_tags.sort_by(|a, b| a.0.cmp(&b.0));
 
-        if let Ok(file) = open_regular_no_follow(path)
-            && let Ok(metadata) = file.metadata()
-            && metadata.is_file()
-            && metadata.len() <= MAX_CATALOG_BYTES as u64
-        {
-            let mut compare = CompareSink::new(file, metadata.len());
-            self.encode_catalog(&sorted_tags, &mut compare)?;
-            if compare.is_exact_match() {
-                return Ok(false);
+        match open_regular_no_follow(path) {
+            Ok(file) => {
+                if let Ok(metadata) = file.metadata()
+                    && metadata.is_file()
+                    && metadata.len() <= MAX_CATALOG_BYTES as u64
+                {
+                    let mut compare = CompareSink::new(file, metadata.len());
+                    self.encode_catalog(&sorted_tags, &mut compare)?;
+                    if compare.is_exact_match() {
+                        return Ok(false);
+                    }
+                } else {
+                    let mut validator = CountingSink::default();
+                    self.encode_catalog(&sorted_tags, &mut validator)?;
+                }
             }
-        } else {
-            let mut validator = CountingSink::default();
-            self.encode_catalog(&sorted_tags, &mut validator)?;
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                let mut validator = CountingSink::default();
+                self.encode_catalog(&sorted_tags, &mut validator)?;
+            }
+            Err(error) => return Err(error),
         }
 
         let name = path.file_name().ok_or_else(invalid)?;
         let parent = normalized_parent(path);
         fs::create_dir_all(parent)?;
+        #[cfg(unix)]
+        let parent_dir = open_parent_dir_no_follow(parent)?;
         let (temporary, file) = create_temporary(parent, name, &NEXT)?;
         let result = (|| {
             let mut sink = BufferedSink::new(file);
@@ -304,9 +385,10 @@ impl SampleCatalog {
             let file = sink.into_inner()?;
             file.sync_all()?;
             drop(file);
+            reject_symlink_destination(path)?;
             fs::rename(&temporary, path)?;
             #[cfg(unix)]
-            File::open(parent)?.sync_all()?;
+            parent_dir.sync_all()?;
             Ok(())
         })();
         if result.is_err() {
@@ -903,5 +985,81 @@ mod tests {
         for path in &stale_files {
             assert_eq!(fs::read(path).unwrap(), b"preexisting");
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn save_refuses_symlink_destinations_and_symlink_parent_without_modifying_targets() {
+        use std::os::unix::fs::symlink;
+
+        let dir = TempDir::new("symlink-destination");
+        let real_db = dir.0.join("real.db");
+        let mut original = SampleCatalog::default();
+        original.define_tag("drums", None).unwrap();
+        assert!(original.save(&real_db).unwrap());
+        let original_bytes = fs::read(&real_db).unwrap();
+
+        let mut updated = SampleCatalog::default();
+        updated.define_tag("bass", None).unwrap();
+
+        // 1. Symlink pointing to an existing file must be refused without touching target or link.
+        let live_link = dir.0.join("live-link.db");
+        symlink(&real_db, &live_link).unwrap();
+        let err = updated
+            .save(&live_link)
+            .expect_err("save must refuse symlink pointing to a regular file");
+        assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+        assert!(
+            fs::symlink_metadata(&live_link)
+                .unwrap()
+                .file_type()
+                .is_symlink(),
+            "refused symlink destination must remain intact"
+        );
+        assert_eq!(
+            fs::read(&real_db).unwrap(),
+            original_bytes,
+            "symlink target must remain unmodified"
+        );
+
+        // 2. Dangling symlink destination must also be refused without creating target or replacing link.
+        let missing_target = dir.0.join("nonexistent-target.db");
+        let dangling_link = dir.0.join("dangling-link.db");
+        symlink(&missing_target, &dangling_link).unwrap();
+        let err = updated
+            .save(&dangling_link)
+            .expect_err("save must refuse dangling symlink destination");
+        assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+        assert!(
+            fs::symlink_metadata(&dangling_link)
+                .unwrap()
+                .file_type()
+                .is_symlink(),
+            "refused dangling symlink must remain intact"
+        );
+        assert!(
+            !missing_target.exists(),
+            "dangling symlink target must not be created"
+        );
+
+        // 3. Symlinked parent directory must be refused before publishing or syncing.
+        let real_parent = dir.0.join("real-parent");
+        fs::create_dir_all(&real_parent).unwrap();
+        let link_parent = dir.0.join("link-parent");
+        symlink(&real_parent, &link_parent).unwrap();
+        let err = updated
+            .save(&link_parent.join("samples.db"))
+            .expect_err("save must refuse symlinked parent directory");
+        assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+        assert!(
+            !real_parent.join("samples.db").exists(),
+            "target inside symlinked parent must not be created"
+        );
+
+        // 4. Saving to a regular file inside a regular directory succeeds normally.
+        let normal_db = real_parent.join("samples.db");
+        assert!(updated.save(&normal_db).unwrap());
+        assert!(!updated.save(&normal_db).unwrap());
+        assert_eq!(SampleCatalog::load(&normal_db).unwrap(), updated);
     }
 }

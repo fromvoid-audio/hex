@@ -23,6 +23,22 @@ pub type TailSplitObserver<'a> = dyn for<'frames> FnMut(
         &'frames [StereoFrame],
     ) + 'a;
 
+/// Borrowed input and separately owned old/new output buffers for one tail-split block.
+pub struct TailSplitBuffers<'a> {
+    pub input: &'a [StereoFrame],
+    pub old_output: &'a mut [StereoFrame],
+    pub new_output: &'a mut [StereoFrame],
+}
+
+/// Optional per-block transient control, external automation, and signal observation
+/// passed to [`TailSplit::process_with_controls`].
+#[derive(Default)]
+pub struct TailSplitControls<'a, 'obs> {
+    pub transient: Option<&'a mut crate::NativeTransientProcessing>,
+    pub external: Option<crate::NativeExternalAutomation<'a>>,
+    pub observer: Option<&'a mut TailSplitObserver<'obs>>,
+}
+
 /// Fixed-sample bypass transition. Committed and speculative positions stay
 /// independent so a later host block refusal can restore the exact trajectory.
 pub struct TailSplit {
@@ -141,28 +157,21 @@ impl TailSplit {
     /// The supplied clock's offset zero must correspond to this input slice;
     /// unchanged prefixes and downstream routing remain the caller's owners.
     /// On error the caller must roll back both chains and this split together.
-    #[allow(clippy::too_many_arguments)]
     pub fn process(
         &mut self,
         old: &mut NativeRuntimeChain,
         next: &mut NativeRuntimeChain,
-        input: &[StereoFrame],
-        old_output: &mut [StereoFrame],
-        new_output: &mut [StereoFrame],
+        buffers: TailSplitBuffers<'_>,
         frame_offset: usize,
         clock: Option<&dyn NativeInstrumentClock>,
     ) -> Result<(), DeviceContractError> {
         self.process_with_controls(
             old,
             next,
-            input,
-            old_output,
-            new_output,
+            buffers,
             frame_offset,
             clock,
-            None,
-            None,
-            None,
+            TailSplitControls::default(),
         )
     }
 
@@ -171,20 +180,25 @@ impl TailSplit {
     /// gain stage. Observations describe the full input and summed output.
     /// A transient application is speculative; the enclosing render commits
     /// the block and the output sink owns delivery confirmation.
-    #[allow(clippy::too_many_arguments)]
     pub fn process_with_controls(
         &mut self,
         old: &mut NativeRuntimeChain,
         next: &mut NativeRuntimeChain,
-        input: &[StereoFrame],
-        old_output: &mut [StereoFrame],
-        new_output: &mut [StereoFrame],
+        buffers: TailSplitBuffers<'_>,
         frame_offset: usize,
         clock: Option<&dyn NativeInstrumentClock>,
-        mut transient: Option<&mut crate::NativeTransientProcessing>,
-        external: Option<crate::NativeExternalAutomation<'_>>,
-        mut observer: Option<&mut TailSplitObserver<'_>>,
+        controls: TailSplitControls<'_, '_>,
     ) -> Result<(), DeviceContractError> {
+        let TailSplitBuffers {
+            input,
+            old_output,
+            new_output,
+        } = buffers;
+        let TailSplitControls {
+            mut transient,
+            external,
+            mut observer,
+        } = controls;
         if !self.open
             || input.len() > 256
             || input.len() != old_output.len()
