@@ -26,7 +26,7 @@ pub(super) const COUNT: usize = 12;
 pub(super) const DESCRIPTORS: &[ParameterDescriptor] = &[
     ParameterDescriptor {
         id: GAIN,
-        label: "gain",
+        label: hex_lattice_contract::ParameterLabel::from_static("gain"),
         kind: ParameterKind::Float {
             min: -24.0,
             max: 24.0,
@@ -37,7 +37,7 @@ pub(super) const DESCRIPTORS: &[ParameterDescriptor] = &[
     },
     ParameterDescriptor {
         id: CEILING,
-        label: "ceiling",
+        label: hex_lattice_contract::ParameterLabel::from_static("ceiling"),
         kind: ParameterKind::Float {
             min: -24.0,
             max: 0.0,
@@ -48,7 +48,7 @@ pub(super) const DESCRIPTORS: &[ParameterDescriptor] = &[
     },
     ParameterDescriptor {
         id: RELEASE,
-        label: "release",
+        label: hex_lattice_contract::ParameterLabel::from_static("release"),
         kind: ParameterKind::Float {
             min: 0.01,
             max: 3000.0,
@@ -59,14 +59,14 @@ pub(super) const DESCRIPTORS: &[ParameterDescriptor] = &[
     },
     ParameterDescriptor {
         id: AUTO_RELEASE,
-        label: "auto",
+        label: hex_lattice_contract::ParameterLabel::from_static("auto"),
         kind: ParameterKind::Bool,
         default: ParameterValue::Bool(false),
         presentation: ParameterPresentation::Linear,
     },
     ParameterDescriptor {
         id: LINK,
-        label: "link",
+        label: hex_lattice_contract::ParameterLabel::from_static("link"),
         kind: ParameterKind::Float {
             min: 0.0,
             max: 1.0,
@@ -77,7 +77,7 @@ pub(super) const DESCRIPTORS: &[ParameterDescriptor] = &[
     },
     ParameterDescriptor {
         id: LOOKAHEAD,
-        label: "lookahead",
+        label: hex_lattice_contract::ParameterLabel::from_static("lookahead"),
         kind: ParameterKind::Choice {
             labels: &["1.5 ms", "3 ms", "6 ms"],
         },
@@ -86,7 +86,7 @@ pub(super) const DESCRIPTORS: &[ParameterDescriptor] = &[
     },
     ParameterDescriptor {
         id: ROUTING,
-        label: "routing",
+        label: hex_lattice_contract::ParameterLabel::from_static("routing"),
         kind: ParameterKind::Choice {
             labels: &["l/r", "m/s"],
         },
@@ -95,7 +95,7 @@ pub(super) const DESCRIPTORS: &[ParameterDescriptor] = &[
     },
     ParameterDescriptor {
         id: MODE,
-        label: "mode",
+        label: hex_lattice_contract::ParameterLabel::from_static("mode"),
         kind: ParameterKind::Choice {
             labels: &["standard", "soft clip", "true peak"],
         },
@@ -104,14 +104,14 @@ pub(super) const DESCRIPTORS: &[ParameterDescriptor] = &[
     },
     ParameterDescriptor {
         id: MAXIMIZE,
-        label: "maximize",
+        label: hex_lattice_contract::ParameterLabel::from_static("maximize"),
         kind: ParameterKind::Bool,
         default: ParameterValue::Bool(false),
         presentation: ParameterPresentation::Linear,
     },
     ParameterDescriptor {
         id: THRESHOLD,
-        label: "threshold",
+        label: hex_lattice_contract::ParameterLabel::from_static("threshold"),
         kind: ParameterKind::Float {
             min: -24.0,
             max: 24.0,
@@ -122,7 +122,7 @@ pub(super) const DESCRIPTORS: &[ParameterDescriptor] = &[
     },
     ParameterDescriptor {
         id: OUTPUT,
-        label: "output",
+        label: hex_lattice_contract::ParameterLabel::from_static("output"),
         kind: ParameterKind::Float {
             min: -24.0,
             max: 0.0,
@@ -133,7 +133,7 @@ pub(super) const DESCRIPTORS: &[ParameterDescriptor] = &[
     },
     ParameterDescriptor {
         id: LINK_MID_SIDE,
-        label: "link m/s",
+        label: hex_lattice_contract::ParameterLabel::from_static("link m/s"),
         kind: ParameterKind::Float {
             min: 0.0,
             max: 1.0,

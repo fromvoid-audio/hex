@@ -553,7 +553,7 @@ mod tests {
     const PATCH_PARAMETER: ParameterId = ParameterId::from_static(1);
     const PATCH_DESCRIPTORS: &[ParameterDescriptor] = &[ParameterDescriptor {
         id: PATCH_PARAMETER,
-        label: "level",
+        label: hex_lattice_contract::ParameterLabel::from_static("level"),
         kind: ParameterKind::Float {
             min: 0.0,
             max: 1.0,

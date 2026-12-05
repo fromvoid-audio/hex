@@ -74,7 +74,7 @@ const RATE_BEATS_Q32: [u64; 6] = [
 const DESCRIPTORS: [ParameterDescriptor; 6] = [
     ParameterDescriptor {
         id: parameter::STYLE,
-        label: "style",
+        label: hex_lattice_contract::ParameterLabel::from_static("style"),
         kind: ParameterKind::Choice {
             labels: &STYLE_LABELS,
         },
@@ -83,7 +83,7 @@ const DESCRIPTORS: [ParameterDescriptor; 6] = [
     },
     ParameterDescriptor {
         id: parameter::RATE,
-        label: "rate",
+        label: hex_lattice_contract::ParameterLabel::from_static("rate"),
         kind: ParameterKind::Choice {
             labels: &RATE_LABELS,
         },
@@ -92,7 +92,7 @@ const DESCRIPTORS: [ParameterDescriptor; 6] = [
     },
     ParameterDescriptor {
         id: parameter::GATE,
-        label: "gate",
+        label: hex_lattice_contract::ParameterLabel::from_static("gate"),
         kind: ParameterKind::Float {
             min: MIN_GATE_PERCENT as f32,
             max: MAX_GATE_PERCENT as f32,
@@ -103,7 +103,7 @@ const DESCRIPTORS: [ParameterDescriptor; 6] = [
     },
     ParameterDescriptor {
         id: parameter::STEPS,
-        label: "steps",
+        label: hex_lattice_contract::ParameterLabel::from_static("steps"),
         kind: ParameterKind::Float {
             min: MIN_STEPS as f32,
             max: MAX_STEPS as f32,
@@ -114,7 +114,7 @@ const DESCRIPTORS: [ParameterDescriptor; 6] = [
     },
     ParameterDescriptor {
         id: parameter::DISTANCE,
-        label: "distance",
+        label: hex_lattice_contract::ParameterLabel::from_static("distance"),
         kind: ParameterKind::Float {
             min: MIN_DISTANCE as f32,
             max: MAX_DISTANCE as f32,
@@ -125,7 +125,7 @@ const DESCRIPTORS: [ParameterDescriptor; 6] = [
     },
     ParameterDescriptor {
         id: parameter::RETRIGGER,
-        label: "retrigger",
+        label: hex_lattice_contract::ParameterLabel::from_static("retrigger"),
         kind: ParameterKind::Choice {
             labels: &RETRIGGER_LABELS,
         },

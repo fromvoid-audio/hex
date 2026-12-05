@@ -73,7 +73,7 @@ pub(super) enum EditorContextAction {
     TrackGroup {
         generation: u64,
         revision: u64,
-        command: Command,
+        command: Box<Command>,
     },
     LoadFirstSampler(super::sampler_load::Target),
     CancelSamplerLoad {

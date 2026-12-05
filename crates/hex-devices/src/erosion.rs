@@ -37,8 +37,9 @@ pub const EROSION_TYPE_ID: DeviceTypeId = DeviceTypeId::from_static("hex.erosion
 pub const EROSION_STATE_VERSION: u32 = 1;
 const STATE_WORDS: usize = 4;
 const STATE_BYTES: usize = STATE_WORDS * size_of::<u32>();
-const MIN_SAMPLE_RATE: u32 = 8_000;
-const MAX_SAMPLE_RATE: u32 = 192_000;
+use hex_lattice_contract::{
+    MAX_DEVICE_SAMPLE_RATE as MAX_SAMPLE_RATE, MIN_DEVICE_SAMPLE_RATE as MIN_SAMPLE_RATE,
+};
 const SMOOTHING_MS: f64 = 5.0;
 const MAX_MOD_DELAY_SECONDS: f64 = 0.003;
 /// Power-of-two ring capacity exceeding `192_000 * 0.003 + 4` (= 580) frames.
@@ -105,7 +106,7 @@ const fn float_desc(
 ) -> ParameterDescriptor {
     ParameterDescriptor {
         id,
-        label,
+        label: hex_lattice_contract::ParameterLabel::from_static(label),
         kind: ParameterKind::Float { min, max, unit },
         default: ParameterValue::Float(default),
         presentation,
@@ -116,7 +117,7 @@ const BINDINGS: [crate::parameter_binding::Binding<Settings>; STATE_WORDS] = [
     crate::parameter_binding::Binding::choice(
         ParameterDescriptor {
             id: parameter::MODE,
-            label: "mode",
+            label: hex_lattice_contract::ParameterLabel::from_static("mode"),
             kind: ParameterKind::Choice { labels: MODES },
             default: ParameterValue::Choice(0),
             presentation: ParameterPresentation::Linear,

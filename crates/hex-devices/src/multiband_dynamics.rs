@@ -46,8 +46,9 @@ pub const MULTIBAND_DYNAMICS_TYPE_ID: DeviceTypeId =
 pub const MULTIBAND_DYNAMICS_STATE_VERSION: u32 = 1;
 const STATE_WORDS: usize = 27;
 const STATE_BYTES: usize = STATE_WORDS * size_of::<u32>();
-const MIN_SAMPLE_RATE: u32 = 8_000;
-const MAX_SAMPLE_RATE: u32 = 192_000;
+use hex_lattice_contract::{
+    MAX_DEVICE_SAMPLE_RATE as MAX_SAMPLE_RATE, MIN_DEVICE_SAMPLE_RATE as MIN_SAMPLE_RATE,
+};
 const SMOOTHING_MS: f64 = 5.0;
 const RMS_WINDOW_SECONDS: f64 = 0.010;
 const SILENCE_FLOOR_DB: f64 = -96.0;
@@ -184,7 +185,7 @@ const fn float_desc(
 ) -> ParameterDescriptor {
     ParameterDescriptor {
         id,
-        label,
+        label: hex_lattice_contract::ParameterLabel::from_static(label),
         kind: ParameterKind::Float { min, max, unit },
         default: ParameterValue::Float(default),
         presentation,
@@ -223,7 +224,7 @@ const BINDINGS: [crate::parameter_binding::Binding<Settings>; STATE_WORDS] = [
     crate::parameter_binding::Binding::choice(
         ParameterDescriptor {
             id: parameter::DETECTOR,
-            label: "detector",
+            label: hex_lattice_contract::ParameterLabel::from_static("detector"),
             kind: ParameterKind::Choice { labels: DETECTORS },
             default: ParameterValue::Choice(0),
             presentation: ParameterPresentation::Linear,

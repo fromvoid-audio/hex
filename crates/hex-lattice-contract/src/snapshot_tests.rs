@@ -25,7 +25,7 @@ fn snapshot_requires_finite_distinct_bounded_entries() {
 fn snapshot_validates_every_descriptor_before_any_patch() {
     let descriptor = ParameterDescriptor {
         id: ParameterId::from_static(1),
-        label: "amplitude",
+        label: crate::ParameterLabel::from_static("amplitude"),
         kind: ParameterKind::Float {
             min: 0.0,
             max: 1.0,
@@ -63,7 +63,7 @@ fn snapshot_late_validation_or_private_patch_failure_never_changes_source() {
     const DESCRIPTORS: [ParameterDescriptor; 2] = [
         ParameterDescriptor {
             id: ParameterId::from_static(1),
-            label: "first",
+            label: crate::ParameterLabel::from_static("first"),
             kind: ParameterKind::Float {
                 min: 0.0,
                 max: 1.0,
@@ -74,7 +74,7 @@ fn snapshot_late_validation_or_private_patch_failure_never_changes_source() {
         },
         ParameterDescriptor {
             id: ParameterId::from_static(2),
-            label: "second",
+            label: crate::ParameterLabel::from_static("second"),
             kind: ParameterKind::Float {
                 min: 0.0,
                 max: 1.0,

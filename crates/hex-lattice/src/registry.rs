@@ -482,7 +482,7 @@ mod tests {
         };
         const VALID: &[ParameterDescriptor] = &[ParameterDescriptor {
             id: ParameterId::from_static(1),
-            label: "gain",
+            label: hex_lattice_contract::ParameterLabel::from_static("gain"),
             kind: ParameterKind::Float {
                 min: 0.0,
                 max: 1.0,
@@ -493,7 +493,7 @@ mod tests {
         }];
         const INVALID_OTHER: &[ParameterDescriptor] = &[ParameterDescriptor {
             id: ParameterId::from_static(1),
-            label: "BadLabel",
+            label: hex_lattice_contract::ParameterLabel::from_static("BadLabel"),
             kind: ParameterKind::Bool,
             default: ParameterValue::Bool(false),
             presentation: ParameterPresentation::Linear,
@@ -588,7 +588,7 @@ mod tests {
 
         const DESCRIPTORS: &[ParameterDescriptor] = &[ParameterDescriptor {
             id: ParameterId::from_static(1),
-            label: "gain",
+            label: hex_lattice_contract::ParameterLabel::from_static("gain"),
             kind: ParameterKind::Float {
                 min: 0.0,
                 max: 1.0,

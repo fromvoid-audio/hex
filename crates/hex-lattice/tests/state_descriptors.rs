@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 const DYNAMIC_ID: ParameterId = ParameterId::from_static(u32::MAX - 2);
 const DESCRIPTOR: ParameterDescriptor = ParameterDescriptor {
     id: DYNAMIC_ID,
-    label: "dynamic",
+    label: hex_lattice_contract::ParameterLabel::from_static("dynamic"),
     kind: ParameterKind::Float {
         min: 0.0,
         max: 1.0,
@@ -53,7 +53,7 @@ impl NativeDeviceMetadata for DynamicDefinition {
                 ..DESCRIPTOR
             }],
             5 => vec![ParameterDescriptor {
-                label: "Invalid",
+                label: hex_lattice_contract::ParameterLabel::from_static("Invalid"),
                 ..DESCRIPTOR
             }],
             6 => vec![ParameterDescriptor {

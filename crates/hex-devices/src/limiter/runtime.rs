@@ -63,7 +63,7 @@ mod process;
 mod stage;
 use output_guard::{GUARD_DELAY, OutputGuard};
 use process::BlockStats;
-use stage::{PHASES, Peak, Sample, Stage, StageDirty, TAPS, allocate, copy_cyclic};
+use stage::{PHASES, Peak, Sample, Stage, StageDirty, TAPS, allocate};
 
 fn reduction(attenuation: f64) -> f32 {
     hex_dsp::LinearAmplitude::new(attenuation)

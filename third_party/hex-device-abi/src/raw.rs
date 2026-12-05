@@ -352,7 +352,7 @@ impl RawPackageModule {
         &self,
         sample_rate: u32,
     ) -> Result<RawPackageInstance, AbiStatus> {
-        if !(8_000..=384_000).contains(&sample_rate) {
+        if !hex_lattice_contract::is_supported_package_abi_sample_rate(sample_rate) {
             return Err(AbiStatus::InvalidRate);
         }
         let create = self.lease.vtable.create.ok_or(AbiStatus::UnsupportedAbi)?;

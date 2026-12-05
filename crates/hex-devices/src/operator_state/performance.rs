@@ -16,7 +16,7 @@ pub(super) const fn descriptors() -> [ParameterDescriptor; COUNT] {
     [
         ParameterDescriptor {
             id: ParameterId::from_static(TIME_ID),
-            label: "time",
+            label: hex_lattice_contract::ParameterLabel::from_static("time"),
             kind: ParameterKind::Float {
                 min: -100.0,
                 max: 100.0,
@@ -27,7 +27,7 @@ pub(super) const fn descriptors() -> [ParameterDescriptor; COUNT] {
         },
         ParameterDescriptor {
             id: ParameterId::from_static(TONE_ID),
-            label: "tone",
+            label: hex_lattice_contract::ParameterLabel::from_static("tone"),
             kind: ParameterKind::Float {
                 min: 0.0,
                 max: 100.0,
@@ -38,7 +38,7 @@ pub(super) const fn descriptors() -> [ParameterDescriptor; COUNT] {
         },
         ParameterDescriptor {
             id: ParameterId::from_static(VOLUME_ID),
-            label: "volume",
+            label: hex_lattice_contract::ParameterLabel::from_static("volume"),
             kind: ParameterKind::Float {
                 min: MIN_VOLUME_DB,
                 max: MAX_VOLUME_DB,

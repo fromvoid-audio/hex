@@ -55,7 +55,7 @@ pub(super) const BINDINGS: [crate::parameter_binding::Binding<ShifterSettings>; 
     crate::parameter_binding::Binding::choice(
         ParameterDescriptor {
             id: parameter::MODE,
-            label: "mode",
+            label: hex_lattice_contract::ParameterLabel::from_static("mode"),
             kind: ParameterKind::Choice {
                 labels: &["pitch", "freq", "ring"],
             },
@@ -72,7 +72,7 @@ pub(super) const BINDINGS: [crate::parameter_binding::Binding<ShifterSettings>; 
     crate::parameter_binding::Binding::float(
         ParameterDescriptor {
             id: parameter::COARSE_ST,
-            label: "coarse",
+            label: hex_lattice_contract::ParameterLabel::from_static("coarse"),
             kind: ParameterKind::Float {
                 min: -24.0,
                 max: 24.0,
@@ -88,7 +88,7 @@ pub(super) const BINDINGS: [crate::parameter_binding::Binding<ShifterSettings>; 
     crate::parameter_binding::Binding::float(
         ParameterDescriptor {
             id: parameter::FINE_CT,
-            label: "fine",
+            label: hex_lattice_contract::ParameterLabel::from_static("fine"),
             kind: ParameterKind::Float {
                 min: -50.0,
                 max: 50.0,
@@ -104,7 +104,7 @@ pub(super) const BINDINGS: [crate::parameter_binding::Binding<ShifterSettings>; 
     crate::parameter_binding::Binding::float(
         ParameterDescriptor {
             id: parameter::COARSE_HZ,
-            label: "coarse",
+            label: hex_lattice_contract::ParameterLabel::from_static("coarse"),
             kind: ParameterKind::Float {
                 min: -5_000.0,
                 max: 5_000.0,
@@ -120,7 +120,7 @@ pub(super) const BINDINGS: [crate::parameter_binding::Binding<ShifterSettings>; 
     crate::parameter_binding::Binding::float(
         ParameterDescriptor {
             id: parameter::FINE_HZ,
-            label: "fine",
+            label: hex_lattice_contract::ParameterLabel::from_static("fine"),
             kind: ParameterKind::Float {
                 min: -500.0,
                 max: 500.0,
@@ -136,7 +136,7 @@ pub(super) const BINDINGS: [crate::parameter_binding::Binding<ShifterSettings>; 
     crate::parameter_binding::Binding::boolean(
         ParameterDescriptor {
             id: parameter::WIDE,
-            label: "wide",
+            label: hex_lattice_contract::ParameterLabel::from_static("wide"),
             kind: ParameterKind::Bool,
             default: ParameterValue::Bool(false),
             presentation: ParameterPresentation::Linear,
@@ -148,7 +148,7 @@ pub(super) const BINDINGS: [crate::parameter_binding::Binding<ShifterSettings>; 
     crate::parameter_binding::Binding::float(
         ParameterDescriptor {
             id: parameter::WINDOW_MS,
-            label: "window",
+            label: hex_lattice_contract::ParameterLabel::from_static("window"),
             kind: ParameterKind::Float {
                 min: 1.0,
                 max: 100.0,
@@ -164,7 +164,7 @@ pub(super) const BINDINGS: [crate::parameter_binding::Binding<ShifterSettings>; 
     crate::parameter_binding::Binding::float(
         ParameterDescriptor {
             id: parameter::TONE_HZ,
-            label: "tone",
+            label: hex_lattice_contract::ParameterLabel::from_static("tone"),
             kind: ParameterKind::Float {
                 min: 100.0,
                 max: 22_000.0,
@@ -180,7 +180,7 @@ pub(super) const BINDINGS: [crate::parameter_binding::Binding<ShifterSettings>; 
     crate::parameter_binding::Binding::boolean(
         ParameterDescriptor {
             id: parameter::DELAY_ENABLED,
-            label: "delay",
+            label: hex_lattice_contract::ParameterLabel::from_static("delay"),
             kind: ParameterKind::Bool,
             default: ParameterValue::Bool(false),
             presentation: ParameterPresentation::Linear,
@@ -192,7 +192,7 @@ pub(super) const BINDINGS: [crate::parameter_binding::Binding<ShifterSettings>; 
     crate::parameter_binding::Binding::boolean(
         ParameterDescriptor {
             id: parameter::DELAY_SYNC,
-            label: "delay sync",
+            label: hex_lattice_contract::ParameterLabel::from_static("delay sync"),
             kind: ParameterKind::Bool,
             default: ParameterValue::Bool(true),
             presentation: ParameterPresentation::Linear,
@@ -204,7 +204,7 @@ pub(super) const BINDINGS: [crate::parameter_binding::Binding<ShifterSettings>; 
     crate::parameter_binding::Binding::float(
         ParameterDescriptor {
             id: parameter::DELAY_TIME_MS,
-            label: "time",
+            label: hex_lattice_contract::ParameterLabel::from_static("time"),
             kind: ParameterKind::Float {
                 min: 1.0,
                 max: 2_000.0,
@@ -220,7 +220,7 @@ pub(super) const BINDINGS: [crate::parameter_binding::Binding<ShifterSettings>; 
     crate::parameter_binding::Binding::choice(
         ParameterDescriptor {
             id: parameter::DELAY_DIVISION,
-            label: "div",
+            label: hex_lattice_contract::ParameterLabel::from_static("div"),
             kind: ParameterKind::Choice {
                 labels: SYNC_DIVISION_LABELS,
             },
@@ -237,7 +237,7 @@ pub(super) const BINDINGS: [crate::parameter_binding::Binding<ShifterSettings>; 
     crate::parameter_binding::Binding::float(
         ParameterDescriptor {
             id: parameter::FEEDBACK,
-            label: "feedback",
+            label: hex_lattice_contract::ParameterLabel::from_static("feedback"),
             kind: ParameterKind::Float {
                 min: 0.0,
                 max: 0.95,
@@ -253,7 +253,7 @@ pub(super) const BINDINGS: [crate::parameter_binding::Binding<ShifterSettings>; 
     crate::parameter_binding::Binding::choice(
         ParameterDescriptor {
             id: parameter::LFO_WAVEFORM,
-            label: "lfo wave",
+            label: hex_lattice_contract::ParameterLabel::from_static("lfo wave"),
             kind: ParameterKind::Choice {
                 labels: &["sine", "tri", "saw up", "saw dn", "square", "s&h"],
             },
@@ -270,7 +270,7 @@ pub(super) const BINDINGS: [crate::parameter_binding::Binding<ShifterSettings>; 
     crate::parameter_binding::Binding::choice(
         ParameterDescriptor {
             id: parameter::LFO_RATE_MODE,
-            label: "lfo sync",
+            label: hex_lattice_contract::ParameterLabel::from_static("lfo sync"),
             kind: ParameterKind::Choice {
                 labels: &["hz", "sync"],
             },
@@ -287,7 +287,7 @@ pub(super) const BINDINGS: [crate::parameter_binding::Binding<ShifterSettings>; 
     crate::parameter_binding::Binding::float(
         ParameterDescriptor {
             id: parameter::LFO_RATE_HZ,
-            label: "rate",
+            label: hex_lattice_contract::ParameterLabel::from_static("rate"),
             kind: ParameterKind::Float {
                 min: 0.05,
                 max: 40.0,
@@ -303,7 +303,7 @@ pub(super) const BINDINGS: [crate::parameter_binding::Binding<ShifterSettings>; 
     crate::parameter_binding::Binding::choice(
         ParameterDescriptor {
             id: parameter::LFO_SYNC_DIVISION,
-            label: "lfo div",
+            label: hex_lattice_contract::ParameterLabel::from_static("lfo div"),
             kind: ParameterKind::Choice {
                 labels: SYNC_DIVISION_LABELS,
             },
@@ -320,7 +320,7 @@ pub(super) const BINDINGS: [crate::parameter_binding::Binding<ShifterSettings>; 
     crate::parameter_binding::Binding::float(
         ParameterDescriptor {
             id: parameter::LFO_DUTY,
-            label: "duty c",
+            label: hex_lattice_contract::ParameterLabel::from_static("duty c"),
             kind: ParameterKind::Float {
                 min: -1.0,
                 max: 1.0,
@@ -336,7 +336,7 @@ pub(super) const BINDINGS: [crate::parameter_binding::Binding<ShifterSettings>; 
     crate::parameter_binding::Binding::choice(
         ParameterDescriptor {
             id: parameter::LFO_STEREO_MODE,
-            label: "stereo",
+            label: hex_lattice_contract::ParameterLabel::from_static("stereo"),
             kind: ParameterKind::Choice {
                 labels: &["phase", "spin"],
             },
@@ -353,7 +353,7 @@ pub(super) const BINDINGS: [crate::parameter_binding::Binding<ShifterSettings>; 
     crate::parameter_binding::Binding::float(
         ParameterDescriptor {
             id: parameter::LFO_STEREO_AMOUNT,
-            label: "spin",
+            label: hex_lattice_contract::ParameterLabel::from_static("spin"),
             kind: ParameterKind::Float {
                 min: 0.0,
                 max: 1.0,
@@ -369,7 +369,7 @@ pub(super) const BINDINGS: [crate::parameter_binding::Binding<ShifterSettings>; 
     crate::parameter_binding::Binding::float(
         ParameterDescriptor {
             id: parameter::LFO_AMOUNT,
-            label: "amount",
+            label: hex_lattice_contract::ParameterLabel::from_static("amount"),
             kind: ParameterKind::Float {
                 min: 0.0,
                 max: 1.0,
@@ -385,7 +385,7 @@ pub(super) const BINDINGS: [crate::parameter_binding::Binding<ShifterSettings>; 
     crate::parameter_binding::Binding::boolean(
         ParameterDescriptor {
             id: parameter::ENV_ENABLED,
-            label: "env fol",
+            label: hex_lattice_contract::ParameterLabel::from_static("env fol"),
             kind: ParameterKind::Bool,
             default: ParameterValue::Bool(false),
             presentation: ParameterPresentation::Linear,
@@ -397,7 +397,7 @@ pub(super) const BINDINGS: [crate::parameter_binding::Binding<ShifterSettings>; 
     crate::parameter_binding::Binding::float(
         ParameterDescriptor {
             id: parameter::ENV_ATTACK_MS,
-            label: "attack",
+            label: hex_lattice_contract::ParameterLabel::from_static("attack"),
             kind: ParameterKind::Float {
                 min: 0.5,
                 max: 500.0,
@@ -413,7 +413,7 @@ pub(super) const BINDINGS: [crate::parameter_binding::Binding<ShifterSettings>; 
     crate::parameter_binding::Binding::float(
         ParameterDescriptor {
             id: parameter::ENV_RELEASE_MS,
-            label: "release",
+            label: hex_lattice_contract::ParameterLabel::from_static("release"),
             kind: ParameterKind::Float {
                 min: 5.0,
                 max: 2_000.0,
@@ -429,7 +429,7 @@ pub(super) const BINDINGS: [crate::parameter_binding::Binding<ShifterSettings>; 
     crate::parameter_binding::Binding::float(
         ParameterDescriptor {
             id: parameter::ENV_AMOUNT,
-            label: "env amt",
+            label: hex_lattice_contract::ParameterLabel::from_static("env amt"),
             kind: ParameterKind::Float {
                 min: -1.0,
                 max: 1.0,
@@ -445,7 +445,7 @@ pub(super) const BINDINGS: [crate::parameter_binding::Binding<ShifterSettings>; 
     crate::parameter_binding::Binding::boolean(
         ParameterDescriptor {
             id: parameter::DRIVE_ENABLED,
-            label: "drive",
+            label: hex_lattice_contract::ParameterLabel::from_static("drive"),
             kind: ParameterKind::Bool,
             default: ParameterValue::Bool(false),
             presentation: ParameterPresentation::Linear,
@@ -457,7 +457,7 @@ pub(super) const BINDINGS: [crate::parameter_binding::Binding<ShifterSettings>; 
     crate::parameter_binding::Binding::float(
         ParameterDescriptor {
             id: parameter::OUTPUT_GAIN_DB,
-            label: "output",
+            label: hex_lattice_contract::ParameterLabel::from_static("output"),
             kind: ParameterKind::Float {
                 min: -24.0,
                 max: 24.0,
@@ -473,7 +473,7 @@ pub(super) const BINDINGS: [crate::parameter_binding::Binding<ShifterSettings>; 
     crate::parameter_binding::Binding::float(
         ParameterDescriptor {
             id: parameter::DRY_WET,
-            label: "dry/wet",
+            label: hex_lattice_contract::ParameterLabel::from_static("dry/wet"),
             kind: ParameterKind::Float {
                 min: 0.0,
                 max: 1.0,

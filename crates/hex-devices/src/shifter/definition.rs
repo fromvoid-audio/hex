@@ -243,13 +243,6 @@ impl PreparedOwnedProcessorRuntime for PreparedShifter {
     }
     fn create_runtime(&self) -> Result<Box<dyn OwnedProcessorRuntime>, DeviceContractError> {
         let _ = shifter_drive_norm();
-        let alloc_ring = |len: usize| -> Result<Vec<StereoFrame>, DeviceContractError> {
-            let mut ring = Vec::new();
-            ring.try_reserve_exact(len)
-                .map_err(|_| DeviceContractError::RuntimeAllocation)?;
-            ring.resize(len, [0.0; 2]);
-            Ok(ring)
-        };
         let pitch_len = self.pitch_ring_len();
         let delay_len = self.delay_ring_len();
         let scalar = ShifterScalar::new(
@@ -263,16 +256,10 @@ impl PreparedOwnedProcessorRuntime for PreparedShifter {
             settings: self.settings,
             rate: self.rate,
             tail_limit: self.tail_limit(),
-            pitch_committed: alloc_ring(pitch_len)?,
-            pitch_scratch: alloc_ring(pitch_len)?,
-            delay_committed: alloc_ring(delay_len)?,
-            delay_scratch: alloc_ring(delay_len)?,
+            pitch_ring: crate::transactional_ring::TransactionalRing::try_new(pitch_len, [0.0; 2])?,
+            delay_ring: crate::transactional_ring::TransactionalRing::try_new(delay_len, [0.0; 2])?,
             primary: scalar,
             speculative: scalar,
-            pitch_dirty_start: 0,
-            pitch_dirty_len: 0,
-            delay_dirty_start: 0,
-            delay_dirty_len: 0,
             open: false,
             pristine: true,
             direct_commit: false,

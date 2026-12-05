@@ -48,8 +48,9 @@ pub const SHIFTER_TYPE_ID: DeviceTypeId = DeviceTypeId::from_static("hex.shifter
 pub const SHIFTER_STATE_VERSION: u32 = 1;
 const PARAM_COUNT: usize = 28;
 const STATE_BYTES: usize = PARAM_COUNT * 4;
-const MIN_SAMPLE_RATE: u32 = 8_000;
-const MAX_SAMPLE_RATE: u32 = 192_000;
+use hex_lattice_contract::{
+    MAX_DEVICE_SAMPLE_RATE as MAX_SAMPLE_RATE, MIN_DEVICE_SAMPLE_RATE as MIN_SAMPLE_RATE,
+};
 const RAMP_MS: f64 = 5.0;
 const FALLBACK_TEMPO_MICRO_BPM: u32 = 120_000_000;
 const PITCH_RING_SECONDS: f64 = 0.250;

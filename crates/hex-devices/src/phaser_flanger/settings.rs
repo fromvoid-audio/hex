@@ -69,7 +69,7 @@ const fn float_desc(
 ) -> ParameterDescriptor {
     ParameterDescriptor {
         id,
-        label,
+        label: hex_lattice_contract::ParameterLabel::from_static(label),
         kind: ParameterKind::Float { min, max, unit },
         default: ParameterValue::Float(default),
         presentation,
@@ -80,7 +80,7 @@ pub(super) const BINDINGS: [crate::parameter_binding::Binding<Settings>; STATE_W
     crate::parameter_binding::Binding::choice(
         ParameterDescriptor {
             id: parameter::MODE,
-            label: "mode",
+            label: hex_lattice_contract::ParameterLabel::from_static("mode"),
             kind: ParameterKind::Choice { labels: MODES },
             default: ParameterValue::Choice(0),
             presentation: ParameterPresentation::Linear,
@@ -99,7 +99,7 @@ pub(super) const BINDINGS: [crate::parameter_binding::Binding<Settings>; STATE_W
     crate::parameter_binding::Binding::choice(
         ParameterDescriptor {
             id: parameter::NOTCHES,
-            label: "notches",
+            label: hex_lattice_contract::ParameterLabel::from_static("notches"),
             kind: ParameterKind::Choice {
                 labels: NOTCH_CHOICES,
             },
@@ -190,7 +190,7 @@ pub(super) const BINDINGS: [crate::parameter_binding::Binding<Settings>; STATE_W
     crate::parameter_binding::Binding::choice(
         ParameterDescriptor {
             id: parameter::LFO_SHAPE,
-            label: "lfo shape",
+            label: hex_lattice_contract::ParameterLabel::from_static("lfo shape"),
             kind: ParameterKind::Choice { labels: LFO_SHAPES },
             default: ParameterValue::Choice(0),
             presentation: ParameterPresentation::Linear,

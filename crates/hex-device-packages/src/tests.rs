@@ -391,7 +391,7 @@ static int32_t probe_param_desc(uint32_t index, HexAbiParameterDescriptor* out) 
     out->min = 0.0f;
     out->max = 4.0f;
     out->default_value = 1.0f;
-    write_str(out->name, HEX_PACKAGE_ABI_MAX_PARAM_NAME_BYTES, "gain", &out->name_len);
+    write_str(out->name, HEX_PACKAGE_ABI_MAX_PARAM_NAME_BYTES, "shimmer_tilt", &out->name_len);
     return HEX_ABI_OK;
 }
 
@@ -468,6 +468,10 @@ int32_t hex_device_abi_v1_entry(uint32_t requested_abi_version, HexAbiVtableV1* 
     let defs: [&dyn NativeDeviceDefinition; 1] = [&def];
     let reg = NativeDeviceRegistry::new(&defs).unwrap();
     let state = reg.default_state(id).unwrap();
+    // Dynamic non-built-in parameter name must round-trip faithfully without degrading to "param_0".
+    let descriptors = def.descriptors_for_state(&state).unwrap();
+    assert_eq!(descriptors.len(), 1);
+    assert_eq!(descriptors[0].label, "shimmer_tilt");
     let tuning = TuningTable::default();
     let ctx = DevicePreparationContext {
         sample_rate: 48_000,

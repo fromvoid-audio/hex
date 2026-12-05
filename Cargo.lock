@@ -2567,6 +2567,7 @@ dependencies = [
  "allocation-counter",
  "cpal",
  "crossbeam-queue",
+ "hex-device-packages",
  "hex-devices",
  "hex-engine",
  "hex-lattice",
@@ -2645,10 +2646,18 @@ dependencies = [
 ]
 
 [[package]]
-name = "hex-devices"
+name = "hex-device-packages"
 version = "0.1.1"
 dependencies = [
  "hex-device-abi",
+ "hex-lattice",
+ "hex-lattice-contract",
+]
+
+[[package]]
+name = "hex-devices"
+version = "0.1.1"
+dependencies = [
  "hex-dsp",
  "hex-lattice",
  "hex-lattice-contract",

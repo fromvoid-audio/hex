@@ -47,7 +47,7 @@ pub mod parameter {
 pub(super) const DESCRIPTORS: [ParameterDescriptor; PARAMETER_COUNT] = [
     ParameterDescriptor {
         id: parameter::DECAY,
-        label: "decay",
+        label: hex_lattice_contract::ParameterLabel::from_static("decay"),
         kind: ParameterKind::Float {
             min: 0.1,
             max: 60.0,
@@ -58,7 +58,7 @@ pub(super) const DESCRIPTORS: [ParameterDescriptor; PARAMETER_COUNT] = [
     },
     ParameterDescriptor {
         id: parameter::DRY_WET,
-        label: "dry/wet",
+        label: hex_lattice_contract::ParameterLabel::from_static("dry/wet"),
         kind: ParameterKind::Float {
             min: 0.0,
             max: 100.0,
@@ -69,14 +69,14 @@ pub(super) const DESCRIPTORS: [ParameterDescriptor; PARAMETER_COUNT] = [
     },
     ParameterDescriptor {
         id: parameter::LO_CUT,
-        label: "lo cut",
+        label: hex_lattice_contract::ParameterLabel::from_static("lo cut"),
         kind: ParameterKind::Bool,
         default: ParameterValue::Bool(false),
         presentation: ParameterPresentation::Linear,
     },
     ParameterDescriptor {
         id: parameter::LO_FREQ,
-        label: "lo cut hz",
+        label: hex_lattice_contract::ParameterLabel::from_static("lo cut hz"),
         kind: ParameterKind::Float {
             min: 20.0,
             max: 20000.0,
@@ -87,14 +87,14 @@ pub(super) const DESCRIPTORS: [ParameterDescriptor; PARAMETER_COUNT] = [
     },
     ParameterDescriptor {
         id: parameter::HI_CUT,
-        label: "hi cut",
+        label: hex_lattice_contract::ParameterLabel::from_static("hi cut"),
         kind: ParameterKind::Bool,
         default: ParameterValue::Bool(true),
         presentation: ParameterPresentation::Linear,
     },
     ParameterDescriptor {
         id: parameter::HI_FREQ,
-        label: "hi cut hz",
+        label: hex_lattice_contract::ParameterLabel::from_static("hi cut hz"),
         kind: ParameterKind::Float {
             min: 20.0,
             max: 20000.0,
@@ -105,7 +105,7 @@ pub(super) const DESCRIPTORS: [ParameterDescriptor; PARAMETER_COUNT] = [
     },
     ParameterDescriptor {
         id: parameter::PREDELAY,
-        label: "predelay",
+        label: hex_lattice_contract::ParameterLabel::from_static("predelay"),
         kind: ParameterKind::Float {
             min: 0.0,
             max: 250.0,
@@ -116,14 +116,14 @@ pub(super) const DESCRIPTORS: [ParameterDescriptor; PARAMETER_COUNT] = [
     },
     ParameterDescriptor {
         id: parameter::SPIN,
-        label: "spin",
+        label: hex_lattice_contract::ParameterLabel::from_static("spin"),
         kind: ParameterKind::Bool,
         default: ParameterValue::Bool(true),
         presentation: ParameterPresentation::Linear,
     },
     ParameterDescriptor {
         id: parameter::SPIN_AMOUNT,
-        label: "spin amount",
+        label: hex_lattice_contract::ParameterLabel::from_static("spin amount"),
         kind: ParameterKind::Float {
             min: 0.0,
             max: 100.0,
@@ -134,7 +134,7 @@ pub(super) const DESCRIPTORS: [ParameterDescriptor; PARAMETER_COUNT] = [
     },
     ParameterDescriptor {
         id: parameter::SPIN_RATE,
-        label: "spin rate",
+        label: hex_lattice_contract::ParameterLabel::from_static("spin rate"),
         kind: ParameterKind::Float {
             min: 0.01,
             max: 10.0,
@@ -145,7 +145,7 @@ pub(super) const DESCRIPTORS: [ParameterDescriptor; PARAMETER_COUNT] = [
     },
     ParameterDescriptor {
         id: parameter::SHAPE,
-        label: "shape",
+        label: hex_lattice_contract::ParameterLabel::from_static("shape"),
         kind: ParameterKind::Float {
             min: 0.0,
             max: 1.0,
@@ -156,14 +156,14 @@ pub(super) const DESCRIPTORS: [ParameterDescriptor; PARAMETER_COUNT] = [
     },
     ParameterDescriptor {
         id: parameter::HIGH,
-        label: "high",
+        label: hex_lattice_contract::ParameterLabel::from_static("high"),
         kind: ParameterKind::Bool,
         default: ParameterValue::Bool(true),
         presentation: ParameterPresentation::Linear,
     },
     ParameterDescriptor {
         id: parameter::HIGH_FREQ,
-        label: "high freq",
+        label: hex_lattice_contract::ParameterLabel::from_static("high freq"),
         kind: ParameterKind::Float {
             min: 20.0,
             max: 20000.0,
@@ -174,7 +174,7 @@ pub(super) const DESCRIPTORS: [ParameterDescriptor; PARAMETER_COUNT] = [
     },
     ParameterDescriptor {
         id: parameter::HIGH_RATIO,
-        label: "high ratio",
+        label: hex_lattice_contract::ParameterLabel::from_static("high ratio"),
         kind: ParameterKind::Float {
             min: 0.1,
             max: 2.0,
@@ -185,14 +185,14 @@ pub(super) const DESCRIPTORS: [ParameterDescriptor; PARAMETER_COUNT] = [
     },
     ParameterDescriptor {
         id: parameter::LOW,
-        label: "low",
+        label: hex_lattice_contract::ParameterLabel::from_static("low"),
         kind: ParameterKind::Bool,
         default: ParameterValue::Bool(false),
         presentation: ParameterPresentation::Linear,
     },
     ParameterDescriptor {
         id: parameter::LOW_FREQ,
-        label: "low freq",
+        label: hex_lattice_contract::ParameterLabel::from_static("low freq"),
         kind: ParameterKind::Float {
             min: 20.0,
             max: 20000.0,
@@ -203,7 +203,7 @@ pub(super) const DESCRIPTORS: [ParameterDescriptor; PARAMETER_COUNT] = [
     },
     ParameterDescriptor {
         id: parameter::LOW_RATIO,
-        label: "low ratio",
+        label: hex_lattice_contract::ParameterLabel::from_static("low ratio"),
         kind: ParameterKind::Float {
             min: 0.1,
             max: 2.0,
@@ -214,7 +214,7 @@ pub(super) const DESCRIPTORS: [ParameterDescriptor; PARAMETER_COUNT] = [
     },
     ParameterDescriptor {
         id: parameter::DIFFUSION,
-        label: "diffusion",
+        label: hex_lattice_contract::ParameterLabel::from_static("diffusion"),
         kind: ParameterKind::Float {
             min: 0.0,
             max: 100.0,
@@ -225,7 +225,7 @@ pub(super) const DESCRIPTORS: [ParameterDescriptor; PARAMETER_COUNT] = [
     },
     ParameterDescriptor {
         id: parameter::SCALE,
-        label: "scale",
+        label: hex_lattice_contract::ParameterLabel::from_static("scale"),
         kind: ParameterKind::Float {
             min: 0.0,
             max: 100.0,
@@ -236,7 +236,7 @@ pub(super) const DESCRIPTORS: [ParameterDescriptor; PARAMETER_COUNT] = [
     },
     ParameterDescriptor {
         id: parameter::SIZE,
-        label: "size",
+        label: hex_lattice_contract::ParameterLabel::from_static("size"),
         kind: ParameterKind::Float {
             min: 1.0,
             max: 200.0,
@@ -247,14 +247,14 @@ pub(super) const DESCRIPTORS: [ParameterDescriptor; PARAMETER_COUNT] = [
     },
     ParameterDescriptor {
         id: parameter::CHORUS,
-        label: "chorus",
+        label: hex_lattice_contract::ParameterLabel::from_static("chorus"),
         kind: ParameterKind::Bool,
         default: ParameterValue::Bool(true),
         presentation: ParameterPresentation::Linear,
     },
     ParameterDescriptor {
         id: parameter::CHORUS_AMOUNT,
-        label: "chorus amount",
+        label: hex_lattice_contract::ParameterLabel::from_static("chorus amount"),
         kind: ParameterKind::Float {
             min: 0.0,
             max: 4.0,
@@ -265,7 +265,7 @@ pub(super) const DESCRIPTORS: [ParameterDescriptor; PARAMETER_COUNT] = [
     },
     ParameterDescriptor {
         id: parameter::CHORUS_RATE,
-        label: "chorus rate",
+        label: hex_lattice_contract::ParameterLabel::from_static("chorus rate"),
         kind: ParameterKind::Float {
             min: 0.01,
             max: 10.0,
@@ -276,7 +276,7 @@ pub(super) const DESCRIPTORS: [ParameterDescriptor; PARAMETER_COUNT] = [
     },
     ParameterDescriptor {
         id: parameter::SMOOTH,
-        label: "smooth",
+        label: hex_lattice_contract::ParameterLabel::from_static("smooth"),
         kind: ParameterKind::Choice {
             labels: &["none", "fast", "slow"],
         },
@@ -285,7 +285,7 @@ pub(super) const DESCRIPTORS: [ParameterDescriptor; PARAMETER_COUNT] = [
     },
     ParameterDescriptor {
         id: parameter::DENSITY,
-        label: "density",
+        label: hex_lattice_contract::ParameterLabel::from_static("density"),
         kind: ParameterKind::Choice {
             labels: &["low", "medium", "high"],
         },
@@ -294,28 +294,28 @@ pub(super) const DESCRIPTORS: [ParameterDescriptor; PARAMETER_COUNT] = [
     },
     ParameterDescriptor {
         id: parameter::FREEZE,
-        label: "freeze",
+        label: hex_lattice_contract::ParameterLabel::from_static("freeze"),
         kind: ParameterKind::Bool,
         default: ParameterValue::Bool(false),
         presentation: ParameterPresentation::Linear,
     },
     ParameterDescriptor {
         id: parameter::FLAT,
-        label: "flat",
+        label: hex_lattice_contract::ParameterLabel::from_static("flat"),
         kind: ParameterKind::Bool,
         default: ParameterValue::Bool(true),
         presentation: ParameterPresentation::Linear,
     },
     ParameterDescriptor {
         id: parameter::CUT,
-        label: "cut",
+        label: hex_lattice_contract::ParameterLabel::from_static("cut"),
         kind: ParameterKind::Bool,
         default: ParameterValue::Bool(true),
         presentation: ParameterPresentation::Linear,
     },
     ParameterDescriptor {
         id: parameter::STEREO,
-        label: "stereo",
+        label: hex_lattice_contract::ParameterLabel::from_static("stereo"),
         kind: ParameterKind::Float {
             min: 0.0,
             max: 120.0,
@@ -326,7 +326,7 @@ pub(super) const DESCRIPTORS: [ParameterDescriptor; PARAMETER_COUNT] = [
     },
     ParameterDescriptor {
         id: parameter::REFLECT,
-        label: "reflect",
+        label: hex_lattice_contract::ParameterLabel::from_static("reflect"),
         kind: ParameterKind::Float {
             min: -60.0,
             max: 6.0,
@@ -337,7 +337,7 @@ pub(super) const DESCRIPTORS: [ParameterDescriptor; PARAMETER_COUNT] = [
     },
     ParameterDescriptor {
         id: parameter::DIFFUSE,
-        label: "diffuse",
+        label: hex_lattice_contract::ParameterLabel::from_static("diffuse"),
         kind: ParameterKind::Float {
             min: -60.0,
             max: 6.0,
@@ -348,7 +348,7 @@ pub(super) const DESCRIPTORS: [ParameterDescriptor; PARAMETER_COUNT] = [
     },
     ParameterDescriptor {
         id: parameter::LO_Q,
-        label: "lo cut q",
+        label: hex_lattice_contract::ParameterLabel::from_static("lo cut q"),
         kind: ParameterKind::Float {
             min: 0.1,
             max: 10.0,
@@ -359,7 +359,7 @@ pub(super) const DESCRIPTORS: [ParameterDescriptor; PARAMETER_COUNT] = [
     },
     ParameterDescriptor {
         id: parameter::HI_Q,
-        label: "hi cut q",
+        label: hex_lattice_contract::ParameterLabel::from_static("hi cut q"),
         kind: ParameterKind::Float {
             min: 0.1,
             max: 10.0,

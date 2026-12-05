@@ -13,8 +13,8 @@ fn bounded_ring_wrap_matches_modulo_at_every_cursor() {
             let whole = clamped.floor() as usize;
             let a = (cursor + 9 - whole) % 9;
             let b = (a + 8) % 9;
-            let expected =
-                ring.scratch[a] + (clamped - whole as f32) * (ring.scratch[b] - ring.scratch[a]);
+            let expected = ring.scratch()[a]
+                + (clamped - whole as f32) * (ring.scratch()[b] - ring.scratch()[a]);
             assert_eq!(ring.read::<true>(delay).to_bits(), expected.to_bits());
             assert_eq!(ring.read::<false>(delay).to_bits(), expected.to_bits());
         }
@@ -262,8 +262,7 @@ fn actual_heap_storage_matches_the_declaration_including_every_ring() {
             .chain(runtime.lines.iter())
             .chain(runtime.allpasses.iter().flatten())
             .map(|ring| {
-                std::mem::size_of_val(ring.committed.as_ref())
-                    + std::mem::size_of_val(ring.scratch.as_ref())
+                std::mem::size_of_val(ring.committed()) + std::mem::size_of_val(ring.scratch())
             })
             .sum::<usize>();
         assert_eq!(
@@ -401,7 +400,7 @@ fn mature_settled_block_matches_per_frame_oracle_bit_for_bit() {
         let mut oracle = prepared.runtime().unwrap();
         // Warm past input ring capacity so `inputs[0].filled` is true and
         // `process_settled_mature_block` runs.
-        let warmup_len = fast.inputs[0].scratch.len() + 64;
+        let warmup_len = fast.inputs[0].scratch().len() + 64;
         let warmup: Vec<StereoFrame> = (0..warmup_len)
             .map(|i| {
                 let n = i as f32;
@@ -469,7 +468,7 @@ fn mature_settled_speculative_and_replay_match_per_frame_oracle_bit_for_bit() {
     let mut oracle = prepared.runtime().unwrap();
 
     // Warm until input rings are filled so `process_settled_mature_block` runs.
-    let warmup_len = fast.inputs[0].scratch.len() + 64;
+    let warmup_len = fast.inputs[0].scratch().len() + 64;
     let warmup: Vec<StereoFrame> = (0..warmup_len)
         .map(|i| {
             let n = i as f32;

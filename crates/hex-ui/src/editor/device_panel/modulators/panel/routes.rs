@@ -98,7 +98,7 @@ fn route_destination_label(
                     .iter()
                     .find(|row| row.descriptor.id == parameter)
             })
-            .map_or("unavailable", |row| row.descriptor.label)
+            .map_or("unavailable", |row| row.descriptor.label.as_str())
             .to_owned(),
         ModulationDestination::Device {
             target: DeviceAutomationTarget::Vst3 { parameter },

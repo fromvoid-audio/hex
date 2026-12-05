@@ -188,13 +188,13 @@ impl Runtime {
         let mut wet = if scalar.nonzero == 0 {
             [0.0; 2]
         } else {
-            tap_stereo(&self.scratch, scalar, s.times, hq, freeze)
+            tap_stereo(self.ring.scratch(), scalar, s.times, hq, freeze)
         };
         if s.fade_left > 0 && !freeze {
             if s.nonzero != 0 {
                 let weight = 1.0 - f64::from(s.fade_left) / f64::from(fade_frames);
                 let scalar = &*s;
-                let old = tap_stereo(&self.scratch, scalar, s.old_times, hq, false);
+                let old = tap_stereo(self.ring.scratch(), scalar, s.old_times, hq, false);
                 wet[0] = old[0] * (1.0 - weight) + wet[0] * weight;
                 wet[1] = old[1] * (1.0 - weight) + wet[1] * weight;
             }
@@ -263,8 +263,8 @@ impl Runtime {
                 finite(dry[1] * s.dry_gain + wet[1] * s.wet_gain),
             ];
         }
-        let ring_len = self.scratch.len();
-        if s.nonzero == 0 && !s.stale_slots && write == [0.0; 2] && self.dirty_len == 0 {
+        let ring_len = self.ring.len();
+        if s.nonzero == 0 && !s.stale_slots && write == [0.0; 2] && self.ring.is_clean() {
             if s.valid < ring_len {
                 s.valid += 1;
             }
@@ -272,20 +272,19 @@ impl Runtime {
             if s.next == ring_len {
                 s.next = 0;
             }
-            self.dirty_start = s.next;
+            self.ring.reanchor_if_clean(s.next);
         } else {
-            if !self.direct_commit && self.dirty_len < ring_len {
-                self.undo[self.dirty_len] = self.scratch[s.next];
-                self.dirty_len += 1;
+            if !self.direct_commit {
+                self.ring.record_undo_one(s.next);
             }
             if s.valid == ring_len {
-                s.nonzero -= usize::from(self.scratch[s.next] != [0.0; 2]);
+                s.nonzero -= usize::from(self.ring.scratch()[s.next] != [0.0; 2]);
                 s.stale_slots = false;
             } else {
                 s.valid += 1;
             }
             s.nonzero += usize::from(write != [0.0; 2]);
-            self.scratch[s.next] = write;
+            self.ring.scratch_mut()[s.next] = write;
             s.next += 1;
             if s.next == ring_len {
                 s.next = 0;

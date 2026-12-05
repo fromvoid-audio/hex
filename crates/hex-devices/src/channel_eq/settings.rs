@@ -59,7 +59,7 @@ const fn float_desc(
 ) -> ParameterDescriptor {
     ParameterDescriptor {
         id,
-        label,
+        label: hex_lattice_contract::ParameterLabel::from_static(label),
         kind: ParameterKind::Float { min, max, unit },
         default: ParameterValue::Float(default),
         presentation,
@@ -70,7 +70,7 @@ pub(super) const BINDINGS: [crate::parameter_binding::Binding<Settings>; STATE_W
     crate::parameter_binding::Binding::boolean(
         ParameterDescriptor {
             id: parameter::HIGH_PASS,
-            label: "high pass",
+            label: hex_lattice_contract::ParameterLabel::from_static("high pass"),
             kind: ParameterKind::Bool,
             default: ParameterValue::Bool(false),
             presentation: ParameterPresentation::Linear,

@@ -21,7 +21,7 @@ pub(super) const fn descriptors() -> [ParameterDescriptor; COUNT] {
     [
         ParameterDescriptor {
             id: ParameterId::from_static(TRANSPOSE_ID),
-            label: "transpose",
+            label: hex_lattice_contract::ParameterLabel::from_static("transpose"),
             kind: ParameterKind::Float {
                 min: MIN_TRANSPOSE_ST,
                 max: MAX_TRANSPOSE_ST,
@@ -32,7 +32,7 @@ pub(super) const fn descriptors() -> [ParameterDescriptor; COUNT] {
         },
         ParameterDescriptor {
             id: ParameterId::from_static(SPREAD_ID),
-            label: "spread",
+            label: hex_lattice_contract::ParameterLabel::from_static("spread"),
             kind: ParameterKind::Float {
                 min: 0.0,
                 max: 100.0,
@@ -43,14 +43,14 @@ pub(super) const fn descriptors() -> [ParameterDescriptor; COUNT] {
         },
         ParameterDescriptor {
             id: ParameterId::from_static(GLIDE_ENABLED_ID),
-            label: "glide enabled",
+            label: hex_lattice_contract::ParameterLabel::from_static("glide enabled"),
             kind: ParameterKind::Bool,
             default: ParameterValue::Bool(false),
             presentation: ParameterPresentation::Linear,
         },
         ParameterDescriptor {
             id: ParameterId::from_static(GLIDE_TIME_ID),
-            label: "glide time",
+            label: hex_lattice_contract::ParameterLabel::from_static("glide time"),
             kind: ParameterKind::Float {
                 min: MIN_GLIDE_SECONDS,
                 max: MAX_GLIDE_SECONDS,

@@ -46,7 +46,7 @@ const fn float_desc(
 ) -> ParameterDescriptor {
     ParameterDescriptor {
         id: ParameterId::from_static(id),
-        label,
+        label: hex_lattice_contract::ParameterLabel::from_static(label),
         kind: ParameterKind::Float { min, max, unit },
         default: ParameterValue::Float(default),
         presentation: ParameterPresentation::Linear,
@@ -56,7 +56,7 @@ const fn float_desc(
 const fn bool_desc(id: u32, label: &'static str, default: bool) -> ParameterDescriptor {
     ParameterDescriptor {
         id: ParameterId::from_static(id),
-        label,
+        label: hex_lattice_contract::ParameterLabel::from_static(label),
         kind: ParameterKind::Bool,
         default: ParameterValue::Bool(default),
         presentation: ParameterPresentation::Linear,
@@ -67,7 +67,7 @@ pub(super) const fn descriptors() -> [ParameterDescriptor; COUNT] {
     [
         ParameterDescriptor {
             id: ParameterId::from_static(RANGE_ID),
-            label: "lfo range",
+            label: hex_lattice_contract::ParameterLabel::from_static("lfo range"),
             kind: ParameterKind::Choice { labels: &RANGES },
             default: ParameterValue::Choice(0),
             presentation: ParameterPresentation::Linear,
@@ -130,7 +130,7 @@ pub(super) const fn descriptors() -> [ParameterDescriptor; COUNT] {
         ),
         ParameterDescriptor {
             id: ParameterId::from_static(ENV_LOOP_ID),
-            label: "lfo env loop",
+            label: hex_lattice_contract::ParameterLabel::from_static("lfo env loop"),
             kind: ParameterKind::Choice {
                 labels: &mod_env::LOOPS,
             },
@@ -147,7 +147,7 @@ pub(super) const fn descriptors() -> [ParameterDescriptor; COUNT] {
         ),
         ParameterDescriptor {
             id: ParameterId::from_static(ENV_BEAT_ID),
-            label: "lfo env beat",
+            label: hex_lattice_contract::ParameterLabel::from_static("lfo env beat"),
             kind: ParameterKind::Choice {
                 labels: &BEAT_LABELS,
             },

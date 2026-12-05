@@ -42,7 +42,7 @@ const fn float_desc(
 ) -> ParameterDescriptor {
     ParameterDescriptor {
         id: ParameterId::from_static(id),
-        label,
+        label: hex_lattice_contract::ParameterLabel::from_static(label),
         kind: ParameterKind::Float { min, max, unit },
         default: ParameterValue::Float(default),
         presentation: ParameterPresentation::Linear,
@@ -99,7 +99,7 @@ pub(super) const fn descriptors() -> [ParameterDescriptor; COUNT] {
         ),
         ParameterDescriptor {
             id: ParameterId::from_static(LOOP_ID),
-            label: "filter env loop",
+            label: hex_lattice_contract::ParameterLabel::from_static("filter env loop"),
             kind: ParameterKind::Choice {
                 labels: &mod_env::LOOPS,
             },
@@ -116,7 +116,7 @@ pub(super) const fn descriptors() -> [ParameterDescriptor; COUNT] {
         ),
         ParameterDescriptor {
             id: ParameterId::from_static(BEAT_ID),
-            label: "filter env beat",
+            label: hex_lattice_contract::ParameterLabel::from_static("filter env beat"),
             kind: ParameterKind::Choice {
                 labels: &BEAT_LABELS,
             },
@@ -388,7 +388,13 @@ mod tests {
             .descriptors()
             .iter()
             .filter(|descriptor| (671..=686).contains(&descriptor.id.value()))
-            .map(|descriptor| (descriptor.id.value(), descriptor.label, descriptor.default))
+            .map(|descriptor| {
+                (
+                    descriptor.id.value(),
+                    descriptor.label.as_str(),
+                    descriptor.default,
+                )
+            })
             .collect();
         assert_eq!(actual, expected);
     }

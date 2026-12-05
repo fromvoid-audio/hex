@@ -9,7 +9,7 @@ const LABELS: [&str; 15] = [
 pub(super) const fn descriptors() -> [ParameterDescriptor; COUNT] {
     let mut out = [ParameterDescriptor {
         id: ParameterId::from_static(601),
-        label: "voices",
+        label: hex_lattice_contract::ParameterLabel::from_static("voices"),
         kind: ParameterKind::Choice { labels: &LABELS },
         default: ParameterValue::Choice(7),
         presentation: ParameterPresentation::Linear,
@@ -27,7 +27,7 @@ pub(super) const fn descriptors() -> [ParameterDescriptor; COUNT] {
     let mut i = 1;
     while i < COUNT {
         out[i].id = ParameterId::from_static(601 + i as u32);
-        out[i].label = labels[i];
+        out[i].label = hex_lattice_contract::ParameterLabel::from_static(labels[i]);
         if i == 7 {
             out[i].kind = ParameterKind::Choice {
                 labels: &["legacy", "operator"],

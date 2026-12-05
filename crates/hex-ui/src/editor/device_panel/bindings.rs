@@ -340,7 +340,7 @@ pub(super) fn render_parameter(
         if let Some(mut control) = view.device_panel.controls.remove(&key) {
             cancel_control(view, cx, key, &mut control);
         }
-        return unsupported_parameter(descriptor.label);
+        return unsupported_parameter(descriptor.label.as_str());
     }
     let current_package_sha256 = current_device_package_sha256(view, key, identity);
     let matching = view.device_panel.controls.get(&key).is_some_and(|control| {
@@ -357,7 +357,7 @@ pub(super) fn render_parameter(
             cancel_control(view, cx, key, &mut old);
         }
         if create_parameter_control(view, cx, key, identity, parameter, configuration).is_none() {
-            return unsupported_parameter(descriptor.label);
+            return unsupported_parameter(descriptor.label.as_str());
         }
     }
     let tab_navigation = match view.device_panel.controls.get(&key) {
@@ -574,7 +574,7 @@ pub(super) fn render_parameter(
             };
             div().w(px(width)).h(px(height)).child(entity.clone())
         }
-        None => unsupported_parameter(descriptor.label),
+        None => unsupported_parameter(descriptor.label.as_str()),
     };
     let pointer_binding = CapturedBinding {
         generation,
@@ -661,7 +661,7 @@ fn create_parameter_control(
     let resolved_label = || {
         label_override
             .clone()
-            .unwrap_or_else(|| theme::text(display_label.unwrap_or(descriptor.label)))
+            .unwrap_or_else(|| theme::text(display_label.unwrap_or(descriptor.label.as_str())))
     };
     let id = format!(
         "device-{}-parameter-{}",

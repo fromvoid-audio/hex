@@ -14,7 +14,7 @@ use std::any::Any;
 const ID: ParameterId = ParameterId::from_static(1);
 const GRANTS: &[ParameterDescriptor] = &[ParameterDescriptor {
     id: ID,
-    label: "level",
+    label: hex_lattice_contract::ParameterLabel::from_static("level"),
     kind: ParameterKind::Float {
         min: 0.0,
         max: 2.0,

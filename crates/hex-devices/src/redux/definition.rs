@@ -17,8 +17,9 @@ use hex_lattice_contract::{
     ParameterDescriptor, ParameterId, ParameterSemantics, ParameterValue,
 };
 
-const MIN_SAMPLE_RATE: u32 = 8_000;
-const MAX_SAMPLE_RATE: u32 = 192_000;
+use hex_lattice_contract::{
+    MAX_DEVICE_SAMPLE_RATE as MAX_SAMPLE_RATE, MIN_DEVICE_SAMPLE_RATE as MIN_SAMPLE_RATE,
+};
 const SMOOTHING_MS: f64 = 5.0;
 
 pub struct ReduxDefinition;

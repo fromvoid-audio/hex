@@ -153,7 +153,7 @@ impl NativeInstrumentDefinition for InstalledPackageInstrument {
             .copy_from_slice(&raw_state[..initial_raw_state_len]);
         let mut param_descriptors = [ParameterDescriptor {
             id: ParameterId::from_static(1),
-            label: "param",
+            label: ParameterLabel::from_static("param"),
             kind: ParameterKind::Float {
                 min: 0.0,
                 max: 1.0,

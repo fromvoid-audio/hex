@@ -28,7 +28,7 @@ const fn choice_with_default(
 ) -> ParameterDescriptor {
     ParameterDescriptor {
         id: ParameterId::from_static(index as u32 + 1),
-        label,
+        label: hex_lattice_contract::ParameterLabel::from_static(label),
         kind: ParameterKind::Choice { labels },
         default: ParameterValue::Choice(default),
         presentation: ParameterPresentation::Linear,
@@ -46,7 +46,7 @@ const fn value(
 ) -> ParameterDescriptor {
     ParameterDescriptor {
         id: ParameterId::from_static(index as u32 + 1),
-        label,
+        label: hex_lattice_contract::ParameterLabel::from_static(label),
         kind: ParameterKind::Float {
             min,
             max,

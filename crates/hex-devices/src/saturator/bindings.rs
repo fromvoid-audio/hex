@@ -33,7 +33,7 @@ pub(super) const BINDINGS: [crate::parameter_binding::Binding<SaturatorSettings>
     crate::parameter_binding::Binding::float(
         ParameterDescriptor {
             id: parameter::DRIVE,
-            label: "drive",
+            label: hex_lattice_contract::ParameterLabel::from_static("drive"),
             kind: ParameterKind::Float {
                 min: -36.0,
                 max: 36.0,
@@ -49,7 +49,7 @@ pub(super) const BINDINGS: [crate::parameter_binding::Binding<SaturatorSettings>
     crate::parameter_binding::Binding::float(
         ParameterDescriptor {
             id: parameter::OUTPUT,
-            label: "output",
+            label: hex_lattice_contract::ParameterLabel::from_static("output"),
             kind: ParameterKind::Float {
                 min: -36.0,
                 max: 6.0,
@@ -65,7 +65,7 @@ pub(super) const BINDINGS: [crate::parameter_binding::Binding<SaturatorSettings>
     crate::parameter_binding::Binding::float(
         ParameterDescriptor {
             id: parameter::DRY_WET,
-            label: "dry/wet",
+            label: hex_lattice_contract::ParameterLabel::from_static("dry/wet"),
             kind: ParameterKind::Float {
                 min: 0.0,
                 max: 1.0,
@@ -81,7 +81,7 @@ pub(super) const BINDINGS: [crate::parameter_binding::Binding<SaturatorSettings>
     crate::parameter_binding::Binding::choice(
         ParameterDescriptor {
             id: parameter::CURVE,
-            label: "curve",
+            label: hex_lattice_contract::ParameterLabel::from_static("curve"),
             kind: ParameterKind::Choice {
                 labels: CURVE_LABELS,
             },
@@ -99,7 +99,7 @@ pub(super) const BINDINGS: [crate::parameter_binding::Binding<SaturatorSettings>
     crate::parameter_binding::Binding::float(
         ParameterDescriptor {
             id: parameter::BASE,
-            label: "base",
+            label: hex_lattice_contract::ParameterLabel::from_static("base"),
             kind: ParameterKind::Float {
                 min: -36.0,
                 max: 36.0,
@@ -115,7 +115,7 @@ pub(super) const BINDINGS: [crate::parameter_binding::Binding<SaturatorSettings>
     crate::parameter_binding::Binding::boolean(
         ParameterDescriptor {
             id: parameter::COLOR,
-            label: "color",
+            label: hex_lattice_contract::ParameterLabel::from_static("color"),
             kind: ParameterKind::Bool,
             default: ParameterValue::Bool(false),
             presentation: ParameterPresentation::Linear,
@@ -127,7 +127,7 @@ pub(super) const BINDINGS: [crate::parameter_binding::Binding<SaturatorSettings>
     crate::parameter_binding::Binding::float(
         ParameterDescriptor {
             id: parameter::COLOR_FREQ,
-            label: "freq",
+            label: hex_lattice_contract::ParameterLabel::from_static("freq"),
             kind: ParameterKind::Float {
                 min: 30.0,
                 max: 15_000.0,
@@ -143,7 +143,7 @@ pub(super) const BINDINGS: [crate::parameter_binding::Binding<SaturatorSettings>
     crate::parameter_binding::Binding::float(
         ParameterDescriptor {
             id: parameter::COLOR_WIDTH,
-            label: "width",
+            label: hex_lattice_contract::ParameterLabel::from_static("width"),
             kind: ParameterKind::Float {
                 min: 0.0,
                 max: 1.0,
@@ -159,7 +159,7 @@ pub(super) const BINDINGS: [crate::parameter_binding::Binding<SaturatorSettings>
     crate::parameter_binding::Binding::float(
         ParameterDescriptor {
             id: parameter::COLOR_DEPTH,
-            label: "depth",
+            label: hex_lattice_contract::ParameterLabel::from_static("depth"),
             kind: ParameterKind::Float {
                 min: -24.0,
                 max: 24.0,
@@ -175,7 +175,7 @@ pub(super) const BINDINGS: [crate::parameter_binding::Binding<SaturatorSettings>
     crate::parameter_binding::Binding::boolean(
         ParameterDescriptor {
             id: parameter::SOFT_CLIP_OUT,
-            label: "soft clip",
+            label: hex_lattice_contract::ParameterLabel::from_static("soft clip"),
             kind: ParameterKind::Bool,
             default: ParameterValue::Bool(false),
             presentation: ParameterPresentation::Linear,
@@ -187,7 +187,7 @@ pub(super) const BINDINGS: [crate::parameter_binding::Binding<SaturatorSettings>
     crate::parameter_binding::Binding::boolean(
         ParameterDescriptor {
             id: parameter::DC_FILTER,
-            label: "dc",
+            label: hex_lattice_contract::ParameterLabel::from_static("dc"),
             kind: ParameterKind::Bool,
             default: ParameterValue::Bool(false),
             presentation: ParameterPresentation::Linear,
@@ -199,7 +199,7 @@ pub(super) const BINDINGS: [crate::parameter_binding::Binding<SaturatorSettings>
     crate::parameter_binding::Binding::float(
         ParameterDescriptor {
             id: parameter::WS_DRIVE,
-            label: "ws drive",
+            label: hex_lattice_contract::ParameterLabel::from_static("ws drive"),
             kind: ParameterKind::Float {
                 min: 0.0,
                 max: 1.0,
@@ -215,7 +215,7 @@ pub(super) const BINDINGS: [crate::parameter_binding::Binding<SaturatorSettings>
     crate::parameter_binding::Binding::float(
         ParameterDescriptor {
             id: parameter::WS_CURVE,
-            label: "ws curve",
+            label: hex_lattice_contract::ParameterLabel::from_static("ws curve"),
             kind: ParameterKind::Float {
                 min: 0.0,
                 max: 1.0,
@@ -231,7 +231,7 @@ pub(super) const BINDINGS: [crate::parameter_binding::Binding<SaturatorSettings>
     crate::parameter_binding::Binding::float(
         ParameterDescriptor {
             id: parameter::WS_DEPTH,
-            label: "ws depth",
+            label: hex_lattice_contract::ParameterLabel::from_static("ws depth"),
             kind: ParameterKind::Float {
                 min: 0.0,
                 max: 1.0,
@@ -247,7 +247,7 @@ pub(super) const BINDINGS: [crate::parameter_binding::Binding<SaturatorSettings>
     crate::parameter_binding::Binding::float(
         ParameterDescriptor {
             id: parameter::WS_LIN,
-            label: "ws lin",
+            label: hex_lattice_contract::ParameterLabel::from_static("ws lin"),
             kind: ParameterKind::Float {
                 min: 0.0,
                 max: 1.0,
@@ -263,7 +263,7 @@ pub(super) const BINDINGS: [crate::parameter_binding::Binding<SaturatorSettings>
     crate::parameter_binding::Binding::float(
         ParameterDescriptor {
             id: parameter::WS_DAMP,
-            label: "ws damp",
+            label: hex_lattice_contract::ParameterLabel::from_static("ws damp"),
             kind: ParameterKind::Float {
                 min: 0.0,
                 max: 1.0,
@@ -279,7 +279,7 @@ pub(super) const BINDINGS: [crate::parameter_binding::Binding<SaturatorSettings>
     crate::parameter_binding::Binding::float(
         ParameterDescriptor {
             id: parameter::WS_PERIOD,
-            label: "ws period",
+            label: hex_lattice_contract::ParameterLabel::from_static("ws period"),
             kind: ParameterKind::Float {
                 min: 0.0,
                 max: 1.0,

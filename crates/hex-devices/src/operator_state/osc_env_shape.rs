@@ -43,7 +43,7 @@ const LABELS: [&str; COUNT] = [
 pub(super) const fn descriptors() -> [ParameterDescriptor; COUNT] {
     let mut out = [ParameterDescriptor {
         id: ParameterId::from_static(FIRST_ID),
-        label: LABELS[0],
+        label: hex_lattice_contract::ParameterLabel::from_static(LABELS[0]),
         kind: ParameterKind::Float {
             min: -100.0,
             max: 100.0,
@@ -56,7 +56,7 @@ pub(super) const fn descriptors() -> [ParameterDescriptor; COUNT] {
     while i < COUNT {
         let field = i % FIELDS_PER_OP;
         out[i].id = ParameterId::from_static(FIRST_ID + i as u32);
-        out[i].label = LABELS[i];
+        out[i].label = hex_lattice_contract::ParameterLabel::from_static(LABELS[i]);
         match field {
             0..=2 => {
                 out[i].kind = ParameterKind::Float {

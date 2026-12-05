@@ -90,7 +90,7 @@ pub const PARAM_DRUM_RACK_GAIN: ParameterId = ParameterId::from_static(1);
 
 const DESCRIPTORS: [ParameterDescriptor; 1] = [ParameterDescriptor {
     id: PARAM_DRUM_RACK_GAIN,
-    label: "drum rack gain",
+    label: hex_lattice_contract::ParameterLabel::from_static("drum rack gain"),
     kind: ParameterKind::Float {
         min: 0.0,
         max: DRUM_RACK_MAX_PAD_GAIN,

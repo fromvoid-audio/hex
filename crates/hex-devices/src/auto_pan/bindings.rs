@@ -50,7 +50,7 @@ pub(super) const BINDINGS: [crate::parameter_binding::Binding<AutoPanSettings>; 
     crate::parameter_binding::Binding::float(
         ParameterDescriptor {
             id: parameter::AMOUNT,
-            label: "amount",
+            label: hex_lattice_contract::ParameterLabel::from_static("amount"),
             kind: ParameterKind::Float {
                 min: 0.0,
                 max: 1.0,
@@ -66,7 +66,7 @@ pub(super) const BINDINGS: [crate::parameter_binding::Binding<AutoPanSettings>; 
     crate::parameter_binding::Binding::float(
         ParameterDescriptor {
             id: parameter::RATE,
-            label: "rate",
+            label: hex_lattice_contract::ParameterLabel::from_static("rate"),
             kind: ParameterKind::Float {
                 min: 0.05,
                 max: 20.0,
@@ -85,7 +85,7 @@ pub(super) const BINDINGS: [crate::parameter_binding::Binding<AutoPanSettings>; 
     crate::parameter_binding::Binding::float(
         ParameterDescriptor {
             id: parameter::RIGHT_PHASE,
-            label: "right phase",
+            label: hex_lattice_contract::ParameterLabel::from_static("right phase"),
             kind: ParameterKind::Float {
                 min: 0.0,
                 max: 360.0,
@@ -101,7 +101,7 @@ pub(super) const BINDINGS: [crate::parameter_binding::Binding<AutoPanSettings>; 
     crate::parameter_binding::Binding::choice(
         ParameterDescriptor {
             id: parameter::WAVEFORM,
-            label: "waveform",
+            label: hex_lattice_contract::ParameterLabel::from_static("waveform"),
             kind: ParameterKind::Choice {
                 labels: &["sine", "triangle", "saw up", "saw down", "square", "random"],
             },
@@ -118,7 +118,7 @@ pub(super) const BINDINGS: [crate::parameter_binding::Binding<AutoPanSettings>; 
     crate::parameter_binding::Binding::choice(
         ParameterDescriptor {
             id: parameter::MODE,
-            label: "mode",
+            label: hex_lattice_contract::ParameterLabel::from_static("mode"),
             kind: ParameterKind::Choice {
                 labels: &["panning", "tremolo"],
             },
@@ -135,7 +135,7 @@ pub(super) const BINDINGS: [crate::parameter_binding::Binding<AutoPanSettings>; 
     crate::parameter_binding::Binding::choice(
         ParameterDescriptor {
             id: parameter::RATE_MODE,
-            label: "rate mode",
+            label: hex_lattice_contract::ParameterLabel::from_static("rate mode"),
             kind: ParameterKind::Choice {
                 labels: &["hz", "sync"],
             },
@@ -152,7 +152,7 @@ pub(super) const BINDINGS: [crate::parameter_binding::Binding<AutoPanSettings>; 
     crate::parameter_binding::Binding::choice(
         ParameterDescriptor {
             id: parameter::SYNC_DIVISION,
-            label: "sync",
+            label: hex_lattice_contract::ParameterLabel::from_static("sync"),
             kind: ParameterKind::Choice {
                 labels: SYNC_DIVISION_LABELS,
             },
@@ -169,7 +169,7 @@ pub(super) const BINDINGS: [crate::parameter_binding::Binding<AutoPanSettings>; 
     crate::parameter_binding::Binding::float(
         ParameterDescriptor {
             id: parameter::OFFSET,
-            label: "offset",
+            label: hex_lattice_contract::ParameterLabel::from_static("offset"),
             kind: ParameterKind::Float {
                 min: 0.0,
                 max: 360.0,
@@ -185,7 +185,7 @@ pub(super) const BINDINGS: [crate::parameter_binding::Binding<AutoPanSettings>; 
     crate::parameter_binding::Binding::float(
         ParameterDescriptor {
             id: parameter::SHAPE,
-            label: "shape",
+            label: hex_lattice_contract::ParameterLabel::from_static("shape"),
             kind: ParameterKind::Float {
                 min: 0.0,
                 max: 1.0,
@@ -201,7 +201,7 @@ pub(super) const BINDINGS: [crate::parameter_binding::Binding<AutoPanSettings>; 
     crate::parameter_binding::Binding::boolean(
         ParameterDescriptor {
             id: parameter::INVERT,
-            label: "invert",
+            label: hex_lattice_contract::ParameterLabel::from_static("invert"),
             kind: ParameterKind::Bool,
             default: ParameterValue::Bool(false),
             presentation: ParameterPresentation::Linear,
@@ -213,7 +213,7 @@ pub(super) const BINDINGS: [crate::parameter_binding::Binding<AutoPanSettings>; 
     crate::parameter_binding::Binding::choice(
         ParameterDescriptor {
             id: parameter::STEREO_MODE,
-            label: "stereo",
+            label: hex_lattice_contract::ParameterLabel::from_static("stereo"),
             kind: ParameterKind::Choice {
                 labels: &["phase", "spin"],
             },
@@ -230,7 +230,7 @@ pub(super) const BINDINGS: [crate::parameter_binding::Binding<AutoPanSettings>; 
     crate::parameter_binding::Binding::float(
         ParameterDescriptor {
             id: parameter::SPIN,
-            label: "spin",
+            label: hex_lattice_contract::ParameterLabel::from_static("spin"),
             kind: ParameterKind::Float {
                 min: 0.0,
                 max: 1.0,
@@ -246,7 +246,7 @@ pub(super) const BINDINGS: [crate::parameter_binding::Binding<AutoPanSettings>; 
     crate::parameter_binding::Binding::choice(
         ParameterDescriptor {
             id: parameter::MOD_MODE,
-            label: "att/mod",
+            label: hex_lattice_contract::ParameterLabel::from_static("att/mod"),
             kind: ParameterKind::Choice {
                 labels: &["attenuate", "modulate"],
             },

@@ -354,7 +354,13 @@ fn registered_operator_matches_independent_arrangement_session_seek_and_loop_pcm
         .parameters
         .iter()
         .filter(|parameter| matches!(parameter.id.value(), 617..=619 | 640..=643))
-        .map(|parameter| (parameter.id.value(), parameter.label, parameter.default))
+        .map(|parameter| {
+            (
+                parameter.id.value(),
+                parameter.label.as_str(),
+                parameter.default,
+            )
+        })
         .collect();
     assert_eq!(
         performance,

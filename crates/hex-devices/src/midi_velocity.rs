@@ -55,7 +55,7 @@ const MODE_LABELS: [&str; 3] = ["clip", "gate", "fixed"];
 const DESCRIPTORS: [ParameterDescriptor; 6] = [
     ParameterDescriptor {
         id: parameter::MODE,
-        label: "mode",
+        label: hex_lattice_contract::ParameterLabel::from_static("mode"),
         kind: ParameterKind::Choice {
             labels: &MODE_LABELS,
         },
@@ -64,7 +64,7 @@ const DESCRIPTORS: [ParameterDescriptor; 6] = [
     },
     ParameterDescriptor {
         id: parameter::OUT_LOW,
-        label: "out low",
+        label: hex_lattice_contract::ParameterLabel::from_static("out low"),
         kind: ParameterKind::Float {
             min: MIN_MIDI_VELOCITY as f32,
             max: MAX_MIDI_VELOCITY as f32,
@@ -75,7 +75,7 @@ const DESCRIPTORS: [ParameterDescriptor; 6] = [
     },
     ParameterDescriptor {
         id: parameter::OUT_HIGH,
-        label: "out high",
+        label: hex_lattice_contract::ParameterLabel::from_static("out high"),
         kind: ParameterKind::Float {
             min: MIN_MIDI_VELOCITY as f32,
             max: MAX_MIDI_VELOCITY as f32,
@@ -86,7 +86,7 @@ const DESCRIPTORS: [ParameterDescriptor; 6] = [
     },
     ParameterDescriptor {
         id: parameter::LOWEST,
-        label: "lowest",
+        label: hex_lattice_contract::ParameterLabel::from_static("lowest"),
         kind: ParameterKind::Float {
             min: MIN_MIDI_VELOCITY as f32,
             max: MAX_MIDI_VELOCITY as f32,
@@ -97,7 +97,7 @@ const DESCRIPTORS: [ParameterDescriptor; 6] = [
     },
     ParameterDescriptor {
         id: parameter::RANGE,
-        label: "range",
+        label: hex_lattice_contract::ParameterLabel::from_static("range"),
         kind: ParameterKind::Float {
             min: 0.0,
             max: (MAX_MIDI_VELOCITY - MIN_MIDI_VELOCITY) as f32,
@@ -108,7 +108,7 @@ const DESCRIPTORS: [ParameterDescriptor; 6] = [
     },
     ParameterDescriptor {
         id: parameter::DRIVE,
-        label: "drive",
+        label: hex_lattice_contract::ParameterLabel::from_static("drive"),
         kind: ParameterKind::Float {
             min: -1.0,
             max: 1.0,

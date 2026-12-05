@@ -121,6 +121,28 @@ impl DeviceParameterSnapshot {
         Ok(())
     }
 }
+/// Minimum sample rate (Hz) supported across native Hex devices and the C package ABI.
+pub const MIN_DEVICE_SAMPLE_RATE: u32 = 8_000;
+/// Maximum sample rate (Hz) supported by built-in DSP algorithms (whose fixed delay
+/// rings and filter tables are bounded to 192 kHz).
+pub const MAX_DEVICE_SAMPLE_RATE: u32 = 192_000;
+/// Maximum sample rate (Hz) permitted across the external C package ABI wire contract.
+pub const MAX_PACKAGE_ABI_SAMPLE_RATE: u32 = 384_000;
+
+/// Returns whether `sample_rate` is within the built-in device range
+/// (`MIN_DEVICE_SAMPLE_RATE..=MAX_DEVICE_SAMPLE_RATE`).
+#[inline]
+pub const fn is_supported_device_sample_rate(sample_rate: u32) -> bool {
+    sample_rate >= MIN_DEVICE_SAMPLE_RATE && sample_rate <= MAX_DEVICE_SAMPLE_RATE
+}
+
+/// Returns whether `sample_rate` is within the C package ABI wire range
+/// (`MIN_DEVICE_SAMPLE_RATE..=MAX_PACKAGE_ABI_SAMPLE_RATE`).
+#[inline]
+pub const fn is_supported_package_abi_sample_rate(sample_rate: u32) -> bool {
+    sample_rate >= MIN_DEVICE_SAMPLE_RATE && sample_rate <= MAX_PACKAGE_ABI_SAMPLE_RATE
+}
+
 /// Maximum UTF-8 bytes in a parameter label, unit or choice label.
 pub const MAX_PARAMETER_LABEL_BYTES: usize = 128;
 /// Maximum alternatives exposed by one native parameter selector.
@@ -270,10 +292,146 @@ pub enum ParameterPresentation {
     LinearAmplitudeDecibels,
 }
 
+/// Display label for a [`ParameterDescriptor`].
+///
+/// Built-in devices construct zero-cost static labels via [`ParameterLabel::from_static`],
+/// while dynamically loaded external device packages store validated UTF-8 labels inline
+/// up to [`MAX_PARAMETER_LABEL_BYTES`] without heap allocation so [`ParameterDescriptor`]
+/// remains `Copy` and realtime-safe.
+#[derive(Clone, Copy)]
+pub struct ParameterLabel(ParameterLabelInner);
+
+#[derive(Clone, Copy)]
+enum ParameterLabelInner {
+    Static(&'static str),
+    Inline {
+        bytes: [u8; MAX_PARAMETER_LABEL_BYTES],
+        len: u8,
+    },
+}
+
+impl ParameterLabel {
+    /// Construct a static compile-time label.
+    #[inline]
+    pub const fn from_static(label: &'static str) -> Self {
+        Self(ParameterLabelInner::Static(label))
+    }
+
+    /// Construct a validated inline dynamic label (up to [`MAX_PARAMETER_LABEL_BYTES`]).
+    pub fn from_dynamic(label: &str) -> Result<Self, DeviceContractError> {
+        if !valid_parameter_text(label) {
+            return Err(DeviceContractError::InvalidDescriptor);
+        }
+        let mut bytes = [0u8; MAX_PARAMETER_LABEL_BYTES];
+        bytes[..label.len()].copy_from_slice(label.as_bytes());
+        Ok(Self(ParameterLabelInner::Inline {
+            bytes,
+            len: label.len() as u8,
+        }))
+    }
+
+    /// Borrow the label text as a string slice.
+    #[inline]
+    pub fn as_str(&self) -> &str {
+        match &self.0 {
+            ParameterLabelInner::Static(s) => s,
+            ParameterLabelInner::Inline { bytes, len } => {
+                std::str::from_utf8(&bytes[..usize::from(*len)]).unwrap_or("")
+            }
+        }
+    }
+}
+
+impl std::ops::Deref for ParameterLabel {
+    type Target = str;
+
+    #[inline]
+    fn deref(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl AsRef<str> for ParameterLabel {
+    #[inline]
+    fn as_ref(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl From<&'static str> for ParameterLabel {
+    #[inline]
+    fn from(value: &'static str) -> Self {
+        Self::from_static(value)
+    }
+}
+
+impl PartialEq for ParameterLabel {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        self.as_str() == other.as_str()
+    }
+}
+
+impl Eq for ParameterLabel {}
+
+impl PartialEq<str> for ParameterLabel {
+    #[inline]
+    fn eq(&self, other: &str) -> bool {
+        self.as_str() == other
+    }
+}
+
+impl PartialEq<&str> for ParameterLabel {
+    #[inline]
+    fn eq(&self, other: &&str) -> bool {
+        self.as_str() == *other
+    }
+}
+
+impl PartialEq<ParameterLabel> for &str {
+    #[inline]
+    fn eq(&self, other: &ParameterLabel) -> bool {
+        *self == other.as_str()
+    }
+}
+
+impl PartialEq<String> for ParameterLabel {
+    #[inline]
+    fn eq(&self, other: &String) -> bool {
+        self.as_str() == other.as_str()
+    }
+}
+
+impl PartialEq<ParameterLabel> for String {
+    #[inline]
+    fn eq(&self, other: &ParameterLabel) -> bool {
+        self.as_str() == other.as_str()
+    }
+}
+
+impl std::hash::Hash for ParameterLabel {
+    #[inline]
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.as_str().hash(state);
+    }
+}
+
+impl std::fmt::Display for ParameterLabel {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl std::fmt::Debug for ParameterLabel {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Debug::fmt(self.as_str(), f)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ParameterDescriptor {
     pub id: ParameterId,
-    pub label: &'static str,
+    pub label: ParameterLabel,
     pub kind: ParameterKind,
     pub default: ParameterValue,
     pub presentation: ParameterPresentation,
@@ -281,7 +439,7 @@ pub struct ParameterDescriptor {
 impl ParameterDescriptor {
     pub fn validate_descriptor(self) -> Result<(), DeviceContractError> {
         self.id.validate()?;
-        if !valid_parameter_text(self.label) {
+        if !valid_parameter_text(self.label.as_str()) {
             return Err(DeviceContractError::InvalidDescriptor);
         }
         if self.presentation == ParameterPresentation::LinearAmplitudeDecibels
@@ -822,7 +980,7 @@ mod tests {
     const AVAILABILITY_PARAMETER: ParameterId = ParameterId::from_static(1);
     const AVAILABILITY_DESCRIPTORS: &[ParameterDescriptor] = &[ParameterDescriptor {
         id: AVAILABILITY_PARAMETER,
-        label: "level",
+        label: crate::ParameterLabel::from_static("level"),
         kind: ParameterKind::Float {
             min: 0.0,
             max: 1.0,
@@ -837,7 +995,7 @@ mod tests {
     const MODE_DESCRIPTORS: &[ParameterDescriptor] = &[
         ParameterDescriptor {
             id: MODE_PARAMETER,
-            label: "mode",
+            label: crate::ParameterLabel::from_static("mode"),
             kind: ParameterKind::Choice {
                 labels: &["off", "on"],
             },
@@ -846,7 +1004,7 @@ mod tests {
         },
         ParameterDescriptor {
             id: CONDITIONAL_PARAMETER,
-            label: "amount",
+            label: crate::ParameterLabel::from_static("amount"),
             kind: ParameterKind::Float {
                 min: 0.0,
                 max: 1.0,
@@ -1123,7 +1281,7 @@ mod tests {
     fn descriptor_text_and_choices_are_bounded_lowercase_display_metadata() {
         let descriptor = ParameterDescriptor {
             id: ParameterId::from_static(1),
-            label: "level",
+            label: ParameterLabel::from_static("level"),
             kind: ParameterKind::Float {
                 min: 0.0,
                 max: 1.0,
@@ -1139,12 +1297,17 @@ mod tests {
         for text in ["", "Öutput", "line\nbreak", "null\0label", oversized] {
             assert_eq!(
                 ParameterDescriptor {
-                    label: text,
+                    label: ParameterLabel::from_static(text),
                     ..descriptor
                 }
                 .validate_descriptor(),
                 Err(DeviceContractError::InvalidDescriptor),
                 "label {text:?}"
+            );
+            assert_eq!(
+                ParameterLabel::from_dynamic(text),
+                Err(DeviceContractError::InvalidDescriptor),
+                "dynamic label {text:?}"
             );
             assert_eq!(
                 ParameterDescriptor {
@@ -1174,12 +1337,23 @@ mod tests {
         }
         assert!(
             ParameterDescriptor {
-                label: limit_text,
+                label: ParameterLabel::from_static(limit_text),
                 kind: ParameterKind::Float {
                     min: 0.0,
                     max: 1.0,
                     unit: Some(limit_text)
                 },
+                ..descriptor
+            }
+            .validate_descriptor()
+            .is_ok()
+        );
+        let dynamic_limit = ParameterLabel::from_dynamic(limit_text).unwrap();
+        assert_eq!(dynamic_limit, limit_text);
+        assert_eq!(dynamic_limit, ParameterLabel::from_static(limit_text));
+        assert!(
+            ParameterDescriptor {
+                label: dynamic_limit,
                 ..descriptor
             }
             .validate_descriptor()
@@ -1214,7 +1388,7 @@ mod tests {
         let id = ParameterId::new(1).unwrap();
         let good = ParameterDescriptor {
             id,
-            label: "gain",
+            label: ParameterLabel::from_static("gain"),
             kind: ParameterKind::Float {
                 min: 0.0,
                 max: 2.0,
@@ -1277,7 +1451,7 @@ mod tests {
         );
         assert!(
             ParameterDescriptor {
-                label: "Gain",
+                label: ParameterLabel::from_static("Gain"),
                 ..good
             }
             .validate_descriptor()
@@ -1307,5 +1481,24 @@ mod tests {
         assert!(!valid_parameter_text("gain\x7f"));
         assert!(!valid_parameter_text("cafÉ"));
         assert!(!valid_parameter_text("café\u{0085}"));
+    }
+
+    #[test]
+    fn sample_rate_contract_bounds_are_consistent() {
+        assert!(!is_supported_device_sample_rate(MIN_DEVICE_SAMPLE_RATE - 1));
+        assert!(is_supported_device_sample_rate(MIN_DEVICE_SAMPLE_RATE));
+        assert!(is_supported_device_sample_rate(MAX_DEVICE_SAMPLE_RATE));
+        assert!(!is_supported_device_sample_rate(MAX_DEVICE_SAMPLE_RATE + 1));
+        assert!(!is_supported_package_abi_sample_rate(
+            MIN_DEVICE_SAMPLE_RATE - 1
+        ));
+        assert!(is_supported_package_abi_sample_rate(MIN_DEVICE_SAMPLE_RATE));
+        assert!(is_supported_package_abi_sample_rate(MAX_DEVICE_SAMPLE_RATE));
+        assert!(is_supported_package_abi_sample_rate(
+            MAX_PACKAGE_ABI_SAMPLE_RATE
+        ));
+        assert!(!is_supported_package_abi_sample_rate(
+            MAX_PACKAGE_ABI_SAMPLE_RATE + 1
+        ));
     }
 }

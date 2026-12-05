@@ -39,8 +39,9 @@ use std::any::Any;
 pub const RATTLE_TYPE_ID: DeviceTypeId = DeviceTypeId::from_static("hex.rattle");
 pub const RATTLE_STATE_VERSION: u32 = 1;
 const STATE_BYTES: usize = 4;
-const MIN_SAMPLE_RATE: u32 = 8_000;
-const MAX_SAMPLE_RATE: u32 = 192_000;
+use hex_lattice_contract::{
+    MAX_DEVICE_SAMPLE_RATE as MAX_SAMPLE_RATE, MIN_DEVICE_SAMPLE_RATE as MIN_SAMPLE_RATE,
+};
 /// Halfband taps at the 2× rate; odd so both resampling filters stay linear phase.
 const TAPS: usize = 23;
 /// Base-rate history needed by the polyphase upsampler.
@@ -68,7 +69,7 @@ const BINDINGS: [crate::parameter_binding::Binding<RattleSettings>; 1] =
     [crate::parameter_binding::Binding::float(
         ParameterDescriptor {
             id: parameter::DRIVE,
-            label: "drive",
+            label: hex_lattice_contract::ParameterLabel::from_static("drive"),
             kind: ParameterKind::Float {
                 min: 0.0,
                 max: 1.0,

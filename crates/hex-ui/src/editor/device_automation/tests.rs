@@ -180,7 +180,7 @@ mod native {
                     DeviceAutomationTarget::Parameter(parameter),
                 )
                 .unwrap();
-                view.automation_menu_action(Action::Show(entry, true), window, cx);
+                view.automation_menu_action(Action::Show(Box::new(entry), true), window, cx);
                 view.browser.section = super::super::super::browser::BrowserSection::Instruments;
                 view.audio_detail.clip_view_open = false;
                 cx.notify();
@@ -295,7 +295,7 @@ mod native {
                         DeviceAutomationTarget::Parameter(parameter),
                     )
                     .unwrap();
-                    view.automation_menu_action(Action::Show(entry, true), window, cx);
+                    view.automation_menu_action(Action::Show(Box::new(entry), true), window, cx);
                 }
                 let target = view
                     .automation_view
@@ -418,7 +418,7 @@ mod native {
                     .map(|index| {
                         let mut entry = entry.clone();
                         entry.label = format!("real device {index} · parameter").into();
-                        ("parameter", Action::Show(entry, true))
+                        ("parameter", Action::Show(Box::new(entry), true))
                     })
                     .collect();
                 view.open_automation_menu(gpui::point(px(600.0), px(450.0)), actions, window, cx);
@@ -563,8 +563,12 @@ mod native {
                     DeviceAutomationTarget::Parameter(parameter),
                 )
                 .unwrap();
-                view.automation_menu_action(Action::Show(entry.clone(), true), window, cx);
-                view.automation_menu_action(Action::Show(entry, true), window, cx);
+                view.automation_menu_action(
+                    Action::Show(Box::new(entry.clone()), true),
+                    window,
+                    cx,
+                );
+                view.automation_menu_action(Action::Show(Box::new(entry), true), window, cx);
                 assert_eq!(
                     view.automation_view.devices.extra.len(),
                     1,
@@ -719,7 +723,7 @@ mod native {
                     DeviceAutomationTarget::Parameter(parameter),
                 )
                 .unwrap();
-                view.automation_menu_action(Action::Show(entry, true), window, cx);
+                view.automation_menu_action(Action::Show(Box::new(entry), true), window, cx);
                 view.audio_detail.clip_view_open = false;
                 view.viewport = Some(viewport);
                 view.focus.focus(window);

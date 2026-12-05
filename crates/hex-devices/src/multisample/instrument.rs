@@ -59,7 +59,7 @@ const OVERLAP_LABELS: [&str; 3] = ["first match", "highest root proximity", "lay
 const DESCRIPTORS: [ParameterDescriptor; 3] = [
     ParameterDescriptor {
         id: GAIN,
-        label: "gain",
+        label: hex_lattice_contract::ParameterLabel::from_static("gain"),
         kind: ParameterKind::Float {
             min: 0.0,
             max: 4.0,
@@ -70,7 +70,7 @@ const DESCRIPTORS: [ParameterDescriptor; 3] = [
     },
     ParameterDescriptor {
         id: OVERLAP_POLICY,
-        label: "overlap policy",
+        label: hex_lattice_contract::ParameterLabel::from_static("overlap policy"),
         kind: ParameterKind::Choice {
             labels: &OVERLAP_LABELS,
         },
@@ -79,7 +79,7 @@ const DESCRIPTORS: [ParameterDescriptor; 3] = [
     },
     ParameterDescriptor {
         id: VOICE_LIMIT,
-        label: "voice limit",
+        label: hex_lattice_contract::ParameterLabel::from_static("voice limit"),
         kind: ParameterKind::Float {
             min: 1.0,
             max: MAX_VOICES as f32,

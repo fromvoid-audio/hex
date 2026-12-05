@@ -671,7 +671,7 @@ mod tests {
         vec![
             ParameterDescriptor {
                 id: ParameterId::from_static(1),
-                label: "gain",
+                label: crate::ParameterLabel::from_static("gain"),
                 kind: ParameterKind::Float {
                     min: 0.0,
                     max: 2.0,
@@ -682,14 +682,14 @@ mod tests {
             },
             ParameterDescriptor {
                 id: ParameterId::from_static(2),
-                label: "mute",
+                label: crate::ParameterLabel::from_static("mute"),
                 kind: ParameterKind::Bool,
                 default: ParameterValue::Bool(false),
                 presentation: ParameterPresentation::Linear,
             },
             ParameterDescriptor {
                 id: ParameterId::from_static(3),
-                label: "channel",
+                label: crate::ParameterLabel::from_static("channel"),
                 kind: ParameterKind::Choice {
                     labels: &["stereo", "left", "right"],
                 },

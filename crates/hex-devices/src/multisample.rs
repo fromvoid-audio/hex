@@ -28,8 +28,9 @@ pub const MAX_VOICES: usize = 64;
 pub const MAX_EVENTS_PER_BLOCK: usize = 259;
 pub const MIN_VELOCITY: u8 = 1;
 pub const MAX_VELOCITY: u8 = 127;
-pub const MIN_SAMPLE_RATE: u32 = 8_000;
-pub const MAX_SAMPLE_RATE: u32 = 192_000;
+pub use hex_lattice_contract::{
+    MAX_DEVICE_SAMPLE_RATE as MAX_SAMPLE_RATE, MIN_DEVICE_SAMPLE_RATE as MIN_SAMPLE_RATE,
+};
 pub const MAX_TOTAL_SOURCE_FRAMES: usize = 8 * 48_000 * 60;
 pub const MAX_TOTAL_SOURCE_BYTES: usize = MAX_TOTAL_SOURCE_FRAMES * std::mem::size_of::<[f32; 2]>();
 

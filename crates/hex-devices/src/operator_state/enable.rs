@@ -20,7 +20,7 @@ pub(super) const fn descriptors() -> [ParameterDescriptor; COUNT] {
     let labels = ["op1 enabled", "op2 enabled", "op3 enabled", "op4 enabled"];
     let mut result = [ParameterDescriptor {
         id: ParameterId::from_static(FIRST_ID),
-        label: "op1 enabled",
+        label: hex_lattice_contract::ParameterLabel::from_static("op1 enabled"),
         kind: ParameterKind::Bool,
         default: ParameterValue::Bool(true),
         presentation: ParameterPresentation::Linear,
@@ -28,7 +28,7 @@ pub(super) const fn descriptors() -> [ParameterDescriptor; COUNT] {
     let mut index = 0;
     while index < COUNT {
         result[index].id = parameter(index as u32 + 1);
-        result[index].label = labels[index];
+        result[index].label = hex_lattice_contract::ParameterLabel::from_static(labels[index]);
         index += 1;
     }
     result

@@ -1,6 +1,18 @@
+//! # Purpose
 //! Generic host adapters allowing installed `.hexdevice` C ABI v1 packages
 //! (effects and instruments) to execute through the ordinary `hex-lattice` /
 //! `hex-engine` registry, preparation, and callback publication paths (`#2992`).
+//!
+//! # Dependencies
+//! - `hex-device-abi`: excluded narrow FFI boundary owning native `dlopen`/`dlsym`/`dlclose`
+//!   and C vtable invocation.
+//! - `hex-lattice` and `hex-lattice-contract`: neutral device metadata, parameter,
+//!   resource, and runtime traits/contracts.
+//!
+//! # Does not own
+//! - Built-in Rust DSP device algorithms (owned by `hex-devices`).
+//! - On-disk package catalog admission, verification, or archive extraction (owned by `hex-storage`).
+//! - Audio engine routing, scheduling, or callback orchestration (owned by `hex-engine` and `hex-audio`).
 //!
 //! # Ownership & Safety Contract
 //! - All native `dlopen`/`dlsym`/`dlclose` and C vtable calls stay inside the
@@ -41,8 +53,8 @@ use hex_lattice_contract::package_abi::{
 };
 use hex_lattice_contract::{
     DeviceContractError, DeviceTypeId, MAX_DEVICE_ASSET_REFERENCES, NativeDeviceMetadata,
-    NativeDeviceState, ParameterDescriptor, ParameterId, ParameterKind, ParameterPresentation,
-    ParameterValue,
+    NativeDeviceState, ParameterDescriptor, ParameterId, ParameterKind, ParameterLabel,
+    ParameterPresentation, ParameterValue,
 };
 use std::any::Any;
 use std::path::Path;

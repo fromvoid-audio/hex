@@ -16,7 +16,7 @@ pub const FRAMES: ParameterId = ParameterId::from_static(1);
 const MAX_FRAMES: u32 = 4_000_000;
 const DESCRIPTORS: &[ParameterDescriptor] = &[ParameterDescriptor {
     id: FRAMES,
-    label: "delay",
+    label: hex_lattice_contract::ParameterLabel::from_static("delay"),
     kind: ParameterKind::Float {
         min: 1.0,
         max: MAX_FRAMES as f32,

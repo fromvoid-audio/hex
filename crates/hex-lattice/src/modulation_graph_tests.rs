@@ -38,7 +38,7 @@ fn next_value(chain: &NativeRuntimeChain) -> f32 {
     let target = ModulationTarget {
         descriptor: ParameterDescriptor {
             id,
-            label: "test",
+            label: hex_lattice_contract::ParameterLabel::from_static("test"),
             kind: ParameterKind::Float {
                 min: 0.0,
                 max: 1.0,

@@ -35,8 +35,9 @@ pub const PHASER_FLANGER_TYPE_ID: DeviceTypeId = DeviceTypeId::from_static("hex.
 pub const PHASER_FLANGER_STATE_VERSION: u32 = 1;
 const STATE_WORDS: usize = 10;
 const STATE_BYTES: usize = STATE_WORDS * size_of::<u32>();
-const MIN_SAMPLE_RATE: u32 = 8_000;
-const MAX_SAMPLE_RATE: u32 = 192_000;
+use hex_lattice_contract::{
+    MAX_DEVICE_SAMPLE_RATE as MAX_SAMPLE_RATE, MIN_DEVICE_SAMPLE_RATE as MIN_SAMPLE_RATE,
+};
 const SMOOTHING_MS: f64 = 5.0;
 const MAX_ALLPASS_STAGES: usize = 12;
 const DELAY_RING_LEN: usize = 4_096;

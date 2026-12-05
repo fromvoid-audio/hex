@@ -49,8 +49,9 @@ const FIELD_COUNT: usize = 14;
 const PAYLOAD_BYTES: usize = FIELD_COUNT * std::mem::size_of::<u32>();
 const VOICES: usize = 64;
 const EVENTS: usize = 259;
-const MIN_SAMPLE_RATE: u32 = 8_000;
-const MAX_SAMPLE_RATE: u32 = 192_000;
+use hex_lattice_contract::{
+    MAX_DEVICE_SAMPLE_RATE as MAX_SAMPLE_RATE, MIN_DEVICE_SAMPLE_RATE as MIN_SAMPLE_RATE,
+};
 const TWO_POW_64: f64 = 18_446_744_073_709_551_616.0;
 
 mod definition;

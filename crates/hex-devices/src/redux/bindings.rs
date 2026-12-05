@@ -64,7 +64,7 @@ const fn float_desc(
 ) -> ParameterDescriptor {
     ParameterDescriptor {
         id,
-        label,
+        label: hex_lattice_contract::ParameterLabel::from_static(label),
         kind: ParameterKind::Float { min, max, unit },
         default: ParameterValue::Float(default),
         presentation,
@@ -74,7 +74,7 @@ const fn float_desc(
 const fn bool_desc(id: ParameterId, label: &'static str, default: bool) -> ParameterDescriptor {
     ParameterDescriptor {
         id,
-        label,
+        label: hex_lattice_contract::ParameterLabel::from_static(label),
         kind: ParameterKind::Bool,
         default: ParameterValue::Bool(default),
         presentation: ParameterPresentation::Linear,

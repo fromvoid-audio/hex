@@ -74,7 +74,7 @@ const fn degree_descriptor(
 ) -> ParameterDescriptor {
     ParameterDescriptor {
         id,
-        label,
+        label: hex_lattice_contract::ParameterLabel::from_static(label),
         kind: ParameterKind::Choice {
             labels: &DEGREE_TARGET_LABELS,
         },
@@ -86,7 +86,7 @@ const fn degree_descriptor(
 const DESCRIPTORS: [ParameterDescriptor; 17] = [
     ParameterDescriptor {
         id: parameter::BASE,
-        label: "base",
+        label: hex_lattice_contract::ParameterLabel::from_static("base"),
         kind: ParameterKind::Choice {
             labels: &NOTE_LABELS,
         },
@@ -95,7 +95,7 @@ const DESCRIPTORS: [ParameterDescriptor; 17] = [
     },
     ParameterDescriptor {
         id: parameter::TRANSPOSE,
-        label: "transpose",
+        label: hex_lattice_contract::ParameterLabel::from_static("transpose"),
         kind: ParameterKind::Float {
             min: MIN_TRANSPOSE as f32,
             max: MAX_TRANSPOSE as f32,
@@ -106,7 +106,7 @@ const DESCRIPTORS: [ParameterDescriptor; 17] = [
     },
     ParameterDescriptor {
         id: parameter::LOWEST,
-        label: "lowest",
+        label: hex_lattice_contract::ParameterLabel::from_static("lowest"),
         kind: ParameterKind::Float {
             min: 0.0,
             max: MAX_MIDI_NOTE as f32,
@@ -117,7 +117,7 @@ const DESCRIPTORS: [ParameterDescriptor; 17] = [
     },
     ParameterDescriptor {
         id: parameter::RANGE,
-        label: "range",
+        label: hex_lattice_contract::ParameterLabel::from_static("range"),
         kind: ParameterKind::Float {
             min: 0.0,
             max: MAX_MIDI_NOTE as f32,
@@ -128,7 +128,7 @@ const DESCRIPTORS: [ParameterDescriptor; 17] = [
     },
     ParameterDescriptor {
         id: parameter::OVERFLOW,
-        label: "overflow",
+        label: hex_lattice_contract::ParameterLabel::from_static("overflow"),
         kind: ParameterKind::Choice {
             labels: &OVERFLOW_LABELS,
         },

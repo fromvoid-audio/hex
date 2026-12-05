@@ -18,7 +18,7 @@ const PARAM_VALUE: ParameterId = ParameterId::from_static(1);
 
 const LATENCY_DESCRIPTORS: [ParameterDescriptor; 1] = [ParameterDescriptor {
     id: PARAM_VALUE,
-    label: "latency",
+    label: hex_lattice_contract::ParameterLabel::from_static("latency"),
     kind: ParameterKind::Float {
         min: 0.0,
         max: 256.0,
@@ -30,7 +30,7 @@ const LATENCY_DESCRIPTORS: [ParameterDescriptor; 1] = [ParameterDescriptor {
 
 const GAIN_DESCRIPTORS: [ParameterDescriptor; 1] = [ParameterDescriptor {
     id: PARAM_VALUE,
-    label: "gain",
+    label: hex_lattice_contract::ParameterLabel::from_static("gain"),
     kind: ParameterKind::Float {
         min: -4.0,
         max: 4.0,
@@ -42,7 +42,7 @@ const GAIN_DESCRIPTORS: [ParameterDescriptor; 1] = [ParameterDescriptor {
 
 const CLIP_DESCRIPTORS: [ParameterDescriptor; 1] = [ParameterDescriptor {
     id: PARAM_VALUE,
-    label: "ceiling",
+    label: hex_lattice_contract::ParameterLabel::from_static("ceiling"),
     kind: ParameterKind::Float {
         min: 0.05,
         max: 2.0,
@@ -1366,7 +1366,7 @@ const PARAM_STRUCTURAL: ParameterId = ParameterId::from_static(11);
 const RESTRICTED_DESCRIPTORS: [ParameterDescriptor; 2] = [
     ParameterDescriptor {
         id: PARAM_READONLY,
-        label: "meter",
+        label: hex_lattice_contract::ParameterLabel::from_static("meter"),
         kind: ParameterKind::Float {
             min: 0.0,
             max: 1.0,
@@ -1377,7 +1377,7 @@ const RESTRICTED_DESCRIPTORS: [ParameterDescriptor; 2] = [
     },
     ParameterDescriptor {
         id: PARAM_STRUCTURAL,
-        label: "mode",
+        label: hex_lattice_contract::ParameterLabel::from_static("mode"),
         kind: ParameterKind::Bool,
         default: ParameterValue::Bool(false),
         presentation: ParameterPresentation::Linear,

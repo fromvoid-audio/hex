@@ -54,7 +54,7 @@ pub const fn repeat(operator: u32) -> ParameterId {
 pub(super) const fn descriptors() -> [ParameterDescriptor; COUNT] {
     let mut out = [ParameterDescriptor {
         id: ParameterId::from_static(93),
-        label: "harmonic amplitude",
+        label: hex_lattice_contract::ParameterLabel::from_static("harmonic amplitude"),
         kind: ParameterKind::Float {
             min: 0.0,
             max: 1.0,
@@ -73,14 +73,14 @@ pub(super) const fn descriptors() -> [ParameterDescriptor; COUNT] {
     while operator < 4 {
         out[i] = ParameterDescriptor {
             id: range(operator + 1),
-            label: "harmonic range",
+            label: hex_lattice_contract::ParameterLabel::from_static("harmonic range"),
             kind: ParameterKind::Choice { labels: &RANGES },
             default: ParameterValue::Choice(2),
             presentation: ParameterPresentation::Linear,
         };
         out[i + 4] = ParameterDescriptor {
             id: repeat(operator + 1),
-            label: "harmonic repeat",
+            label: hex_lattice_contract::ParameterLabel::from_static("harmonic repeat"),
             kind: ParameterKind::Choice { labels: &REPEATS },
             default: ParameterValue::Choice(0),
             presentation: ParameterPresentation::Linear,

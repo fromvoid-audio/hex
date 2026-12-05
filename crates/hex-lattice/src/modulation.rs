@@ -891,7 +891,7 @@ mod tests {
         ModulationTarget {
             descriptor: ParameterDescriptor {
                 id: ParameterId::from_static(id),
-                label: "test",
+                label: hex_lattice_contract::ParameterLabel::from_static("test"),
                 kind: ParameterKind::Float {
                     min: 0.0,
                     max: 10.0,

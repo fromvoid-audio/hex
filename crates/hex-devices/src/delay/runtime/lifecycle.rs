@@ -8,52 +8,12 @@ impl Runtime {
         (self.primary.frequency, self.primary.feedback)
     }
 
-    fn copy_interval(
-        source: &[StereoFrame],
-        destination: &mut [StereoFrame],
-        start: usize,
-        length: usize,
-    ) {
-        let first = length.min(source.len() - start);
-        destination[start..start + first].copy_from_slice(&source[start..start + first]);
-        destination[..length - first].copy_from_slice(&source[..length - first]);
-    }
-
     #[inline(always)]
     pub(super) fn record_undo_span(&mut self, start: usize, count: usize) {
         if self.direct_commit {
             return;
         }
-        let ring_len = self.scratch.len();
-        let save = count.min(ring_len - self.dirty_len);
-        if save == 0 {
-            return;
-        }
-        let dst = self.dirty_len;
-        let first = save.min(ring_len - start);
-        self.undo[dst..dst + first].copy_from_slice(&self.scratch[start..start + first]);
-        let rest = save - first;
-        if rest > 0 {
-            self.undo[dst + first..dst + save].copy_from_slice(&self.scratch[..rest]);
-        }
-        self.dirty_len = dst + save;
-    }
-
-    fn restore_undo_interval(
-        undo: &[StereoFrame],
-        destination: &mut [StereoFrame],
-        start: usize,
-        length: usize,
-    ) {
-        if length == 0 {
-            return;
-        }
-        let first = length.min(destination.len() - start);
-        destination[start..start + first].copy_from_slice(&undo[..first]);
-        let rest = length - first;
-        if rest > 0 {
-            destination[..rest].copy_from_slice(&undo[first..length]);
-        }
+        self.ring.record_undo_span(start, count);
     }
 
     fn inherit_scalars(&mut self, old: Scalar, old_settings: Settings) {
@@ -78,27 +38,19 @@ impl Runtime {
             self.primary.retime_all_mismatched(ramp_frames);
         }
         self.speculative = self.primary;
-        self.dirty_start = self.primary.next;
-        self.dirty_len = 0;
+        self.ring.reset_tracking(self.primary.next);
         self.open = false;
     }
 
     #[inline(always)]
     pub(super) fn max_delay_frames(&self) -> f64 {
-        self.scratch.len().saturating_sub(4) as f64
+        self.ring.len().saturating_sub(4) as f64
     }
 
     /// Actual exclusive box and both independently reserved ring capacities.
     /// This read-only accounting view exposes no ring contents or custody.
     pub fn control_storage(&self) -> Option<(usize, [usize; 2])> {
-        let bytes = |ring: &Vec<StereoFrame>| {
-            ring.capacity()
-                .checked_mul(std::mem::size_of::<StereoFrame>())
-        };
-        Some((
-            std::mem::size_of::<Self>(),
-            [bytes(&self.undo)?, bytes(&self.scratch)?],
-        ))
+        Some((std::mem::size_of::<Self>(), self.ring.storage_bytes()?))
     }
 }
 
@@ -119,8 +71,7 @@ impl OwnedProcessorRuntime for Runtime {
         if self.open {
             self.rollback_block();
         }
-        self.dirty_start = self.speculative.next;
-        self.dirty_len = 0;
+        self.ring.begin_block(self.speculative.next);
         self.open = true;
     }
     fn process_block(&mut self, frames: &mut [StereoFrame], _: &dyn hex_lattice::DeviceResources) {
@@ -147,21 +98,15 @@ impl OwnedProcessorRuntime for Runtime {
             return;
         }
         self.primary = self.speculative;
-        self.dirty_len = 0;
+        self.ring.commit();
         self.open = false;
     }
     fn rollback_block(&mut self) {
         if self.direct_commit || !self.open {
             return;
         }
-        Self::restore_undo_interval(
-            &self.undo,
-            &mut self.scratch,
-            self.dirty_start,
-            self.dirty_len,
-        );
+        self.ring.rollback();
         self.speculative = self.primary;
-        self.dirty_len = 0;
         self.open = false;
     }
     fn set_direct_commit(&mut self, enabled: bool) -> bool {
@@ -176,7 +121,7 @@ impl OwnedProcessorRuntime for Runtime {
             self.direct_commit = false;
             if self.open {
                 self.primary = self.speculative;
-                self.dirty_len = 0;
+                self.ring.commit();
                 self.open = false;
             }
         }
@@ -194,8 +139,7 @@ impl OwnedProcessorRuntime for Runtime {
         s.stale_slots = true;
         self.primary = s;
         self.speculative = s;
-        self.dirty_start = 0;
-        self.dirty_len = 0;
+        self.ring.reset_tracking(0);
         self.open = self.direct_commit;
     }
     fn committed_is_quiescent(&self) -> bool {
@@ -220,26 +164,29 @@ impl OwnedProcessorRuntime for Runtime {
             return;
         }
         if let Some(old) = old.as_any().downcast_ref::<Self>() {
-            if self.scratch.len() == old.scratch.len() {
+            if self.ring.len() == old.ring.len() {
                 let start =
-                    (old.primary.next + old.scratch.len() - old.primary.valid) % old.scratch.len();
-                Self::copy_interval(&old.scratch, &mut self.scratch, start, old.primary.valid);
+                    (old.primary.next + old.ring.len() - old.primary.valid) % old.ring.len();
+                self.ring
+                    .copy_committed_range_from(&old.ring, start, old.primary.valid);
                 self.inherit_scalars(old.primary, old.settings);
             } else {
                 // Cross-tier inheritance: copy the most recent chronological frames
                 // that fit the new ring and re-index cursor/valid/nonzero cleanly.
-                let new_len = self.scratch.len();
-                let old_len = old.scratch.len();
+                let new_len = self.ring.len();
+                let old_len = old.ring.len();
                 let copy_len = old.primary.valid.min(new_len);
                 let start = (old.primary.next + old_len - copy_len) % old_len;
                 let first = copy_len.min(old_len - start);
-                self.scratch[..first].copy_from_slice(&old.scratch[start..start + first]);
-                self.scratch[first..copy_len].copy_from_slice(&old.scratch[..copy_len - first]);
+                let old_scratch = old.ring.scratch();
+                let dst_scratch = self.ring.scratch_mut();
+                dst_scratch[..first].copy_from_slice(&old_scratch[start..start + first]);
+                dst_scratch[first..copy_len].copy_from_slice(&old_scratch[..copy_len - first]);
                 let mut inherited = old.primary;
                 inherited.next = copy_len % new_len;
                 inherited.valid = copy_len;
                 if copy_len < old.primary.valid {
-                    inherited.nonzero = self.scratch[..copy_len]
+                    inherited.nonzero = self.ring.scratch()[..copy_len]
                         .iter()
                         .filter(|f| **f != [0.0; 2])
                         .count();
@@ -266,7 +213,7 @@ impl OwnedProcessorRuntime for Runtime {
         let same_len = old
             .as_any()
             .downcast_ref::<Self>()
-            .is_some_and(|o| self.scratch.len() == o.scratch.len());
+            .is_some_and(|o| self.ring.len() == o.ring.len());
         if !same_len {
             self.inherit_from(old);
             if let Some(old) = old.as_any_mut().and_then(|v| v.downcast_mut::<Self>()) {
@@ -275,8 +222,7 @@ impl OwnedProcessorRuntime for Runtime {
             return;
         }
         if let Some(old) = old.as_any_mut().and_then(|v| v.downcast_mut::<Self>()) {
-            std::mem::swap(&mut self.undo, &mut old.undo);
-            std::mem::swap(&mut self.scratch, &mut old.scratch);
+            self.ring.swap_buffers(&mut old.ring);
             self.inherit_scalars(old.primary, old.settings);
             old.reset();
         }
@@ -296,8 +242,7 @@ impl OwnedProcessorRuntime for Runtime {
                 && self.settings == old.settings
                 && !self.settings.flag(FREEZE)
                 && !old.primary.controls.effective_ref().flags.freeze
-                && self.undo.len() == old.undo.len()
-                && self.scratch.len() == old.scratch.len()
+                && self.ring.len() == old.ring.len()
         })
     }
     fn fork_timing_without_signal_history_from(
@@ -318,8 +263,7 @@ impl OwnedProcessorRuntime for Runtime {
         scalar.filters = scalar.filters.map(BandPass::without_signal_memory);
         self.primary = scalar;
         self.speculative = scalar;
-        self.dirty_start = scalar.next;
-        self.dirty_len = 0;
+        self.ring.reset_tracking(scalar.next);
         self.pristine = false;
         true
     }

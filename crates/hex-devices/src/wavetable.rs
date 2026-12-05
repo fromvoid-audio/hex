@@ -30,8 +30,9 @@ pub const MIN_TABLE_COUNT: usize = 1;
 pub const MAX_TABLE_COUNT: usize = 256;
 pub const MAX_TOTAL_FRAMES: usize = MAX_TABLE_COUNT * 2_048;
 pub const MAX_PCM_BYTES: usize = MAX_TOTAL_FRAMES * std::mem::size_of::<[f32; 2]>();
-pub const MIN_SAMPLE_RATE: u32 = 8_000;
-pub const MAX_SAMPLE_RATE: u32 = 192_000;
+pub use hex_lattice_contract::{
+    MAX_DEVICE_SAMPLE_RATE as MAX_SAMPLE_RATE, MIN_DEVICE_SAMPLE_RATE as MIN_SAMPLE_RATE,
+};
 pub const MAX_WORK_FRAMES_PER_BLOCK: usize = 65_536;
 const TWO_POW_64: f64 = 18_446_744_073_709_551_616.0;
 

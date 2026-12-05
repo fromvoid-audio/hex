@@ -41,8 +41,9 @@ const MAX_HZ: f32 = 20_000.0;
 const MAX_GAIN_DB: f32 = 24.0;
 const MIN_Q: f32 = 0.1;
 const MAX_Q: f32 = 18.0;
-const MAX_SAMPLE_RATE: u32 = 192_000;
-const MIN_SAMPLE_RATE: u32 = 8_000;
+use hex_lattice_contract::{
+    MAX_DEVICE_SAMPLE_RATE as MAX_SAMPLE_RATE, MIN_DEVICE_SAMPLE_RATE as MIN_SAMPLE_RATE,
+};
 
 /// A transient EQ band audition target. `edit_lane` selects left/right or
 /// mid/side in those modes; stereo mode auditions the band on both channels.
@@ -116,7 +117,7 @@ const DEFAULT_FREQUENCIES: [f32; BAND_COUNT] = [
 const fn make_descriptors() -> [ParameterDescriptor; 202] {
     let mut descriptors = [ParameterDescriptor {
         id: ParameterId::from_static(1),
-        label: "a enabled",
+        label: hex_lattice_contract::ParameterLabel::from_static("a enabled"),
         kind: ParameterKind::Bool,
         default: ParameterValue::Bool(false),
         presentation: ParameterPresentation::Linear,
@@ -128,21 +129,21 @@ const fn make_descriptors() -> [ParameterDescriptor; 202] {
             let base = bank * 40 + band * 5;
             descriptors[base] = ParameterDescriptor {
                 id: parameter::enabled(bank, band),
-                label: PARAMETER_LABELS[0],
+                label: hex_lattice_contract::ParameterLabel::from_static(PARAMETER_LABELS[0]),
                 kind: ParameterKind::Bool,
                 default: ParameterValue::Bool(false),
                 presentation: ParameterPresentation::Linear,
             };
             descriptors[base + 1] = ParameterDescriptor {
                 id: parameter::kind(bank, band),
-                label: PARAMETER_LABELS[1],
+                label: hex_lattice_contract::ParameterLabel::from_static(PARAMETER_LABELS[1]),
                 kind: ParameterKind::Choice { labels: BAND_TYPES },
                 default: ParameterValue::Choice(0),
                 presentation: ParameterPresentation::Linear,
             };
             descriptors[base + 2] = ParameterDescriptor {
                 id: parameter::frequency(bank, band),
-                label: PARAMETER_LABELS[2],
+                label: hex_lattice_contract::ParameterLabel::from_static(PARAMETER_LABELS[2]),
                 kind: ParameterKind::Float {
                     min: MIN_HZ,
                     max: MAX_HZ,
@@ -153,7 +154,7 @@ const fn make_descriptors() -> [ParameterDescriptor; 202] {
             };
             descriptors[base + 3] = ParameterDescriptor {
                 id: parameter::gain(bank, band),
-                label: PARAMETER_LABELS[3],
+                label: hex_lattice_contract::ParameterLabel::from_static(PARAMETER_LABELS[3]),
                 kind: ParameterKind::Float {
                     min: -MAX_GAIN_DB,
                     max: MAX_GAIN_DB,
@@ -164,7 +165,7 @@ const fn make_descriptors() -> [ParameterDescriptor; 202] {
             };
             descriptors[base + 4] = ParameterDescriptor {
                 id: parameter::q(bank, band),
-                label: PARAMETER_LABELS[4],
+                label: hex_lattice_contract::ParameterLabel::from_static(PARAMETER_LABELS[4]),
                 kind: ParameterKind::Float {
                     min: MIN_Q,
                     max: MAX_Q,
@@ -179,7 +180,7 @@ const fn make_descriptors() -> [ParameterDescriptor; 202] {
     }
     descriptors[200] = ParameterDescriptor {
         id: parameter::MODE,
-        label: "channel mode",
+        label: hex_lattice_contract::ParameterLabel::from_static("channel mode"),
         kind: ParameterKind::Choice {
             labels: CHANNEL_MODES,
         },
@@ -188,7 +189,7 @@ const fn make_descriptors() -> [ParameterDescriptor; 202] {
     };
     descriptors[201] = ParameterDescriptor {
         id: parameter::OUTPUT_GAIN,
-        label: "output gain",
+        label: hex_lattice_contract::ParameterLabel::from_static("output gain"),
         kind: ParameterKind::Float {
             min: 0.0,
             max: 16.0,

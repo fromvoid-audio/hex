@@ -60,14 +60,14 @@ pub const PARAM_MIDI_RACK_BRANCH_2_BYPASS: ParameterId = ParameterId::from_stati
 const DESCRIPTORS: [ParameterDescriptor; 2] = [
     ParameterDescriptor {
         id: PARAM_MIDI_RACK_BRANCH_1_BYPASS,
-        label: "branch 1 bypass",
+        label: hex_lattice_contract::ParameterLabel::from_static("branch 1 bypass"),
         kind: ParameterKind::Bool,
         default: ParameterValue::Bool(false),
         presentation: ParameterPresentation::Linear,
     },
     ParameterDescriptor {
         id: PARAM_MIDI_RACK_BRANCH_2_BYPASS,
-        label: "branch 2 bypass",
+        label: hex_lattice_contract::ParameterLabel::from_static("branch 2 bypass"),
         kind: ParameterKind::Bool,
         default: ParameterValue::Bool(false),
         presentation: ParameterPresentation::Linear,

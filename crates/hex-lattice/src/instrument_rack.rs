@@ -74,7 +74,7 @@ pub const PARAM_BRANCH_2_BYPASS: ParameterId = ParameterId::from_static(4);
 const DESCRIPTORS: [ParameterDescriptor; 4] = [
     ParameterDescriptor {
         id: PARAM_BRANCH_1_GAIN,
-        label: "branch 1 gain",
+        label: hex_lattice_contract::ParameterLabel::from_static("branch 1 gain"),
         kind: ParameterKind::Float {
             min: 0.0,
             max: INSTRUMENT_RACK_MAX_BRANCH_GAIN,
@@ -85,14 +85,14 @@ const DESCRIPTORS: [ParameterDescriptor; 4] = [
     },
     ParameterDescriptor {
         id: PARAM_BRANCH_1_BYPASS,
-        label: "branch 1 bypass",
+        label: hex_lattice_contract::ParameterLabel::from_static("branch 1 bypass"),
         kind: ParameterKind::Bool,
         default: ParameterValue::Bool(false),
         presentation: ParameterPresentation::Linear,
     },
     ParameterDescriptor {
         id: PARAM_BRANCH_2_GAIN,
-        label: "branch 2 gain",
+        label: hex_lattice_contract::ParameterLabel::from_static("branch 2 gain"),
         kind: ParameterKind::Float {
             min: 0.0,
             max: INSTRUMENT_RACK_MAX_BRANCH_GAIN,
@@ -103,7 +103,7 @@ const DESCRIPTORS: [ParameterDescriptor; 4] = [
     },
     ParameterDescriptor {
         id: PARAM_BRANCH_2_BYPASS,
-        label: "branch 2 bypass",
+        label: hex_lattice_contract::ParameterLabel::from_static("branch 2 bypass"),
         kind: ParameterKind::Bool,
         default: ParameterValue::Bool(false),
         presentation: ParameterPresentation::Linear,

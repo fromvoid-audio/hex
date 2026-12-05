@@ -29,8 +29,14 @@ impl EditorView {
                 .provider_parameter()
                 .is_some_and(|parameter| matches!(parameter.value(), 3 | 10));
         let mut actions = vec![
-            ("show automation", Action::Show(entry.clone(), false)),
-            ("add new automation lane", Action::Show(entry.clone(), true)),
+            (
+                "show automation",
+                Action::Show(Box::new(entry.clone()), false),
+            ),
+            (
+                "add new automation lane",
+                Action::Show(Box::new(entry.clone()), true),
+            ),
         ];
         if self.device_automation_read_selection(entry.target)
             == Some(hex_project::AutomationReadSelection::Base)
@@ -99,8 +105,14 @@ impl EditorView {
         }
         let target = entry.target;
         let mut actions = vec![
-            ("show automation", Action::Show(entry.clone(), false)),
-            ("add new automation lane", Action::Show(entry, true)),
+            (
+                "show automation",
+                Action::Show(Box::new(entry.clone()), false),
+            ),
+            (
+                "add new automation lane",
+                Action::Show(Box::new(entry), true),
+            ),
         ];
         actions.extend(self.device_automation_read_action(target));
         if let (Some(class), DeviceAutomationTarget::Vst3 { parameter }) =
@@ -395,7 +407,7 @@ impl EditorView {
                             device,
                             DeviceAutomationTarget::Parameter(parameter.descriptor.id),
                         )
-                        .map(|entry| ("parameter", Action::Show(entry, true)))
+                        .map(|entry| ("parameter", Action::Show(Box::new(entry), true)))
                     })
                     .collect();
                 actions.extend(
@@ -412,7 +424,7 @@ impl EditorView {
                             device,
                             target,
                         )
-                        .map(|entry| ("parameter", Action::Show(entry, true)))
+                        .map(|entry| ("parameter", Action::Show(Box::new(entry), true)))
                     }),
                 );
                 self.open_automation_menu(position, actions, window, cx);
