@@ -118,7 +118,39 @@ impl MacosContainmentPolicy {
     /// Build a deterministic Seatbelt profile denying filesystem writes, reads
     /// outside allowed roots, all network operations, IPC, and descendant forks.
     pub fn render_profile(&self, executable: &Path) -> Result<String, ContainmentError> {
+        self.render_profile_with_executable_roots(executable, &[])
+    }
+
+    /// Like [`Self::render_profile`], additionally permitting `file-map-executable`
+    /// (for in-process `dlopen` of controlled `.clap` modules) solely under
+    /// `executable_roots`, each of which must lie within `allowed_read_roots`.
+    /// `process-exec` remains limited strictly to `executable`.
+    pub fn render_profile_with_executable_roots(
+        &self,
+        executable: &Path,
+        executable_roots: &[PathBuf],
+    ) -> Result<String, ContainmentError> {
         let (canonical_exec, canonical_roots) = self.validate(executable)?;
+        if executable_roots.len() > MAX_ALLOWED_ROOTS {
+            return Err(ContainmentError::TooManyAllowedRoots);
+        }
+        let mut canonical_exec_roots = Vec::with_capacity(executable_roots.len());
+        for root in executable_roots {
+            validate_safe_path(root, "executable_root")?;
+            let canon = root
+                .canonicalize()
+                .map_err(|e| ContainmentError::InvalidPath(format!("executable_root: {e}")))?;
+            validate_safe_path(&canon, "canonical executable_root")?;
+            if !canonical_roots
+                .iter()
+                .any(|allowed| canon.starts_with(allowed))
+            {
+                return Err(ContainmentError::InvalidPath(
+                    "executable_root must lie within allowed_read_roots".into(),
+                ));
+            }
+            canonical_exec_roots.push(canon);
+        }
         let mut profile = String::new();
         profile.push_str("(version 1)\n");
         profile.push_str("(deny default)\n");
@@ -139,7 +171,13 @@ impl MacosContainmentPolicy {
         profile.push_str("\"))\n");
         profile.push_str("(allow file-map-executable (literal \"");
         profile.push_str(&canonical_exec.to_string_lossy());
-        profile.push_str("\") (subpath \"/usr/lib\") (subpath \"/System/Library\"))\n");
+        profile.push_str("\") (subpath \"/usr/lib\") (subpath \"/System/Library\")");
+        for root in &canonical_exec_roots {
+            profile.push_str(" (subpath \"");
+            profile.push_str(&root.to_string_lossy());
+            profile.push_str("\")");
+        }
+        profile.push_str(")\n");
         profile.push_str(
             "(allow file-read* \
              (literal \"/\") \
