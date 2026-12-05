@@ -131,6 +131,7 @@ pub fn render_prepared_with_options(
     options: ExportOptions,
     mut pages: Option<&mut dyn PreparedExportPages>,
 ) -> Result<ExportReport, ExportError> {
+    reject_active_external_hardware(&spec.revision)?;
     options.validate()?;
     let source_rate = spec.revision.arrangement().sample_rate();
     if options.is_identity(source_rate) {

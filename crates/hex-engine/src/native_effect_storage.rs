@@ -128,6 +128,7 @@ pub(crate) fn pair_bytes(
         hex_devices::channel_eq::ChannelEqRuntime,
         hex_devices::redux::ReduxRuntime,
         hex_devices::erosion::ErosionRuntime,
+        hex_devices::external_audio_effect::ExternalAudioEffectRuntime,
         hex_devices::multiband_dynamics::MultibandDynamicsRuntime,
         hex_devices::phaser_flanger::PhaserFlangerRuntime,
     );
@@ -146,6 +147,7 @@ pub(crate) fn pair_bytes(
                 || entry.runtime_types_are::<hex_devices::channel_eq::ChannelEqRuntime>()
                 || entry.runtime_types_are::<hex_devices::redux::ReduxRuntime>()
                 || entry.runtime_types_are::<hex_devices::erosion::ErosionRuntime>()
+                || entry.runtime_types_are::<hex_devices::external_audio_effect::ExternalAudioEffectRuntime>()
                 || entry
                     .runtime_types_are::<hex_devices::multiband_dynamics::MultibandDynamicsRuntime>(
                     )
@@ -175,6 +177,7 @@ pub(crate) fn is_closed_type(id: hex_lattice_contract::DeviceTypeId) -> bool {
         || id == hex_devices::channel_eq::CHANNEL_EQ_TYPE_ID
         || id == hex_devices::redux::REDUX_TYPE_ID
         || id == hex_devices::erosion::EROSION_TYPE_ID
+        || id == hex_devices::external_audio_effect::EXTERNAL_AUDIO_EFFECT_TYPE_ID
         || id == hex_devices::multiband_dynamics::MULTIBAND_DYNAMICS_TYPE_ID
         || id == hex_devices::phaser_flanger::PHASER_FLANGER_TYPE_ID
         || id == hex_devices::rattle::RATTLE_TYPE_ID

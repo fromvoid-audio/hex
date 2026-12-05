@@ -222,6 +222,76 @@ impl Project {
     pub fn main_latency_frames(&self) -> u32 {
         self.main_output_latency_frames
     }
+    /// Returns `true` when any active (non-bypassed) External Audio Effect or
+    /// External Instrument is present on any track, return bus, source effect
+    /// chain, or the Main device chain (including nested Drum/Instrument Racks).
+    pub fn has_active_external_hardware_devices(&self) -> bool {
+        fn is_external_hardware_type(type_id: hex_lattice_contract::DeviceTypeId) -> bool {
+            type_id == hex_lattice_contract::EXTERNAL_AUDIO_EFFECT_TYPE_ID
+                || type_id == hex_lattice_contract::EXTERNAL_INSTRUMENT_TYPE_ID
+        }
+        fn state_has_active_external_hardware(
+            state: &hex_lattice_contract::NativeDeviceState,
+            depth: usize,
+        ) -> bool {
+            if is_external_hardware_type(state.type_id()) {
+                return true;
+            }
+            if depth >= hex_lattice::instrument_rack::INSTRUMENT_RACK_MAX_DEPTH {
+                return false;
+            }
+            if state.type_id() == hex_lattice::drum_rack::DRUM_RACK_TYPE_ID
+                && let Ok(spec) =
+                    hex_lattice::drum_rack::DrumRackSpec::decode_and_migrate_state(state)
+            {
+                return spec.pads.iter().any(|pad| {
+                    !pad.muted
+                        && pad.state.as_ref().is_some_and(|child| {
+                            state_has_active_external_hardware(child, depth + 1)
+                        })
+                });
+            }
+            if state.type_id() == hex_lattice::instrument_rack::INSTRUMENT_RACK_TYPE_ID
+                && let Ok(spec) =
+                    hex_lattice::instrument_rack::InstrumentRackSpec::decode_and_migrate_state(
+                        state,
+                    )
+            {
+                return spec.branches.iter().any(|branch| {
+                    !branch.bypassed
+                        && branch.state.as_ref().is_some_and(|child| {
+                            state_has_active_external_hardware(child, depth + 1)
+                        })
+                });
+            }
+            false
+        }
+        fn chain_has_active_external_hardware(
+            chain: &[hex_lattice::PreparedRuntimeInstance],
+        ) -> bool {
+            chain.iter().any(|instance| {
+                !instance.bypassed && is_external_hardware_type(instance.device_type)
+            })
+        }
+
+        chain_has_active_external_hardware(&self.main_device_chain)
+            || self
+                .return_buses
+                .iter()
+                .any(|bus| chain_has_active_external_hardware(&bus.device_chain))
+            || self
+                .source_effects
+                .iter()
+                .any(|stage| chain_has_active_external_hardware(&stage.instances))
+            || self.tracks.iter().any(|track| {
+                chain_has_active_external_hardware(&track.device_chain)
+                    || (!track.instrument_bypassed
+                        && track
+                            .instrument_state
+                            .as_ref()
+                            .is_some_and(|state| state_has_active_external_hardware(state, 0)))
+            })
+    }
     /// Pre-Main arrival latency (aligned tracks/returns before serial Main processors).
     pub(crate) fn pre_main_arrival_latency_frames(&self) -> u32 {
         self.signal_graph

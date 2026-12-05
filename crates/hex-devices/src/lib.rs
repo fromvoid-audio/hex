@@ -39,6 +39,8 @@ pub use eq8::flexible as eq;
 pub mod eq_panel;
 pub mod eq_three;
 pub mod erosion;
+pub mod external_audio_effect;
+pub mod external_instrument;
 pub mod filter;
 pub mod filter_delay;
 pub mod fm4;
@@ -90,7 +92,7 @@ use hex_lattice_contract::{
 };
 use std::sync::OnceLock;
 
-static BUILTIN_NATIVE_DEVICES: [&dyn hex_lattice::NativeDeviceDefinition; 22] = [
+static BUILTIN_NATIVE_DEVICES: [&dyn hex_lattice::NativeDeviceDefinition; 23] = [
     &utility::UTILITY_DEFINITION,
     &eq8::EQ8_DEFINITION,
     &eq::EQ_DEFINITION,
@@ -113,8 +115,9 @@ static BUILTIN_NATIVE_DEVICES: [&dyn hex_lattice::NativeDeviceDefinition; 22] = 
     &shifter::SHIFTER_DEFINITION,
     &multiband_dynamics::MULTIBAND_DYNAMICS_DEFINITION,
     &filter_delay::FILTER_DELAY_DEFINITION,
+    &external_audio_effect::EXTERNAL_AUDIO_EFFECT_DEFINITION,
 ];
-static BUILTIN_LEAF_INSTRUMENTS: [&dyn NativeInstrumentDefinition; 7] = [
+static BUILTIN_LEAF_INSTRUMENTS: [&dyn NativeInstrumentDefinition; 8] = [
     &SINE_INSTRUMENT,
     &sampler::catalog::DEFINITION,
     &multisample::MULTISAMPLE_DEFINITION,
@@ -122,6 +125,7 @@ static BUILTIN_LEAF_INSTRUMENTS: [&dyn NativeInstrumentDefinition; 7] = [
     &fm4::device::FM4_DEFINITION,
     &operator_state::OPERATOR_METADATA,
     &subtractive::SUBTRACTIVE_DEFINITION,
+    &external_instrument::EXTERNAL_INSTRUMENT_DEFINITION,
 ];
 static BUILTIN_NATIVE_DEVICE_REGISTRY: OnceLock<hex_lattice::NativeDeviceRegistry<'static>> =
     OnceLock::new();
@@ -129,7 +133,7 @@ static BUILTIN_LEAF_INSTRUMENT_REGISTRY: OnceLock<hex_lattice::NativeInstrumentR
     OnceLock::new();
 static BUILTIN_DRUM_RACK_DEFINITION: OnceLock<hex_lattice::drum_rack::DrumRackDefinition<'static>> =
     OnceLock::new();
-static BUILTIN_NATIVE_INSTRUMENTS: OnceLock<[&'static dyn NativeInstrumentDefinition; 8]> =
+static BUILTIN_NATIVE_INSTRUMENTS: OnceLock<[&'static dyn NativeInstrumentDefinition; 9]> =
     OnceLock::new();
 static BUILTIN_NATIVE_INSTRUMENT_REGISTRY: OnceLock<
     hex_lattice::NativeInstrumentRegistry<'static>,
@@ -212,6 +216,7 @@ pub fn native_instrument_registry()
             BUILTIN_LEAF_INSTRUMENTS[4],
             BUILTIN_LEAF_INSTRUMENTS[5],
             BUILTIN_LEAF_INSTRUMENTS[6],
+            BUILTIN_LEAF_INSTRUMENTS[7],
             drum_def,
         ]
     });

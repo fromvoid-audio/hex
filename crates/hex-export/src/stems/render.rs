@@ -9,6 +9,7 @@ pub(super) fn render_stems_with_resources_and_hook(
     mut pages: Option<&mut dyn PreparedExportPages>,
     mut foreign: Option<&mut dyn crate::ForeignBounceRenderer>,
 ) -> Result<ExportReport, ExportError> {
+    reject_active_external_hardware(&spec.revision)?;
     let StemBatchSpec {
         path,
         revision,

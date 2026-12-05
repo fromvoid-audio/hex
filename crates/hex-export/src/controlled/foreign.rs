@@ -9,6 +9,7 @@ pub fn render_prepared_with_foreign(
     pages: Option<&mut dyn PreparedExportPages>,
     foreign: &mut dyn crate::ForeignBounceRenderer,
 ) -> Result<ExportReport, ExportError> {
+    reject_active_external_hardware(&spec.revision)?;
     if foreign.requires_realtime_fallback() {
         return Err(ExportError::Invalid(
             "offline vst3 plugin requires real-time render fallback",
@@ -216,6 +217,7 @@ pub(super) fn render_prepared_using_pages(
     spec: ExportJobSpec<'_>,
     mut pages: Option<&mut dyn PreparedExportPages>,
 ) -> Result<ExportReport, ExportError> {
+    reject_active_external_hardware(&spec.revision)?;
     let ExportJobSpec {
         path,
         revision,
@@ -334,6 +336,7 @@ pub fn render_control_sampler_with_policy(
     spec: ExportJobSpec<'_>,
     sources: hex_engine::native_device_resources::ControlSamplerSources,
 ) -> Result<ExportReport, ExportError> {
+    reject_active_external_hardware(&spec.revision)?;
     let ExportJobSpec {
         path,
         revision,

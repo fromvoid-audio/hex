@@ -59,6 +59,8 @@ mod bounce;
 mod controlled;
 mod dither;
 mod encoding;
+#[cfg(test)]
+mod external_hardware_tests;
 mod format;
 #[cfg(test)]
 mod publication_tests;
@@ -281,6 +283,18 @@ impl Error for ExportError {
     }
 }
 
+pub(crate) const EXTERNAL_HARDWARE_EXPORT_ERROR: &str =
+    "external hardware device requires real-time export or freeze";
+
+pub(crate) fn reject_active_external_hardware(
+    revision: &PreparedRevision,
+) -> Result<(), ExportError> {
+    if revision.has_active_external_hardware_devices() {
+        return Err(ExportError::Invalid(EXTERNAL_HARDWARE_EXPORT_ERROR));
+    }
+    Ok(())
+}
+
 /// Render a linear arrangement range and publish it without replacing an existing path.
 ///
 /// Empty ranges create a valid 44-byte WAV, matching the CLI's prior export behavior.
@@ -292,6 +306,9 @@ pub fn render_new(
     start: u64,
     frames: u64,
 ) -> Result<ExportReport, ExportError> {
+    if project.has_active_external_hardware_devices() {
+        return Err(ExportError::Invalid(EXTERNAL_HARDWARE_EXPORT_ERROR));
+    }
     let end = start
         .checked_add(frames)
         .ok_or(ExportError::Invalid("frame range overflows"))?;
@@ -321,6 +338,7 @@ pub fn render_prepared_new(
     start: u64,
     frames: u64,
 ) -> Result<ExportReport, ExportError> {
+    reject_active_external_hardware(&revision)?;
     if start != 0 && revision.has_arrangement_mutable_instruments() {
         return Err(ExportError::Invalid(
             "nonzero range start with a mutable arrangement instrument is unsupported",
@@ -369,6 +387,7 @@ pub fn render_prepared_new_with_device_resources(
     start: u64,
     frames: u64,
 ) -> Result<ExportReport, ExportError> {
+    reject_active_external_hardware(&revision)?;
     let sample_rate = revision.arrangement().sample_rate();
     let latency = if frames == 0 {
         0
