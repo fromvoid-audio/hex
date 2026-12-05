@@ -16,7 +16,7 @@ use rustix::process::{self, Pid, Signal, WaitId, WaitIdOptions};
 use std::{
     io::Write,
     os::{
-        fd::OwnedFd,
+        fd::{AsFd, OwnedFd},
         unix::{
             net::UnixStream,
             process::{CommandExt, ExitStatusExt},
@@ -29,6 +29,106 @@ use std::{
 
 const DIAGNOSTIC_LIMIT: usize = 64 * 1024;
 const CLEANUP_BUDGET: Duration = Duration::from_millis(500);
+const CANCEL_POLL_SLICE: Duration = Duration::from_millis(10);
+
+fn poll_timespec(duration: Duration) -> rustix::event::Timespec {
+    rustix::event::Timespec {
+        tv_sec: i64::try_from(duration.as_secs()).unwrap_or(i64::MAX),
+        tv_nsec: i64::from(duration.subsec_nanos()),
+    }
+}
+
+/// Wait up to `grace` for `pid` to exit, waking immediately when `exit_watch`
+/// observes peer close/readability (`POLLIN`/`POLLHUP`) or on `SIGCHLD`
+/// (`EINTR` from `poll(2)`), without busy-spinning on stale or unread fds.
+fn wait_for_exit_or_grace<Fd: AsFd>(
+    pid: Pid,
+    mut exit_watch: Option<&Fd>,
+    grace: Duration,
+) -> bool {
+    let deadline = Instant::now() + grace;
+    let mut post_event_yielded = false;
+    loop {
+        match observe(pid) {
+            Ok(true) | Err(_) => return true,
+            Ok(false) => {}
+        }
+        let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+            return false;
+        };
+        if remaining.is_zero() {
+            return false;
+        }
+        if let Some(fd) = exit_watch {
+            let timeout = poll_timespec(remaining);
+            let mut fds = [rustix::event::PollFd::new(fd, rustix::event::PollFlags::IN)];
+            match rustix::event::poll(&mut fds, Some(&timeout)) {
+                Ok(0) => return false,
+                Ok(_) => {
+                    // Peer closed or became readable without consuming bytes
+                    // owned by the final drain; retire the watch fd so we
+                    // never busy-spin if the child has not yet exited.
+                    exit_watch = None;
+                }
+                Err(rustix::io::Errno::INTR) => {}
+                Err(_) => exit_watch = None,
+            }
+            continue;
+        }
+        if !post_event_yielded {
+            post_event_yielded = true;
+            std::thread::yield_now();
+            continue;
+        }
+        let slice = remaining.min(Duration::from_millis(1));
+        let timeout = poll_timespec(slice);
+        let _ = rustix::event::poll(&mut [], Some(&timeout));
+    }
+}
+
+/// Event-driven wait on active scan channels. Closed/EOF descriptors are
+/// excluded so `poll(2)` never busy-spins; `SIGCHLD`/`SIGINT`/`SIGTERM`
+/// interrupt the wait immediately with `EINTR`.
+#[allow(clippy::too_many_arguments)]
+fn wait_scan_io_event<A: AsFd, B: AsFd, C: AsFd>(
+    channel: &A,
+    read_channel: bool,
+    write_channel: bool,
+    stdout: &B,
+    read_stdout: bool,
+    stderr: &C,
+    read_stderr: bool,
+    timeout: Duration,
+) {
+    if timeout.is_zero() {
+        return;
+    }
+    let mut fds = Vec::with_capacity(3);
+    let mut channel_flags = rustix::event::PollFlags::empty();
+    if read_channel {
+        channel_flags |= rustix::event::PollFlags::IN;
+    }
+    if write_channel {
+        channel_flags |= rustix::event::PollFlags::OUT;
+    }
+    if !channel_flags.is_empty() {
+        fds.push(rustix::event::PollFd::new(channel, channel_flags));
+    }
+    if read_stdout {
+        fds.push(rustix::event::PollFd::new(
+            stdout,
+            rustix::event::PollFlags::IN,
+        ));
+    }
+    if read_stderr {
+        fds.push(rustix::event::PollFd::new(
+            stderr,
+            rustix::event::PollFlags::IN,
+        ));
+    }
+    let ts = poll_timespec(timeout);
+    let _ = rustix::event::poll(&mut fds, Some(&ts));
+}
 
 pub struct Pending {
     process: NativeChild,
@@ -44,17 +144,43 @@ impl Pending {
     pub fn poll(&mut self) -> Result<bool, String> {
         poll_child(&mut self.process, &mut self.cleanup)
     }
+
+    /// Wait up to `timeout` for child exit via the exit watch descriptor
+    /// (`POLLIN`/`POLLHUP`) or `SIGCHLD` (`EINTR` from `poll(2)`), retiring the
+    /// watch fd on readiness so subsequent waits never busy-spin.
+    pub fn wait_event(&mut self, timeout: Duration) {
+        if timeout.is_zero() {
+            return;
+        }
+        let ts = poll_timespec(timeout);
+        if let Some(ref fd) = self.process.exit_watch {
+            let mut fds = [rustix::event::PollFd::new(fd, rustix::event::PollFlags::IN)];
+            match rustix::event::poll(&mut fds, Some(&ts)) {
+                Ok(n) if n > 0 => {
+                    self.process.exit_watch = None;
+                }
+                Err(rustix::io::Errno::INTR) | Ok(_) => {}
+                Err(_) => {
+                    self.process.exit_watch = None;
+                }
+            }
+        } else {
+            let _ = rustix::event::poll(&mut [], Some(&ts));
+        }
+    }
 }
 
 trait ChildOperations {
     fn observe(&mut self) -> Result<bool, String>;
     fn group_signal(&mut self, signal: Signal) -> GroupOutcome;
+    fn wait_exit_grace(&mut self, grace: Duration);
     fn direct_kill(&mut self) -> String;
     fn reap(&mut self) -> Result<std::process::ExitStatus, String>;
 }
 struct NativeChild {
     child: Child,
     pid: Pid,
+    exit_watch: Option<UnixStream>,
 }
 impl ChildOperations for NativeChild {
     fn observe(&mut self) -> Result<bool, String> {
@@ -62,6 +188,9 @@ impl ChildOperations for NativeChild {
     }
     fn group_signal(&mut self, signal: Signal) -> GroupOutcome {
         signal_group(self.pid, signal)
+    }
+    fn wait_exit_grace(&mut self, grace: Duration) {
+        let _ = wait_for_exit_or_grace(self.pid, self.exit_watch.as_ref(), grace);
     }
     fn direct_kill(&mut self) -> String {
         match self.child.kill() {
@@ -126,7 +255,7 @@ fn retire_child(process: &mut impl ChildOperations, cleanup: &mut Cleanup) -> Re
     };
     cleanup.original_group_term = Some(process.group_signal(Signal::TERM));
     if !cleanup.exit_observed_before_signals {
-        std::thread::sleep(Duration::from_millis(5));
+        process.wait_exit_grace(Duration::from_millis(5));
     }
     cleanup.original_group_kill = Some(process.group_signal(Signal::KILL));
     if !cleanup.exit_observed_before_signals {
@@ -272,9 +401,14 @@ pub fn run(
         .stderr(Stdio::from(OwnedFd::from(err_peer)))
         .spawn()
         .map_err(|e| format!("trusted helper spawn failed: {e}"))?;
+    let exit_watch = stdout.try_clone().ok();
     let pid = Pid::from_child(&child);
     let mut owner = Pending {
-        process: NativeChild { child, pid },
+        process: NativeChild {
+            child,
+            pid,
+            exit_watch,
+        },
         cleanup: Cleanup {
             descendants: "unknown".into(),
             pending: true,
@@ -284,6 +418,9 @@ pub fn run(
     };
     let _ = writeln!(std::io::stderr(), "mac scan: owned helper started");
     let mut sent = 0;
+    let mut channel_eof = false;
+    let mut stdout_eof = false;
+    let mut stderr_eof = false;
     let mut incoming = Vec::new();
     let mut out = Vec::new();
     let mut err = Vec::new();
@@ -324,8 +461,9 @@ pub fn run(
                 }
             }
             let eof = drain(&mut channel, &mut incoming, protocol::FRAME_LIMIT)?;
-            drain(&mut stdout, &mut out, DIAGNOSTIC_LIMIT)?;
-            drain(&mut stderr, &mut err, DIAGNOSTIC_LIMIT)?;
+            channel_eof |= eof;
+            stdout_eof |= drain(&mut stdout, &mut out, DIAGNOSTIC_LIMIT)?;
+            stderr_eof |= drain(&mut stderr, &mut err, DIAGNOSTIC_LIMIT)?;
             if staged.is_some() && !incoming.is_empty() {
                 return Err("trailing data after terminal scan frame".into());
             }
@@ -375,7 +513,23 @@ pub fn run(
             if eof && staged.is_none() && (!terminal_phase || incoming.is_empty()) {
                 return Err("scan protocol closed before terminal result".into());
             }
-            std::thread::sleep(Duration::from_millis(2));
+            let wait_slice = match deadline_started {
+                Some(started) => match deadline.checked_sub(started.elapsed()) {
+                    None | Some(Duration::ZERO) => continue,
+                    Some(remaining) => remaining.min(CANCEL_POLL_SLICE),
+                },
+                None => CANCEL_POLL_SLICE,
+            };
+            wait_scan_io_event(
+                &channel,
+                !channel_eof,
+                sent < outgoing.len(),
+                &stdout,
+                !stdout_eof,
+                &stderr,
+                !stderr_eof,
+                wait_slice,
+            );
         }
         Ok(())
     })();
@@ -387,8 +541,8 @@ pub fn run(
     if let Err(error) = retire_child(&mut owner.process, &mut owner.cleanup) {
         cause.get_or_insert(error);
     }
-    let cleanup_started = Instant::now();
-    while !owner.cleanup.custody_lost && cleanup_started.elapsed() < CLEANUP_BUDGET {
+    let cleanup_deadline = Instant::now() + CLEANUP_BUDGET;
+    while !owner.cleanup.custody_lost {
         match owner.poll() {
             Ok(true) => break,
             Ok(false) => {}
@@ -397,7 +551,13 @@ pub fn run(
                 break;
             }
         }
-        std::thread::sleep(Duration::from_millis(2));
+        let Some(remaining) = cleanup_deadline.checked_duration_since(Instant::now()) else {
+            break;
+        };
+        if remaining.is_zero() {
+            break;
+        }
+        owner.wait_event(remaining.min(Duration::from_millis(25)));
     }
     // Bounded final drains with early exit; EOF is not a prerequisite or descendant proof.
     for _ in 0..final_drain_passes(protocol::FRAME_LIMIT) {
@@ -512,6 +672,7 @@ mod tests {
                 GroupOutcome::Sent
             }
         }
+        fn wait_exit_grace(&mut self, _grace: Duration) {}
         fn direct_kill(&mut self) -> String {
             self.events.push("direct kill");
             "requested".into()
@@ -658,6 +819,82 @@ mod tests {
             started.elapsed() < Duration::from_millis(25),
             "8 already-exited retirements should skip the 5 ms sleep (took {:?})",
             started.elapsed()
+        );
+    }
+
+    #[test]
+    fn wait_scan_io_event_and_exit_grace_wake_immediately_without_sleeping() {
+        let (channel, channel_peer) = UnixStream::pair().expect("channel pair");
+        let (stdout, _stdout_peer) = UnixStream::pair().expect("stdout pair");
+        let (stderr, _stderr_peer) = UnixStream::pair().expect("stderr pair");
+        let _ = channel_peer.shutdown(std::net::Shutdown::Write);
+        drop(channel_peer);
+
+        // Pipe EOF on an active channel wakes `poll(2)` immediately instead of
+        // waiting out a long 5 s timeout.
+        let started = Instant::now();
+        wait_scan_io_event(
+            &channel,
+            true,
+            false,
+            &stdout,
+            true,
+            &stderr,
+            true,
+            Duration::from_secs(5),
+        );
+        assert!(
+            started.elapsed() < Duration::from_millis(100),
+            "wait_scan_io_event should wake immediately on channel EOF (took {:?})",
+            started.elapsed()
+        );
+
+        // `wait_for_exit_or_grace` wakes immediately on child-pipe EOF/POLLIN
+        // without sleeping through a 5 s grace window, and preserves unread bytes.
+        let (mut watch, child_stdout) = UnixStream::pair().expect("watch pair");
+        let mut child = Command::new("/bin/sh")
+            .args(["-c", "printf 'unread-before-exit'"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::from(OwnedFd::from(child_stdout)))
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn child with exit watch");
+        let pid = Pid::from_child(&child);
+        let started = Instant::now();
+        let exited = wait_for_exit_or_grace(pid, Some(&watch), Duration::from_secs(5));
+        let elapsed = started.elapsed();
+        let _ = child.wait();
+        assert!(exited, "child exit should be observed before grace timeout");
+        assert!(
+            elapsed < Duration::from_millis(250),
+            "wait_for_exit_or_grace should wake immediately on child exit (took {elapsed:?})"
+        );
+        let mut preserved = Vec::new();
+        std::io::Read::read_to_end(&mut watch, &mut preserved).expect("read preserved stdout");
+        assert_eq!(preserved, b"unread-before-exit");
+
+        // Quiet child that writes nothing still wakes immediately when it exits
+        // and the OS closes its inherited socket end.
+        let (quiet_watch, quiet_peer) = UnixStream::pair().expect("quiet watch pair");
+        let mut quiet_child = Command::new("/usr/bin/true")
+            .stdin(Stdio::null())
+            .stdout(Stdio::from(OwnedFd::from(quiet_peer)))
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn quiet child");
+        let quiet_pid = Pid::from_child(&quiet_child);
+        let started = Instant::now();
+        let quiet_exited =
+            wait_for_exit_or_grace(quiet_pid, Some(&quiet_watch), Duration::from_secs(5));
+        let quiet_elapsed = started.elapsed();
+        let _ = quiet_child.wait();
+        assert!(
+            quiet_exited,
+            "quiet child exit should be observed immediately"
+        );
+        assert!(
+            quiet_elapsed < Duration::from_millis(250),
+            "quiet child wait should wake immediately on pipe EOF (took {quiet_elapsed:?})"
         );
     }
 }

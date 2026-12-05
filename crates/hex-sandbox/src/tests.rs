@@ -1,5 +1,5 @@
 use super::*;
-use gpui::{Focusable, Modifiers, MouseButton, TestAppContext, VisualTestContext, size};
+use gpui::{Entity, Focusable, Modifiers, MouseButton, TestAppContext, VisualTestContext, size};
 
 struct RestoreTheme(hex_preferences::ThemePreferences);
 impl Drop for RestoreTheme {
@@ -10,25 +10,34 @@ impl Drop for RestoreTheme {
 fn selector(value: String) -> &'static str {
     Box::leak(value.into_boxed_str())
 }
-fn open(cx: &mut TestAppContext, entry: Entry) -> (gpui::AnyWindowHandle, Entity<Gallery>) {
+fn open(cx: &mut TestAppContext, key: &str) -> (gpui::AnyWindowHandle, Entity<Gallery>) {
     cx.update(hex_widgets::bind_numeric_control_keys);
     theme::apply_preferences(hex_preferences::ThemePreferences::default());
-    let handle = cx.add_window(|_, cx| {
+    let key = key.to_owned();
+    let handle = cx.add_window(move |_, cx| {
         let mut view = Gallery::new(cx);
-        view.entry = entry;
-        view.ensure_fixture(cx);
+        view.select_key_for_test(&key, cx);
         view
     });
     let window = *handle;
     let view = handle.root(cx).expect("gallery root");
     (window, view)
 }
-fn choose(visual: &mut VisualTestContext, view: &Entity<Gallery>, entry: Entry) {
-    visual.update(|window, cx| view.update(cx, |view, cx| view.choose_entry(entry, window, cx)));
+fn choose_index(visual: &mut VisualTestContext, view: &Entity<Gallery>, index: usize) {
+    visual.update(|window, cx| view.update(cx, |view, cx| view.choose_index(index, window, cx)));
     visual.run_until_parked();
 }
-fn number_id(entry: Entry, index: usize, suffix: &str) -> &'static str {
-    selector(format!("fixture-{}-numeric-{index}{suffix}", entry.key()))
+fn choose_key(visual: &mut VisualTestContext, view: &Entity<Gallery>, key: &str) {
+    let index = view.read_with(visual, |view, _| {
+        view.entries
+            .iter()
+            .position(|entry| entry.key == key)
+            .unwrap_or_else(|| panic!("missing gallery entry {key}"))
+    });
+    choose_index(visual, view, index);
+}
+fn number_id(key: &str, index: usize, suffix: &str) -> &'static str {
+    selector(format!("fixture-{key}-numeric-{index}{suffix}"))
 }
 
 #[gpui::test]
@@ -36,13 +45,18 @@ fn catalog_fixture_track_return_labels_reuse_production_geometry_in_bounded_view
     cx: &mut TestAppContext,
 ) {
     let _restore = RestoreTheme(theme::preferences());
-    let (handle, view) = open(cx, Entry::Utility);
+    let (handle, view) = open(cx, "utility");
     let mut visual = VisualTestContext::from_window(handle, cx);
+    let entries = view.read_with(cx, |view, _| view.entries.clone());
+    assert!(
+        entries.iter().filter(|e| e.type_id.is_some()).count() >= 41,
+        "gallery must render every built-in native device"
+    );
     for (width, alternate) in [(760.0, false), (1320.0, true)] {
         view.update(cx, |view, cx| view.set_alternate(alternate, cx));
         visual.simulate_resize(size(px(width), px(660.0)));
-        for entry in ENTRIES {
-            choose(&mut visual, &view, entry);
+        for (index, entry) in entries.iter().enumerate() {
+            choose_index(&mut visual, &view, index);
             let viewport = visual.debug_bounds("sample-viewport").unwrap();
             assert!(viewport.origin.x >= px(0.0) && viewport.right() <= px(width));
             assert!(viewport.origin.y >= px(0.0) && viewport.bottom_left().y <= px(660.0));
@@ -55,7 +69,8 @@ fn catalog_fixture_track_return_labels_reuse_production_geometry_in_bounded_view
                     px(entry.width() + hex_widgets::DEVICE_FRAME_HEADER_WIDTH),
                     px(200.0)
                 ),
-                "{entry:?}"
+                "{}",
+                entry.key
             );
             assert_eq!(
                 header.size.width,
@@ -64,15 +79,15 @@ fn catalog_fixture_track_return_labels_reuse_production_geometry_in_bounded_view
             assert_eq!(body.size.height, px(device_composition::BODY_HEIGHT));
             assert_eq!(body.origin.x, header.right());
             assert_eq!(body.origin.y, header.origin.y);
-            if entry == Entry::Vector {
-                for index in 0..12 {
+            if entry.composition == CompositionKind::Vector {
+                for numeric_index in 0..12 {
                     let slider = visual
-                        .debug_bounds(number_id(entry, index, "-slider"))
+                        .debug_bounds(number_id(&entry.key, numeric_index, "-slider"))
                         .unwrap();
                     assert_eq!(slider.size, size(px(58.0), px(14.0)));
                     assert!(
                         visual
-                            .debug_bounds(number_id(entry, index, "-knob"))
+                            .debug_bounds(number_id(&entry.key, numeric_index, "-knob"))
                             .is_none()
                     );
                 }
@@ -94,7 +109,8 @@ fn catalog_fixture_track_return_labels_reuse_production_geometry_in_bounded_view
                 .expect("painted production card");
             assert!(
                 mask.right() <= viewport.scale(scale).right(),
-                "wide cards stay clipped to the viewport"
+                "wide cards stay clipped to the viewport ({})",
+                entry.key
             );
             for (toggle, panel) in [
                 ("device-macro-toggle", "device-macro-panel"),
@@ -130,12 +146,14 @@ fn catalog_fixture_track_return_labels_reuse_production_geometry_in_bounded_view
                 assert_eq!(
                     visual.debug_bounds("catalog-card"),
                     Some(card),
-                    "{entry:?} Return"
+                    "{} Return",
+                    entry.key
                 );
                 assert_eq!(
                     visual.debug_bounds("fixture-body"),
                     Some(body),
-                    "{entry:?} Return body"
+                    "{} Return body",
+                    entry.key
                 );
             }
         }
@@ -147,14 +165,14 @@ fn selection_focus_hover_and_bypass_preserve_body_paint_and_real_control_footpri
     cx: &mut TestAppContext,
 ) {
     let _restore = RestoreTheme(theme::preferences());
-    let (handle, view) = open(cx, Entry::Utility);
+    let (handle, view) = open(cx, "utility");
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.update(|window, _| window.activate_window());
     visual.run_until_parked();
     let body = visual.debug_bounds("fixture-body").unwrap();
     let paint = visual.rendered_background("fixture-body");
     let field = visual
-        .debug_bounds(number_id(Entry::Utility, 0, "-value"))
+        .debug_bounds(number_id("utility", 0, "-value"))
         .unwrap();
     visual.simulate_click(field.center(), Modifiers::default());
     visual.run_until_parked();
@@ -175,7 +193,7 @@ fn selection_focus_hover_and_bypass_preserve_body_paint_and_real_control_footpri
     visual.simulate_click(bypass.center(), Modifiers::default());
     view.read_with(cx, |view, _| assert!(view.bypassed));
     assert_eq!(
-        visual.debug_bounds(number_id(Entry::Utility, 0, "-value")),
+        visual.debug_bounds(number_id("utility", 0, "-value")),
         Some(field)
     );
     assert_eq!(visual.rendered_background("fixture-body"), paint);
@@ -200,7 +218,7 @@ fn selection_focus_hover_and_bypass_preserve_body_paint_and_real_control_footpri
 fn header_power_toggle_keeps_owner_state_when_disabled_and_has_a_full_hit_target(
     cx: &mut TestAppContext,
 ) {
-    let (handle, view) = open(cx, Entry::Utility);
+    let (handle, view) = open(cx, "utility");
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.run_until_parked();
     let target = visual.debug_bounds("fixture-header-bypass").unwrap();
@@ -273,15 +291,15 @@ fn long_active_numeric_draft_keeps_entity_focus_bounds_and_text_across_theme_sel
     cx: &mut TestAppContext,
 ) {
     let _restore = RestoreTheme(theme::preferences());
-    let (handle, view) = open(cx, Entry::Utility);
+    let (handle, view) = open(cx, "utility");
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.update(|window, _| window.activate_window());
     visual.run_until_parked();
     let number = view.read_with(cx, |view, _| {
-        view.fixtures[&Entry::Utility].numbers[0].entity.clone()
+        view.fixtures["utility"].numbers[0].entity.clone()
     });
     let field = visual
-        .debug_bounds(number_id(Entry::Utility, 0, "-value"))
+        .debug_bounds(number_id("utility", 0, "-value"))
         .unwrap();
     visual.simulate_click(field.center(), Modifiers::default());
     visual.simulate_keystrokes("cmd-a");
@@ -295,7 +313,7 @@ fn long_active_numeric_draft_keeps_entity_focus_bounds_and_text_across_theme_sel
     visual.run_until_parked();
     view.read_with(cx, |view, app| {
         assert_eq!(
-            view.fixtures[&Entry::Utility].numbers[0].entity.entity_id(),
+            view.fixtures["utility"].numbers[0].entity.entity_id(),
             number.entity_id()
         );
         assert!(number.read(app).is_editing());
@@ -303,11 +321,11 @@ fn long_active_numeric_draft_keeps_entity_focus_bounds_and_text_across_theme_sel
     });
     assert!(visual.update(|window, _| focus.is_focused(window)));
     assert_eq!(
-        visual.debug_bounds(number_id(Entry::Utility, 0, "-value")),
+        visual.debug_bounds(number_id("utility", 0, "-value")),
         Some(field)
     );
     assert_eq!(
-        visual.rendered_background(number_id(Entry::Utility, 0, "-value")),
+        visual.rendered_background(number_id("utility", 0, "-value")),
         Some(gpui::Background::from(rgb(theme::color(
             theme::PaletteRole::Background
         ))))
@@ -325,13 +343,13 @@ fn selector_popup_is_real_retained_foreground_and_theme_refresh_keeps_focus(
     cx: &mut TestAppContext,
 ) {
     let _restore = RestoreTheme(theme::preferences());
-    let (handle, view) = open(cx, Entry::Saturator);
+    let (handle, view) = open(cx, "saturator");
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.simulate_resize(size(px(960.0), px(660.0)));
     visual.update(|window, _| window.activate_window());
     visual.run_until_parked();
     let choice = view.read_with(cx, |view, _| {
-        view.fixtures[&Entry::Saturator].selectors[0].clone()
+        view.fixtures["saturator"].selectors[0].clone()
     });
     let field_id = "fixture-saturator-selector-0";
     let field = visual.debug_bounds(field_id).unwrap();
@@ -392,13 +410,11 @@ fn disabled_controls_refuse_input_without_losing_selection_geometry_or_local_sta
     cx: &mut TestAppContext,
 ) {
     let _restore = RestoreTheme(theme::preferences());
-    let (handle, view) = open(cx, Entry::Utility);
+    let (handle, view) = open(cx, "utility");
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.update(|window, _| window.activate_window());
     visual.run_until_parked();
-    let toggle = view.read_with(cx, |view, _| {
-        view.fixtures[&Entry::Utility].toggles[0].clone()
-    });
+    let toggle = view.read_with(cx, |view, _| view.fixtures["utility"].toggles[0].clone());
     let bounds = visual.debug_bounds("fixture-utility-toggle-0").unwrap();
     visual.simulate_click(bounds.center(), Modifiers::default());
     visual.run_until_parked();
@@ -424,7 +440,7 @@ fn production_vector_tabs_keep_one_page_and_stable_graph_slots_through_mixed_inp
     cx: &mut TestAppContext,
 ) {
     let _restore = RestoreTheme(theme::preferences());
-    let (handle, view) = open(cx, Entry::Vector);
+    let (handle, view) = open(cx, VECTOR_KEY);
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.update(|window, _| window.activate_window());
     visual.run_until_parked();
@@ -451,12 +467,12 @@ fn vector_section_focus_is_independent_and_invalid_drafts_refuse_tab_without_res
     cx: &mut TestAppContext,
 ) {
     let _restore = RestoreTheme(theme::preferences());
-    let (handle, view) = open(cx, Entry::Vector);
+    let (handle, view) = open(cx, VECTOR_KEY);
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.update(|window, _| window.activate_window());
     visual.run_until_parked();
     let number = view.read_with(cx, |view, _| {
-        view.fixtures[&Entry::Vector].numbers[0].entity.clone()
+        view.fixtures[VECTOR_KEY].numbers[0].entity.clone()
     });
     visual.update(|window, app| number.focus_handle(app).focus(window));
     visual.run_until_parked();
@@ -479,7 +495,7 @@ fn vector_section_focus_is_independent_and_invalid_drafts_refuse_tab_without_res
         cx.notify();
     });
     let field = visual
-        .debug_bounds(number_id(Entry::Vector, 0, "-value"))
+        .debug_bounds(number_id(VECTOR_KEY, 0, "-value"))
         .unwrap();
     visual.simulate_click(field.center(), Modifiers::default());
     visual.simulate_keystrokes("cmd-a");
@@ -496,7 +512,7 @@ fn vector_section_focus_is_independent_and_invalid_drafts_refuse_tab_without_res
     assert!(visual.update(|window, _| focus.is_focused(window)));
     visual.simulate_keystrokes("escape");
     let next = view.read_with(cx, |view, _| {
-        view.fixtures[&Entry::Vector].numbers[13].entity.clone()
+        view.fixtures[VECTOR_KEY].numbers[13].entity.clone()
     });
     visual.update(|window, app| next.focus_handle(app).focus(window));
     visual.run_until_parked();
@@ -527,8 +543,7 @@ fn eq_catalog_uses_shared_live_geometry_controls_and_registered_response_without
     cx.update(hex_widgets::bind_numeric_control_keys);
     let window = cx.add_window(|_, cx| {
         let mut view = Gallery::new(cx);
-        view.entry = Entry::Eq;
-        view.ensure_fixture(cx);
+        view.select_key_for_test(EQ_KEY, cx);
         view
     });
     let handle = *window;
@@ -545,11 +560,11 @@ fn eq_catalog_uses_shared_live_geometry_controls_and_registered_response_without
         );
     }
     let q_control = view.read_with(cx, |view, _| {
-        view.fixtures[&Entry::Eq].numbers[3].entity.clone()
+        view.fixtures[EQ_KEY].numbers[3].entity.clone()
     });
     q_control.update(cx, |q, cx| q.set_external_value(18.0, cx).unwrap());
     let before = view.read_with(cx, |view, cx| {
-        eq::model(&view.fixtures[&Entry::Eq], cx).unwrap()
+        eq::model(&view.fixtures[EQ_KEY], cx).unwrap()
     });
     before.validate().unwrap();
     let center = before.nodes[0].position[0];
@@ -570,7 +585,7 @@ fn eq_catalog_uses_shared_live_geometry_controls_and_registered_response_without
     visual.simulate_keystrokes("enter");
     visual.run_until_parked();
     let after = view.read_with(cx, |view, cx| {
-        eq::model(&view.fixtures[&Entry::Eq], cx).unwrap()
+        eq::model(&view.fixtures[EQ_KEY], cx).unwrap()
     });
     after.validate().unwrap();
     assert_ne!(
@@ -592,7 +607,7 @@ fn eq_catalog_uses_shared_live_geometry_controls_and_registered_response_without
 #[gpui::test]
 fn shared_housing_visibility_does_not_transfer_to_another_fixture(cx: &mut TestAppContext) {
     let _restore = RestoreTheme(theme::preferences());
-    let (handle, view) = open(cx, Entry::Utility);
+    let (handle, view) = open(cx, "utility");
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.simulate_resize(size(px(760.0), px(660.0)));
     visual.run_until_parked();
@@ -600,7 +615,7 @@ fn shared_housing_visibility_does_not_transfer_to_another_fixture(cx: &mut TestA
     visual.simulate_click(button.center(), Modifiers::default());
     visual.run_until_parked();
     assert!(visual.debug_bounds("device-macro-panel").is_some());
-    choose(&mut visual, &view, Entry::Saturator);
+    choose_key(&mut visual, &view, "saturator");
     assert!(visual.debug_bounds("device-macro-panel").is_none());
     assert!(visual.debug_bounds("device-modulator-panel").is_none());
 }
@@ -610,7 +625,7 @@ fn sandbox_horizontal_macro_and_modulator_panels_expand_with_square_slots_and_ri
     cx: &mut TestAppContext,
 ) {
     let _restore = RestoreTheme(theme::preferences());
-    let (handle, _view) = open(cx, Entry::Eq8);
+    let (handle, _view) = open(cx, "eq8");
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.simulate_resize(size(px(1100.0), px(660.0)));
     visual.run_until_parked();

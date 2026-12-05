@@ -234,45 +234,12 @@ pub fn run_contained(
         cmd.env(k, v);
     }
 
-    let mut child = cmd
+    let child = cmd
         .spawn()
         .map_err(|e| ContainmentError::SpawnFailed(e.to_string()))?;
-    let mut stdout_pipe = child.stdout.take();
-    let mut stderr_pipe = child.stderr.take();
-    let cap = policy.max_output_bytes;
-
-    let out_reader = std::thread::spawn(move || read_bounded(stdout_pipe.as_mut(), cap));
-    let err_reader = std::thread::spawn(move || read_bounded(stderr_pipe.as_mut(), cap));
-
-    let deadline = Instant::now() + policy.timeout;
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) => {
-                if Instant::now() >= deadline {
-                    let _ = child.kill();
-                    let reaped = child.wait().is_ok();
-                    let _ = out_reader.join();
-                    let _ = err_reader.join();
-                    return Err(ContainmentError::TimedOut {
-                        direct_reaped: reaped,
-                    });
-                }
-                std::thread::sleep(Duration::from_millis(5));
-            }
-            Err(e) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                let _ = out_reader.join();
-                let _ = err_reader.join();
-                return Err(ContainmentError::SpawnFailed(e.to_string()));
-            }
-        }
-    };
-
-    let (stdout, out_overflow) = out_reader.join().unwrap_or((Vec::new(), true));
-    let (stderr, err_overflow) = err_reader.join().unwrap_or((Vec::new(), true));
-    if out_overflow || err_overflow {
+    let (status, stdout, stderr, overflow) =
+        run_child_with_poll(child, policy.max_output_bytes, policy.timeout)?;
+    if overflow {
         return Err(ContainmentError::OutputLimitExceeded {
             direct_reaped: true,
         });
@@ -288,29 +255,217 @@ pub fn run_contained(
     })
 }
 
-fn read_bounded(pipe: Option<&mut impl Read>, limit: usize) -> (Vec<u8>, bool) {
-    let Some(reader) = pipe else {
-        return (Vec::new(), false);
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn run_child_with_poll(
+    mut child: std::process::Child,
+    cap: usize,
+    timeout: Duration,
+) -> Result<(std::process::ExitStatus, Vec<u8>, Vec<u8>, bool), ContainmentError> {
+    use rustix::event::{PollFd, PollFlags, Timespec, poll};
+
+    let mut stdout_pipe = child.stdout.take();
+    let mut stderr_pipe = child.stderr.take();
+    let mut stdout_buf = Vec::new();
+    let mut stderr_buf = Vec::new();
+    let mut stdout_overflow = false;
+    let mut stderr_overflow = false;
+    let mut stdout_eof = stdout_pipe.is_none();
+    let mut stderr_eof = stderr_pipe.is_none();
+    let mut post_eof_yielded = false;
+    let mut chunk = [0u8; 16 * 1024];
+
+    let deadline = Instant::now() + timeout;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => {}
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(ContainmentError::SpawnFailed(e.to_string()));
+            }
+        }
+        let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+            let _ = child.kill();
+            let reaped = child.wait().is_ok();
+            return Err(ContainmentError::TimedOut {
+                direct_reaped: reaped,
+            });
+        };
+        if remaining.is_zero() {
+            let _ = child.kill();
+            let reaped = child.wait().is_ok();
+            return Err(ContainmentError::TimedOut {
+                direct_reaped: reaped,
+            });
+        }
+
+        if stdout_eof && stderr_eof {
+            // Both pipes have closed; yield once to catch an immediately
+            // completing exit, then wait in bounded poll slices without
+            // busy-spinning on stale closed descriptors.
+            if !post_eof_yielded {
+                post_eof_yielded = true;
+                std::thread::yield_now();
+                continue;
+            }
+            let slice = remaining.min(Duration::from_millis(1));
+            let ts = Timespec {
+                tv_sec: i64::try_from(slice.as_secs()).unwrap_or(0),
+                tv_nsec: i64::from(slice.subsec_nanos()),
+            };
+            let _ = poll(&mut [], Some(&ts));
+            continue;
+        }
+
+        let mut poll_fds = Vec::with_capacity(2);
+        let out_idx = if !stdout_eof && let Some(ref pipe) = stdout_pipe {
+            let idx = poll_fds.len();
+            poll_fds.push(PollFd::new(pipe, PollFlags::IN));
+            Some(idx)
+        } else {
+            None
+        };
+        let err_idx = if !stderr_eof && let Some(ref pipe) = stderr_pipe {
+            let idx = poll_fds.len();
+            poll_fds.push(PollFd::new(pipe, PollFlags::IN));
+            Some(idx)
+        } else {
+            None
+        };
+
+        let ts = Timespec {
+            tv_sec: i64::try_from(remaining.as_secs()).unwrap_or(i64::MAX),
+            tv_nsec: i64::from(remaining.subsec_nanos()),
+        };
+        let poll_res = poll(&mut poll_fds, Some(&ts));
+        let (out_revents, err_revents) = match poll_res {
+            Ok(0) | Err(rustix::io::Errno::INTR) => continue,
+            Ok(_) => (
+                out_idx.map(|i| poll_fds[i].revents()),
+                err_idx.map(|i| poll_fds[i].revents()),
+            ),
+            Err(_) => {
+                stdout_eof = true;
+                stderr_eof = true;
+                continue;
+            }
+        };
+        drop(poll_fds);
+
+        if let (Some(revents), Some(pipe)) = (out_revents, stdout_pipe.as_mut()) {
+            drain_one_poll_event(
+                pipe,
+                revents,
+                &mut chunk,
+                &mut stdout_buf,
+                cap,
+                &mut stdout_overflow,
+                &mut stdout_eof,
+            );
+        }
+        if let (Some(revents), Some(pipe)) = (err_revents, stderr_pipe.as_mut()) {
+            drain_one_poll_event(
+                pipe,
+                revents,
+                &mut chunk,
+                &mut stderr_buf,
+                cap,
+                &mut stderr_overflow,
+                &mut stderr_eof,
+            );
+        }
     };
-    let mut buf = Vec::new();
+
+    if !stdout_eof {
+        read_bounded_into(
+            stdout_pipe.as_mut(),
+            cap,
+            &mut stdout_buf,
+            &mut stdout_overflow,
+        );
+    }
+    if !stderr_eof {
+        read_bounded_into(
+            stderr_pipe.as_mut(),
+            cap,
+            &mut stderr_buf,
+            &mut stderr_overflow,
+        );
+    }
+
+    Ok((
+        status,
+        stdout_buf,
+        stderr_buf,
+        stdout_overflow || stderr_overflow,
+    ))
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+fn run_child_with_poll(
+    mut child: std::process::Child,
+    _cap: usize,
+    _timeout: Duration,
+) -> Result<(std::process::ExitStatus, Vec<u8>, Vec<u8>, bool), ContainmentError> {
+    let _ = child.kill();
+    let _ = child.wait();
+    Err(ContainmentError::UnsupportedPlatform)
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn drain_one_poll_event(
+    pipe: &mut impl Read,
+    revents: rustix::event::PollFlags,
+    chunk: &mut [u8],
+    buf: &mut Vec<u8>,
+    limit: usize,
+    overflow: &mut bool,
+    eof: &mut bool,
+) {
+    use rustix::event::PollFlags;
+    if revents.contains(PollFlags::IN) {
+        match pipe.read(chunk) {
+            Ok(0) => *eof = true,
+            Ok(n) => append_bounded(buf, &chunk[..n], limit, overflow),
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => *eof = true,
+        }
+    } else if revents.intersects(PollFlags::HUP | PollFlags::ERR | PollFlags::NVAL) {
+        *eof = true;
+    }
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn append_bounded(buf: &mut Vec<u8>, data: &[u8], limit: usize, overflow: &mut bool) {
+    if buf.len().saturating_add(data.len()) > limit {
+        *overflow = true;
+        let remaining = limit.saturating_sub(buf.len());
+        buf.extend_from_slice(&data[..remaining]);
+    } else {
+        buf.extend_from_slice(data);
+    }
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn read_bounded_into(
+    pipe: Option<&mut impl Read>,
+    limit: usize,
+    buf: &mut Vec<u8>,
+    overflow: &mut bool,
+) {
+    let Some(reader) = pipe else {
+        return;
+    };
     let mut chunk = [0u8; 4096];
-    let mut overflow = false;
     loop {
         match reader.read(&mut chunk) {
             Ok(0) => break,
-            Ok(n) => {
-                if buf.len().saturating_add(n) > limit {
-                    overflow = true;
-                    let remaining = limit.saturating_sub(buf.len());
-                    buf.extend_from_slice(&chunk[..remaining]);
-                } else {
-                    buf.extend_from_slice(&chunk[..n]);
-                }
-            }
+            Ok(n) => append_bounded(buf, &chunk[..n], limit, overflow),
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
             Err(_) => break,
         }
     }
-    (buf, overflow)
 }
 
 fn validate_safe_path(path: &Path, label: &str) -> Result<(), ContainmentError> {
@@ -550,5 +705,28 @@ mod tests {
                 direct_reaped: true
             })
         ));
+    }
+
+    #[test]
+    fn run_child_with_poll_wakes_immediately_on_exit_and_eof_without_sleeping() {
+        let child = Command::new("/bin/sh")
+            .args(["-c", "printf 'fast-exit'"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn fast child");
+        let started = Instant::now();
+        let (status, stdout, stderr, overflow) =
+            run_child_with_poll(child, 4096, Duration::from_secs(5)).expect("poll fast child");
+        let elapsed = started.elapsed();
+        assert!(status.success());
+        assert_eq!(stdout, b"fast-exit");
+        assert!(stderr.is_empty());
+        assert!(!overflow);
+        assert!(
+            elapsed < Duration::from_millis(250),
+            "event-driven poll should wake immediately on child exit (took {elapsed:?})"
+        );
     }
 }

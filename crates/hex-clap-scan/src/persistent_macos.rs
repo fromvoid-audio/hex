@@ -1964,9 +1964,9 @@ impl PersistentClapSession {
         let parsed =
             parse_response_payload(&payload, self.instance_gen, op_gen, OP_DESTROY_UNLOAD)?;
 
-        // Close pipes and wait/reap child directly within command_timeout.
+        // Close stdin so the helper sees EOF, keep stdout open as the exit-EOF
+        // sentinel for event-driven waiting, and directly reap within command_timeout.
         self.stdin = None;
-        self.stdout = None;
         let (reaped, exit_code) = self.wait_or_kill_and_reap(self.command_timeout);
         self.phase = SessionPhase::Closed;
         self.clear_gui_state();
@@ -2640,26 +2640,12 @@ impl PersistentClapSession {
     }
 
     fn wait_or_kill_and_reap(&mut self, grace: Duration) -> (bool, Option<i32>) {
+        let mut stdout = self.stdout.take();
         let Some(mut child) = self.child.take() else {
             return (self.direct_reaped, self.last_exit_code);
         };
-        let deadline = Instant::now() + grace;
-        let status = loop {
-            match child.try_wait() {
-                Ok(Some(st)) => break Ok(st),
-                Ok(None) => {
-                    if Instant::now() >= deadline {
-                        let _ = child.kill();
-                        break child.wait();
-                    }
-                    std::thread::sleep(Duration::from_millis(2));
-                }
-                Err(_) => {
-                    let _ = child.kill();
-                    break child.wait();
-                }
-            }
-        };
+        let status = wait_child_with_eof_sentinel(&mut child, stdout.as_mut(), grace);
+        drop(stdout);
         match status {
             Ok(st) => {
                 self.direct_reaped = true;
@@ -2717,6 +2703,80 @@ impl Drop for PersistentClapSession {
 enum IoDeadlineErr {
     TimedOut,
     Broken,
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn wait_child_with_eof_sentinel<Fd: std::os::fd::AsFd + Read>(
+    child: &mut Child,
+    mut sentinel: Option<&mut Fd>,
+    grace: Duration,
+) -> std::io::Result<std::process::ExitStatus> {
+    let deadline = Instant::now() + grace;
+    let mut sentinel_eof = sentinel.is_none();
+    let mut post_eof_yielded = false;
+    let mut discard = [0u8; 256];
+    loop {
+        match child.try_wait() {
+            Ok(Some(st)) => return Ok(st),
+            Ok(None) => {}
+            Err(_) => {
+                let _ = child.kill();
+                return child.wait();
+            }
+        }
+        let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+            let _ = child.kill();
+            return child.wait();
+        };
+        if remaining.is_zero() {
+            let _ = child.kill();
+            return child.wait();
+        }
+        if !sentinel_eof && let Some(fd) = sentinel.as_deref_mut() {
+            match poll_fd(fd, rustix::event::PollFlags::IN, remaining) {
+                Ok(ready) => {
+                    if ready.contains(rustix::event::PollFlags::IN) {
+                        match fd.read(&mut discard) {
+                            Ok(0) => sentinel_eof = true,
+                            Ok(_) => {}
+                            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                            Err(_) => sentinel_eof = true,
+                        }
+                    } else if ready.intersects(
+                        rustix::event::PollFlags::HUP
+                            | rustix::event::PollFlags::ERR
+                            | rustix::event::PollFlags::NVAL,
+                    ) {
+                        sentinel_eof = true;
+                    }
+                }
+                Err(IoDeadlineErr::TimedOut) => {}
+                Err(IoDeadlineErr::Broken) => sentinel_eof = true,
+            }
+            continue;
+        }
+        if !post_eof_yielded {
+            post_eof_yielded = true;
+            std::thread::yield_now();
+            continue;
+        }
+        let slice = remaining.min(Duration::from_millis(1));
+        let ts = rustix::event::Timespec {
+            tv_sec: i64::try_from(slice.as_secs()).unwrap_or(0),
+            tv_nsec: i64::from(slice.subsec_nanos()),
+        };
+        let _ = rustix::event::poll(&mut [], Some(&ts));
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+fn wait_child_with_eof_sentinel<Fd>(
+    child: &mut Child,
+    _sentinel: Option<&mut Fd>,
+    _grace: Duration,
+) -> std::io::Result<std::process::ExitStatus> {
+    let _ = child.kill();
+    child.wait()
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -3154,5 +3214,52 @@ mod tests {
             let mut rt = WireReader::new(&buf[..n]);
             assert!(decode_gui_host_events(&mut rt, Some(g1)).is_err());
         }
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn wait_child_with_eof_sentinel_wakes_immediately_on_exit_and_bounds_post_eof_hang() {
+        // Immediate wakeup on pipe EOF when child exits normally without sleeping out grace.
+        let mut child = Command::new("/usr/bin/true")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn /usr/bin/true");
+        let mut stdout = child.stdout.take();
+        let started = Instant::now();
+        let status =
+            wait_child_with_eof_sentinel(&mut child, stdout.as_mut(), Duration::from_secs(5))
+                .expect("wait fast exit");
+        let elapsed = started.elapsed();
+        assert!(status.success());
+        assert!(
+            elapsed < Duration::from_millis(250),
+            "sentinel poll should wake immediately on child exit (took {elapsed:?})"
+        );
+
+        // Child that closes stdout early and hangs must not busy-spin and must
+        // be killed and directly reaped when grace expires.
+        let mut hanging = Command::new("/bin/sh")
+            .args(["-c", "exec 1>&-; sleep 10"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn post-eof hanging child");
+        let mut hang_stdout = hanging.stdout.take();
+        let started = Instant::now();
+        let status = wait_child_with_eof_sentinel(
+            &mut hanging,
+            hang_stdout.as_mut(),
+            Duration::from_millis(40),
+        )
+        .expect("kill and reap post-eof hanging child");
+        let elapsed = started.elapsed();
+        assert!(!status.success());
+        assert!(
+            elapsed < Duration::from_millis(500),
+            "post-eof hang should terminate promptly at grace deadline (took {elapsed:?})"
+        );
     }
 }

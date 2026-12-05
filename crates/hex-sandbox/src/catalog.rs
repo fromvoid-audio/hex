@@ -414,7 +414,7 @@ pub(super) fn inventory() -> Vec<Item> {
     }
     add(
         "compositions",
-        "device compositions · 12 fixtures",
+        "device compositions · all native devices",
         Demo::Compositions,
     );
     items
