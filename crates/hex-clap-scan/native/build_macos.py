@@ -49,7 +49,7 @@ def main():
     commands=[{'operation':'operator-custody-attestation','contract':'exclusive-original-readonly-v1','scope':'advisory-readonly-seal; no executed-byte binding or hostile same-UID protection'}];closure={};modules=[];helpers={};runtimes={}
     def build(source,binary,flags):
         target=out/binary;dep=out/(binary+'.d')
-        cmd=[str(clang),'-std=c++17','-O2','-Wall','-Wextra','-Werror','-arch','arm64','-isysroot',str(sysroot),'-I'+str(sdk/'include'),'-MD','-MF',str(dep),str(NATIVE/source),'-o',str(target)]+flags
+        cmd=[str(clang),'--driver-mode=g++','-std=c++17','-O2','-Wall','-Wextra','-Werror','-arch','arm64','-isysroot',str(sysroot),'-I'+str(sdk/'include'),'-MD','-MF',str(dep),str(NATIVE/source),'-o',str(target)]+flags
         log=out/(binary+'.build.log')
         with log.open('wb')as stream:r=subprocess.run(cmd,stdout=stream,stderr=subprocess.STDOUT,timeout=60)
         commands.append({'argv':cmd,'exit_code':r.returncode,'log_sha256':sha(log)})
@@ -57,7 +57,7 @@ def main():
         if r.returncode:raise SystemExit('Strict native build failed: '+str(log))
         for name in shlex.split(dep.read_text().replace('\\\n',' ').split(':',1)[1]):
             path=Path(name).resolve(strict=True)
-            for prefix,root in [('clap',sdk),('native',NATIVE),('apple-sdk',sysroot),('apple-toolchain',toolroot)]:
+            for prefix,root in [('clap',sdk),('native',NATIVE),('supervisor',REPO/'crates'/'hex-scan-supervisor'/'native'),('apple-sdk',sysroot),('apple-toolchain',toolroot)]:
                 if path.is_relative_to(root):closure[prefix+'/'+str(path.relative_to(root))]=sha(path);break
             else:raise SystemExit('Unreviewed build closure input: '+str(path))
         # Original compiler outputs only, inspected without module execution.
